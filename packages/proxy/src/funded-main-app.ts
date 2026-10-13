@@ -1,4 +1,4 @@
-import { isFundedCloudflarePreviewCohortModel, isFundedThirdPartyPreviewModel, isManagedFundedOpenAiModel } from "@matrix-os/contracts";
+import { FUNDED_AI_READINESS_TIMEOUTS, isFundedCloudflarePreviewCohortModel, isFundedThirdPartyPreviewModel, isManagedFundedOpenAiModel } from "@matrix-os/contracts";
 import { installPostHogHonoErrorTracking } from "@matrix-os/observability";
 import { Hono } from "hono";
 import { timingSafeEqual } from "node:crypto";
@@ -10,15 +10,30 @@ import {
 } from "./funded-relay.js";
 import { FUNDED_SONNET, probeFundedModel } from "./funded-relay-readiness.js";
 import { fundedModelPriceValidThrough, isFundedModelPriceCurrent } from "./funded-relay-model.js";
+import {
+  createBedrockFundedUpstream,
+} from "./funded-bedrock-upstream.js";
+import { isBedrockPricingCurrent, priceBedrockUsageMicrousd } from "./funded-bedrock-route.js";
 import { RELAY_SHUTDOWN_TIMEOUT_MS, waitForRelayWork } from "./funded-relay-lifecycle.js";
 import { createManagedRouteControl } from './managed-route-control.js';
 import { parseManagedRouteControlConfig, readManagedRouteControlConfig, snapshotFundedRelayConfig,
-  type ManagedRouteControlConfig, type FundedRelayServiceConfig } from './managed-route-control-config.js';
+  type ManagedRouteControlConfig, type FundedRelayServiceConfig as ManagedFundedRelayServiceConfig } from './managed-route-control-config.js';
+import { serializeFundedOpenAiRequest } from "./funded-relay-openai-request.js";
+import { createFundedUsageTracker } from "./funded-relay-usage.js";
+import type { FundedGenerationUpstream } from "./funded-relay-upstream.js";
+import type { FundedPlatformClient } from "./funded-relay-platform-client.js";
 
 export interface FundedRelayService {
   app: Hono;
   close(signal?: AbortSignal): Promise<boolean>;
 }
+
+type FundedRelayServiceConfig = ManagedFundedRelayServiceConfig & {
+  fetch?: typeof fetch;
+  now?: () => Date;
+  platformClient?: FundedPlatformClient;
+  bedrockUpstream?: FundedGenerationUpstream;
+};
 
 export function requireFundedRelayServiceConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -31,20 +46,31 @@ export function requireFundedRelayServiceConfig(
   return managedRouteControl ? { ...config, managedRouteControl } : config;
 }
 
-export function createFundedRelayService(input: FundedRelayServiceConfig, options: { fetchFn?: typeof fetch; now?: () => Date; managedRouteControl?: ManagedRouteControlConfig } = {}): FundedRelayService {
-  const settings = options.managedRouteControl ?? input.managedRouteControl;
-  const config: FundedRelayConfig = settings ? snapshotFundedRelayConfig(input) : input;
-  const control = settings ? createManagedRouteControl({ config, settings: parseManagedRouteControlConfig(settings), now: options.now }) : undefined;
+export function createFundedRelayService(input: FundedRelayServiceConfig, options: {
+  fetchFn?: typeof fetch;
+  now?: () => Date;
+  managedRouteControl?: ManagedRouteControlConfig;
+  bedrockUpstream?: FundedGenerationUpstream;
+} = {}): FundedRelayService {
+  const { fetch: providedFetch, now: providedNow, platformClient, bedrockUpstream: providedBedrock, ...configInput } = input;
+  const settings = options.managedRouteControl ?? configInput.managedRouteControl;
+  const config: FundedRelayConfig = settings ? snapshotFundedRelayConfig(configInput) : configInput;
+  const now = options.now ?? providedNow ?? (() => new Date());
+  const control = settings ? createManagedRouteControl({ config, settings: parseManagedRouteControlConfig(settings), now }) : undefined;
   const app = new Hono();
   const errorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-funded-ai-relay",
   });
-  const now = options.now ?? (() => new Date());
+  const bedrockUpstream = config.bedrockRoute
+    ? options.bedrockUpstream ?? providedBedrock ?? createBedrockFundedUpstream(config.bedrockRoute)
+    : undefined;
   const relay = createFundedRelay({
     ...config,
     ...(settings ? { managedRouteControl: settings } : {}),
-    ...(options.fetchFn ? { fetch: options.fetchFn } : {}),
-    ...(options.now ? { now: options.now } : {}),
+    fetch: options.fetchFn ?? providedFetch,
+    platformClient,
+    now,
+    bedrockUpstream,
   });
   control?.register(app);
 
@@ -58,6 +84,48 @@ export function createFundedRelayService(input: FundedRelayServiceConfig, option
       return c.json({ ready: false }, 401);
     }
     const model = c.req.query("model");
+    const bedrockRoute = config.bedrockRoute;
+    if (bedrockRoute && model === bedrockRoute.clientModelId) {
+      if (!bedrockUpstream || !isBedrockPricingCurrent(bedrockRoute, now())) {
+        return c.json({ ready: false }, 503);
+      }
+      const priceValidThrough = bedrockRoute.pricing.validThrough;
+      try {
+        const request = serializeFundedOpenAiRequest({ model, messages: [{ role: "user", content: "ping" }],
+          max_tokens: 1, stream: true }, new Set([model])).request;
+        const result = await bedrockUpstream.dispatch({ request, requestId: `readiness_${now().getTime()}`,
+          signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.relayUpstreamProbeMs) });
+        if (!result.response.ok || result.provenance.routeId !== bedrockRoute.routeId
+          || result.provenance.pricingVersion !== bedrockRoute.pricing.version
+          || !result.response.body) return c.json({ ready: false }, 503);
+        const tracker = createFundedUsageTracker({ contentType: result.response.headers.get("content-type") ?? "",
+          nativeModelId: model, canonicalModelId: bedrockRoute.canonicalModelId,
+          pricingVersion: bedrockRoute.pricing.version, maxCaptureBytes: 64 * 1024,
+          priceUsage: (usage) => priceBedrockUsageMicrousd({ route: bedrockRoute,
+            pricingVersion: bedrockRoute.pricing.version, usage }) });
+        const reader = result.response.body.getReader();
+        let bytes = 0;
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          bytes += chunk.value.byteLength;
+          if (bytes > 64 * 1024) {
+            await reader.cancel("readiness response exceeded limit");
+            return c.json({ ready: false }, 503);
+          }
+          tracker.push(chunk.value);
+        }
+        if (tracker.complete().mode !== "exact" || !isBedrockPricingCurrent(bedrockRoute, now())) {
+          return c.json({ ready: false }, 503);
+        }
+        return c.json({ ready: true, priceValidThrough });
+      } catch (error) {
+        console.warn("[proxy] Bedrock readiness probe failed", {
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+        return c.json({ ready: false }, 503);
+      }
+    }
     if ((!model || !isManagedFundedOpenAiModel(model)) && model !== FUNDED_SONNET) return c.json({ ready: false }, 400);
     if (isFundedThirdPartyPreviewModel(model)
       || config.cloudflarePreview && !isFundedCloudflarePreviewCohortModel(model)) return c.json({ ready: false }, 400);
