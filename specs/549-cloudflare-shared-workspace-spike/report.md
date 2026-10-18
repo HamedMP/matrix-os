@@ -201,3 +201,5 @@ node scripts/spikes/cloudflare-workspace/verify.mjs
 The harness validates bootstrap without compute, R2/SQL data publication, two real
 agent tasks, private-file restoration, sleep and duplicate delivery. It requires
 Node 24+ and a fresh fixed preview owner. It never prints credentials.
+
+For the budgeted runtime stack, follow the ordered [U4 qualification setup](../630-shared-workspace-production/qualification.md). The original two-schema setup above is insufficient after compute admission is enabled.
