@@ -37,11 +37,15 @@ export function sharedMachine(row) {
     row.status !== "deleted"
   );
 }
+export const CLEANUP_PREFIX = "Cleanup started: ";
+export const cleanupStarted = (row) =>
+  row.description?.startsWith(CLEANUP_PREFIX) === true;
 export function planQueue({
   requests,
   reservations,
   machines,
   pendingPrs = [],
+  owner,
   now = Date.now(),
 }) {
   const active = reservations.filter((r) => r.state !== "inactive");
@@ -64,6 +68,7 @@ export function planQueue({
   const cleanup = active.filter((r) => {
     const pr = requests.find((p) => p.number === r.payload.pr);
     return (
+      cleanupStarted(r) ||
       !pr ||
       !eligible(pr) ||
       pr.head.sha !== r.payload.head ||
@@ -77,13 +82,27 @@ export function planQueue({
         String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) ||
         a.number - b.number,
     );
-  const available = Math.max(0, CAPACITY - occupied);
-  return {
-    occupied,
-    cleanup,
-    admit: candidates.slice(0, available),
-    waiting: candidates.slice(available),
-  };
+  // An unreserved legacy preview already occupies capacity. Adopt only an
+  // unambiguous, unexpired physical runtime belonging to the controller owner.
+  let available = Math.max(0, CAPACITY - occupied);
+  const admit = [],
+    waiting = [];
+  for (const candidate of candidates) {
+    const targets = physical.filter((m) => m.handle === `pr-${candidate.number}`);
+    const target = targets[0];
+    const adopts =
+      /^user_[A-Za-z0-9]+$/.test(owner ?? "") &&
+      targets.length === 1 &&
+      target.clerkUserId === owner &&
+      target.status === "running" &&
+      Date.parse(target.provisionedAt) <= now &&
+      Date.parse(target.provisionedAt) + TTL_MS > now;
+    if (adopts || available > 0) {
+      admit.push(candidate);
+      if (!adopts) available--;
+    } else waiting.push(candidate);
+  }
+  return { occupied, cleanup, admit, waiting };
 }
 export function needsDesktop(paths) {
   return paths.some(
