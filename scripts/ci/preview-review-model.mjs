@@ -1,0 +1,154 @@
+// GitHub metadata is the queue; platform Postgres remains machine authority.
+export const CAPACITY = 16;
+export const TTL_MS = 72 * 60 * 60 * 1000;
+export const TASK = "matrix-preview-v1";
+export const SHA = /^[a-f0-9]{40}$/;
+export const repoName = (repo) => `${repo.owner}/${repo.repo}`.toLowerCase();
+export const labeled = (pr) =>
+  pr.labels?.some((label) => label.name === "preview");
+export const eligible = (pr) =>
+  pr.state === "open" &&
+  labeled(pr) &&
+  !pr.labels?.some((l) => l.name === "preview-collaboration") &&
+  pr.head?.repo?.full_name?.toLowerCase() === "hamedmp/matrix-os" &&
+  SHA.test(pr.head.sha);
+export function ownedLease(row) {
+  const p = row.payload;
+  return (
+    row.task === TASK &&
+    row.creator?.login === "github-actions[bot]" &&
+    row.creator?.type === "Bot" &&
+    p?.schema === TASK &&
+    Number.isSafeInteger(p.pr) &&
+    p.pr > 0 &&
+    SHA.test(p.head) &&
+    SHA.test(p.controllerSha) &&
+    row.sha === p.head &&
+    row.environment === `review-pr-${p.pr}` &&
+    Number.isFinite(Date.parse(p.expiresAt))
+  );
+}
+export function sharedMachine(row) {
+  return (
+    row.provisioningClass === "preview" &&
+    /^pr-[1-9][0-9]{0,8}$/.test(row.handle) &&
+    (row.runtimeSlot === row.handle || row.runtimeSlot === "preview") &&
+    row.deletedAt == null &&
+    row.status !== "deleted"
+  );
+}
+export function planQueue({
+  requests,
+  reservations,
+  machines,
+  pendingPrs = [],
+  now = Date.now(),
+}) {
+  const active = reservations.filter((r) => r.state !== "inactive");
+  const reserved = new Set([...active.map((r) => r.payload.pr), ...pendingPrs]);
+  const physical = machines.filter(sharedMachine);
+  // Different owners can have the same handle. Count their physical machines,
+  // while a reservation backed by one physical machine does not count twice.
+  const occupied =
+    physical.length +
+    [...reserved].filter(
+      (pr) =>
+        !physical.some(
+          (m) =>
+            m.handle === `pr-${pr}` &&
+            active.some(
+              (r) => r.payload.pr === pr && r.payload.owner === m.clerkUserId,
+            ),
+        ),
+    ).length;
+  const cleanup = active.filter((r) => {
+    const pr = requests.find((p) => p.number === r.payload.pr);
+    return (
+      !pr ||
+      !eligible(pr) ||
+      pr.head.sha !== r.payload.head ||
+      Date.parse(r.payload.expiresAt) <= now
+    );
+  });
+  const candidates = requests
+    .filter((p) => eligible(p) && !reserved.has(p.number))
+    .sort(
+      (a, b) =>
+        String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) ||
+        a.number - b.number,
+    );
+  const available = Math.max(0, CAPACITY - occupied);
+  return {
+    occupied,
+    cleanup,
+    admit: candidates.slice(0, available),
+    waiting: candidates.slice(available),
+  };
+}
+export function needsDesktop(paths) {
+  return paths.some(
+    (path) =>
+      /^(desktop\/|packages\/(ui|brand|contracts|sync-client)\/|shell\/public\/)/.test(
+        path,
+      ) ||
+      [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "scripts/release/build-source.mjs",
+        "scripts/release/desktop-update-fixture-server.mjs",
+      ].includes(path),
+  );
+}
+const cell = (value) =>
+  String(value ?? "")
+    .replace(/[\r\n|`<>\[\]()!*_~\\]/g, " ")
+    .slice(0, 120);
+export function renderReview({
+  pr,
+  head,
+  status,
+  expiresAt,
+  web,
+  artifacts = [],
+  queue = [],
+  active = [],
+  runs = [],
+  platform = false,
+  occupied = active.length,
+}) {
+  const rows = queue
+    .slice(0, 100)
+    .map(
+      (p, i) =>
+        `| ${i + 1} | #${p.number} | \`@${cell(p.user?.login)}\` | ${cell(p.title)} |`,
+    );
+  const slots =
+    active
+      .slice(0, 100)
+      .map((p) => `#${p.pr} (\`@${cell(p.author)}\`)`)
+      .join(", ") || "None";
+  return (
+    `<!-- matrix-preview-review-v1 -->\n**PR preview: ${cell(status)}**\n\n` +
+    `- Source: \`${head}\` · @${cell(pr.user?.login)}\n` +
+    `- Web Desktop / Web Canvas: ${web ? `[Open preview](${web})` : "Pending; no current-head runtime link yet"}\n` +
+    `- Runtime expires: ${expiresAt ?? "Not allocated while queued"}\n` +
+    `- Desktop downloads: ${artifacts.length ? artifacts.map((a) => `[${cell(a.label)}](${a.url}) (expires ${a.expiresAt})`).join("; ") : "Pending, or no desktop build required"}\n` +
+    runs
+      .map((r) => `- [${cell(r.label)}](${r.url}): ${cell(r.state)}\n`)
+      .join("") +
+    (platform
+      ? "- Platform changes require the separate platform-preview path; this runtime does not qualify isolated platform behavior.\n"
+      : "") +
+    "\nExisting CI, signing and 15-minute stability checks remain required. A preview link does not approve merging. Branch desktop installers replace the normal app; select this PR computer after installing. Windows branch installers are not published.\n" +
+    `\n**Shared preview slots: ${occupied}/${CAPACITY}**\n${slots}\n\n**Waiting PRs and authors**\n\n` +
+    (rows.length
+      ? "| Position | PR | Author | Change |\n|---|---|---|---|\n" +
+        rows.join("\n")
+      : "No other PRs waiting.") +
+    (queue.length > 100
+      ? `\n${queue.length - 100} additional PRs waiting; see the preview-labeled PR list.`
+      : "") +
+    "\n\nMerge/close or remove `preview` to stop owned jobs and release the disposable runtime.\n"
+  );
+}
