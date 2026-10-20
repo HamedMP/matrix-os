@@ -28,15 +28,15 @@ export function ownedLease(row) {
     Number.isFinite(Date.parse(p.expiresAt))
   );
 }
-export function sharedMachine(row) {
+function sharedPreview(row) {
   return (
     row.provisioningClass === "preview" &&
     /^pr-[1-9][0-9]{0,8}$/.test(row.handle) &&
-    (row.runtimeSlot === row.handle || row.runtimeSlot === "preview") &&
-    row.deletedAt == null &&
-    row.status !== "deleted"
+    (row.runtimeSlot === row.handle || row.runtimeSlot === "preview")
   );
 }
+export const sharedMachine = (row) => sharedPreview(row) && row.deletedAt == null && row.status !== "deleted";
+const unknownCleanup = (row) => sharedPreview(row) && !sharedMachine(row) && row.previewDeletionConfirmed !== true;
 export const CLEANUP_PREFIX = "Cleanup started: ";
 export const cleanupStarted = (row) =>
   row.description?.startsWith(CLEANUP_PREFIX) === true;
@@ -50,7 +50,8 @@ export function planQueue({
 }) {
   const active = reservations.filter((r) => r.state !== "inactive");
   const reserved = new Set([...active.map((r) => r.payload.pr), ...pendingPrs]);
-  const physical = machines.filter(sharedMachine);
+  const physical = machines.filter((m) => sharedMachine(m) || unknownCleanup(m));
+  const cleanupPending = machines.some(unknownCleanup);
   // Different owners can have the same handle. Count their physical machines,
   // while a reservation backed by one physical machine does not count twice.
   const occupied =
@@ -59,7 +60,7 @@ export function planQueue({
       (pr) =>
         !physical.some(
           (m) =>
-            m.handle === `pr-${pr}` &&
+            sharedMachine(m) && m.handle === `pr-${pr}` &&
             active.some(
               (r) => r.payload.pr === pr && r.payload.owner === m.clerkUserId,
             ),
@@ -88,6 +89,9 @@ export function planQueue({
   const admit = [],
     waiting = [];
   for (const candidate of candidates) {
+    // Unknown tombstones may represent duplicate/ambiguous creates, so pause
+    // all new allocations rather than assuming each row is only one server.
+    if (cleanupPending) { waiting.push(candidate); continue; }
     const targets = physical.filter((m) => m.handle === `pr-${candidate.number}`);
     const target = targets[0];
     const adopts =
@@ -102,7 +106,7 @@ export function planQueue({
       if (!adopts) available--;
     } else waiting.push(candidate);
   }
-  return { occupied, cleanup, admit, waiting };
+  return { occupied, cleanup, admit, waiting, cleanupPending };
 }
 export function needsDesktop(paths) {
   return paths.some(
