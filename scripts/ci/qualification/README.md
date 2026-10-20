@@ -103,6 +103,23 @@ the manifest digest and streams actual source again; its stdout is stored
 exclusively in host-owned evidence, outside the candidate artifact collection.
 Candidate reports alone cannot establish these final probes or host cleanup.
 
+The icon whitelist contains source-declared named imports from tracked code in
+`shell/src/` and `packages/ui/src/`, including the compatibility adapter. It does
+not prove every declared import is live or reachable. Preparation uses the existing
+verified local Git adapter on the normal path; scanning these bounded source blobs
+does not issue one public API request per file. The optional diagnostic API adapter
+does read individual blobs. Source input is bounded to 32 MiB, and the existing
+2,000-name bound applies to the combined inventory. Smoke checks the exact frozen
+source bytes, renders every declared export using installed Next/icon packages,
+and rejects traced leaves outside the actual optimizer's requested module paths,
+even when their count is below the allowed count. No icon-count allowance is raised.
+
+Changes to the preparer or smoke require a reviewed replacement runner image and
+harness digest because the Dockerfile embeds this directory. Source merging alone
+does not activate those tools; fresh complete qualification and the existing guarded
+activation procedure remain required. [ENG-240](https://linear.app/matrix-os/issue/ENG-240)
+tracks this repair and rollout.
+
 After collection and container removal, `validate(result_dir, inventory,
 request)` accepts exactly `contract.ARTIFACTS`: regular files only, 50 MiB per file
 and 150 MiB total. It verifies all phases/guards and four independent host source proofs, complete

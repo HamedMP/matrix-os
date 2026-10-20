@@ -18,9 +18,37 @@ class PublicManifestContracts(unittest.TestCase):
 from fixtures import api_fixture,request,inventory,SOURCE
 from unittest.mock import patch
 import copy
+import base64
 class PublicAPIContracts(unittest.TestCase):
  def test_inventory_is_derived_from_public_source(self):
   value=inventory();self.assertEqual(value['unit'],['tests/a.test.ts','tests/a.test.tsx']);self.assertEqual(len(value['general']),14);self.assertEqual(value['tools']['icons'],'4.3.0')
+ def icon_fixture(self,files):
+  api,_,tree,objects=api_fixture()
+  for name,source in files.items():
+   data=source.encode();blob=manifest.git_blob(data)
+   tree['tree'].append(dict(path=name,type='blob',mode='100644',sha=blob,size=len(data)))
+   objects[blob]=dict(sha=blob,encoding='base64',size=len(data),content=base64.b64encode(data).decode())
+  return api
+ def test_icon_inventory_includes_first_party_shell_and_shared_ui_imports(self):
+  api=self.icon_fixture({
+   'shell/src/components/Widget.tsx':'import { DeltaIcon } from "@hugeicons/core-free-icons";',
+   'packages/ui/src/widget.tsx':'import { GammaIcon as Calendar } from "@hugeicons/core-free-icons"; throw new Error("never execute source");',
+   'tests/unused.test.ts':'import { NotProductionIcon } from "@hugeicons/core-free-icons";',
+  })
+  self.assertEqual(manifest.prepare_manifest(SOURCE,request(),api)['icons'],['AlphaIcon','BetaIcon','DeltaIcon','GammaIcon'])
+ def test_icon_inventory_rejects_namespace_or_default_imports_in_shared_ui(self):
+  for source in ('import * as icons from "@hugeicons/core-free-icons";','import icons from "@hugeicons/core-free-icons";'):
+   with self.assertRaisesRegex(ValueError,'Unsupported icon import'):
+    manifest.prepare_manifest(SOURCE,request(),self.icon_fixture({'packages/ui/src/widget.tsx':source}))
+ def test_icon_inventory_rejects_an_aggregate_above_the_existing_name_bound(self):
+  source='import { '+', '.join('ExtraIcon'+str(n) for n in range(2000))+' } from "@hugeicons/core-free-icons";'
+  with self.assertRaisesRegex(ValueError,'Icon inventory'):
+   manifest.prepare_manifest(SOURCE,request(),self.icon_fixture({'packages/ui/src/widget.tsx':source}))
+ def test_icon_source_symlink_is_not_silently_omitted(self):
+  api,_,tree,_=api_fixture()
+  tree['tree'].append(dict(path='packages/ui/src/widget.tsx',type='blob',mode='120000',sha='8'*40,size=10))
+  with self.assertRaisesRegex(ValueError,'Icon source mode'):
+   manifest.prepare_manifest(SOURCE,request(),api)
  def test_wrong_commit_or_parent_order_rejected(self):
   for field in ('sha','parents'):
    api,commit,_,_=api_fixture();commit[field]='a'*40 if field=='sha' else list(reversed(commit['parents']))

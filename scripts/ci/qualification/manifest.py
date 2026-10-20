@@ -78,11 +78,14 @@ def collection_scope(source,include,exclude=None):
  else:
   if re.search(r'\bexclude\s*:',source):raise ValueError('Unexpected E2E exclusion')
 
-def icon_names(source):
+def icon_names(source,required=True):
+ if re.search(r'import\s+(?:\*|[A-Za-z_$])[^;\n]*\sfrom\s*["\x27]@hugeicons/core-free-icons["\x27]',source):raise ValueError('Unsupported icon import')
  blocks=re.findall(r'import\s*\{([^}]+)\}\s*from\s*["\x27]@hugeicons/core-free-icons["\x27]',source)
- names=sorted(set(entry.strip().split(' as ')[0] for block in blocks for entry in block.split(',') if entry.strip()))
- if not 1<len(names)<=2000 or any(not re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$]*',name) for name in names):raise ValueError('Invalid icon inventory')
+ names=sorted(set(re.split(r'\s+as\s+',entry.strip())[0] for block in blocks for entry in block.split(',') if entry.strip()))
+ if not (2 if required else 0)<=len(names)<=2000 or any(not re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$]*',name) for name in names):raise ValueError('Invalid icon inventory')
  return names
+
+def icon_source(name):return name.startswith(('shell/src/','packages/ui/src/')) and name.endswith(('.ts','.tsx','.js','.jsx','.mjs','.cjs'))
 
 def request_parents(source,request):
  sha(source)
@@ -115,6 +118,7 @@ def prepare_manifest(source,request,api=None):
  collection_scope(configs['vitest.e2e.config.ts'].decode(),['tests/e2e/**/*.e2e.test.ts'])
  for name,entry in entries.items():
   if name.startswith('tests/') and name.endswith(('.test.ts','.test.tsx')) and (entry['type']!='blob' or entry['mode'] not in ('100644','100755')):raise ValueError('Unsupported tracked test mode')
+  if icon_source(name) and (entry['type']!='blob' or entry['mode'] not in ('100644','100755')):raise ValueError('Icon source mode differs')
  files=[n for n,e in entries.items() if e['type']=='blob' and e['mode'] in ('100644','100755')]
  unit=sorted(n for n in files if n.startswith('tests/') and not n.startswith('tests/e2e/') and n.endswith(('.test.ts','.test.tsx')))
  general=sorted(n for n in files if n.startswith('tests/e2e/') and n.endswith('.e2e.test.ts'))
@@ -123,7 +127,14 @@ def prepare_manifest(source,request,api=None):
   for name in names:
    if name not in general or name not in configs['.github/workflows/ci.yml'].decode():raise ValueError('Required Electron workflow scope changed')
  imports={n.rsplit('/',1)[1]:{'sha256':digest(content(n)),'mode':int(entries[n]['mode'][-3:],8)} for n in OPS}
- icons=icon_names(content('shell/src/lib/hugeicons.tsx').decode())
+ icons=set(icon_names(content('shell/src/lib/hugeicons.tsx').decode()))
+ icon_sources=[n for n in files if icon_source(n)]
+ if sum(entries[n]['size'] for n in icon_sources)>32*1024*1024:raise ValueError('Icon source inventory exceeds bound')
+ for name in icon_sources:
+  if entries[name]['size']:
+   icons.update(icon_names(content(name).decode(),required=False))
+   if len(icons)>2000:raise ValueError('Icon inventory exceeds bound')
+ icons=sorted(icons)
  packages={n:decode_json(content(n)) for n in ('package.json','shell/package.json')}
  lock=content('pnpm-lock.yaml',2*1024*1024)
  native=packages['package.json']['devDependencies'].get('@typescript/native','')
