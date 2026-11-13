@@ -656,7 +656,9 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
   /**
    * Repairs tabs an older runtime renamed from their internal name to their display name.
    * Identity requires the stored tab ID, the exact display name, and a managed pane; exited
-   * records additionally require their stored pane to be present and not held.
+   * records additionally require their stored pane to be present and not held, and may resume
+   * when an interrupted repair already restored the internal name on that tab ID. A failed
+   * rename skips only its own candidate.
    */
   async recoverRenamedTabs(
     sessionNameInput: string,
@@ -675,10 +677,16 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
     const claimedTabIds = new Set<number>();
     const matches = candidates.flatMap((candidate) => {
       const tab = tabsById.get(candidate.tabId);
-      if (!tab || existingNames.has(candidate.internalName) || claimedTabIds.has(candidate.tabId)) return [];
-      if (tab.name !== candidate.displayName || TAB_NAME.test(tab.name)) return [];
+      if (!tab || claimedTabIds.has(candidate.tabId)) return [];
+      // An interrupted earlier repair may already have restored this exited record's internal
+      // name on its stored tab ID; resume it under the same live-pane proof without renaming.
+      const alreadyRestored = candidate.requireLivePane && tab.name === candidate.internalName;
+      if (!alreadyRestored) {
+        if (existingNames.has(candidate.internalName)) return [];
+        if (tab.name !== candidate.displayName || TAB_NAME.test(tab.name)) return [];
+      }
       claimedTabIds.add(candidate.tabId);
-      return [candidate];
+      return [{ candidate, alreadyRestored }];
     });
     if (matches.length === 0) return {};
     const panes = await this.readStructuredJson(
@@ -687,17 +695,28 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
       binaryPath,
     );
     const recovered: Record<string, { tabId: number; paneId: string }> = {};
-    for (const candidate of matches) {
+    for (const { candidate, alreadyRestored } of matches) {
       const managedPanes = panes.filter((pane) => pane.tab_id === candidate.tabId && !pane.is_plugin);
       const primaryPane = candidate.requireLivePane
         ? managedPanes.find((pane) => `terminal_${pane.id}` === candidate.paneId && pane.is_held !== true)
         : managedPanes.find((pane) => pane.pane_title === candidate.internalName)
           ?? managedPanes.toSorted((left, right) => left.id - right.id)[0];
       if (!primaryPane) continue;
-      await this.run(
-        ["--session", sessionName, "action", "rename-tab", "--tab-id", String(candidate.tabId), candidate.internalName],
-        binaryPath,
-      );
+      if (!alreadyRestored) {
+        try {
+          await this.run(
+            ["--session", sessionName, "action", "rename-tab", "--tab-id", String(candidate.tabId), candidate.internalName],
+            binaryPath,
+          );
+        } catch (error) {
+          // Keep the repairs that succeeded; this candidate stays renamed and is retried on the next restore.
+          console.warn(
+            "[terminal-runtime] renamed tab repair failed",
+            error instanceof Error ? error.name : "unknown_error",
+          );
+          continue;
+        }
+      }
       recovered[candidate.internalName] = { tabId: candidate.tabId, paneId: `terminal_${primaryPane.id}` };
     }
     return recovered;

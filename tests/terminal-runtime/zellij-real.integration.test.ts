@@ -81,6 +81,9 @@ describe.runIf(available)("real bundled Zellij 0.44.3 integration", () => {
       internalName: secondName, displayName: "renamed", tabId: second.tabId, paneId: second.paneId, requireLivePane: true,
     }])).resolves.toEqual({ [secondName]: second });
     expect(await adapter.findTabByInternalName(sessionName, secondName)).toEqual(second);
+    await expect(adapter.recoverRenamedTabs(sessionName, [{
+      internalName: secondName, displayName: "renamed", tabId: second.tabId, paneId: second.paneId, requireLivePane: true,
+    }])).resolves.toEqual({ [secondName]: second });
     await adapter.closeTab(sessionName, second.tabId);
     expect(await adapter.findTabByInternalName(sessionName, secondName)).toBeUndefined();
   }, 30_000);

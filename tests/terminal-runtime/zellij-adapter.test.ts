@@ -288,6 +288,62 @@ describe("Zellij 0.44.3 structured runtime adapter", () => {
     expect(run.mock.calls.filter(([args]) => args.includes("list-tabs"))).toHaveLength(1);
   });
 
+  it("keeps repairs that succeeded when a later rename fails and resumes an already-restored exited tab", async () => {
+    const first = "matrix-tab-0123456789abcdef0123456789abcdef";
+    const second = "matrix-tab-fedcba9876543210fedcba9876543210";
+    const restored = "matrix-tab-00000000000000000000000000000003";
+    const run = vi.fn(async (args: string[]) => {
+      if (args.includes("list-tabs")) {
+        return JSON.stringify([
+          { tab_id: 7, name: "agent-a" },
+          { tab_id: 8, name: "agent-b" },
+          { tab_id: 9, name: restored },
+        ]);
+      }
+      if (args.includes("list-panes")) {
+        return JSON.stringify([
+          { id: 12, is_plugin: false, tab_id: 7, is_held: false },
+          { id: 13, is_plugin: false, tab_id: 8, is_held: false },
+          { id: 14, is_plugin: false, tab_id: 9, is_held: false },
+        ]);
+      }
+      if (args.includes("rename-tab") && args.includes(second)) throw new Error("rename failed");
+      return "";
+    });
+    const adapter = new ZellijCliRuntimeAdapter({ homePath: "/home/matrix", run });
+
+    await expect(adapter.recoverRenamedTabs("matrix-w-0123456789abcdef0123456789abcdef", [
+      { internalName: first, displayName: "agent-a", tabId: 7, paneId: "terminal_12", requireLivePane: true },
+      { internalName: second, displayName: "agent-b", tabId: 8, paneId: "terminal_13", requireLivePane: true },
+      { internalName: restored, displayName: "agent-c", tabId: 9, paneId: "terminal_14", requireLivePane: true },
+    ])).resolves.toEqual({
+      [first]: { tabId: 7, paneId: "terminal_12" },
+      [restored]: { tabId: 9, paneId: "terminal_14" },
+    });
+    expect(run.mock.calls.some(([args]) => args.includes("rename-tab") && args.includes(restored))).toBe(false);
+  });
+
+  it("does not resume an already-restored name on a different tab ID or a held pane", async () => {
+    const moved = "matrix-tab-0123456789abcdef0123456789abcdef";
+    const held = "matrix-tab-fedcba9876543210fedcba9876543210";
+    const run = vi.fn(async (args: string[]) => {
+      if (args.includes("list-tabs")) return JSON.stringify([{ tab_id: 7, name: moved }, { tab_id: 8, name: held }]);
+      if (args.includes("list-panes")) {
+        return JSON.stringify([
+          { id: 12, is_plugin: false, tab_id: 7, is_held: false },
+          { id: 13, is_plugin: false, tab_id: 8, is_held: true },
+        ]);
+      }
+      return "";
+    });
+    const adapter = new ZellijCliRuntimeAdapter({ homePath: "/home/matrix", run });
+
+    await expect(adapter.recoverRenamedTabs("matrix-w-0123456789abcdef0123456789abcdef", [
+      { internalName: moved, displayName: "agent-a", tabId: 5, paneId: "terminal_12", requireLivePane: true },
+      { internalName: held, displayName: "agent-b", tabId: 8, paneId: "terminal_13", requireLivePane: true },
+    ])).resolves.toEqual({});
+  });
+
   it("never claims a tab that already carries a managed internal name", async () => {
     const internalName = "matrix-tab-0123456789abcdef0123456789abcdef";
     const run = vi.fn(async (args: string[]) => {

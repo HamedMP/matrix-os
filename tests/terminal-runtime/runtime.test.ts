@@ -194,7 +194,8 @@ class FakeZellij implements ZellijRuntimeAdapter {
     const recovered: Record<string, { tabId: number; paneId: string }> = {};
     for (const candidate of candidates) {
       const tab = this.sessions.get(sessionName)?.get(candidate.tabId);
-      if (!tab || tab.name !== candidate.displayName) continue;
+      const resumable = candidate.requireLivePane && tab?.name === candidate.internalName;
+      if (!tab || (tab.name !== candidate.displayName && !resumable)) continue;
       if (candidate.requireLivePane && (tab.paneId !== candidate.paneId || tab.held)) continue;
       tab.name = candidate.internalName;
       recovered[candidate.internalName] = { tabId: candidate.tabId, paneId: tab.paneId };
@@ -1740,6 +1741,21 @@ describe("project-scoped terminal runtime", () => {
       const tabs = (await restarted.store.getRuntimeWorkspace(ctx.workspace.id))!.tabs;
       expect(tabs[ctx.tab.id]).toMatchObject({ status: "running", zellijTabId: ctx.internalTab.zellijTabId });
       expect(tabs[held.id]).toMatchObject({ status: "exited" });
+      await restarted.runtime.shutdown();
+    });
+
+    it("revives an exited tab whose name an interrupted repair already restored", async () => {
+      const ctx = await setup();
+      await ctx.runtime.renameTab(ctx.ref, { name: "agent-a", baseRevision: ctx.tab.revision });
+      await ctx.store.markTabExited(ctx.ref);
+      await ctx.runtime.shutdown();
+
+      const restarted = await restart(ctx.homePath, ctx.zellij);
+      expect((await restarted.store.getRuntimeWorkspace(ctx.workspace.id))!.tabs[ctx.tab.id]).toMatchObject({
+        status: "running",
+        zellijTabId: ctx.internalTab.zellijTabId,
+        zellijPaneId: ctx.internalTab.zellijPaneId,
+      });
       await restarted.runtime.shutdown();
     });
 
