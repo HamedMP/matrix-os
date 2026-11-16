@@ -3,6 +3,7 @@ import type {
   DesktopReleaseNotes,
   DesktopUpdateSnapshot,
 } from "../../../shared/desktop-update";
+import type { ReleaseNotesChannel } from "../../../shared/release-notes";
 import { diagnosticErrorKind } from "../lib/errors";
 import { invoke, onEvent } from "../lib/operator";
 import { whatsNewPreviewRequested } from "../features/updates/whats-new-preview";
@@ -13,6 +14,8 @@ interface DesktopUpdateState {
   whatsNewOpen: boolean;
   /** True while the installed release's What's New has not been acknowledged. */
   whatsNewUnseen: boolean;
+  /** The running build's release channel, once known. */
+  buildChannel: ReleaseNotesChannel | null;
   manualDialogOpen: boolean;
   installing: boolean;
   initialize: () => () => void;
@@ -29,6 +32,7 @@ export const useDesktopUpdate = create<DesktopUpdateState>()((set, get) => ({
   release: null,
   whatsNewOpen: false,
   whatsNewUnseen: false,
+  buildChannel: null,
   manualDialogOpen: false,
   installing: false,
 
@@ -58,6 +62,17 @@ export const useDesktopUpdate = create<DesktopUpdateState>()((set, get) => ({
           : { status: "checking" },
       }));
     });
+
+    void invoke("app:get-version", {})
+      .then((info) => {
+        const channel = info?.channel;
+        if (active && (channel === "stable" || channel === "beta" || channel === "canary" || channel === "dev")) {
+          set({ buildChannel: channel });
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn("[desktop-update] could not read the build channel:", diagnosticErrorKind(err));
+      });
 
     void Promise.all([
       invoke("update:get-state", {}),

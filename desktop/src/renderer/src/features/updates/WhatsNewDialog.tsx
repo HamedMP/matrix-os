@@ -207,8 +207,12 @@ export default function WhatsNewDialog({ catalog = BUNDLED_RELEASE_NOTES }: {
     (state) => state.whatsNewOpen && !state.manualDialogOpen,
   );
   const release: DesktopReleaseNotes | null = useDesktopUpdate((state) => state.release);
+  const buildChannel = useDesktopUpdate((state) => state.buildChannel);
   const close = useDesktopUpdate((state) => state.closeWhatsNew);
-  const entries = useMemo(() => whatsNewEntries(catalog, release), [catalog, release]);
+  const entries = useMemo(
+    () => whatsNewEntries(catalog, release, buildChannel),
+    [catalog, release, buildChannel],
+  );
 
   return (
     <Dialog open={open} onClose={close} width={980} title="What's New" top="8vh">

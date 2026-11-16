@@ -3,6 +3,7 @@ import {
   ReleaseNotesSchema,
   compareReleaseVersions,
   type ReleaseNotes,
+  type ReleaseNotesChannel,
 } from "../../../../shared/release-notes";
 
 export type WhatsNewEntry =
@@ -72,6 +73,15 @@ export function buildReleaseNotesCatalog(
   return [...byVersion.values()].sort(compareNewestFirst);
 }
 
+// Most stable first. A build lists entries from its own channel and from
+// more stable ones, never notes from a less stable channel.
+const CHANNEL_RANK: Record<ReleaseNotesChannel, number> = { stable: 0, beta: 1, canary: 2, dev: 3 };
+
+function channelOfVersion(version: string): ReleaseNotesChannel {
+  const prerelease = /^\d+\.\d+\.\d+-([0-9A-Za-z]+)/.exec(version)?.[1];
+  return prerelease === "beta" || prerelease === "canary" || prerelease === "dev" ? prerelease : "stable";
+}
+
 /**
  * History shown in What's New, newest first. An installed update without
  * structured notes keeps its markdown release body as its own entry.
@@ -79,9 +89,16 @@ export function buildReleaseNotesCatalog(
 export function whatsNewEntries(
   catalog: readonly ReleaseNotes[],
   release: DesktopReleaseNotes | null,
+  // The running build's channel; when unknown, the installed version decides,
+  // and with neither every entry is listed.
+  buildChannel: ReleaseNotesChannel | null = null,
 ): WhatsNewEntry[] {
   const installed = release ? releaseNotesForVersion(catalog, release.version) : null;
-  const entries: WhatsNewEntry[] = catalog.map((notes) => ({
+  const channel = buildChannel ?? (release ? channelOfVersion(release.version) : null);
+  const visible = channel === null
+    ? catalog
+    : catalog.filter((notes) => notes === installed || CHANNEL_RANK[notes.channel] <= CHANNEL_RANK[channel]);
+  const entries: WhatsNewEntry[] = visible.map((notes) => ({
     kind: "structured",
     // A channel entry takes the installed build's version so the dialog can
     // select it and mark it as the update that was just installed.

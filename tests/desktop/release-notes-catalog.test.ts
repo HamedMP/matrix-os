@@ -94,7 +94,7 @@ describe("release notes catalog", () => {
   });
 
   it("falls back to the update's markdown notes when its version has no structured notes", () => {
-    const catalog = buildReleaseNotesCatalog({ "/x/0.1.24.json": valid }, vi.fn());
+    const catalog = buildReleaseNotesCatalog({ "/x/0.1.24.json": { ...valid, channel: "stable" } }, vi.fn());
     const entries = whatsNewEntries(catalog, {
       version: "0.1.25",
       releaseDate: "2026-11-23T09:00:00.000Z",
@@ -148,6 +148,30 @@ describe("release notes catalog", () => {
       vi.fn(),
     );
     expect(releaseNotesForVersion(catalog, "0.1.24-canary.5")?.title).toBe("Exact");
+  });
+
+  it("hides entries from less stable channels unless the build is on that channel", () => {
+    const catalog = canaryCatalog();
+    const versions = (entries: ReturnType<typeof whatsNewEntries>) => entries.map((entry) => entry.version);
+    expect(versions(whatsNewEntries(catalog, null, "stable"))).toEqual(["0.1.29", "0.1.24"]);
+    expect(versions(whatsNewEntries(catalog, null, "beta"))).toEqual(["0.1.29", "0.1.24"]);
+    expect(versions(whatsNewEntries(catalog, null, "canary"))).toEqual(["0.1.24-canary", "0.1.29", "0.1.24"]);
+    expect(versions(whatsNewEntries(catalog, null, "dev"))).toEqual(["0.1.24-canary", "0.1.29", "0.1.24"]);
+    // Without a known build channel, the installed version decides it.
+    expect(versions(whatsNewEntries(catalog, { version: "0.1.29", notes: "" }))).toEqual(["0.1.29", "0.1.24"]);
+    expect(versions(whatsNewEntries(catalog, { version: "0.1.24-canary.7", notes: "" }))).toEqual([
+      "0.1.24-canary.7",
+      "0.1.29",
+      "0.1.24",
+    ]);
+    // Unknown channel and no installed release: show everything.
+    expect(versions(whatsNewEntries(catalog, null))).toEqual(["0.1.24-canary", "0.1.29", "0.1.24"]);
+  });
+
+  it("always keeps the entry for the installed release", () => {
+    const catalog = canaryCatalog();
+    const entries = whatsNewEntries(catalog, { version: "0.1.24-canary.7", notes: "" }, "stable");
+    expect(entries[0]).toMatchObject({ version: "0.1.24-canary.7", kind: "structured" });
   });
 
   it("orders history by release date, so a newer canary on an older base comes first", () => {

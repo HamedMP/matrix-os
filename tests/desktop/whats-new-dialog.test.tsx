@@ -67,6 +67,7 @@ describe("What's New dialog", () => {
       snapshot: { status: "disabled" },
       release: null,
       whatsNewOpen: false,
+      buildChannel: null,
       manualDialogOpen: false,
       installing: false,
     });
@@ -187,6 +188,27 @@ describe("What's New dialog", () => {
     await Promise.resolve();
 
     expect(useDesktopUpdate.getState().whatsNewOpen).toBe(true);
+    dispose();
+  });
+
+  it("hides canary notes on a stable build", async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === "update:get-state") return { status: "disabled" };
+      if (channel === "update:get-whats-new") return { release: null, shouldOpen: false };
+      if (channel === "app:get-version") return { version: "0.1.23", source: null, channel: "stable" };
+      return { ok: true };
+    });
+    vi.stubGlobal("operator", { invoke, on: vi.fn(() => vi.fn()) });
+
+    const dispose = useDesktopUpdate.getState().initialize();
+    await waitFor(() => expect(useDesktopUpdate.getState().buildChannel).toBe("stable"));
+    React.act(() => openWhatsNew());
+    renderDialog();
+
+    const rail = screen.getByRole("navigation", { name: "Releases" });
+    expect(within(rail).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "0.1.23StableNov 9 · WhatsApp + Matrix AI",
+    ]);
     dispose();
   });
 
