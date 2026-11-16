@@ -7,6 +7,7 @@ import { diagnosticErrorKind } from "../../lib/errors";
 import { invoke } from "../../lib/operator";
 import { useDesktopUpdate } from "../../stores/desktop-update";
 import { BUNDLED_RELEASE_NOTES, whatsNewEntries, type WhatsNewEntry } from "./release-notes-catalog";
+import { whatsNewPreviewRequested } from "./whats-new-preview";
 import { MarkdownReleaseBody, ReleaseHero, StructuredReleaseBody, tint } from "./WhatsNewRelease";
 
 const RELEASES_URL = "https://github.com/HamedMP/matrix-os/releases/tag/desktop-v";
@@ -207,7 +208,9 @@ export default function WhatsNewDialog({ catalog = BUNDLED_RELEASE_NOTES }: {
     (state) => state.whatsNewOpen && !state.manualDialogOpen,
   );
   const release: DesktopReleaseNotes | null = useDesktopUpdate((state) => state.release);
-  const buildChannel = useDesktopUpdate((state) => state.buildChannel);
+  const installedChannel = useDesktopUpdate((state) => state.buildChannel);
+  // Dev preview reviews every channel's notes; local dev builds report "stable".
+  const buildChannel = whatsNewPreviewRequested() ? "dev" : installedChannel;
   const close = useDesktopUpdate((state) => state.closeWhatsNew);
   const entries = useMemo(
     () => whatsNewEntries(catalog, release, buildChannel),
