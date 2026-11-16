@@ -15,6 +15,42 @@ function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+function timestamp(date: string | undefined): number | null {
+  if (!date) return null;
+  const value = Date.parse(date);
+  return Number.isNaN(value) ? null : value;
+}
+
+// Newest first by release date, then by version. Canary builds keep an old
+// base version (0.1.24-canary.<build> ships after 0.1.29), so the version
+// alone cannot order history. An entry without a date is the update that was
+// just installed, so it leads.
+function compareNewestFirst(
+  a: { version: string; date?: string },
+  b: { version: string; date?: string },
+): number {
+  const left = timestamp(a.date);
+  const right = timestamp(b.date);
+  if (left === null && right !== null) return -1;
+  if (right === null && left !== null) return 1;
+  if (left !== null && right !== null && left !== right) return right - left;
+  return compareReleaseVersions(b.version, a.version);
+}
+
+/**
+ * Notes for an installed version. An exact file wins; otherwise a channel
+ * entry such as `0.1.24-canary` covers every build `0.1.24-canary.<stamp>`,
+ * because canary build stamps are not known when the notes are written.
+ */
+export function releaseNotesForVersion(
+  catalog: readonly ReleaseNotes[],
+  version: string,
+): ReleaseNotes | null {
+  const exact = catalog.find((notes) => notes.version === version);
+  if (exact) return exact;
+  return catalog.find((notes) => notes.version.includes("-") && version.startsWith(`${notes.version}.`)) ?? null;
+}
+
 /** Validates bundled release-notes modules; invalid files are logged and skipped. */
 export function buildReleaseNotesCatalog(
   modules: Record<string, unknown>,
@@ -33,7 +69,7 @@ export function buildReleaseNotesCatalog(
     }
     byVersion.set(parsed.data.version, parsed.data);
   }
-  return [...byVersion.values()].sort((a, b) => compareReleaseVersions(b.version, a.version));
+  return [...byVersion.values()].sort(compareNewestFirst);
 }
 
 /**
@@ -44,21 +80,28 @@ export function whatsNewEntries(
   catalog: readonly ReleaseNotes[],
   release: DesktopReleaseNotes | null,
 ): WhatsNewEntry[] {
+  const installed = release ? releaseNotesForVersion(catalog, release.version) : null;
   const entries: WhatsNewEntry[] = catalog.map((notes) => ({
     kind: "structured",
-    version: notes.version,
+    // A channel entry takes the installed build's version so the dialog can
+    // select it and mark it as the update that was just installed.
+    version: release && notes === installed ? release.version : notes.version,
     notes,
   }));
-  if (release && !catalog.some((notes) => notes.version === release.version)) {
+  if (release && !installed) {
     entries.push({
       kind: "markdown",
       version: release.version,
       ...(release.releaseDate ? { date: release.releaseDate } : {}),
       markdown: release.notes,
     });
-    entries.sort((a, b) => compareReleaseVersions(b.version, a.version));
   }
-  return entries;
+  return entries.sort((a, b) =>
+    compareNewestFirst(
+      { version: a.version, date: a.kind === "structured" ? a.notes.date : a.date },
+      { version: b.version, date: b.kind === "structured" ? b.notes.date : b.date },
+    ),
+  );
 }
 
 // Release notes are bundled at build time so What's New works offline and for

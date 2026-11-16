@@ -9,6 +9,7 @@ import {
 import {
   BUNDLED_RELEASE_NOTES,
   buildReleaseNotesCatalog,
+  releaseNotesForVersion,
   whatsNewEntries,
 } from "../../desktop/src/renderer/src/features/updates/release-notes-catalog";
 import { resolveHighlightArt } from "../../desktop/src/renderer/src/features/updates/highlight-art";
@@ -24,9 +25,9 @@ const valid = {
 };
 
 describe("release notes schema", () => {
-  it("accepts the seeded 0.1.24 notes and defaults the locale to English", () => {
-    const seed = JSON.parse(readFileSync(join(process.cwd(), "release-notes/0.1.24.json"), "utf8"));
-    const parsed = ReleaseNotesSchema.parse(seed);
+  it("accepts the committed 0.1.29 notes and defaults the locale to English", () => {
+    const committed = JSON.parse(readFileSync(join(process.cwd(), "release-notes/0.1.29.json"), "utf8"));
+    const parsed = ReleaseNotesSchema.parse(committed);
     expect(parsed.title).toBe("Your agents, at a glance");
     expect(ReleaseNotesSchema.parse(valid).locale).toBe("en");
   });
@@ -105,6 +106,52 @@ describe("release notes catalog", () => {
     ]);
     expect(whatsNewEntries(catalog, { version: "0.1.24", notes: "ignored" })).toHaveLength(1);
     expect(whatsNewEntries(catalog, null)).toHaveLength(1);
+  });
+
+  // Canary builds are versioned <base>-canary.<build stamp> on an old base
+  // (0.1.24-canary.* ships after stable 0.1.29), and the stamp is unknown when
+  // the notes are written.
+  const canaryCatalog = () =>
+    buildReleaseNotesCatalog(
+      {
+        "/x/0.1.24.json": { ...valid, version: "0.1.24", channel: "stable", date: "2026-11-11T17:28:15Z" },
+        "/x/0.1.29.json": { ...valid, version: "0.1.29", channel: "stable", date: "2026-11-16T20:23:13Z" },
+        "/x/0.1.24-canary.json": { ...valid, version: "0.1.24-canary", date: "2026-11-16T21:29:26Z" },
+      },
+      vi.fn(),
+    );
+
+  it("shows the canary channel entry for any canary build of that base", () => {
+    const catalog = canaryCatalog();
+    expect(releaseNotesForVersion(catalog, "0.1.24-canary.20261117090000")?.version).toBe("0.1.24-canary");
+    expect(releaseNotesForVersion(catalog, "0.1.24")?.version).toBe("0.1.24");
+    expect(releaseNotesForVersion(catalog, "0.1.24-canaryx.1")).toBeNull();
+    expect(releaseNotesForVersion(catalog, "0.1.25-canary.1")).toBeNull();
+
+    const entries = whatsNewEntries(catalog, {
+      version: "0.1.24-canary.20261117090000",
+      notes: "## Canary\n\n- markdown body",
+    });
+    expect(entries.map((entry) => [entry.version, entry.kind])).toEqual([
+      ["0.1.24-canary.20261117090000", "structured"],
+      ["0.1.29", "structured"],
+      ["0.1.24", "structured"],
+    ]);
+  });
+
+  it("prefers an exact build file over the channel entry", () => {
+    const catalog = buildReleaseNotesCatalog(
+      {
+        "/x/0.1.24-canary.json": { ...valid, version: "0.1.24-canary", title: "Channel" },
+        "/x/0.1.24-canary.5.json": { ...valid, version: "0.1.24-canary.5", title: "Exact" },
+      },
+      vi.fn(),
+    );
+    expect(releaseNotesForVersion(catalog, "0.1.24-canary.5")?.title).toBe("Exact");
+  });
+
+  it("orders history by release date, so a newer canary on an older base comes first", () => {
+    expect(canaryCatalog().map((entry) => entry.version)).toEqual(["0.1.24-canary", "0.1.29", "0.1.24"]);
   });
 });
 
