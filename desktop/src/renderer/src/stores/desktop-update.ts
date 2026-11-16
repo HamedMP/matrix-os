@@ -11,6 +11,8 @@ interface DesktopUpdateState {
   snapshot: DesktopUpdateSnapshot;
   release: DesktopReleaseNotes | null;
   whatsNewOpen: boolean;
+  /** True while the installed release's What's New has not been acknowledged. */
+  whatsNewUnseen: boolean;
   manualDialogOpen: boolean;
   installing: boolean;
   initialize: () => () => void;
@@ -26,6 +28,7 @@ export const useDesktopUpdate = create<DesktopUpdateState>()((set, get) => ({
   snapshot: { status: "disabled" },
   release: null,
   whatsNewOpen: false,
+  whatsNewUnseen: false,
   manualDialogOpen: false,
   installing: false,
 
@@ -65,6 +68,7 @@ export const useDesktopUpdate = create<DesktopUpdateState>()((set, get) => ({
         set((state) => ({
           ...(!eventReceived ? { snapshot } : {}),
           release: whatsNew.release,
+          whatsNewUnseen: whatsNew.shouldOpen && Boolean(whatsNew.release),
           // Never close a What's New the user opened while this was loading.
           whatsNewOpen: state.whatsNewOpen || (whatsNew.shouldOpen && Boolean(whatsNew.release)),
         }));
@@ -112,7 +116,7 @@ export const useDesktopUpdate = create<DesktopUpdateState>()((set, get) => ({
 
   closeWhatsNew: () => {
     const release = get().release;
-    set({ whatsNewOpen: false });
+    set({ whatsNewOpen: false, whatsNewUnseen: false });
     if (!release) return;
     void invoke("update:acknowledge-whats-new", { version: release.version }).catch(
       (err: unknown) => {

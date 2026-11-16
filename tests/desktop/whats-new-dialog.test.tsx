@@ -190,4 +190,21 @@ describe("What's New dialog", () => {
     expect(whatsNewPreviewRequested({ DEV: false, VITE_MATRIX_DESKTOP_PREVIEW_WHATS_NEW: "1" })).toBe(false);
     expect(whatsNewPreviewRequested({ DEV: true })).toBe(false);
   });
+
+  it("marks an unacknowledged release as unseen until What's New is closed", async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === "update:get-state") return { status: "disabled" };
+      if (channel === "update:get-whats-new") {
+        return { release: { version: "0.1.24", notes: "" }, shouldOpen: true };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal("operator", { invoke, on: vi.fn(() => vi.fn()) });
+
+    const dispose = useDesktopUpdate.getState().initialize();
+    await waitFor(() => expect(useDesktopUpdate.getState().whatsNewUnseen).toBe(true));
+    useDesktopUpdate.getState().closeWhatsNew();
+    expect(useDesktopUpdate.getState().whatsNewUnseen).toBe(false);
+    dispose();
+  });
 });
