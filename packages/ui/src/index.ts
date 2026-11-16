@@ -198,7 +198,12 @@ export {
   useGettingStartedVisibility,
   useGettingStartedBlocker,
   useGettingStartedPopoverFocus,
+  useGettingStartedProgress,
+  usePublishGettingStartedProgress,
+  type GettingStartedProgress,
 } from "./getting-started-visibility.js";
+export { GettingStartedMenuSummary, GettingStartedPill } from "./getting-started-pill.js";
+export { gettingStartedNextStep, shouldShowGettingStartedPill } from "./getting-started-progress.js";
 export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from "./terminal/terminal-pane-request.js";
 
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";
@@ -319,7 +324,7 @@ export * from "./onboarding-widget/index.js";
 export * from "./get-started/index.js";
 export { FEATURE_FLAG_TIMEOUT_MS, subscribePostHogFlag, useFeatureFlag, type FeatureFlagListener, type FeatureFlagSource, type PostHogFlagClient } from "./feature-flags.js";
 
-export { DesktopTopBarActions, DesktopHelpMenu, DesktopViewMenu } from "./desktop-top-bar.js";
+export { DesktopTopBarActions, DesktopViewMenu } from "./desktop-top-bar.js";
 export { DesktopInboxMenu, DesktopActivityInbox } from "./desktop-agent-inbox.js";
 export { deriveAgentInbox, formatInboxTime, type AgentInboxItem, type AgentInboxModel, type AgentInboxTarget } from "./agent-inbox-model.js";
 export { BrowserSurface, createHostedBrowserSession, createBrowserSetupTransport } from "./browser/index.js";
