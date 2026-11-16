@@ -55,6 +55,26 @@ describe("agent inbox model", () => {
     expect(model.counts).toEqual({ all: 5, needs: 3, running: 1, done: 1 });
   });
 
+  it("moves failures and stalls older than a day out of Needs you so old runs do not inflate the badge", () => {
+    const model = deriveAgentInbox({
+      summary: summary({
+        attentionThreads: { items: [
+          thread("thread_fresh_fail", { status: "failed", attention: "failed", updatedAt: at(60) }),
+          thread("thread_old_fail", { status: "failed", attention: "failed", updatedAt: at(25 * 24 * 60) }),
+          thread("thread_old_stale", { status: "stale", updatedAt: at(3 * 24 * 60) }),
+          thread("thread_old_approval", { status: "waiting_for_approval", attention: "approval_required", updatedAt: at(5 * 24 * 60) }),
+        ], hasMore: false, limit: 20 },
+      }),
+    });
+    expect(model.items.map((item) => [item.key, item.group, item.pill])).toEqual([
+      ["thread:thread_fresh_fail", "needs", "Failed"],
+      ["thread:thread_old_approval", "needs", "Approval"],
+      ["thread:thread_old_stale", "done", "Stalled"],
+      ["thread:thread_old_fail", "done", "Failed"],
+    ]);
+    expect(model.counts.needs).toBe(2);
+  });
+
   it("never shows the generic run title when the terminal tab or project says more", () => {
     const linked = thread("thread_linked", { providerId: "claude", projectId: "matrix-os", terminalRef: { workspaceId: WS, tabId: TAB_A } });
     const projectOnly = thread("thread_project", { projectId: "matrix-os" });

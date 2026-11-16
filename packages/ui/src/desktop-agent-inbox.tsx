@@ -10,6 +10,7 @@ import {
   type AgentInboxAvatar, type AgentInboxGroup, type AgentInboxItem, type AgentInboxPill,
 } from "./agent-inbox-model.js";
 import type { TerminalTabFacts } from "./terminal-agents/attention.js";
+import { CODING_AGENT_ARTWORK, codingAgentArtworkSrc } from "./coding-agent-artwork.js";
 
 const colors: CSSProperties = {
   color: "var(--text-primary, var(--foreground))",
@@ -172,10 +173,14 @@ function ScopedActivityInbox({ load, terminalTabs, onOpenTask, onOpenTerminal, o
 
 function AgentInboxRow({ item, time, onOpen }: { item: AgentInboxItem; time: string; onOpen?: () => void }) {
   const avatar = AVATAR[item.avatar];
+  const artwork = item.avatar in CODING_AGENT_ARTWORK ? CODING_AGENT_ARTWORK[item.avatar as keyof typeof CODING_AGENT_ARTWORK] : undefined;
+  const [artFailed, setArtFailed] = useState(false);
   const body = <>
     <span aria-hidden="true" className="relative grid size-[30px] place-items-center rounded-lg text-[11px] font-bold"
-      style={{ background: avatar.background, color: avatar.color ?? "#fff", opacity: item.group === "done" ? 0.75 : 1 }}>
-      {item.avatar === "app" ? <Download size={13} /> : avatar.letter}
+      style={{ background: artwork?.background ?? avatar.background, color: avatar.color ?? "#fff", opacity: item.group === "done" ? 0.75 : 1 }}>
+      {item.avatar === "app" ? <Download size={13} /> : artwork && !artFailed
+        ? <img src={codingAgentArtworkSrc(artwork.src)} alt="" draggable={false} onError={() => setArtFailed(true)} className="size-[30px] rounded-lg object-cover" />
+        : avatar.letter}
       {item.group !== "done" ? <span className="absolute -bottom-[3px] -right-[3px] size-[11px] rounded-full border-2"
         style={{ background: item.pill === "Approval" || item.pill === "Failed" ? "#D64541" : STATUS_COLOR[item.group], borderColor: "var(--bg-surface, var(--card))" }} /> : null}
     </span>

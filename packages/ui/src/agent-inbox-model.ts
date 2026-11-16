@@ -33,6 +33,8 @@ export const AGENT_INBOX_GROUPS: readonly AgentInboxGroup[] = ["needs", "running
 /** Display bound per group; terminal facts alone may hold thousands of tabs. */
 export const MAX_AGENT_INBOX_GROUP_ITEMS = 30;
 const GENERIC_THREAD_TITLE = "coding agent run";
+/** A failure or stall nobody acted on for a day is history, not a request for the owner. */
+export const AGENT_INBOX_NEEDS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 type ThreadPlacement = { group: AgentInboxGroup; pill: AgentInboxPill } | null;
 
@@ -93,6 +95,7 @@ export function deriveAgentInbox(input: {
   for (const workspace of summary?.terminalWorkspaces.items ?? []) {
     for (const tab of workspace.tabs) tabNames.set(terminalFactsKey({ workspaceId: tab.workspaceId, tabId: tab.id }), tab.name);
   }
+  const serverNow = timeOf(summary?.serverTime);
   const projectLabel = (projectId: string | undefined) => (projectId ? projects.get(projectId) ?? projectId : undefined);
 
   const all: AgentInboxItem[] = [];
@@ -107,8 +110,11 @@ export function deriveAgentInbox(input: {
   for (const thread of threads) {
     if (seenThreads.has(thread.id)) continue;
     seenThreads.add(thread.id);
-    const placement = threadPlacement(thread);
-    if (!placement) continue;
+    const placed = threadPlacement(thread);
+    if (!placed) continue;
+    const expired = (placed.pill === "Failed" || placed.pill === "Stalled")
+      && serverNow > 0 && serverNow - timeOf(thread.updatedAt) > AGENT_INBOX_NEEDS_MAX_AGE_MS;
+    const placement = expired ? { ...placed, group: "done" as const } : placed;
     const provider = providers.get(thread.providerId);
     const providerName = provider?.displayName ?? thread.providerId;
     const terminalKey = thread.terminalRef ? terminalFactsKey(thread.terminalRef) : undefined;
