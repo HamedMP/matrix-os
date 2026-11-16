@@ -360,3 +360,4 @@ export { ProjectAgentContextPanel } from "./chat/ProjectAgentContextPanel.js";
 
 export { useProjectChatSlashSkills, useProjectSkillDraft, ProjectSkillDraftChips, type ProjectChatSlashScope } from "./chat/project-chat-slash-skills.js";
 export { DiscordIcon } from "./discord-icon.js";
+export { AgentLogo, isAgentLogoKind, type AgentLogoKind } from "./agent-logo.js";

@@ -29,7 +29,7 @@ export function ProjectLanding({ project, children, showMetadata = true, records
   const nowMs = useMinuteClock(active && showMetadata);
   const listStatus = records ? "ready" : loaded.loading ? "loading" : loaded.error ? "error" : "ready";
   return <div className="@container/project-landing flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
-    {showMetadata ? <header className={`${PROJECT_LANDING_CONTENT_CLASS} min-h-0 flex-1 overflow-y-auto pb-2 pt-[52px]`}>
+    {showMetadata ? <header className={`${PROJECT_LANDING_CONTENT_CLASS} min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] pb-2 pt-[52px]`}>
       <ProjectLandingHeader project={project} disabled={!actions.available || actions.pending} editButtonRef={editButtonRef}
         onEdit={() => actions.setDialog("edit")} onOpenFiles={() => { void actions.showInFiles(); }} />
       <DesktopProjectAgentContext projectId={project.id}
@@ -40,7 +40,7 @@ export function ProjectLanding({ project, children, showMetadata = true, records
     </header> : null}
     {/* Metadata owns spare height; the draft uses its content height and may
         shrink for scrollable provider guidance in a short window. */}
-    <div className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showMetadata ? "shrink" : "flex-1"}`}>{children}</div>
+    <div className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showMetadata ? "shrink [scrollbar-gutter:stable]" : "flex-1"}`}>{children}</div>
     {actions.dialog === "edit" ? <ProjectEditDialog project={project} returnFocusRef={editButtonRef} pending={actions.pending} error={actions.error} onClose={() => actions.setDialog(null)} onSave={actions.update} /> : null}
   </div>;
 }

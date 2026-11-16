@@ -5,7 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { AGENT_INBOX_PILL_STYLE } from "../desktop-agent-inbox.js";
 import { formatInboxTime, type AgentInboxGroup } from "../agent-inbox-model.js";
-import { CODING_AGENT_ARTWORK, codingAgentArtworkSrc } from "../coding-agent-artwork.js";
+import { AgentLogo } from "../agent-logo.js";
 import type { ChatNavigationRecord } from "../chat-navigation/projection.js";
 import { ChatComposerSelect } from "./composer/ChatComposerSelect.js";
 import {
@@ -140,18 +140,11 @@ function ConversationListBody({ projectName, status, rowCount, shown, query, now
 }
 
 function ConversationRow({ row, time, active, onOpen }: { row: ProjectConversationRow; time: string; active: boolean; onOpen?: () => void }) {
-  const artwork = row.artwork ? CODING_AGENT_ARTWORK[row.artwork] : undefined;
-  const [artFailed, setArtFailed] = useState(false);
   const subline = [row.agentLabel, time].filter(Boolean).join(" · ");
   const body = <>
-    <span aria-hidden="true" className="relative mt-0.5 grid size-[30px] place-items-center rounded-lg text-[11px] font-bold"
-      style={{ background: artwork?.background ?? "var(--bg-sunken, var(--muted))", color: artwork ? "#fff" : "var(--text-secondary, var(--foreground))", opacity: row.group === "done" ? 0.8 : 1 }}>
-      {artwork && !artFailed
-        ? <img src={codingAgentArtworkSrc(artwork.src)} alt="" draggable={false} onError={() => setArtFailed(true)} className="size-[30px] rounded-lg object-cover" />
-        : row.agentLabel.slice(0, 1)}
-      {row.group !== "done" ? <span data-status-dot={row.group} className={`absolute -bottom-[3px] -right-[3px] size-[11px] rounded-full border-2${row.group === "running" ? " motion-safe:animate-pulse" : ""}`}
-        style={{ background: row.pill === "Approval" || row.pill === "Failed" ? "#D64541" : STATUS_COLOR[row.group], borderColor: "var(--bg-surface, var(--card))" }} /> : null}
-    </span>
+    <span className="mt-0.5"><AgentLogo kind={row.artwork} label={row.agentLabel} dimmed={row.group === "done"}
+      badge={row.group !== "done" ? <span data-status-dot={row.group} className={`absolute -bottom-[3px] -right-[3px] size-[11px] rounded-full border-2${row.group === "running" ? " motion-safe:animate-pulse" : ""}`}
+        style={{ background: row.pill === "Approval" || row.pill === "Failed" ? "#D64541" : STATUS_COLOR[row.group], borderColor: "var(--bg-surface, var(--card))" }} /> : null} /></span>
     <span className="min-w-0">
       <span className="block truncate text-[13.5px] font-medium leading-snug" style={{ color: "var(--text-primary, var(--foreground))" }}>{row.title}</span>
       <span className="mt-0.5 block truncate text-xs" style={muted}>{subline}</span>

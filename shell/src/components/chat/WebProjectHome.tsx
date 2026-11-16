@@ -23,7 +23,7 @@ export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthori
   const previews = useMemo(() => new Map(conversations.map((chat) => [chat.id, chat.preview])), [conversations]);
   const snippetFor = useCallback((record: ChatNavigationRecord) => previews.get(record.chat.id), [previews]);
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto" data-slot="chat-project-home">
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]" data-slot="chat-project-home">
       <div className="mx-auto w-full max-w-[808px] px-6 pb-4 pt-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-hover)] text-foreground">
