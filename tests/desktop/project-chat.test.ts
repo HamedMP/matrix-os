@@ -438,9 +438,9 @@ describe("openCodingAgentThread", () => {
     }
   });
 
-  it("keeps the agent-thread route when the runtime has no canonical owner for the thread", async () => {
+  it.each(["notFound", "timeout", "server"] as const)("keeps the agent-thread route when the owner lookup ends in %s", async (category) => {
     const previous = useConnection.getState().api;
-    useConnection.setState({ api: { get: vi.fn(async () => { throw new AppError("notFound"); }), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } as never });
+    useConnection.setState({ api: { get: vi.fn(async () => { throw new AppError(category); }), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } as never });
     try {
       const loadThreadSnapshot = vi.fn(async () => undefined);
       useCodingAgentWorkspace.setState({ summary: summaryWithThreads(), status: "ready", loadThreadSnapshot });
