@@ -38,7 +38,7 @@ export const AGENT_INBOX_NEEDS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export type ThreadPlacement = { group: AgentInboxGroup; pill: AgentInboxPill } | null;
 
-export function threadPlacement(thread: AgentThreadSummary): ThreadPlacement {
+export function threadPlacement(thread: Pick<AgentThreadSummary, "status" | "attention">): ThreadPlacement {
   if (thread.status === "waiting_for_approval" || thread.attention === "approval_required") return { group: "needs", pill: "Approval" };
   if (thread.status === "waiting_for_input" || thread.attention === "input_required") return { group: "needs", pill: "Question" };
   if (thread.status === "failed" || thread.attention === "failed") return { group: "needs", pill: "Failed" };
