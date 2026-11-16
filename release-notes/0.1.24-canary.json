@@ -1,0 +1,20 @@
+{
+  "version": "0.1.24-canary",
+  "channel": "canary",
+  "date": "2026-11-16T21:29:26Z",
+  "locale": "en",
+  "title": "Canary: under the hood",
+  "shortTitle": "Canary fixes",
+  "summary": "The latest Canary builds after 0.1.29 carry behind-the-scenes work for upcoming desktop features.",
+  "highlights": [],
+  "items": [
+    {
+      "kind": "fixed",
+      "text": "The desktop app closes connections cleanly when you switch computers."
+    }
+  ],
+  "hidden": [
+    3422,
+    3446
+  ]
+}

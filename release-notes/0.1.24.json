@@ -1,78 +1,79 @@
 {
   "version": "0.1.24",
-  "channel": "canary",
-  "date": "2026-11-16",
+  "channel": "stable",
+  "date": "2026-11-11T17:28:15Z",
   "locale": "en",
-  "title": "Your agents, at a glance",
-  "shortTitle": "Agents everywhere",
-  "summary": "See which coding agents are running, done or waiting on you from anywhere in Matrix, and jump straight back into the right conversation.",
+  "title": "Terminals in their own window",
+  "shortTitle": "Terminal window",
+  "summary": "The desktop app gets a dedicated Terminal window, and you can share apps with your organization.",
   "highlights": [
     {
-      "tag": "Highlight",
-      "title": "Agent status everywhere",
-      "body": "Agents now report when they are working, finished or blocked. The status follows you across Desktop, Canvas and the desktop app, and the Inbox lists every agent that needs an answer.",
+      "tag": "New",
+      "title": "The Terminal window",
+      "body": "Open a Terminal window in the desktop app with terminals from every Matrix computer, plus local terminals on your own machine.",
       "surfaces": [
-        "web-desktop",
-        "web-canvas",
         "electron-desktop"
       ],
+      "art": "terminal",
+      "tone": "ink",
       "prs": [
-        3297,
-        3299
-      ],
-      "art": "agents",
-      "tone": "lime"
+        3250,
+        3251,
+        3252,
+        3253
+      ]
     },
     {
       "tag": "New",
-      "title": "Local terminals, same powers",
-      "body": "Terminals on your computer now get the same tabs, agent controls and status as your Matrix computer.",
-      "surfaces": [
-        "electron-desktop"
-      ],
+      "title": "Share apps with your organization",
+      "body": "Share an app with your organization. It runs on your computer, and teammates open it in the browser or the desktop app.",
+      "art": "agents",
+      "tone": "teal",
       "prs": [
-        3300
-      ],
-      "art": "terminal",
-      "tone": "ink"
-    },
-    {
-      "tag": "Mobile",
-      "title": "Notifications open the right chat",
-      "body": "Tap a notification on your phone and land in the exact conversation that sent it.",
-      "surfaces": [
-        "native-mobile"
-      ],
-      "art": "notification",
-      "tone": "sand"
+        3140,
+        3143,
+        3144,
+        3150,
+        3151,
+        3152,
+        3153,
+        3154
+      ]
     }
   ],
   "items": [
     {
       "kind": "new",
-      "text": "Set up GitHub from Settings on mobile with a device code, no copying tokens."
+      "text": "A private AI activity dashboard shows your agent history, including history from your Mac."
     },
     {
-      "kind": "new",
-      "text": "Mobile chat lists show whether each chat is running or waiting."
+      "kind": "fixed",
+      "text": "Links in the mobile terminal open in the browser."
     },
     {
       "kind": "improved",
-      "text": "Agents can be grouped under a parent agent, with templates and labels."
-    },
-    {
-      "kind": "fixed",
-      "text": "Shared chats stay available when the connection is slow."
-    },
-    {
-      "kind": "fixed",
-      "text": "The chat composer only warns about the model you actually picked."
+      "text": "Stronger protection for the web requests your Matrix computer makes."
     }
   ],
   "hidden": [
-    3386,
-    3284,
-    3408,
-    3295
+    3240,
+    3245,
+    3246,
+    3247,
+    3229,
+    3230,
+    3249,
+    3258,
+    3259,
+    3260,
+    3261,
+    3123,
+    3226,
+    3273,
+    3263,
+    3264,
+    3265,
+    3266,
+    3267
   ]
 }
