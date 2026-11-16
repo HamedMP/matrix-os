@@ -325,8 +325,8 @@ export * from "./get-started/index.js";
 export { FEATURE_FLAG_TIMEOUT_MS, subscribePostHogFlag, useFeatureFlag, type FeatureFlagListener, type FeatureFlagSource, type PostHogFlagClient } from "./feature-flags.js";
 
 export { DesktopTopBarActions, DesktopViewMenu } from "./desktop-top-bar.js";
-export { DesktopInboxMenu, DesktopActivityInbox } from "./desktop-agent-inbox.js";
-export { deriveAgentInbox, formatInboxTime, type AgentInboxItem, type AgentInboxModel, type AgentInboxTarget } from "./agent-inbox-model.js";
+export { DesktopInboxMenu, DesktopActivityInbox, AGENT_INBOX_PILL_STYLE } from "./desktop-agent-inbox.js";
+export { deriveAgentInbox, formatInboxTime, threadPlacement, type AgentInboxPill, type AgentInboxGroup, type ThreadPlacement, type AgentInboxItem, type AgentInboxModel, type AgentInboxTarget } from "./agent-inbox-model.js";
 export { BrowserSurface, createHostedBrowserSession, createBrowserSetupTransport } from "./browser/index.js";
 export type { BrowserSurfaceProps, BrowserSurfaceKind, BrowserStatus } from "./browser/index.js";
 export { BrowserPermissionCard } from "./browser-permission/BrowserPermissionCard.js";

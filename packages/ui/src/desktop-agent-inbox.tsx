@@ -40,7 +40,7 @@ const EMPTY_COPY: Record<Filter, string> = {
   all: "No agent activity yet.", needs: "Nothing needs you right now.", running: "No agents are running.", done: "No finished agents yet.",
 };
 const STATUS_COLOR: Record<AgentInboxGroup, string> = { needs: "#E0A12E", running: "#3BA55D", done: "var(--text-tertiary, #8a8780)" };
-const PILL_STYLE: Record<AgentInboxPill, CSSProperties> = {
+export const AGENT_INBOX_PILL_STYLE: Record<AgentInboxPill, CSSProperties> = {
   Approval: { background: "rgba(214,69,65,0.12)", color: "#C2413B" },
   Failed: { background: "rgba(214,69,65,0.12)", color: "#C2413B" },
   Question: { background: "rgba(224,161,46,0.16)", color: "#A86F0D" },
@@ -192,7 +192,7 @@ function AgentInboxRow({ item, time, onOpen }: { item: AgentInboxItem; time: str
     </span>
     <span className="flex flex-col items-end gap-1.5">
       {time ? <span className="whitespace-nowrap text-[11.5px]" style={muted}>{time}</span> : null}
-      <span className="whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-semibold" style={PILL_STYLE[item.pill]}>{item.pill}</span>
+      <span className="whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-semibold" style={AGENT_INBOX_PILL_STYLE[item.pill]}>{item.pill}</span>
     </span>
   </>;
   return onOpen
