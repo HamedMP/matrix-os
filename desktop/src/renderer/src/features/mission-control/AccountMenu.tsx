@@ -8,9 +8,8 @@ import {
   Settings,
   Sparkles,
 } from "@renderer/lib/hugeicons";
-import { GettingStartedMenuSummary, useGettingStartedProgress } from "@matrix-os/ui";
+import { DiscordIcon, GettingStartedMenuSummary, useGettingStartedProgress } from "@matrix-os/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import discordIconUrl from "../../../../../../shell/public/system-app-icons/v3/discord.svg";
 import { DesktopOrganizationMenuItems } from "./DesktopOrganizationMenuItems";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
@@ -155,7 +154,7 @@ function ReleaseAndCommunityRows({ whatsNew, onSelect }: { whatsNew?: AccountMen
     </DropdownMenu.Item> : null}
     <DropdownMenu.Item asChild>
       <a className={MENU_ROW_CLASS} style={{ color: "var(--text-primary)" }} href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer">
-        <span aria-hidden="true" className="size-3.5 shrink-0" style={{ background: "var(--text-tertiary)", mask: `url(${discordIconUrl}) center/contain no-repeat` }} />
+        <DiscordIcon size={14} className="shrink-0" style={{ color: "var(--text-tertiary)" }} />
         <span className="min-w-0 flex-1 truncate">Join Discord</span>
         <ExternalLink aria-hidden="true" size={12} style={{ color: "var(--text-tertiary)" }} />
       </a>

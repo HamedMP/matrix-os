@@ -10,7 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { GettingStartedMenuSummary, useGettingStartedProgress } from "@matrix-os/ui";
+import { DiscordIcon, GettingStartedMenuSummary, useGettingStartedProgress } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 import {
   CircleHelpIcon,
@@ -397,7 +397,7 @@ function TopBarAccountContent({ label, signingOut, onSignOut, onOpenSettings, on
     </> : null}
     <DropdownMenuPrimitive.Item asChild>
       <a className={row} href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer">
-        <span aria-hidden="true" className="size-3.5 shrink-0 bg-current" style={{ mask: `url(${getGatewayUrl()}/system-app-icons/v3/discord.svg) center/contain no-repeat` }} />
+        <DiscordIcon size={14} className="shrink-0" />
         <span className="flex-1">Join Discord</span><ExternalLinkIcon className="size-3" aria-hidden="true" />
       </a>
     </DropdownMenuPrimitive.Item>

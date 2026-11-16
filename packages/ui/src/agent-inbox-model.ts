@@ -112,9 +112,11 @@ export function deriveAgentInbox(input: {
     seenThreads.add(thread.id);
     const placed = threadPlacement(thread);
     if (!placed) continue;
-    const expired = (placed.pill === "Failed" || placed.pill === "Stalled")
-      && serverNow > 0 && serverNow - timeOf(thread.updatedAt) > AGENT_INBOX_NEEDS_MAX_AGE_MS;
-    const placement = expired ? { ...placed, group: "done" as const } : placed;
+    const expired = serverNow > 0 && serverNow - timeOf(thread.updatedAt) > AGENT_INBOX_NEEDS_MAX_AGE_MS;
+    // A day-old failure or stall is history; a "running" run silent for a day is stuck.
+    const placement: NonNullable<ThreadPlacement> = !expired ? placed
+      : placed.pill === "Failed" || placed.pill === "Stalled" ? { ...placed, group: "done" }
+        : placed.group === "running" ? { group: "done", pill: "Stalled" } : placed;
     const provider = providers.get(thread.providerId);
     const providerName = provider?.displayName ?? thread.providerId;
     const terminalKey = thread.terminalRef ? terminalFactsKey(thread.terminalRef) : undefined;

@@ -75,6 +75,22 @@ describe("agent inbox model", () => {
     expect(model.counts.needs).toBe(2);
   });
 
+  it("treats a run with no update for a day as stalled history, not running", () => {
+    const model = deriveAgentInbox({
+      summary: summary({
+        activeThreads: { items: [
+          thread("thread_live", { updatedAt: at(10) }),
+          thread("thread_zombie", { updatedAt: at(73 * 24 * 60) }),
+        ], hasMore: false, limit: 20 },
+      }),
+    });
+    expect(model.items.map((item) => [item.key, item.group, item.pill])).toEqual([
+      ["thread:thread_live", "running", "Running"],
+      ["thread:thread_zombie", "done", "Stalled"],
+    ]);
+    expect(model.counts.running).toBe(1);
+  });
+
   it("never shows the generic run title when the terminal tab or project says more", () => {
     const linked = thread("thread_linked", { providerId: "claude", projectId: "matrix-os", terminalRef: { workspaceId: WS, tabId: TAB_A } });
     const projectOnly = thread("thread_project", { projectId: "matrix-os" });

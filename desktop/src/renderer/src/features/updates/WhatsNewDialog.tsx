@@ -172,8 +172,8 @@ function WhatsNewContent({ entries, installedVersion, onClose }: {
 
   return (
     <div
-      className="grid grid-cols-1 overflow-hidden [--wn-art-mix:100%] [--wn-wash-mix:55%] sm:grid-cols-[220px_1fr] [[data-theme=dark]_&]:[--wn-art-mix:30%] [[data-theme=dark]_&]:[--wn-wash-mix:16%] [[data-theme=dark]_&]:[--wn-art-card:#302e2c] [[data-theme=dark]_&]:[--wn-art-line:#4a4744] [[data-theme=dark]_&]:[--wn-art-ink:#f2f0ec] [[data-theme=dark]_&]:[--wn-art-muted:#9b978f]"
-      style={{ height: "min(80vh, 680px)" }}
+      className="grid grid-cols-1 overflow-hidden rounded-[inherit] [--wn-art-mix:100%] [--wn-wash-mix:55%] sm:grid-cols-[220px_1fr] [[data-theme=dark]_&]:[--wn-art-mix:30%] [[data-theme=dark]_&]:[--wn-wash-mix:16%] [[data-theme=dark]_&]:[--wn-art-card:#302e2c] [[data-theme=dark]_&]:[--wn-art-line:#4a4744] [[data-theme=dark]_&]:[--wn-art-ink:#f2f0ec] [[data-theme=dark]_&]:[--wn-art-muted:#9b978f]"
+      style={{ height: "min(86vh, 820px)" }}
     >
       <ReleaseRail entries={entries} selected={entry?.version ?? ""} onSelect={setSelected} />
       <div className="relative min-h-0 overflow-y-auto" data-selectable>
@@ -218,7 +218,7 @@ export default function WhatsNewDialog({ catalog = BUNDLED_RELEASE_NOTES }: {
   );
 
   return (
-    <Dialog open={open} onClose={close} width={980} title="What's New" top="8vh">
+    <Dialog open={open} onClose={close} width={1120} title="What's New" top="6vh">
       <WhatsNewContent entries={entries} installedVersion={release?.version ?? null} onClose={close} />
     </Dialog>
   );
