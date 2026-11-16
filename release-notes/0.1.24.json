@@ -11,29 +11,68 @@
       "tag": "Highlight",
       "title": "Agent status everywhere",
       "body": "Agents now report when they are working, finished or blocked. The status follows you across Desktop, Canvas and the desktop app, and the Inbox lists every agent that needs an answer.",
-      "surfaces": ["web-desktop", "web-canvas", "electron-desktop"],
-      "prs": [3297, 3299]
+      "surfaces": [
+        "web-desktop",
+        "web-canvas",
+        "electron-desktop"
+      ],
+      "prs": [
+        3297,
+        3299
+      ],
+      "art": "agents",
+      "tone": "lime"
     },
     {
       "tag": "New",
       "title": "Local terminals, same powers",
       "body": "Terminals on your computer now get the same tabs, agent controls and status as your Matrix computer.",
-      "surfaces": ["electron-desktop"],
-      "prs": [3300]
+      "surfaces": [
+        "electron-desktop"
+      ],
+      "prs": [
+        3300
+      ],
+      "art": "terminal",
+      "tone": "ink"
     },
     {
       "tag": "Mobile",
       "title": "Notifications open the right chat",
       "body": "Tap a notification on your phone and land in the exact conversation that sent it.",
-      "surfaces": ["native-mobile"]
+      "surfaces": [
+        "native-mobile"
+      ],
+      "art": "notification",
+      "tone": "sand"
     }
   ],
   "items": [
-    { "kind": "new", "text": "Set up GitHub from Settings on mobile with a device code, no copying tokens." },
-    { "kind": "new", "text": "Mobile chat lists show whether each chat is running or waiting." },
-    { "kind": "improved", "text": "Agents can be grouped under a parent agent, with templates and labels." },
-    { "kind": "fixed", "text": "Shared chats stay available when the connection is slow." },
-    { "kind": "fixed", "text": "The chat composer only warns about the model you actually picked." }
+    {
+      "kind": "new",
+      "text": "Set up GitHub from Settings on mobile with a device code, no copying tokens."
+    },
+    {
+      "kind": "new",
+      "text": "Mobile chat lists show whether each chat is running or waiting."
+    },
+    {
+      "kind": "improved",
+      "text": "Agents can be grouped under a parent agent, with templates and labels."
+    },
+    {
+      "kind": "fixed",
+      "text": "Shared chats stay available when the connection is slow."
+    },
+    {
+      "kind": "fixed",
+      "text": "The chat composer only warns about the model you actually picked."
+    }
   ],
-  "hidden": [3386, 3284, 3408, 3295]
+  "hidden": [
+    3386,
+    3284,
+    3408,
+    3295
+  ]
 }

@@ -4,7 +4,9 @@ import type {
   ReleaseNotesItem,
   ReleaseNotesSurface,
 } from "../../../../shared/release-notes";
+import { resolveHighlightArt } from "./highlight-art";
 import { releaseNotesMediaUrl } from "./release-notes-catalog";
+import { HERO_WASH, HighlightArt } from "./WhatsNewArt";
 import ReleaseNotesMarkdown from "./ReleaseNotesMarkdown";
 
 const SURFACE_LABELS: Record<ReleaseNotesSurface, string> = {
@@ -32,7 +34,7 @@ export function ReleaseHero({ kicker, highlighted, title, lede }: {
   lede?: string;
 }) {
   return (
-    <header className="px-10 pt-9 pb-2">
+    <header className="px-10 pt-9 pb-2" style={{ background: HERO_WASH }}>
       <div className="flex items-center gap-2 text-[12.5px]" style={{ color: "var(--text-tertiary)" }}>
         {highlighted ? (
           <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full" style={{ background: "var(--highlight)" }} />
@@ -54,8 +56,13 @@ export function ReleaseHero({ kicker, highlighted, title, lede }: {
   );
 }
 
-function HighlightCard({ highlight, large }: { highlight: ReleaseNotesHighlight; large: boolean }) {
+function HighlightCard({ highlight, index, large }: {
+  highlight: ReleaseNotesHighlight;
+  index: number;
+  large: boolean;
+}) {
   const media = releaseNotesMediaUrl(highlight.media);
+  const { art, tone } = resolveHighlightArt(highlight, index);
   return (
     <article
       className="overflow-hidden rounded-[14px] border"
@@ -65,10 +72,12 @@ function HighlightCard({ highlight, large }: { highlight: ReleaseNotesHighlight;
         <img
           src={media}
           alt=""
-          className={`block w-full object-cover ${large ? "h-[220px]" : "h-[150px]"}`}
+          className={`block w-full object-cover ${large ? "h-[200px]" : "h-[140px]"}`}
           style={{ background: "var(--bg-surface)" }}
         />
-      ) : null}
+      ) : (
+        <HighlightArt art={art} tone={tone} large={large} />
+      )}
       <div className="px-5 pt-[18px] pb-5">
         {highlight.tag ? (
           <div className="text-[11px] font-semibold tracking-[0.04em] uppercase" style={{ color: "var(--highlight)" }}>
@@ -112,13 +121,13 @@ export function StructuredReleaseBody({ notes }: { notes: ReleaseNotes }) {
     <>
       {lead ? (
         <div className="mx-10 mt-[26px]">
-          <HighlightCard highlight={lead} large />
+          <HighlightCard highlight={lead} index={0} large />
         </div>
       ) : null}
       {rest.length > 0 ? (
         <div className="mx-10 mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-          {rest.map((highlight) => (
-            <HighlightCard key={highlight.title} highlight={highlight} large={false} />
+          {rest.map((highlight, index) => (
+            <HighlightCard key={highlight.title} highlight={highlight} index={index + 1} large={false} />
           ))}
         </div>
       ) : null}

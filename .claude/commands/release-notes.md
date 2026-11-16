@@ -80,7 +80,8 @@ body, which the dialog links as "Technical release notes".
          "title": "Agent status everywhere",
          "body": "Two sentences, written for the user.",
          "surfaces": ["web-desktop", "web-canvas", "electron-desktop"],
-         "media": "agent-status.webp",
+         "art": "agents",
+         "tone": "lime",
          "prs": [3297, 3299]
        }
      ],
@@ -89,9 +90,17 @@ body, which the dialog links as "Technical release notes".
    }
    ```
 
-   `media` is optional: a bare file name in `release-notes/media/` (webp,
-   png, jpg, or avif, ideally under 300 KB). Take screenshots from the live
-   running build, never mockups.
+   Give every highlight an illustration and a gradient tone:
+   - `art`: `agents` (agent status, runs, inbox), `terminal` (terminals,
+     CLI, shells), `notification` (alerts, mobile, chats that reach you),
+     `sync` (sharing, collaboration, sync), `shield` (security, fixes,
+     reliability), or `sparkle` (anything else new).
+   - `tone`: `lime`, `teal`, `sand`, or `ink`. Give neighbouring highlights
+     different tones; `ink` suits terminal and developer features.
+   Omitted values fall back by position, so set them explicitly. An optional
+   `media` image (a bare file name in `release-notes/media/`: webp, png, jpg,
+   or avif, ideally under 300 KB) replaces the illustration. Take screenshots
+   from the live running build, never mockups.
 5. **Validate.** `bun run release-notes:validate` (or
    `node scripts/release-notes/validate.mjs`). Fix every error.
 6. **Preview** when you can: run the Desktop dev build with

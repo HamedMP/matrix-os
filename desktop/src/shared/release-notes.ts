@@ -21,6 +21,10 @@ export const RELEASE_NOTES_SURFACES = [
   "native-mobile",
 ] as const;
 export const RELEASE_NOTES_ITEM_KINDS = ["new", "improved", "fixed"] as const;
+// Built-in illustrations and gradient tones for highlight cards. A bundled
+// `media` image, when present, wins over the illustration.
+export const RELEASE_NOTES_ART = ["agents", "terminal", "notification", "sparkle", "shield", "sync"] as const;
+export const RELEASE_NOTES_TONES = ["lime", "teal", "sand", "ink"] as const;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -34,6 +38,8 @@ export const ReleaseNotesHighlightSchema = z.strictObject({
     .refine((surfaces) => new Set(surfaces).size === surfaces.length, "surfaces must be unique")
     .optional(),
   media: z.string().regex(RELEASE_MEDIA_PATTERN).optional(),
+  art: z.enum(RELEASE_NOTES_ART).optional(),
+  tone: z.enum(RELEASE_NOTES_TONES).optional(),
   prs: z.array(z.number().int().positive()).max(50).optional(),
 });
 
@@ -63,6 +69,8 @@ export type ReleaseNotesHighlight = z.infer<typeof ReleaseNotesHighlightSchema>;
 export type ReleaseNotesItem = z.infer<typeof ReleaseNotesItemSchema>;
 export type ReleaseNotesSurface = (typeof RELEASE_NOTES_SURFACES)[number];
 export type ReleaseNotesChannel = (typeof RELEASE_NOTES_CHANNELS)[number];
+export type ReleaseNotesArt = (typeof RELEASE_NOTES_ART)[number];
+export type ReleaseNotesTone = (typeof RELEASE_NOTES_TONES)[number];
 
 function versionParts(version: string): { core: number[]; pre: string | null } {
   const [withoutBuild = ""] = version.split("+");

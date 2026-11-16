@@ -24,6 +24,8 @@ const catalog = buildReleaseNotesCatalog(
           title: "Agent status everywhere",
           body: "Agents now report when they are working.",
           surfaces: ["web-desktop", "electron-desktop"],
+          art: "agents",
+          tone: "lime",
         },
       ],
       items: [
@@ -98,6 +100,9 @@ describe("What's New dialog", () => {
     expect(within(dialog).queryByText("## raw")).toBeNull();
     expect(within(dialog).queryByText("3386")).toBeNull();
     expect(within(dialog).getByText("Canary channel")).toBeTruthy();
+    const art = dialog.querySelector('[data-highlight-art="agents"]');
+    expect(art?.getAttribute("data-tone")).toBe("lime");
+    expect(art?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("lists every release newest first and switches when one is picked", () => {

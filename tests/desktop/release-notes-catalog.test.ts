@@ -11,6 +11,7 @@ import {
   buildReleaseNotesCatalog,
   whatsNewEntries,
 } from "../../desktop/src/renderer/src/features/updates/release-notes-catalog";
+import { resolveHighlightArt } from "../../desktop/src/renderer/src/features/updates/highlight-art";
 
 const valid = {
   version: "0.1.24",
@@ -104,5 +105,27 @@ describe("release notes catalog", () => {
     ]);
     expect(whatsNewEntries(catalog, { version: "0.1.24", notes: "ignored" })).toHaveLength(1);
     expect(whatsNewEntries(catalog, null)).toHaveLength(1);
+  });
+});
+
+describe("highlight art", () => {
+  it("parses the built-in illustrations and tones and rejects unknown ones", () => {
+    const withArt = (extra: Record<string, unknown>) =>
+      ReleaseNotesSchema.safeParse({ ...valid, highlights: [{ title: "x", body: "y", ...extra }] });
+    const parsed = withArt({ art: "terminal", tone: "ink" });
+    expect(parsed.success && parsed.data.highlights[0]).toMatchObject({ art: "terminal", tone: "ink" });
+    expect(withArt({ art: "rocket" }).success).toBe(false);
+    expect(withArt({ tone: "purple" }).success).toBe(false);
+  });
+
+  it("keeps explicit choices and falls back by position", () => {
+    expect(resolveHighlightArt({ title: "x", body: "y", art: "shield", tone: "sand" }, 0)).toEqual({
+      art: "shield",
+      tone: "sand",
+    });
+    const fallback = [0, 1, 2, 3, 4].map((index) => resolveHighlightArt({ title: "x", body: "y" }, index));
+    expect(fallback).toEqual([0, 1, 2, 3, 4].map((index) => resolveHighlightArt({ title: "z", body: "w" }, index)));
+    expect(fallback.map((entry) => entry.tone)).toEqual(["lime", "teal", "sand", "ink", "lime"]);
+    expect(new Set(fallback.map((entry) => entry.art)).size).toBe(5);
   });
 });
