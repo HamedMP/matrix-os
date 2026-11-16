@@ -3,18 +3,40 @@
   "channel": "canary",
   "date": "2026-11-16T21:29:26Z",
   "locale": "en",
-  "title": "Canary: under the hood",
-  "shortTitle": "Canary fixes",
-  "summary": "The latest Canary builds after 0.1.29 carry behind-the-scenes work for upcoming desktop features.",
-  "highlights": [],
-  "items": [
+  "title": "Every agent, one inbox",
+  "shortTitle": "Agents inbox",
+  "summary": "A redesigned Agents inbox shows who needs you, a cleaner top bar keeps setup and help in one place, and What's New now keeps your full release history.",
+  "highlights": [
     {
-      "kind": "fixed",
-      "text": "The desktop app closes connections cleanly when you switch computers."
+      "tag": "Highlight",
+      "title": "The Agents inbox",
+      "body": "Your agents are grouped into Needs you, Running and Done, each with its real name and logo. Click one to open its exact chat or Terminal tab.",
+      "surfaces": ["web-desktop", "electron-desktop"],
+      "art": "agents",
+      "tone": "lime"
+    },
+    {
+      "tag": "Improved",
+      "title": "A cleaner top bar",
+      "body": "A setup progress pill opens the Getting started checklist and goes away once you're done. Discord, What's New and Getting started now live in your profile menu.",
+      "surfaces": ["web-desktop", "electron-desktop"],
+      "art": "sparkle",
+      "tone": "teal"
+    },
+    {
+      "tag": "New",
+      "title": "What's New, with history",
+      "body": "See what changed in each update, and browse every past release from the profile menu. A dot tells you when there's something you haven't seen.",
+      "surfaces": ["electron-desktop"],
+      "art": "notification",
+      "tone": "sand"
     }
   ],
-  "hidden": [
-    3422,
-    3446
-  ]
+  "items": [
+    {
+      "kind": "improved",
+      "text": "Agent failures older than a day leave Needs you, so the badge only counts what still matters."
+    }
+  ],
+  "hidden": [3445, 3422, 3446]
 }
