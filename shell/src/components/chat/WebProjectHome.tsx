@@ -2,16 +2,21 @@
 
 import { useMemo } from "react";
 import { ProjectConversationList, useMinuteClock, type ChatAgentClient } from "@matrix-os/ui";
+import { FixtureProjectBoard, ProjectViewSwitch, boardPreferencesKey, type ProjectHomeView } from "@matrix-os/ui/project-board";
 import { FolderOpen } from "@/lib/hugeicons";
 import type { RenameableConversation } from "./ChatTitleRename";
 import { WebProjectAgentContext } from "./WebProjectAgentContext";
+import { projectBoardStorage } from "./project-home-view";
 import { useWebProjectHistory, type ChatRunStatusChange } from "./useWebProjectHistory";
 import type { WebProject } from "./web-projects";
 
 const NO_CONVERSATIONS: readonly RenameableConversation[] = [];
 
-/** Web Desktop project home, matching Electron Desktop: slim header, agent configuration, one row per Chat. */
-export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthority, conversations = NO_CONVERSATIONS, historyIncomplete = false, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active = true }: {
+/**
+ * Web Desktop project home, matching Electron Desktop: slim header, agent configuration, one row per Chat.
+ * The Board view shows the project's task board (prototype data until the task routes land).
+ */
+export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthority, conversations = NO_CONVERSATIONS, historyIncomplete = false, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active = true, view = "overview", onViewChange }: {
   project: WebProject;
   gatewayUrl: string;
   identity: string;
@@ -30,6 +35,46 @@ export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthori
   botClient?: ChatAgentClient;
   onSelectChat?: (chatId: string) => void;
   active?: boolean;
+  view?: ProjectHomeView;
+  onViewChange?: (view: ProjectHomeView) => void;
+}) {
+  if (view === "board") {
+    return <div className="flex min-h-0 flex-1 flex-col" data-slot="chat-project-board">
+      <ProjectHomeHeader name={project.name} view={view} onViewChange={onViewChange} className="px-5 pb-3 pt-5" />
+      <FixtureProjectBoard key={`${identity}/${project.id}`} cacheKey={`${identity}/${project.id}`} preferencesKey={boardPreferencesKey("web", project.id)} storage={projectBoardStorage()} active={active} />
+    </div>;
+  }
+  return <WebProjectOverview project={project} gatewayUrl={gatewayUrl} identity={identity} isCurrentAuthority={isCurrentAuthority}
+    conversations={conversations} historyIncomplete={historyIncomplete} historyRefreshKey={historyRefreshKey} historyRunStatusChange={historyRunStatusChange}
+    knownChatIds={knownChatIds} botClient={botClient} onSelectChat={onSelectChat} active={active} onViewChange={onViewChange} />;
+}
+
+function ProjectHomeHeader({ name, view, onViewChange, className }: { name: string; view: ProjectHomeView; onViewChange?: (view: ProjectHomeView) => void; className?: string }) {
+  return <div className={`flex min-w-0 items-center gap-2.5 ${className ?? ""}`}>
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-hover)] text-foreground">
+      <FolderOpen size={17} aria-hidden />
+    </span>
+    <h1 className="min-w-0 truncate text-[20px] font-medium leading-7 text-foreground" style={{ fontFamily: "var(--font-heading)" }}>
+      {name}
+    </h1>
+    {onViewChange ? <div className="ml-auto"><ProjectViewSwitch view={view} onChange={onViewChange} /></div> : null}
+  </div>;
+}
+
+function WebProjectOverview({ project, gatewayUrl, identity, isCurrentAuthority, conversations, historyIncomplete, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active, onViewChange }: {
+  project: WebProject;
+  gatewayUrl: string;
+  identity: string;
+  isCurrentAuthority?: () => boolean;
+  conversations: readonly RenameableConversation[];
+  historyIncomplete: boolean;
+  historyRefreshKey?: number;
+  historyRunStatusChange?: ChatRunStatusChange;
+  knownChatIds?: ReadonlySet<string>;
+  botClient?: ChatAgentClient;
+  onSelectChat?: (chatId: string) => void;
+  active: boolean;
+  onViewChange?: (view: ProjectHomeView) => void;
 }) {
   const nowMs = useMinuteClock(active);
   const listed = useMemo(() => conversations.flatMap((chat) => chat.canonicalRecord ? [chat.canonicalRecord] : []), [conversations]);
@@ -39,14 +84,7 @@ export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthori
   return (
     <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]" data-slot="chat-project-home">
       <div className="mx-auto w-full max-w-[808px] px-6 pb-4 pt-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-hover)] text-foreground">
-            <FolderOpen size={17} aria-hidden />
-          </span>
-          <h1 className="min-w-0 truncate text-[20px] font-medium leading-7 text-foreground" style={{ fontFamily: "var(--font-heading)" }}>
-            {project.name}
-          </h1>
-        </div>
+        <ProjectHomeHeader name={project.name} view="overview" onViewChange={onViewChange} />
         <WebProjectAgentContext project={project} gatewayUrl={gatewayUrl} identity={identity} isCurrentAuthority={isCurrentAuthority} />
         {/* No snippet: the navigation projection carries no message excerpt, only the title. */}
         <ProjectConversationList projectName={project.name} records={history.records} status={status} nowMs={nowMs}
