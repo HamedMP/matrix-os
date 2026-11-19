@@ -12,7 +12,7 @@ import {
   StartTaskResponseSchema, TaskIdSchema, TaskResponseSchema, UpdateTaskBodySchema,
   type CreateTaskBody, type ListTasksQuery, type MoveTaskBody, type ProjectTask, type StartTaskBody,
   type TaskActivity, type TaskComment, type TaskSession, type UpdateTaskBody,
-} from "./project-tasks.js";
+} from "#project-tasks";
 
 export const PROJECT_TASK_CLIENT_ERROR_CODES = [
   ...PROJECT_TASK_ERROR_CODES, "unauthorized", "unavailable", "timeout", "invalid_response",
