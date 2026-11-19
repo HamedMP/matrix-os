@@ -83,7 +83,13 @@ export function useProjectBoard(client: ProjectBoardClient, options: { includeAr
 
   useEffect(() => {
     void refresh();
-    return client.subscribe(() => { void refresh(); });
+    // A burst of change signals (one poll can carry several) costs one refetch.
+    let queued = false;
+    return client.subscribe(() => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; void refresh(); });
+    });
   }, [client, refresh, reloadKey]);
 
   useEffect(() => {

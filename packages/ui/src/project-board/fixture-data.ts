@@ -1,6 +1,6 @@
 import type { ActorRef, BoardMember, ProjectTask, TaskActivity, TaskComment, TaskSession } from "./types.js";
 
-/** Prototype seed data: invented people and work, chosen to exercise every card state. */
+/** Test seed data: invented people and work, chosen to exercise every card state. */
 
 export const FIXTURE_PROJECT_ID = "proj_prototype";
 export const FIXTURE_TASK_KEY = "MOS";

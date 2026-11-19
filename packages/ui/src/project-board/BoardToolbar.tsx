@@ -25,7 +25,7 @@ export function BoardToolbar({ view, onViewChange, filter, onFilterChange, label
   labels: readonly string[];
   members: readonly BoardMember[];
   onNewTask(): void;
-  /** Surface-provided extras, for example the prototype data pill. */
+  /** Surface-provided extras. */
   accessory?: ReactNode;
 }) {
   const update = (patch: Partial<BoardFilter>) => onFilterChange({ ...filter, ...patch });

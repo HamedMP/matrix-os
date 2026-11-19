@@ -22,7 +22,7 @@ export interface ProjectBoardProps {
   /** Where layout and filters are remembered; omit to keep them for this mount only. */
   preferencesKey?: string;
   storage?: PreferenceStorage;
-  /** Surface extras in the toolbar, for example the prototype data pill. */
+  /** Surface extras in the toolbar. */
   accessory?: ReactNode;
   /** Shown in the empty state when the owner has a Linear connection. */
   onImportLinear?: () => void;

@@ -43,7 +43,7 @@ const FIXTURE_ATTACHABLE: readonly AttachableSession[] = [
   { ref: "term.tws_fixture.tt_loose_1", kind: "terminal", title: "main · dev server" },
 ];
 
-/** In-memory `ProjectBoardClient` for the UI prototype and tests. Nothing leaves the page. */
+/** In-memory `ProjectBoardClient` for tests. Nothing leaves the page; no shipped surface uses it. */
 export function createFixtureProjectBoardClient(options: FixtureProjectBoardOptions = {}): FixtureProjectBoardClient {
   const latencyMs = options.latencyMs ?? 150;
   const now = options.now ?? Date.now;

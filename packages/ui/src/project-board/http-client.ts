@@ -89,7 +89,8 @@ interface RequestOptions<T> {
  */
 export function createHttpProjectBoardClient(options: HttpProjectBoardClientOptions): ProjectBoardClient {
   if (!isProjectBoardSlug(options.projectSlug)) throw new TypeError("invalid project slug");
-  const fetcher = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  // Every call below passes `signal: AbortSignal.timeout(...)`.
+  const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
   const gateway = options.gatewayUrl.replace(/\/+$/, "");
   const slug = options.projectSlug;
   const tasks = projectTasksPath(slug);
