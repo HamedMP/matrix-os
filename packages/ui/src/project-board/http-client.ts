@@ -19,6 +19,11 @@ export interface HttpProjectBoardClientOptions {
 }
 
 const PROJECT_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Whether a project slug can address the board routes; `createHttpProjectBoardClient` throws otherwise. */
+export function isProjectBoardSlug(slug: string): boolean {
+  return PROJECT_SLUG.test(slug);
+}
 const REQUEST_TIMEOUT_MS = 10_000;
 /** 500 tasks with full descriptions stay under this; anything larger is refused. */
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
@@ -83,7 +88,7 @@ interface RequestOptions<T> {
  * from polling `/api/workspace/events` while anyone is subscribed.
  */
 export function createHttpProjectBoardClient(options: HttpProjectBoardClientOptions): ProjectBoardClient {
-  if (!PROJECT_SLUG.test(options.projectSlug)) throw new TypeError("invalid project slug");
+  if (!isProjectBoardSlug(options.projectSlug)) throw new TypeError("invalid project slug");
   const fetcher = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
   const gateway = options.gatewayUrl.replace(/\/+$/, "");
   const slug = options.projectSlug;

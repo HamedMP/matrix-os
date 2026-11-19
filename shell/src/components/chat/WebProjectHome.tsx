@@ -2,8 +2,12 @@
 
 import { useMemo } from "react";
 import { ProjectConversationList, useMinuteClock, type ChatAgentClient } from "@matrix-os/ui";
-import { FixtureProjectBoard, ProjectViewSwitch, boardPreferencesKey, type ProjectHomeView } from "@matrix-os/ui/project-board";
+import {
+  ProjectBoard, ProjectViewSwitch, boardPreferencesKey, createHttpProjectBoardClient, isProjectBoardSlug, taskSessionTarget,
+  type ProjectHomeView, type TaskSession,
+} from "@matrix-os/ui/project-board";
 import { FolderOpen } from "@/lib/hugeicons";
+import { openTerminalSession } from "@/lib/terminal-session-open";
 import type { RenameableConversation } from "./ChatTitleRename";
 import { WebProjectAgentContext } from "./WebProjectAgentContext";
 import { projectBoardStorage } from "./project-home-view";
@@ -14,7 +18,7 @@ const NO_CONVERSATIONS: readonly RenameableConversation[] = [];
 
 /**
  * Web Desktop project home, matching Electron Desktop: slim header, agent configuration, one row per Chat.
- * The Board view shows the project's task board (prototype data until the task routes land).
+ * The Board view shows the project's task board from the gateway's task routes.
  */
 export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthority, conversations = NO_CONVERSATIONS, historyIncomplete = false, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active = true, view = "overview", onViewChange }: {
   project: WebProject;
@@ -41,12 +45,28 @@ export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthori
   if (view === "board") {
     return <div className="flex min-h-0 flex-1 flex-col" data-slot="chat-project-board">
       <ProjectHomeHeader name={project.name} view={view} onViewChange={onViewChange} className="px-5 pb-3 pt-5" />
-      <FixtureProjectBoard key={`${identity}/${project.id}`} cacheKey={`${identity}/${project.id}`} preferencesKey={boardPreferencesKey("web", project.id)} storage={projectBoardStorage()} active={active} />
+      <WebProjectBoard key={`${identity}/${project.id}`} gatewayUrl={gatewayUrl} project={project} onSelectChat={onSelectChat} active={active} />
     </div>;
   }
   return <WebProjectOverview project={project} gatewayUrl={gatewayUrl} identity={identity} isCurrentAuthority={isCurrentAuthority}
     conversations={conversations} historyIncomplete={historyIncomplete} historyRefreshKey={historyRefreshKey} historyRunStatusChange={historyRunStatusChange}
     knownChatIds={knownChatIds} botClient={botClient} onSelectChat={onSelectChat} active={active} onViewChange={onViewChange} />;
+}
+
+/** The project's board over the owner's gateway. Chats open in this Chats window; terminals in the durable Terminal window. */
+function WebProjectBoard({ gatewayUrl, project, onSelectChat, active }: {
+  gatewayUrl: string; project: WebProject; onSelectChat?: (chatId: string) => void; active: boolean;
+}) {
+  const client = useMemo(() => isProjectBoardSlug(project.slug) ? createHttpProjectBoardClient({ gatewayUrl, projectSlug: project.slug }) : null,
+    [gatewayUrl, project.slug]);
+  const openSession = (session: TaskSession) => {
+    const target = taskSessionTarget(session.ref);
+    if (target?.kind === "chat") onSelectChat?.(target.chatId);
+    else if (target?.kind === "terminal") openTerminalSession(`${target.workspaceId}:${target.tabId}`);
+  };
+  if (!client) return <p role="alert" className="px-5 py-16 text-center text-[13px] text-muted-foreground">This project's board isn't available.</p>;
+  return <ProjectBoard client={client} preferencesKey={boardPreferencesKey("web", project.id)} storage={projectBoardStorage()} active={active}
+    onOpenSession={openSession} />;
 }
 
 function ProjectHomeHeader({ name, view, onViewChange, className }: { name: string; view: ProjectHomeView; onViewChange?: (view: ProjectHomeView) => void; className?: string }) {
