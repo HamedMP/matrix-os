@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useMemo, useState } from "react";
-import { rollUpTaskAgentStatus, sortTasksForList, taskKey, type TaskListColumn, type TaskListSort } from "./board-model.js";
+import { rollUpTaskAgentStatus, sortTasksForList, type TaskListColumn, type TaskListSort } from "./board-model.js";
 import { actorName, formatRelative } from "./board-format.js";
 import { ActorAvatar, AgentStatusBadge, LabelChip, PriorityIcon, PullRequestBadge, StatusIcon } from "./board-primitives.js";
 import { focusRing, tone } from "./board-style.js";
@@ -19,8 +19,8 @@ const COLUMNS: ReadonlyArray<{ id: TaskListColumn | null; label: string; classNa
 ];
 
 /** The same tasks as the board, as a sortable table. */
-export function BoardList({ tasks, keyPrefix, members, nowMs, onOpenTask }: {
-  tasks: readonly ProjectTask[]; keyPrefix: string; members: readonly BoardMember[]; nowMs: number; onOpenTask(task: ProjectTask): void;
+export function BoardList({ tasks, members, nowMs, onOpenTask }: {
+  tasks: readonly ProjectTask[]; members: readonly BoardMember[]; nowMs: number; onOpenTask(task: ProjectTask): void;
 }) {
   const [sort, setSort] = useState<TaskListSort>({ column: "status", direction: "asc" });
   const rows = useMemo(() => sortTasksForList(tasks, sort), [tasks, sort]);
@@ -48,7 +48,7 @@ export function BoardList({ tasks, keyPrefix, members, nowMs, onOpenTask }: {
       <tbody>
         {rows.map((task) => {
           const agent = rollUpTaskAgentStatus(task.sessions);
-          const key = taskKey(keyPrefix, task.number);
+          const key = task.key;
           return <tr key={task.id} className="group hover:bg-[var(--bg-hover)]" data-task-id={task.id}>
             <td className="border-b px-2 py-2 font-mono text-[12px]" style={{ ...tone.border, ...tone.muted }}>{key}</td>
             <td className="border-b px-2 py-1.5" style={tone.border}>

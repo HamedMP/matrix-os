@@ -1,45 +1,8 @@
 import { rollUpTerminalStatus } from "../terminal-agents/attention.js";
 import {
-  BOARD_COLUMN_STATUSES, TASK_PRIORITY_WEIGHT, TASK_STATUSES,
+  BOARD_COLUMN_STATUSES, TASK_PRIORITY_WEIGHT, TASK_STATUSES, rankBetween,
   type ActorRef, type ProjectTask, type TaskAgentStatus, type TaskPriority, type TaskSession, type TaskStatus,
 } from "./types.js";
-
-// ---------------------------------------------------------------------------
-// Ranks: fractional indexes over base-62 digits, compared as plain strings.
-// A rank never ends in the zero digit, so there is always room between two.
-
-const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-/** Ranks are bounded so a pathological insert pattern cannot grow them forever. */
-export const MAX_RANK_LENGTH = 128;
-
-function midpoint(low: string, high: string | null): string {
-  if (high !== null) {
-    let shared = 0;
-    while ((low[shared] ?? "0") === high[shared]) shared += 1;
-    if (shared > 0) return high.slice(0, shared) + midpoint(low.slice(shared), high.slice(shared));
-  }
-  const lowDigit = low ? DIGITS.indexOf(low[0]!) : 0;
-  const highDigit = high !== null ? DIGITS.indexOf(high[0]!) : DIGITS.length;
-  if (highDigit - lowDigit > 1) return DIGITS[Math.round((lowDigit + highDigit) / 2)]!;
-  if (high !== null && high.length > 1) return high.slice(0, 1);
-  return DIGITS[lowDigit]! + midpoint(low.slice(1), null);
-}
-
-function assertRank(rank: string): void {
-  if (rank.length === 0 || rank.length > MAX_RANK_LENGTH || rank.endsWith("0") || [...rank].some((digit) => !DIGITS.includes(digit))) {
-    throw new RangeError("invalid_rank");
-  }
-}
-
-/** A rank that sorts after `before` and before `after`; `null` means the column's open end. */
-export function rankBetween(before: string | null, after: string | null): string {
-  if (before !== null) assertRank(before);
-  if (after !== null) assertRank(after);
-  if (before !== null && after !== null && before >= after) throw new RangeError("rank_order");
-  const rank = midpoint(before ?? "", after);
-  if (rank.length > MAX_RANK_LENGTH) throw new RangeError("rank_exhausted");
-  return rank;
-}
 
 function byRank(a: ProjectTask, b: ProjectTask): number {
   if (a.rank !== b.rank) return a.rank < b.rank ? -1 : 1;
@@ -129,11 +92,7 @@ export function boardFilterIsActive(filter: BoardFilter): boolean {
     || filter.assignees.length > 0 || filter.search.trim() !== "" || filter.showCanceled || filter.showArchived;
 }
 
-export function taskKey(prefix: string, number: number): string {
-  return `${prefix}-${number}`;
-}
-
-export function matchesBoardFilter(task: ProjectTask, filter: BoardFilter, keyPrefix: string): boolean {
+export function matchesBoardFilter(task: ProjectTask, filter: BoardFilter): boolean {
   if (task.archivedAt !== null && !filter.showArchived) return false;
   if (task.status === "canceled" && !filter.showCanceled && !filter.statuses.includes("canceled")) return false;
   if (filter.statuses.length > 0 && !filter.statuses.includes(task.status)) return false;
@@ -142,7 +101,7 @@ export function matchesBoardFilter(task: ProjectTask, filter: BoardFilter, keyPr
   if (filter.assignees.length > 0 && !filter.assignees.includes(task.assignee ?? "unassigned")) return false;
   const search = filter.search.trim().toLowerCase();
   if (!search) return true;
-  const haystack = [task.title, taskKey(keyPrefix, task.number), task.externalLink?.key ?? "", task.branch ?? "", ...task.labels];
+  const haystack = [task.title, task.key, task.externalLink?.key ?? "", task.branch ?? "", ...task.labels];
   return haystack.some((value) => value.toLowerCase().includes(search));
 }
 

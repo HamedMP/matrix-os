@@ -21,7 +21,6 @@ export interface BoardColumnsProps {
   columns: Columns;
   /** Columns to draw, normally the five board statuses; `canceled` joins when it is filtered in. */
   statuses: readonly TaskStatus[];
-  keyPrefix: string;
   members: readonly BoardMember[];
   nowMs: number;
   /** Every task on the board, for subtask and blocker counts. */
@@ -49,7 +48,7 @@ function containerOf(ids: ColumnIds, statuses: readonly TaskStatus[], id: string
  * The kanban columns. Pointer drags reorder within and between columns; on a
  * focused card, Alt plus an arrow key does the same one step at a time.
  */
-export function BoardColumns({ columns, statuses, keyPrefix, members, nowMs, allTasks, onOpenTask, onMoveTask, onQuickCreate }: BoardColumnsProps) {
+export function BoardColumns({ columns, statuses, members, nowMs, allTasks, onOpenTask, onMoveTask, onQuickCreate }: BoardColumnsProps) {
   const [dragIds, setDragIds] = useState<ColumnIds | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -137,7 +136,7 @@ export function BoardColumns({ columns, statuses, keyPrefix, members, nowMs, all
           {(ids[status] ?? []).map((id) => {
             const task = byId[id];
             if (!task) return null;
-            return <SortableTaskCard key={id} task={task} keyPrefix={keyPrefix} members={members} nowMs={nowMs}
+            return <SortableTaskCard key={id} task={task} members={members} nowMs={nowMs}
               subtaskCount={counts[task.id] ?? 0} openBlockerCount={openBlockers(task)} describedBy={instructionsId}
               onOpen={() => onOpenTask(task)} onKeyDown={onCardKeyDown(task)} />;
           })}
@@ -145,7 +144,7 @@ export function BoardColumns({ columns, statuses, keyPrefix, members, nowMs, all
       </BoardColumn>)}
     </BoardScrollRow>
     <DragOverlay dropAnimation={null}>
-      {activeTask ? <TaskCard task={activeTask} keyPrefix={keyPrefix} members={members} nowMs={nowMs} overlay
+      {activeTask ? <TaskCard task={activeTask} members={members} nowMs={nowMs} overlay
         subtaskCount={counts[activeTask.id] ?? 0} openBlockerCount={openBlockers(activeTask)} /> : null}
     </DragOverlay>
   </DndContext>;

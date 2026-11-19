@@ -2,7 +2,7 @@
 
 import { GitBranch, Link2, MessageSquare, ListTree, Ban } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, Ref } from "react";
-import { rollUpTaskAgentStatus, taskKey } from "./board-model.js";
+import { rollUpTaskAgentStatus } from "./board-model.js";
 import { formatDue } from "./board-format.js";
 import { ActorAvatar, AgentStatusBadge, LabelChip, PriorityIcon, PullRequestBadge } from "./board-primitives.js";
 import { tone } from "./board-style.js";
@@ -12,7 +12,6 @@ const MAX_CARD_LABELS = 3;
 
 export interface TaskCardProps {
   task: ProjectTask;
-  keyPrefix: string;
   members: readonly BoardMember[];
   nowMs: number;
   /** Open subtasks under this card. */
@@ -33,10 +32,10 @@ export interface TaskCardProps {
 
 /** One board card: key, title and the facts a person scans for, laid out the same in every column. */
 export function TaskCard({
-  task, keyPrefix, members, nowMs, subtaskCount = 0, openBlockerCount = 0, onOpen, onKeyDown, overlay, placeholder, cardRef, style, dragHandleProps, describedBy,
+  task, members, nowMs, subtaskCount = 0, openBlockerCount = 0, onOpen, onKeyDown, overlay, placeholder, cardRef, style, dragHandleProps, describedBy,
 }: TaskCardProps) {
   const agent = rollUpTaskAgentStatus(task.sessions);
-  const key = taskKey(keyPrefix, task.number);
+  const key = task.key;
   const labels = task.labels.slice(0, MAX_CARD_LABELS);
   const hiddenLabels = task.labels.length - labels.length;
   const due = task.dueAt && task.status !== "done" && task.status !== "canceled" ? formatDue(task.dueAt, nowMs) : null;

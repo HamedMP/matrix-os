@@ -4,15 +4,14 @@ import { ExternalLink, GitBranch, GitPullRequestCreate, Link2, Plus } from "luci
 import type { ReactNode } from "react";
 import { DatePicker } from "../date-picker/DatePicker.js";
 import { fromDateKey, toDateKey } from "../date-picker/date-key.js";
-import { taskKey } from "./board-model.js";
 import { BoardPicker, type BoardPickerOption } from "./BoardPicker.js";
 import { actorName, pullRequestDescription } from "./board-format.js";
 import { ActorAvatar, LabelChip, PriorityIcon, PullRequestBadge, StatusIcon } from "./board-primitives.js";
 import { focusRing, secondaryButtonClass, tone } from "./board-style.js";
-import type { TaskGitSummary, UpdateTaskInput } from "./client.js";
+import type { UpdateTaskInput } from "./client.js";
 import {
   TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL,
-  type ActorRef, type BoardMember, type ProjectTask, type TaskPriority, type TaskStatus,
+  type ActorRef, type BoardMember, type ProjectTask, type TaskGitSummary, type TaskPriority, type TaskStatus,
 } from "./types.js";
 
 const fieldTrigger = `flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-[var(--bg-hover)] aria-expanded:bg-[var(--bg-hover)] ${focusRing}`;
@@ -39,12 +38,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   </section>;
 }
 
-export function TaskDetailRail({ task, allTasks, members, keyPrefix, boardLabels, git, linearConnected,
+export function TaskDetailRail({ task, allTasks, members, boardLabels, git, linearConnected,
   onUpdate, onStatusChange, onOpenTask, onCreatePullRequest, busy }: {
   task: ProjectTask;
   allTasks: readonly ProjectTask[];
   members: readonly BoardMember[];
-  keyPrefix: string;
   boardLabels: readonly string[];
   git: TaskGitSummary | null;
   linearConnected: boolean;
@@ -56,7 +54,7 @@ export function TaskDetailRail({ task, allTasks, members, keyPrefix, boardLabels
 }) {
   const others = allTasks.filter((candidate) => candidate.id !== task.id);
   const taskOption = (candidate: ProjectTask): BoardPickerOption => ({
-    value: candidate.id, label: `${taskKey(keyPrefix, candidate.number)} ${candidate.title}`, icon: <StatusIcon status={candidate.status} />,
+    value: candidate.id, label: `${candidate.key} ${candidate.title}`, icon: <StatusIcon status={candidate.status} />,
   });
   const byId = Object.fromEntries(allTasks.map((candidate) => [candidate.id, candidate]));
   const parent = task.parentTaskId ? byId[task.parentTaskId] : undefined;
@@ -109,14 +107,14 @@ export function TaskDetailRail({ task, allTasks, members, keyPrefix, boardLabels
       </Field>
       <Field label="Blocked by">
         <div className="flex flex-col">
-          {blockers.map((blocker) => <TaskLink key={blocker.id} task={blocker} keyPrefix={keyPrefix} onOpen={onOpenTask} />)}
+          {blockers.map((blocker) => <TaskLink key={blocker.id} task={blocker} onOpen={onOpenTask} />)}
           <BoardPicker multiple label="Blocked by" value={task.blockedBy} options={others.map(taskOption)} triggerClassName={fieldTrigger}
             onChange={(blockedBy) => onUpdate({ blockedBy })}
             trigger={<span style={tone.muted}>{blockers.length ? "Edit blockers" : "None"}</span>} />
         </div>
       </Field>
       {subtasks.length > 0 ? <Field label="Subtasks">
-        <div className="flex flex-col">{subtasks.map((subtask) => <TaskLink key={subtask.id} task={subtask} keyPrefix={keyPrefix} onOpen={onOpenTask} />)}</div>
+        <div className="flex flex-col">{subtasks.map((subtask) => <TaskLink key={subtask.id} task={subtask} onOpen={onOpenTask} />)}</div>
       </Field> : null}
     </Section>
 
@@ -160,10 +158,10 @@ export function TaskDetailRail({ task, allTasks, members, keyPrefix, boardLabels
   </aside>;
 }
 
-function TaskLink({ task, keyPrefix, onOpen }: { task: ProjectTask; keyPrefix: string; onOpen(task: ProjectTask): void }) {
+function TaskLink({ task, onOpen }: { task: ProjectTask; onOpen(task: ProjectTask): void }) {
   return <button type="button" onClick={() => onOpen(task)} className={`flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] ${focusRing}`}>
     <StatusIcon status={task.status} />
-    <span className="shrink-0 font-mono text-[11.5px]" style={tone.muted}>{taskKey(keyPrefix, task.number)}</span>
+    <span className="shrink-0 font-mono text-[11.5px]" style={tone.muted}>{task.key}</span>
     <span className="truncate text-[13px]">{task.title}</span>
   </button>;
 }

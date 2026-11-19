@@ -117,11 +117,11 @@ export function buildFixtureSeed(nowMs: number): FixtureSeed {
     const position = perColumn[seed.status] = (perColumn[seed.status] ?? -1) + 1;
     const branch = seed.branch ? taskBranchName(FIXTURE_TASK_KEY, seed.number, seed.title) : null;
     return {
-      id: id(seed.number), projectId: FIXTURE_PROJECT_ID, number: seed.number, title: seed.title, description: seed.description ?? "",
+      id: id(seed.number), projectId: FIXTURE_PROJECT_ID, number: seed.number, key: `${FIXTURE_TASK_KEY}-${seed.number}`, title: seed.title, description: seed.description ?? "",
       status: seed.status, priority: seed.priority ?? "none", rank: `${SEED_RANK_DIGITS[position * 2]}V`,
       assignee: seed.assignee ?? null, labels: seed.labels ?? [], parentTaskId: seed.parent ? id(seed.parent) : null,
       blockedBy: (seed.blockedBy ?? []).map(id), dueAt: seed.dueInDays === undefined ? null : at(-24 * seed.dueInDays),
-      branch, externalLink: seed.linear ? { provider: "linear", key: seed.linear, url: `https://linear.app/example/issue/${seed.linear}` } : null,
+      worktreeId: null, branch, externalLink: seed.linear ? { provider: "linear", key: seed.linear, url: `https://linear.app/example/issue/${seed.linear}` } : null,
       pullRequest: seed.pullRequest ? { ...seed.pullRequest, url: `https://github.com/example/project/pull/${seed.pullRequest.number}` } : null,
       sessions: (seed.sessions ?? []).map((session, index) => ({
         ...session, role: index === 0 ? "main" : "extra",
@@ -133,7 +133,7 @@ export function buildFixtureSeed(nowMs: number): FixtureSeed {
     };
   });
   const comments = SEED_COMMENTS.map((comment, index): TaskComment => ({
-    id: `comment_fixture_${index}`, taskId: id(comment.task), author: comment.author, body: comment.body, createdAt: at(comment.ageHours), editedAt: null,
+    id: `tcm_fixture_${index}`, taskId: id(comment.task), author: comment.author, body: comment.body, createdAt: at(comment.ageHours), editedAt: null,
   }));
   let seq = 0;
   const activity: TaskActivity[] = [];

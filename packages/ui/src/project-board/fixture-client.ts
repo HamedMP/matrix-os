@@ -1,18 +1,18 @@
-import { rankBetween } from "./board-model.js";
 import {
-  ProjectBoardRequestError, TaskConflictError,
-  type AttachableSession, type CreateTaskInput, type ListTasksQuery, type MoveTaskInput, type ProjectBoardClient, type ProjectBoardEvent,
-  type StartSessionInput, type TaskGitSummary, type UpdateTaskInput,
+  ProjectBoardRequestError, TaskAgentWorkingError, TaskConflictError,
+  type CreateTaskInput, type ListTasksOptions, type MoveTaskInput, type ProjectBoardClient, type ProjectBoardEvent,
+  type StartSessionInput, type UpdateTaskInput,
 } from "./client.js";
 import {
   FIXTURE_MEMBERS, FIXTURE_OWNER, FIXTURE_PROJECT_ID, FIXTURE_TASK_KEY, buildFixtureSeed, taskBranchName,
 } from "./fixture-data.js";
 import {
-  TASK_PRIORITY_LABEL, TASK_STATUS_LABEL,
-  type ActorRef, type BoardSettings, type ProjectTask, type TaskActivity, type TaskActivityKind, type TaskComment, type TaskSession,
+  TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, rankBetween,
+  type ActorRef, type AttachableSession, type BoardSettings, type TaskGitSummary, type ProjectTask, type TaskActivity, type TaskActivityKind, type TaskComment, type TaskSession,
 } from "./types.js";
 
 export interface FixtureProjectBoardClient extends ProjectBoardClient {
+  readonly projectId: string;
   /** While on, every mutation fails with a generic error after the usual latency. */
   setSimulateFailure(on: boolean): void;
   readonly simulatingFailure: boolean;
@@ -58,6 +58,10 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
   const requestIds: Array<{ requestId: string; taskId: string }> = [];
   const actor: ActorRef = FIXTURE_OWNER;
   const attachable = options.empty ? [] : FIXTURE_ATTACHABLE;
+  let settings: BoardSettings = {
+    projectId: FIXTURE_PROJECT_ID, taskKey: FIXTURE_TASK_KEY, linearConnected: true,
+    automation: { startMovesToInProgress: true, prOpenMovesToReview: true, prMergeMovesToDone: true },
+  };
 
   const wait = () => new Promise<void>((resolve) => { setTimeout(resolve, latencyMs); });
   const stamp = () => new Date(now()).toISOString();
@@ -120,7 +124,7 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
     get simulatingFailure() { return simulatingFailure; },
     setSimulateFailure(on) { simulatingFailure = on; },
 
-    async listTasks(query: ListTasksQuery = {}) {
+    async listTasks(query: ListTasksOptions = {}) {
       await wait();
       return clone(tasks.filter((task) => query.includeArchived || task.archivedAt === null));
     },
@@ -141,10 +145,10 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
         const number = tasks.reduce((highest, task) => Math.max(highest, task.number), 0) + 1;
         const created = stamp();
         const task: ProjectTask = {
-          id: nextId("task"), projectId: FIXTURE_PROJECT_ID, number, title, description: input.description ?? "", status,
+          id: nextId("task"), projectId: FIXTURE_PROJECT_ID, number, key: `${settings.taskKey}-${number}`, title, description: input.description ?? "", status,
           priority: input.priority ?? "none", rank: input.afterTaskId ? rankAfter(status, input.afterTaskId) : rankFor(status, undefined),
-          assignee: input.assignee ?? null, labels: [...(input.labels ?? [])], parentTaskId: null, blockedBy: [], dueAt: null,
-          branch: null, pullRequest: null, externalLink: null, sessions: [], commentCount: 0, createdBy: actor,
+          assignee: input.assignee ?? null, labels: [...(input.labels ?? [])], parentTaskId: input.parentTaskId ?? null, blockedBy: [], dueAt: input.dueAt ?? null,
+          worktreeId: null, branch: null, pullRequest: null, externalLink: null, sessions: [], commentCount: 0, createdBy: actor,
           createdAt: created, updatedAt: created, archivedAt: null, revision: 1,
         };
         tasks = [...tasks, task];
@@ -180,6 +184,8 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
     moveTask(taskId, input: MoveTaskInput) {
       return mutation(() => {
         const task = find(taskId);
+        const closing = (input.status === "done" || input.status === "canceled") && task.status !== input.status;
+        if (closing && !input.force && task.sessions.some((session) => session.agentStatus === "working")) throw new TaskAgentWorkingError();
         return setStatus(task, input.status, rankFor(input.status, taskId, input.afterTaskId, input.beforeTaskId));
       });
     },
@@ -213,7 +219,7 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
         const text = body.trim().slice(0, 10_000);
         if (!text) throw new ProjectBoardRequestError("A comment can't be empty.");
         if (comments.length >= MAX_COMMENTS) comments = comments.slice(1);
-        const comment: TaskComment = { id: nextId("comment"), taskId, author: actor, body: text, createdAt: stamp(), editedAt: null };
+        const comment: TaskComment = { id: nextId("tcm"), taskId, author: actor, body: text, createdAt: stamp(), editedAt: null };
         comments = [...comments, comment];
         const next = replace({ ...task, commentCount: task.commentCount + 1, updatedAt: stamp(), revision: task.revision + 1 });
         emit({ type: "task.comment_added", taskId, revision: next.revision });
@@ -273,7 +279,10 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
     async getGitSummary(taskId): Promise<TaskGitSummary> {
       await wait();
       const task = find(taskId);
-      return { branch: task.branch, dirty: task.status === "in_progress", ahead: task.branch ? 3 : 0, behind: task.branch ? 1 : 0, changedFiles: task.branch ? 7 : 0, prStatus: "ok" };
+      return {
+        branch: task.branch, dirty: task.status === "in_progress", ahead: task.branch ? 3 : 0, behind: task.branch ? 1 : 0,
+        changedFiles: task.branch ? 7 : 0, pullRequest: task.pullRequest, prStatus: "ok",
+      };
     },
 
     createPullRequest(taskId) {
@@ -300,10 +309,28 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
 
     async getSettings(): Promise<BoardSettings> {
       await wait();
-      return {
-        projectId: FIXTURE_PROJECT_ID, taskKey: FIXTURE_TASK_KEY, linearConnected: true,
-        automation: { startMovesToInProgress: true, prOpenMovesToReview: true, prMergeMovesToDone: true },
-      };
+      return clone(settings);
+    },
+
+    updateSettings(input) {
+      return mutation(() => {
+        settings = { ...settings, taskKey: input.taskKey ?? settings.taskKey, automation: { ...settings.automation, ...input.automation } };
+        return settings;
+      });
+    },
+
+    detachSession(taskId, ref) {
+      return mutation(() => {
+        const task = find(taskId);
+        const session = task.sessions.find((candidate) => candidate.ref === ref);
+        if (!session) return task;
+        const sessions = task.sessions.filter((candidate) => candidate.ref !== ref)
+          .map((candidate, index) => ({ ...candidate, role: index === 0 ? "main" as const : "extra" as const }));
+        const next = replace({ ...task, sessions, updatedAt: stamp(), revision: task.revision + 1 });
+        log(taskId, "session_detached", `Detached ${session.title}`);
+        emit({ type: "task.updated", taskId, revision: next.revision });
+        return next;
+      });
     },
 
     subscribe(listener) {

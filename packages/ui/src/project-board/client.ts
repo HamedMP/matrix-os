@@ -1,62 +1,20 @@
+import type { z } from "zod/v4";
 import type {
-  ActorRef, BoardMember, BoardSettings, ProjectTask, TaskActivity, TaskComment, TaskPriority, TaskSession, TaskStatus,
+  CreateTaskBodySchema, MoveTaskBodySchema, ProjectTaskErrorCode, StartTaskBody, UpdateTaskBodySchema,
+} from "@matrix-os/contracts/project-tasks";
+import type {
+  AttachableSession, BoardMember, BoardSettings, ProjectTask, TaskActivity, TaskComment, TaskGitSummary, TaskSession,
 } from "./types.js";
 
-export interface CreateTaskInput {
-  title: string;
-  description?: string;
-  status?: TaskStatus;
-  priority?: TaskPriority;
-  assignee?: ActorRef | null;
-  labels?: readonly string[];
-  /** Places the new card directly after this one; otherwise it goes to the top of the column. */
-  afterTaskId?: string;
-  /** Lets a retry after a lost response return the same task instead of a duplicate. */
-  clientRequestId: string;
-}
+// Parsed shapes, so actor fields keep their `user:`/`agent:`/`system:` types.
+export type CreateTaskInput = z.infer<typeof CreateTaskBodySchema>;
+export type UpdateTaskInput = Omit<z.infer<typeof UpdateTaskBodySchema>, "baseRevision">;
+export type MoveTaskInput = z.infer<typeof MoveTaskBodySchema>;
+export type StartSessionInput = Pick<StartTaskBody, "kind" | "harness" | "worktree" | "message">;
+export type UpdateBoardSettingsInput = Partial<Pick<BoardSettings, "taskKey">> & { automation?: Partial<BoardSettings["automation"]> };
 
-export interface UpdateTaskInput {
-  title?: string;
-  description?: string;
-  priority?: TaskPriority;
-  assignee?: ActorRef | null;
-  labels?: readonly string[];
-  dueAt?: string | null;
-  parentTaskId?: string | null;
-  blockedBy?: readonly string[];
-}
-
-export interface MoveTaskInput {
-  status: TaskStatus;
-  /** Neighbours in the target column after the move; both absent means an empty column. */
-  afterTaskId?: string;
-  beforeTaskId?: string;
-}
-
-export interface ListTasksQuery {
+export interface ListTasksOptions {
   includeArchived?: boolean;
-}
-
-export interface StartSessionInput {
-  kind: "chat" | "terminal";
-  harness?: string;
-}
-
-/** A chat or terminal tab in the project that is not yet bound to a task. */
-export interface AttachableSession {
-  ref: string;
-  kind: "chat" | "terminal";
-  title: string;
-}
-
-export interface TaskGitSummary {
-  branch: string | null;
-  dirty: boolean;
-  ahead: number;
-  behind: number;
-  changedFiles: number;
-  /** `unavailable` when `gh` is missing or signed out on the owner's computer. */
-  prStatus: "ok" | "unavailable";
 }
 
 /** Thrown for a lost optimistic-concurrency race; carries the server's copy. */
@@ -67,11 +25,19 @@ export class TaskConflictError extends Error {
   }
 }
 
+/** Thrown when closing a task while one of its agents is working and the move did not pass `force`. */
+export class TaskAgentWorkingError extends Error {
+  constructor() {
+    super("task_agent_working");
+    this.name = "TaskAgentWorkingError";
+  }
+}
+
 export const GENERIC_BOARD_ERROR = "Something went wrong. Try again.";
 
 /** A failed request. The message is generic and safe to show; callers may replace the generic one with their own. */
 export class ProjectBoardRequestError extends Error {
-  constructor(message = GENERIC_BOARD_ERROR) {
+  constructor(message = GENERIC_BOARD_ERROR, readonly code?: ProjectTaskErrorCode) {
     super(message);
     this.name = "ProjectBoardRequestError";
   }
@@ -79,17 +45,17 @@ export class ProjectBoardRequestError extends Error {
 
 /**
  * Everything the board UI needs from a project's task store. The owner's view
- * talks to `/api/projects/:slug/tasks`, a shared project to
- * `/api/collaboration/scopes/:scopeId/tasks`; the prototype uses the fixture.
- * `subscribe` delivers change signals only: callers refetch what they show.
+ * talks to `/api/projects/:slug/tasks` (`createHttpProjectBoardClient`); tests
+ * use the in-memory fixture. `subscribe` delivers change signals only: callers
+ * refetch what they show.
  */
 export interface ProjectBoardClient {
-  readonly projectId: string;
-  listTasks(query?: ListTasksQuery): Promise<readonly ProjectTask[]>;
+  listTasks(options?: ListTasksOptions): Promise<readonly ProjectTask[]>;
   getTask(taskId: string): Promise<ProjectTask>;
   createTask(input: CreateTaskInput): Promise<ProjectTask>;
   /** Rejects with `TaskConflictError` when `baseRevision` is stale. */
   updateTask(taskId: string, baseRevision: number, input: UpdateTaskInput): Promise<ProjectTask>;
+  /** Rejects with `TaskAgentWorkingError` when closing a task with a working agent without `force`. */
   moveTask(taskId: string, input: MoveTaskInput): Promise<ProjectTask>;
   archiveTask(taskId: string, archived: boolean): Promise<ProjectTask>;
   deleteTask(taskId: string): Promise<void>;
@@ -99,14 +65,16 @@ export interface ProjectBoardClient {
   startSession(taskId: string, input: StartSessionInput): Promise<TaskSession>;
   listAttachableSessions(): Promise<readonly AttachableSession[]>;
   attachSession(taskId: string, session: AttachableSession): Promise<TaskSession>;
+  detachSession(taskId: string, ref: string): Promise<ProjectTask>;
   getGitSummary(taskId: string): Promise<TaskGitSummary>;
   createPullRequest(taskId: string): Promise<ProjectTask>;
   listMembers(): Promise<readonly BoardMember[]>;
   getSettings(): Promise<BoardSettings>;
+  updateSettings(input: UpdateBoardSettingsInput): Promise<BoardSettings>;
   /** Returns an unsubscribe function. */
   subscribe(listener: (event: ProjectBoardEvent) => void): () => void;
 }
 
-export type ProjectBoardEvent =
-  | { type: "task.created" | "task.updated" | "task.moved" | "task.deleted"; taskId: string; revision: number }
-  | { type: "task.comment_added"; taskId: string; revision: number };
+export const PROJECT_BOARD_EVENT_TYPES = ["task.created", "task.updated", "task.moved", "task.deleted", "task.comment_added"] as const;
+export type ProjectBoardEventType = (typeof PROJECT_BOARD_EVENT_TYPES)[number];
+export interface ProjectBoardEvent { type: ProjectBoardEventType; taskId: string; revision: number }

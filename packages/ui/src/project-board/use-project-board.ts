@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyPendingMoves, groupTasksByStatus, planMove, type BoardColumns, type PendingMove } from "./board-model.js";
-import { GENERIC_BOARD_ERROR, ProjectBoardRequestError, TaskConflictError, type CreateTaskInput, type ProjectBoardClient, type UpdateTaskInput } from "./client.js";
+import {
+  GENERIC_BOARD_ERROR, ProjectBoardRequestError, TaskAgentWorkingError, TaskConflictError,
+  type CreateTaskInput, type ProjectBoardClient, type UpdateTaskInput,
+} from "./client.js";
 import type { BoardMember, BoardSettings, ProjectTask, TaskStatus } from "./types.js";
 
 export interface ProjectBoardState {
@@ -16,13 +19,23 @@ export interface ProjectBoardState {
   notice: string | null;
   dismissNotice(): void;
   retry(): void;
-  /** `column` is the target column as the person sees it (filters applied); defaults to the full column. */
-  moveTask(taskId: string, status: TaskStatus, targetIndex: number, column?: readonly ProjectTask[]): Promise<boolean>;
+  /**
+   * `column` is the target column as the person sees it (filters applied); defaults to the full column.
+   * Resolves `agent_working` when the server wants confirmation first: repeat with `force` once the person agrees.
+   */
+  moveTask(taskId: string, status: TaskStatus, targetIndex: number, column?: readonly ProjectTask[], options?: { force?: boolean }): Promise<MoveResult>;
   createTask(input: Omit<CreateTaskInput, "clientRequestId">): Promise<ProjectTask | null>;
-  updateTask(task: ProjectTask, input: UpdateTaskInput): Promise<ProjectTask | null>;
+  /**
+   * Saves against `task.revision`. A lost race resolves `{ conflict }` with the server's copy; unless the caller
+   * says it resolves conflicts itself, the board also shows a notice.
+   */
+  updateTask(task: ProjectTask, input: UpdateTaskInput, options?: { resolvesConflict?: boolean }): Promise<UpdateResult>;
   /** Run any other client call with the board's error handling; refreshes on success. */
   run<T>(action: () => Promise<T>, failure: string): Promise<T | null>;
 }
+
+export type MoveResult = "moved" | "failed" | "agent_working";
+export type UpdateResult = { task: ProjectTask; conflict?: undefined } | { task?: undefined; conflict: ProjectTask } | { task?: undefined; conflict?: undefined };
 
 const NO_MEMBERS: readonly BoardMember[] = [];
 
@@ -32,8 +45,10 @@ function safeMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/** `req_<id>`, as the contract's `clientRequestId` requires. */
 function requestId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+  const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `req_${id.replace(/[^A-Za-z0-9_-]/g, "")}`;
 }
 
 /**
@@ -87,18 +102,21 @@ export function useProjectBoard(client: ProjectBoardClient, options: { includeAr
   const tasks = useMemo(() => applyPendingMoves(serverTasks ?? [], pending), [serverTasks, pending]);
   const columns = useMemo(() => groupTasksByStatus(tasks), [tasks]);
 
-  const moveTask = useCallback(async (taskId: string, status: TaskStatus, targetIndex: number, column?: readonly ProjectTask[]) => {
+  const moveTask = useCallback(async (taskId: string, status: TaskStatus, targetIndex: number, column?: readonly ProjectTask[], options: { force?: boolean } = {}): Promise<MoveResult> => {
     const plan = planMove(column ?? columns[status], taskId, targetIndex);
     setPending((current) => ({ ...current, [taskId]: { status, rank: plan.rank } }));
     try {
-      const moved = await client.moveTask(taskId, { status, afterTaskId: plan.afterTaskId, beforeTaskId: plan.beforeTaskId });
+      const moved = await client.moveTask(taskId, {
+        status, afterTaskId: plan.afterTaskId, beforeTaskId: plan.beforeTaskId, ...(options.force ? { force: true } : {}),
+      });
       setServer((current) => current && current.client === client
         ? { client, tasks: current.tasks.map((task) => (task.id === moved.id ? moved : task)) } : current);
-      return true;
+      return "moved";
     } catch (error: unknown) {
+      if (error instanceof TaskAgentWorkingError) return "agent_working";
       console.warn("[project-board] move failed", error instanceof Error ? error.name : typeof error);
       setNotice(safeMessage(error, "Couldn't move the task. It's back where it was."));
-      return false;
+      return "failed";
     } finally {
       setPending((current) => {
         if (!(taskId in current)) return current;
@@ -123,20 +141,20 @@ export function useProjectBoard(client: ProjectBoardClient, options: { includeAr
   const createTask = useCallback((input: Omit<CreateTaskInput, "clientRequestId">) =>
     run(() => client.createTask({ ...input, clientRequestId: requestId() }), "Couldn't create the task. Try again."), [client, run]);
 
-  const updateTask = useCallback(async (task: ProjectTask, input: UpdateTaskInput) => {
+  const updateTask = useCallback(async (task: ProjectTask, input: UpdateTaskInput, options: { resolvesConflict?: boolean } = {}): Promise<UpdateResult> => {
     try {
       const updated = await client.updateTask(task.id, task.revision, input);
       void refresh();
-      return updated;
+      return { task: updated };
     } catch (error: unknown) {
       if (error instanceof TaskConflictError) {
-        setNotice("Someone else changed this task. Showing their version — make your edit again.");
+        if (!options.resolvesConflict) setNotice("Someone else changed this task. Showing their version — make your edit again.");
         void refresh();
-        return null;
+        return { conflict: error.current };
       }
       console.warn("[project-board] update failed", error instanceof Error ? error.name : typeof error);
       setNotice(safeMessage(error, "Couldn't save the change. Try again."));
-      return null;
+      return {};
     }
   }, [client, refresh]);
 

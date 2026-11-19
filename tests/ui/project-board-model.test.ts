@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_BOARD_FILTER, applyPendingMoves, boardFilterIsActive, groupTasksByStatus, keyboardMoveTarget, matchesBoardFilter,
-  planMove, rankBetween, rollUpTaskAgentStatus, sortTasksForList, taskKey,
+  planMove, rollUpTaskAgentStatus, sortTasksForList,
 } from "../../packages/ui/src/project-board/board-model";
 import type { ProjectTask, TaskSession } from "../../packages/ui/src/project-board/types";
 
 function task(id: string, overrides: Partial<ProjectTask> = {}): ProjectTask {
   return {
-    id, projectId: "proj_1", number: Number(id.replace(/\D/g, "")) || 1, title: `Task ${id}`, description: "",
+    id, projectId: "proj_1", number: Number(id.replace(/\D/g, "")) || 1, key: `MOS-${Number(id.replace(/\D/g, "")) || 1}`, title: `Task ${id}`, description: "",
     status: "todo", priority: "none", rank: "a", assignee: null, labels: [], parentTaskId: null, blockedBy: [],
-    dueAt: null, branch: null, pullRequest: null, externalLink: null, sessions: [], commentCount: 0,
+    dueAt: null, worktreeId: null, branch: null, pullRequest: null, externalLink: null, sessions: [], commentCount: 0,
     createdBy: "user:owner", createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z",
     archivedAt: null, revision: 1, ...overrides,
   };
@@ -18,41 +18,6 @@ function task(id: string, overrides: Partial<ProjectTask> = {}): ProjectTask {
 function session(agentStatus: TaskSession["agentStatus"]): TaskSession {
   return { ref: `chat_${agentStatus}`, kind: "chat", title: "Chat", role: "main", agentStatus };
 }
-
-describe("rankBetween", () => {
-  it("orders a new rank strictly between its neighbours", () => {
-    const cases: Array<[string | null, string | null]> = [[null, null], [null, "a"], ["a", null], ["a", "b"], ["a", "a1"], ["az", "b"], ["Zz", "a"]];
-    for (const [before, after] of cases) {
-      const rank = rankBetween(before, after);
-      if (before !== null) expect(rank > before).toBe(true);
-      if (after !== null) expect(rank < after).toBe(true);
-    }
-  });
-
-  it("keeps inserting at the top of a column without running out of room", () => {
-    let first = rankBetween(null, null);
-    for (let index = 0; index < 200; index += 1) {
-      const next = rankBetween(null, first);
-      expect(next < first).toBe(true);
-      first = next;
-    }
-  });
-
-  it("keeps inserting between two neighbours without collisions", () => {
-    let low = "a";
-    const high = "b";
-    for (let index = 0; index < 200; index += 1) {
-      const mid = rankBetween(low, high);
-      expect(mid > low && mid < high).toBe(true);
-      low = mid;
-    }
-  });
-
-  it("rejects neighbours that are out of order", () => {
-    expect(() => rankBetween("b", "a")).toThrow();
-    expect(() => rankBetween("a", "a")).toThrow();
-  });
-});
 
 describe("groupTasksByStatus", () => {
   it("puts each task in its status column in rank order", () => {
@@ -108,28 +73,28 @@ describe("matchesBoardFilter", () => {
   });
 
   it("hides canceled and archived tasks unless asked for", () => {
-    expect(matchesBoardFilter(task("t1", { status: "canceled" }), EMPTY_BOARD_FILTER, "MOS")).toBe(false);
-    expect(matchesBoardFilter(task("t1", { archivedAt: "2026-11-02T00:00:00.000Z" }), EMPTY_BOARD_FILTER, "MOS")).toBe(false);
-    expect(matchesBoardFilter(task("t1", { status: "canceled" }), { ...EMPTY_BOARD_FILTER, showCanceled: true }, "MOS")).toBe(true);
-    expect(matchesBoardFilter(task("t1", { archivedAt: "2026-11-02T00:00:00.000Z" }), { ...EMPTY_BOARD_FILTER, showArchived: true }, "MOS")).toBe(true);
+    expect(matchesBoardFilter(task("t1", { status: "canceled" }), EMPTY_BOARD_FILTER)).toBe(false);
+    expect(matchesBoardFilter(task("t1", { archivedAt: "2026-11-02T00:00:00.000Z" }), EMPTY_BOARD_FILTER)).toBe(false);
+    expect(matchesBoardFilter(task("t1", { status: "canceled" }), { ...EMPTY_BOARD_FILTER, showCanceled: true })).toBe(true);
+    expect(matchesBoardFilter(task("t1", { archivedAt: "2026-11-02T00:00:00.000Z" }), { ...EMPTY_BOARD_FILTER, showArchived: true })).toBe(true);
   });
 
   it("matches every selected facet", () => {
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, priorities: ["urgent", "high"] }, "MOS")).toBe(true);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, priorities: ["low"] }, "MOS")).toBe(false);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, labels: ["bug"] }, "MOS")).toBe(true);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, labels: ["design"] }, "MOS")).toBe(false);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, assignees: ["user:ana"] }, "MOS")).toBe(true);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, assignees: ["unassigned"] }, "MOS")).toBe(false);
-    expect(matchesBoardFilter(task("t2"), { ...EMPTY_BOARD_FILTER, assignees: ["unassigned"] }, "MOS")).toBe(true);
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, statuses: ["done"] }, "MOS")).toBe(false);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, priorities: ["urgent", "high"] })).toBe(true);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, priorities: ["low"] })).toBe(false);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, labels: ["bug"] })).toBe(true);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, labels: ["design"] })).toBe(false);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, assignees: ["user:ana"] })).toBe(true);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, assignees: ["unassigned"] })).toBe(false);
+    expect(matchesBoardFilter(task("t2"), { ...EMPTY_BOARD_FILTER, assignees: ["unassigned"] })).toBe(true);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, statuses: ["done"] })).toBe(false);
   });
 
   it("searches title, board key, Linear key, label and branch, ignoring case", () => {
     for (const search of ["sync drift", "mos-42", "eng-77", "BUG", "task/mos-42"]) {
-      expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, search }, "MOS")).toBe(true);
+      expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, search })).toBe(true);
     }
-    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, search: "billing" }, "MOS")).toBe(false);
+    expect(matchesBoardFilter(linked, { ...EMPTY_BOARD_FILTER, search: "billing" })).toBe(false);
   });
 
   it("reports whether any filter narrows the board", () => {
@@ -194,11 +159,5 @@ describe("keyboardMoveTarget", () => {
     expect(keyboardMoveTarget(groups, "t3", "left")).toEqual({ status: "todo", index: 0 });
     expect(keyboardMoveTarget(groupTasksByStatus([task("t5", { status: "backlog" })]), "t5", "left")).toBeNull();
     expect(keyboardMoveTarget(groupTasksByStatus([task("t6", { status: "done" })]), "t6", "right")).toBeNull();
-  });
-});
-
-describe("taskKey", () => {
-  it("joins the board prefix and the task number", () => {
-    expect(taskKey("MOS", 42)).toBe("MOS-42");
   });
 });
