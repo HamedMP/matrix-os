@@ -122,6 +122,7 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/terminal/tab",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
+  "/ws/board/events",
   "/ws/onboarding",
   "/ws/vocal",
 ];
