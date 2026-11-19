@@ -59,8 +59,8 @@ export function TaskCard({
       <div className="flex items-center gap-1.5 text-[11.5px] font-medium" style={tone.muted}>
         <PriorityIcon priority={task.priority} size={13} />
         <span className="shrink-0 whitespace-nowrap font-mono tracking-tight">{key}</span>
-        {task.externalLink ? <span className="inline-flex min-w-0 items-center gap-0.5 whitespace-nowrap font-mono" title={`Linked to Linear ${task.externalLink.key}`}>
-          <Link2 size={10} aria-hidden />{task.externalLink.key}
+        {task.externalLink ? <span className="inline-flex min-w-0 items-center gap-0.5 overflow-hidden whitespace-nowrap font-mono" title={`Linked to Linear ${task.externalLink.key}`}>
+          <Link2 size={10} aria-hidden className="shrink-0" /><span className="truncate">{task.externalLink.key}</span>
         </span> : null}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {agent && agent !== "idle" ? <AgentStatusBadge status={agent} /> : null}

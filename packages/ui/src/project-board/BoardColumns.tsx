@@ -10,6 +10,7 @@ import { Plus } from "lucide-react";
 import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { keyboardMoveTarget, type BoardColumns as Columns, type KeyboardMoveDirection } from "./board-model.js";
 import { StatusIcon } from "./board-primitives.js";
+import { BoardScrollRow } from "./BoardScrollRow.js";
 import { focusOnMount, focusRing, tone } from "./board-style.js";
 import { TaskCard } from "./TaskCard.js";
 import { TASK_STATUS_LABEL, type BoardMember, type ProjectTask, type TaskStatus } from "./types.js";
@@ -129,7 +130,7 @@ export function BoardColumns({ columns, statuses, keyPrefix, members, nowMs, all
     onDragCancel={() => { setDragIds(null); setActiveId(null); }}>
     <p id={instructionsId} className="sr-only">Press Enter to open. Hold Alt and use the arrow keys to move the card.</p>
     <p className="sr-only" aria-live="polite">{announcement}</p>
-    <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-4 pt-1" data-slot="project-board-columns">
+    <BoardScrollRow>
       {statuses.map((status) => <BoardColumn key={status} status={status} count={columns[status].length}
         onQuickCreate={(title) => onQuickCreate(status, title)}>
         <SortableContext id={`${COLUMN_PREFIX}${status}`} items={ids[status] ?? []} strategy={verticalListSortingStrategy}>
@@ -142,7 +143,7 @@ export function BoardColumns({ columns, statuses, keyPrefix, members, nowMs, all
           })}
         </SortableContext>
       </BoardColumn>)}
-    </div>
+    </BoardScrollRow>
     <DragOverlay dropAnimation={null}>
       {activeTask ? <TaskCard task={activeTask} keyPrefix={keyPrefix} members={members} nowMs={nowMs} overlay
         subtaskCount={counts[activeTask.id] ?? 0} openBlockerCount={openBlockers(activeTask)} /> : null}
@@ -165,7 +166,7 @@ function BoardColumn({ status, count, onQuickCreate, children }: {
   const [composing, setComposing] = useState(false);
   const label = TASK_STATUS_LABEL[status];
   return <section aria-label={`${label}, ${count} ${count === 1 ? "task" : "tasks"}`} data-column={status}
-    className="flex max-h-full w-[272px] shrink-0 flex-col rounded-[14px]"
+    className="flex max-h-full min-w-[240px] max-w-[340px] flex-1 basis-0 flex-col rounded-[14px]"
     style={{ background: isOver ? "var(--bg-hover)" : "var(--bg-sunken, var(--muted))" }}>
     <header className="flex h-10 shrink-0 items-center gap-2 px-3">
       <StatusIcon status={status} />
