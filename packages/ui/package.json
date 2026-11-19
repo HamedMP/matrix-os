@@ -43,7 +43,8 @@
     "./terminal-launch": "./src/terminal/agent-launch.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./message-board": "./src/message-board/index.ts",
-    "./project-board": "./src/project-board/index.ts"
+    "./project-board": "./src/project-board/index.ts",
+    "./date-picker": "./src/date-picker/index.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",
@@ -62,6 +63,7 @@
     "@radix-ui/react-select": "2.2.6",
     "@radix-ui/react-tabs": "1.1.13",
     "lucide-react": "^0.563.0",
+    "react-day-picker": "9.14.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.6.0",

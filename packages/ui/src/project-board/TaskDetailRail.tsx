@@ -2,6 +2,8 @@
 
 import { ExternalLink, GitBranch, GitPullRequestCreate, Link2, Plus } from "lucide-react";
 import type { ReactNode } from "react";
+import { DatePicker } from "../date-picker/DatePicker.js";
+import { fromDateKey, toDateKey } from "../date-picker/date-key.js";
 import { taskKey } from "./board-model.js";
 import { BoardPicker, type BoardPickerOption } from "./BoardPicker.js";
 import { actorName, pullRequestDescription } from "./board-format.js";
@@ -14,6 +16,14 @@ import {
 } from "./types.js";
 
 const fieldTrigger = `flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-[var(--bg-hover)] aria-expanded:bg-[var(--bg-hover)] ${focusRing}`;
+
+/** A due date means the end of the working day, in the viewer's time zone. */
+function dueAtFromKey(key: string | null): string | null {
+  const date = fromDateKey(key);
+  if (!date) return null;
+  date.setHours(17, 0, 0, 0);
+  return date.toISOString();
+}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <div className="grid grid-cols-[84px_minmax(0,1fr)] items-start gap-1 py-0.5">
@@ -85,9 +95,8 @@ export function TaskDetailRail({ task, allTasks, members, keyPrefix, boardLabels
         </div>
       </Field>
       <Field label="Due date">
-        <input type="date" aria-label="Due date" value={task.dueAt ? task.dueAt.slice(0, 10) : ""}
-          onChange={(event) => onUpdate({ dueAt: event.currentTarget.value ? new Date(`${event.currentTarget.value}T17:00:00`).toISOString() : null })}
-          className={`h-8 rounded-lg bg-transparent px-2 text-[13px] hover:bg-[var(--bg-hover)] ${focusRing}`} style={tone.primary} />
+        <DatePicker label="Due date" value={task.dueAt ? toDateKey(new Date(task.dueAt)) : null} triggerClassName={fieldTrigger}
+          onChange={(key) => onUpdate({ dueAt: dueAtFromKey(key) })} />
       </Field>
     </div>
 
