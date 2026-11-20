@@ -47,6 +47,7 @@
   "imports": {
     "#notifications": "./src/notifications.ts",
     "#messaging-origin": "./src/messaging-origin.ts",
+    "#message-board-schemas": "./src/message-board/schemas.ts",
     "#inference-response-limits": "./src/inference-response-limits.ts",
     "#native-mobile-target": "./src/native-mobile-target.ts",
     "#pilot-cohort": "./src/pilot-cohort.ts",
