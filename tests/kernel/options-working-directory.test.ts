@@ -139,4 +139,17 @@ describe("kernel working directory", () => {
     const fallback = vi.mocked(createDocumentApprovalHook).mock.lastCall![0];
     expect(await fallback("mcp__matrix-os-ipc__document_accept_revisions", {})).toBe(false);
   });
+
+  // Fault detected: the kernel is offered board tools it cannot call, or never gets them.
+  it("registers message board tools only when the gateway injects them", async () => {
+    const boardTools = {
+      read: vi.fn(), post: vi.fn(), reply: vi.fn(), label: vi.fn(), wait: vi.fn(),
+      taskCreate: vi.fn(), taskClaim: vi.fn(), taskRenew: vi.fn(), taskSettle: vi.fn(),
+    };
+    const withoutTools = await kernelOptions({ db, homePath: "/home/matrix/home" });
+    const withTools = await kernelOptions({ db, homePath: "/home/matrix/home", boardTools: boardTools as never });
+    expect(withoutTools.allowedTools).not.toContain("mcp__matrix-os-ipc__board_post");
+    expect(withTools.allowedTools).toEqual(expect.arrayContaining(["mcp__matrix-os-ipc__board_post", "mcp__matrix-os-ipc__board_task_claim"]));
+    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", undefined, undefined, undefined, undefined, boardTools);
+  });
 });
