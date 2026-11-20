@@ -6,6 +6,7 @@ import { resolveCliProfile } from "../profiles.js";
 const COMMANDS = [
   "routines",
   "tasks",
+  "board",
   "login",
   "logout",
   "sync",

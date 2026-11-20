@@ -1,4 +1,5 @@
 import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { messageBoardToolDefinitions, type MessageBoardKernelTools } from "./tools/message-board.js";
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
 import { projectTaskKernelContext, projectTaskToolDefinitions, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
 import { z } from "zod/v4";
@@ -87,6 +88,7 @@ export async function createIpcServer(
   ownerAudioTranscriber?: OwnerAudioTranscriber,
   terminalTools?: TerminalAgentKernelTools,
   projectTasks?: ProjectTaskKernelBinding,
+  boardTools?: MessageBoardKernelTools,
 ) {
   // Resolved and verified now: a broken binding fails the run's setup, not a later tool call.
   const projectTaskContext = projectTasks ? projectTaskKernelContext(projectTasks) : undefined;
@@ -104,6 +106,9 @@ export async function createIpcServer(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       ...(projectTaskContext ? projectTaskToolDefinitions(projectTaskContext).map(definition => tool(
+        definition.name, definition.description, definition.schema.shape, definition.handler,
+      )) : []),
+      ...(boardTools ? messageBoardToolDefinitions(boardTools).map(definition => tool(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       tool(

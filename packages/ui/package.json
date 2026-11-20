@@ -43,7 +43,8 @@
     "./terminal-launch": "./src/terminal/agent-launch.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./project-board": "./src/project-board/index.ts",
-    "./date-picker": "./src/date-picker/index.ts"
+    "./date-picker": "./src/date-picker/index.ts",
+    "./message-board": "./src/message-board/index.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

@@ -5,6 +5,7 @@ import { registerChatAgentTools } from "./chat-agents.js";
 import { registerCompanyDriveTools } from "./company-drive.js";
 import { registerJevInboxTool } from "./jev-inbox.js";
 import { registerProjectTaskTools } from "./project-tasks.js";
+import { registerBoardTools } from "./board.js";
 import {
   callServiceHandler,
   connectServiceHandler,
@@ -218,5 +219,7 @@ export function createIntegrationsMcpServer(
   }
   // Spec 2699: the project board on the chat and full surfaces; discovery runs only read it.
   if (full || (chat && !previewDrive)) registerProjectTaskTools(server, fetcher, { readOnly: discovery });
+  // Owner agents only; scoped Chat Run surfaces get board access in a follow-up with its own allowlist review.
+  if (full) registerBoardTools(server, fetcher);
   return server;
 }

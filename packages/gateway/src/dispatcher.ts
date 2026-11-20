@@ -15,6 +15,7 @@ import {
   type OwnerAudioTranscriber,
   type ProjectTaskKernelBinding,
   type TerminalAgentKernelTools,
+  type MessageBoardKernelTools,
 } from "@matrix-os/kernel";
 import { wrapExternalContent, detectSuspiciousPatterns } from "@matrix-os/kernel/security/external-content";
 import { appendFile } from "node:fs/promises";
@@ -55,6 +56,7 @@ export interface DispatchOptions {
   osViewTools?: OsViewAgentTools;
   ownerAudioTranscriber?: OwnerAudioTranscriber;
   terminalTools?: TerminalAgentKernelTools;
+  boardTools?: MessageBoardKernelTools;
 }
 
 export interface DispatchContext {
@@ -249,6 +251,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
         osViewTools: opts.osViewTools,
         terminalTools: opts.terminalTools,
         ...(entry.kernelOverrides?.projectTasks ? { projectTasks: entry.kernelOverrides.projectTasks } : {}),
+        boardTools: opts.boardTools,
         ownerAudioTranscriber: opts.ownerAudioTranscriber,
       };
       try {
@@ -402,6 +405,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
             env: credentialLaunch.env,
             osViewTools: opts.osViewTools,
             terminalTools: opts.terminalTools,
+            boardTools: opts.boardTools,
             ownerAudioTranscriber: opts.ownerAudioTranscriber,
           };
 

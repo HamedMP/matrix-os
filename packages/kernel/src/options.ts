@@ -13,6 +13,7 @@ import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import { PROJECT_TASK_IPC_TOOL_NAMES, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
+import { MESSAGE_BOARD_IPC_TOOL_NAMES, type MessageBoardKernelTools } from "./tools/message-board.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
 import { buildSystemPrompt } from "./prompt.js";
@@ -248,6 +249,8 @@ export interface KernelConfig {
   terminalTools?: TerminalAgentKernelTools;
   /** The project board for a run that belongs to a project; the tools stay inside that project. */
   projectTasks?: ProjectTaskKernelBinding;
+  /** Message board tools (spec 2700), provided by the gateway with a fixed actor. */
+  boardTools?: MessageBoardKernelTools;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -271,6 +274,7 @@ export async function kernelOptions(config: KernelConfig) {
     config.ownerAudioTranscriber,
     config.terminalTools,
     config.projectTasks,
+    config.boardTools,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
@@ -320,6 +324,7 @@ export async function kernelOptions(config: KernelConfig) {
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
       ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
       ...(config.projectTasks ? PROJECT_TASK_IPC_TOOL_NAMES : []),
+      ...(config.boardTools ? MESSAGE_BOARD_IPC_TOOL_NAMES : []),
       ...browserToolNames,
     ],
     skills: "all" as const,
