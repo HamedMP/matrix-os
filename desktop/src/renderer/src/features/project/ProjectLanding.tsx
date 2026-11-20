@@ -1,17 +1,14 @@
-import { useRef, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { FolderOpen, PencilEditIcon } from "@renderer/lib/hugeicons";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
-<<<<<<< HEAD
-import { ProjectConversationList, useMinuteClock, ProjectSetupEntry, useProjectSetupLaunch } from "@matrix-os/ui";
-=======
 import { ProjectConversationList, useMinuteClock } from "@matrix-os/ui";
 import { ProjectViewSwitch, type ProjectHomeView } from "@matrix-os/ui/project-board";
->>>>>>> e04773b4db (feat(desktop): show the project's task board on Electron Desktop)
 import type { CanonicalChatClient, CanonicalChatEventSource } from "../../lib/canonical-chat-client";
 import { DesktopProjectAgentContext } from "./DesktopProjectAgentContext";
 import { useProjectLandingChats } from "./use-project-landing-chats";
 import type { Project } from "../../stores/board";
 import { useProjectView } from "../../stores/project-view";
+import { useProjectChatLauncher } from "../../lib/project-chat";
 import { DesktopProjectBoard } from "./DesktopProjectBoard";
 import { ProjectEditDialog } from "../work/work-rail/ProjectActionDialogs";
 import { useProjectActions } from "../work/work-rail/use-project-actions";
@@ -30,16 +27,19 @@ export function ProjectLanding({ project, children, showMetadata = true, records
   onSelectChat?: (record: ChatNavigationRecord) => void;
   client?: CanonicalChatClient | null; eventSource?: Pick<CanonicalChatEventSource, "subscribe">; active?: boolean;
 }) {
-<<<<<<< HEAD
-  const setupLaunch = useProjectSetupLaunch();
-  const showOverview = showMetadata && !setupLaunch?.requested;
-  const list = conversationListState(records, useProjectLandingChats(project, client, eventSource, active));
-=======
-  const view: ProjectHomeView = useProjectView((s) => s.entries[project.slug]?.view) === "board" ? "board" : "overview";
-  const setView = (next: ProjectHomeView) => useProjectView.getState().setView(project.slug, next);
+  const remembered: ProjectHomeView = useProjectView((s) => s.entries[project.slug]?.view) === "board" ? "board" : "overview";
+  // A new-chat request (Cmd/Ctrl+J, palette) shows the composer for this visit without changing the remembered view.
+  const composeRequest = useProjectChatLauncher((s) => (s.composerRequest && (s.composerRequest.projectId === project.slug || s.composerRequest.projectId === project.id)
+    ? s.composerRequest.requestId : null));
+  const [composeFor, setComposeFor] = useState<number | null>(null);
+  if (composeRequest !== null && composeRequest !== composeFor) setComposeFor(composeRequest);
+  const view: ProjectHomeView = composeFor !== null ? "overview" : remembered;
+  const setView = (next: ProjectHomeView) => {
+    setComposeFor(null);
+    useProjectView.getState().setView(project.slug, next);
+  };
   const board = showMetadata && view === "board";
   const list = conversationListState(records, useProjectLandingChats(project, client, eventSource, active && !board));
->>>>>>> e04773b4db (feat(desktop): show the project's task board on Electron Desktop)
   const actions = useProjectActions(project);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const nowMs = useMinuteClock(active && showMetadata && !board);
@@ -55,18 +55,10 @@ export function ProjectLanding({ project, children, showMetadata = true, records
     {/* The full-width scroller reserves a gutter on both edges, so a growing chat
         list never shifts the layout and its centred column lines up with the
         composer below, which keeps its full width. */}
-<<<<<<< HEAD
-    {showOverview ? <header className="min-h-0 w-full flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-      <div className={`${PROJECT_LANDING_CONTENT_CLASS} pb-2 pt-[52px]`}>
-        <ProjectLandingHeader project={project} disabled={!actions.available || actions.pending} editButtonRef={editButtonRef}
-          onEdit={() => actions.setDialog("edit")} onOpenFiles={() => { void actions.showInFiles(); }} />
-        {setupLaunch ? <ProjectSetupEntry onStart={setupLaunch.request} /> : null}
-=======
     {showMetadata && !board ? <header className="min-h-0 w-full flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
       <div className={`${PROJECT_LANDING_CONTENT_CLASS} pb-2 pt-[52px]`}>
         {header}
         <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[18px]" style={{ color: "var(--text-tertiary)" }}>{project.description || "No description yet."}</p>
->>>>>>> e04773b4db (feat(desktop): show the project's task board on Electron Desktop)
         <DesktopProjectAgentContext projectId={project.id}
           projectSlug={project.slug} filesPending={actions.pending} onOpenFiles={() => actions.showInFiles(true)} />
         <ProjectConversationList projectName={project.name} {...list} nowMs={nowMs} onSelect={onSelectChat} />
@@ -74,14 +66,9 @@ export function ProjectLanding({ project, children, showMetadata = true, records
       </div>
     </header> : null}
     {/* Metadata owns spare height; the draft uses its content height and may
-<<<<<<< HEAD
-        shrink for scrollable provider guidance in a short window. */}
-    <div className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showOverview ? "shrink" : "flex-1"}`}>{children}</div>
-=======
         shrink for scrollable provider guidance in a short window. It stays
         mounted, hidden, behind the Board so switching back keeps it. */}
     <div hidden={board} className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showMetadata ? "shrink" : "flex-1"}`}>{children}</div>
->>>>>>> e04773b4db (feat(desktop): show the project's task board on Electron Desktop)
     {actions.dialog === "edit" ? <ProjectEditDialog project={project} returnFocusRef={editButtonRef} pending={actions.pending} error={actions.error} onClose={() => actions.setDialog(null)} onSave={actions.update} /> : null}
   </div>;
 }
