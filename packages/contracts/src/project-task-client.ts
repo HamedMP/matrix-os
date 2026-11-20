@@ -33,6 +33,8 @@ export const PROJECT_TASK_CLIENT_MESSAGES: Record<ProjectTaskClientErrorCode, st
   board_unavailable: "The project board is unavailable. Try again shortly.",
   board_sync_unavailable: "Board sync is unavailable. Try again shortly.",
   task_session_unavailable: "The task session could not be started. Try again shortly.",
+  task_session_not_found: "That chat or terminal was not found in this project.",
+  task_session_taken: "That chat or terminal already belongs to another task.",
   unauthorized: "Not authorized to use the project board.",
   unavailable: "The project board is unavailable. Try again shortly.",
   timeout: "The project board did not answer in time. Try again.",
