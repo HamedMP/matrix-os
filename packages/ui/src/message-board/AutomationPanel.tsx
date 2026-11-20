@@ -23,7 +23,7 @@ export interface AutomationPanelProps {
 }
 
 function describeAction(action: BoardWatcherAction): string {
-  if (action.kind === "start") return `Start ${action.template} in ${action.project}`;
+  if (action.kind === "start") return action.project ? `Start ${action.template} in ${action.project}` : `Start ${action.template}`;
   if (action.kind === "send") return `Send to ${action.session}`;
   return `Run routine ${action.routine}`;
 }
