@@ -40,6 +40,7 @@ import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
 import { WebProjectsNav, type ProjectTitleOverrides } from "./chat/WebProjectsNav";
 import { FocusedWebProject } from "./chat/FocusedWebProject";
 import { WebProjectHome } from "./chat/WebProjectHome";
+import { useProjectHomeView } from "./chat/project-home-view";
 import { readWebProjectAgentContext } from "./chat/WebProjectAgentContext";
 import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebProject } from "./chat/web-projects";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -285,6 +286,7 @@ function ChatAppContent({
     : undefined;
   const projectHome = !mobile && !sessionId && !collaborationView && focusedProject
     && (!onSetChatProject || chatProjectId === focusedProject.id) ? focusedProject : undefined;
+  const [projectHomeView, setProjectHomeView] = useProjectHomeView(projectHome?.id);
   const agentsNavigation = useChatAgentsNavigation();
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
@@ -899,7 +901,8 @@ function ChatAppContent({
               conversations={projectChats(ordinaryConversations, projectHome)} historyIncomplete={navigationTruncated === true} historyRefreshKey={chatChangeRevision} historyRunStatusChange={chatRunStatusChange} knownChatIds={listedChatIds} botClient={summaryClient}
               onStartSetup={providerState.loading ? undefined : () => { void projectSetup.start(); }}
               setupPending={projectSetup.pending} setupError={projectSetup.error}
-              onSelectChat={onSwitchConversation} active={active !== false} /> : undefined}
+              onSelectChat={onSwitchConversation} active={active !== false} view={projectHomeView} onViewChange={setProjectHomeView} /> : undefined}
+            projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
