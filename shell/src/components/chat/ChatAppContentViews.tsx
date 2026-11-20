@@ -33,6 +33,7 @@ export function EmptyState({
   providerReady,
   attachmentsEnabled,
   projectHome,
+  projectHomeFullBleed = false,
 }: {
   composerProps: Pick<
     React.ComponentProps<typeof ChatInput>,
@@ -66,6 +67,8 @@ export function EmptyState({
   providerReady: boolean;
   attachmentsEnabled: boolean;
   projectHome?: React.ReactNode;
+  /** The project page fills the pane on its own (the Board view): no composer below it. */
+  projectHomeFullBleed?: boolean;
 }) {
   const layout = mobile ? "narrow" : "wide";
   const input = (
@@ -83,6 +86,7 @@ export function EmptyState({
       attachmentsEnabled={attachmentsEnabled}
     />
   );
+  if (projectHome && projectHomeFullBleed) return <div className="flex min-h-0 flex-1 flex-col">{projectHome}</div>;
   if (projectHome) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
