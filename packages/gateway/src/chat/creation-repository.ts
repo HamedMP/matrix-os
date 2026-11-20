@@ -6,6 +6,7 @@ import type { ChatDatabase, ChatsTable } from "./database.js";
 import { ChatConflictError, ChatNotFoundError } from "./errors.js";
 import { jsonb, toChatRecord, type ChatOwner, type ChatRecord, type ChatOutboxEventType } from "./records.js";
 import type { CreateChatInput } from "./repository.js";
+import { writeChatExecutionDefault } from "./execution-defaults.js";
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 export interface ServerChatInsertReceipt { readonly serverChatInsert: unique symbol }
 export type ServerCreatedEmptyChatHook = (tx: Executor, owner: ChatOwner, chatId: string, receipt: ServerChatInsertReceipt) => Promise<void>;
@@ -45,7 +46,11 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
   CanonicalChatRequestIdSchema.parse(input.clientRequestId);
   if (input.projectId !== undefined) requireSafeRef(input.projectId);
   if (input.currentSelection !== undefined) CanonicalChatModelSelectionSchema.parse(input.currentSelection);
+  if (input.defaultWorktreeId !== undefined && input.projectId === undefined) throw new TypeError("A default worktree needs a Project");
   const timestamp = new Date().toISOString();
+  const bindDefault = (trx: Executor, chatId: string) => input.defaultWorktreeId === undefined || input.projectId === undefined
+    ? Promise.resolve()
+    : writeChatExecutionDefault(trx, owner, chatId, { projectId: input.projectId, worktreeId: input.defaultWorktreeId });
 
   return deps.transact(async (trx) => {
     const candidate = toChatRecord({
@@ -106,6 +111,8 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
         .where("create_request_id", "=", input.clientRequestId)
         .executeTakeFirst();
       if (!existing) throw new ChatConflictError(input.id, 0);
+      // A retried create keeps the same Chat and still binds its default root.
+      await bindDefault(trx, existing.id);
       const record = await deps.hydrateRecord(trx, owner, existing.id);
       if (!record) throw new ChatNotFoundError(existing.id);
       return record;
@@ -127,6 +134,7 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
       last_opened_at: null,
     }).execute();
     await onInserted(deps.onServerCreatedEmptyChat, trx, owner, inserted.id);
+    await bindDefault(trx, inserted.id);
     await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
     return deps.toPrincipalRecord(trx, owner, inserted);
   });
