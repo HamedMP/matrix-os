@@ -52,7 +52,8 @@ import {
   type CanonicalChatTurn,
   type CanonicalChatUserState,
 } from "@matrix-os/contracts";
-import { Kysely, sql, type Dialect, type Selectable, type Transaction } from "kysely";
+import { Kysely, sql, type Dialect, type QueryExecutorProvider, type Selectable, type Transaction } from "kysely";
+import { readChatExecutionDefault, writeChatExecutionDefault } from "./execution-defaults.js";
 import { z } from "zod/v4";
 import { bootstrapChatDatabase, type ChatDatabase, type ChatRunsTable, type ChatsTable } from "./database.js";
 import type { OwnerCollaborationDatabase } from "../collaboration/database.js";
@@ -162,6 +163,8 @@ export interface CreateChatInput {
   title: string;
   projectId?: string;
   currentSelection?: CanonicalChatModelSelection;
+  /** Server-only: the worktree turns without a root run in (see execution-defaults.ts). Requires `projectId`. */
+  defaultWorktreeId?: string;
 }
 
 export interface UpdateChatInput {
@@ -711,6 +714,11 @@ export class ChatRepository {
     const owner = validateOwner(ownerInput);
     CanonicalChatIdSchema.parse(chatId);
     return hydrateRecord(this.kysely, owner, chatId);
+  }
+
+  /** The worktree a turn without a root runs in, while the Chat still belongs to its Project. */
+  async getExecutionDefault(ownerInput: ChatOwner, chatId: string): Promise<{ projectId: string; worktreeId: string } | null> {
+    return readChatExecutionDefault(this.kysely, validateOwner(ownerInput), CanonicalChatIdSchema.parse(chatId));
   }
 
   async getTerminalBinding(
