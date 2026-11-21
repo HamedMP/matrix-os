@@ -5,6 +5,9 @@
 // Lesson L9: a generation counter drops events from sockets that are no longer
 // live. Detached terminals restore instantly from a bounded LRU of serialized
 // buffers.
+// Attachments and snapshots are keyed by an attach key, which is the session
+// name unless the caller gives one: two computers can each have a terminal
+// with the same wire name, and those are separate attachments.
 
 import type { ShellSocketEvents, ShellSocketState } from "../../lib/shell-socket";
 
@@ -62,7 +65,7 @@ export interface ActiveAttachment {
 }
 
 interface ActiveSocket {
-  sessionName: string;
+  key: string;
   socket: SocketControl;
   generation: number;
   events: ShellSocketEvents;
@@ -92,14 +95,14 @@ export class AttachManager {
     this.maxLive = Math.min(MAX_LIVE_ATTACHMENTS, Math.max(1, Math.floor(options.maxLive ?? 1)));
   }
 
-  /** The most recently attached session that is still live. */
+  /** The most recently attached session's key that is still live. */
   get activeSessionName(): string | null {
     let last: string | null = null;
-    for (const sessionName of this.live.keys()) last = sessionName;
+    for (const key of this.live.keys()) last = key;
     return last;
   }
 
-  /** Every session that is attached right now, least recently attached first. */
+  /** The key of every session attached right now, least recently attached first. */
   get liveSessionNames(): string[] {
     return [...this.live.keys()];
   }
@@ -109,24 +112,26 @@ export class AttachManager {
     events: ShellSocketEvents,
     initialSize?: TerminalDimensions,
     chatId?: string,
+    /** Identifies the attachment and its snapshot; the session name by default. */
+    key: string = sessionName,
   ): ActiveAttachment {
     if (this.disposed) {
       throw new Error("AttachManager is disposed");
     }
     if (this.maxLive === 1) this.detachActive();
     else {
-      this.detachSession(sessionName);
+      this.detachSession(key);
       while (this.live.size >= this.maxLive) {
         const oldest = this.live.values().next().value;
         if (!oldest) break;
-        this.detachSession(oldest.sessionName);
+        this.detachSession(oldest.key);
         // The view stays mounted: it must not keep showing a live terminal it no longer follows.
         oldest.events.onState("connection-lost");
       }
     }
     this.generation += 1;
     const generation = this.generation;
-    const isLive = () => this.isLive(sessionName, generation);
+    const isLive = () => this.isLive(key, generation);
     const guarded: ShellSocketEvents = {
       onState: (state: ShellSocketState, detail?: { code?: string }) => {
         if (isLive()) events.onState(state, detail);
@@ -153,7 +158,7 @@ export class AttachManager {
       },
     };
     const socket = this.createSocket(sessionName, guarded, chatId);
-    this.live.set(sessionName, { sessionName, socket, generation, events });
+    this.live.set(key, { key, socket, generation, events });
     if (initialSize) socket.resize(initialSize.cols, initialSize.rows);
     socket.connect();
     return {
@@ -171,47 +176,47 @@ export class AttachManager {
       focus: (focused) => { if (isLive()) socket.focus?.(focused); },
       facts: (display) => { if (isLive()) socket.facts?.(display); },
       release: () => {
-        if (isLive()) this.detachSession(sessionName);
+        if (isLive()) this.detachSession(key);
       },
       live: isLive,
     };
   }
 
-  cacheBuffer(sessionName: string, serialized: string): void {
+  cacheBuffer(sessionName: string, serialized: string, key: string = sessionName): void {
     if (this.repaintsOnAttach(sessionName)) {
-      this.buffers.delete(sessionName);
+      this.buffers.delete(key);
       return;
     }
-    if (this.buffers.has(sessionName)) {
-      this.buffers.delete(sessionName);
+    if (this.buffers.has(key)) {
+      this.buffers.delete(key);
     } else if (this.buffers.size >= this.bufferCacheCap) {
       const oldest = this.buffers.keys().next().value;
       if (oldest !== undefined) {
         this.buffers.delete(oldest);
       }
     }
-    this.buffers.set(sessionName, serialized);
+    this.buffers.set(key, serialized);
   }
 
-  getCachedBuffer(sessionName: string): string | null {
+  getCachedBuffer(sessionName: string, key: string = sessionName): string | null {
     if (this.repaintsOnAttach(sessionName)) return null;
-    const value = this.buffers.get(sessionName);
+    const value = this.buffers.get(key);
     if (value === undefined) return null;
-    this.buffers.delete(sessionName);
-    this.buffers.set(sessionName, value);
+    this.buffers.delete(key);
+    this.buffers.set(key, value);
     return value;
   }
 
   /** Detaches every live attachment. */
   detachActive(): void {
-    for (const sessionName of [...this.live.keys()]) this.detachSession(sessionName);
+    for (const key of [...this.live.keys()]) this.detachSession(key);
   }
 
-  private detachSession(sessionName: string): void {
-    const active = this.live.get(sessionName);
+  private detachSession(key: string): void {
+    const active = this.live.get(key);
     if (!active) return;
     // Remove first so events emitted during detach/dispose fail the guard.
-    this.live.delete(sessionName);
+    this.live.delete(key);
     try {
       active.socket.detach();
     } catch (err: unknown) {
@@ -236,7 +241,7 @@ export class AttachManager {
     this.disposed = true;
   }
 
-  private isLive(sessionName: string, generation: number): boolean {
-    return !this.disposed && this.live.get(sessionName)?.generation === generation;
+  private isLive(key: string, generation: number): boolean {
+    return !this.disposed && this.live.get(key)?.generation === generation;
   }
 }

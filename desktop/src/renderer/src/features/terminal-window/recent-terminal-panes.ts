@@ -15,6 +15,8 @@ export interface TerminalPane {
   /** Unique per pane; a new key is a new terminal view. */
   key: string;
   sessionName: string;
+  /** The attachment's identity when the session name is not unique (cloud panes: per computer). */
+  attachKey?: string;
 }
 
 /**
@@ -33,7 +35,7 @@ export function recentTerminalPanes<Pane extends TerminalPane>(
 }
 
 export function samePanes(a: readonly TerminalPane[], b: readonly TerminalPane[]): boolean {
-  return a.length === b.length && a.every((pane, index) => pane.key === b[index]!.key && pane.sessionName === b[index]!.sessionName);
+  return a.length === b.length && a.every((pane, index) => pane.key === b[index]!.key && pane.sessionName === b[index]!.sessionName && pane.attachKey === b[index]!.attachKey);
 }
 
 /**

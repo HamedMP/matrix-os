@@ -431,7 +431,8 @@ function currentPane(view: TerminalWindow): WindowPane | null {
     return { key: `local|${id}|${epoch}`, sessionName: localSessionName(id), epoch, local: id };
   }
   const active = view.cloud.active;
-  return active ? { key: `${active.slot}|${active.refKey}|${epoch}`, sessionName: active.refKey, epoch, cloud: active } : null;
+  // The same terminal name can exist on two computers: the attachment is per computer.
+  return active ? { key: `${active.slot}|${active.refKey}|${epoch}`, sessionName: active.refKey, attachKey: `${active.slot}|${active.refKey}`, epoch, cloud: active } : null;
 }
 
 /** Whether a hidden pane's terminal still exists. While a listing is not ready, it is kept. */
@@ -458,7 +459,7 @@ function TerminalPanes({ view }: { view: TerminalWindow }) {
           const shown = pane.key === current?.key;
           return (
             <div key={pane.key} hidden={!shown} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              <TerminalView sessionName={pane.sessionName} active visible={shown} />
+              <TerminalView sessionName={pane.sessionName} attachKey={pane.attachKey} active visible={shown} />
             </div>
           );
         })}

@@ -353,6 +353,31 @@ describe("AttachManager with several live attachments", () => {
     expect(manager.liveSessionNames).toEqual(["b"]);
   });
 
+  // Fault detected: two computers can each have a terminal with the same wire
+  // name (Herdr id `t1`, or the reserved main workspace's tab). Keyed by that
+  // name alone, opening the second detached the first and every switch reconnected.
+  it("keeps the same session name of two computers attached side by side", () => {
+    const { manager, created } = createManager(undefined, 3);
+    const primary = recordingEvents();
+    const extra = recordingEvents();
+    manager.attach("herdr:t1", primary.events, undefined, undefined, "primary|herdr:t1");
+    manager.attach("herdr:t1", extra.events, undefined, undefined, "extra|herdr:t1");
+    expect(created.map((socket) => [socket.sessionName, socket.detached])).toEqual([["herdr:t1", 0], ["herdr:t1", 0]]);
+    expect(manager.liveSessionNames).toEqual(["primary|herdr:t1", "extra|herdr:t1"]);
+    created[0]!.events.onOutput("from primary", 1);
+    expect(primary.calls.outputs.map((output) => output.data)).toEqual(["from primary"]);
+    expect(extra.calls.outputs).toEqual([]);
+  });
+
+  it("keeps each computer's snapshot of a shared session name apart", () => {
+    const { manager } = createManager(undefined, 3);
+    manager.cacheBuffer("herdr:t1", "primary screen", "primary|herdr:t1");
+    manager.cacheBuffer("herdr:t1", "extra screen", "extra|herdr:t1");
+    expect(manager.getCachedBuffer("herdr:t1", "primary|herdr:t1")).toBe("primary screen");
+    expect(manager.getCachedBuffer("herdr:t1", "extra|herdr:t1")).toBe("extra screen");
+    expect(manager.getCachedBuffer("herdr:t1")).toBeNull();
+  });
+
   it("caps maxLive at the attachment budget", () => {
     const { manager, created } = createManager(undefined, 50);
     for (let index = 0; index < 10; index += 1) manager.attach(`s${index}`, recordingEvents().events);

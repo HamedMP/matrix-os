@@ -105,6 +105,12 @@ function ownedDomSelectionUsesAccessibilityTree(host: HTMLElement): boolean {
 
 interface TerminalViewProps {
   sessionName: string;
+  /**
+   * Identifies this view's attachment and buffer snapshot when the session
+   * name alone does not (the same terminal name on two computers). The
+   * session name by default; the socket always addresses `sessionName`.
+   */
+  attachKey?: string;
   chatId?: string;
   // When false, the xterm stays mounted (buffer preserved) but the live socket
   // is released so only the focused terminal holds a VPS attachment.
@@ -155,6 +161,7 @@ async function terminalPasteFileBase64(file: File): Promise<string> {
 // react-doctor-disable-next-line react-doctor/no-giant-component -- This component owns one xterm instance and its coupled attach, resize, link, paste, and teardown lifecycle. Splitting those effects across child components would obscure single-resource ownership; visual theme helpers and menus remain extracted.
 export default function TerminalView({
   sessionName,
+  attachKey: attachKeyProp,
   chatId,
   active = true,
   visible = true,
@@ -162,6 +169,7 @@ export default function TerminalView({
   onRecreate,
   controlsHost,
 }: TerminalViewProps) {
+  const attachKey = attachKeyProp ?? sessionName;
   const api = useConnection((state) => state.api);
   const pasteApi = sessionName.startsWith("local:") ? null : api;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
@@ -488,7 +496,7 @@ export default function TerminalView({
       console.warn("[terminal] webgl unavailable:", err instanceof Error ? err.message : String(err));
     }
     fit.fit();
-    const cached = getAttachManager().getCachedBuffer(sessionName);
+    const cached = getAttachManager().getCachedBuffer(sessionName, attachKey);
     if (cached) terminal.write(cached);
     termRef.current = terminal;
     fitRef.current = fit;
@@ -556,7 +564,7 @@ export default function TerminalView({
       }
       const manager = getAttachManager();
       try {
-        manager.cacheBuffer(sessionName, serialize.serialize());
+        manager.cacheBuffer(sessionName, serialize.serialize(), attachKey);
       } catch (err: unknown) {
         console.warn("[terminal] buffer snapshot failed:", err instanceof Error ? err.message : String(err));
       }
@@ -564,7 +572,7 @@ export default function TerminalView({
       terminal.dispose();
       termRef.current = null;
     };
-  }, [copyTerminalTextWithFeedback, sendDisplayFacts, sessionName]);
+  }, [attachKey, copyTerminalTextWithFeedback, sendDisplayFacts, sessionName]);
 
   useEffect(() => {
     const terminal = termRef.current;
@@ -625,7 +633,7 @@ export default function TerminalView({
         setExitCode(code);
         setSocketState("ended");
       },
-    }, { cols: terminal.cols, rows: terminal.rows }, chatId);
+    }, { cols: terminal.cols, rows: terminal.rows }, chatId, attachKey);
     attachmentRef.current = attachment;
     const dataDisposable = terminal.onData((data) => {
       attachment.write(data);
@@ -646,7 +654,7 @@ export default function TerminalView({
       attachmentRef.current = null;
       attachment.release();
     };
-  }, [sessionName, chatId, active, leaseAttempt, sendDisplayFacts]);
+  }, [sessionName, attachKey, chatId, active, leaseAttempt, sendDisplayFacts]);
 
   // Hidden and shown again while attached: catch up on what changed meanwhile.
   useEffect(() => {

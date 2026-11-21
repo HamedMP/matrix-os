@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
   // Recently shown terminals stay mounted, hidden; only the one on screen is "terminal-view".
-  default: ({ sessionName, visible }: { sessionName: string; visible?: boolean }) => <div data-testid={visible === false ? "hidden-terminal-view" : "terminal-view"}>{sessionName}</div>,
+  default: ({ sessionName, attachKey, visible }: { sessionName: string; attachKey?: string; visible?: boolean }) => <div data-testid={visible === false ? "hidden-terminal-view" : "terminal-view"} data-attach-key={attachKey ?? sessionName}>{sessionName}</div>,
 }));
 
 import TerminalWindowApp from "@desktop/renderer/src/features/terminal-window/TerminalWindowApp";
@@ -171,6 +171,29 @@ describe("Terminal window computers", () => {
     fireEvent.click(screen.getByRole("button", { name: /build/ }));
     await waitFor(() => expect(screen.getByTestId("terminal-view").textContent).toBe(`${WS}:${TAB_1}`));
     expect(useConnection.getState().runtimeSlot).toBe("primary");
+  });
+
+  // Fault detected: both computers have the reserved main workspace's tab with
+  // the same id. The panes were attached under that wire name alone, so opening
+  // the second detached the first and every switch reconnected.
+  it("attaches the same terminal name of two computers as two attachments", async () => {
+    fetchMock.mockImplementation(async () => json(workspace([{ id: TAB_1, name: "build" }])));
+    render(<TerminalWindowApp />);
+    fireEvent.click(await screen.findByRole("button", { name: /Main Computer/ }));
+    fireEvent.click(await screen.findAllByRole("button", { name: /build/ }).then((rows) => rows[0]!));
+    await screen.findByTestId("terminal-view");
+    fireEvent.click(await screen.findByRole("button", { name: /Additional Computer/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /build/ })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole("button", { name: /build/ })[1]!);
+    await waitFor(() => expect(useConnection.getState().runtimeSlot).toBe("extra"));
+    const shown = screen.getByTestId("terminal-view");
+    const kept = screen.getByTestId("hidden-terminal-view");
+    // The wire terminal is the same; the attachments are not.
+    expect(shown.textContent).toBe(`${WS}:${TAB_1}`);
+    expect(kept.textContent).toBe(`${WS}:${TAB_1}`);
+    expect(shown.dataset.attachKey).not.toBe(kept.dataset.attachKey);
+    expect(shown.dataset.attachKey).toContain("extra");
+    expect(kept.dataset.attachKey).toContain("primary");
   });
 
   // Fault detected: the shown pane was moved to the front of the list, so every
