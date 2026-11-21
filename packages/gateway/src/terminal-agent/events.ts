@@ -55,6 +55,8 @@ export interface TerminalEventSubscriber {
   close(): void;
   /** Bytes queued on the transport; above 1 MiB the subscriber misses events and resnapshots. */
   backlog?(): number;
+  /** Whether this subscriber may see a tab; tabs it may not see never reach it. Default: every tab. */
+  visible?(ref: TerminalRef): boolean;
 }
 
 interface SubscriberState extends TerminalEventSubscriber {
@@ -207,10 +209,12 @@ export function createTerminalEventHub(options: {
       if (subscriber.needsSnapshot || subscriber.missed) {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
-        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs: snapshotTabs(next) })) dead.push(subscriber);
+        const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true);
+        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs })) dead.push(subscriber);
         continue;
       }
       for (const frame of frames) {
+        if (frame.type === "event" && subscriber.visible && !subscriber.visible(frame.event.ref)) continue;
         if (!deliver(subscriber, frame)) {
           dead.push(subscriber);
           break;
