@@ -19,6 +19,8 @@ INSTALL_TMP_SUM=""
 INSTALL_PHASE="init"
 INSTALL_COMPLETED=0
 INSTALL_FAILURE_CAPTURED=0
+MATRIX_CONNECT="${MATRIX_CONNECT:-0}"
+MATRIX_PLATFORM_URL="${MATRIX_PLATFORM_URL:-https://app.matrix-os.com}"
 
 cleanup_install_tmp() {
   [ -z "$INSTALL_TMP_BUNDLE" ] || rm -f "$INSTALL_TMP_BUNDLE"
@@ -279,7 +281,40 @@ require_linux_systemd() {
   command -v systemctl >/dev/null 2>&1 || fail "systemd is required"
 }
 
+usage() {
+  cat <<'USAGE'
+Usage: install-server.sh [--connect] [--platform-url URL]
+
+  --connect            After installing, connect this computer to your Matrix
+                       account (free, managed from app.matrix-os.com).
+  --platform-url URL   Matrix platform to connect to (default https://app.matrix-os.com).
+USAGE
+}
+
+parse_args() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --connect) MATRIX_CONNECT=1 ;;
+      --platform-url)
+        [ "$#" -ge 2 ] || fail "--platform-url needs a value"
+        MATRIX_PLATFORM_URL="$2"
+        shift
+        ;;
+      --platform-url=*) MATRIX_PLATFORM_URL="${1#--platform-url=}" ;;
+      -h|--help) usage; exit 0 ;;
+      *) fail "unknown option: ${1:0:40}" ;;
+    esac
+    shift
+  done
+}
+
 validate_config() {
+  case "$MATRIX_CONNECT" in
+    0|1) ;;
+    *) fail "MATRIX_CONNECT must be 0 or 1" ;;
+  esac
+  [[ "$MATRIX_PLATFORM_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] \
+    || fail "--platform-url must be an https origin"
   case "$DEFAULT_CHANNEL" in
     ""|*[!A-Za-z0-9._-]*) fail "MATRIX_CHANNEL contains unsupported characters" ;;
   esac
@@ -803,7 +838,28 @@ HTTPS, Tailscale, Cloudflare Access, or another trusted edge before long-term us
 EOF
 }
 
+connect_machine() {
+  if [ -f /etc/matrix/owned-machine.env ]; then
+    # Reinstall of a connected computer: keep its platform credentials.
+    section "Keeping your Matrix account connection"
+    run_required "installing the Matrix connector" /opt/matrix/bin/matrix-install-connect
+    run_required "refreshing the Matrix connection" /usr/local/bin/matrix-connect refresh
+    return 0
+  fi
+  [ "$MATRIX_CONNECT" = "1" ] || return 0
+  section "Connecting to your Matrix account"
+  run_required "installing the Matrix connector" /opt/matrix/bin/matrix-install-connect
+  local status=0
+  /usr/local/bin/matrix-connect enroll --platform "$MATRIX_PLATFORM_URL" || status=$?
+  case "$status" in
+    0) ok "Connected to your Matrix account" ;;
+    2) warn "connection was not approved in time; run: sudo matrix-connect enroll" ;;
+    *) warn "could not reach Matrix; run later: sudo matrix-connect enroll" ;;
+  esac
+}
+
 main() {
+  parse_args "$@"
   INSTALL_PHASE="preflight"
   banner
   require_root
@@ -829,6 +885,8 @@ main() {
   start_services
   INSTALL_PHASE="verify"
   verify_services
+  INSTALL_PHASE="connect"
+  connect_machine
   INSTALL_PHASE="complete"
   INSTALL_COMPLETED=1
   capture_install_telemetry "matrix_manual_install_completed" "completed" 0
