@@ -14,6 +14,7 @@ import {
   startOwnedTunnelWorker,
   type OwnedTunnelWorker,
 } from './tunnel-worker.js';
+import { OWNED_REVOCATION_HOOKS } from './revocation-hooks.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 export interface OwnedMachinesRuntime {
@@ -47,6 +48,7 @@ export function createOwnedMachinesRuntime(deps: {
   }
   const config = loaded.status === 'ready' ? loaded.config : null;
   const cloudflare = config ? createOwnedCloudflareClient(config.cloudflare) : null;
+  const revocationHooks = deps.revocationHooks ?? OWNED_REVOCATION_HOOKS;
   const routes = new Hono();
   const enrollmentOpen = createOwnedEnrollmentSwitch(deps.featureFlags);
   const tunnelWork = config && cloudflare ? {
@@ -62,12 +64,12 @@ export function createOwnedMachinesRuntime(deps: {
   routes.route('/', createOwnedMachineRoutes({
     runTunnelWork,
     db: deps.db, config, cloudflare, edgeSecret: deps.env.EDGE_ROUTER_SECRET, enrollmentOpen,
-    revocationHooks: deps.revocationHooks, log: deps.log,
+    revocationHooks, log: deps.log,
   }));
   routes.route('/', createOwnedOwnerRoutes({
     db: deps.db, config, clerkAuth: deps.clerkAuth, platformJwtSecret: deps.platformJwtSecret, enrollmentOpen,
     publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-    resolveHandle: deps.resolveHandle, revocationHooks: deps.revocationHooks, runTunnelWork, log: deps.log,
+    resolveHandle: deps.resolveHandle, revocationHooks, runTunnelWork, log: deps.log,
   }));
   let worker: OwnedTunnelWorker | undefined;
   if (tunnelWork && deps.backgroundWorkersEnabled) worker = startOwnedTunnelWorker(tunnelWork);
