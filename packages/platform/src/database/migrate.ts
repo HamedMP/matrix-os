@@ -14,6 +14,7 @@ import { migrateGoldenSnapshots } from './migrations/golden-snapshots.js';
 import { migrateProviderDeletion } from './migrations/provider-deletion.js';
 import { migrateDirectoryAndSocial } from './migrations/directory-and-social.js';
 import { migratePreviewDrive } from './migrations/preview-drive.js';
+import { migrateOwnedMachines } from './migrations/owned-machines.js';
 
 export interface PlatformMigrationStep {
   readonly name: string;
@@ -42,6 +43,7 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'directory-and-social', run: migrateDirectoryAndSocial },
   { name: 'preview-drive', run: migratePreviewDrive },
   { name: 'account-deletion', run: migrateAccountDeletion },
+  { name: 'owned-machines', run: migrateOwnedMachines },
 ];
 
 export async function migratePlatformSchema(db: PlatformMigrationExecutor): Promise<void> {
