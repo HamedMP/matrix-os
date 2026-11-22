@@ -15,6 +15,7 @@ import {
   isFundedThirdPartyPreviewModel,
   matchesFundedCloudflarePreviewBinding,
   isManagedFundedOpenAiModel,
+  isManagedWorkersAiModel,
   FundedAiPolicyCheckRequestSchema,
   JEV_MODEL_ID,
   type FundedAiFinalizationRequest,
@@ -390,12 +391,24 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     let requestBody: string;
     let anthropicBeta: string | null;
     let model: ReturnType<typeof mapFundedModel>;
+    let cloudflareModel: ReturnType<typeof mapFundedModel> | null = null;
     const isOpenAi = c.req.path === CHAT_COMPLETIONS_PATH;
     let isBedrock = false;
+    let isBedrockCandidate = false;
+    const credential = fundedCredential(c);
+    const hasQualifiedCredential = isQualifiedFundedCredential(credential);
     const requestSearch = new URL(c.req.url).search;
     try {
       const body: unknown = JSON.parse(await c.req.text());
-      const allowedOpenAiModels = new Set(config.bedrockRoute ? [config.bedrockRoute.clientModelId] : []);
+      // Provider V3 exposes the canonical vendor model without its vendor
+      // prefix, while the relay route may use a private client alias. Accept
+      // only those three exact, configuration-bound spellings and normalize
+      // to the private client ID before provider dispatch.
+      const allowedOpenAiModels = new Set(config.bedrockRoute ? [
+        config.bedrockRoute.clientModelId,
+        config.bedrockRoute.canonicalModelId,
+        config.bedrockRoute.canonicalModelId.replace(/^anthropic\//, ""),
+      ] : []);
       const serialized = isOpenAi
         ? serializeFundedOpenAiRequest(body, allowedOpenAiModels)
         : serializeFundedRequest(body);
@@ -403,14 +416,16 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       requestBody = serialized.body;
       anthropicBeta = resolveRequestedBetas(c.req.header("anthropic-beta"), config.allowedBetas);
       if (!isOpenAi) assertFundedSystemMessageBeta(parsedBody as FundedRequest, anthropicBeta);
-      isBedrock = isOpenAi && config.bedrockRoute?.clientModelId === parsedBody.model;
-      if (isBedrock && parsedBody.stream !== true) {
+      isBedrockCandidate = isOpenAi && !hasQualifiedCredential && allowedOpenAiModels.has(parsedBody.model);
+      if (isBedrockCandidate && parsedBody.stream !== true) {
         throw new Error("Bedrock funded requests require streaming");
       }
-      model = isBedrock
+      try { cloudflareModel = mapFundedModel(parsedBody.model); }
+      catch (error) { if (!isBedrockCandidate) throw error; }
+      model = isBedrockCandidate
         ? { nativeModelId: config.bedrockRoute!.clientModelId, canonicalModelId: config.bedrockRoute!.canonicalModelId }
-        : mapFundedModel(parsedBody.model);
-      if ((isManagedFundedOpenAiModel(model.nativeModelId) || isBedrock) !== isOpenAi) {
+        : cloudflareModel!;
+      if ((isManagedFundedOpenAiModel(model.nativeModelId) || isBedrockCandidate) !== isOpenAi) {
         throw new Error("Unsupported funded AI model");
       }
     } catch (error) {
@@ -424,35 +439,17 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     if (c.req.path === MESSAGES_PATH && parsedBody.max_tokens === undefined) {
       return errorResponse(c, 400, "invalid_request_error", "Invalid AI request");
     }
-    if (isBedrock) {
-      try {
-        // Validate provider translation and its conservative input ceiling
-        // before an owner hold is reserved or a request is started.
-        assertBedrockInputWithinRoute(
-          parsedBody as ReturnType<typeof serializeFundedOpenAiRequest>["request"],
-          config.bedrockRoute!,
-        );
-      } catch (error) {
-        console.warn("[proxy] Funded AI request rejected", requestRejectionDiagnostic(error));
-        return errorResponse(c, 400, "invalid_request_error", "Invalid AI request");
-      }
-    }
-    const isPreviewModel = isFundedCloudflarePreviewModel(model.nativeModelId);
     const preview = config.cloudflarePreview;
     if (isFundedThirdPartyPreviewModel(model.nativeModelId)
       || preview && !isFundedCloudflarePreviewCohortModel(model.nativeModelId)) {
       return errorResponse(c, 403, "permission_error", "This model is not enabled");
     }
-    const openAiRouteConfigured = isBedrock ? bedrockUpstream !== null
-      : isPreviewModel ? preview !== undefined : config.workersAiToken !== undefined;
-    if (isOpenAi && (config.reservationMode !== "usage" || !openAiRouteConfigured)) {
+    if (isOpenAi && config.reservationMode !== "usage") {
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
 
-    const credential = fundedCredential(c);
     let qualified: ReturnType<typeof qualifiedRoute> | undefined;
-    if (isQualifiedFundedCredential(credential)) {
-      if (isBedrock) return errorResponse(c, 403, "permission_error", "This model is not enabled");
+    if (hasQualifiedCredential) {
       try { qualified = qualifiedRoute(credential, model.canonicalModelId); }
       catch (error) { return controlPlaneError(c, error); }
     }
@@ -465,9 +462,51 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     const boundsInputTokens = c.req.path !== COUNT_TOKENS_PATH && (isOpenAi || config.reservationMode === "usage");
     let checked: Awaited<ReturnType<typeof readGenerationIdentity>>;
     try {
-      checked = qualified ? await qualified.check(state.lifetimeSignal) : await readGenerationIdentity(checkInput.data!, state.lifetimeSignal, boundsInputTokens);
+      checked = qualified
+        ? await qualified.check(state.lifetimeSignal)
+        : await readGenerationIdentity(checkInput.data!, state.lifetimeSignal, boundsInputTokens && !isBedrockCandidate);
     } catch (error) {
       return controlPlaneError(c, error);
+    }
+    const supportsUpstreamSelection = checked.upstreamSelectionVersion === 1;
+    isBedrock = isBedrockCandidate && supportsUpstreamSelection
+      && checked.upstreamSelection?.upstream === "aws_bedrock";
+    if (isBedrockCandidate && !isBedrock) {
+      if (!cloudflareModel || cloudflareModel.canonicalModelId !== model.canonicalModelId) {
+        return errorResponse(c, 403, "permission_error", "This model is not enabled");
+      }
+      // The OpenAI-compatible endpoint can fall back only to models served by
+      // Workers AI. Anthropic models require the Messages endpoint, so fail
+      // closed before reserving funds when a stale Bedrock selection resolves
+      // to Cloudflare between catalog discovery and dispatch.
+      if (!isManagedWorkersAiModel(cloudflareModel.nativeModelId)) {
+        return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+      }
+      model = cloudflareModel;
+    }
+    if (isBedrock) {
+      try {
+        parsedBody = {
+          ...parsedBody as ReturnType<typeof serializeFundedOpenAiRequest>["request"],
+          model: config.bedrockRoute!.clientModelId,
+        };
+        // Validate provider translation and its conservative input ceiling
+        // only after the platform has bound this request to Bedrock, but still
+        // before an owner hold is reserved or a request is started.
+        assertBedrockInputWithinRoute(
+          parsedBody as ReturnType<typeof serializeFundedOpenAiRequest>["request"],
+          config.bedrockRoute!,
+        );
+      } catch (error) {
+        console.warn("[proxy] Funded AI request rejected", requestRejectionDiagnostic(error));
+        return errorResponse(c, 400, "invalid_request_error", "Invalid AI request");
+      }
+    }
+    const isPreviewModel = isFundedCloudflarePreviewModel(model.nativeModelId);
+    const openAiRouteConfigured = isBedrock ? bedrockUpstream !== null
+      : isPreviewModel ? preview !== undefined : config.workersAiToken !== undefined;
+    if (isOpenAi && !openAiRouteConfigured) {
+      return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
     const { identity } = checked;
     if (preview && !matchesFundedCloudflarePreviewBinding(preview, identity)) {
@@ -569,6 +608,10 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         maxCostMicrousd,
         billingMode: "usage",
         ...(billing === "prepaid" ? {} : { billingPolicy: "postpaid" as const }), // Free runtimes prepay.
+        ...(supportsUpstreamSelection ? { upstream: isBedrock
+          ? "aws_bedrock" as const
+          : isOpenAi ? "cloudflare_workers_ai" as const : "cloudflare_anthropic" as const } : {}),
+        ...(isBedrock && checked.upstreamSelection ? { upstreamSelection: checked.upstreamSelection } : {}),
         ...(claimKey ? { claimKey } : {}),
       }, state.lifetimeSignal);
     } catch (error) {
@@ -583,7 +626,9 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     }
     const reservation = authorization.reservation;
     if (!identitiesMatch(identity, authorization.identity)
-      || !customerAuthorizationMatches(billing, reservation, { requestId, modelId: model.canonicalModelId, maxCostMicrousd })) {
+      || !customerAuthorizationMatches(billing, reservation, { requestId, modelId: model.canonicalModelId, maxCostMicrousd })
+      || (isBedrock ? reservation.upstream !== "aws_bedrock" : reservation.upstream !== undefined
+        && reservation.upstream !== (isOpenAi ? "cloudflare_workers_ai" : "cloudflare_anthropic"))) {
       await releaseBeforeStart(reservation.reservationId, authorization.identity.tokenId);
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
@@ -704,16 +749,25 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         const fetched = terminal.response(await fetchImpl(generationUrl, generationInit));
         try { await qualified?.validate(state.lifetimeSignal, generationUrl); }
         catch (error) { await fetched.body?.cancel().catch(cleanup => console.warn("[qualified-relay] Result cleanup:", cleanup instanceof Error ? cleanup.name : "UnknownError")); throw error; }
+        upstreamProvenance = {
+          upstream: isOpenAi ? "cloudflare_workers_ai" : "cloudflare_anthropic",
+          routeId: isOpenAi ? "cloudflare-workers-ai" : "cloudflare-anthropic",
+          resolvedModel: model.nativeModelId,
+          pricingVersion: estimate.pricingVersion,
+        };
         upstream = isOpenAi && fetched.ok
           ? normalizeWorkersAiResponse(fetched, model.nativeModelId, config.maxResponseBytes) : fetched;
       }
       clearTimeout(firstResponseTimer);
       if (!upstream.ok) {
         if (!isBedrock) pricingRegistry?.reportFailure(model.canonicalModelId, estimate.pricingVersion, upstream.status, generationSignal);
-        await enqueueFinalization(await classifyFundedUpstreamRejection({
+        const rejection = await classifyFundedUpstreamRejection({
           upstream, canonicalModelId: model.canonicalModelId,
           requestPath: c.req.path, signal: state.lifetimeSignal,
-        }), "failed");
+        });
+        await enqueueFinalization(rejection.mode === "exact" && upstreamProvenance
+          ? { ...rejection, upstreamProvenance }
+          : rejection, "failed");
         if (upstream.status === 429) {
           console.warn("[proxy] Funded AI upstream rate limited", {
             retryAfterSeconds: rateLimitHeader(upstream, "retry-after"),
