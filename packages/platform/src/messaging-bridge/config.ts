@@ -2,10 +2,18 @@ import { MESSAGING_BRIDGE_NETWORKS, type MessagingBridgeNetwork } from "@matrix-
 import { HANDLE_PATTERN } from "../platform-route-utils.js";
 
 /**
- * Bridge-host configuration (spec 2701); the platform alone holds these secrets, and any
- * missing one leaves the routes answering `503 misconfigured`. All but the platform-managed
- * `MESSAGING_BRIDGE_ALLOWED_HANDLES` come from the host's `platform.env` (bootstrap.sh).
- * Never rotate `_USER_ID_KEY`: new owners would derive ids from the new key.
+ * Bridge-host configuration (spec 2701). The platform is the only holder of
+ * these secrets. A missing host URL, admin token, appservice token, gate secret,
+ * server name or identity key leaves the routes mounted but answering `503 misconfigured`.
+ *
+ * Sources: the bridge host's `platform.env` (written by
+ * `distro/messaging-bridge-host/bootstrap.sh`) carries
+ * `MESSAGING_BRIDGE_HOST_URL`, `_SERVER_NAME`, `_ADMIN_TOKEN`,
+ * `_DOUBLEPUPPET_AS_TOKEN`, `_GATE_SECRET`, `_USER_ID_KEY` and
+ * `_PROVISIONING_SECRET_<NETWORK>`. The identity key is generated there so it
+ * is backed up with the host; never rotate it (stored identities survive, new
+ * owners would derive from the new key). Only `MESSAGING_BRIDGE_ALLOWED_HANDLES`
+ * (comma-separated handles) is managed on the platform side.
  */
 export interface MessagingBridgeHostConfig {
   hostUrl: string;
