@@ -36,6 +36,8 @@
     "./routine-destination": "./src/routine-destination.ts",
     "./runtime-lifecycle": "./src/runtime-lifecycle.ts",
     "./free-plan-copy": "./src/free-plan-copy.ts",
+    "./app-files": "./src/app-files.ts",
+    "./office-open-with": "./src/office-open-with.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts"
   },
@@ -162,6 +164,7 @@
     "#sites": "./src/sites.ts",
     "#matrix-openai-connection": "./src/matrix-openai-connection.ts",
     "#app-capabilities": "./src/app-capabilities.ts",
+    "#app-files": "./src/app-files.ts",
     "#remote-browser": "./src/remote-browser.ts",
     "#shared-browser": "./src/shared-browser.ts",
     "#canonical-chat-execution-controls": "./src/canonical-chat-execution-controls.ts",
