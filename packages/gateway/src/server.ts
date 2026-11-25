@@ -36,7 +36,6 @@ import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { terminalTasksUnderPressure } from "@matrix-os/terminal-runtime/user-systemd-capacity";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile as appendFileAsync } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -50,6 +49,7 @@ import type { AppRegistry } from "./app-db-registry.js";
 import type { AppDb } from "./app-db.js";
 import { listApps } from "./apps.js";
 import { authMiddleware } from "./auth.js";
+import { registerBrowserOriginPolicies } from "./server/websocket-origin-gate.js";
 import { createBackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { withAsyncChatInput } from "./chat/async-input-adapter.js";
 import { createGatewayChatAdapters, startGatewayClaudeNativeRecovery, type GatewayNativeClaudeChatRuntime } from "./server/canonical-chat-adapters.js";
@@ -1272,12 +1272,7 @@ export async function createGateway(config: GatewayConfig) {
       "[gateway] MATRIX_DEV_APP_AUTH_BYPASS=1 — null-origin CORS + app-session auth relaxed for LOCAL DEV ONLY. Never enable in production.",
     );
   }
-  app.use("*", cors({
-    origin: (origin) => {
-      if (APP_AUTH_DEV_BYPASS && origin === "null") return "null";
-      return allowedOriginController.resolve(origin);
-    },
-  }));
+  registerBrowserOriginPolicies(app, { env: process.env, allowedOrigins: allowedOriginController, devNullOrigin: APP_AUTH_DEV_BYPASS });
   app.use("*", securityHeadersMiddleware());
   app.use("*", authMiddleware(process.env.MATRIX_AUTH_TOKEN, {
     resolveMatrixMcpRunContext: matrixMcpCapabilities.resolveRunContext,
