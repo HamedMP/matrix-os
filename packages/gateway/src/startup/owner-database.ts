@@ -42,6 +42,7 @@ import type { createProjectManager } from "../project-manager.js";
 import type { createWorktreeManager } from "../worktree-manager.js";
 import { constructOwnerCollaboration } from "./collaboration.js";
 import { createOwnerChatHistoryRepository } from "./chat-history.js";
+import { startCodexImageBackfill } from "../chat/codex-image-backfill.js";
 
 export interface OwnerDatabaseBootstrapOptions {
   databaseUrl?: string;
@@ -94,6 +95,8 @@ export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   collaboration: GatewayCollaborationRuntime | null;
   messagingRepository: MessagingKyselyRepository | null;
   pushTokens: PushTokenStore | null;
+  /** Aborts one-time background repairs, such as recovering Codex images, on shutdown. */
+  backgroundRepairs: AbortController | null;
 }
 
 export interface InitializeOwnerDatabaseOptions {
@@ -130,7 +133,7 @@ export async function initializeOwnerDatabaseServices(
     canvasService: null, canvasSubscriptionHub: null, canvasCleanupTimer: null,
     chatRepository: null, chatEventStream: null, chatExecutionRoots: null,
     chatCollaborationGuard: null, collaboration: null, messagingRepository: null,
-    pushTokens: null,
+    pushTokens: null, backgroundRepairs: null,
   };
   let failClosedReason = options.initialFailureReason;
   const result = await bootOwnerDatabaseWithFallback({
@@ -160,6 +163,7 @@ export async function initializeOwnerDatabaseServices(
       services.chatRepository = chatRepository;
       services.googleCopies = chatHistory.googleCopies;
       await chatHistory.bootstrap();
+      services.backgroundRepairs = startCodexImageBackfill(chatRepository, options.homePath);
       // Private Chat ownership/credential checks also read collaboration metadata.
       // DDL failure belongs to owner startup teardown, outside the optional
       // collaboration construction fallback. Preparation creates no authority.
