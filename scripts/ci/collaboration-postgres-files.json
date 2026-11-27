@@ -42,6 +42,7 @@
   "tests/gateway/slack-repositories.test.ts",
   "tests/gateway/slack-thread-resolver.test.ts",
   "tests/platform/account-deletion-preview-pair-postgres.test.ts",
+  "tests/platform/app-activity-postgres.test.ts",
   "tests/platform/collaboration-control-delivery-postgres.test.ts",
   "tests/platform/collaboration-cutover-fullstack-postgres.test.ts",
   "tests/platform/collaboration-cutover-postgres.test.ts",
