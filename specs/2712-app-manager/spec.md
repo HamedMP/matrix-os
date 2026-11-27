@@ -19,6 +19,13 @@ A **Settings > Apps** section lists every app the owner has. For each app it sho
 1. Separate ticket and stack from ENG-603. ENG-603 ships first.
 2. Opens by others are shown **per person**: each member's name, open count and last-opened time.
 3. **Hide** removes the app from the launcher and dock only; it stays in Settings and can be shown again. **Archive** also stops every share, uninstalls desktop copies (ENG-603) and moves the app to an Archived list it can be restored from. **Delete** is a separate, confirmed action that also cleans up the app's data.
+4. **Only the owner** sees an app's activity. Members and viewers never see each other's activity.
+5. Activity works **like a small built-in PostHog for each app**. The owner sees how many times the app was opened or viewed over time, wherever it was shared:
+   - by themselves;
+   - by organization members;
+   - by email-invited Matrix.page viewers;
+   - by anonymous Matrix.page visitors (public or private-link).
+6. Only people who can open the app are counted: accepted organization members and authorized viewers. Uninvited people can't reach a shared app, so they never appear.
 
 ## What Exists Today (main @ a6361c2)
 
@@ -45,20 +52,32 @@ A **Settings > Apps** section lists every app the owner has. For each app it sho
 
 1. Settings > Apps shows tabs **Active**, **Hidden** and **Archived**. Each row shows the icon, name, created date, the owner's opens and last-opened time, and a "Shared" badge with the member count.
 2. Opening a row shows a detail panel:
-   - Opens by you: count and last opened.
-   - Opens by others: a per-person table with name, count and last opened, newest first. It is shown only for shared apps, only to the owner, and capped at 100 people per app.
+   - **Activity**: a chart of opens and views per day (7, 30 or 90 days), split by source (You, Organization, Invited viewers, Public visitors), with totals and unique people or visitors for the range.
+   - **People**: a table of named viewers (organization members and email-invited viewers) with name, source, count and last opened, newest first. Capped at 100 rows per page.
+   - **Public visitors**: views and unique visitors only, with no identities.
+   - The panel is shown only to the owner.
    - Actions: Share… (the existing share panel), Stop sharing, Hide/Show, Archive/Restore, Uninstall desktop app (Electron, when installed on this device), and Delete… (confirm by typing the app name).
 3. Archive explains what it does: "Stops sharing with N people and removes desktop copies on this device. Your files and data are kept." Restore brings the app back to Active, but does not re-share it.
 4. Empty states follow the UX guide: an icon, a headline, a description and a call to action.
 
 ## Data and Privacy
 
-- **Owner opens** live in a new table in the owner's gateway Postgres, `app_open_stats(app_slug, actor_kind = 'owner', open_count, first_opened_at, last_opened_at)`. Each open is one `INSERT … ON CONFLICT DO UPDATE SET open_count = open_count + 1`. An open is recorded when the app is launched: the gateway session or session-token route and the web AppViewer path.
-- **Member opens** live in a new platform table, `collaboration_app_open_stats(scope_id, actor_id, open_count, first_opened_at, last_opened_at)`. It is updated in the same transaction as the existing shared-app launch insert. Unlike `collaboration_app_launches`, it is kept after a launch expires. It is removed when the share is removed (see Retention).
-- **Visibility**: only the app owner can read per-member stats, through the gateway, which proxies to the platform with the existing platform-internal credentials. Members never see each other's stats.
-- **Disclosure**: the shared-app view tells members "The owner can see when you open this app."
-- **Retention**: when sharing stops or a member leaves, that scope's member stats are deleted. Restore never brings them back. Owner stats are deleted with the app.
-- Counts are not analytics. PostHog events stay as they are.
+The data stays in owner-controlled Postgres as daily aggregates, never raw event logs, and is not sent to PostHog. Our product PostHog events stay as they are.
+
+- **Owner opens** go in the owner's gateway Postgres, in `app_activity_daily(app_slug, day, source = 'owner', opens)`. The gateway session and session-token routes record them with one upsert per open: `ON CONFLICT … DO UPDATE SET opens = opens + 1`.
+- **Shared activity** is recorded in the platform Postgres, where those requests already arrive:
+  - **Organization member opens** go in `app_share_activity_daily(owner_id, app_ref, day, source = 'org', opens)` and `app_share_viewer_stats(owner_id, app_ref, source, viewer_id, opens, first_at, last_at)`. Both are upserted in the same transaction as the existing shared-app launch insert (`collaboration_app_launches`). They are kept after the launch row expires.
+  - **Matrix.page views** are recorded at the existing `MATRIX_PAGE_VIEWED` points in `packages/platform/src/sites/public-routes.ts`, only for successful page renders (not sign-in gates):
+    - email-invited viewers are recorded with `source = 'invited'` and their grant identity in `app_share_viewer_stats`;
+    - public and private-link visitors are recorded with `source = 'public'` in the daily table only.
+  - **Unique public visitors** come from a hash of the visitor: SHA-256 of a per-day random salt, the site id, the client IP and the user agent. Only the hash is kept, in `app_share_unique_daily(owner_id, app_ref, day, source, visitor_hash)`, with a cap of 10,000 rows per app per day; above that the unique count is shown as "10,000+". Salts are deleted after the day ends, so the hashes can't be linked across days or reversed.
+- **Visibility**: only the app owner can read activity, through gateway routes that proxy to the platform with the existing platform-internal credentials, scoped to that owner's apps.
+- **Disclosure**: the shared-app view and the Matrix.page footer say "The owner can see views of this app."
+- **Retention**:
+  - Daily aggregates are kept for 400 days.
+  - Per-person rows are deleted when that person's access ends (they leave the org scope, the share stops, or their invitation is revoked). Restore never brings them back.
+  - Everything is deleted with the app.
+- **Bot filtering**: public views from requests whose user agent matches a known-bot list are not counted.
 
 ## Created Time
 
@@ -88,8 +107,8 @@ The first time the gateway sees an app, it records `first_seen_at` in a new owne
 
 ## Layers (one native stack, about 5 PRs)
 
-1. Gateway: `app_catalog_state`, `app_open_stats`, open recording, and the list/hide/archive/restore/delete routes.
-2. Platform: `collaboration_app_open_stats`, recorded in the launch transaction; retention; owner read route.
+1. Gateway: `app_catalog_state`, `app_activity_daily`, owner open recording, and the list/hide/archive/restore/delete routes.
+2. Platform: the activity tables; recording in the shared-launch transaction and at the Matrix.page view points; unique-visitor hashing; retention and bot filtering; the owner read route (proxied through the gateway).
 3. Shared client and `packages/ui` Apps settings feature, with tests.
 4. Wire into Web Desktop, Web Canvas and Electron Desktop Settings, plus the Electron "Uninstall desktop app" action (needs ENG-603).
 5. Member disclosure copy and docs.
@@ -97,12 +116,18 @@ The first time the gateway sees an app, it records `first_seen_at` in a new owne
 ## Acceptance Checks
 
 1. Opening an app 3 times shows "3 opens" for the owner on all three surfaces.
-2. A member opening a shared app twice appears in the owner's per-person table with count 2. The member can't read the table.
-3. Hide removes the app from the launcher and dock but keeps it under Hidden; Show restores it.
-4. Archive stops all shares (the members' directory no longer lists the app) and uninstalls the desktop copy on this device. Restore returns it to Active, unshared.
-5. Delete is refused for an app that isn't archived. After delete, its files, schema and stats are gone.
+2. A member opening a shared app twice appears in the owner's People table with source Organization and count 2. The member can't read any activity.
+3. Viewing a public Matrix.page 3 times from one browser in a day adds 3 views and 1 unique visitor under Public visitors. A known bot user agent adds nothing. A sign-in gate render adds nothing.
+4. An email-invited viewer's views appear by name under source Invited. After their invitation is revoked, their row is gone.
+5. Hide removes the app from the launcher and dock but keeps it under Hidden; Show restores it.
+6. Archive stops all shares (the members' directory no longer lists the app) and uninstalls the desktop copy on this device. Restore returns it to Active, unshared.
+7. Delete is refused for an app that isn't archived. After delete, its files, schema and stats are gone.
+
+## Resolved Questions (2026-11-27)
+
+1. Uninvited people can't open a shared app, so only accepted members and authorized viewers are ever counted.
+2. Matrix.page views count. They appear as named Invited viewers or anonymous Public visitors (decision 5).
 
 ## Open Questions
 
-1. Should a member's opens count before they accept an org invitation (via preview launches)? Proposed: no, only launches by accepted members.
-2. Should Matrix.page viewers (public or link access) count as "others"? Proposed: no, they appear as a separate anonymous view count, if added later.
+1. Should the activity view also show where Matrix.page visitors came from (the `Referer` host only, aggregated daily)? Proposed: not in v1.
