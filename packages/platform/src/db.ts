@@ -866,6 +866,11 @@ export interface PlatformDatabase {
   public_site_access_audit_events: import('./sites/types.js').SiteAccessAuditEventsTable;
   public_site_recipient_lifecycle: import('./sites/types.js').SiteRecipientLifecycleTable;
   public_site_clerk_session_terminations: import('./sites/types.js').SiteClerkSessionTerminationsTable;
+  app_share_activity_daily: import('./app-activity/schema.js').AppShareActivityDailyTable;
+  app_share_viewer_stats: import('./app-activity/schema.js').AppShareViewerStatsTable;
+  app_share_unique_daily: import('./app-activity/schema.js').AppShareUniqueDailyTable;
+  app_share_referrer_daily: import('./app-activity/schema.js').AppShareReferrerDailyTable;
+  app_share_visitor_salts: import('./app-activity/schema.js').AppShareVisitorSaltsTable;
   account_deletion_jobs: AccountDeletionJobsTable;
   users: UsersTable;
   containers: ContainersTable;

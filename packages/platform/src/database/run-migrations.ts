@@ -3,6 +3,7 @@ import { GOOGLE_TRACKING_REVISION } from '../billing/google-tracking-revision.js
 import { migrateGooglePurchases } from '../billing/google-tracking-migration.js';
 import type { Kysely } from 'kysely';
 import { migrateSites, SITES_SCHEMA_REVISION } from '../sites/migration.js';
+import { APP_ACTIVITY_SCHEMA_REVISION, migrateAppActivity } from '../app-activity/schema.js';
 import type { PlatformDatabase } from '../db.js';
 import { runPlatformMigration } from '../migration-runner.js';
 import { PLATFORM_SCHEMA_REVISION } from './migration-revision.js';
@@ -34,6 +35,10 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   await runPlatformMigration(db, migrateGooglePurchases, { scope: 'billing-google-purchases', revision: GOOGLE_TRACKING_REVISION, deadlockAttempts: 12 });
   await runPlatformMigration(db, migrateSites, {
     scope: 'sites', revision: SITES_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
+  // After sites: retention deletes join public_sites to resolve invited viewers' app refs.
+  await runPlatformMigration(db, migrateAppActivity, {
+    scope: 'app-activity', revision: APP_ACTIVITY_SCHEMA_REVISION, deadlockAttempts: 12,
   });
   await runPlatformMigration(db, migratePreviewPairPublisher, {
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,
