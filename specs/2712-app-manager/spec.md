@@ -54,7 +54,7 @@ A **Settings > Apps** section lists every app the owner has. For each app it sho
 2. Opening a row shows a detail panel:
    - **Activity**: a chart of opens and views per day (7, 30 or 90 days), split by source (You, Organization, Invited viewers, Public visitors), with totals and unique people or visitors for the range.
    - **People**: a table of named viewers (organization members and email-invited viewers) with name, source, count and last opened, newest first. Capped at 100 rows per page.
-   - **Public visitors**: views and unique visitors only, with no identities.
+   - **Public visitors**: views, unique visitors and the top 10 referring sites, with no identities.
    - The panel is shown only to the owner.
    - Actions: Share… (the existing share panel), Stop sharing, Hide/Show, Archive/Restore, Uninstall desktop app (Electron, when installed on this device), and Delete… (confirm by typing the app name).
 3. Archive explains what it does: "Stops sharing with N people and removes desktop copies on this device. Your files and data are kept." Restore brings the app back to Active, but does not re-share it.
@@ -71,6 +71,7 @@ The data stays in owner-controlled Postgres as daily aggregates, never raw event
     - email-invited viewers are recorded with `source = 'invited'` and their grant identity in `app_share_viewer_stats`;
     - public and private-link visitors are recorded with `source = 'public'` in the daily table only.
   - **Unique public visitors** come from a hash of the visitor: SHA-256 of a per-day random salt, the site id, the client IP and the user agent. Only the hash is kept, in `app_share_unique_daily(owner_id, app_ref, day, source, visitor_hash)`, with a cap of 10,000 rows per app per day; above that the unique count is shown as "10,000+". Salts are deleted after the day ends, so the hashes can't be linked across days or reversed.
+- **Referrers** (public and private-link Matrix.page views only): the `Referer` header is reduced to its lower-cased host. Paths, queries, fragments and non-http(s) schemes are dropped, the host is capped at 253 characters, and missing or same-site referrers count as "Direct". Hosts are stored in `app_share_referrer_daily(owner_id, app_ref, day, referrer_host, views)`, capped at 200 hosts per app per day, with the rest counted under "Other". The activity panel shows the top 10 for the selected range.
 - **Visibility**: only the app owner can read activity, through gateway routes that proxy to the platform with the existing platform-internal credentials, scoped to that owner's apps.
 - **Disclosure**: the shared-app view and the Matrix.page footer say "The owner can see views of this app."
 - **Retention**:
@@ -128,6 +129,4 @@ The first time the gateway sees an app, it records `first_seen_at` in a new owne
 1. Uninvited people can't open a shared app, so only accepted members and authorized viewers are ever counted.
 2. Matrix.page views count. They appear as named Invited viewers or anonymous Public visitors (decision 5).
 
-## Open Questions
-
-1. Should the activity view also show where Matrix.page visitors came from (the `Referer` host only, aggregated daily)? Proposed: not in v1.
+3. Matrix.page referrers are included in v1, as host only and aggregated daily (see Data and Privacy).
