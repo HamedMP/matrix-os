@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HERDR_TERMINAL_WORKSPACE_ID, HerdrSessionIdSchema } from "@matrix-os/contracts/herdr-terminals";
+import { HERDR_TERMINAL_WORKSPACE_ID, HerdrSessionIdSchema, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
 import { desktopLinkWorkspaceId, type DesktopLinkMachine } from "@matrix-os/contracts/desktop-link";
 import type { CanonicalChatMessagePart, CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
@@ -7,17 +7,16 @@ import { Input } from "../Input.js";
 import { loadDesktopMachines, loadDesktopTerminals } from "../desktop-link/desktop-link-client.js";
 import { loadHerdrSessions, type HerdrSession, type HerdrSessionsRequest } from "./herdr-sessions-client.js";
 
-export const herdrControlCommand = { kind: "command", descriptorId: "herdr-terminal-control", invocation: "/herdr-terminal-control" } as const;
-
 export function herdrControlParts(target: CanonicalChatResourceReference): CanonicalChatMessagePart[] {
-  return [{ type: "invocation_reference", invocation: herdrControlCommand }, { type: "resource_reference", resource: target }];
+  return [{ type: "invocation_reference", invocation: TERMINAL_CONTROL_COMMAND }, { type: "resource_reference", resource: target }];
 }
 
 const PAGE_SIZE = 5;
 
-function displayName(entry: DesktopLinkMachine, machines: DesktopLinkMachine[], gatewayName: string) {
-  if (entry.name !== gatewayName && !machines.some(other => other.deviceId !== entry.deviceId && other.name === entry.name)) return entry.name;
-  return `${entry.name} · ${entry.deviceId.slice(0, 8)}`;
+function desktopDisplayName(entry: DesktopLinkMachine, machines: DesktopLinkMachine[], gatewayName: string, directMachines: string[]) {
+  const ambiguousDesktop = entry.name === gatewayName || machines.some(other => other.deviceId !== entry.deviceId && other.name === entry.name);
+  const name = ambiguousDesktop ? `${entry.name} · ${entry.deviceId.slice(0, 8)}` : entry.name;
+  return directMachines.includes(entry.name) ? `${name} · Paired desktop` : name;
 }
 type PickerProps = {
   request: HerdrSessionsRequest;
@@ -31,16 +30,27 @@ type PickerProps = {
 export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName }: PickerProps) {
   const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] | null } | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId: string } | null>(null);
+  const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId?: string; machine?: string } | null>(null);
+  const [gateway, setGateway] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] | null } | null>(null);
+  const [gatewayAttempt, setGatewayAttempt] = useState(0);
+  const retryGateway = () => {
+    setGateway(null);
+    setGatewayAttempt(value => value + 1);
+  };
   const currentCatalog = catalog?.request === request ? catalog : null;
   const machines = currentCatalog?.machines ?? [];
   const catalogFailed = currentCatalog?.machines === null;
   const requestedDesktop = /^(?:desktop:)([0-9a-f]{64})\/(t[0-9]{1,6}[a-z]{0,2})$/.exec(requestedTarget ?? "");
+  const requestedMachine = /^(?:machine:|herdr:)([a-z0-9][a-z0-9._-]{0,31})\/(t[0-9]{1,6}[a-z]{0,2})$/.exec(requestedTarget ?? "");
   const requestedDeviceId = requestedDesktop?.[1];
-  const deviceId = requestedDeviceId ?? (selected?.request === request ? selected.deviceId : null);
+  const currentSelection = selected?.request === request ? selected : null;
+  const deviceId = requestedDeviceId ?? currentSelection?.deviceId ?? null;
+  const remoteMachine = requestedMachine?.[1] ?? currentSelection?.machine;
+  const gatewaySessions = gateway?.request === request ? gateway.sessions : null;
+  const directMachines = [...new Set(gatewaySessions?.flatMap(session => session.machine ? [session.machine] : []))];
   const machine = machines.find(entry => entry.deviceId === deviceId);
   const gatewayName = computerName || "This computer";
-  const selectedName = machine ? displayName(machine, machines, gatewayName) : computerName;
+  const selectedName = machine ? desktopDisplayName(machine, machines, gatewayName, directMachines) : computerName;
   useEffect(() => {
     if (requestedTarget && !requestedDeviceId) return;
     let current = true;
@@ -52,14 +62,35 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
     });
     return () => { current = false; };
   }, [request, requestedTarget, requestedDeviceId, catalogAttempt]);
-  return <section aria-label="Choose a Herdr terminal" className="space-y-2 rounded-lg border p-3 text-sm">
+  useEffect(() => {
+    if (requestedDeviceId) return;
+    let current = true;
+    const load = () => void loadHerdrSessions(async (path, init) => {
+      const response = await request(`${path}?view=chat-control`, init);
+      if (response.status >= 500) throw new Error("Terminal inventory service unavailable");
+      return response;
+    }).then(list => {
+      if (current) setGateway({ request, sessions: list.available ? list.sessions.filter(row => row.revision) : [] });
+    }).catch((error: unknown) => {
+      console.warn("[terminal-control] Gateway list unavailable", error instanceof Error ? error.name : "UnknownError");
+      if (current) setGateway({ request, sessions: null });
+    });
+    const timer = requestedTarget ? setTimeout(load, 180) : undefined;
+    if (!requestedTarget) load();
+    return () => { current = false; clearTimeout(timer); };
+  }, [request, requestedTarget, requestedDeviceId, gatewayAttempt]);
+  return <section aria-label="Choose a terminal" className="space-y-2 rounded-lg border p-3 text-sm">
     <p>Choose the terminal this message can read, type into, and interrupt.</p>
-    {!requestedTarget && machines.length > 0 && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
-      <Button type="button" size="sm" variant="secondary" aria-pressed={!deviceId}
+    {!requestedTarget && (machines.length > 0 || directMachines.length > 0) && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
+      <Button type="button" size="sm" variant="secondary" aria-pressed={!deviceId && !remoteMachine}
         onClick={() => setSelected(null)}>{gatewayName}</Button>
+      {directMachines.map(name => <Button key={name} type="button" size="sm" variant="secondary"
+        aria-pressed={remoteMachine === name} onClick={() => setSelected({ request, machine: name })}>{
+          name === gatewayName || machines.some(entry => entry.name === name) ? `${name} · Direct connection` : name
+        }</Button>)}
       {machines.map(entry => <Button type="button" size="sm" variant="secondary" key={entry.deviceId}
         aria-pressed={deviceId === entry.deviceId} disabled={entry.state !== "online"}
-        onClick={() => setSelected({ request, deviceId: entry.deviceId })}>{displayName(entry, machines, gatewayName)}{entry.state === "offline" ? " (offline)" : ""}</Button>)}
+        onClick={() => setSelected({ request, deviceId: entry.deviceId })}>{desktopDisplayName(entry, machines, gatewayName, directMachines)}{entry.state === "offline" ? " (offline)" : ""}</Button>)}
     </div>}
     {catalogFailed && <div className="flex items-center gap-2">
       <p role="status">Unable to load paired computers.</p>
@@ -68,37 +99,29 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
         setCatalogAttempt(value => value + 1);
       }}>Retry computers</Button>
     </div>}
-    {deviceId && !currentCatalog ? <p role="status">Finding computer…</p> : deviceId && catalogFailed ? null :
-      deviceId && machine?.state !== "online" ? <p role="status">Computer unavailable.</p> :
-      <TerminalChoices key={JSON.stringify([deviceId, machine?.revision, requestedTarget])} request={request} requestedTarget={requestedDesktop?.[2] ?? requestedTarget}
-        computerName={selectedName} deviceId={deviceId} onSelect={onSelect} />}
+    {deviceId && !currentCatalog ? <p role="status">Finding computer…</p> : deviceId && catalogFailed ? null : deviceId && machine?.state !== "online" ? <p role="status">Computer unavailable.</p> :
+      <TerminalChoices key={JSON.stringify([deviceId, machine?.revision, remoteMachine, requestedTarget])} request={request}
+        requestedTarget={requestedDesktop?.[2] ?? requestedMachine?.[2] ?? requestedTarget}
+        computerName={selectedName} deviceId={deviceId} remoteMachine={remoteMachine} gatewaySessions={gatewaySessions} gatewayFailed={gateway?.request === request && gateway.sessions === null} retryGateway={retryGateway} onSelect={onSelect} />}
     <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
   </section>;
 }
 
-function TerminalChoices({ request, requestedTarget, computerName, deviceId, onSelect }: Omit<PickerProps, "onCancel"> & { deviceId: string | null }) {
+function TerminalChoices({ request, requestedTarget, computerName, deviceId, remoteMachine, gatewaySessions, gatewayFailed, retryGateway, onSelect }:
+  Omit<PickerProps, "onCancel"> & { deviceId: string | null; remoteMachine?: string; gatewaySessions: HerdrSession[] | null; gatewayFailed: boolean; retryGateway(): void }) {
   const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const currentInventory = inventory?.request === request ? inventory : null;
+  const sessions = deviceId
+    ? (inventory?.request === request ? inventory.sessions : null)
+    : gatewaySessions?.filter(row => row.machine === remoteMachine) ?? null;
   const workspaceId = deviceId ? desktopLinkWorkspaceId(deviceId) : HERDR_TERMINAL_WORKSPACE_ID;
   useEffect(() => {
+    if (!deviceId) return;
     let current = true;
-    const load = async () => {
-      if (deviceId) {
-        const list = await loadDesktopTerminals(request, deviceId, "chat-control");
-        return list.sessions;
-      }
-      const list = await loadHerdrSessions(async (path, init) => {
-        const response = await request(`${path}?view=chat-control`, init);
-        if (response.status >= 500) throw new Error("Terminal inventory service unavailable");
-        return response;
-      });
-      return list.available ? list.sessions : [];
-    };
-    const refresh = () => void load().then(rows => {
-      if (current) setInventory({ request, sessions: rows.filter(row => row.revision) });
+    const refresh = () => void loadDesktopTerminals(request, deviceId, "chat-control").then(list => {
+      if (current) setInventory({ request, sessions: list.sessions.filter(row => row.revision) });
     }).catch((error: unknown) => {
       console.warn("[herdr] Chat terminal list unavailable", error instanceof Error ? error.name : "UnknownError");
       if (current) setInventory({ request, sessions: null });
@@ -107,16 +130,19 @@ function TerminalChoices({ request, requestedTarget, computerName, deviceId, onS
     if (!requestedTarget) refresh();
     return () => { current = false; clearTimeout(timer); };
   }, [request, requestedTarget, workspaceId, deviceId, attempt]);
-  if (!currentInventory) return <p role="status">Loading terminals…</p>;
-  const { sessions } = currentInventory;
-  const addressLabel = deviceId ? computerName : "gateway";
+  const addressLabel = remoteMachine ?? (deviceId ? computerName : "gateway");
+  if (!sessions && !(deviceId ? inventory?.request === request : gatewayFailed)) {
+    return <p role="status">Loading terminals…</p>;
+  }
   if (!sessions) return <div className="flex items-center gap-2">
     <p role="status">{requestedTarget
       ? `${addressLabel}/${requestedTarget} is unavailable. Ask Chat to list terminals again.`
       : "Unable to load terminals."}</p>
     <Button type="button" size="sm" variant="secondary" onClick={() => {
-      setInventory(null);
-      setAttempt(value => value + 1);
+      if (deviceId) {
+        setInventory(null);
+        setAttempt(value => value + 1);
+      } else retryGateway();
     }}>Retry</Button>
   </div>;
   const byId = requestedTarget && HerdrSessionIdSchema.safeParse(requestedTarget).success;
@@ -134,7 +160,7 @@ function TerminalChoices({ request, requestedTarget, computerName, deviceId, onS
       <div className="flex flex-wrap gap-1">{matches.slice(start, start + PAGE_SIZE).map(row => <Button key={row.tabId}
         type="button" variant="secondary" size="sm" onClick={() => onSelect({
           kind: "terminal_session", id: `${workspaceId}:${row.tabId}`, label: row.title, revision: row.revision,
-        }, `${computerName || "gateway"}/${row.id}`)}>{requestedTarget ? `Use ${row.title} (${addressLabel}/${row.id})` : `${row.title} (${row.id})`}</Button>)}</div>}
+        }, remoteMachine ? `machine:${remoteMachine}/${row.id}` : `${computerName || "gateway"}/${row.id}`)}>{requestedTarget ? `Use ${row.title} (${addressLabel}/${row.id})` : `${row.title} (${row.id})`}</Button>)}</div>}
     {matches.length > PAGE_SIZE && <div className="flex items-center gap-2">
       <Button type="button" variant="ghost" size="sm" disabled={!page} onClick={() => setPage(page - 1)}>Previous</Button>
       <span>{start + 1}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}</span>
