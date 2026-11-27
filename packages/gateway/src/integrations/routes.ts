@@ -1,3 +1,4 @@
+import type { OutlookGraph } from "./outlook/graph.js";
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
 import { POSTHOG_REST_REGION, type PostHogConsentBroker, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
@@ -146,6 +147,7 @@ export interface IntegrationRoutesOpts {
   nativeGmailEligible?: (userId: string) => Promise<boolean>;
   pipedream?: PipedreamConnectClient;
   webhookSecret: string;
+  outlookGraph?: OutlookGraph;
   resolveUserId: (c: Context) => Promise<string | null>;
   authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
   broadcast?: IntegrationBroadcast;
@@ -273,7 +275,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
   if (mcpPresetBroker?.postHogConsent) app.route("/", createPostHogConsentRoutes(mcpPresetBroker.postHogConsent, resolveUserId));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, outlookGraph: opts.outlookGraph, googleCollection: opts.googleCollection }));
   if (pipedream) app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
@@ -616,7 +618,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
     db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
-    applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection,
+    applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection, outlookGraph: opts.outlookGraph,
   }));
 
   // -----------------------------------------------------------------------
