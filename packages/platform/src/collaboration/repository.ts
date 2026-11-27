@@ -4,6 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { CollaborationDirectoryKind, CollaborationPlatformDatabase } from "./database.js";
 import { lockLegacyDirectoryIngestion } from "./legacy-ingestion-lock.js";
+import { deleteOrganizationViewerStats } from "../app-activity/recorder.js";
+import { appShareRef } from "../app-activity/signals.js";
 
 const MAX_OUTSTANDING_TICKETS = 20;
 const MAX_TICKET_LIFETIME_MS = 30_000;
@@ -227,6 +229,10 @@ export class PlatformCollaborationRepository {
         .executeTakeFirst();
       // A newer revision or different winning authority fences the whole event in the write itself.
       if (!applied) return false;
+      // Stopping a share ends every member's access, and their per-person activity with it.
+      if (input.kind === "app" && input.app?.state === "stopped" && input.app.appId) {
+        await deleteOrganizationViewerStats(trx, { ownerId: input.ownerId, appRef: appShareRef(input.runtimeId, input.app.appId) });
+      }
       // A project Chat has no recipients of its own; any left from a direct share no longer apply.
       if (input.parentScopeId) {
         await trx.deleteFrom("collaboration_user_index").where("scope_id", "=", input.scopeId).execute();

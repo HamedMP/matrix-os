@@ -1,6 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { CollaborationPlatformDatabase } from "./database.js";
 import { CollaborativeAppLaunchError, type CollaborativeAppLaunchIdentity } from "./app-launch-sessions.js";
+import { recordOrganizationOpenInLaunch } from "../app-activity/recorder.js";
 
 export interface PersistedAppLaunch {
   launchId: string;
@@ -24,7 +25,13 @@ export class CollaborativeAppLaunchRepository {
       createdAt: new Date(row.created_at).getTime(), expiresAt: new Date(row.expires_at).getTime() } : null;
   }
 
-  async save(input: PersistedAppLaunch, limits: { maxSessions: number; maxPerActor: number }, now: number): Promise<PersistedAppLaunch> {
+  /**
+   * `ownerId` counts this as an organization member's open for the owner's
+   * activity, in the same transaction as the launch row. Idempotent replays of
+   * the same client request are not counted again.
+   */
+  async save(input: PersistedAppLaunch, limits: { maxSessions: number; maxPerActor: number }, now: number,
+    activity?: { ownerId: string }): Promise<PersistedAppLaunch> {
     return this.db.transaction().execute(async (trx) => {
       // Admission, idempotency and global/per-actor bounds share one lock across platform instances.
       await sql`SELECT pg_advisory_xact_lock(hashtext('collaboration_app_launches'))`.execute(trx);
@@ -53,6 +60,12 @@ export class CollaborativeAppLaunchRepository {
         scope_id: input.identity.scopeId, identity: input.identity,
         created_at: new Date(input.createdAt), expires_at: new Date(input.expiresAt),
       }).onConflict((conflict) => conflict.columns(["actor_id", "client_request_id"]).doNothing()).execute();
+      if (activity) {
+        await recordOrganizationOpenInLaunch(trx, {
+          ownerId: activity.ownerId, runtimeId: input.identity.runtimeId, appSlug: input.identity.appId,
+          organizationId: input.identity.organizationId, viewerId: input.identity.actorId, at: new Date(now),
+        });
+      }
       return input;
     });
   }

@@ -6,6 +6,7 @@ import { getAccountDeletionAdmission, withAccountDeletionOwnerLock } from '../ac
 import { SiteError } from './types.js';
 import { siteRecipientKey } from './email-keys.js';
 import { appendSiteInvitationAuditEvent } from './invitation-audit.js';
+import { deleteInvitedViewerStats } from '../app-activity/recorder.js';
 
 const RecipientEvent = z.object({
     userId: z.string().regex(/^user_[A-Za-z0-9_-]{1,150}$/),
@@ -67,6 +68,7 @@ export async function recordSiteRecipientLifecycle(db: PlatformDB, input: unknow
                         await admitted.executor.updateTable('public_site_viewer_grants')
                             .set({ revoked_at: now, revocation_reason: reason })
                             .where('id', '=', grant.id).where('revoked_at', 'is', null).execute();
+                        await deleteInvitedViewerStats(admitted.executor, siteId, [event.userId]);
                         await admitted.executor.updateTable('public_site_email_invitations').set({
                             state: 'revoked', revoked_at: now, state_reason: reason, updated_at: now,
                             revision: sql`revision + 1`,
@@ -161,6 +163,7 @@ export async function eraseOwnerSites(db: PlatformDB, owner: string, store: Acco
                     await trx.executor.updateTable('public_site_viewer_grants')
                         .set({ revoked_at: now, revocation_reason: 'owner_deleted' })
                         .where('site_id', '=', site.id).where('revoked_at', 'is', null).execute();
+                    await deleteInvitedViewerStats(trx.executor, site.id);
                     await trx.executor.updateTable('public_site_viewer_sessions').set({ revoked_at: now })
                         .where('site_id', '=', site.id).where('revoked_at', 'is', null).execute();
                     await trx.executor.updateTable('public_site_invitation_deliveries').set({

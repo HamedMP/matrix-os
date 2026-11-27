@@ -14,6 +14,7 @@ import type {
   OrganizationPlatformDatabase,
 } from "./database.js";
 import type { MemberProfile, MembershipSnapshot, OrganizationSnapshot } from "./roles.js";
+import { deleteOrganizationViewerStats } from "../app-activity/recorder.js";
 
 type Executor = Kysely<OrganizationPlatformDatabase> | Transaction<OrganizationPlatformDatabase>;
 
@@ -223,6 +224,8 @@ export class PlatformOrganizationRepository {
           claimed_by: null,
           claimed_until: null,
         }).execute();
+        // The member's per-person app activity for this organization ends with the membership.
+        await deleteOrganizationViewerStats(repo.db, { organizationId: input.organizationId, viewerIds: [input.actorId] });
       }
       return { outcome: "applied", membershipEpoch: epoch, ended };
     });

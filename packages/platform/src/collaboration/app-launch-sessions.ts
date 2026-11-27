@@ -101,14 +101,17 @@ export class CollaborativeAppLaunchSessions {
     this.timer?.unref?.();
   }
 
-  async create(input: CollaborativeAppLaunchIdentity & { clientRequestId: string }): Promise<{
+  /** `ownerId` is the scope owner; the open is counted for their app activity when the launch is persisted. */
+  async create(input: CollaborativeAppLaunchIdentity & { clientRequestId: string; ownerId?: string }): Promise<{
     launchId: string;
     expiresAt: string;
   }> {
-    return this.reserve(input);
+    const { ownerId, ...launch } = input;
+    return this.reserve(launch, undefined, ownerId);
   }
 
-  private async reserve(input: CollaborativeAppLaunchIdentity & { clientRequestId: string }, recovery?: PersistedAppLaunch): Promise<{
+  private async reserve(input: CollaborativeAppLaunchIdentity & { clientRequestId: string }, recovery?: PersistedAppLaunch,
+    ownerId?: string): Promise<{
     launchId: string; expiresAt: string;
   }> {
     if (this.closed) throw new CollaborativeAppLaunchError("unavailable");
@@ -147,7 +150,7 @@ export class CollaborativeAppLaunchSessions {
       if (!oldest) throw new CollaborativeAppLaunchError("limit");
       draining.push(this.evict(oldest));
     }
-    const result = this.openReserved(input, requestKey, draining, recovery);
+    const result = this.openReserved(input, requestKey, draining, recovery, ownerId);
     this.pending.set(requestKey, { identity: input, result });
     try {
       return await result;
@@ -161,6 +164,7 @@ export class CollaborativeAppLaunchSessions {
     requestKey: string,
     draining: Promise<void>[],
     recovery?: PersistedAppLaunch,
+    ownerId?: string,
   ): Promise<{ launchId: string; expiresAt: string }> {
     await Promise.all(draining);
     if (this.closed) throw new CollaborativeAppLaunchError("unavailable");
@@ -197,7 +201,8 @@ export class CollaborativeAppLaunchSessions {
             runtimeId: input.runtimeId, authorityGeneration: input.authorityGeneration,
             appId: input.appId, catalogId: input.catalogId, buildId: input.buildId, shareRevision: input.shareRevision,
           }, createdAt: record.createdAt, expiresAt: record.expiresAt,
-        }, { maxSessions: this.maxSessions, maxPerActor: this.maxPerActor }, this.now());
+        }, { maxSessions: this.maxSessions, maxPerActor: this.maxPerActor }, this.now(),
+        ownerId ? { ownerId } : undefined);
         if (!persisted) throw new CollaborativeAppLaunchError("not_found");
         record = { ...record, launchId: persisted.launchId, createdAt: persisted.createdAt, expiresAt: persisted.expiresAt };
       } catch (error: unknown) { await this.closeUpstream(upstream); throw error; }

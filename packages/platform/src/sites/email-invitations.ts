@@ -16,6 +16,7 @@ import { SiteError } from './types.js';
 import type { SiteOwner, SiteEmailInvitationsTable } from './types.js';
 import { withSiteOwnerAdmission } from './account-lifecycle.js';
 import { assertCurrentPublishingRuntime } from './publish-admission.js';
+import { deleteInvitedViewerStats } from '../app-activity/recorder.js';
 import type { Selectable } from 'kysely';
 
 const ClerkIdSchema = z.string().regex(/^user_[A-Za-z0-9_-]{1,200}$/);
@@ -53,6 +54,8 @@ export async function revokeSiteEmailAuthorityForTransition(
   await trx.executor.updateTable('public_site_viewer_grants').set({
     revoked_at: now, revocation_reason: reason,
   }).where('site_id', '=', siteId).where('revoked_at', 'is', null).execute();
+  // Invited viewers' activity ends with their access, in the same transaction.
+  await deleteInvitedViewerStats(trx.executor, siteId);
   await trx.executor.updateTable('public_site_viewer_sessions').set({ revoked_at: now })
     .where('site_id', '=', siteId).where('revoked_at', 'is', null).execute();
   await trx.executor.updateTable('public_site_invitation_deliveries').set({
@@ -199,7 +202,7 @@ async function mutateSiteEmailInvitation(
     const generation = Number(invitation.generation);
     if (!Number.isSafeInteger(generation + 1) || !Number.isSafeInteger(Number(invitation.revision) + 1))
       throw new SiteError('conflict');
-    const grants = await trx.executor.selectFrom('public_site_viewer_grants').select('id')
+    const grants = await trx.executor.selectFrom('public_site_viewer_grants').select(['id', 'clerk_user_id'])
       .where('site_id', '=', site.id).where('invitation_id', '=', id.data)
       .where('revoked_at', 'is', null).orderBy('id', 'asc').forUpdate().execute();
     if (grants.length) {
@@ -209,6 +212,7 @@ async function mutateSiteEmailInvitation(
         .where('revoked_at', 'is', null).execute();
       await trx.executor.updateTable('public_site_viewer_sessions').set({ revoked_at: now })
         .where('grant_id', 'in', grants.map(grant => grant.id)).where('revoked_at', 'is', null).execute();
+      await deleteInvitedViewerStats(trx.executor, site.id, grants.map(grant => grant.clerk_user_id));
       await appendSiteInvitationAuditEvent(trx, { siteId: site.id, invitationId: id.data,
         type: 'grant_revoked', actorKind: 'owner', actorReference: owner.ownerId,
         details: { generation, reason: action === 'revoke' ? 'owner' : 'reinvited' } });

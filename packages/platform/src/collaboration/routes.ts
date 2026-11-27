@@ -252,6 +252,7 @@ export function createPlatformCollaborationRoutes(options: {
       if (!owner) return safeJson(c, "Collaboration unavailable", 503);
       const launch = await options.launchSessions.create({
         actorId,
+        ownerId: admitted.ownerId,
         clientRequestId: request.clientRequestId,
         scopeId: admitted.scopeId,
         organizationId: admitted.organizationId,

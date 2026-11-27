@@ -110,6 +110,34 @@ describe("collaborative app authenticated launch facade", () => {
     vi.restoreAllMocks();
   });
 
+  it("counts each accepted member's new launch for the owner and drops the member's row when the share stops", async () => {
+    const launch = (clientRequestId: string) => routes.request(`/api/collaboration/shared-apps/${scopeId}/launch`, {
+      method: "POST", headers: { "content-type": "application/json", "x-test-actor": actorId },
+      body: JSON.stringify({ clientRequestId, expectedShareRevision: "1", expectedBuildId: app.buildId }),
+    });
+    expect((await launch(requestId)).status).toBe(201);
+    expect((await launch(requestId)).status).toBe(201);
+    expect((await launch("40000000-0000-4000-8000-000000000002")).status).toBe(201);
+    currentMembership = false;
+    expect((await launch("40000000-0000-4000-8000-000000000003")).status).toBe(404);
+    const stats = fixture.db.executor;
+    const appRef = "runtime_owner/team-tracker";
+    const daily = () => stats.selectFrom("app_share_activity_daily").select(["owner_id", "app_ref", "source", "opens"]).execute()
+      .then((rows) => rows.map((row) => ({ ...row, opens: Number(row.opens) })));
+    expect(await daily()).toEqual([{ owner_id: platformCollaborationActors.owner, app_ref: appRef, source: "org", opens: 2 }]);
+    expect((await stats.selectFrom("app_share_viewer_stats").select(["viewer_id", "organization_id", "opens"]).execute())
+      .map((row) => ({ ...row, opens: Number(row.opens) }))).toEqual([{ viewer_id: actorId, organization_id: organizationId, opens: 2 }]);
+
+    await repository.applyDirectoryEvent({
+      eventId: "20000000-0000-4000-8000-000000000002", scopeId, runtimeId: "runtime_owner",
+      ownerId: platformCollaborationActors.owner, kind: "app", organizationId, audience: "current_membership",
+      authorityGeneration: 1, metadataRevision: 2, app: { ...app, state: "stopped" },
+      recipients: [{ actorId: platformCollaborationActors.owner, status: "accepted" }],
+    });
+    expect(await stats.selectFrom("app_share_viewer_stats").selectAll().execute()).toEqual([]);
+    expect(await daily()).toEqual([{ owner_id: platformCollaborationActors.owner, app_ref: appRef, source: "org", opens: 2 }]);
+  });
+
   it("serves a launched app when HTML and module requests reach another platform instance", async () => {
     const launched = await routes.request(`/api/collaboration/shared-apps/${scopeId}/launch`, {
       method: "POST", headers: { "content-type": "application/json", "x-test-actor": actorId },
