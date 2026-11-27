@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { registerBrowserLabRoutes, type BrowserLabOptions } from "../browser-lab/routes.js";
 import {
@@ -24,6 +25,25 @@ import {
 
 const APP_SESSION_BODY_LIMIT_BYTES = 4096;
 const HANDLE_PATTERN = /^[a-z][a-z0-9-]{2,30}$/;
+/** `reason: "refresh"` re-issues a cookie for an app that is already open; it is not a launch. */
+const SessionRequestSchema = z.object({
+  ack: z.string().max(1024).optional(),
+  reason: z.enum(["open", "refresh"]).optional(),
+});
+type SessionRequest = z.infer<typeof SessionRequestSchema>;
+
+async function readSessionRequest(c: Context): Promise<SessionRequest> {
+  let raw: unknown = {};
+  try {
+    raw = await c.req.json();
+  } catch (err) {
+    if (!(err instanceof SyntaxError) && (err as { name?: string }).name !== "BodyLimitError") {
+      throw err;
+    }
+  }
+  const parsed = SessionRequestSchema.safeParse(raw);
+  return parsed.success ? parsed.data : {};
+}
 
 export interface AppRuntimeRouteDeps {
   homePath: string;
@@ -32,6 +52,8 @@ export interface AppRuntimeRouteDeps {
   browserLab?: Omit<BrowserLabOptions, "deriveKey"> & { onRegistered?: (lab: { close(): void }) => void };
   publicHost: string;
   onAppError: (event: { errorKind: string; appSlug?: string }) => void;
+  /** Counts one owner open (Settings > Apps). Never awaited by a launch. */
+  recordOwnerOpen?: (slug: string) => Promise<void>;
 }
 
 export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): ProcessManager {
@@ -48,6 +70,15 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     maxEntries: 256,
   });
   const appSessionBodyLimit = bodyLimit({ maxSize: APP_SESSION_BODY_LIMIT_BYTES });
+  // Web shells launch through POST /session; Electron and mobile launch by
+  // loading a one-time session-token URL, so they are counted when the token is
+  // consumed, not when it is minted (a minted token may be cached or unused).
+  function recordOwnerOpen(slug: string): void {
+    if (!deps.recordOwnerOpen) return;
+    deps.recordOwnerOpen(slug).catch((err: unknown) => {
+      console.warn("[app-runtime] owner app open was not recorded", err instanceof Error ? err.name : "UnknownError");
+    });
+  }
 
   // Browser and Cloud desktop are OS surfaces, not installed owner apps. Only
   // the enabled, owner-bound shared runtime may admit them without a manifest.
@@ -123,10 +154,13 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     if (!SAFE_SLUG.test(slug)) {
       return c.json({ error: "invalid slug" }, 400);
     }
-    if (isOsBrowser(slug)) {
+    const osBrowser = isOsBrowser(slug);
+    let request: SessionRequest = {};
+    if (osBrowser) {
       const denied = await authorizeOsBrowser(c);
       if (denied) return denied;
     } else {
+      request = await readSessionRequest(c);
       const appsDir = join(homePath, "apps");
       const result = await loadManifest(appsDir, slug);
       if (!result.ok) {
@@ -144,18 +178,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       if (distributionStatus === "blocked") {
         return c.json({ error: "install_blocked_by_policy" }, 403);
       }
-      if (distributionStatus === "gated") {
-        let body: { ack?: string } = {};
-        try {
-          body = await c.req.json();
-        } catch (err) {
-          if (!(err instanceof SyntaxError) && (err as { name?: string }).name !== "BodyLimitError") {
-            throw err;
-          }
-        }
-        if (!body.ack || !ackStore.peekAck(slug, "gateway-owner", body.ack)) {
-          return c.json({ error: "install_gated" }, 409);
-        }
+      if (distributionStatus === "gated" && (!request.ack || !ackStore.peekAck(slug, "gateway-owner", request.ack))) {
+        return c.json({ error: "install_gated" }, 409);
       }
     }
     const key = deriveAppSessionKey(appSessionMasterSecret, slug);
@@ -174,6 +198,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       maxAge,
       secure: c.req.url.startsWith("https"),
     });
+    if (!osBrowser && request.reason !== "refresh") recordOwnerOpen(slug);
     return c.json({ expiresAt: payload.exp * 1000 }, 200, {
       "Set-Cookie": cookie,
     });
@@ -247,6 +272,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
         "Content-Type": "text/html; charset=utf-8",
       });
     }
+    if (!isOsBrowser(slug)) recordOwnerOpen(slug);
 
     const key = deriveAppSessionKey(appSessionMasterSecret, slug);
     const nowSec = Math.floor(Date.now() / 1000);

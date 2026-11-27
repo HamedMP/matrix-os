@@ -40,6 +40,7 @@ export interface DeferredRuntimeRouteOptions {
   devAppAuthBypass: boolean;
   posthogErrorTracker: ReturnType<typeof installPostHogHonoErrorTracking>;
   ownerTelemetryDistinctId: string;
+  recordOwnerAppOpen?: (slug: string) => Promise<void>;
 }
 
 export interface DeferredRuntimeRoutes {
@@ -146,6 +147,7 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
       ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     },
     publicHost: process.env.PUBLIC_HOST ?? "localhost",
+    ...(options.recordOwnerAppOpen ? { recordOwnerOpen: options.recordOwnerAppOpen } : {}),
     onAppError: ({ errorKind, appSlug }) => {
       void posthogErrorTracker.captureEvent("gateway_app_runtime", {
         distinctId: ownerTelemetryDistinctId,
