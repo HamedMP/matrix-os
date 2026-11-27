@@ -434,6 +434,8 @@ export async function createGatewayCollaboration(options: {
     runBindings,
     ownerSource,
     get projectGit() { return projectGit; },
+    /** Owner app share stop/read for Settings > Apps archive; absent until app readiness is enabled. */
+    get collaborativeAppShares() { return collaborativeAppReadiness?.share; },
     get projectReadiness() { return projectReadiness; },
     get projectChatAssignments() { return projectChatAssignments; },
     authority,

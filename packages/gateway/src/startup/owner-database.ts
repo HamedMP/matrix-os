@@ -17,6 +17,7 @@ import { createQueryEngine, type QueryEngine } from "../app-db-query.js";
 import { createKvStore, type KvStore } from "../app-db-kv.js";
 import { isSafeName, normalizeAppStorageSlug } from "../app-db-types.js";
 import { listApps } from "../apps.js";
+import { AppCatalogStateRepository } from "../app-manager/catalog-state-repository.js";
 import type { CanonicalProviderSnapshotReader } from "../ai-providers/provider-settings-coordinators.js";
 import type { AiCaptureFn } from "../ai-analytics.js";
 import { CanvasRepository } from "../canvas/repository.js";
@@ -90,6 +91,7 @@ export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   collaboration: GatewayCollaborationRuntime | null;
   messagingRepository: MessagingKyselyRepository | null;
   pushTokens: PushTokenStore | null;
+  appCatalogState: AppCatalogStateRepository | null;
 }
 
 export interface InitializeOwnerDatabaseOptions {
@@ -125,7 +127,7 @@ export async function initializeOwnerDatabaseServices(
     canvasService: null, canvasSubscriptionHub: null, canvasCleanupTimer: null,
     chatRepository: null, chatEventStream: null, chatExecutionRoots: null,
     chatCollaborationGuard: null, collaboration: null, messagingRepository: null,
-    pushTokens: null,
+    pushTokens: null, appCatalogState: null,
   };
   let failClosedReason = options.initialFailureReason;
   const result = await bootOwnerDatabaseWithFallback({
@@ -141,6 +143,10 @@ export async function initializeOwnerDatabaseServices(
       services.kvStore = kvStore;
       const appRegistry = createAppRegistry(db, kysely);
       services.appRegistry = appRegistry;
+      // Shares the owner pool; closed with appDb, so it adds no shutdown step.
+      const appCatalogState = new AppCatalogStateRepository(kysely);
+      await appCatalogState.bootstrap();
+      services.appCatalogState = appCatalogState;
       for (const slug of await registerNativeAppStorage(appRegistry)) {
         options.rememberProvisionedAppSlug(slug);
       }

@@ -13,6 +13,8 @@ import type { Dispatcher } from "../dispatcher.js";
 import type { InteractionLogger } from "../logger.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import { registerAppManagementRoutes } from "./app-management-routes.js";
+import { registerAppManagerRoutes } from "../app-manager/routes.js";
+import type { AppManagerService } from "../app-manager/service.js";
 import type { ServerMessage } from "./types.js";
 
 export interface HomeUtilityRouteOptions {
@@ -26,11 +28,14 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  /** Settings > Apps; null without owner Postgres (manage routes answer 503). */
+  appManager?: { service: AppManagerService | null; ownerId: string | null };
 }
 
 export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
   const { app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure } = options;
+  const appManager = options.appManager ?? { service: null, ownerId: null };
   const conversationBodyLimit = bodyLimit({ maxSize: 4096 });
   const layoutBodyLimit = bodyLimit({ maxSize: 100_000 });
   const canvasBodyLimit = bodyLimit({ maxSize: 100_000 });
@@ -196,7 +201,8 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath });
+  registerAppManagerRoutes(app, appManager);
+  registerAppManagementRoutes(app, { homePath, catalogFilter: appManager.service });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());

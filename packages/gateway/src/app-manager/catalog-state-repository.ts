@@ -209,17 +209,20 @@ export class AppCatalogStateRepository {
    * schema, `_apps` row, KV rows, activity and catalog state. `removeFiles`
    * runs last, inside the transaction, so a file failure rolls every row back.
    * If the commit itself fails after files were removed, the archived row
-   * survives and a retry finishes the cleanup.
+   * survives and a retry (with `storageSlug` null, since the files that name
+   * it are gone) finishes the slug-keyed rows; the schema is then orphaned.
    */
   async deleteArchivedApp(
     slug: string,
-    storageSlug: string,
+    storageSlug: string | null,
     removeFiles: () => Promise<void>,
   ): Promise<void> {
     assertSlug(slug);
-    // A slug the registry could never provision has no schema or `_apps` row.
-    const ownsStorage = SAFE_STORAGE_SLUG.test(storageSlug) && !RESERVED_SCHEMA.test(storageSlug);
-    const storageKeys = ownsStorage ? [slug, storageSlug] : [slug];
+    // `null` means the storage slug is unknown (files already gone). A slug the
+    // registry could never provision, or a reserved schema, is never dropped.
+    const ownedStorage = storageSlug !== null && SAFE_STORAGE_SLUG.test(storageSlug) && !RESERVED_SCHEMA.test(storageSlug)
+      ? storageSlug : null;
+    const storageKeys = ownedStorage ? [slug, ownedStorage] : [slug];
     await this.db.transaction().execute(async (trx: Transaction<any>) => {
       const state = await sql<{ archived_at: Date | string | null }>`
         SELECT archived_at FROM public.app_catalog_state WHERE app_slug = ${slug} FOR UPDATE
@@ -227,13 +230,13 @@ export class AppCatalogStateRepository {
       const row = state.rows[0];
       if (!row) throw new AppCatalogStateError("not_found");
       if (row.archived_at === null) throw new AppCatalogStateError("not_archived");
-      if (ownsStorage) {
+      if (ownedStorage) {
         const registered = await sql<{ slug: string }>`
-          DELETE FROM public._apps WHERE slug = ${storageSlug} RETURNING slug
+          DELETE FROM public._apps WHERE slug = ${ownedStorage} RETURNING slug
         `.execute(trx);
         // Only a registry-provisioned schema is dropped (validated identifier).
         if (registered.rows.length > 0) {
-          await sql.raw(`DROP SCHEMA IF EXISTS "${storageSlug}" CASCADE`).execute(trx);
+          await sql.raw(`DROP SCHEMA IF EXISTS "${ownedStorage}" CASCADE`).execute(trx);
         }
       }
       await sql`DELETE FROM public._kv WHERE app IN (${sql.join(storageKeys)})`.execute(trx);

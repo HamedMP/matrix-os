@@ -259,6 +259,7 @@ import { createPrivateNetworkRuntime } from "./server/private-network-runtime.js
 import { isBrowserRuntimeEnabled } from "./browser-lab/setup.js";
 import { registerGatewayCodingAgentRoutes, registerGatewayProjectDriveRoutes, registerGatewayProjectFileRoutes } from "./server/project-routes.js";
 import { registerHomeUtilityRoutes } from "./server/home-utility-routes.js";
+import { createOwnerAppManager, resolveAppManagerOwnerId } from "./app-manager/wiring.js";
 import { registerMainWebSocketRoutes } from "./server/main-ws-routes.js";
 import { registerMessageLayoutRoutes } from "./server/message-layout-routes.js";
 import { registerGatewayMessagingRoutes, registerGatewaySyncAndSocialRoutes } from "./server/owner-data-routes.js";
@@ -758,6 +759,10 @@ export async function createGateway(config: GatewayConfig) {
   const provisionedAppSlugs = new Set<string>();
   const provisionedAppSlugOrder: string[] = [];
   const PROVISIONED_SLUGS_CAP = 500;
+  function forgetProvisionedAppSlug(storageSlug: string): void {
+    if (!provisionedAppSlugs.delete(storageSlug)) return;
+    provisionedAppSlugOrder.splice(provisionedAppSlugOrder.indexOf(storageSlug), 1);
+  }
   function rememberProvisionedAppSlug(storageSlug: string): void {
     if (provisionedAppSlugs.has(storageSlug)) return;
     provisionedAppSlugs.add(storageSlug);
@@ -1302,6 +1307,9 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
+  const appCatalogState = ownerDatabaseServices?.appCatalogState ?? null;
+  const appManager = createOwnerAppManager({ homePath, repository: appCatalogState, collaborationConfigured: Boolean(collaborationConfig),
+    shares: () => gatewayCollaboration?.collaborativeAppShares, broadcast, forgetProvisionedAppSlug });
   const { processManager, customMcp, browserLab } = await registerDeferredRuntimeRoutes({
     app, homePath, ownerDatabase: kyselyInstance, integrationRoutes, internalIntegrationBaseUrl, sitePublicApps: { ensureProvisioned: ensureAppProvisioned, getRecord: async (slug) => appRegistry ? appRegistry.get(slug) : null, onChange: ({ app: changedApp, key }) => broadcast({ type: "data:change", app: changedApp, key }) },
     ...(sharedBrowserRuntime && terminalRuntimeOwnerId ? { sharedBrowser: { broker: sharedBrowserRuntime.broker, ownerId: terminalRuntimeOwnerId } } : {}),
@@ -1313,6 +1321,7 @@ export async function createGateway(config: GatewayConfig) {
     upgradeWebSocket,
     isAllowedBrowserLabOrigin: (origin) => allowedOriginController.resolve(origin) === origin,
     posthogErrorTracker, ownerTelemetryDistinctId,
+    ...(appCatalogState ? { recordOwnerAppOpen: (slug: string) => appCatalogState.recordOpen(slug) } : {}),
   });
 
   registerMainWebSocketRoutes({
@@ -1379,6 +1388,7 @@ export async function createGateway(config: GatewayConfig) {
   registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure,
+    appManager: { service: appManager, ownerId: resolveAppManagerOwnerId() },
   });
 
   registerSystemOperatorRoutes({

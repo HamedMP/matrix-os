@@ -11,29 +11,46 @@ import { renameApp, deleteApp } from "../app-ops.js";
 import { buildShellBootstrap } from "../shell-bootstrap.js";
 import { registerIconRoutes } from "../icon-routes.js";
 import { resolveDefaultAppIconUrl, resolveSystemIconUrl } from "../default-icons.js";
+import type { AppManagerService } from "../app-manager/service.js";
 
 const SAFE_APP_SLUG = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const RenameAppBodySchema = z.object({ name: z.string().min(1).max(200) });
 const IconStyleBodySchema = z.object({ style: z.string().min(1).max(2000).optional() });
+/** `?include=hidden,archived` lists apps Settings hid or archived; the launcher omits it. */
+const CatalogIncludeSchema = z.string().max(32).optional()
+  .transform((value) => (value ? value.split(",") : []))
+  .pipe(z.array(z.enum(["hidden", "archived"])).max(2))
+  .transform((values) => ({ hidden: values.includes("hidden"), archived: values.includes("archived") }));
 
 const SAFE_ICON_STEM = /^[a-zA-Z0-9_-]+$/;
 function isSafeIconStem(value: unknown): value is string {
   return typeof value === "string" && SAFE_ICON_STEM.test(value);
 }
 
-export function registerAppManagementRoutes(app: Hono, options: { homePath: string }): void {
-  const { homePath } = options;
+export interface AppManagementRouteOptions {
+  homePath: string;
+  /** Owner hide/archive state; absent without owner Postgres, where nothing is hidden. */
+  catalogFilter?: Pick<AppManagerService, "filterCatalog"> | null;
+}
+
+export function registerAppManagementRoutes(app: Hono, options: AppManagementRouteOptions): void {
+  const { homePath, catalogFilter } = options;
   registerAppGalleryRoutes(app, { homePath });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });
   let iconRegenerationInProgress = false;
   app.get("/api/apps", async (c) => {
-    return c.json(await listApps(homePath));
+    const include = CatalogIncludeSchema.safeParse(c.req.query("include"));
+    if (!include.success) return c.json({ error: "Invalid include" }, 400);
+    const apps = await listApps(homePath);
+    return c.json(catalogFilter ? await catalogFilter.filterCatalog(apps, include.data) : apps);
   });
 
   app.get("/api/shell/bootstrap", async (c) => {
-    return c.json(await buildShellBootstrap(homePath));
+    const bootstrap = await buildShellBootstrap(homePath);
+    if (!catalogFilter) return c.json(bootstrap);
+    return c.json({ ...bootstrap, apps: await catalogFilter.filterCatalog(bootstrap.apps, { hidden: false, archived: false }) });
   });
 
   registerIconRoutes(app, homePath);

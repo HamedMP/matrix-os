@@ -46,6 +46,12 @@ export type ServerMessage =
     }
   | { type: "os:sync-report"; payload: { added: string[]; updated: string[]; skipped: string[] } }
   | { type: "data:change"; app: string; key: string }
+  | {
+      type: "apps:catalog-changed";
+      slug: string;
+      /** `archived` is also the signal for clients to remove desktop copies (ENG-603). */
+      change: "hidden" | "shown" | "archived" | "restored" | "deleted";
+    }
   | { type: "os-view:changed"; revision: number; updatedAt: string }
   | { type: "integration:connected"; service: string; accountLabel: string }
   | { type: "integration:disconnected"; service: string; id: string }
