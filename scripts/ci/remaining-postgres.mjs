@@ -11,6 +11,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/ai-usage/history-db.test.ts',
   'tests/ai-usage/history-refresh-db.test.ts',
   'tests/gateway/app-db-json-arrays-postgres.test.ts',
+  'tests/gateway/app-manager-postgres.test.ts',
   'tests/gateway/bots/custom-direct-chat-postgres.test.ts',
   'tests/gateway/bots/deployed-v6-schema-postgres.test.ts',
   'tests/gateway/bots/interactions-repository.test.ts',
