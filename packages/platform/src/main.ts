@@ -9,6 +9,7 @@ import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
 import { registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
+import { registerAppActivityRoutes } from './app-activity/routes.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
@@ -695,6 +696,8 @@ export function createApp(deps: {
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
     dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
     clerkAuth: clerkAuth ?? undefined });
+  // Owner-only shared-app activity for the owner's gateway (spec 2712).
+  if (platformSecret) registerAppActivityRoutes(app, { db, platformSecret });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy

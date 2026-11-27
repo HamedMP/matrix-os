@@ -8,6 +8,7 @@ import { ownerHandlesQuery } from './owner-handles.js';
 import type { PlatformDB } from '../db.js';
 import { eraseRetiredPreviewPairBindings } from './cleanup-preview-pairs.js';
 import { readUsageWaiverAudit } from '../ai-funded-usage-waiver-audit.js';
+import { eraseAppActivityForAccount } from '../app-activity/recorder.js';
 
 export async function hasTable(db: PlatformDB, name: string): Promise<boolean> {
   const result = await sql<{ present: boolean }>`SELECT to_regclass(${name}) IS NOT NULL AS present`.execute(db.executor);
@@ -154,6 +155,8 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
         (SELECT denial_id FROM collaboration_denials WHERE actor_id = ${owner})`.execute(trx.executor);
       await sql`DELETE FROM collaboration_denials WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    // Shared-app activity the owner received, and every row naming them as a viewer (spec 2712).
+    if (await hasTable(trx, 'app_share_viewer_stats')) await eraseAppActivityForAccount(trx.executor, owner);
     // Free plan invites (spec 2691) name the owner; consumed ones too.
     await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner).execute();
     if (await hasTable(trx, 'slack_employee_links')) {

@@ -97,6 +97,7 @@ import {
   type CustomerVpsReconciliationWorker,
 } from './customer-vps-reconciliation-worker.js';
 import { createPrivatePreviewSweep } from './private-preview-sweep.js';
+import { startAppActivityRetention } from './app-activity/retention.js';
 import { createFundedHostActivationRoutes, fundedPlatformOrigin } from './funded-host-activation.js';
 import { createManagedFeatureActivator, createManagedFeatureReconciliationPass, createManagedFeatureResumeTrigger, type ManagedFeatureActivator, type ManagedFeatureResumeTrigger } from './managed-feature-activation.js';
 import { registerPlatformWebSocketUpgradeHandler } from './platform-websocket-upgrade.js';
@@ -1291,6 +1292,8 @@ async function startPlatformServerWithCleanup(
   });
   configureEdgeRequestDeadlines(server);
   if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); }
+  // Spec 2712: 400-day shared-app activity retention and end-of-day salt deletion.
+  const appActivityRetention = backgroundWorkersEnabled ? startAppActivityRetention({ db: db.kysely }) : undefined;
 
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
@@ -1340,6 +1343,7 @@ async function startPlatformServerWithCleanup(
           slack.close(),
           whatsappRuntime?.shutdown(),
           fundedReservationCleanupWorker?.shutdown(),
+          appActivityRetention?.stop(),
           pricingJob?.shutdown(),
           Promise.resolve(speechService.shutdown()),
           containerProxyDispatcher.close(),
