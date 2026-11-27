@@ -36,7 +36,7 @@ describe("owner app open recording at launch", () => {
       homePath, appSessionMasterSecret: "synthetic-app-session-master-secret", devAppAuthBypass: false,
       publicHost: "localhost", onAppError: () => {}, recordOwnerOpen: (slug) => {
         const write = record(slug);
-        pending.push(write.catch(() => undefined));
+        pending.push(write);
         return write;
       },
     });
@@ -52,7 +52,7 @@ describe("owner app open recording at launch", () => {
 
   /** Settles every fire-and-forget write so counts are exact, not eventually equal. */
   async function opens(): Promise<number> {
-    await Promise.all(pending);
+    await Promise.allSettled(pending);
     return (await repository.ownerActivity(7)).byApp.get("notes")?.opens ?? 0;
   }
   const post = (suffix: string, body = "{}") => app.request(`/api/apps/notes/${suffix}`, {
