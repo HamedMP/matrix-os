@@ -447,7 +447,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       db.listConnectedServices(userId),
       mcpPresetBroker?.listConnections(userId) ?? [],
     ]);
-    return [...saved, ...managed].map(projectConnectedAccount);
+    return [...saved, ...managed].map(connection => ({
+      ...projectConnectedAccount(connection),
+      ...(outlook ? outlookConnectionMetadata(connection) : {}),
+    }));
   }
 
   app.get("/", async (c) => {

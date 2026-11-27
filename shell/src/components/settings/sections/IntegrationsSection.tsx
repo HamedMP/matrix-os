@@ -1,4 +1,5 @@
 "use client";
+import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
 
 import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
@@ -199,7 +200,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
     };
   }, [loadData]);
 
-  const handleConnect = async (serviceId: string, label?: string, connectionMethod?: GmailConnectionMethod) => {
+  const handleConnect = async (serviceId: string, label?: string, connectionMethod?: GmailConnectionMethod, connectionId?: string) => {
     if (appsUnavailable === "preview" || connecting || connectInFlight.current) return;
     connectInFlight.current = true;
     const generation = ++connectGeneration.current;
@@ -226,6 +227,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const payload: Record<string, string> = { service: serviceId };
       if (label?.trim()) payload.label = label.trim();
       if (serviceId === "gmail" && connectionMethod) payload.connectionMethod = connectionMethod;
+      if (connectionId) payload.connectionId = connectionId;
       const res = await fetch(`${GATEWAY}/api/integrations/connect`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -257,7 +259,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       }
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
-      if (consentUrl.protocol !== "https:") throw new Error("Invalid consent URL");
+      const matrixConsent = isMatrixOutlookConsentUrl(serviceId, consentUrl.href);
+      if (consentUrl.protocol !== "https:" || (connectionId && !matrixConsent)) throw new Error("Invalid consent URL");
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
@@ -271,6 +274,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         clearTimeout(pollTimeoutRef.current);
         pollTimeoutRef.current = null;
       }
+      const previousAccount = previousConnections.find(connection => connection.id === connectionId);
       const directService = directIntegrationSyncService(serviceId);
       const syncPath = directService ? `/api/integrations/sync?service=${directService}` : "/api/integrations/sync";
       // Poll the owner inventory while consent is pending.
@@ -295,15 +299,21 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             settleConnect(undefined, list);
             return;
           }
-          const syncRes = await fetch(`${GATEWAY}${syncPath}`, {
-            method: "POST",
+          const syncRes = await fetch(`${GATEWAY}${matrixConsent ? "/api/integrations" : syncPath}`, {
+            method: matrixConsent ? "GET" : "POST",
             signal: AbortSignal.timeout(10_000),
           });
           if (syncRes.ok) {
             const data = await syncRes.json();
             if (!isCurrent()) return;
-            const list: ConnectedService[] = data.services ?? [];
-            const completed = hasCompletedConnectionForService(previousConnections, serviceId, list);
+            const list: ConnectedService[] = Array.isArray(data) ? data : data.services ?? [];
+            const completed = connectionId
+              ? list.some(connection => connection.service === serviceId && connection.status === "active"
+                && connection.id === connectionId && connection.outlook_connection === "matrix"
+                && (previousAccount?.outlook_connection !== "matrix"
+                  || (previousAccount.outlook_authorization_id ?? previousAccount.connected_at)
+                    !== (connection.outlook_authorization_id ?? connection.connected_at)))
+              : hasCompletedConnectionForService(previousConnections, serviceId, list);
             if (completed) settleConnect(undefined, list);
           }
         } catch (err) {
@@ -461,7 +471,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
           type="button"
           onClick={handleRefresh}
           disabled={refreshing}
-          title="Pull latest state from Pipedream. Useful if you just finished OAuth in another tab and don't see the connection yet."
+          title="Refresh connected accounts"
           className="shrink-0 rounded-md border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors disabled:opacity-50"
         >
           {refreshing ? "Refreshing..." : "Refresh"}
@@ -487,7 +497,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
                 </p>
               ) : null}
 
-              {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect }} /> : null}
+              {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect, connecting }} onReconnect={connection => void handleConnect(connection.service, undefined, undefined, connection.id)} /> : null}
               <IntegrationMarketplace services={services} connectedIds={connectedIds} connectingId={connecting} connectDisabled={appsUnavailable === "preview"}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />

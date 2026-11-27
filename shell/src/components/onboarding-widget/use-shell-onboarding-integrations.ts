@@ -6,6 +6,7 @@ import {
   isCompletedIntegrationAttempt,
   parseIntegrationAttemptStatus,
   parseIntegrationConnectResponse,
+  isMatrixOutlookConsentUrl,
   type AvailableIntegration,
   type ConnectedIntegration,
   type OnboardingWidgetEvent,
@@ -269,7 +270,10 @@ export function useShellOnboardingIntegrations(
             completed = isCompletedIntegrationAttempt(receipt, serviceId, next);
             return;
           }
-          const synced = parseConnectedIntegrations(await readJson(fetchFn, `${gatewayUrl}/api/integrations/sync`, { method: "POST" }));
+          const matrixConsent = isMatrixOutlookConsentUrl(serviceId, url, process.env.NEXT_PUBLIC_MATRIX_APP_URL);
+          const synced = parseConnectedIntegrations(await readJson(
+            fetchFn, `${gatewayUrl}/api/integrations${matrixConsent ? "" : "/sync"}`, { method: matrixConsent ? "GET" : "POST" },
+          ));
           if (!isCurrent()) return;
           applyConnections(synced);
           completed = hasCompletedIntegrationConnection(previousConnections, serviceId, synced);

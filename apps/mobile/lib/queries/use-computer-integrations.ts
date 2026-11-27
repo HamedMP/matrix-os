@@ -120,6 +120,7 @@ export function useComputerIntegrations() {
     },
     startConnection: (serviceId: string, options?: IntegrationConnectOptions) => startConnectionMutation.mutateAsync({ serviceId, options }),
     syncConnections: (serviceId?: string) => syncMutation.mutateAsync(serviceId),
+    refreshConnectedInventory: async () => { await integrations.refetch(); },
     isMutating: refreshMutation.isPending || deleteMutation.isPending,
     refreshingConnectionId: refreshMutation.isPending ? refreshMutation.variables : null,
     deletingConnectionId: deleteMutation.isPending ? deleteMutation.variables : null,
