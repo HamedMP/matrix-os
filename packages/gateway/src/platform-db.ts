@@ -3,6 +3,7 @@ import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integ
 import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
 import { createNativeGmailStore } from "./integrations/native-gmail/store.js";
 import type { NativeGmailStore } from "./integrations/native-gmail/types.js";
+import { createOutlookStore, type OutlookStore } from "./integrations/outlook/store.js";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql, type InsertObject } from "kysely";
 import pg from "pg";
@@ -266,7 +267,7 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
 // Factory
 // ---------------------------------------------------------------------------
 
-export function createPlatformDb(opts: string | { dialect: any; now?: () => Date }): PlatformDb {
+export function createPlatformDb(opts: string | { dialect: any; now?: () => Date }): PlatformDb & { outlook: OutlookStore } {
   let kysely: Kysely<PlatformDatabase>;
   let pool: pg.Pool | null = null;
 
@@ -314,7 +315,8 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
   const nativeGmailStore = createNativeGmailStore(kysely);
   const pipedreamGmailAttempts = createPipedreamAttemptStore(kysely);
   const googleData = createGooglePlatformServices(kysely);
-  const db: PlatformDb = {
+  const db: PlatformDb & { outlook: OutlookStore } = {
+    outlook: createOutlookStore(kysely),
     googleData,
     nativeGmailStore,
     pipedreamGmailAttempts,
