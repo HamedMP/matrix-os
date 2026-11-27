@@ -231,3 +231,23 @@ it('keeps request body stream failures generic instead of throwing upstream deta
  const response = await worker.fetch(request, { SITES_PLATFORM_ORIGIN: 'https://platform.example.com', SITES_EDGE_SECRET: 'x'.repeat(40) });
  expect(response.status).toBe(400); expect(await response.text()).toBe('Invalid submission');
 });
+it('forwards the agent and only the referring origin for page views, and nothing for frames or assets', async () => {
+ const forward = vi.fn(async (_request: Request) => new Response('app'));
+ vi.stubGlobal('fetch', forward);
+ const env = { SITES_PLATFORM_ORIGIN: 'https://platform.example.com', SITES_EDGE_SECRET: 'x'.repeat(40) };
+ try {
+  const headers = { 'user-agent': `Mozilla/5.0 ${'x'.repeat(600)}`, referer: 'https://news.example.com/story/42?utm=private#top' };
+  await worker.fetch(new Request('https://matrix.page/launch-2026', { headers }), env);
+  const sent = forward.mock.calls.at(-1)![0].headers;
+  expect(sent.get('x-matrix-sites-referrer')).toBe('https://news.example.com');
+  expect(sent.get('x-matrix-sites-user-agent')).toHaveLength(512);
+  await worker.fetch(new Request('https://matrix.page/launch-2026', { headers: { referer: 'android-app://com.slack/' } }), env);
+  expect(forward.mock.calls.at(-1)![0].headers.get('x-matrix-sites-referrer')).toBeNull();
+  for (const path of ['/launch-2026/frame', '/launch-2026/assets/11111111-1111-4111-8111-111111111111/main.js']) {
+   await worker.fetch(new Request(`https://matrix.page${path}`, { headers }), env);
+   const assetHeaders = forward.mock.calls.at(-1)![0].headers;
+   expect(assetHeaders.get('x-matrix-sites-referrer')).toBeNull();
+   expect(assetHeaders.get('x-matrix-sites-user-agent')).toBeNull();
+  }
+ } finally { vi.unstubAllGlobals(); }
+});

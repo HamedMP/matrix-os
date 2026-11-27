@@ -38,8 +38,15 @@ export async function issueEmailViewerSession(
 export async function authorizeEmailViewerSession(
   db: PlatformDB, siteId: string, cookieHeader: string | undefined, secret: string,
 ): Promise<boolean> {
+  return (await resolveEmailViewer(db, siteId, cookieHeader, secret)) !== null;
+}
+
+/** The same authority read, returning the viewer's grant identity (their Clerk user id) when admitted. */
+export async function resolveEmailViewer(
+  db: PlatformDB, siteId: string, cookieHeader: string | undefined, secret: string,
+): Promise<string | null> {
   const credential = readSiteViewerCookie(cookieHeader, siteId);
-  if (!credential) return false;
+  if (!credential) return null;
   const now = new Date();
   const row = await db.executor.selectFrom('public_site_viewer_sessions as v')
     .innerJoin('public_site_viewer_grants as g', 'g.id', 'v.grant_id')
@@ -54,15 +61,15 @@ export async function authorizeEmailViewerSession(
     .whereRef('i.accepted_clerk_user_id', '=', 'g.clerk_user_id')
     .where('s.status', '=', 'published').where('s.access_mode', '=', 'private_email')
     .executeTakeFirst();
-  if (!row || !siteAccessSecretMatches(credential.token, row.secret_hash)) return false;
+  if (!row || !siteAccessSecretMatches(credential.token, row.secret_hash)) return null;
   if (!(await getAccountDeletionAdmission(db, row.clerk_user_id,
-    { ACCOUNT_DELETION_SECRET: secret })).newWorkAllowed) return false;
+    { ACCOUNT_DELETION_SECRET: secret })).newWorkAllowed) return null;
   const termination = await db.executor.selectFrom('public_site_clerk_session_terminations')
     .select('clerk_session_key').where('clerk_session_key', '=', row.clerk_session_key).executeTakeFirst();
-  if (termination) return false;
+  if (termination) return null;
   const lifecycle = await db.executor.selectFrom('public_site_recipient_lifecycle')
     .select('state').where('recipient_key', '=', siteRecipientKey(row.clerk_user_id, secret)).executeTakeFirst();
-  return !lifecycle || lifecycle.state === 'active';
+  return !lifecycle || lifecycle.state === 'active' ? row.clerk_user_id : null;
 }
 
 /** The same advisory key serializes exchange and terminal sign-out across connections. */

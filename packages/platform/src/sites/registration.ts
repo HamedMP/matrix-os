@@ -11,6 +11,7 @@ import { createSiteSubmissionTransport } from './submission-transport.js';
 import { createSiteDataTransport } from './data-transport.js';
 import type { SiteTelemetryCapture } from './telemetry.js';
 import type { ClerkAuth } from '../clerk-auth.js';
+import { createSiteViewRecorder } from '../app-activity/recorder.js';
 export interface SiteEmailReadiness {
     edgeExchange: boolean;
     clerkInline: boolean;
@@ -60,7 +61,8 @@ export function registerSiteRoutes(app: Hono<any>, options: {
         : undefined;
     app.route('/public/sites', createSitePublicRoutes({ service, edgeSecret: options.edgeSecret,
         edgePreviousSecret: options.edgePreviousSecret, submit: createSiteSubmissionTransport(options),
-        captureEvent: options.captureEvent, email, data: { transport: createSiteDataTransport(options), env: options.env } }));
+        captureEvent: options.captureEvent, email, data: { transport: createSiteDataTransport(options), env: options.env },
+        views: createSiteViewRecorder({ db: options.db.kysely }) }));
 }
 
 /** Proxy-only deployments do not mount Sites; explicit Sites startup still validates its secret. */

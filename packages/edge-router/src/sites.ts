@@ -36,6 +36,17 @@ function forwardedViewerCookies(raw: string | null, targetSiteId: string | null)
     if (matching.length > 1) return { value: null, invalid: true };
     return { value: matching.length ? matching.join('; ') : null, invalid: false };
 }
+function referrerOrigin(raw: string | null): string | null {
+    if (!raw || raw.length > 2048) return null;
+    try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.origin : null;
+    }
+    catch (error) {
+        if (error instanceof TypeError) return null;
+        throw error;
+    }
+}
 async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise<Response> {
         const url = new URL(request.url);
         if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD'))
@@ -79,6 +90,14 @@ async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise
         if (claim || emailAuth || data)
             headers.set('x-matrix-sites-origin', 'same-origin');
         if (bearer) headers.set('authorization', bearer);
+        // Owner-visible page views (spec 2712): the agent for bot filtering and unique
+        // visitors, and only the referring origin, never its path, query or fragment.
+        if (request.method === 'GET' && new RegExp(`^/${reference}$`).test(url.pathname)) {
+            const agent = request.headers.get('user-agent');
+            if (agent) headers.set('x-matrix-sites-user-agent', agent.slice(0, 512));
+            const referrer = referrerOrigin(request.headers.get('referer'));
+            if (referrer) headers.set('x-matrix-sites-referrer', referrer);
+        }
         const targetSiteId = pathSiteId(url.pathname);
         const safeCookies = forwardedViewerCookies(request.headers.get('cookie'), targetSiteId);
         if (safeCookies.invalid)

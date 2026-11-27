@@ -15,7 +15,8 @@ import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
 import { emitSiteTelemetry, type SiteTelemetryCapture } from './telemetry.js';
 import { resolveSiteClerkIdentity } from './clerk-identity.js';
 import { acceptSiteEmailInvitation } from './email-invitations.js';
-import { authorizeEmailViewerSession, terminateEmailClerkSession } from './email-viewer-sessions.js';
+import { resolveEmailViewer, terminateEmailClerkSession } from './email-viewer-sessions.js';
+import type { SiteViewer, SiteViewRecorder } from '../app-activity/recorder.js';
 import { siteClerkSessionKey } from './email-keys.js';
 import { hasVerifiedClerkBrowserSession } from '../clerk-auth.js';
 import type { VerifyResult } from '../clerk-auth.js';
@@ -46,6 +47,8 @@ export function createSitePublicRoutes(options: {
         fetchImpl?: typeof fetch;
     };
     data?: { transport: SiteDataTransport; env?: NodeJS.ProcessEnv };
+    /** Owner-visible view counts; recorded only after a page render succeeds. */
+    views?: SiteViewRecorder;
 }): Hono {
     const app = new Hono();
     app.onError((error, c) => unavailable(c, error));
@@ -58,19 +61,28 @@ export function createSitePublicRoutes(options: {
     function clearSiteCookies(c: Context, siteId: string) {
         c.header('Set-Cookie', clearSiteViewerCookie(siteId), { append: true });
     }
+    async function emailViewerId(c: Context, reference: string, siteId: string) {
+        const email = options.email;
+        return email && reference === siteId && await email.enabled()
+            ? resolveEmailViewer(email.db, siteId, c.req.header('cookie'), email.secret) : null;
+    }
     async function authorizedSite(c: Context) {
         const parsed = SiteReferenceSchema.safeParse(c.req.param('reference'));
         if (!parsed.success) return null;
         const reference = parsed.data;
         const site = await options.service.resolve(reference);
         if (!site || site.accessMode === 'public') return site;
-        if (site.accessMode === 'private_email') {
-            const email = options.email;
-            return email && reference === site.id && await email.enabled()
-                && await authorizeEmailViewerSession(email.db, site.id, c.req.header('cookie'), email.secret)
-                ? site : null;
-        }
+        if (site.accessMode === 'private_email')
+            return await emailViewerId(c, reference, site.id) ? site : null;
         return options.service.authorize(reference, c.req.header('cookie'));
+    }
+    // Edge-forwarded request facts (packages/edge-router/src/sites.ts); the edge proof was checked above.
+    function recordView(c: Context, siteId: string, viewer: SiteViewer) {
+        options.views?.record({ siteId, userAgent: c.req.header('x-matrix-sites-user-agent')?.slice(0, 512), viewer });
+    }
+    function publicViewer(c: Context): SiteViewer {
+        return { kind: 'public', clientIp: (c.req.header('x-matrix-sites-source') ?? 'unknown').slice(0, 128),
+            referrer: c.req.header('x-matrix-sites-referrer') };
     }
     app.use('*', async (c, next) => {
         c.header('Cache-Control', 'no-store');
@@ -117,7 +129,8 @@ export function createSitePublicRoutes(options: {
             return c.redirect(`/${site.id}`, 307);
         c.header('Content-Security-Policy', PAGE_CSP);
         if (site.accessMode === 'private_email') {
-            if (!await authorizedSite(c)) {
+            const viewerId = await emailViewerId(c, c.req.param('reference'), site.id);
+            if (!viewerId) {
                 clearSiteCookies(c, site.id);
                 const key = options.email?.publishableKey;
                 if (!options.email || !await options.email.enabled() || !key)
@@ -134,6 +147,7 @@ export function createSitePublicRoutes(options: {
             if (!key) throw new SiteError('unavailable');
             const page = siteEmailViewerPage(sitePage(site), site.id, key);
             c.header('Content-Security-Policy', page.csp);
+            recordView(c, site.id, { kind: 'invited', viewerId });
             return c.html(page.html);
         }
         if (site.accessMode === 'private_link') {
@@ -152,7 +166,9 @@ export function createSitePublicRoutes(options: {
         // A private-to-public transition invalidates the database session. Clear
         // any path-scoped browser remnants on the next canonical page request.
         if (site.accessMode === 'public' && c.req.header('cookie')) clearSiteCookies(c, site.id);
-        return c.html(sitePage(site));
+        const html = sitePage(site);
+        recordView(c, site.id, publicViewer(c));
+        return c.html(html);
     });
     app.get('/:reference/frame', async (c) => { const reference = c.req.param('reference'); const site = await authorizedSite(c); if (!site?.activeVersion)
         throw new SiteError('not_found');

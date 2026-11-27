@@ -59,9 +59,11 @@ button.addEventListener('click',async()=>{const match=readClaim();if(!match||but
  catch(claimError){console.warn('[sites] claim failed',claimError instanceof TypeError?'TypeError':claimError instanceof Error?'Error':'UnknownError');button.disabled=false;error.textContent='This access link is unavailable.'}});
 </script></body></html>`;
 }
+/** Spec 2712: viewers are told that the owner sees view counts. */
+export const SITE_VIEW_DISCLOSURE = 'The owner can see views of this app.';
 export function sitePage(site: SiteRecord): string {
     const reference = site.id;
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}"><style>html,body{margin:0;width:100%;height:100%}body{display:flex;flex-direction:column;background:#fff}iframe{flex:1;width:100%;min-height:0;margin:0;border:0}footer{flex:none;padding:4px 12px;font:12px/1.4 system-ui,sans-serif;color:#5b6470;background:#f6f7f8;border-top:1px solid #e3e6ea;text-align:center}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><footer>${SITE_VIEW_DISCLOSURE}</footer><script>
 const frame=document.querySelector('iframe');let inFlight=false;${pageDataHandler(site)}
 window.addEventListener('message',async(event)=>{
  if(event.source!==frame.contentWindow||event.origin!=='null'||event.ports.length!==1)return;

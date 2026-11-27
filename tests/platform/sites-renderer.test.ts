@@ -225,3 +225,11 @@ it('keeps Clerk signed in and offers retry when synchronous viewer revocation fa
   expect(button.disabled).toBe(false);
  }finally{dom.window.close()}
 });
+it('tells every Matrix.page viewer that the owner can see views, below the app frame', () => {
+    for (const accessMode of ['public', 'private_link', 'private_email'] as const) {
+        const dom = new JSDOM(sitePage({ ...site, accessMode }));
+        const footer = dom.window.document.querySelector('body > footer');
+        expect(footer?.textContent).toBe('The owner can see views of this app.');
+        expect(footer?.previousElementSibling?.tagName).toBe('IFRAME');
+    }
+});
