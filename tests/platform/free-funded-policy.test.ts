@@ -17,10 +17,10 @@ import { insertFreeMetalRuntime } from './free-funded-test-helper.js';
 
 /**
  * Free Matrix AI on metal (spec 2691, ENG-520 Task P7; ported from PR #3437,
- * container fixtures swapped for metal). A free runtime pays from the starter
- * credit plus a $5 allowance each UTC day, capped at $20 of allowance usage per
- * UTC month, on the managed GLM model only, under a global daily spend ceiling
- * answered as busy. Faults detected: a free owner reaching other models, an
+ * container fixtures swapped for metal). A free runtime pays only from a $5
+ * allowance each UTC day, capped at $20 of allowance usage per UTC month, with
+ * no starter credit, on the managed GLM model only, under a global daily spend ceiling
+ * answered as busy. Faults detected: a free owner given starter credit or reaching other models, an
  * allowance granted twice, kept past its day, or not reset at the month
  * boundary, allowance usage passing the monthly cap, free spend passing the
  * daily ceiling, a paid owner caught by free limits, and a lock-order deadlock
@@ -99,31 +99,30 @@ describe('free funded policy', () => {
     await expect(free.authorize(credential, USD)).resolves.toMatchObject({ reservation: { reservedMicrousd: USD } });
   });
 
-  it('adds $5 for the UTC day on top of the starter credit and admits up to exactly that much', async () => {
+  it('grants $5 for the UTC day, with no starter credit, and admits up to exactly that much', async () => {
     const free = harness(db, 100 * USD, clock);
     const credential = await free.credential(await addRuntime(db, 1, 'free', NOV));
-    await free.spend(credential, 6 * USD);
-    await expect(free.authorize(credential, 4 * USD + 1)).rejects.toThrow();
-    await free.spend(credential, 4 * USD);
+    await free.spend(credential, 3 * USD);
+    await expect(free.authorize(credential, 2 * USD + 1)).rejects.toThrow();
+    await free.spend(credential, 2 * USD);
     await expect(free.authorize(credential, 1)).rejects.toThrow();
     const grants = await db.executor.selectFrom('ai_funded_credit_ledger').select(['entry_id', 'amount_microusd'])
       .where('kind', '=', 'promotional_grant').orderBy('entry_id').execute();
     expect(grants.map((grant) => [grant.entry_id.split(':')[0], Number(grant.amount_microusd)]))
-      .toEqual([['free-daily', 5 * USD], ['starter-lifetime', 5 * USD]]);
+      .toEqual([['free-daily', 5 * USD]]);
   });
 
   it('grants a new $5 each UTC day and retires the unused remainder when its day ends', async () => {
     const free = harness(db, 100 * USD, clock);
     const identity = await addRuntime(db, 1, 'free', NOV);
-    // The expiring day's allowance is spent before the starter credit, which never expires.
     await free.spend(await free.credential(identity), 3 * USD);
     clock.now = new Date('2026-11-20T23:59:00.000Z');
     await free.spend(await free.credential(identity), USD);
     clock.now = new Date('2026-11-21T00:00:00.000Z');
     const nextDay = await free.credential(identity);
-    // Yesterday's unspent $1 is gone: the untouched starter credit plus today's $5 remain.
-    await expect(free.authorize(nextDay, 10 * USD + 1)).rejects.toThrow(refusal('insufficient_credit'));
-    await expect(free.authorize(nextDay, 10 * USD)).resolves.toMatchObject({ reservation: { reservedMicrousd: 10 * USD } });
+    // Yesterday's unspent $1 is gone: only today's $5 remains.
+    await expect(free.authorize(nextDay, 5 * USD + 1)).rejects.toThrow(refusal('insufficient_credit'));
+    await expect(free.authorize(nextDay, 5 * USD)).resolves.toMatchObject({ reservation: { reservedMicrousd: 5 * USD } });
     const allowances = await db.executor.selectFrom('ai_funded_promotional_grant_balances')
       .select(['grant_entry_id', 'remaining_microusd', 'expires_at']).where('grant_entry_id', 'like', 'free-daily:%')
       .orderBy('grant_entry_id').execute();
@@ -140,8 +139,8 @@ describe('free funded policy', () => {
     const free = harness(db, 100 * USD, clock);
     const identity = await addRuntime(db, 1, 'free', NOV);
     const at = (iso: string) => { clock.now = new Date(iso); };
-    // Nov 20: the starter credit and the day's $5 are both spent.
-    await free.spend(await free.credential(identity), 10 * USD);
+    // Nov 20: the day's $5 is spent.
+    await free.spend(await free.credential(identity), 5 * USD);
     at('2026-11-21T12:00:00.000Z');
     await free.spend(await free.credential(identity), 5 * USD);
     // Nov 22: $1 is left unspent; Nov 23's admission retires it before granting the day.
@@ -161,7 +160,7 @@ describe('free funded policy', () => {
     await free.repo.getRuntimeFundingSummary(identity);
     await free.repo.settleReservation({ ...heldIds, actualCostMicrousd: USD });
     await free.spend(late, 2 * USD);
-    // The runtime's monthly budget (starter plus the $20 cap) also runs out here; the grants below are the check.
+    // The runtime's monthly budget (the $20 cap) also runs out here; the grants below are the check.
     await expect(free.authorize(late, 1)).rejects.toThrow();
     at('2026-11-25T12:00:00.000Z');
     await expect(free.authorize(await free.credential(identity), 1)).rejects.toThrow();
@@ -183,7 +182,7 @@ describe('free funded policy', () => {
   it('creates one daily grant when an owner\'s first requests of a new UTC day arrive together', async () => {
     const free = harness(db, 100 * USD, clock);
     const identity = await addRuntime(db, 1, 'free', NOV);
-    await free.spend(await free.credential(identity), 10 * USD);
+    await free.spend(await free.credential(identity), 5 * USD);
     clock.now = new Date('2026-11-21T00:00:00.000Z');
     const credential = await free.credential(identity);
     const results = await Promise.allSettled([
@@ -269,8 +268,8 @@ describe('free funded policy', () => {
     expect(summary.status).toBe(200);
     const parsed = await summary.json() as { funding: { creditBalanceMicrousd: number }; policy: { enabled: boolean; allowedModelIds: string[] } };
     expect(parsed.policy).toMatchObject({ enabled: true, allowedModelIds: [FREE_MANAGED_MODEL_ID] });
-    // The starter credit plus this month's allowance.
-    expect(parsed.funding.creditBalanceMicrousd).toBe(10 * USD);
+    // Only the day's allowance: a free owner has no starter credit.
+    expect(parsed.funding.creditBalanceMicrousd).toBe(5 * USD);
     const readiness = await call('route-readiness', {});
     expect(readiness.status).toBe(200);
     expect(await free.repo.getCheckoutFundingSummary(identity, Date.now() + 5_000))
@@ -357,7 +356,7 @@ describe('free funded policy', () => {
   });
 
   it.each([
-    { before: 5 * USD, after: 25 * USD }, { before: 10 * USD, after: 25 * USD }, { before: 7 * USD, after: 7 * USD },
+    { before: 5 * USD, after: 20 * USD }, { before: 10 * USD, after: 20 * USD }, { before: 7 * USD, after: 7 * USD },
   ])('raises an already-registered free runtime from an earlier default budget on its funding path ($before)', async ({ before, after }) => {
     const free = harness(db, 100 * USD, clock);
     const identity = await addRuntime(db, 1, 'free', NOV);
@@ -370,6 +369,11 @@ describe('free funded policy', () => {
     // Admission applies the raise in the same request.
     await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: before })
       .where('machine_id', '=', identity.machineId).execute();
+    // An operator credit beside the day's $5, so the request is limited by the budget, not the credit.
+    await free.repo.grantCredit({
+      entryId: 'operator-credit-1', identity, kind: 'promotional_grant', amountMicrousd: 5 * USD,
+      sourceReference: 'operator-test-credit', expiresAt: null,
+    });
     const admitted = free.authorize(await free.credential(identity), Math.min(before, 5 * USD) + 1);
     if (after > before) await expect(admitted).resolves.toMatchObject({ policy: { monthlyBudgetMicrousd: after } });
     else await expect(admitted).resolves.toBeDefined();
@@ -400,7 +404,7 @@ describe('free funded policy', () => {
     await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: 10 * USD })
       .where('machine_id', '=', identity.machineId).execute();
     const raised = await free.repo.getRuntimeFundingSummary(identity);
-    expect(raised.policy.monthlyBudgetMicrousd).toBe(25 * USD);
+    expect(raised.policy.monthlyBudgetMicrousd).toBe(20 * USD);
     await free.repo.setRuntimePolicy({
       identity, expectedRevision: raised.policy.runtimeRevision, enabled: true, expiresAt: null,
       allowedModelIds: [FREE_MANAGED_MODEL_ID], monthlyBudgetMicrousd: 5 * USD,
@@ -453,6 +457,11 @@ describe('free funded policy', () => {
     await upsertBillingEntitlement(db, {
       ...buildFreeEntitlement(identity.ownerId, NOV), source: 'stripe', planSlug: 'matrix_starter',
       status: 'active', stripeSubscriptionId: 'sub_upgraded',
+    });
+    // Upgrading grants no starter credit (deferred); an operator credit funds the paid-model check.
+    await free.repo.grantCredit({
+      entryId: 'operator-credit-1', identity, kind: 'promotional_grant', amountMicrousd: USD,
+      sourceReference: 'operator-test-credit', expiresAt: null,
     });
     const summary = await free.repo.getRuntimeFundingSummary(identity);
     if (restricted) {
@@ -561,7 +570,7 @@ describe.skipIf(!freeTierPostgresUrl)('free funded policy races against real Pos
     const clock = { now: NOV };
     const apps = [harness(a, 100 * USD, clock), harness(b, 100 * USD, clock)];
     const identity = await addRuntime(a, 300, 'free', NOV);
-    await apps[0]!.spend(await apps[0]!.credential(identity), 10 * USD);
+    await apps[0]!.spend(await apps[0]!.credential(identity), 5 * USD);
     clock.now = new Date('2026-11-21T00:00:00.000Z');
     const credential = await apps[0]!.credential(identity);
     const results = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => index % 3 === 2
@@ -583,7 +592,7 @@ describe.skipIf(!freeTierPostgresUrl)('free funded policy races against real Pos
     const clock = { now: NOV };
     const apps = [harness(a, 100 * USD, clock), harness(b, 100 * USD, clock)];
     const identity = await addRuntime(a, 301, 'free', NOV);
-    await apps[0]!.spend(await apps[0]!.credential(identity), 10 * USD);
+    await apps[0]!.spend(await apps[0]!.credential(identity), 5 * USD);
     for (const day of ['21', '22']) {
       clock.now = new Date(`2026-11-${day}T12:00:00.000Z`);
       await apps[0]!.spend(await apps[0]!.credential(identity), 5 * USD);
@@ -626,12 +635,12 @@ describe.skipIf(!freeTierPostgresUrl)('free funded policy races against real Pos
     const clock = { now: NOV };
     const apps = [harness(a, 100 * USD, clock), harness(b, 100 * USD, clock)];
     const credential = await apps[0]!.credential(await addRuntime(a, 1, 'free', NOV));
-    const results = await Promise.allSettled(Array.from({ length: 10 }, (_, index) => apps[index % 2]!.authorize(credential, 6 * USD)));
+    const results = await Promise.allSettled(Array.from({ length: 10 }, (_, index) => apps[index % 2]!.authorize(credential, 3 * USD)));
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     const balance = await a.executor.selectFrom('ai_funded_runtime_balances').selectAll().executeTakeFirstOrThrow();
-    expect(Number(balance.month_reserved_microusd)).toBe(6 * USD);
-    expect(Number(balance.credit_balance_microusd)).toBe(10 * USD);
-    expect(await a.executor.selectFrom('ai_funded_credit_ledger').select('entry_id').execute()).toHaveLength(2);
+    expect(Number(balance.month_reserved_microusd)).toBe(3 * USD);
+    expect(Number(balance.credit_balance_microusd)).toBe(5 * USD);
+    expect(await a.executor.selectFrom('ai_funded_credit_ledger').select('entry_id').execute()).toHaveLength(1);
   });
 
   // ENG-520 P7 fix round 1: with account deletion configured, admission takes the deletion fence. A free
@@ -644,14 +653,14 @@ describe.skipIf(!freeTierPostgresUrl)('free funded policy races against real Pos
       const clock = { now: NOV };
       const apps = [harness(a, 100 * USD, clock), harness(b, 100 * USD, clock)];
       const credential = await apps[0]!.credential(await addRuntime(a, 2, 'free', NOV));
-      const results = await Promise.allSettled(Array.from({ length: 10 }, (_, index) => apps[index % 2]!.authorize(credential, 6 * USD)));
+      const results = await Promise.allSettled(Array.from({ length: 10 }, (_, index) => apps[index % 2]!.authorize(credential, 3 * USD)));
       // Every refusal is a policy answer; a deadlock surfaces as a raw database error.
       for (const result of results) {
         if (result.status === 'rejected') expect(result.reason).toBeInstanceOf(AiFundedPolicyError);
       }
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       expect(await a.executor.selectFrom('ai_funded_credit_ledger').select('entry_id')
-        .where('owner_id', '=', 'user_free2').execute()).toHaveLength(2);
+        .where('owner_id', '=', 'user_free2').execute()).toHaveLength(1);
     } finally {
       vi.unstubAllEnvs();
     }

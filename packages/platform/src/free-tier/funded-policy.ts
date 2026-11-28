@@ -6,8 +6,7 @@ import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
 
 /**
  * Funded AI for free metal runtimes (spec 2691 D2, ENG-520 Task P7; ported
- * from PR #3437): the once-per-owner starter credit plus a $5 allowance each
- * UTC day, capped at $20 of allowance usage per owner per UTC calendar month,
+ * from PR #3437): a $5 allowance each UTC day, and no starter credit, capped at $20 of allowance usage per owner per UTC calendar month,
  * on the managed default model only, under a global daily spend ceiling. Each
  * day's allowance is an ordinary promotional grant that expires when its day
  * ends, so admission, holds and settlement stay on the one funded reservation
@@ -18,8 +17,8 @@ export { FREE_MANAGED_MODEL_ID };
 export const FREE_DAILY_ALLOWANCE_MICROUSD = 5_000_000;
 export const FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD = 20_000_000;
 const STARTER_MICROUSD = 5_000_000;
-/** A free owner's month may spend up to the cap on daily allowances on top of any starter credit left. */
-export const FREE_MONTHLY_BUDGET_MICROUSD = STARTER_MICROUSD + FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD;
+/** A free owner's month may spend up to the cap on daily allowances; free owners get no starter credit. */
+export const FREE_MONTHLY_BUDGET_MICROUSD = FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD;
 const EARLIER_FREE_BUDGET_DEFAULTS = [STARTER_MICROUSD, STARTER_MICROUSD + 5_000_000];
 const ALLOWANCE_SOURCE = 'matrix-free-daily-allowance';
 const ALLOWANCE_ENTRY_PREFIX = 'free-daily:';
@@ -174,8 +173,7 @@ export async function grantFreeDailyAllowance(
 
 /**
  * A free runtime registered earlier kept an earlier default monthly budget: the $5 starter budget,
- * then the starter plus a $5 monthly allowance. Raise exactly those defaults to the starter plus the
- * $20 cap, never a budget an operator set. A policy is still the system default only while
+ * then the starter plus a $5 monthly allowance. Raise exactly those defaults to the $20 cap, never a budget an operator set. A policy is still the system default only while
  * `uses_free_model_default` is true: the free starter initializer sets it, and every operator save
  * (setRuntimePolicy) and the paid-upgrade restore clear it, so an operator limit equal to an old
  * default is never raised. Called for a free metal runtime under the owner locks on its funding

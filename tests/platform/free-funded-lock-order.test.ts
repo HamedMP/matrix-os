@@ -100,6 +100,12 @@ describe('free funded admission lock order with account deletion configured', ()
   it('rereads the plan under the owner locks: an upgrade that lands while admission waits is funded as paid', async () => {
     const identity = { ownerId: 'user_upgrade', machineId: 'metal-upgrade', runtimeSlot: 'primary' };
     await insertFreeMetalRuntime(db, { machineId: identity.machineId, clerkUserId: identity.ownerId, handle: 'upgrade', at: NOV });
+    // A free owner has no starter credit and upgrading grants none (deferred), so an operator credit funds the paid admission.
+    await db.transaction((trx) => initializeCustomerFundedStarterPolicy(trx, identity.machineId, { now: NOV.toISOString(), env: ENV }));
+    await createAiFundedPolicyRepository({ db, credentialHashSecret: 'h'.repeat(32), now: () => NOV }).grantCredit({
+      entryId: 'operator-credit-1', identity, kind: 'promotional_grant', amountMicrousd: 1_000_000,
+      sourceReference: 'operator-test-credit', expiresAt: null,
+    });
     await authorizeOnce(identity, FREE_MANAGED_MODEL_ID, () => switchPlanOnLock('exclusive', 'stripe'));
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').select('entry_id')
       .where('entry_id', 'like', 'free-daily:%').execute()).toHaveLength(0);

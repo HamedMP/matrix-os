@@ -95,6 +95,8 @@ export async function initializeCustomerFundedStarterPolicy(
     if (balance.owner_id !== machine.clerk_user_id || balance.runtime_slot !== 'primary') {
       throw new Error('Funded starter balance identity mismatch');
     }
+    // A free owner's only Matrix AI credit is the daily allowance (spec 2691 D2): no starter credit.
+    if (free) return Boolean(inserted) || upgraded;
     const entryId = `starter-lifetime:${createHash('sha256').update(machine.clerk_user_id).digest('hex')}`;
     const prior = await trx.executor.selectFrom('ai_funded_credit_ledger')
       .select(['entry_id', 'kind', 'amount_microusd', 'expires_at', 'source_reference'])
