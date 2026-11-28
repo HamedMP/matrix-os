@@ -25,7 +25,8 @@ describe("fleet funded model probe budget", () => {
 
   it("admits only configured Bedrock models on the explicit Bedrock probe path", async () => {
     const bedrockModel = "bedrock/qualified-model";
-    const fetchFn = vi.fn<typeof fetch>(async () => Response.json(pricedReady));
+    const bedrockRouteFingerprint = "a".repeat(64);
+    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({ ...pricedReady, bedrockRouteFingerprint }));
     const probes = createFundedModelProbeService({ db, relayBaseUrl: "https://relay.example.test",
       relayControlToken: "c".repeat(32), dailyLimit: 1, minuteLimit: 1,
       bedrockModelIds: [bedrockModel], fetchFn, now: () => now });
@@ -34,11 +35,24 @@ describe("fleet funded model probe budget", () => {
     expect(fetchFn).not.toHaveBeenCalled();
     expect((await probes.probe(sonnet, { upstream: "aws_bedrock" })).ready).toBe(false);
     expect(fetchFn).not.toHaveBeenCalled();
-    expect((await probes.probe(bedrockModel, { upstream: "aws_bedrock" })).ready).toBe(true);
+    await expect(probes.probe(bedrockModel, { upstream: "aws_bedrock" }))
+      .resolves.toMatchObject({ ready: true, bedrockRouteFingerprint });
+    await expect(probes.readCached(bedrockModel, { upstream: "aws_bedrock" }))
+      .resolves.toMatchObject({ ready: true, bedrockRouteFingerprint });
     expect(fetchFn).toHaveBeenCalledWith(
       `https://relay.example.test/ready?model=${encodeURIComponent(bedrockModel)}&upstream=aws_bedrock`,
       expect.objectContaining({ redirect: "error", signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("rejects readiness from an older Bedrock relay without route evidence", async () => {
+    const model = "bedrock/qualified-model";
+    const probes = createFundedModelProbeService({ db, relayBaseUrl: "https://relay.example.test",
+      relayControlToken: "c".repeat(32), dailyLimit: 1, minuteLimit: 1,
+      bedrockModelIds: [model], fetchFn: async () => Response.json(pricedReady), now: () => now });
+
+    await expect(probes.probe(model, { upstream: "aws_bedrock" })).resolves.toMatchObject({ ready: false });
+    await expect(probes.readCached(model, { upstream: "aws_bedrock" })).resolves.toMatchObject({ ready: false });
   });
 
   it("atomically limits concurrent reservations across service instances and does not spend day count on minute exhaustion", async () => {

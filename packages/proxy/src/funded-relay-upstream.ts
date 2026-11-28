@@ -17,6 +17,7 @@ export interface FundedUpstreamProvenance {
   region?: string;
   pricingVersion: string;
   providerRequestId?: string;
+  bedrockRouteFingerprint?: string;
 }
 
 export interface FundedUpstreamDispatchInput {

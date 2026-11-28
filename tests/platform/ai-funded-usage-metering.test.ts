@@ -104,12 +104,13 @@ describe("usage-based funded AI admission", () => {
   });
 
   it.each(["legacy", "postpaid"])("persists %s upstream provenance and rejects conflicting replay", async (mode) => {
-    const upstreamSelection = { upstream: "aws_bedrock" as const, preferenceRevision: 1,
+    const upstreamSelection = { upstream: "aws_bedrock" as const, preferenceRevision: 1, bedrockRouteFingerprint: "a".repeat(64),
       checkedAt: clock.toISOString(), staleAfter: new Date(clock.getTime() + 30_000).toISOString(), proof: "a".repeat(64) };
     const auth = await repo.authorize({ ...request(credential.token, "bedrock_provenance"),
       upstream: "aws_bedrock", upstreamSelection,
       ...(mode === "postpaid" ? { billingPolicy: "postpaid" as const } : {}),
     });
+    expect(auth.reservation).toMatchObject({ bedrockRouteFingerprint: "a".repeat(64) });
     const key = { reservationId: auth.reservation.reservationId, tokenId: credential.tokenId };
     await repo.startReservation(key);
     const upstreamProvenance = {
@@ -120,10 +121,14 @@ describe("usage-based funded AI admission", () => {
       region: "eu-west-1",
       pricingVersion: "aws-bedrock-qualified-2026-10-13",
       providerRequestId: "aws-request-1",
+      bedrockRouteFingerprint: "a".repeat(64),
     };
     const exact = { ...key, mode: "exact" as const, actualCostMicrousd: 120, upstreamProvenance };
     await expect(repo.finalizeReservation({ ...key, mode: "exact", actualCostMicrousd: 120 }))
       .rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(repo.finalizeReservation({ ...exact, upstreamProvenance: {
+      ...upstreamProvenance, bedrockRouteFingerprint: "b".repeat(64),
+    } })).rejects.toMatchObject({ code: "idempotency_conflict" });
     const settled = await repo.finalizeReservation(exact);
     expect(await repo.finalizeReservation(exact)).toEqual(settled);
     await expect(repo.finalizeReservation({ ...exact, upstreamProvenance: {
@@ -135,6 +140,22 @@ describe("usage-based funded AI admission", () => {
       .toEqual({ upstream: "aws_bedrock", route_id: "bedrock-eu-primary", resolved_model: "qualified-model",
         inference_profile: upstreamProvenance.inferenceProfile, region: "eu-west-1",
         pricing_version: "aws-bedrock-qualified-2026-10-13", provider_request_id: "aws-request-1" });
+  });
+
+  it("rejects starting a pre-rollout Bedrock hold without a pinned route", async () => {
+    const auth = await repo.authorize({ ...request(credential.token, "pre_rollout_bedrock"),
+      upstream: "aws_bedrock", upstreamSelection: { upstream: "aws_bedrock", preferenceRevision: 1,
+        checkedAt: clock.toISOString(), staleAfter: new Date(clock.getTime() + 30_000).toISOString(),
+        proof: "a".repeat(64), bedrockRouteFingerprint: "b".repeat(64) },
+    });
+    const key = { reservationId: auth.reservation.reservationId, tokenId: credential.tokenId };
+    await db.executor.updateTable("ai_funded_usage_reservations").set({
+      authorization_response: JSON.stringify({
+        ...auth, reservation: { ...auth.reservation, bedrockRouteFingerprint: undefined },
+      }),
+    }).where("reservation_id", "=", key.reservationId).execute();
+    await expect(repo.startReservation(key)).rejects.toMatchObject({ code: "access_disabled" });
+    await expect(repo.releaseReservation({ ...key, reason: "pre_upstream_failure" })).resolves.toBeTruthy();
   });
 
   it("releases unknown usage credit while retaining late provider expense", async () => {

@@ -1,4 +1,4 @@
-import { bedrockModelAliases, type BedrockRouteConfig } from "./funded-bedrock-route.js";
+import { bedrockModelAliases, fingerprintBedrockRoute, type BedrockRouteConfig } from "./funded-bedrock-route.js";
 import { createBedrockFundedUpstream } from "./funded-bedrock-upstream.js";
 import type { FundedRelayConfig } from "./funded-relay-config.js";
 import type { FundedGenerationUpstream } from "./funded-relay-upstream.js";
@@ -8,11 +8,11 @@ export function createBedrockRouteRegistry(
   upstreamOverride?: FundedGenerationUpstream,
 ) {
   const routes = config.bedrockRoutes ?? (config.bedrockRoute ? [config.bedrockRoute] : []);
-  const byAlias = new Map<string, { route: BedrockRouteConfig; upstream: FundedGenerationUpstream }>();
+  const byAlias = new Map<string, { route: BedrockRouteConfig; fingerprint: string; upstream: FundedGenerationUpstream }>();
   const upstreams = new Set<FundedGenerationUpstream>();
   for (const route of routes) {
     const upstream = upstreamOverride ?? createBedrockFundedUpstream(route);
-    const entry = { route, upstream };
+    const entry = { route, fingerprint: fingerprintBedrockRoute(route), upstream };
     upstreams.add(upstream);
     for (const alias of bedrockModelAliases(route)) byAlias.set(alias, entry);
   }

@@ -103,9 +103,12 @@ export function createFundedRelayService(input: FundedRelayServiceConfig, option
         new Set([bedrockRoute.clientModelId])).request;
         const result = await bedrockUpstream.dispatch({ request, requestId: `readiness_${now().getTime()}`,
           signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.relayUpstreamProbeMs) });
-        if (!result.response.ok || result.provenance.routeId !== bedrockRoute.routeId
-          || result.provenance.pricingVersion !== bedrockRoute.pricing.version
-          || !result.response.body) return c.json({ ready: false }, 503);
+        if (!result.response.ok || result.provenance.upstream !== "aws_bedrock"
+          || result.provenance.bedrockRouteFingerprint !== entry.fingerprint || !result.response.body) {
+          void result.response.body?.cancel("Bedrock readiness could not verify its route")
+            .catch((error: unknown) => console.warn("[proxy] Bedrock response cancellation failed", error instanceof Error ? error.name : typeof error));
+          return c.json({ ready: false }, 503);
+        }
         const tracker = createFundedUsageTracker({ contentType: result.response.headers.get("content-type") ?? "",
           nativeModelId: bedrockRoute.clientModelId, canonicalModelId: bedrockRoute.canonicalModelId,
           pricingVersion: bedrockRoute.pricing.version, maxCaptureBytes: 64 * 1024,
@@ -126,7 +129,7 @@ export function createFundedRelayService(input: FundedRelayServiceConfig, option
         if (tracker.complete().mode !== "exact" || !isBedrockPricingCurrent(bedrockRoute, now())) {
           return c.json({ ready: false }, 503);
         }
-        return c.json({ ready: true, priceValidThrough });
+        return c.json({ ready: true, priceValidThrough, bedrockRouteFingerprint: entry.fingerprint });
       } catch (error) {
         console.warn("[proxy] Bedrock readiness probe failed", {
           errorName: error instanceof Error ? error.name : "UnknownError",

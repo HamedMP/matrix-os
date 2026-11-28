@@ -228,6 +228,7 @@ describe("funded AI policy repository", () => {
     const issued = await seeded.issueRuntimeCredential(identity);
     const selection = {
       upstream: "aws_bedrock" as const,
+      bedrockRouteFingerprint: "a".repeat(64),
       preferenceRevision: 1,
       checkedAt: now,
       staleAfter: "2026-08-30T20:00:30.000Z",

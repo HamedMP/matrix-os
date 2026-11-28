@@ -26,12 +26,13 @@ describe("funded AI upstream preference", () => {
     await destroyTestPlatformDb(db);
   });
 
-  function repository(probeReady = true, featureFlags = ENABLED_FLAGS) {
+  function repository(probeReady = true, routeFingerprint: string | null = "a".repeat(64), featureFlags = ENABLED_FLAGS) {
     const observeBedrock = async () => ({
       ready: probeReady,
       checkedAt: NOW.toISOString(),
       staleAfter: new Date(NOW.getTime() + 30_000).toISOString(),
       ...(probeReady ? { priceValidThrough: VALID_THROUGH } : {}),
+      ...(routeFingerprint === null ? {} : { bedrockRouteFingerprint: routeFingerprint }),
     });
     return createAiFundedUpstreamPreferenceRepository({
       db,
@@ -89,7 +90,7 @@ describe("funded AI upstream preference", () => {
   it("gates discovery, writes and existing Bedrock selections on the live flag", async () => {
     let flag: boolean | undefined;
     const evaluate = vi.fn(async () => flag);
-    const repo = repository(true, { configured: true, evaluate, onFlagChange: () => vi.fn(), shutdown: async () => undefined });
+    const repo = repository(true, undefined, { configured: true, evaluate, onFlagChange: () => vi.fn(), shutdown: async () => undefined });
     const ownerId = "user_nima";
     const request = { ownerId, actorOwnerId: ownerId, idempotencyKey: "runtime_switch",
       expectedRevision: 0, selectedUpstream: "aws_bedrock" as const };
@@ -151,6 +152,7 @@ describe("funded AI upstream preference", () => {
     const selected = await repo.resolveUpstream({ ownerId: "user_nima", modelId: MODEL_ID });
     expect(selected).toMatchObject({
       upstream: "aws_bedrock",
+      bedrockRouteFingerprint: "a".repeat(64),
       preferenceRevision: 1,
       checkedAt: NOW.toISOString(),
       staleAfter: new Date(NOW.getTime() + 30_000).toISOString(),
@@ -160,6 +162,11 @@ describe("funded AI upstream preference", () => {
       .resolves.toBe(true);
     await expect(repo.verifyUpstream({ ownerId: "user_hamed", modelId: MODEL_ID, selection: selected }))
       .resolves.toBe(false);
+
+    await expect(repo.verifyUpstream({ ownerId: "user_nima", modelId: MODEL_ID,
+      selection: { ...selected, bedrockRouteFingerprint: "b".repeat(64) } })).resolves.toBe(false);
+    await expect(repository(true, null).resolveUpstream({ ownerId: "user_nima", modelId: MODEL_ID }))
+      .resolves.toMatchObject({ upstream: "cloudflare" });
 
     await expect(repo.resolveUpstream({ ownerId: "user_nima", modelId: "anthropic/other" }))
       .resolves.toMatchObject({ upstream: "cloudflare" });
@@ -196,7 +203,7 @@ describe("funded AI upstream preference", () => {
           ready: true,
           checkedAt: new Date(observedNow).toISOString(),
           staleAfter: new Date(observedNow + 30_000).toISOString(),
-          priceValidThrough: VALID_THROUGH,
+          priceValidThrough: VALID_THROUGH, bedrockRouteFingerprint: "a".repeat(64),
         };
       },
     });

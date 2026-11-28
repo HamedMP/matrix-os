@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   FundedAiUpstreamPreferenceSchema,
+  FundedBedrockRouteFingerprintSchema,
   FundedAiUpstreamPreferenceValueSchema,
   FundedAiUpstreamSelectionSchema,
   IsoTimestampSchema,
@@ -39,6 +40,7 @@ export interface FundedBedrockProbeResult {
   checkedAt: string;
   staleAfter: string;
   priceValidThrough?: string;
+  bedrockRouteFingerprint?: string;
 }
 
 export function loadAiFundedUpstreamPreferenceConfig(
@@ -84,6 +86,7 @@ function selectionPayload(input: {
     input.selection.preferenceRevision,
     input.selection.checkedAt,
     input.selection.staleAfter,
+    input.selection.bedrockRouteFingerprint,
   ]);
 }
 
@@ -215,14 +218,17 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     const checked = now();
     let upstream: "cloudflare" | "aws_bedrock" = "cloudflare";
     let staleAt = checked.getTime() + SELECTION_TTL_MS;
+    let bedrockRouteFingerprint: string | undefined;
     if (probe) {
       const probeChecked = Date.parse(probe.checkedAt);
       const probeStale = Date.parse(probe.staleAfter);
       const priceValidThrough = Date.parse(probe.priceValidThrough ?? "");
-      if (probe.ready && Number.isFinite(probeChecked) && probeChecked <= checked.getTime()
+      const fingerprint = FundedBedrockRouteFingerprintSchema.safeParse(probe.bedrockRouteFingerprint);
+      if (probe.ready && fingerprint.success && Number.isFinite(probeChecked) && probeChecked <= checked.getTime()
         && Number.isFinite(probeStale) && probeStale > checked.getTime()
         && Number.isFinite(priceValidThrough) && priceValidThrough > checked.getTime()) {
         upstream = "aws_bedrock";
+        bedrockRouteFingerprint = fingerprint.data;
         staleAt = Math.min(staleAt, probeStale, priceValidThrough, Date.parse(config.validThrough));
       }
     }
@@ -231,6 +237,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
       preferenceRevision: preference?.revision ?? 0,
       checkedAt: checked.toISOString(),
       staleAfter: new Date(staleAt).toISOString(),
+      ...(bedrockRouteFingerprint ? { bedrockRouteFingerprint } : {}),
     } as const;
     return { selection: sign(ownerId, modelId, selection), ...(probe ? { bedrockProbe: probe } : {}) };
   }
@@ -267,7 +274,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     const supplied = Buffer.from(parsed.data.proof, "hex");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false;
     if (parsed.data.upstream === "cloudflare") return true;
-    if (!config.bedrockModelIds.includes(input.modelId)) return false;
+    if (!parsed.data.bedrockRouteFingerprint || !config.bedrockModelIds.includes(input.modelId)) return false;
     const preference = await getPreference(input.ownerId);
     return preference?.selectedUpstream === "aws_bedrock"
       && preference.revision === parsed.data.preferenceRevision;

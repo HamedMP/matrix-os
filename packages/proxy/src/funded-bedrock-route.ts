@@ -5,6 +5,7 @@ import {
   MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS,
   ProviderModelReferenceSchema,
 } from "@matrix-os/contracts";
+import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import type { FundedTokenUsage } from "./funded-relay-model.js";
 
@@ -57,6 +58,18 @@ const BedrockRouteConfigSchema = z.object({
 });
 
 export type BedrockRouteConfig = z.infer<typeof BedrockRouteConfigSchema>;
+
+/** Stable across config serialization and bound to every dispatch and billing input. */
+export function fingerprintBedrockRoute(route: BedrockRouteConfig): string {
+  const pricing = route.pricing;
+  return createHash("sha256").update(JSON.stringify([
+    "matrix-funded-bedrock-route-v1", route.routeId, route.canonicalModelId, route.clientModelId,
+    route.resolvedModel, route.region, route.inferenceProfile, route.maxInputTokens, route.maxOutputTokens,
+    pricing.version, Date.parse(pricing.reviewedAt), Date.parse(pricing.validThrough),
+    pricing.inputRateHundredths, pricing.outputRateHundredths, pricing.cacheReadRateHundredths,
+    pricing.cacheWrite5mRateHundredths, pricing.cacheWrite1hRateHundredths,
+  ])).digest("hex");
+}
 
 export function bedrockModelAliases(route: BedrockRouteConfig): ReadonlySet<string> {
   return new Set([

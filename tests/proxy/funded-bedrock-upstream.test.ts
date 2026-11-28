@@ -11,6 +11,7 @@ import {
 } from "../../packages/proxy/src/funded-bedrock-upstream.js";
 import {
   estimateBedrockWorstCaseMicrousd,
+  fingerprintBedrockRoute,
   isBedrockPricingCurrent,
   priceBedrockUsageMicrousd,
   resolveBedrockRouteConfig,
@@ -299,6 +300,7 @@ describe("AWS Bedrock funded upstream", () => {
       region: "eu-west-1",
       pricingVersion: "aws-bedrock-qualified-2026-10-13",
       providerRequestId: "aws-request-1",
+      bedrockRouteFingerprint: fingerprintBedrockRoute(route()),
     });
     expect(result.response.headers.get("content-type")).toBe("text/event-stream");
     const body = await result.response.text();

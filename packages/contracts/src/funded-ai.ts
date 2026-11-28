@@ -84,6 +84,11 @@ export function matchesFundedCloudflarePreviewBinding(
 export const FUNDED_AI_AUDIENCE = "matrix-funded-relay" as const;
 export const FUNDED_AI_SCOPE = "ai:invoke" as const;
 export const FUNDED_AI_UPSTREAM_SELECTION_VERSION = 1 as const;
+export const FUNDED_AI_PINNED_BEDROCK_VERSION = 2 as const;
+const UpstreamSelectionVersionSchema = z.union([
+  z.literal(FUNDED_AI_UPSTREAM_SELECTION_VERSION), z.literal(FUNDED_AI_PINNED_BEDROCK_VERSION),
+]);
+export const FundedBedrockRouteFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const FundedAiUpstreamPreferenceValueSchema = z.enum(["cloudflare", "aws_bedrock"]);
 export const FundedAiResolvedUpstreamSchema = z.enum([
   "cloudflare_anthropic",
@@ -97,7 +102,11 @@ export const FundedAiUpstreamSelectionSchema = z.object({
   checkedAt: IsoTimestampSchema,
   staleAfter: IsoTimestampSchema,
   proof: z.string().regex(/^[a-f0-9]{64}$/),
+  bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.upstream !== "aws_bedrock" && value.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
   const checked = Date.parse(value.checkedAt);
   const stale = Date.parse(value.staleAfter);
   if (stale <= checked || stale - checked > 30_000) {
@@ -199,7 +208,11 @@ export const FundedAiUpstreamProvenanceSchema = z.object({
   region: z.string().min(3).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+){2,5}$/).optional(),
   pricingVersion: z.string().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
   providerRequestId: UpstreamReferenceSchema.optional(),
+  bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.upstream !== "aws_bedrock" && value.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
   if (value.upstream === "aws_bedrock" && (!value.inferenceProfile || !value.region)) {
     ctx.addIssue({ code: "custom", message: "Bedrock provenance requires an inference profile and region" });
   }
@@ -341,8 +354,9 @@ export const FundedAiAuthorizationRequestSchema = z.object({
     && (value.modelId !== JEV_MODEL_ID || value.billingMode !== "usage")) {
     ctx.addIssue({ code: "custom", path: ["jevPricingVersion"], message: "Jev pricing requires Jev usage authorization" });
   }
-  if (value.upstream === "aws_bedrock" && value.upstreamSelection?.upstream !== "aws_bedrock") {
-    ctx.addIssue({ code: "custom", path: ["upstreamSelection"], message: "Bedrock authorization requires its platform selection" });
+  if (value.upstream === "aws_bedrock" && (value.upstreamSelection?.upstream !== "aws_bedrock"
+    || !value.upstreamSelection.bedrockRouteFingerprint)) {
+    ctx.addIssue({ code: "custom", path: ["upstreamSelection"], message: "Bedrock authorization requires a pinned platform selection" });
   }
   if (value.upstream !== "aws_bedrock" && value.upstreamSelection?.upstream === "aws_bedrock") {
     ctx.addIssue({ code: "custom", path: ["upstream"], message: "Bedrock selection cannot authorize another upstream" });
@@ -353,7 +367,7 @@ export const FundedAiPolicyCheckRequestSchema = z.object({
   credential: OpaqueCredentialSchema,
   modelId: ProviderModelReferenceSchema,
   /** Opt-in keeps older strict platforms compatible with newer relays. */
-  upstreamSelectionVersion: z.literal(FUNDED_AI_UPSTREAM_SELECTION_VERSION).optional(),
+  upstreamSelectionVersion: UpstreamSelectionVersionSchema.optional(),
 }).strict();
 
 export const FundedAiPolicyCheckResponseSchema = z.object({
@@ -369,12 +383,16 @@ export const FundedAiPolicyCheckResponseSchema = z.object({
   }).strict(),
   policy: FundedAiEffectivePolicySchema,
   /** Present only when the request advertised support for this projection. */
-  upstreamSelectionVersion: z.literal(FUNDED_AI_UPSTREAM_SELECTION_VERSION).optional(),
+  upstreamSelectionVersion: UpstreamSelectionVersionSchema.optional(),
   upstreamSelection: FundedAiUpstreamSelectionSchema.optional(),
 }).strict().superRefine((value, ctx) => {
-  if (value.upstreamSelection && value.upstreamSelectionVersion !== FUNDED_AI_UPSTREAM_SELECTION_VERSION) {
+  if (value.upstreamSelection && value.upstreamSelectionVersion === undefined) {
     ctx.addIssue({ code: "custom", path: ["upstreamSelectionVersion"],
       message: "Upstream selection requires negotiated support" });
+  }
+  if (value.upstreamSelection?.upstream === "aws_bedrock"
+    && (value.upstreamSelectionVersion === FUNDED_AI_PINNED_BEDROCK_VERSION) !== Boolean(value.upstreamSelection.bedrockRouteFingerprint)) {
+    ctx.addIssue({ code: "custom", path: ["upstreamSelection"], message: "Bedrock fingerprint must match the negotiated version" });
   }
 });
 
@@ -536,9 +554,13 @@ export const FundedAiAuthorizationResponseSchema = z.object({
     expiresAt: IsoTimestampSchema,
     status: z.literal("reserved"),
     upstream: FundedAiResolvedUpstreamSchema.optional(),
+    bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
   }).strict(),
 }).strict().superRefine((value, ctx) => {
   const reservation = value.reservation;
+  if (reservation.upstream !== "aws_bedrock" && reservation.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["reservation", "bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
   if (reservation.billingPolicy === "postpaid") {
     if (reservation.billingMode !== "usage" || reservation.reservedMicrousd !== 0) {
       ctx.addIssue({ code: "custom", path: ["reservation", "billingPolicy"],

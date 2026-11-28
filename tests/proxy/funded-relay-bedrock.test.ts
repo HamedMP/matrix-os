@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
-  BedrockUpstreamError,
+  bedrockRouteProvenance, BedrockUpstreamError,
 } from "../../packages/proxy/src/funded-bedrock-upstream.js";
-import { resolveBedrockRouteConfig } from "../../packages/proxy/src/funded-bedrock-route.js";
+import { fingerprintBedrockRoute, resolveBedrockRouteConfig } from "../../packages/proxy/src/funded-bedrock-route.js";
 import { createFundedRelay } from "../../packages/proxy/src/funded-relay.js";
 import { FUNDED_GLM_FLASH } from "../../packages/proxy/src/funded-relay-model.js";
 import { createFundedRelayService } from "../../packages/proxy/src/funded-main-app.js";
@@ -18,8 +18,6 @@ const CREDENTIAL = `sk-matrix-funded-credential_123.${"s".repeat(43)}`;
 const IDENTITY = { tokenId: "credential_123", ownerId: "owner_123", machineId: "machine_123",
   runtimeSlot: "preview", audience: "matrix-funded-relay", scope: "ai:invoke",
   expiresAt: "2026-10-13T10:15:00.000Z" };
-const SELECTION = { upstream: "aws_bedrock" as const, preferenceRevision: 1,
-  checkedAt: NOW.toISOString(), staleAfter: "2026-10-13T10:00:30.000Z", proof: "a".repeat(64) };
 const ROUTE = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify({
   routeId: "bedrock-eu-primary", region: "eu-west-1", clientModelId: MODEL,
   canonicalModelId: "bedrock/qualified-model", resolvedModel: "qualified-model",
@@ -30,6 +28,13 @@ const ROUTE = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stri
     outputRateHundredths: 500, cacheReadRateHundredths: 10,
     cacheWrite5mRateHundredths: 125, cacheWrite1hRateHundredths: 200 },
 }) })!;
+
+const selectionFor = (route = ROUTE) => ({
+  upstream: "aws_bedrock" as const, preferenceRevision: 1,
+  checkedAt: NOW.toISOString(), staleAfter: "2026-10-13T10:00:30.000Z",
+  proof: "a".repeat(64), bedrockRouteFingerprint: fingerprintBedrockRoute(route),
+});
+const SELECTION = selectionFor();
 
 function config(overrides: NodeJS.ProcessEnv = {}) {
   return resolveFundedRelayConfig({
@@ -48,14 +53,14 @@ function config(overrides: NodeJS.ProcessEnv = {}) {
   })!;
 }
 
-function platform() {
+function platform(route = ROUTE) {
   return {
-    check: vi.fn(async () => ({ identity: IDENTITY, upstreamSelectionVersion: 1 as const,
-      upstreamSelection: SELECTION })),
+    check: vi.fn(async () => ({ identity: IDENTITY, upstreamSelectionVersion: 2 as const,
+      upstreamSelection: selectionFor(route) })),
     authorize: vi.fn(async (input: { requestId: string; modelId: string; maxCostMicrousd: number }) => ({
       identity: IDENTITY, reservation: { reservationId: "reservation_1", requestId: input.requestId,
         modelId: input.modelId, reservedMicrousd: 0, billingPolicy: "postpaid",
-        maxCostMicrousd: input.maxCostMicrousd, billingMode: "usage", upstream: "aws_bedrock" },
+        maxCostMicrousd: input.maxCostMicrousd, billingMode: "usage", upstream: "aws_bedrock", bedrockRouteFingerprint: fingerprintBedrockRoute(route) },
     })),
     start: vi.fn(async (input: { executionId?: string }) => ({
       contractVersion: 1 as const,
@@ -102,6 +107,64 @@ function request(model = MODEL) {
 }
 
 describe("funded Bedrock relay", () => {
+  it.each([
+    ["pricing", { ...ROUTE, pricing: { ...ROUTE.pricing, inputRateHundredths: 201 } }],
+    ["region", { ...ROUTE, region: "eu-west-2" }],
+    ["inference profile", { ...ROUTE, inferenceProfile: "another-profile" }],
+  ] as const)("rejects relay revisions with different %s before dispatching the same canonical model",
+    async (_field, differentRoute) => {
+    const qualifiedRevision = createFundedRelayService(config(), { now: () => NOW, bedrockUpstream: {
+      dispatch: vi.fn(async () => ({ response: response(), provenance: bedrockRouteProvenance(ROUTE) })), close: vi.fn(),
+    } });
+    const control = platform();
+    const dispatch = vi.fn(async () => ({ response: response(), provenance: bedrockRouteProvenance(differentRoute) }));
+    const otherRevision = createFundedRelayService({
+      ...config({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(differentRoute) }),
+      requestIdFactory: () => "request_1", platformClient: control as unknown as FundedPlatformClient,
+    }, { now: () => NOW, bedrockUpstream: { dispatch, close: vi.fn() } });
+    try {
+      const ready = await qualifiedRevision.app.request("/ready?model=bedrock%2Fqualified-model&upstream=aws_bedrock", {
+        headers: { authorization: `Bearer ${config().relayControlToken}` },
+      });
+      expect(ready.status).toBe(200);
+      const { bedrockRouteFingerprint } = await ready.json() as { bedrockRouteFingerprint: string };
+      control.check.mockResolvedValue({ identity: IDENTITY, upstreamSelectionVersion: 2,
+        upstreamSelection: { ...SELECTION, bedrockRouteFingerprint } });
+      const rejected = await otherRevision.app.fetch(request());
+      await rejected.text();
+      expect(rejected.status).toBe(503);
+      expect(control.authorize).not.toHaveBeenCalled();
+      expect(control.start).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(bedrockRouteFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    } finally {
+      await Promise.all([otherRevision.close(), qualifiedRevision.close()]);
+    }
+  });
+
+  it("releases the reservation when Platform echoes a different route fingerprint", async () => {
+    const control = platform();
+    const authorize = control.authorize.getMockImplementation()!;
+    control.authorize.mockImplementation(async input => {
+      const authorized = await authorize(input);
+      return { ...authorized, reservation: { ...authorized.reservation, bedrockRouteFingerprint: "f".repeat(64) } };
+    });
+    const dispatch = vi.fn();
+    const service = createFundedRelayService({
+      ...config(), requestIdFactory: () => "request_1", platformClient: control as unknown as FundedPlatformClient,
+    }, { now: () => NOW, bedrockUpstream: { dispatch, close: vi.fn() } });
+    try {
+      expect((await service.app.fetch(request())).status).toBe(503);
+      expect(control.release).toHaveBeenCalledWith(expect.objectContaining({
+        reservationId: "reservation_1", reason: "pre_upstream_failure",
+      }), expect.any(AbortSignal));
+      expect(control.start).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      await service.close();
+    }
+  });
+
   it("checks and meters the exact second configured Bedrock route", async () => {
     const secondRoute = {
       ...ROUTE,
@@ -113,13 +176,9 @@ describe("funded Bedrock relay", () => {
       pricing: { ...ROUTE.pricing, version: "bedrock-second-review", inputRateHundredths: 250 },
     };
     const multi = config({ MATRIX_FUNDED_BEDROCK_ROUTE: "", MATRIX_FUNDED_BEDROCK_ROUTES: JSON.stringify([ROUTE, secondRoute]) });
-    const control = platform();
+    const control = platform(secondRoute);
     const bedrockUpstream: FundedGenerationUpstream = {
-      dispatch: vi.fn(async () => ({ response: response(secondRoute.clientModelId), provenance: {
-        upstream: "aws_bedrock", routeId: secondRoute.routeId, resolvedModel: secondRoute.resolvedModel,
-        inferenceProfile: secondRoute.inferenceProfile, region: secondRoute.region,
-        pricingVersion: secondRoute.pricing.version, providerRequestId: "aws-second-model",
-      } })), close: vi.fn(),
+      dispatch: vi.fn(async () => ({ response: response(secondRoute.clientModelId), provenance: bedrockRouteProvenance(secondRoute, "aws-second-model") })), close: vi.fn(),
     };
     const service = createFundedRelayService({
       ...multi, requestIdFactory: () => "request_1", platformClient: control as unknown as FundedPlatformClient,
@@ -185,6 +244,7 @@ describe("funded Bedrock relay", () => {
       await vi.waitFor(() => expect(control.finalize).toHaveBeenCalledWith(expect.objectContaining({
         actualCostMicrousd: 0, upstreamProvenance: expect.objectContaining({
           upstream: "aws_bedrock", routeId: ROUTE.routeId, pricingVersion: ROUTE.pricing.version,
+          bedrockRouteFingerprint: fingerprintBedrockRoute(ROUTE),
         }),
       }), expect.anything()));
     } finally {
@@ -209,18 +269,15 @@ describe("funded Bedrock relay", () => {
   });
   it("reports readiness only after a bounded route probe with current pricing", async () => {
     const bedrockUpstream: FundedGenerationUpstream = {
-      dispatch: vi.fn(async () => ({ response: response(), provenance: {
-        upstream: "aws_bedrock", routeId: ROUTE.routeId, resolvedModel: ROUTE.resolvedModel,
-        inferenceProfile: ROUTE.inferenceProfile, region: ROUTE.region,
-        pricingVersion: ROUTE.pricing.version, providerRequestId: "aws-readiness-1",
-      } })), close: vi.fn(),
+      dispatch: vi.fn(async () => ({ response: response(), provenance: bedrockRouteProvenance(ROUTE, "aws-readiness-1") })), close: vi.fn(),
     };
     const service = createFundedRelayService(config(), { now: () => NOW, bedrockUpstream });
     const ready = await service.app.request(`/ready?model=${encodeURIComponent(MODEL)}&upstream=aws_bedrock`, {
       headers: { authorization: `Bearer ${config().relayControlToken}` },
     });
     expect(ready.status).toBe(200);
-    expect(await ready.json()).toEqual({ ready: true, priceValidThrough: ROUTE.pricing.validThrough });
+    expect(await ready.json()).toEqual({ ready: true, priceValidThrough: ROUTE.pricing.validThrough,
+      bedrockRouteFingerprint: fingerprintBedrockRoute(ROUTE) });
     expect(bedrockUpstream.dispatch).toHaveBeenCalledWith(expect.objectContaining({
       request: expect.objectContaining({ model: MODEL, max_tokens: 1 }),
       signal: expect.any(AbortSignal),
@@ -245,12 +302,12 @@ describe("funded Bedrock relay", () => {
     const control = platform();
     const order: string[] = [];
     control.check.mockImplementation(async () => { order.push("check"); return {
-      identity: IDENTITY, upstreamSelectionVersion: 1 as const, upstreamSelection: SELECTION,
+      identity: IDENTITY, upstreamSelectionVersion: 2 as const, upstreamSelection: SELECTION,
     }; });
     control.authorize.mockImplementation(async (input) => { order.push("authorize"); return {
       identity: IDENTITY, reservation: { reservationId: "reservation_1", requestId: input.requestId,
         modelId: input.modelId, reservedMicrousd: 0, billingPolicy: "postpaid", maxCostMicrousd: input.maxCostMicrousd,
-        billingMode: "usage" as const, upstream: "aws_bedrock" as const },
+        billingMode: "usage" as const, upstream: "aws_bedrock" as const, bedrockRouteFingerprint: fingerprintBedrockRoute(ROUTE) },
     }; });
     control.start.mockImplementation(async (input) => {
       order.push("start");
@@ -266,11 +323,7 @@ describe("funded Bedrock relay", () => {
       };
     });
     const bedrockUpstream: FundedGenerationUpstream = {
-      dispatch: vi.fn(async () => { order.push("dispatch"); return { response: response(), provenance: {
-        upstream: "aws_bedrock", routeId: ROUTE.routeId, resolvedModel: ROUTE.resolvedModel,
-        inferenceProfile: ROUTE.inferenceProfile, region: ROUTE.region,
-        pricingVersion: ROUTE.pricing.version, providerRequestId: "aws-request-1",
-      } }; }),
+      dispatch: vi.fn(async () => { order.push("dispatch"); return { response: response(), provenance: bedrockRouteProvenance(ROUTE, "aws-request-1") }; }),
       close: vi.fn(),
     };
     const fetchMock = vi.fn();
@@ -295,14 +348,10 @@ describe("funded Bedrock relay", () => {
   });
 
   it("accepts the Provider V3 model ID and rewrites it to the configured Bedrock client ID", async () => {
-    const control = platform();
     const route = { ...ROUTE, clientModelId: "bedrock-qualified", canonicalModelId: "anthropic/claude-opus-5" };
+    const control = platform(route);
     const bedrockUpstream: FundedGenerationUpstream = {
-      dispatch: vi.fn(async () => ({ response: response(route.clientModelId), provenance: {
-        upstream: "aws_bedrock", routeId: route.routeId, resolvedModel: route.resolvedModel,
-        inferenceProfile: route.inferenceProfile, region: route.region,
-        pricingVersion: route.pricing.version, providerRequestId: "aws-request-alias",
-      } })),
+      dispatch: vi.fn(async () => ({ response: response(route.clientModelId), provenance: bedrockRouteProvenance(route, "aws-request-alias") })),
       close: vi.fn(),
     };
     const relay = createFundedRelay({ ...config(), bedrockRoute: route, now: () => NOW,
@@ -324,9 +373,10 @@ describe("funded Bedrock relay", () => {
   });
 
   it("rejects a conservatively oversized Bedrock input before reservation or start", async () => {
-    const control = platform();
+    const route = { ...ROUTE, maxInputTokens: 1_000 };
+    const control = platform(route);
     const bedrockUpstream: FundedGenerationUpstream = { dispatch: vi.fn(), close: vi.fn() };
-    const relay = createFundedRelay({ ...config(), bedrockRoute: { ...ROUTE, maxInputTokens: 1_000 },
+    const relay = createFundedRelay({ ...config(), bedrockRoute: route,
       now: () => NOW, requestIdFactory: () => "request_1",
       platformClient: control as unknown as FundedPlatformClient, bedrockUpstream });
     const app = new Hono(); relay.register(app);
@@ -399,11 +449,7 @@ describe("funded Bedrock relay", () => {
     const bedrockUpstream: FundedGenerationUpstream = {
       dispatch: vi.fn(async () => ({ response: new Response(body, {
         headers: { "content-type": "text/event-stream" },
-      }), provenance: {
-        upstream: "aws_bedrock", routeId: ROUTE.routeId, resolvedModel: ROUTE.resolvedModel,
-        inferenceProfile: ROUTE.inferenceProfile, region: ROUTE.region,
-        pricingVersion: ROUTE.pricing.version, providerRequestId: "aws-stream-failure",
-      } })), close: vi.fn(),
+      }), provenance: bedrockRouteProvenance(ROUTE, "aws-stream-failure") })), close: vi.fn(),
     };
     const fetchMock = vi.fn();
     const relay = createFundedRelay({ ...config(), fetch: fetchMock, now: () => NOW,
@@ -473,7 +519,7 @@ describe("funded Bedrock relay", () => {
       platformClient: control as unknown as FundedPlatformClient, bedrockUpstream });
     const app = new Hono(); relay.register(app);
 
-    expect((await app.fetch(request())).status).toBe(403);
+    expect((await app.fetch(request())).status).toBe(503);
     expect(control.authorize).not.toHaveBeenCalled();
     expect(bedrockUpstream.dispatch).not.toHaveBeenCalled();
     await relay.close();
@@ -510,7 +556,7 @@ describe("funded Bedrock relay", () => {
     control.check.mockResolvedValue({
       identity: IDENTITY,
       upstreamSelectionVersion: 1 as const,
-      upstreamSelection: { ...SELECTION, upstream: "cloudflare" as const },
+      upstreamSelection: { ...SELECTION, upstream: "cloudflare" as const, bedrockRouteFingerprint: undefined },
     });
     const route = { ...ROUTE, clientModelId: "bedrock-sonnet", canonicalModelId: "anthropic/claude-sonnet-5" };
     const bedrockUpstream: FundedGenerationUpstream = { dispatch: vi.fn(), close: vi.fn() };
@@ -550,11 +596,7 @@ describe("funded Bedrock relay", () => {
     await vi.waitFor(() => expect(control.finalize).toHaveBeenCalledWith({
       reservationId: "reservation_1", tokenId: IDENTITY.tokenId,
       mode: "exact", actualCostMicrousd: 0, customerCharge: "waived",
-      upstreamProvenance: {
-        upstream: "aws_bedrock", routeId: ROUTE.routeId, resolvedModel: ROUTE.resolvedModel,
-        inferenceProfile: ROUTE.inferenceProfile, region: ROUTE.region,
-        pricingVersion: ROUTE.pricing.version,
-      },
+      upstreamProvenance: bedrockRouteProvenance(ROUTE),
     }, expect.any(AbortSignal)));
     expect(control.finalize).not.toHaveBeenCalledWith(expect.objectContaining({ mode: "conservative" }),
       expect.anything());

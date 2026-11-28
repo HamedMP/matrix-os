@@ -10,6 +10,7 @@ import { snapshotFundedRelayConfig, type ManagedRouteControlConfig } from './man
 import { createHmac, randomUUID } from "node:crypto";
 import {
   FundedAiClaimKeySchema,
+  FUNDED_AI_PINNED_BEDROCK_VERSION,
   isFundedCloudflarePreviewCohortModel,
   isFundedCloudflarePreviewModel,
   isFundedThirdPartyPreviewModel,
@@ -449,6 +450,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     const checkInput = FundedAiPolicyCheckRequestSchema.safeParse({
       credential,
       modelId: model.canonicalModelId,
+      ...(bedrockCandidate ? { upstreamSelectionVersion: FUNDED_AI_PINNED_BEDROCK_VERSION } : {}),
     });
     if (!qualified && !checkInput.success) return errorResponse(c, 401, "authentication_error", "Unauthorized");
     // Reuse identity only when no upstream request can precede live admission.
@@ -461,10 +463,14 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     } catch (error) {
       return controlPlaneError(c, error);
     }
-    const supportsUpstreamSelection = checked.upstreamSelectionVersion === 1;
-    const bedrock = supportsUpstreamSelection && checked.upstreamSelection?.upstream === "aws_bedrock"
-      ? bedrockCandidate
-      : undefined;
+    const supportsUpstreamSelection = checked.upstreamSelectionVersion !== undefined;
+    const bedrockSelection = checked.upstreamSelection?.upstream === "aws_bedrock" ? checked.upstreamSelection : undefined;
+    if (bedrockCandidate && bedrockSelection
+      && (checked.upstreamSelectionVersion !== FUNDED_AI_PINNED_BEDROCK_VERSION
+        || bedrockSelection.bedrockRouteFingerprint !== bedrockCandidate.fingerprint)) {
+      return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+    }
+    const bedrock = bedrockSelection ? bedrockCandidate : undefined;
     const isBedrock = bedrock !== undefined;
     if (bedrockCandidate && !isBedrock) {
       if (!cloudflareModel || cloudflareModel.canonicalModelId !== model.canonicalModelId) {
@@ -606,7 +612,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         ...(supportsUpstreamSelection ? { upstream: isBedrock
           ? "aws_bedrock" as const
           : isOpenAi ? "cloudflare_workers_ai" as const : "cloudflare_anthropic" as const } : {}),
-        ...(isBedrock && checked.upstreamSelection ? { upstreamSelection: checked.upstreamSelection } : {}),
+        ...(isBedrock && bedrockSelection ? { upstreamSelection: bedrockSelection } : {}),
         ...(claimKey ? { claimKey } : {}),
       }, state.lifetimeSignal);
     } catch (error) {
@@ -622,7 +628,8 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     const reservation = authorization.reservation;
     if (!identitiesMatch(identity, authorization.identity)
       || !customerAuthorizationMatches(billing, reservation, { requestId, modelId: model.canonicalModelId, maxCostMicrousd })
-      || (isBedrock ? reservation.upstream !== "aws_bedrock" : reservation.upstream !== undefined
+      || (isBedrock ? reservation.upstream !== "aws_bedrock"
+        || reservation.bedrockRouteFingerprint !== bedrock.fingerprint : reservation.upstream !== undefined
         && reservation.upstream !== (isOpenAi ? "cloudflare_workers_ai" : "cloudflare_anthropic"))) {
       await releaseBeforeStart(reservation.reservationId, authorization.identity.tokenId);
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
@@ -746,6 +753,12 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
           signal: generationSignal,
         });
         upstream = terminal.response(dispatchedResult.response);
+        if (dispatchedResult.provenance.upstream !== "aws_bedrock"
+          || dispatchedResult.provenance.bedrockRouteFingerprint !== bedrock.fingerprint) {
+          void upstream.body?.cancel("Bedrock dispatch did not match the reservation")
+            .catch((error: unknown) => console.warn("[proxy] Bedrock response cancellation failed", error instanceof Error ? error.name : typeof error));
+          throw new BedrockUpstreamError("invalid_response");
+        }
         upstreamProvenance = dispatchedResult.provenance;
       } else {
         const fetched = terminal.response(await fetchImpl(generationUrl, generationInit));

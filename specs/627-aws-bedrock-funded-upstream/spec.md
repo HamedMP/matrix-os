@@ -124,8 +124,11 @@ never authority.
    be inside its reviewed time window.
 4. Platform authorization verifies the selection again and atomically reserves
    only the affordable owner funds while retaining the full liability ceiling.
-   The reservation records that same upstream; `start` then moves the row to
-   `in_flight`.
+   Bedrock readiness supplies a fingerprint of the exact inference profile,
+   region, token limits, and reviewed pricing, including cache rates. Platform
+   signs the fingerprint and persists it in the reservation authorization.
+   The relay must match the signed selection and the reservation receipt to its
+   local route before calling `start`, which moves the row to `in_flight`.
 5. The provider-neutral dispatch seam calls AWS SDK v3 `ConverseStream`. The
    SDK uses the relay workload's default AWS credential provider chain; no AWS
    credential is accepted from a request or route configuration.
@@ -140,9 +143,9 @@ never authority.
 
 - Platform authorization retains the existing owner advisory lock and database
   transaction for balance checks, reservation allocation, and ledger safety.
-- The selected upstream is included in the authorization idempotency hash and
-  reservation row. Exact settlement provenance must match it; a mismatched
-  provider receipt is an idempotency conflict.
+- The authorization idempotency hash and stored receipt bind the upstream and
+  Bedrock route fingerprint. Exact settlement checks both under the existing
+  reservation lock. A mismatch returns an idempotency conflict before charging.
 - Settlement retains the owner advisory lock plus reservation `FOR UPDATE` row
   lock through source reconciliation, debit ledger writes, provenance write,
   hold release, and receipt persistence.
@@ -188,6 +191,15 @@ destination region returned by the profile must satisfy the approved policy.
   messages are logged only as coarse error classes and never returned.
 
 ## Rollout and rollback
+
+Finish the Platform rollout and drain its older revisions before deploying the
+pinned relay. Platform issues Bedrock approvals only
+to relays that negotiate route pinning. Older readiness checks cannot qualify a
+Bedrock route, and pre-rollout holds cannot start without a pin. Already-started
+requests retain their existing settlement path. A relay receiving a fingerprint
+from a differently configured revision rejects the request before dispatch.
+For rollback, roll back the relay first and settle or drain pinned reservations
+before rolling Platform back.
 
 1. Configure the preference feature only with the reviewed immutable owner IDs,
    exact canonical Bedrock model IDs, an expiring validity timestamp, and a

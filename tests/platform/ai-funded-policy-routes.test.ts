@@ -93,6 +93,7 @@ describe("funded AI policy routes", () => {
       checkedAt: string;
       staleAfter: string;
       priceValidThrough?: string;
+      bedrockRouteFingerprint?: string;
     }>;
   } = {}) {
     const upstreamPreferences = options.upstreamPreferences
@@ -104,7 +105,7 @@ describe("funded AI policy routes", () => {
             bedrockModelIds: options.bedrockModelIds ?? [modelId], validThrough: "2026-09-30T20:00:00.000Z" },
           selectionSecret: "upstream-selection-secret-for-tests-123",
           readCachedBedrock: options.readCachedBedrock ?? vi.fn(async () => ({ ready: true, checkedAt: now,
-            staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z" })),
+            staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) })),
           now: () => new Date(now), eventIdFactory: () => "event_upstream_1",
         })
       : undefined;
@@ -204,12 +205,20 @@ describe("funded AI policy routes", () => {
     });
     expect(legacyCheck.status).toBe(200);
     expect(await legacyCheck.json()).not.toHaveProperty("upstreamSelection");
-    const check = await app.request("/internal/ai/funded/check", {
+    const prePinCheck = await app.request("/internal/ai/funded/check", {
       method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
       body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 1 }),
     });
+    expect(prePinCheck.status).toBe(200);
+    const prePin = await prePinCheck.json();
+    expect(prePin).toMatchObject({ upstreamSelectionVersion: 1 });
+    expect(prePin).not.toHaveProperty("upstreamSelection");
+    const check = await app.request("/internal/ai/funded/check", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 2 }),
+    });
     const negotiatedCheck = FundedAiPolicyCheckResponseSchema.parse(await check.json());
-    expect(negotiatedCheck.upstreamSelectionVersion).toBe(1);
+    expect(negotiatedCheck.upstreamSelectionVersion).toBe(2);
     const selection = negotiatedCheck.upstreamSelection;
     expect(selection).toMatchObject({ upstream: "aws_bedrock", preferenceRevision: 1 });
     const authorized = await app.request("/internal/ai/funded/authorize", {
@@ -266,10 +275,10 @@ describe("funded AI policy routes", () => {
     const probeBedrock = vi.fn(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       return { ready: true, checkedAt: now, staleAfter: "2026-08-30T20:00:30.000Z",
-        priceValidThrough: "2026-09-30T20:00:00.000Z" };
+        priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) };
     });
     const readCachedBedrock = vi.fn(async () => ({ ready: true, checkedAt: now,
-      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z" }));
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
     const created = await createTestApp({ upstreamPreferences: true, readCachedBedrock,
       routeProbes: { probe: probeBedrock, readCached: readCachedBedrock } });
     const runtimeHeaders = { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" };
@@ -288,7 +297,7 @@ describe("funded AI policy routes", () => {
     })).json());
     const check = await created.app.request("/internal/ai/funded/check", {
       method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 1 }),
+      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 2 }),
     });
     expect(check.status).toBe(200);
     expect(FundedAiPolicyCheckResponseSchema.parse(await check.json()).upstreamSelection)
@@ -320,7 +329,7 @@ describe("funded AI policy routes", () => {
   it("probes a configured custom model through the owner's resolved Bedrock upstream", async () => {
     const customModel = "anthropic/claude-opus-5";
     const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
-      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z" }));
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
     const created = await createTestApp({
       upstreamPreferences: true,
       allowedModelIds: [customModel],
@@ -362,7 +371,7 @@ describe("funded AI policy routes", () => {
     const customModel = "anthropic/claude-opus-5";
     const staticModels = FUNDED_PROBE_MODELS;
     const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
-      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z" }));
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
     const created = await createTestApp({
       upstreamPreferences: true,
       allowedModelIds: [...staticModels, customModel],
@@ -392,7 +401,7 @@ describe("funded AI policy routes", () => {
       ready: call?.upstream !== "aws_bedrock",
       checkedAt: now,
       staleAfter: "2026-08-30T20:00:30.000Z",
-      ...(call?.upstream === "aws_bedrock" ? {} : { priceValidThrough: "2026-09-30T20:00:00.000Z" }),
+      ...(call?.upstream === "aws_bedrock" ? {} : { priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }),
     }));
     const created = await createTestApp({ upstreamPreferences: true, routeProbes: { probe } });
     await created.upstreamPreferences!.setPreference({
@@ -418,7 +427,7 @@ describe("funded AI policy routes", () => {
       ready: call?.upstream === "aws_bedrock",
       checkedAt: now,
       staleAfter: "2026-08-30T20:00:30.000Z",
-      priceValidThrough: "2026-09-30T20:00:00.000Z",
+      priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64),
     }));
     const created = await createTestApp({ upstreamPreferences: true, routeProbes: { probe } });
     await created.upstreamPreferences!.setPreference({

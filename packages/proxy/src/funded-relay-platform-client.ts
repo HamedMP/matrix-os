@@ -13,6 +13,7 @@ import {
   type FundedAiPriorityReason,
   type FundedAiFinalizationRequest,
   type FundedAiFinalizationResponse,
+  type FundedAiPolicyCheckRequest,
   type FundedAiPolicyCheckResponse,
   type FundedAiReleaseResponse,
   type FundedAiSafeError,
@@ -125,7 +126,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 export interface FundedPlatformClient {
-  check(input: { credential: string; modelId: string }, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
+  check(input: FundedAiPolicyCheckRequest, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
   authorize(input: {
     credential: string;
     requestId: string;
@@ -201,9 +202,9 @@ export function createFundedPlatformClient(options: Pick<
         throw new FundedControlPlaneError(response.status);
       }
     },
-    check: async (input, signal) => {
+    check: async ({ upstreamSelectionVersion = FUNDED_AI_UPSTREAM_SELECTION_VERSION, ...input }, signal) => {
       try {
-        return await call("check", { ...input, upstreamSelectionVersion: FUNDED_AI_UPSTREAM_SELECTION_VERSION },
+        return await call("check", { ...input, upstreamSelectionVersion },
           FundedAiPolicyCheckResponseSchema, signal);
       } catch (error) {
         if (!(error instanceof FundedControlPlaneError)
