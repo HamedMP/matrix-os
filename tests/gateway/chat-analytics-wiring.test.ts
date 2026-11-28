@@ -173,6 +173,7 @@ describe("ordinary Chat analytics actual inference wiring", () => {
       { type: "message_start", message: { model: MODEL, usage: { input_tokens: 11, cache_read_input_tokens: 3 } } },
       { type: "message_delta", usage: { output_tokens: 7 } }, { type: "message_stop" },
     ] : api === "openai-completions" ? [
+      { object: "chat.completion.chunk", model: MODEL, choices: [{ index: 0, delta: { content: "Synthetic reply" } }], usage: null },
       { model: MODEL, choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, prompt_tokens_details: { cached_tokens: 3 } } },
     ] : [{ type: "response.completed", response: { model: MODEL, status: "completed",
       usage: { input_tokens: 11, output_tokens: 7, total_tokens: 18, input_tokens_details: { cached_tokens: 3 } } } }];
@@ -192,7 +193,8 @@ describe("ordinary Chat analytics actual inference wiring", () => {
     { model: MODEL, usage: { prompt_tokens: 11, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 12 } } },
     { model: MODEL, usage: { prompt_tokens: 11, completion_tokens: Number.MAX_SAFE_INTEGER + 1 } },
   ])("leaves malformed or mismatched token facts unknown %#", async response => {
-    const f = setup(); f.fetchImpl.mockResolvedValue(new Response(`data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`,
+    const valid = { model: MODEL, choices: [], usage: { prompt_tokens: 11, completion_tokens: 7 } };
+    const f = setup(); f.fetchImpl.mockResolvedValue(new Response(`data: ${JSON.stringify(response)}\n\ndata: ${JSON.stringify(valid)}\n\ndata: [DONE]\n\n`,
       { headers: { "content-type": "text/event-stream" } }));
     expect(await f.run()).toMatchObject({ ok: true });
     expect(f.analytics.completed.mock.calls[0]![1]).toMatchObject({ inputTokens: null, outputTokens: null, cachedInputTokens: null, costUsd: null });

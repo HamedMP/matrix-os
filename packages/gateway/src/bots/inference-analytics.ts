@@ -62,7 +62,8 @@ export function measuredInferenceTokens(api: ClassificationApi, body: string, mo
       } else {
         const response = api === "openai-responses" && event.type === "response.completed" ? record(event.response)
           : api === "openai-completions" || api === "openai-responses" && event.object === "response" ? event : null;
-        if (!response || response.usage === undefined) continue;
+        // Chat Completions uses null usage on chunks before the final measured totals.
+        if (!response || response.usage === undefined || (api === "openai-completions" && response.usage === null)) continue;
         const usage = record(response.usage);
         const input = api === "openai-completions" ? usage?.prompt_tokens : usage?.input_tokens;
         const output = api === "openai-completions" ? usage?.completion_tokens : usage?.output_tokens;
