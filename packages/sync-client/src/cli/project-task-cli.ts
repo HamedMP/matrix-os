@@ -23,6 +23,7 @@ const CLI_MESSAGES: Record<string, string> = {
   task_ref_required: "Name the task: a task_… id or a key such as MOS-42.",
   invalid_session: "This session's MATRIX_PROJECT_ID is not valid.",
   terminal_unbound: "The gateway did not accept this task session's credential. Start the task again from the board, or pass --profile to use your login.",
+  chat_unbound: "The gateway did not accept this chat's run credential for the board. Pass --profile to use your login.",
   invalid_input: "Invalid arguments. Run `matrix tasks --help`.",
   task_agent_working: "An agent of this task is still working. Pass --force to close it anyway.",
 };
@@ -34,6 +35,18 @@ const CLI_MESSAGES: Record<string, string> = {
  * other terminal uses the CLI profile, and a task session's MATRIX_PROJECT_ID keeps the
  * project from being swapped.
  */
+/** The chat run's gateway address: only an http(s) URL, defaulting to the local gateway. */
+function gatewayUrlFrom(value: string | undefined): string | null {
+  const raw = value && value.length <= 2_048 ? value : "http://localhost:4000";
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch (error: unknown) {
+    console.warn("[matrix tasks] GATEWAY_URL is not a URL", error instanceof Error ? error.name : typeof error);
+    return null;
+  }
+}
+
 export async function resolveTaskCliContext(
   flags: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
@@ -65,6 +78,23 @@ export async function resolveTaskCliContext(
     }
     const taskId = session.taskId ?? envTaskId;
     return { client, projectSlug: session.projectSlug, ...(taskId ? { sessionTaskId: taskId } : {}) };
+  }
+
+  // A project chat's agent: its run token is bounded by the gateway to the chat's project and task.
+  const runToken = env.MATRIX_AGENT_INTEGRATIONS_TOKEN;
+  const runGateway = gatewayUrlFrom(env.GATEWAY_URL);
+  if (runToken && runToken.length <= 4_096 && runGateway && typeof flags.profile !== "string") {
+    const client = createProjectTaskHttpClient({ baseUrl: runGateway, headers: () => ({ Authorization: `Bearer ${runToken}` }) });
+    const session = await client.getSession().catch((error: unknown) => {
+      if (error instanceof ProjectTaskClientError && error.code === "task_forbidden") throw cliError("chat_unbound");
+      throw error;
+    });
+    if (!session) throw cliError("chat_unbound");
+    if ((sessionProjectId !== undefined && sessionProjectId !== session.projectId)
+      || (requested !== undefined && !projectMatchesSession(session, requested))) {
+      throw cliError("project_out_of_scope");
+    }
+    return { client, projectSlug: session.projectSlug, ...(session.taskId ? { sessionTaskId: session.taskId } : {}) };
   }
 
   if (sessionProjectId === undefined && requested === undefined) throw cliError("project_required");
