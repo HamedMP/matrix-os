@@ -68,7 +68,8 @@ suite("Electron Desktop installed app shims (macOS)", () => {
     app = await _electron.launch({
       executablePath,
       args: [join(root, "desktop/out/main/index.js"), "--use-mock-keychain"],
-      env: { ...process.env, OPERATOR_GATEWAY_URL: gateway.url, OPERATOR_USER_DATA_DIR: profile },
+      // The app manages the same scratch apps folder as this test's installer.
+      env: { ...process.env, OPERATOR_GATEWAY_URL: gateway.url, OPERATOR_USER_DATA_DIR: profile, MATRIX_INSTALLED_APPS_DIR: appsDir() },
     });
     const capture = (chunk: Buffer) => { logs.push(chunk.toString()); };
     app.process().stdout?.on("data", capture);

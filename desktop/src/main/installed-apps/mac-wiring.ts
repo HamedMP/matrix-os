@@ -3,7 +3,7 @@
 // the logic it composes is Electron-free and unit-tested.
 import { app, dialog, Menu, shell, type BrowserWindow } from "electron";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { appShimServerName, MATRIX_APPS_FOLDER } from "./mac-bundle";
 import { detectMacShimHost, runTool } from "./mac-host";
 import { buildShimIcon, fetchGatewayIcon } from "./mac-icon";
@@ -32,6 +32,13 @@ export interface MacInstalledAppsOptions {
   openUrl(url: string): void;
 }
 
+/** Unpacked runs (e2e) may point installs at a scratch folder; packaged builds always use ~/Applications. */
+function matrixAppsDir(): string {
+  const override = process.env.MATRIX_INSTALLED_APPS_DIR;
+  if (!app.isPackaged && override && isAbsolute(override)) return override;
+  return join(homedir(), "Applications", MATRIX_APPS_FOLDER);
+}
+
 function logFailure(label: string, error: unknown): void {
   console.warn(`[installed-apps] ${label}:`, error instanceof Error ? error.name : "UnknownError");
 }
@@ -45,6 +52,7 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   });
   let installer: MacInstaller | null = null;
   let shims: AppShimHostController | null = null;
+  let stopped = false;
 
   async function uninstall(installId: string): Promise<boolean> {
     if (!installer) throw new Error("Installed apps are unavailable");
@@ -96,7 +104,7 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
       const host = await detectMacShimHost({ execPath: process.execPath, appPath: app.getAppPath(), isPackaged: app.isPackaged });
       if (!host) return;
       installer = createMacInstaller({
-        appsDir: join(homedir(), "Applications", MATRIX_APPS_FOLDER),
+        appsDir: matrixAppsDir(),
         records: options.records,
         host: { ...host, serverName },
         makeIcon: async (slug) => buildShimIcon({
@@ -137,10 +145,12 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
 
     /** Opens the install through its shim bundle, so the window gets its own Dock identity. False when it can't. */
     async launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
-      if (!shims?.running() || !installer) return false;
+      if (stopped || !shims?.running() || !installer) return false;
       // Verify the bundle before macOS launches it; a stale install is forgotten here.
       const bundlePath = await installer.launchablePath(installId);
-      if (!bundlePath) return false;
+      // Matrix may have started quitting during verification: a shim opened now
+      // would find no server and start Matrix again.
+      if (!bundlePath || stopped || !shims?.running()) return false;
       try {
         await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
         return true;
@@ -151,6 +161,7 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
     },
 
     stop(): void {
+      stopped = true;
       shims?.stop();
     },
   };
