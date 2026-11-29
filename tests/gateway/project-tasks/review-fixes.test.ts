@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Kysely } from "kysely";
 import { Hono } from "hono";
 import { ProjectTaskErrorSchema } from "@matrix-os/contracts/project-tasks";
@@ -100,4 +100,15 @@ describe("board review fixes", () => {
     expect(admitted).toBe(2);
   });
 
+
+  // Fault detected: delete did not take the board lock that parent checks use, so a
+  // concurrent create could keep a deleted task as its parent.
+  it("deletes under the board lock that parent checks use", async () => {
+    await repository.ensureBoard(SCOPE, "BD");
+    const parent = await repository.createTask(SCOPE, { id: "task_parent", title: "Parent", clientRequestId: "req_parent", payloadHash: "0".repeat(64) }, "user:user_owner");
+    const lock = vi.spyOn(ProjectTaskRepository.prototype as unknown as { lockBoard(): Promise<void> }, "lockBoard");
+    await repository.deleteTask(SCOPE, parent.row.id, "user:user_owner");
+    expect(lock).toHaveBeenCalledTimes(1);
+    lock.mockRestore();
+  });
 });

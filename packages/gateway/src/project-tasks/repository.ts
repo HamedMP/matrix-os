@@ -350,6 +350,8 @@ export class ProjectTaskRepository {
   /** Soft delete; a repeat delete is not found. Subtasks lose their parent in the same transaction. */
   async deleteTask(scope: TaskScope, taskId: string, actor: ActorRef): Promise<TaskRow> {
     return this.db.transaction().execute(async (trx) => {
+      // Parent checks run under the board lock, so a create cannot pick this task as parent while it is deleted.
+      await this.lockBoard(trx, scope);
       const at = this.now();
       const row = await trx.updateTable("project_tasks")
         .set({ deleted_at: at, updated_at: at, revision: sql<number>`revision + 1` })
