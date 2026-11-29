@@ -59,6 +59,21 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     }
     leaseEnds = sentAt + leaseMs;
   }
+  /** Hands the task back; false when the board did not confirm it (the lease then lapses on its own). */
+  const releaseTask = async (): Promise<boolean> => {
+    try {
+      await taskVerb(ctx, "release", taskId, () => ({}), { proof });
+      return true;
+    } catch (error: unknown) {
+      ctx.deps.io.stderr(`warning: could not release ${taskId} (${reasonOf(error)}); its lease will lapse.`);
+      return false;
+    }
+  };
+  const interrupted = (released: boolean, extra: Record<string, unknown>) => new BoardCliError("interrupted",
+    released ? "Interrupted; the task was released." : "Interrupted; the release was not confirmed, so the task stays claimed until its lease ends.",
+    { extra: { taskId, outcome: released ? "released" : "release_unconfirmed", ...extra } });
+  // Ctrl-C while the claim was being confirmed: never start the command.
+  if (interrupt.aborted) throw interrupted(await releaseTask(), { exitCode: null });
   ctx.deps.io.stderr(`Claimed ${taskId}; running ${command[0]}.`);
   const child = spawnImpl(command[0]!, command.slice(1), {
     env: { ...ctx.deps.env, BOARD_TASK: taskId },
@@ -109,7 +124,7 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     if (stopped) return;
     stopped = why;
     stopStartedAt = now();
-    clearInterval(timer);
+    clearTimeout(renewTimer);
     clearTimeout(deadline);
     signalGroup("SIGTERM");
     killTimer = setTimeout(() => signalGroup("SIGKILL"), STOP_GRACE_MS);
@@ -127,12 +142,17 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     clearTimeout(deadline);
     deadline = setTimeout(() => stop("lease_expired"), Math.max(0, leaseEnds - LEASE_MARGIN_MS - now()));
   };
+  const renewEvery = Math.max(1_000, Math.floor(leaseMs / 3));
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  let confirmedAt: number | null = null;
   const renew = async () => {
     if (renewing || stopped) return;
     renewing = true;
+    confirmedAt = null;
     const sentAt = now();
     try {
       await taskVerb(ctx, "renew", taskId, () => (held.leaseSeconds ? { leaseSeconds: held.leaseSeconds } : {}), { proof });
+      confirmedAt = sentAt;
       // A reply that lands after the command exited must not start a new deadline timer.
       if (!stopped && !hasExited) {
         leaseEnds = sentAt + leaseMs;
@@ -149,9 +169,18 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
       }
     } finally {
       renewing = false;
+      // The next renew is a third of the lease after the last confirmed start, or after this failed try.
+      scheduleRenew(confirmedAt ?? now());
     }
   };
-  const timer = setInterval(() => void renew(), Math.max(1_000, Math.floor(leaseMs / 3)));
+  // Counted from when the lease began (the claim request), like the stop deadline, so a slow
+  // claim reply cannot let the deadline pass before the first renew.
+  const scheduleRenew = (from: number) => {
+    clearTimeout(renewTimer);
+    if (stopped || hasExited) return;
+    renewTimer = setTimeout(() => void renew(), Math.max(0, from + renewEvery - now()));
+  };
+  scheduleRenew(leaseEnds - leaseMs);
   armDeadline();
   const onInterrupt = () => stop("interrupted");
   if (interrupt.aborted) onInterrupt();
@@ -160,10 +189,17 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   let result: Exit | null = null;
   try {
     result = await exited;
+    // Background work the command left behind (`sh -c 'worker &'`) must not outlive the task:
+    // stop it before settling, so dependents never start against unfinished work.
+    if (!stopped && groupAlive()) {
+      stopStartedAt = now();
+      signalGroup("SIGTERM");
+      await drainGroup();
+    }
     // A stopped run settles only once the whole group is gone; otherwise its work could outlive the claim.
     if (stopped) await drainGroup();
   } finally {
-    clearInterval(timer);
+    clearTimeout(renewTimer);
     clearTimeout(deadline);
     clearTimeout(killTimer);
     interrupt.removeEventListener("abort", onInterrupt);
@@ -172,12 +208,8 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   const facts = (outcome: string) => ({ taskId, outcome, ...exitFacts(result) });
   const finalStop = stopped as Stop | null;
   if (finalStop === "interrupted") {
-    try {
-      await taskVerb(ctx, "release", taskId, () => ({}), { proof });
-    } catch (error: unknown) {
-      ctx.deps.io.stderr(`warning: could not release ${taskId} (${reasonOf(error)}); its lease will lapse.`);
-    }
-    throw new BoardCliError("interrupted", "Interrupted; the task was released.", { extra: facts("released") });
+    const released = await releaseTask();
+    throw interrupted(released, exitFacts(result));
   }
   if (finalStop === "lost") {
     const lost = lostError instanceof BoardCliError ? lostError : new BoardCliError("claim_lost", "Your claim on this task has lapsed.");

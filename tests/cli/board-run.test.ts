@@ -244,6 +244,72 @@ describe("matrix board tasks run", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // Fault detected (review): a normal exit settled the task while a backgrounded child kept working.
+  it("stops descendants a finished command left behind before completing the task", async () => {
+    fakeTimers();
+    const s = await setup();
+    s.group.survivesChild = true;
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--", "sh", "-c", "worker &"], s.deps);
+    await started(s);
+    s.child.exit(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.kill).toHaveBeenCalledWith(-PID, "SIGTERM");
+    expect(settlePaths(s.calls)).toEqual(["claim"]);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await running).toBe(0);
+    expect(settlePaths(s.calls)).toEqual(["claim", "complete"]);
+  });
+
+  // Fault detected (review): with a slow claim reply the stop deadline passed before the first renew.
+  it("schedules the first renew from the claim request, not the reply", async () => {
+    fakeTimers();
+    const s = await setup(async (call) => {
+      if (call.path.endsWith("/claim")) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      }
+      return json({ task: { state: "claimed", needs: [] } });
+    });
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--lease", "10s", "--", "sleep", "1000"], s.deps);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await started(s);
+    // Renew due 3.3 s after the request (1.3 s after the reply), well before the 5 s stop line.
+    await vi.advanceTimersByTimeAsync(1_400);
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew"]);
+    expect(s.kill).not.toHaveBeenCalledWith(-PID, "SIGTERM");
+    s.child.exit(0);
+    expect(await running).toBe(0);
+  });
+
+  // Fault detected (review): Ctrl-C during the --wait confirmation still launched the command.
+  it("never starts the command when interrupted while the claim is being confirmed", async () => {
+    let s: Awaited<ReturnType<typeof setup>>;
+    s = await setup(async (call) => {
+      if (call.path.endsWith("/claim")) return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      if (call.path.endsWith("/renew")) { s.handlers.get("SIGINT")!(); return json({ task: { state: "claimed", needs: [] } }); }
+      return json({ task: { state: "ready", needs: [] } });
+    });
+    const code = await runBoardCli(["tasks", "run", "--ready", "build", "--wait", "5s", "--", "sleep", "1000"], { ...s.deps });
+    expect(code).toBe(130);
+    expect(s.spawn).not.toHaveBeenCalled();
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "release"]);
+  });
+
+  // Fault detected (review): a release the board never confirmed was reported as released.
+  it("reports an unconfirmed release honestly", async () => {
+    const s = await setup((call) => {
+      if (call.path.endsWith("/claim")) return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      if (call.path.endsWith("/release")) throw new TypeError("fetch failed");
+      return json({ task: { state: "claimed", needs: [] } });
+    });
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--json", "--", "sleep", "1000"], s.deps);
+    await started(s);
+    s.handlers.get("SIGINT")!();
+    s.child.exit(null, "SIGTERM");
+    expect(await running).toBe(130);
+    expect(JSON.parse(s.out.at(-1)!)).toMatchObject({ ok: false, reason: "interrupted", outcome: "release_unconfirmed" });
+  });
+
   it("stops the process group and exits 1 when the claim is lost during a renew", async () => {
     fakeTimers();
     const s = await setup((call) => call.path.endsWith("/claim")
