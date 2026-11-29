@@ -31,6 +31,10 @@ const EXPLANATIONS: Partial<Record<SessionErrorCode, { headline: string; descrip
     headline: "A value is too long for a cell",
     description: "A field in this file is longer than a cell holds (32,767 characters). Sheets did not open it, so none of its text is cut. The file was not changed.",
   },
+  not_utf8: {
+    headline: "This file is not UTF-8 text",
+    description: "Sheets opens CSV and TSV files saved as UTF-8. It did not open this one, so none of its letters are changed. Save it as UTF-8 CSV and open it again.",
+  },
   not_found: {
     headline: "This file is gone",
     description: "It was moved, renamed or deleted since it was last opened.",

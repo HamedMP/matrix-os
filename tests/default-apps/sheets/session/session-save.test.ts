@@ -323,6 +323,22 @@ describe("sheet session file formats", () => {
     expect(session.cell(session.getState().activeSheetId, 1, 1).value).toHaveLength(32_767);
   });
 
+  it("refuses to open delimited text that is not UTF-8, so a save cannot replace its letters", async () => {
+    const h = harness();
+    // "José" in Windows-1252: the 0xE9 byte is not valid UTF-8.
+    const latin1 = Uint8Array.from([...encode("name\nJos"), 0xe9, 0x0a]);
+    h.files.put("people.csv", latin1);
+    h.files.put("people.tsv", latin1);
+    for (const path of ["people.csv", "people.tsv"]) {
+      await expect(openSheetSession(h.deps, path)).rejects.toMatchObject({ name: "SheetSessionError", code: "not_utf8" });
+    }
+    expect(h.files.writes).toEqual([]);
+
+    h.files.put("utf8.csv", encode("name\nJosé\n"));
+    const session = await openSheetSession(h.deps, "utf8.csv");
+    expect(session.cell(session.getState().activeSheetId, 1, 0).value).toBe("José");
+  });
+
   it("explains a file it cannot open and writes nothing", async () => {
     const h = harness();
     h.files.put("broken.xlsx", encode("this is not a zip archive"));

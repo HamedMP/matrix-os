@@ -29,6 +29,7 @@ const MESSAGES: Record<SessionErrorCode, string> = {
   too_many_cells: "This change touches too many cells for one step.",
   review_pending: "A CSV or TSV file cannot keep the assistant's suggested changes. Accept or reject them to save, or save as .xlsx to keep reviewing later.",
   field_too_long: "A field in this file is longer than a cell holds (32,767 characters). It was not opened, so none of its text is cut.",
+  not_utf8: "This file is not saved as UTF-8 text. It was not opened, so none of its letters are changed. Save it as UTF-8 CSV and open it again.",
   edited_meanwhile: "New edits were made while the file was read again, so it was not reloaded. Your edits are still here.",
   failed: "Something went wrong. Your edits are still here.",
 };
@@ -179,7 +180,14 @@ function hasOverlongField(text: string, delimiter: string): boolean {
 export async function loadWorkbook(bytes: Uint8Array, format: SheetFileFormat): Promise<LoadedWorkbook> {
   try {
     if (format === "xlsx") return { workbook: await openXlsx(bytes), csv: null };
-    const text = new TextDecoder("utf-8").decode(bytes);
+    let text: string;
+    try {
+      // fatal: a byte that is not UTF-8 refuses the file; replacing it would let the next save write the damage back.
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error: unknown) {
+      if (error instanceof TypeError) throw new SheetSessionError("not_utf8", { cause: error });
+      throw error;
+    }
     const csv = sniffCsvShape(bytes, text, format);
     if (hasOverlongField(text, csv.delimiter)) throw new SheetSessionError("field_too_long");
     return { workbook: parseCsv(text, { delimiter: csv.delimiter, maxCells: MAX_OPEN_CSV_CELLS }), csv };

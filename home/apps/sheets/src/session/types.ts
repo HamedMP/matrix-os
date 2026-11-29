@@ -82,6 +82,8 @@ export type SessionErrorCode =
   | "review_pending"
   /** A CSV or TSV field is longer than a cell holds; opening it would cut the text. */
   | "field_too_long"
+  /** A CSV or TSV file is not UTF-8; opening it would replace letters a save then writes back. */
+  | "not_utf8"
   /** A reload was refused: edits were made while the file was read again. */
   | "edited_meanwhile"
   /** Anything else. */
