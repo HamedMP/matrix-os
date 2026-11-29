@@ -100,7 +100,7 @@ suite("Electron Desktop installed app shims (macOS)", () => {
   });
 
   it("opens an installed app in its shim, under the app's own Dock name", async () => {
-    record = await installer().install({ appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name: "Notes" });
+    record = await installer().install({ appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name: "Notes" });
     expect(record.cdHashes.length).toBeGreaterThan(0);
     // Signed ad hoc with the hardened runtime: Info.plist bound, resources sealed, its own cdhash.
     const { stderr: signature } = await run("/usr/bin/codesign", ["-dvvv", record.bundlePath!]);

@@ -15,7 +15,7 @@ const bundleHash = async (bundle: string) => cdHashOf(await readFile(join(bundle
 
 interface SignCall { args: string[]; files: string[]; entitlements: string | null; appsDirEntries: string[] }
 const ICON = new Uint8Array(Buffer.from("icns-bytes"));
-const app = (name = "Notes") => ({ appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name });
+const app = (name = "Notes") => ({ appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name });
 
 describe("macOS installed-app installer", () => {
   let root: string;
@@ -63,6 +63,13 @@ describe("macOS installed-app installer", () => {
       });
       if (args[0] === "--force" && fail.sign) throw new Error("codesign failed");
       if (args[0] === "--verify" && fail.verify) throw new Error("invalid signature");
+      const requirement = args.find((arg) => arg.startsWith("-R="));
+      if (requirement) {
+        // codesign --verify -R checks the bundle's real signature against the pinned cdhash.
+        const pinned = [...requirement.matchAll(/cdhash H"([0-9a-f]+)"/g)].map((match) => match[1]);
+        // codesign exits non-zero (3) when the code does not satisfy the requirement.
+        if (!pinned.includes(await bundleHash(target))) throw Object.assign(new Error("does not satisfy the requirement"), { code: 3 });
+      }
       if (args[0] === "-dvvv") {
         if (fail.noHash) return { stdout: "", stderr: "code object is not signed at all" };
         const hash = fail.otherHash ? cdHashOf("another bundle") : await bundleHash(target);
@@ -301,5 +308,57 @@ describe("macOS installed-app installer", () => {
     expect(await installer().prune()).toEqual([gone.installId]);
     expect((await records.list()).map((record) => record.installId).sort()).toEqual([kept.installId, shortcutOnly.installId].sort());
     expect(forgetWindowState).toHaveBeenCalledWith(gone.installId);
+  });
+
+  describe("before opening a recorded shim", () => {
+    it("opens the recorded path only after its bundle id and pinned signature check out", async () => {
+      const record = await installer().install(app());
+      signCalls = [];
+      expect(await installer().launchablePath(record.installId)).toBe(record.bundlePath);
+      expect(signCalls.map((call) => call.args)).toEqual([
+        ["--verify", "--strict", `-R=cdhash H"${record.cdHashes[0]}"`, record.bundlePath],
+      ]);
+      expect(await records.get(record.installId)).not.toBeNull();
+    });
+
+    it("treats another install's bundle at the recorded path as stale, without opening or deleting it", async () => {
+      const moved = await installer().install(app());
+      await rename(moved.bundlePath!, join(root, "Moved Notes.app"));
+      const current = await installer().install(app());
+      expect(current.bundlePath).toBe(moved.bundlePath);
+      expect(await installer().launchablePath(moved.installId)).toBeNull();
+      expect(await records.get(moved.installId)).toBeNull();
+      expect(forgetWindowState).toHaveBeenCalledWith(moved.installId);
+      expect((await stat(join(current.bundlePath!, "Contents"))).isDirectory()).toBe(true);
+      expect(await installer().launchablePath(current.installId)).toBe(current.bundlePath);
+    });
+
+    it("treats a bundle that copies this install's id but not its signed code as stale", async () => {
+      const record = await installer().install(app());
+      const plist = join(record.bundlePath!, "Contents/Info.plist");
+      await writeFile(plist, `${await readFile(plist, "utf8")}<!-- edited -->`);
+      expect(await installer().launchablePath(record.installId)).toBeNull();
+      expect(await records.get(record.installId)).toBeNull();
+    });
+
+    it("treats a missing bundle or a symlink at the recorded path as stale", async () => {
+      const gone = await installer().install(app());
+      await rm(gone.bundlePath!, { recursive: true });
+      expect(await installer().launchablePath(gone.installId)).toBeNull();
+      expect(await records.get(gone.installId)).toBeNull();
+
+      const linked = await installer().install(app());
+      await rename(linked.bundlePath!, join(root, "Elsewhere.app"));
+      await symlink(join(root, "Elsewhere.app"), linked.bundlePath!);
+      expect(await installer().launchablePath(linked.installId)).toBeNull();
+      expect(await records.get(linked.installId)).toBeNull();
+    });
+
+    it("keeps the record but does not open the shim when the signature check cannot run", async () => {
+      const record = await installer().install(app());
+      codesign.mockRejectedValueOnce(Object.assign(new Error("timed out"), { name: "AbortError", code: "ABORT_ERR" }));
+      expect(await installer().launchablePath(record.installId)).toBeNull();
+      expect(await records.get(record.installId)).not.toBeNull();
+    });
   });
 });

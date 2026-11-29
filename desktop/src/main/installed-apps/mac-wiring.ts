@@ -137,11 +137,12 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
 
     /** Opens the install through its shim bundle, so the window gets its own Dock identity. False when it can't. */
     async launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
-      if (!shims?.running()) return false;
-      const record = await options.records.get(installId);
-      if (!record?.bundlePath) return false;
+      if (!shims?.running() || !installer) return false;
+      // Verify the bundle before macOS launches it; a stale install is forgotten here.
+      const bundlePath = await installer.launchablePath(installId);
+      if (!bundlePath) return false;
       try {
-        await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), record.bundlePath], { signal: AbortSignal.timeout(10_000) });
+        await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
         return true;
       } catch (error: unknown) {
         logFailure("could not launch an installed app", error);

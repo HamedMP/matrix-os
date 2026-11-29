@@ -32,7 +32,7 @@ const SIGN_TIMEOUT_MS = 30_000;
 const STALE_TEMP_MS = 10 * 60_000;
 const MAX_INFO_PLIST_BYTES = 64 * 1024;
 
-export const MacInstallRequestSchema = NewInstalledAppSchema.pick({ appIdentity: true, slug: true, runtimeSlot: true, name: true });
+export const MacInstallRequestSchema = NewInstalledAppSchema.pick({ appIdentity: true, slug: true, runtimeSlot: true, accountScope: true, name: true });
 export type MacInstallRequest = z.infer<typeof MacInstallRequestSchema>;
 
 export class InstalledAppBundleError extends Error {
@@ -244,6 +244,47 @@ export function createMacInstaller(options: MacInstallerOptions) {
           }));
         }
         throw error;
+      }
+    },
+
+    /**
+     * The recorded bundle path, only once it still holds this install's shim:
+     * a real folder in the Matrix Apps folder, this install's bundle id, and code
+     * that satisfies the pinned cdhash. Checked before `open`, because the shim
+     * connect check only runs after macOS has already launched whatever sits at
+     * the path. A definite mismatch forgets the install (the bundle stays); a
+     * check that could not run leaves the record for next time. Null: don't open.
+     */
+    async launchablePath(installId: string): Promise<string | null> {
+      const record = await options.records.get(installId);
+      if (!record?.bundlePath || record.cdHashes.length === 0) return null;
+      const stale = async (reason: string): Promise<null> => {
+        console.warn(`[installed-apps] recorded shim is stale (${reason}); forgetting the install`);
+        if (await options.records.remove(record.installId)) await options.forgetWindowState(record.installId);
+        return null;
+      };
+      let path: string;
+      try {
+        const root = await requireAppsDir(false);
+        if (!root) return await stale("no Matrix Apps folder");
+        path = ownedBundlePath(record.bundlePath, root);
+        const info = await lstat(path);
+        if (info.isSymbolicLink() || !info.isDirectory()) return await stale("not a bundle folder");
+        if (await bundleIdAt(path) !== shimBundleIdentifier(record.installId)) return await stale("another bundle id");
+      } catch (error: unknown) {
+        if (errorCode(error) === "ENOENT" || error instanceof InstalledAppBundleError) return await stale("bundle missing");
+        logFailure("could not check an installed bundle", error);
+        return null;
+      }
+      const requirement = record.cdHashes.map((hash) => `cdhash H"${hash}"`).join(" or ");
+      try {
+        await options.codesign(CODESIGN, ["--verify", "--strict", `-R=${requirement}`, path], { signal: AbortSignal.timeout(SIGN_TIMEOUT_MS) });
+        return path;
+      } catch (error: unknown) {
+        // A non-zero exit is codesign's verdict; anything else (timeout, spawn failure) is not.
+        if (typeof (error as { code?: unknown } | null)?.code === "number") return await stale("signature does not match");
+        logFailure("could not verify an installed bundle", error);
+        return null;
       }
     },
 
