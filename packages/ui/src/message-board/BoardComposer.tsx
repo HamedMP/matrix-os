@@ -98,7 +98,8 @@ export function BoardComposer({ label, placeholder, submitLabel, actors, viewerI
           if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             setHighlight((value) => (value + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length);
-          } else if (open && (event.key === "Enter" || event.key === "Tab")) {
+          } else if (open && !event.nativeEvent.isComposing && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) {
+            // Shift+Enter still adds a line and an IME's confirming Enter stays with the IME.
             event.preventDefault();
             pick(suggestions[highlight]!);
           } else if (event.key === "Escape") {

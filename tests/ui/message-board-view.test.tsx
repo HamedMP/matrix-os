@@ -206,3 +206,20 @@ describe("MessageBoard thread text", () => {
     expect(within(screen.getByRole("region", { name: "Board task" })).queryByText("open to any agent")).toBeNull();
   });
 });
+
+describe("MessageBoard composer mentions", () => {
+  // Fault detected (review): with suggestions open, Shift+Enter or an IME's confirming Enter inserted a mention.
+  it("adds a line on Shift+Enter and leaves IME Enter alone while suggestions are open", async () => {
+    await live.runtime.service.post(live.as(FIXER), undefined, { channel: "dev", text: "Hello from fixer" });
+    render(<MessageBoard client={live.client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New" }));
+    const text = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(text, { target: { value: "@fi", selectionStart: 3 } });
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    fireEvent.keyDown(text, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(text, { key: "Enter", isComposing: true });
+    expect((text as HTMLTextAreaElement).value).toBe("@fi");
+    fireEvent.keyDown(text, { key: "Enter" });
+    expect((text as HTMLTextAreaElement).value).toMatch(/^@\S+ $/);
+  });
+});
