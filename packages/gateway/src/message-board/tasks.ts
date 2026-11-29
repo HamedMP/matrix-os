@@ -274,7 +274,9 @@ export class BoardTaskService {
 
   block(caller: BoardCaller, boardName: string | undefined, taskId: string, input: ClaimProofInput & { reason: string; kind?: string }) {
     return this.withTask(caller, boardName, taskId, async (ctx, row) => {
-      if (row.state === "claimed") this.requireClaim(ctx, row, input);
+      // A caller presenting claim proof is acting as a holder: a stale proof is `claim_lost`,
+      // never a creator's block of a task the sweeper has already returned to the queue.
+      if (row.state === "claimed" || input.epoch !== undefined || input.token !== undefined) this.requireClaim(ctx, row, input);
       else if (row.state === "ready" || row.state === "waiting") this.requireOwnerOrCreator(ctx, row);
       else boardFail(FINISHED_STATES.includes(row.state) ? "task_finished" : "task_blocked");
       await this.settle(ctx, row, {

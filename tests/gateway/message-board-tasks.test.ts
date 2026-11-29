@@ -200,6 +200,20 @@ describe("BoardTaskService", () => {
     expect(await reason(tasks.complete(as(owner), undefined, task.root.id, {}))).toBe("claim_not_held");
   });
 
+  // Fault detected (review): a creator whose claim lapsed could still block the re-queued task
+  // with its stale proof, pulling available work out of the queue instead of getting claim_lost.
+  it("refuses a block carrying a stale claim proof once the task is back in the queue", async () => {
+    const task = await create(fixer, "Mine, then lapsed");
+    const claim = await tasks.claim(as(fixer), undefined, { id: task.root.id, leaseSeconds: 60 });
+    clock += 61_000;
+    expect(await tasks.sweepExpiredLeases()).toBe(1);
+    expect(await reason(tasks.block(as(fixer), undefined, task.root.id, { epoch: claim.epoch, token: claim.token, reason: "late" }))).toBe("claim_lost");
+    expect((await board.getThread(as(owner), undefined, task.root.id)).task?.state).toBe("ready");
+    // Without proof the creator may still block it on purpose.
+    await tasks.block(as(fixer), undefined, task.root.id, { reason: "Hold" });
+    expect((await board.getThread(as(owner), undefined, task.root.id)).task?.state).toBe("blocked");
+  });
+
   it("lets a person settle their own claim without a token, and blocks, unblocks and releases", async () => {
     const task = await create(owner, "Mine");
     await tasks.claim(as(owner), undefined, { id: task.root.id });
