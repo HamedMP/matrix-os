@@ -3,6 +3,7 @@ import type { PlatformDB } from '../db.js';
 import type { FreeOwnerCheckoutRefundStatus, StripeBillingClient } from '../billing/stripe-client.js';
 import { buildFreeEntitlement, FREE_RUNTIME_SLOT } from './free-entitlement.js';
 import type { BillingEntitlement } from '../billing.js';
+import { upsertBillingEntitlement } from '../database/billing-entitlements.js';
 
 /**
  * ENG-520 launch guard, layer 3: compensation for a paid Checkout that a free
@@ -13,16 +14,21 @@ import type { BillingEntitlement } from '../billing.js';
  * on the subscription, and any subscription without such an attempt, are
  * never touched.
  *
- * Lifecycle: pending -> (cancel, void or refund) -> refund_pending ->
- * done once Stripe reports the refund succeeded (webhook or poll), or once
- * the payment is void, uncollectible or nothing was charged. A failed refund
- * is alerted and retried a bounded number of rounds, then left as
- * refund_failed for an operator. Stripe is only called by the sweep, outside
- * database transactions; rows are leased, and `generation` counts re-arms so
- * a sweep never overwrites a newer event.
+ * Lifecycle: pending -> (link subscription, cancel, void or refund) ->
+ * refund_pending -> done once Stripe reports the refund succeeded (webhook or
+ * poll), or once the payment is void, uncollectible or nothing was charged.
+ * For a card trial the charge is the first paid conversion invoice. A failed
+ * refund is alerted and retried a bounded number of rounds, then left as
+ * refund_failed for an operator; a disputed charge goes straight to an
+ * operator. A row the sweep queued carries `completed_after`: when Stripe
+ * shows the checkout completed before it, the purchase was legitimate and the
+ * row ends as not_blocked without any Stripe mutation. Stripe is only called
+ * by the sweep, outside database transactions; rows are leased, and
+ * `generation` counts re-arms so a sweep never overwrites a newer event.
  */
 
-export type FreeOwnerCompensationStatus = 'pending' | 'awaiting_settlement' | 'refund_pending' | 'refund_failed' | 'done';
+export type FreeOwnerCompensationStatus =
+  | 'pending' | 'awaiting_settlement' | 'refund_pending' | 'refund_failed' | 'done' | 'not_blocked';
 
 export interface FreeOwnerCompensationsTable {
   stripe_checkout_session_id: string;
@@ -32,6 +38,7 @@ export interface FreeOwnerCompensationsTable {
   refund_id: string | null;
   refund_status: FreeOwnerCheckoutRefundStatus | null;
   refund_round: ColumnType<number, number | undefined, number>;
+  completed_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   generation: ColumnType<number, number | undefined, number>;
   attempts: ColumnType<number, number | undefined, number>;
   lease_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
@@ -67,6 +74,36 @@ function alertRefundFailed(capture: Capture | undefined, source: string): void {
   }
 }
 
+/**
+ * Retires the checkout attempt for one session: `expired` while it was still
+ * payable, `abandoned` once it was paid (its subscription is compensated).
+ * Clears the trial reservation either way, as the expiry path does.
+ */
+export async function retireFreeOwnerCheckoutAttempt(
+  db: PlatformDB,
+  stripeSessionId: string,
+  status: 'expired' | 'abandoned',
+  at: string,
+  transactionAlreadyOpen = false,
+): Promise<void> {
+  const retire = async (trx: PlatformDB) => {
+    const retired = await trx.executor.updateTable('billing_checkout_attempts')
+      .set({ status, resolved_at: at })
+      .where('stripe_session_id', '=', stripeSessionId)
+      .where('status', 'in', status === 'expired' ? ['creating', 'open'] : ['creating', 'open', 'paid'])
+      .returning('id')
+      .execute();
+    for (const row of retired) {
+      await trx.executor.updateTable('billing_trial_accounts')
+        .set({ trial_checkout_attempt_id: null, updated_at: at })
+        .where('trial_checkout_attempt_id', '=', row.id)
+        .execute();
+    }
+  };
+  if (transactionAlreadyOpen) return retire(db);
+  return db.transaction(retire);
+}
+
 /** When the owner joined the free plan, or null when they are not on it. */
 export async function freeOwnerSince(db: PlatformDB, clerkUserId: string): Promise<Date | null> {
   const entitlement = await db.executor.selectFrom('billing_entitlements').select(['source', 'effective_from'])
@@ -85,6 +122,8 @@ export async function freeOwnerSince(db: PlatformDB, clerkUserId: string): Promi
  */
 export async function enqueueCheckoutCompensation(db: PlatformDB, input: {
   stripeSessionId: string; checkoutAttemptId: string; stripeSubscriptionId: string | null; at: string;
+  /** Set by the sweep: compensate only if Stripe shows the checkout completed at or after this time. */
+  completedAfter?: Date | null;
 }): Promise<boolean> {
   if (!SESSION_ID.test(input.stripeSessionId)) return false;
   const subscription = input.stripeSubscriptionId && SUBSCRIPTION_ID.test(input.stripeSubscriptionId)
@@ -93,10 +132,11 @@ export async function enqueueCheckoutCompensation(db: PlatformDB, input: {
     .values({
       stripe_checkout_session_id: input.stripeSessionId, checkout_attempt_id: input.checkoutAttemptId,
       stripe_subscription_id: subscription, status: 'pending', refund_id: null, refund_status: null,
+      completed_after: input.completedAfter ? input.completedAfter.toISOString() : null,
       created_at: input.at, updated_at: input.at,
     })
     .onConflict((oc) => oc.column('stripe_checkout_session_id').doUpdateSet({
-      status: sql<FreeOwnerCompensationStatus>`CASE WHEN billing_free_owner_compensations.status = 'refund_failed'
+      status: sql<FreeOwnerCompensationStatus>`CASE WHEN billing_free_owner_compensations.status IN ('refund_failed', 'not_blocked')
         THEN billing_free_owner_compensations.status ELSE 'pending' END`,
       lease_until: null,
       generation: sql<number>`billing_free_owner_compensations.generation + 1`,
@@ -108,14 +148,15 @@ export async function enqueueCheckoutCompensation(db: PlatformDB, input: {
   return row?.inserted === true;
 }
 
+/** The compensation of a blocked session; a session verified as a legitimate purchase (not_blocked) has none. */
 export async function compensationForSession(db: PlatformDB, stripeSessionId: string) {
   return db.executor.selectFrom('billing_free_owner_compensations').select(['stripe_checkout_session_id', 'status'])
-    .where('stripe_checkout_session_id', '=', stripeSessionId).executeTakeFirst();
+    .where('stripe_checkout_session_id', '=', stripeSessionId).where('status', '!=', 'not_blocked').executeTakeFirst();
 }
 
 export async function compensationHoldsSubscription(db: PlatformDB, stripeSubscriptionId: string): Promise<boolean> {
   const row = await db.executor.selectFrom('billing_free_owner_compensations').select('stripe_checkout_session_id')
-    .where('stripe_subscription_id', '=', stripeSubscriptionId).executeTakeFirst();
+    .where('stripe_subscription_id', '=', stripeSubscriptionId).where('status', '!=', 'not_blocked').executeTakeFirst();
   return Boolean(row);
 }
 
@@ -127,6 +168,7 @@ export async function rearmCompensationsForSubscription(db: PlatformDB, stripeSu
       lease_until: null, updated_at: at, generation: sql<number>`generation + 1`,
     })
     .where('stripe_subscription_id', '=', stripeSubscriptionId)
+    .where('status', '!=', 'not_blocked')
     .returning('stripe_checkout_session_id')
     .execute();
   return rows.length > 0;
@@ -182,7 +224,7 @@ export async function applyCompensationRefundEvent(db: PlatformDB, value: unknow
  * True when a subscription belongs to a blocked free checkout: one already
  * tied to a compensation, or, for an owner on the free plan, an unrecorded
  * subscription created while free in a slot where this owner has a checkout
- * attempt started while free. A former paid owner's historical subscription
+ * attempt started while free, still open, or resolved while free. A former paid owner's historical subscription
  * (recorded here, or created before free admission) is never held.
  */
 export async function blockedCheckoutHoldsSubscription(db: PlatformDB, input: {
@@ -196,12 +238,52 @@ export async function blockedCheckoutHoldsSubscription(db: PlatformDB, input: {
   if (await compensationHoldsSubscription(db, input.stripeSubscriptionId)) return true;
   const since = await freeOwnerSince(db, input.clerkUserId);
   if (!since || typeof input.subscriptionCreated !== 'number' || input.subscriptionCreated * 1000 < since.getTime()) return false;
-  const attempts = await db.executor.selectFrom('billing_checkout_attempts').select('created_at')
+  const attempts = await db.executor.selectFrom('billing_checkout_attempts').select(['status', 'created_at', 'resolved_at'])
     .where('clerk_user_id', '=', input.clerkUserId)
     .where('runtime_slot', '=', input.runtimeSlot)
     .where('status', 'in', ['creating', 'open', 'paid', 'abandoned'])
     .execute();
-  return attempts.some((attempt) => Date.parse(attempt.created_at) >= since.getTime());
+  // The subscription's Stripe creation time (verified) is after free admission;
+  // the attempt that produced it may have been opened before (an old link
+  // paid after joining free): still payable, or resolved after admission.
+  const atOrAfterSince = (at: string | null) => at !== null && Date.parse(at) >= since.getTime();
+  return attempts.some((attempt) => atOrAfterSince(attempt.created_at)
+    || attempt.status === 'creating' || attempt.status === 'open' || atOrAfterSince(attempt.resolved_at));
+}
+
+function subscriptionEnded(status: string): boolean {
+  return status === 'canceled' || status === 'ended';
+}
+
+/**
+ * True when an ended subscription is a compensated one: its payment was
+ * refunded, so its period end grants no grace period. The webhook stores it
+ * without a period end; the slot then resolves to the free entitlement.
+ */
+export async function compensatedSubscriptionEnded(db: PlatformDB, stripeSubscriptionId: string, status: string): Promise<boolean> {
+  return subscriptionEnded(status) && compensationHoldsSubscription(db, stripeSubscriptionId);
+}
+
+/**
+ * Worker side of the same rule, for a cancellation the webhook projected
+ * before the compensation existed (for example a subscription already
+ * canceled when the sweep queued it): clear the stored grace period and
+ * restore the free entitlement, under the subscription row lock the webhook
+ * projection also takes.
+ */
+async function retireCompensatedSubscription(db: PlatformDB, stripeSubscriptionId: string, at: Date): Promise<void> {
+  await db.transaction(async (trx) => {
+    const row = await trx.executor.selectFrom('billing_subscriptions').select(['clerk_user_id', 'status'])
+      .where('stripe_subscription_id', '=', stripeSubscriptionId).forUpdate().executeTakeFirst();
+    if (!row || !subscriptionEnded(row.status)) return;
+    await trx.executor.updateTable('billing_subscriptions')
+      .set({ current_period_end: null, grace_period_ends_at: null, updated_at: at.toISOString() })
+      .where('stripe_subscription_id', '=', stripeSubscriptionId).execute();
+    const restored = await freeEntitlementToRestoreAfterCompensation(trx, {
+      clerkUserId: row.clerk_user_id, stripeSubscriptionId, at,
+    });
+    if (restored) await upsertBillingEntitlement(trx, restored);
+  });
 }
 
 /** SQL for freeOwnerSince over an owner id expression (null when not free). */
@@ -229,10 +311,9 @@ export async function freeEntitlementToRestoreAfterCompensation(db: PlatformDB, 
   if (!since) return null;
   const subscriptions = await db.executor.selectFrom('billing_subscriptions')
     .select(['stripe_subscription_id', 'status']).where('clerk_user_id', '=', input.clerkUserId).execute();
-  const ended = (status: string) => status === 'canceled' || status === 'ended';
   const compensated = subscriptions.find((row) => row.stripe_subscription_id === input.stripeSubscriptionId);
-  if (!compensated || !ended(compensated.status)) return null;
-  if (subscriptions.some((row) => row.stripe_subscription_id !== input.stripeSubscriptionId && !ended(row.status))) return null;
+  if (!compensated || !subscriptionEnded(compensated.status)) return null;
+  if (subscriptions.some((row) => row.stripe_subscription_id !== input.stripeSubscriptionId && !subscriptionEnded(row.status))) return null;
   const atIso = input.at.toISOString();
   const override = await db.executor.selectFrom('billing_entitlement_overrides').select('id')
     .where('clerk_user_id', '=', input.clerkUserId).where('revoked_at', 'is', null).where('status', '=', 'active')
@@ -257,7 +338,8 @@ async function claim(db: PlatformDB, at: Date) {
     return trx.executor.updateTable('billing_free_owner_compensations')
       .set({ lease_until: new Date(at.getTime() + LEASE_MS).toISOString(), updated_at: at.toISOString() })
       .where('stripe_checkout_session_id', 'in', due.map((row) => row.stripe_checkout_session_id))
-      .returning(['stripe_checkout_session_id', 'status', 'refund_id', 'refund_status', 'refund_round', 'attempts', 'generation'])
+      .returning(['stripe_checkout_session_id', 'status', 'refund_id', 'refund_status', 'refund_round', 'attempts', 'generation',
+        'completed_after'])
       .execute();
   });
 }
@@ -287,12 +369,39 @@ export async function runCheckoutCompensations(deps: {
       .where('stripe_checkout_session_id', '=', row.stripe_checkout_session_id)
       .where('generation', '=', row.generation)
       .execute();
+    // Not generation-guarded: the link only ever fills in the session's own subscription.
+    const linkSubscription = async (subscriptionId: string) => {
+      if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('invalid_subscription_id');
+      await deps.db.executor.updateTable('billing_free_owner_compensations')
+        .set({ stripe_subscription_id: sql<string>`COALESCE(stripe_subscription_id, ${subscriptionId})` })
+        .where('stripe_checkout_session_id', '=', row.stripe_checkout_session_id)
+        .execute();
+    };
     try {
       const result = await compensateCheckout({
         sessionId: row.stripe_checkout_session_id, refundId: pollRefundId, refundRound,
+        completedAfter: row.completed_after ? new Date(row.completed_after) : null, linkSubscription,
       });
       const subscription = result.subscriptionId && SUBSCRIPTION_ID.test(result.subscriptionId) ? result.subscriptionId : null;
-      if (result.refund) {
+      if (!result.blocked) {
+        // Completed before the owner joined free: a legitimate purchase. Nothing in Stripe was changed.
+        await update({ status: 'not_blocked', lease_until: null, completed_at: atIso });
+        continue;
+      }
+      // Verified blocked: the attempt no longer stands as a purchase, and a
+      // canceled compensated subscription grants nothing. Before the status
+      // update, so a failure here retries the whole row.
+      await retireFreeOwnerCheckoutAttempt(deps.db, row.stripe_checkout_session_id, 'abandoned', atIso);
+      if (subscription) {
+        await linkSubscription(subscription);
+        await retireCompensatedSubscription(deps.db, subscription, at);
+      }
+      if (result.disputed) {
+        await update({
+          status: 'refund_failed', stripe_subscription_id: subscription, lease_until: null, refund_round: MAX_REFUND_ROUNDS,
+        });
+        alertRefundFailed(deps.captureEvent, 'dispute');
+      } else if (result.refund) {
         const status = statusForRefund(result.refund.status);
         await update({
           status, refund_id: result.refund.id, refund_status: result.refund.status, refund_round: refundRound,
@@ -304,7 +413,7 @@ export async function runCheckoutCompensations(deps: {
       } else if (result.settled) {
         await update({ status: 'done', stripe_subscription_id: subscription, lease_until: null, completed_at: atIso, refund_round: refundRound });
       } else {
-        // The session's invoice could still be paid: recheck later.
+        // The charge could still be collected: recheck later.
         await update({
           status: 'awaiting_settlement', stripe_subscription_id: subscription,
           lease_until: new Date(at.getTime() + RECHECK_MS).toISOString(),

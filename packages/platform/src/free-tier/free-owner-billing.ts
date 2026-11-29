@@ -2,8 +2,13 @@ import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import type { StripeBillingClient } from '../billing/stripe-client.js';
 import { createStripeBillingClient } from '../stripe-billing.js';
+import { resolveCheckoutAttempt } from '../database/checkout-attempts.js';
 import { freeOwnerPredicate, ownerOnFreePlan } from './free-checkout-guard.js';
-import { enqueueCheckoutCompensation, freeOwnerSince, freeOwnerSinceSql, runCheckoutCompensations } from './free-owner-compensation.js';
+import {
+  enqueueCheckoutCompensation, freeOwnerSince, freeOwnerSinceSql, retireFreeOwnerCheckoutAttempt, runCheckoutCompensations,
+} from './free-owner-compensation.js';
+
+export { retireFreeOwnerCheckoutAttempt };
 
 /**
  * ENG-520 launch guard, layer 2 (review P1): free to paid upgrade (ENG-606)
@@ -30,50 +35,20 @@ function errorKind(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
 
-/**
- * Retires the checkout attempt for one session: `expired` while it was still
- * payable, `abandoned` once it was paid (its subscription is compensated).
- * Clears the trial reservation either way, as the expiry path does.
- */
-export async function retireFreeOwnerCheckoutAttempt(
-  db: PlatformDB,
-  stripeSessionId: string,
-  status: 'expired' | 'abandoned',
-  at: string,
-  transactionAlreadyOpen = false,
-): Promise<void> {
-  const retire = async (trx: PlatformDB) => {
-    const retired = await trx.executor.updateTable('billing_checkout_attempts')
-      .set({ status, resolved_at: at })
-      .where('stripe_session_id', '=', stripeSessionId)
-      .where('status', 'in', status === 'expired' ? ['creating', 'open'] : ['creating', 'open', 'paid'])
-      .returning('id')
-      .execute();
-    for (const row of retired) {
-      await trx.executor.updateTable('billing_trial_accounts')
-        .set({ trial_checkout_attempt_id: null, updated_at: at })
-        .where('trial_checkout_attempt_id', '=', row.id)
-        .execute();
-    }
-  };
-  if (transactionAlreadyOpen) return retire(db);
-  return db.transaction(retire);
-}
-
 /** Expires every open Checkout session of a free owner. Returns how many still need a retry. */
 export async function expireOpenCheckoutsForFreeOwner(deps: FreeOwnerBillingDeps, clerkUserId: string): Promise<number> {
   const expire = deps.stripe.expireCheckoutSession?.bind(deps.stripe);
   if (!expire) return 0;
   if (!await ownerOnFreePlan(deps.db, clerkUserId)) return 0;
   const now = deps.now ?? (() => new Date());
-  const attempts = await deps.db.executor.selectFrom('billing_checkout_attempts').select(['id', 'stripe_session_id'])
+  const attempts = await deps.db.executor.selectFrom('billing_checkout_attempts').select(['id', 'stripe_session_id', 'created_at'])
     .where('clerk_user_id', '=', clerkUserId)
     .where('status', 'in', ['creating', 'open'])
     .where('stripe_session_id', 'is not', null)
     .limit(SESSIONS_PER_OWNER)
     .execute();
   let pending = 0;
-  for (const { id: attemptId, stripe_session_id: sessionId } of attempts) {
+  for (const { id: attemptId, stripe_session_id: sessionId, created_at: createdAt } of attempts) {
     if (!sessionId) continue;
     let session: Awaited<ReturnType<typeof expire>>;
     try {
@@ -98,19 +73,45 @@ export async function expireOpenCheckoutsForFreeOwner(deps: FreeOwnerBillingDeps
       continue;
     }
     // Complete: it was paid. Queue its compensation before the attempt stops
-    // looking pending, in one transaction, so a webhook handled before this
-    // guard shipped still leads to a refund.
+    // looking open, in one transaction, so a webhook handled before this guard
+    // shipped still leads to a refund.
+    const since = await freeOwnerSince(deps.db, clerkUserId);
+    if (!since) continue;
     await deps.db.transaction(async (trx) => {
-      await enqueueCheckoutCompensation(trx, { stripeSessionId: sessionId, checkoutAttemptId: attemptId, stripeSubscriptionId: null, at });
-      await retireFreeOwnerCheckoutAttempt(trx, sessionId, 'abandoned', at, true);
+      await queueSweptCheckout(trx, { sessionId, attemptId, createdAt, since, at });
+      // Opened before free admission: Stripe's completion time decides (the
+      // compensation sweep), so until then the attempt stands as paid.
+      if (Date.parse(createdAt) < since.getTime()) await resolveCheckoutAttempt(trx, sessionId, 'paid', at, true);
     });
   }
   return pending;
 }
 
 /**
+ * Queues a checkout the sweep found paid, inside the caller's transaction.
+ * The free admission time travels with it: the compensation verifies in
+ * Stripe that the checkout completed at or after it before changing anything.
+ * One opened while free completed while free, so it is retired at once.
+ */
+async function queueSweptCheckout(trx: PlatformDB, input: {
+  sessionId: string; attemptId: string; createdAt: string; since: Date; at: string;
+}): Promise<void> {
+  await enqueueCheckoutCompensation(trx, {
+    stripeSessionId: input.sessionId, checkoutAttemptId: input.attemptId, stripeSubscriptionId: null, at: input.at,
+    completedAfter: input.since,
+  });
+  if (Date.parse(input.createdAt) >= input.since.getTime()) {
+    await retireFreeOwnerCheckoutAttempt(trx, input.sessionId, 'abandoned', input.at, true);
+  }
+}
+
+/**
  * A checkout this owner paid while already free whose webhook was handled
  * before the guard shipped (the attempt is `paid`): queue its compensation.
+ * Candidates were opened while free, or resolved (by the webhook, after
+ * Stripe completed them) at or after free admission: a link opened before
+ * joining free can still be paid after. Purchases resolved before admission
+ * completed before it, so legitimate history is never queued.
  */
 async function queuePaidCheckoutsOfFreeOwners(db: PlatformDB, at: Date): Promise<void> {
   const paid = await db.executor.selectFrom('billing_checkout_attempts')
@@ -121,8 +122,15 @@ async function queuePaidCheckoutsOfFreeOwners(db: PlatformDB, at: Date): Promise
     .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_free_owner_compensations')
       .select('billing_free_owner_compensations.stripe_checkout_session_id')
       .whereRef('billing_free_owner_compensations.stripe_checkout_session_id', '=', 'billing_checkout_attempts.stripe_session_id'))))
-    // Started while free, filtered before the limit so older real purchases never starve blocked ones.
-    .where(sql<boolean>`billing_checkout_attempts.created_at::timestamptz >= ${freeOwnerSinceSql(sql.ref('billing_checkout_attempts.clerk_user_id'))}`)
+    // Filtered before the limit so older real purchases never starve blocked ones.
+    .where((eb) => {
+      const since = freeOwnerSinceSql(sql.ref('billing_checkout_attempts.clerk_user_id'));
+      return eb.or([
+        sql<boolean>`billing_checkout_attempts.created_at::timestamptz >= ${since}`,
+        eb('billing_checkout_attempts.resolved_at', 'is', null),
+        sql<boolean>`billing_checkout_attempts.resolved_at::timestamptz >= ${since}`,
+      ]);
+    })
     .orderBy('billing_checkout_attempts.created_at')
     .limit(SWEEP_BATCH)
     .execute();
@@ -130,13 +138,11 @@ async function queuePaidCheckoutsOfFreeOwners(db: PlatformDB, at: Date): Promise
   for (const attempt of paid) {
     if (!attempt.stripe_session_id) continue;
     const since = await freeOwnerSince(db, attempt.clerk_user_id);
-    // Only a checkout started while free; an older paid checkout is a former paid owner's real purchase.
-    if (!since || Date.parse(attempt.created_at) < since.getTime()) continue;
+    if (!since) continue;
     const sessionId = attempt.stripe_session_id;
-    await db.transaction(async (trx) => {
-      await enqueueCheckoutCompensation(trx, { stripeSessionId: sessionId, checkoutAttemptId: attempt.id, stripeSubscriptionId: null, at: atIso });
-      await retireFreeOwnerCheckoutAttempt(trx, sessionId, 'abandoned', atIso, true);
-    });
+    await db.transaction((trx) => queueSweptCheckout(trx, {
+      sessionId, attemptId: attempt.id, createdAt: attempt.created_at, since, at: atIso,
+    }));
   }
 }
 

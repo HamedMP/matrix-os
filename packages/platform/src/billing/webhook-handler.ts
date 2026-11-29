@@ -52,6 +52,7 @@ import { isFreeMetalRuntime } from '../free-tier/free-runtime.js';
 import {
   applyCompensationRefundEvent,
   blockedCheckoutHoldsSubscription,
+  compensatedSubscriptionEnded,
   compensationForSession,
   enqueueCheckoutCompensation,
   FREE_OWNER_CHARGE_COMPENSATION_EVENT,
@@ -381,6 +382,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         const recurringItem = projection.items.find(
           (item) => item.priceId === entitlement.stripePriceId,
         );
+        // ENG-520: a canceled compensated subscription was refunded, so its period end grants no grace period.
+        const refundedPeriod = await compensatedSubscriptionEnded(trx, projection.stripeSubscriptionId, entitlement.status);
         const projectionApplied = await upsertBillingSubscription(trx, {
           stripeSubscriptionId: projection.stripeSubscriptionId,
           stripeCustomerId: projection.stripeCustomerId,
@@ -394,8 +397,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
           priceIntervalCount: recurringItem?.intervalCount ?? null,
           priceQuantity: recurringItem?.quantity ?? 1,
           status: entitlement.status,
-          currentPeriodEnd: projection.currentPeriodEnd ?? null,
-          gracePeriodEndsAt: entitlement.gracePeriodEndsAt,
+          currentPeriodEnd: refundedPeriod ? null : projection.currentPeriodEnd ?? null,
+          gracePeriodEndsAt: refundedPeriod ? null : entitlement.gracePeriodEndsAt,
           trialStartedAt: projection.trialStartedAt ?? null,
           trialEndsAt: projection.trialEndsAt ?? null,
           trialConvertedAt: projection.trialConvertedAt ?? null,

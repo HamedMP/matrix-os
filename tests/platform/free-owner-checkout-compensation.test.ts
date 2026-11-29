@@ -8,6 +8,7 @@ import {
   upsertBillingEntitlement,
   type PlatformDB,
 } from '../../packages/platform/src/db.js';
+import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import {
   expireOpenCheckoutsForFreeOwner,
@@ -30,6 +31,8 @@ import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-
  * repeated Stripe call, a sweep that skips earlier owners, and paid owners
  * affected.
  */
+
+type CompensateInput = Parameters<NonNullable<StripeBillingClient['compensateFreeOwnerCheckout']>>[0];
 
 const FREE = 'user_freeowner';
 const PAID = 'user_paidowner';
@@ -103,8 +106,8 @@ describe('free owner paid checkout compensation', () => {
       status: 'active', memoryCapacityMib: 131072, admissionCeilingMib: 114688,
     });
     expireCheckoutSession = vi.fn(async (_id: string) => ({ status: 'expired', url: null, clerkUserId: FREE, priceId: null, regionSlug: null }));
-    compensateFreeOwnerCheckout = vi.fn(async () => ({
-      subscriptionId: 'sub_free', settled: false, refund: { id: 're_1', status: 'pending' },
+    compensateFreeOwnerCheckout = vi.fn(async (_input: CompensateInput) => ({
+      blocked: true, subscriptionId: 'sub_free', settled: false, refund: { id: 're_1', status: 'pending' },
     }));
     stripe = {
       apiTimeoutMs: 10_000,
@@ -200,8 +203,23 @@ describe('free owner paid checkout compensation', () => {
       await makeFree();
       expireCheckoutSession.mockResolvedValueOnce({ status: 'complete', url: null, clerkUserId: FREE, priceId: null, regionSlug: null });
       await expireOpenCheckoutsForFreeOwner({ db, stripe, now: () => NOW }, FREE);
+      // Opened before free admission: it stands as paid until Stripe's completion time shows it was blocked.
+      expect(await attemptStatus('att-done')).toBe('paid');
+      expect(await compensations()).toMatchObject([{
+        stripe_checkout_session_id: 'cs_att_done', checkout_attempt_id: 'att-done', status: 'pending', completed_after: NOW,
+      }]);
+      await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+      expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'cs_att_done', completedAfter: NOW }));
       expect(await attemptStatus('att-done')).toBe('abandoned');
-      expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_done', checkout_attempt_id: 'att-done', status: 'pending' }]);
+    });
+
+    it('retires at once a completed session that was opened while free', async () => {
+      await makeFree();
+      await blockedAttempt('att_while_free');
+      expireCheckoutSession.mockResolvedValueOnce({ status: 'complete', url: null, clerkUserId: FREE, priceId: null, regionSlug: null });
+      await expireOpenCheckoutsForFreeOwner({ db, stripe, now: () => NOW }, FREE);
+      expect(await attemptStatus('att_while_free')).toBe('abandoned');
+      expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_while_free', status: 'pending' }]);
     });
 
     it('keeps the attempt for a retry when Stripe is unavailable', async () => {
@@ -267,7 +285,7 @@ describe('free owner paid checkout compensation', () => {
 
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(compensateFreeOwnerCheckout).toHaveBeenCalledTimes(1);
-      expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 0 });
+      expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 0 }));
       // Accepted is not done: the refund is still pending.
       expect(await compensations()).toMatchObject([{ status: 'refund_pending', refund_id: 're_1', refund_status: 'pending' }]);
 
@@ -284,11 +302,11 @@ describe('free owner paid checkout compensation', () => {
       await blockedAttempt();
       await deliver(completedEvent('evt_c1', FREE, 'cs_att_blocked'));
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
-      compensateFreeOwnerCheckout.mockResolvedValueOnce({ subscriptionId: 'sub_free', settled: false, refund: { id: 're_1', status: 'succeeded' } });
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: false, refund: { id: 're_1', status: 'succeeded' } });
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(compensateFreeOwnerCheckout).toHaveBeenCalledTimes(1);
       await runFreeOwnerBillingSweep({ db, stripe, now: () => new Date(NOW.getTime() + 31 * 60_000) });
-      expect(compensateFreeOwnerCheckout).toHaveBeenLastCalledWith({ sessionId: 'cs_att_blocked', refundId: 're_1', refundRound: 0 });
+      expect(compensateFreeOwnerCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'cs_att_blocked', refundId: 're_1', refundRound: 0 }));
       expect(await compensations()).toMatchObject([{ status: 'done', refund_status: 'succeeded' }]);
     });
 
@@ -301,9 +319,9 @@ describe('free owner paid checkout compensation', () => {
       await deliver(refundEvent('evt_r1', 'refund.failed', 're_1', 'failed'));
       expect(await compensations()).toMatchObject([{ status: 'refund_failed', refund_status: 'failed' }]);
       expect(alert.mock.calls.some(([message]) => String(message).includes('ALERT free owner refund failed'))).toBe(true);
-      compensateFreeOwnerCheckout.mockResolvedValueOnce({ subscriptionId: 'sub_free', settled: false, refund: { id: 're_2', status: 'succeeded' } });
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: false, refund: { id: 're_2', status: 'succeeded' } });
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
-      expect(compensateFreeOwnerCheckout).toHaveBeenLastCalledWith({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 1 });
+      expect(compensateFreeOwnerCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 1 }));
       expect(await compensations()).toMatchObject([{ status: 'done', refund_id: 're_2' }]);
       alert.mockRestore();
     });
@@ -315,7 +333,7 @@ describe('free owner paid checkout compensation', () => {
       await db.executor.updateTable('billing_checkout_attempts').set({ status: 'paid' }).where('id', '=', 'att_blocked').execute();
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(await attemptStatus('att_blocked')).toBe('abandoned');
-      expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 0 });
+      expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'cs_att_blocked', refundId: null, refundRound: 0 }));
       expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_blocked', status: 'refund_pending' }]);
     });
 
@@ -326,7 +344,7 @@ describe('free owner paid checkout compensation', () => {
       expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'stripe', status: 'active' });
       await blockedAttempt();
       await db.executor.updateTable('billing_checkout_attempts').set({ status: 'paid' }).where('id', '=', 'att_blocked').execute();
-      compensateFreeOwnerCheckout.mockResolvedValueOnce({ subscriptionId: 'sub_free', settled: true, refund: null });
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: true, refund: null });
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(await compensations()).toMatchObject([{ stripe_subscription_id: 'sub_free', status: 'done' }]);
 
@@ -347,7 +365,7 @@ describe('free owner paid checkout compensation', () => {
         await insertCheckoutAttempt(db, {
           id: `att_old_${index}`, clerkUserId: FREE, stripeSessionId: `cs_old_${index}`, status: 'paid',
           createdAt: new Date(NOW.getTime() - (index + 1) * 86_400_000).toISOString(),
-          resolvedAt: new Date(NOW.getTime() - index * 86_400_000).toISOString(),
+          resolvedAt: new Date(NOW.getTime() - index * 86_400_000 - 3_600_000).toISOString(),
         });
       }
       await blockedAttempt();
@@ -412,7 +430,7 @@ describe('free owner paid checkout compensation', () => {
       await makeFree();
       await blockedAttempt();
       await deliver(completedEvent('evt_c1', FREE, 'cs_att_blocked'));
-      compensateFreeOwnerCheckout.mockResolvedValueOnce({ subscriptionId: 'sub_free', settled: true, refund: null });
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: true, refund: null });
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(await compensations()).toMatchObject([{ status: 'done' }]);
       expect(await deliver(invoicePaidEvent('evt_inv1', 'sub_free', type))).toEqual({ received: true, processed: true });
@@ -426,10 +444,121 @@ describe('free owner paid checkout compensation', () => {
       await deliver(completedEvent('evt_c1', FREE, 'cs_att_blocked'));
       compensateFreeOwnerCheckout.mockImplementationOnce(async () => {
         await deliver(invoicePaidEvent('evt_inv_race', 'sub_free'));
-        return { subscriptionId: 'sub_free', settled: true, refund: null };
+        return { blocked: true, subscriptionId: 'sub_free', settled: true, refund: null };
       });
       await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
       expect(await compensations()).toMatchObject([{ status: 'pending' }]);
+    });
+
+    describe('opened before free admission, paid after it (review P1)', () => {
+      async function earlyLinkPaidAfterFree(id = 'att_early_link') {
+        // Opened for a second computer before joining free; the old webhook marked it paid after admission.
+        await openAttempt(FREE, id, 'studio', new Date(NOW.getTime() - 86_400_000));
+        await db.executor.updateTable('billing_checkout_attempts')
+          .set({ status: 'paid', resolved_at: new Date(NOW.getTime() + 120_000).toISOString() }).where('id', '=', id).execute();
+      }
+
+      it('queues it with the free admission time for Stripe to verify, then compensates it', async () => {
+        await makeFree();
+        await earlyLinkPaidAfterFree();
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        expect(compensateFreeOwnerCheckout).toHaveBeenCalledWith(expect.objectContaining({
+          sessionId: 'cs_att_early_link', completedAfter: NOW,
+        }));
+        expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_early_link', status: 'refund_pending' }]);
+        expect(await attemptStatus('att_early_link')).toBe('abandoned');
+      });
+
+      it('leaves a purchase Stripe shows completed before free admission untouched, and never rechecks it', async () => {
+        await makeFree();
+        await earlyLinkPaidAfterFree();
+        compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: false, subscriptionId: 'sub_legit', settled: true, refund: null });
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_early_link', status: 'not_blocked', refund_id: null }]);
+        expect(await attemptStatus('att_early_link')).toBe('paid');
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => new Date(NOW.getTime() + 86_400_000) });
+        expect(compensateFreeOwnerCheckout).toHaveBeenCalledTimes(1);
+        // Its later events are never intercepted as a compensation.
+        await deliver(invoicePaidEvent('evt_legit_inv', 'sub_legit'));
+        expect(await compensations()).toMatchObject([{ status: 'not_blocked' }]);
+      });
+
+      it('holds a subscription Stripe created while free from a link opened before free admission', async () => {
+        await openAttempt(FREE, 'att_old_link', 'studio', new Date(NOW.getTime() - 86_400_000));
+        await makeFree();
+        const event = subscriptionEvent('evt_s_old_link', FREE, { subscriptionId: 'sub_old_link' });
+        (event.data.object as { metadata: Record<string, string> }).metadata.matrix_runtime_slot = 'studio';
+        expect(await deliver(event)).toEqual({ received: true, processed: true });
+        expect(await db.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id').execute()).toEqual([]);
+      });
+
+      it('never queues a purchase resolved before free admission', async () => {
+        await openAttempt(FREE, 'att_history', 'studio', new Date(NOW.getTime() - 86_400_000));
+        await db.executor.updateTable('billing_checkout_attempts')
+          .set({ status: 'paid', resolved_at: new Date(NOW.getTime() - 3_600_000).toISOString() }).where('id', '=', 'att_history').execute();
+        await makeFree();
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        expect(compensateFreeOwnerCheckout).not.toHaveBeenCalled();
+        expect(await compensations()).toEqual([]);
+      });
+    });
+
+    describe('stale Stripe billing after cancellation (review P1)', () => {
+      async function storedPreRolloutSubscription() {
+        await makeFree();
+        // Before rollout: the subscription was recorded normally; the sweep later queued it without a subscription link.
+        await deliver(subscriptionEvent('evt_s1', FREE));
+        await blockedAttempt();
+        await db.executor.updateTable('billing_checkout_attempts').set({ status: 'paid' }).where('id', '=', 'att_blocked').execute();
+      }
+
+      const slotEntitlement = (at: Date) => resolveEffectiveBillingEntitlementForSlot(db, FREE, at, 'primary', env);
+
+      it('restores the free entitlement when the cancellation webhook lands before the worker saves the link', async () => {
+        await storedPreRolloutSubscription();
+        compensateFreeOwnerCheckout.mockImplementationOnce(async (input: CompensateInput) => {
+          await input.linkSubscription('sub_free');
+          // Stripe delivers the cancellation while the worker is still in its Stripe call.
+          await deliver(subscriptionEvent('evt_s2', FREE, { type: 'customer.subscription.deleted', status: 'canceled' }));
+          return { blocked: true, subscriptionId: 'sub_free', settled: true, refund: null };
+        });
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'free', status: 'active' });
+        expect(await slotEntitlement(new Date(NOW.getTime() + 3_600_000))).toMatchObject({ source: 'free' });
+      });
+
+      it('resolves the free slot, not the canceled compensated subscription, during its grace period', async () => {
+        await storedPreRolloutSubscription();
+        compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: true, refund: null });
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        await deliver(subscriptionEvent('evt_s2', FREE, { type: 'customer.subscription.deleted', status: 'canceled' }));
+        // current_period_end is 30 days ahead: without clearing, its grace period would still grant paid rights.
+        expect(await slotEntitlement(new Date(NOW.getTime() + 86_400_000))).toMatchObject({ source: 'free', planSlug: 'matrix_free' });
+      });
+
+      it('restores the free entitlement when the subscription was already canceled before its compensation was queued', async () => {
+        await storedPreRolloutSubscription();
+        await deliver(subscriptionEvent('evt_s2', FREE, { type: 'customer.subscription.deleted', status: 'canceled' }));
+        expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'stripe' });
+        compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: true, refund: null });
+        await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+        expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'free', status: 'active' });
+        expect(await slotEntitlement(new Date(NOW.getTime() + 86_400_000))).toMatchObject({ source: 'free' });
+      });
+    });
+
+    it('hands a disputed charge to an operator without automatic refund rounds', async () => {
+      const alert = vi.spyOn(console, 'error');
+      await makeFree();
+      await blockedAttempt();
+      await deliver(completedEvent('evt_c1', FREE, 'cs_att_blocked'));
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: false, refund: null, disputed: true });
+      await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
+      expect(await compensations()).toMatchObject([{ status: 'refund_failed' }]);
+      expect(alert.mock.calls.some(([message]) => String(message).includes('ALERT free owner refund failed'))).toBe(true);
+      await runFreeOwnerBillingSweep({ db, stripe, now: () => new Date(NOW.getTime() + 86_400_000) });
+      expect(compensateFreeOwnerCheckout).toHaveBeenCalledTimes(1);
+      alert.mockRestore();
     });
 
     it('leaves a paid owner\'s subscription projection unchanged', async () => {
