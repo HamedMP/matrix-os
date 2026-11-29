@@ -61,6 +61,8 @@ const ERROR_COPY: Partial<Record<MessageBoardErrorReason, string>> = {
   duplicate_id: "This thread is already a task.",
   not_found: "This item no longer exists.",
   unavailable: "The board is not reachable right now. Try again.",
+  // The computer is up but its board did not start: retrying will not help.
+  board_unavailable: "The Message Board isn't running on this computer. Contact support if this persists.",
 };
 
 /** Allowlisted copy only; unknown or raw errors never reach the screen. */

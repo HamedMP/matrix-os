@@ -105,3 +105,15 @@ describe("HTTP message board client", () => {
     }
   });
 });
+
+// Fault detected (preview pr-3511): a board that never started looked like a passing network blip.
+it("names a board that is not running instead of a retryable outage", async () => {
+  const { createHttpMessageBoardClient } = await import("../../packages/ui/src/message-board/http-client");
+  const { messageBoardErrorCopy } = await import("../../packages/ui/src/message-board/presentation");
+  const client = createHttpMessageBoardClient({
+    baseUrl: "http://gateway.test",
+    fetch: (async () => Response.json({ error: "The message board is not running on this computer.", reason: "board_unavailable" }, { status: 503 })) as unknown as typeof fetch,
+  });
+  const failure = await client.listChannels("General").catch((error: unknown) => error);
+  expect(messageBoardErrorCopy(failure)).toBe("The Message Board isn't running on this computer. Contact support if this persists.");
+});
