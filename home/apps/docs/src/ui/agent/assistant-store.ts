@@ -19,6 +19,7 @@ import {
   fixNumberingAndReferences,
   readingQuickActions,
   runAssistantEdit,
+  summariseChanges,
   summariseDocument,
 } from "../../agent/index";
 import { addListener } from "../../listeners";
@@ -48,6 +49,7 @@ import {
   withPieces,
   withoutReopened,
 } from "./card-revisions";
+import { joinCards, sharesRevisions } from "./card-join";
 import type { DocumentChange, DocumentSession } from "../../session/index";
 
 export const MAX_MESSAGES = 40;
@@ -232,7 +234,7 @@ export class AssistantStore {
     const notes: string[] = [];
     if (result.updatedReferences > 0) notes.push(`${result.updatedReferences} cross-reference${result.updatedReferences === 1 ? "" : "s"} updated to the new numbers.`);
     if (result.brokenReferences > 0) notes.push(`${result.brokenReferences} cross-reference${result.brokenReferences === 1 ? " points" : "s point"} to no clause; see the comments.`);
-    this.addCard({
+    this.addEditCard({
       id: this.nextId("card"),
       type: "edit",
       title: "Numbering fixes",
@@ -457,7 +459,7 @@ export class AssistantStore {
       case "no_changes":
         return this.say("agent", ["No changes proposed.", ...droppedNote(result.dropped), ...(result.partial ? [PARTIAL_COVERAGE_NOTE] : [])].join(" "));
       case "applied":
-        return this.addCard({
+        return this.addEditCard({
           id: this.nextId("card"),
           type: "edit",
           title,
@@ -494,6 +496,28 @@ export class AssistantStore {
       this.seen = doc.listRevisions();
     }
     this.patch({ cards: [...this.state.cards, card].slice(-MAX_CARDS) });
+  }
+
+  /**
+   * Adds an edit card. When its edit extended revisions of earlier cards of
+   * the document (the engine grows a pending insertion of the same author),
+   * those cards and this one become one card, so resolving a card never
+   * resolves another card's proposal.
+   */
+  private addEditCard(card: EditCard): void {
+    const doc = this.options.session.document;
+    const ids = new Set(card.revisionIds);
+    const earlier = this.state.cards.filter((other): other is EditCard => other.type === "edit" && other.documentKey === card.documentKey && sharesRevisions(other, ids));
+    if (earlier.length === 0 || doc === null || card.documentKey !== this.options.session.getState().documentKey) return this.addCard(card);
+    const pending = new Set(doc.listRevisions().map((revision) => revision.id));
+    const joined = joinCards(earlier, card, pending, (revisionIds) => summariseChanges(doc, revisionIds));
+    const gone = new Set(earlier.map((other) => other.id));
+    const review = this.state.review;
+    this.patch({
+      cards: this.state.cards.filter((other) => !gone.has(other.id)),
+      review: review !== null && gone.has(review.cardId) ? { cardId: joined.id, index: 0 } : review,
+    });
+    this.addCard(joined);
   }
 
   private replaceCard(card: AssistantCard): void {
