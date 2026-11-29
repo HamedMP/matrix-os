@@ -409,6 +409,9 @@ function unsupportedQuestion(values: readonly UnsupportedValue[]): string {
 /** Runs one intent. Never throws for provider failures; they become an "error" answer with a fixed sentence. */
 export async function executeIntent(intent: CalendarIntent, options: ExecuteOptions): Promise<CalendarAgentAnswer> {
   if ("unsupported" in intent && intent.unsupported && intent.unsupported.length > 0) return blank("clarify", unsupportedQuestion(intent.unsupported));
+  // An account whose calendars did not load hides its meetings: no list or time is offered without them.
+  const unread = options.context.unreadAccountsMessage;
+  if (unread && intent.type !== "clarify") return blank("error", unread);
   switch (intent.type) {
     case "agenda":
       return agenda(intent, options);

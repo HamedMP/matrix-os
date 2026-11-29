@@ -18,7 +18,7 @@ import {
   type IsoInstant,
 } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarAgentContext, CalendarAgentDeps, SlotRef } from "../../agent";
-import { dayKeyAt, type CalendarState, type CalendarStore, type Proposal } from "../../model";
+import { dayKeyAt, unreadAccountsMessage, type CalendarState, type CalendarStore, type Proposal } from "../../model";
 
 export function agentContext(state: CalendarState, now: number): CalendarAgentContext {
   return {
@@ -32,6 +32,7 @@ export function agentContext(state: CalendarState, now: number): CalendarAgentCo
     calendars: state.calendars,
     events: state.events,
     assistantAttendees: state.assistant.attendees,
+    unreadAccountsMessage: unreadAccountsMessage(state),
   };
 }
 

@@ -39,6 +39,7 @@ import {
   type CalendarConnection,
   type CalendarState,
   type StoreContext,
+  unreadAccountsMessage,
 } from "./store-state";
 import {
   createWriteActions,
@@ -329,6 +330,9 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     if (!(endMs > startMs) || endMs - startMs > MAX_EVENT_RANGE_DAYS * MS_PER_DAY) {
       throw new RangeError(`An event range must end after it starts and span at most ${MAX_EVENT_RANGE_DAYS} days`);
     }
+    // An account whose calendars did not load has meetings nobody can see; an answer without them is not an answer.
+    const unread = unreadAccountsMessage(state);
+    if (unread) throw new ProviderError("failed", unread);
     const visible = state.calendars.filter((calendar) => calendar.visible);
     const keys = visible.map((calendar) => cacheKey(calendar.id, start, end));
     const at = now();
@@ -365,9 +369,11 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const results = await Promise.allSettled(connections.map((connection) => connection.provider.listCalendars()));
     let error: string | null = null;
     const calendars: CalendarInfo[] = [];
+    const unreadAccounts: string[] = [];
     results.forEach((result, index) => {
       if (result.status === "rejected") {
         error ??= ctx.report("list calendars", result.reason);
+        unreadAccounts.push(connections[index].account.id);
         return;
       }
       const accountId = connections[index].account.id;
@@ -379,6 +385,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       calendars: applyCalendarVisibility(oneCopyPerCalendar(calendars), current.preferences),
       accountsStatus: error && calendars.length === 0 ? "error" : "ready",
       accountsError: error,
+      unreadAccounts,
     }));
     await loadEvents();
   }
@@ -427,6 +434,11 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
     async refresh() {
       ctx.set((current) => ({ ...current, cache: markStale(current.cache) }));
+      // An account whose calendars did not load is listed again; its events then load with the rest.
+      if (state.unreadAccounts.length > 0) {
+        await loadAccounts();
+        return;
+      }
       await loadEvents({ force: true });
     },
 

@@ -165,6 +165,11 @@ export interface CalendarAgentContext {
   events: readonly CalendarEvent[];
   /** People already in the scheduling assistant, used when a request says "we" without names. */
   assistantAttendees: readonly string[];
+  /**
+   * Set when a connected account's calendars did not load: the fixed sentence
+   * naming it. Every answer that reads the calendar is then refused with it.
+   */
+  unreadAccountsMessage?: string | null;
 }
 
 /** Read-only access the agent needs. There is deliberately no write method here. */

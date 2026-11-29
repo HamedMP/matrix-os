@@ -72,6 +72,11 @@ export interface CalendarState {
   calendars: CalendarInfo[];
   accountsStatus: LoadStatus;
   accountsError: string | null;
+  /**
+   * Ids of connected accounts whose calendars could not be listed. Their
+   * events are unknown, so no free-time answer is given while any are here.
+   */
+  unreadAccounts: string[];
 
   eventsStatus: LoadStatus;
   eventsError: string | null;
@@ -137,6 +142,7 @@ export function initialState(preferences: CalendarPreferences, now: number): Cal
     calendars: [],
     accountsStatus: "idle",
     accountsError: null,
+    unreadAccounts: [],
     eventsStatus: "idle",
     eventsError: null,
     events: [],
@@ -159,6 +165,19 @@ export function withoutAssistantProposals(proposals: Proposal[]): Proposal[] {
   return proposals.some((proposal) => proposal.source === "assistant")
     ? proposals.filter((proposal) => proposal.source !== "assistant")
     : proposals;
+}
+
+/**
+ * Why free time cannot be offered: the accounts whose calendars did not load,
+ * named by address. Null when every connected account was read.
+ */
+export function unreadAccountsMessage(state: Pick<CalendarState, "accounts" | "unreadAccounts">): string | null {
+  if (state.unreadAccounts.length === 0) return null;
+  const names = state.unreadAccounts.map((id) => {
+    const account = state.accounts.find((item) => item.id === id);
+    return account?.address || account?.displayName || "an account";
+  });
+  return `Couldn't read ${[...new Set(names)].join(", ")} — times may clash. Refresh to try again.`;
 }
 
 /** True when a visible calendar's entry for the shown range could not keep every event. */

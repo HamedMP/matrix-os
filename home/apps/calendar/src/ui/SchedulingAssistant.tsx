@@ -23,15 +23,19 @@ export interface SchedulingAssistantProps {
   searchable: boolean;
   /** True once availability of the current guests and the owner's own events for the range are loaded. */
   ready: boolean;
+  /** Why no time can be suggested (an account whose calendars did not load), or null. Suggestions are off while set. */
+  unreadAccounts: string | null;
   onApply(proposalId: string): void;
   onFind(): void;
   onRetry(): void;
 }
 
-export function SchedulingAssistant({ assistant, proposals, timeZone, durationMinutes, searchable, ready, onApply, onFind, onRetry }: SchedulingAssistantProps) {
+export function SchedulingAssistant({ assistant, proposals, timeZone, durationMinutes, searchable, ready, unreadAccounts, onApply, onFind, onRetry }: SchedulingAssistantProps) {
   if (assistant.attendees.length === 0) return null;
-  // Until availability and events for these guests and this range are in, a suggestion may clash with someone.
-  const suggestions = searchable && ready ? proposals.filter((proposal) => proposal.source === "assistant") : [];
+  // Until availability and events for these guests and this range are in, a suggestion may clash with someone;
+  // so may any suggestion while an account's calendars are unread.
+  const canSuggest = searchable && ready && unreadAccounts === null;
+  const suggestions = canSuggest ? proposals.filter((proposal) => proposal.source === "assistant") : [];
   // Guests whose calendar cannot be read count as busy; they are labelled, not reported as a failure.
   const unknown = new Set(assistant.status === "ready" ? unknownAvailability(assistant.busy) : []);
   return (
@@ -57,12 +61,13 @@ export function SchedulingAssistant({ assistant, proposals, timeZone, durationMi
       )}
       <div className="cal-assistant__head">
         <h3>{searchable ? `Suggested times (${durationLabel(durationMinutes)})` : "Suggested times"}</h3>
-        <button type="button" className="oui-icon-button" aria-label="Find times again" onClick={onFind} disabled={!ready || !searchable}>
+        <button type="button" className="oui-icon-button" aria-label="Find times again" onClick={onFind} disabled={!canSuggest}>
           <RefreshCw size={14} />
         </button>
       </div>
+      {unreadAccounts !== null && <p className="cal-assistant__error" role="alert">{unreadAccounts}</p>}
       {!searchable && <p className="cal-assistant__none">{SLOT_LENGTH_HINT}</p>}
-      {searchable && ready && suggestions.length === 0 && (
+      {canSuggest && suggestions.length === 0 && (
         <p className="cal-assistant__none">
           {unknown.size > 0
             ? "No time where everyone is known to be free. Guests with unknown availability count as busy."

@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { TextField } from "../../../_shared/office-ui";
 import { instantToMs } from "../../../_shared/office-accounts/types/calendar";
-import type { CalendarState, CalendarStore } from "../model";
+import { unreadAccountsMessage, type CalendarState, type CalendarStore } from "../model";
 import type { DraftState } from "../model/drafts";
 import { AttendeeField } from "./AttendeeField";
 import { ComposerTime } from "./ComposerTime";
@@ -70,6 +70,7 @@ export function EventComposer({ store, state, draftState, onApplyProposal }: Eve
           durationMinutes={draft.allDay ? state.assistant.durationMinutes : durationMinutes}
           searchable={search.searchable}
           ready={search.ready}
+          unreadAccounts={unreadAccountsMessage(state)}
           onApply={onApplyProposal}
           onFind={() => store.findSlots({ durationMinutes: draft.allDay ? undefined : durationMinutes })}
           onRetry={() => void store.loadBusy()}

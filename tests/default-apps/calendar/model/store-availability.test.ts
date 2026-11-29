@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
+import { unreadAccountsMessage } from "../../../../home/apps/calendar/src/model/store-state";
+import { agentContext } from "../../../../home/apps/calendar/src/ui/agent/store-bridge";
 import { calendarInfo, FakeCalendarProvider } from "./fake-provider";
 import { event } from "./fixtures";
 
@@ -36,5 +39,77 @@ describe("calendar store: suggestions while moving a meeting", () => {
     expect(store.openNewDraft()).toBe(true);
     const [first] = store.findSlots({ durationMinutes: 60, maxResults: 1 });
     expect(first?.start).toBe("2026-11-23T11:00:00-05:00");
+  });
+});
+
+const OTHER = { id: "microsoft:me@work.example", provider: "microsoft" as const, address: "me@work.example", displayName: "Work" };
+
+/** Two accounts; the work account's calendar list fails until `fixed` is set. */
+function twoAccounts(options: { allFail?: boolean } = {}) {
+  const home = new FakeCalendarProvider([calendarInfo("home", { primary: true })]);
+  const work = new FakeCalendarProvider([calendarInfo("office", { primary: true, accountId: OTHER.id })]);
+  // The work account holds the meeting a suggestion must not clash with.
+  work.events = [event({ id: "office/review", calendarId: "office", title: "Review", start: "2026-11-23T15:00:00Z", end: "2026-11-23T16:00:00Z" })];
+  let fixed = false;
+  const failing = (provider: FakeCalendarProvider) => {
+    const list = provider.listCalendars.bind(provider);
+    provider.listCalendars = async () => {
+      if (!fixed) throw new ProviderError("failed");
+      return list();
+    };
+  };
+  failing(work);
+  if (options.allFail) failing(home);
+  const store = createCalendarStore({
+    connect: async () => [{ account: ACCOUNT, provider: home }, { account: OTHER, provider: work }],
+    persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+    now: () => NOW,
+    log: () => undefined,
+  });
+  return { store, home, work, fix: () => { fixed = true; } };
+}
+
+const CLASH = "Couldn't read me@work.example — times may clash. Refresh to try again.";
+
+describe("calendar store: an account whose calendars did not load", () => {
+  it("records the account and refuses to answer an event read without it", async () => {
+    const { store } = twoAccounts();
+    await store.init();
+    const state = store.getSnapshot();
+    expect(state.unreadAccounts).toEqual([OTHER.id]);
+    expect(unreadAccountsMessage(state)).toBe(CLASH);
+    // The agent is told too, so it refuses instead of answering from the accounts that loaded.
+    expect(agentContext(state, NOW).unreadAccountsMessage).toBe(CLASH);
+    await expect(store.readEvents(state.range.start, state.range.end)).rejects.toThrow(CLASH);
+  });
+
+  it("never treats an empty list as a read when every account failed", async () => {
+    const { store } = twoAccounts({ allFail: true });
+    await store.init();
+    const state = store.getSnapshot();
+    expect(state.calendars).toEqual([]);
+    expect(state.unreadAccounts).toEqual([ACCOUNT.id, OTHER.id]);
+    await expect(store.readEvents(state.range.start, state.range.end)).rejects.toThrow("Couldn't read me@example.com, me@work.example");
+  });
+
+  it("offers no suggestions while an account is unread, so none can clash with its meetings", async () => {
+    const { store } = twoAccounts();
+    await store.init();
+    expect(store.openNewDraft()).toBe(true);
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })).toEqual([]);
+    expect(store.getSnapshot().proposals.filter((proposal) => proposal.source === "assistant")).toEqual([]);
+  });
+
+  it("reads the failed account again on refresh and then answers", async () => {
+    const { store, fix } = twoAccounts();
+    await store.init();
+    fix();
+    await store.refresh();
+    const state = store.getSnapshot();
+    expect(state.unreadAccounts).toEqual([]);
+    expect(unreadAccountsMessage(state)).toBeNull();
+    expect(agentContext(state, NOW).unreadAccountsMessage).toBeNull();
+    expect((await store.readEvents(state.range.start, state.range.end)).map((item) => item.title)).toEqual(["Review"]);
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })[0]?.start).toBe("2026-11-23T11:00:00-05:00");
   });
 });
