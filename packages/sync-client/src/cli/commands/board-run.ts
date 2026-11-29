@@ -144,6 +144,8 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   };
   const renewEvery = Math.max(1_000, Math.floor(leaseMs / 3));
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set once the command and everything it started are gone; only then do renewals stop. */
+  let finished = false;
   let confirmedAt: number | null = null;
   const renew = async () => {
     if (renewing || stopped) return;
@@ -153,14 +155,14 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     try {
       await taskVerb(ctx, "renew", taskId, () => (held.leaseSeconds ? { leaseSeconds: held.leaseSeconds } : {}), { proof });
       confirmedAt = sentAt;
-      // A reply that lands after the command exited must not start a new deadline timer.
-      if (!stopped && !hasExited) {
+      // Renewals continue while leftover descendants are stopped; a reply after settling starts no timer.
+      if (!stopped && !finished) {
         leaseEnds = sentAt + leaseMs;
         armDeadline();
       }
     } catch (error: unknown) {
-      // Settling may reach the server before an earlier renew: once the command is done, its failure is moot.
-      if (hasExited) return;
+      // Settling may reach the server before an earlier renew: once the run is finished, its failure is moot.
+      if (finished) return;
       if (LOST.has(reasonOf(error))) {
         lostError = error;
         stop("lost");
@@ -177,7 +179,7 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   // claim reply cannot let the deadline pass before the first renew.
   const scheduleRenew = (from: number) => {
     clearTimeout(renewTimer);
-    if (stopped || hasExited) return;
+    if (stopped || finished) return;
     renewTimer = setTimeout(() => void renew(), Math.max(0, from + renewEvery - now()));
   };
   scheduleRenew(leaseEnds - leaseMs);
@@ -199,6 +201,7 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     // A stopped run settles only once the whole group is gone; otherwise its work could outlive the claim.
     if (stopped) await drainGroup();
   } finally {
+    finished = true;
     clearTimeout(renewTimer);
     clearTimeout(deadline);
     clearTimeout(killTimer);

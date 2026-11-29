@@ -115,7 +115,7 @@ describe("matrix board tasks run", () => {
     s.child.exit(0);
     expect(await running).toBe(0);
     await vi.advanceTimersByTimeAsync(200_000);
-    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "renew", "complete"]);
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "complete"]);
   });
 
   // Fault detected (review): a renew reply that landed after the command exited armed a
@@ -258,6 +258,21 @@ describe("matrix board tasks run", () => {
     await vi.advanceTimersByTimeAsync(6_000);
     expect(await running).toBe(0);
     expect(settlePaths(s.calls)).toEqual(["claim", "complete"]);
+  });
+
+  // Fault detected (review): renewals stopped at the child's exit, so a slow cleanup of leftover
+  // descendants let the lease run out and the task was reported lease_expired instead of completed.
+  it("keeps renewing while it stops leftover descendants, then completes", async () => {
+    fakeTimers();
+    const s = await setup();
+    s.group.survivesChild = true;
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--lease", "10s", "--", "sh", "-c", "trap '' TERM; worker &"], s.deps);
+    await started(s);
+    await vi.advanceTimersByTimeAsync(1_000);
+    s.child.exit(0);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(await running).toBe(0);
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "complete"]);
   });
 
   // Fault detected (review): with a slow claim reply the stop deadline passed before the first renew.
