@@ -30,16 +30,33 @@ import {
 
 /**
  * Rewrites the formulas the journal keeps to put back: the old formula of
- * every pending cell change, and the cells and feature formulas a pending
- * deletion took.
+ * every pending cell change; the formulas and defined names a pending
+ * structural change rewrote, both versions, so that they still match the
+ * workbook and come back right; and the cells and feature formulas a pending
+ * deletion took. `owner` is the sheet whose unqualified references a text
+ * resolves on, null for a global name.
  */
-function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, sheet: SheetId) => string): void {
+function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, owner: SheetId | null) => string): void {
   for (const entry of ctx.store.entries.values()) {
     if (entry.kind === "cell") {
       if (entry.old.formula === null) continue;
       const text = rewrite(entry.old.formula, entry.sheet);
       if (text !== entry.old.formula) entry.old = { ...entry.old, formula: text };
-    } else if (entry.kind === "deleteRows" || entry.kind === "deleteColumns") {
+      continue;
+    }
+    if (entry.kind === "addSheet" || entry.kind === "renameSheet") continue;
+    entry.rewrites =
+      entry.rewrites?.map((r) => {
+        const before = rewrite(r.before, r.sheet);
+        const after = rewrite(r.after, r.sheet);
+        return before === r.before && after === r.after ? r : { ...r, before, after };
+      }) ?? null;
+    entry.names = entry.names.map((n) => {
+      const before = rewrite(n.before, n.scope);
+      const after = rewrite(n.after, n.scope);
+      return before === n.before && after === n.after ? n : { ...n, before, after };
+    });
+    if (entry.kind === "deleteRows" || entry.kind === "deleteColumns") {
       for (const cell of entry.snapshot?.cells ?? []) {
         if (cell.raw.formula === null) continue;
         const text = rewrite(cell.raw.formula, entry.sheet);
