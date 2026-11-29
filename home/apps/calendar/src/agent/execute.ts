@@ -19,7 +19,7 @@ import { parseProposals } from "../model/proposals";
 import { NO_CALENDAR_MESSAGE, defaultCalendar } from "../model/store-schedule";
 import { cappedAddresses, resolvePeople, searchAtTime, searchAvailability, startsAtTime, type ResolvedPeople } from "./availability";
 import { clockLabel, durationLabel, eventLabel, eventRef, firstOf, plural, rangeLabel, slotRef, windowLabel } from "./describe";
-import { MAX_INTENT_ATTENDEES } from "./parse-intent";
+import { MAX_DURATION_MINUTES, MAX_INTENT_ATTENDEES, MIN_DURATION_MINUTES } from "./parse-intent";
 import type { PeopleEntry } from "./prompt";
 import { MAX_WINDOW_DAYS, endOfDayInstant, instantOnDay, parseWallTime, resolveDateRef, resolveWindow, resolveWindowDetail, todayKey } from "./relative-dates";
 import type {
@@ -35,6 +35,7 @@ import type {
   RecurrenceRef,
   RescheduleIntent,
   ResolvedWindow,
+  UnsupportedValue,
   WindowRef,
 } from "./types";
 
@@ -337,8 +338,30 @@ async function rescheduleAnswer(intent: RescheduleIntent, options: ExecuteOption
   return { kind: "reschedule", eventId: event.id, durationMinutes: duration, events: [ref], slots: found.slots, notes: [...lead, ...leftOutNote(guests.leftOut), ...found.notes], text };
 }
 
+const UNSUPPORTED_ASKS: Record<Exclude<UnsupportedValue["field"], "durationMinutes">, string> = {
+  date: "I could not work out the date you meant. Tell me the day, for example \"Thursday\" or \"3 March\".",
+  time: "I could not read the time. Tell me a time of day, for example \"9:30\" or \"14:00\".",
+  window: UNCLEAR_WINDOW,
+  recurrence: "I cannot set up that repeat exactly as asked. Tell me how often it repeats and when it ends, or set the repeat in the draft.",
+  attendees: "I could not read everyone you want to invite. Name each person by name or email address.",
+};
+
+/**
+ * The question for a request that gave a value the agent cannot use. It asks
+ * the owner to choose again; nothing is drafted or searched with a stand-in.
+ */
+function unsupportedQuestion(values: readonly UnsupportedValue[]): string {
+  const range = `${durationLabel(MIN_DURATION_MINUTES)} to ${durationLabel(MAX_DURATION_MINUTES)}`;
+  return values.map((value) => {
+    if (value.field !== "durationMinutes") return UNSUPPORTED_ASKS[value.field];
+    const asked = value.minutes !== null && value.minutes > 0 ? `${durationLabel(value.minutes)} is not a length I can use. ` : "I could not read how long it should be. ";
+    return `${asked}Choose a length from ${range}.`;
+  }).filter((text, index, all) => all.indexOf(text) === index).join(" ");
+}
+
 /** Runs one intent. Never throws for provider failures; they become an "error" answer with a fixed sentence. */
 export async function executeIntent(intent: CalendarIntent, options: ExecuteOptions): Promise<CalendarAgentAnswer> {
+  if ("unsupported" in intent && intent.unsupported && intent.unsupported.length > 0) return blank("clarify", unsupportedQuestion(intent.unsupported));
   switch (intent.type) {
     case "agenda":
       return agenda(intent, options);

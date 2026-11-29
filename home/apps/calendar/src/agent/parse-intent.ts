@@ -6,6 +6,10 @@
  * JSON object, validate every field against the shapes we accept, cap every
  * string and list, and drop event aliases the prompt did not offer. Anything
  * that does not fit becomes null, which the caller turns into a fixed message.
+ *
+ * A field that holds a value we cannot use (a two-day length, "25:00", a
+ * repeat with an unreadable end) is never read as "not said": it is listed in
+ * the intent's `unsupported`, and the answer asks the owner to choose again.
  */
 import {
   MAX_RECURRENCE_COUNT,
@@ -17,8 +21,19 @@ import {
 } from "../../../_shared/office-accounts/types/calendar";
 import { MINUTES_PER_DAY } from "../model/dates";
 import { cleanText as cleanModelText } from "../model/proposals";
-import { parseDateRef, parseWallTime, parseWindowRef } from "./relative-dates";
-import type { CalendarIntent, PeopleRef, RecurrenceRef } from "./types";
+import { given, parseDateRef, parseWallTime, parseWindowRef } from "./relative-dates";
+import type {
+  CalendarIntent,
+  DateRef,
+  DraftEventIntent,
+  FindSlotsIntent,
+  PeopleRef,
+  ProposeTimesIntent,
+  RecurrenceRef,
+  RescheduleIntent,
+  UnsupportedValue,
+  WindowRef,
+} from "./types";
 
 /** Replies longer than the bridge's cap are cut before scanning. */
 export const MAX_REPLY_CHARS = 64_000;
@@ -28,6 +43,9 @@ export const MAX_TITLE_LENGTH = 200;
 export const MAX_LOCATION_LENGTH = 200;
 export const MAX_DESCRIPTION_LENGTH = 2_000;
 export const MAX_QUESTION_LENGTH = 300;
+/** Event lengths the agent can draft or search for, in minutes. */
+export const MIN_DURATION_MINUTES = 5;
+export const MAX_DURATION_MINUTES = MINUTES_PER_DAY;
 const MAX_JSON_DEPTH = 8;
 const MAX_PARSE_ATTEMPTS = 20;
 
@@ -87,13 +105,20 @@ function wholeIn(value: unknown, minimum: number, maximum: number): number | nul
   return typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum ? value : null;
 }
 
-function people(value: Record<string, unknown>, aliases: Readonly<Record<string, string>>): PeopleRef {
+/** Collects the fields of one reply that hold values we cannot use. */
+type Unsupported = UnsupportedValue[];
+
+function people(value: Record<string, unknown>, aliases: Readonly<Record<string, string>>, unsupported: Unsupported): PeopleRef {
+  // A guest list that is not a list, or a guest we cannot read, would leave people off the invite.
+  if (given(value.attendees) && !Array.isArray(value.attendees)) unsupported.push({ field: "attendees" });
   const list = Array.isArray(value.attendees) ? value.attendees : [];
   const attendees = new Set<string>();
   let cut = false;
+  let unreadable = false;
   for (const item of list.slice(0, MAX_INTENT_ATTENDEES * 5)) {
     const raw = typeof item === "string" ? item : item && typeof item === "object" ? (item as { address?: unknown; name?: unknown }).address ?? (item as { name?: unknown }).name : null;
     const text = cleanText(raw, 254);
+    if (!text && given(item) && !(typeof item === "string" && !item.trim())) unreadable = true;
     if (!text || attendees.has(text)) continue;
     // A person past the cap is reported as left out, never dropped silently.
     if (attendees.size >= MAX_INTENT_ATTENDEES) {
@@ -103,6 +128,7 @@ function people(value: Record<string, unknown>, aliases: Readonly<Record<string,
     attendees.add(text);
   }
   if (list.length > MAX_INTENT_ATTENDEES * 5) cut = true;
+  if (unreadable) unsupported.push({ field: "attendees" });
   return { attendees: [...attendees], attendeesFromEvent: alias(value.attendeesFromEvent, aliases), ...(cut ? { attendeesCut: true } : {}) };
 }
 
@@ -110,27 +136,79 @@ function alias(value: unknown, aliases: Readonly<Record<string, string>>): strin
   return typeof value === "string" && /^e\d{1,3}$/.test(value) && Object.hasOwn(aliases, value) ? value : null;
 }
 
-function duration(value: unknown): number | null {
-  return wholeIn(value, 5, MINUTES_PER_DAY);
+/** A length in range, or null when none was said. A length out of range or unreadable is recorded as unsupported. */
+function duration(value: unknown, unsupported: Unsupported): number | null {
+  const minutes = wholeIn(value, MIN_DURATION_MINUTES, MAX_DURATION_MINUTES);
+  if (minutes === null && given(value)) {
+    const asked = typeof value === "number" && Number.isInteger(value) ? value : wholeIn(value, 0, Number.MAX_SAFE_INTEGER);
+    unsupported.push({ field: "durationMinutes", minutes: asked });
+  }
+  return minutes;
+}
+
+function date(value: unknown, unsupported: Unsupported): DateRef | null {
+  const ref = parseDateRef(value);
+  if (!ref && given(value)) unsupported.push({ field: "date" });
+  return ref;
+}
+
+function wallTime(value: unknown, unsupported: Unsupported): string | null {
+  if (parseWallTime(value) !== null) return (value as string).trim();
+  if (given(value)) unsupported.push({ field: "time" });
+  return null;
+}
+
+function windowRef(value: unknown, unsupported: Unsupported): WindowRef | null {
+  const ref = parseWindowRef(value);
+  if (!ref && given(value)) unsupported.push({ field: "window" });
+  return ref;
+}
+
+type CheckedIntent = FindSlotsIntent | ProposeTimesIntent | DraftEventIntent | RescheduleIntent;
+
+function withUnsupported<T extends CheckedIntent>(intent: T, unsupported: Unsupported): T {
+  return unsupported.length > 0 ? { ...intent, unsupported } : intent;
 }
 
 function count(value: unknown): number | null {
   return wholeIn(value, 1, MAX_SLOT_COUNT);
 }
 
-function recurrence(raw: unknown): RecurrenceRef | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+/**
+ * A repeat exactly as asked, or null when none was asked for. Any part we
+ * cannot use (an unknown frequency, an interval or count out of range, an end
+ * we cannot read, a weekday we do not know) makes the whole repeat
+ * unsupported: dropping that part would book a different series, such as one
+ * that never ends.
+ */
+function recurrence(raw: unknown, unsupported: Unsupported): RecurrenceRef | null {
+  if (!given(raw)) return null;
+  const fail = () => {
+    unsupported.push({ field: "recurrence" });
+    return null;
+  };
+  if (typeof raw !== "object" || Array.isArray(raw)) return fail();
   const value = raw as Record<string, unknown>;
   const freq = typeof value.freq === "string" ? value.freq.toLowerCase() : "";
-  if (!RECURRENCE_FREQUENCIES.includes(freq as RecurrenceFrequency)) return null;
-  const result: RecurrenceRef = { freq: freq as RecurrenceFrequency, interval: wholeIn(value.interval, 1, MAX_RECURRENCE_INTERVAL) ?? 1 };
-  if (result.freq === "weekly" && Array.isArray(value.byDay)) {
-    const days = [...new Set(value.byDay.slice(0, 7).map((day) => (typeof day === "string" ? day.toUpperCase().slice(0, 2) : "")))]
-      .filter((day): day is Weekday => WEEKDAYS.includes(day as Weekday));
-    if (days.length > 0) result.byDay = days;
+  if (!RECURRENCE_FREQUENCIES.includes(freq as RecurrenceFrequency)) return fail();
+  const interval = given(value.interval) ? wholeIn(value.interval, 1, MAX_RECURRENCE_INTERVAL) : 1;
+  if (interval === null) return fail();
+  const result: RecurrenceRef = { freq: freq as RecurrenceFrequency, interval };
+  if (given(value.byDay)) {
+    if (!Array.isArray(value.byDay) || value.byDay.length > 7) return fail();
+    const named = value.byDay.map((day) => (typeof day === "string" ? day.trim().toUpperCase().slice(0, 2) : ""));
+    if (!named.every((day) => WEEKDAYS.includes(day as Weekday))) return fail();
+    const days = [...new Set(named)] as Weekday[];
+    if (days.length > 0) {
+      // Days of the week only shape a weekly repeat; on any other one they would be ignored.
+      if (result.freq !== "weekly") return fail();
+      result.byDay = days;
+    }
   }
   const until = parseDateRef(value.until);
-  const times = wholeIn(value.count, 1, MAX_RECURRENCE_COUNT);
+  if (!until && given(value.until)) return fail();
+  const times = given(value.count) ? wholeIn(value.count, 1, MAX_RECURRENCE_COUNT) : null;
+  if (times === null && given(value.count)) return fail();
   if (until) result.until = until;
   else if (times !== null) result.count = times;
   return result;
@@ -144,53 +222,54 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
   const intent = typeof value.intent === "string" ? value.intent : typeof value.type === "string" ? value.type : "";
+  const unsupported: Unsupported = [];
   switch (intent) {
     case "agenda":
       return { type: "agenda", window: parseWindowRef(value.window) };
     case "find_slots":
-      return {
+      return withUnsupported({
         type: "find_slots",
-        ...people(value, aliases),
-        durationMinutes: duration(value.durationMinutes),
-        window: parseWindowRef(value.window),
+        ...people(value, aliases, unsupported),
+        durationMinutes: duration(value.durationMinutes, unsupported),
+        window: windowRef(value.window, unsupported),
         count: count(value.count),
-      };
+      }, unsupported);
     case "propose_times":
-      return {
+      return withUnsupported({
         type: "propose_times",
         title: cleanText(value.title, MAX_TITLE_LENGTH),
-        ...people(value, aliases),
-        durationMinutes: duration(value.durationMinutes),
-        window: parseWindowRef(value.window),
+        ...people(value, aliases, unsupported),
+        durationMinutes: duration(value.durationMinutes, unsupported),
+        window: windowRef(value.window, unsupported),
         count: count(value.count),
-      };
+      }, unsupported);
     case "draft_event":
-      return {
+      return withUnsupported({
         type: "draft_event",
         title: cleanText(value.title, MAX_TITLE_LENGTH),
-        date: parseDateRef(value.date),
-        time: parseWallTime(value.time) === null ? null : (value.time as string).trim(),
-        durationMinutes: duration(value.durationMinutes),
-        window: parseWindowRef(value.window),
-        ...people(value, aliases),
-        recurrence: recurrence(value.recurrence),
+        date: date(value.date, unsupported),
+        time: wallTime(value.time, unsupported),
+        durationMinutes: duration(value.durationMinutes, unsupported),
+        window: windowRef(value.window, unsupported),
+        ...people(value, aliases, unsupported),
+        recurrence: recurrence(value.recurrence, unsupported),
         location: cleanText(value.location, MAX_LOCATION_LENGTH),
         description: cleanText(value.description, MAX_DESCRIPTION_LENGTH),
         onlineMeeting: value.onlineMeeting === true,
-      };
+      }, unsupported);
     case "reschedule": {
       const event = alias(value.event ?? value.eventId, aliases);
       if (!event) return { type: "clarify", question: "Which event should I move? I could not find it on your calendar." };
-      return {
+      return withUnsupported({
         type: "reschedule",
         event,
-        date: parseDateRef(value.date),
-        time: parseWallTime(value.time) === null ? null : (value.time as string).trim(),
-        window: parseWindowRef(value.window),
+        date: date(value.date, unsupported),
+        time: wallTime(value.time, unsupported),
+        window: windowRef(value.window, unsupported),
         count: count(value.count),
-        // A move keeps the event's length and guests; the answer says so when they were asked for.
-        ...(duration(value.durationMinutes) !== null || (Array.isArray(value.attendees) && value.attendees.length > 0) ? { asksForChanges: true } : {}),
-      };
+        // A move keeps the event's length and guests; the answer says so when they were asked for, whatever the value.
+        ...(given(value.durationMinutes) || (Array.isArray(value.attendees) ? value.attendees.length > 0 : given(value.attendees)) ? { asksForChanges: true } : {}),
+      }, unsupported);
     }
     case "clarify": {
       const question = cleanText(value.question, MAX_QUESTION_LENGTH);

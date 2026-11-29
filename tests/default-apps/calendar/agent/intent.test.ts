@@ -65,7 +65,7 @@ describe("calendar agent: parsing the model's reply", () => {
       intent: "draft_event",
       title: "Closing call‮\n\nwith   deal team",
       time: "9:30",
-      recurrence: { freq: "WEEKLY", interval: 1, byDay: ["th", "XX"], until: { type: "day_of_month", day: 30 } },
+      recurrence: { freq: "WEEKLY", interval: 1, byDay: ["th", "Thu"], until: { type: "day_of_month", day: 30 } },
       onlineMeeting: "yes",
       location: "x".repeat(500),
     }), ALIASES);

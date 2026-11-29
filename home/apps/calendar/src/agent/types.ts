@@ -61,6 +61,21 @@ export interface RecurrenceRef {
 
 // ---------------------------------------------------------------- intents
 
+/**
+ * A field the request filled with a value the agent cannot use, such as a
+ * two-day length or "25:00". It is kept apart from "not said": the answer asks
+ * the owner to choose a supported value instead of using a default.
+ */
+export type UnsupportedValue =
+  /** `minutes` is the length asked for when it was a whole number, or null when it could not be read. */
+  | { field: "durationMinutes"; minutes: number | null }
+  | { field: "date" | "time" | "window" | "recurrence" | "attendees" };
+
+/** Values the request gave that cannot be used; absent when there are none. */
+export interface UnsupportedRef {
+  unsupported?: UnsupportedValue[];
+}
+
 /** People named in a request: addresses or names, plus "the same people as event eN". */
 export interface PeopleRef {
   attendees: string[];
@@ -75,14 +90,14 @@ export interface AgendaIntent {
   window: WindowRef | null;
 }
 
-export interface FindSlotsIntent extends PeopleRef {
+export interface FindSlotsIntent extends PeopleRef, UnsupportedRef {
   type: "find_slots";
   durationMinutes: number | null;
   window: WindowRef | null;
   count: number | null;
 }
 
-export interface ProposeTimesIntent extends PeopleRef {
+export interface ProposeTimesIntent extends PeopleRef, UnsupportedRef {
   type: "propose_times";
   title: string;
   durationMinutes: number | null;
@@ -90,7 +105,7 @@ export interface ProposeTimesIntent extends PeopleRef {
   count: number | null;
 }
 
-export interface DraftEventIntent extends PeopleRef {
+export interface DraftEventIntent extends PeopleRef, UnsupportedRef {
   type: "draft_event";
   title: string;
   date: DateRef | null;
@@ -104,7 +119,7 @@ export interface DraftEventIntent extends PeopleRef {
   onlineMeeting: boolean;
 }
 
-export interface RescheduleIntent {
+export interface RescheduleIntent extends UnsupportedRef {
   type: "reschedule";
   /** Prompt alias of the event to move. */
   event: string;

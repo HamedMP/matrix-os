@@ -52,6 +52,11 @@ function weekdayName(value: unknown): WeekdayName | null {
 
 // ---------------------------------------------------------------- parsing
 
+/** Whether an untrusted field holds a value at all; null, undefined and "" mean it was not said. */
+export function given(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
 /** Validates a day reference from an untrusted source. */
 export function parseDateRef(raw: unknown): DateRef | null {
   const value = record(raw);
@@ -68,6 +73,8 @@ export function parseDateRef(raw: unknown): DateRef | null {
     case "weekday": {
       const day = weekdayName(value.day);
       if (!day) return null;
+      // A "which" it does not know would silently become "this"; the reference is rejected instead.
+      if (given(value.which) && value.which !== "this" && value.which !== "next") return null;
       const which = value.which === "next" ? "next" : value.which === "this" ? "this" : undefined;
       return which ? { type: "weekday", day, which } : { type: "weekday", day };
     }
@@ -75,6 +82,8 @@ export function parseDateRef(raw: unknown): DateRef | null {
       const day = wholeIn(value.day, 1, 31);
       if (day === null) return null;
       const month = wholeIn(value.month, 1, 12);
+      // A month it cannot read would silently become "the next such day"; the reference is rejected instead.
+      if (month === null && given(value.month)) return null;
       return month === null ? { type: "day_of_month", day } : { type: "day_of_month", day, month };
     }
     case "date":
