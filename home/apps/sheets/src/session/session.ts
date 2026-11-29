@@ -10,6 +10,7 @@ import {
   type CellStylePatch,
   type FrozenPanes,
   type RawCell,
+  type RecalcResult,
   type ResolveChangesResult,
   type SheetId,
   type SheetInfo,
@@ -89,6 +90,9 @@ export class SheetSession {
     this.unsavedName = options.name ?? "Untitled.xlsx";
     this.origin = target.path === null ? (options.source ?? "matrix") : "matrix";
     this.wb = loaded.workbook;
+    // A file may carry formulas without cached results: calculate them before the first look, as a reload does.
+    // Calculating is not an edit, so the file stays unchanged and nothing is saved.
+    this.calcComplete = this.calculate().complete;
     this.recorder = new Recorder(this.wb, () => this.onUntracked());
     this.activeSheet = this.firstVisibleSheet();
     this.recents = createRecentFiles(deps.db, { now: this.now, log: this.log });
@@ -205,8 +209,13 @@ export class SheetSession {
     if (notify) this.emit({ type: "state" });
   }
 
+  /** Calculates out-of-date and volatile formulas within the engine's interactive budget. */
+  private calculate(): RecalcResult {
+    return this.wb.recalc({ now: new Date(this.now()).toISOString() });
+  }
+
   private afterChange(cause: SessionChangeCause, affected: SheetRangeRef | null): void {
-    const result = this.wb.recalc({ now: new Date(this.now()).toISOString() });
+    const result = this.calculate();
     this.calcComplete = result.complete;
     this.revision += 1;
     if (cause !== "load") {
@@ -505,7 +514,7 @@ export class SheetSession {
   /** Calculates out-of-date and volatile formulas now. Not an edit: nothing is marked unsaved. */
   recalculate(): void {
     if (this.disposed) return;
-    const result = this.wb.recalc({ now: new Date(this.now()).toISOString() });
+    const result = this.calculate();
     this.calcComplete = result.complete;
     this.revision += 1;
     this.refresh(false);
