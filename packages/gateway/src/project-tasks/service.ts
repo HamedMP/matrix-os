@@ -109,7 +109,12 @@ export function payloadHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+/** Pending "task left this board" notices, one per moved chat until its change event arrives. */
+const MOVED_FROM_MAX = 500;
+
 export class ProjectTaskService {
+  private readonly movedFrom = new Map<string, string>();
+
   constructor(private readonly options: ProjectTaskServiceOptions) {}
 
   /** The caller's project, without side effects. */
@@ -217,11 +222,11 @@ export class ProjectTaskService {
     const chatless = await repository.chatlessTasks(scope, CHAT_BACKFILL_BATCH - unlinked.length);
     for (const row of chatless) {
       try {
-        const chat = await chats.create(caller.ownerScope, {
+        // The chat hook links the task, and archives the new chat when the task is archived, in the create transaction.
+        await chats.create(caller.ownerScope, {
           clientRequestId: `req_link_${row.id.slice(5)}`, title: row.title.slice(0, TASK_LIMITS.title),
           projectId: scope.projectId, ticket: { linkTaskId: row.id },
         });
-        if (row.archived_at !== null) await chats.transaction((tx) => tx.setArchived(caller.ownerScope, chat.id, true));
       } catch (error: unknown) {
         // The board still opens; the next open retries this task.
         console.warn("[project-tasks] chat backfill failed", error instanceof Error ? error.name : typeof error);
@@ -292,7 +297,11 @@ export class ProjectTaskService {
   private async withChat<T>(row: TaskRow, run: (trx: ProjectTaskTrx | null, chat: TaskChatTransaction | null) => Promise<T>): Promise<T> {
     if (!row.chat_id || !this.options.chats) return run(null, null);
     try {
-      return await this.options.chats.transaction((tx) => run(tx.board, tx));
+      // Chat row first, then the task: the order chat-side writes take, so paired writes never deadlock.
+      return await this.options.chats.transaction(async (tx) => {
+        await tx.lock({ type: "user", id: row.owner_id }, row.chat_id!);
+        return run(tx.board, tx);
+      });
     } catch (error: unknown) {
       if (error instanceof ChatBusyError) throw new ProjectTaskError("task_agent_working");
       if (error instanceof ChatConflictError) throw new ProjectTaskError("task_revision_conflict");
@@ -369,9 +378,20 @@ export class ProjectTaskService {
    * a change signal, and the first turn on a Backlog or To do task's chat moves
    * the card to In progress. Runs after commit and never fails the chat write.
    */
+  /** Called by the chat hook inside a move; the old board is told after commit. Bounded, oldest dropped. */
+  noteMoved(ownerId: string, chatId: string, fromProjectId: string): void {
+    const key = `${ownerId}\u0000${chatId}`;
+    this.movedFrom.delete(key);
+    this.movedFrom.set(key, fromProjectId);
+    while (this.movedFrom.size > MOVED_FROM_MAX) this.movedFrom.delete(this.movedFrom.keys().next().value!);
+  }
+
   async chatChanged(ownerScope: OwnerScope, chatId: string, eventType: string): Promise<void> {
     const signal = CHAT_EVENT_SIGNALS[eventType];
     if (!signal || ownerScope.type !== "user" || !this.options.projects.getProjectById) return;
+    const movedKey = `${ownerScope.id}\u0000${chatId}`;
+    const fromProjectId = this.movedFrom.get(movedKey);
+    this.movedFrom.delete(movedKey);
     let row = await this.options.repository.findByChatAny(ownerScope.id, chatId);
     if (!row) return;
     const lookup = await this.options.projects.getProjectById(ownerScope, row.project_id);
@@ -381,6 +401,17 @@ export class ProjectTaskService {
       const board = await this.options.repository.getBoard(scope);
       if (board && (board.automation.startMovesToInProgress ?? DEFAULT_AUTOMATION.startMovesToInProgress)) {
         row = await this.options.sessions.advance(scope, row.id, ["backlog", "todo"], "in_progress") ?? row;
+      }
+    }
+    if (fromProjectId && fromProjectId !== row.project_id) {
+      // The card left the old board: subscribers there drop it.
+      const from = await this.options.projects.getProjectById(ownerScope, fromProjectId);
+      if (from.ok) {
+        try {
+          await this.options.publish({ type: "task.deleted", projectSlug: from.project.slug, taskId: row.id, revision: Number(row.revision) });
+        } catch (error: unknown) {
+          console.warn("[project-tasks] change signal failed", error instanceof Error ? error.name : typeof error);
+        }
       }
     }
     try {
