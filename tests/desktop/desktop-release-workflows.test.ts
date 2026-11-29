@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -469,6 +470,43 @@ describe("desktop release workflows", () => {
       const merged = readFileSync(join(dir, "latest-mac.yml"), "utf8");
       expect(merged.indexOf("url: arm64.zip")).toBeLessThan(merged.indexOf("url: x64.zip"));
       expect(merged).toContain("path: arm64.zip");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes the Darwin OS floor in merged mac manifests so older macOS clients skip the update", () => {
+    // Compare with the semver copy the pinned electron-updater itself uses.
+    const desktopRequire = createRequire(join(root, "desktop/package.json"));
+    const { lt } = createRequire(desktopRequire.resolve("electron-updater"))("semver") as { lt(a: string, b: string): boolean };
+    const dir = mkdtempSync(join(tmpdir(), "matrix-desktop-release-"));
+    try {
+      for (const arch of ["arm64", "x64"]) {
+        writeFileSync(
+          join(dir, `${arch}-mac.yml`),
+          `version: 1.2.3\nfiles:\n  - url: ${arch}.zip\n    sha512: ${arch}\n    size: 1\npath: ${arch}.zip\nsha512: ${arch}\n`,
+        );
+        writeFileSync(
+          join(dir, `${arch}-canary-mac.yml`),
+          `version: 1.2.4-canary.1\nfiles:\n  - url: c-${arch}.zip\n    sha512: c-${arch}\n    size: 1\npath: c-${arch}.zip\nsha512: c-${arch}\nminimumSystemVersion: 1.0.0\n`,
+        );
+      }
+      const script = join(root, ".github/actions/merge-mac-manifests/merge-mac-manifests.mjs");
+      execFileSync(process.execPath, [script], { env: { ...process.env, INPUT_DIRECTORY: dir } });
+      execFileSync(process.execPath, [script], {
+        env: { ...process.env, INPUT_DIRECTORY: dir, INPUT_OUTPUT: "canary-mac.yml", INPUT_CHANNEL: "canary" },
+      });
+
+      const builder = parse(readFileSync(join(root, "desktop/electron-builder.yml"), "utf8"));
+      const macosMajor = Number(String(builder.mac.minimumSystemVersion).split(".")[0]);
+      for (const name of ["latest-mac.yml", "canary-mac.yml"]) {
+        const manifest = parse(readFileSync(join(dir, name), "utf8"));
+        // electron-updater compares os.release() (the Darwin version) against this value.
+        expect(manifest.minimumSystemVersion).toBe(`${macosMajor + 9}.0.0`);
+        expect(lt("21.6.0", manifest.minimumSystemVersion)).toBe(true); // macOS 12 Monterey
+        expect(lt("22.1.0", manifest.minimumSystemVersion)).toBe(false); // macOS 13 Ventura
+        expect(manifest.files).toHaveLength(2);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

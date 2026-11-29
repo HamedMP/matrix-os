@@ -16,7 +16,7 @@ describe("Desktop channel manifests", () => {
     mkdirSync(source);
     writeFileSync(
       join(source, "canary-mac.yml"),
-      "version: 1.2.3-canary.2\nfiles:\n  - url: arm64.zip\n    sha512: arm64\n  - url: x64.zip\n    sha512: x64\npath: arm64.zip\nsha512: arm64\n",
+      "version: 1.2.3-canary.2\nfiles:\n  - url: arm64.zip\n    sha512: arm64\n  - url: x64.zip\n    sha512: x64\npath: arm64.zip\nsha512: arm64\nminimumSystemVersion: 22.0.0\n",
     );
     writeFileSync(
       join(source, "canary-linux.yml"),
@@ -55,6 +55,8 @@ describe("Desktop channel manifests", () => {
       expect(windows).toContain(
         "url: https://github.com/HamedMP/matrix-os/releases/download/desktop-v1.2.3-canary.2/installer.exe",
       );
+      // The macOS floor from merge-mac-manifests must reach the published channel manifest.
+      expect(mac).toMatch(/^minimumSystemVersion: 22\.0\.0$/m);
       expect(mac).toContain("releaseNotes: |-\n  ## Improved\n  \n  - Faster startup\n");
       expect(linux).toContain("releaseNotes: |-\n  ## Improved\n  \n  - Faster startup\n");
       expect(windows).toContain("releaseNotes: |-\n  ## Improved\n  \n  - Faster startup\n");
