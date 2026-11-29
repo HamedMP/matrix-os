@@ -36,6 +36,7 @@ const FAILED_COPY = "The last run could not start. Check the watcher's action an
 const UNAVAILABLE_COPY = "This kind of action is not available on this computer yet.";
 const UNDELIVERED_COPY = "The agent started but did not get its task. Open it from Terminal to continue.";
 const MAX_TASK_TEXT = 6_000;
+const RUN_RETENTION_MS = 30 * 24 * 3_600_000;
 /** Events read per board per catch-up pass. */
 const CATCH_UP_BATCH = 200;
 
@@ -62,6 +63,7 @@ export class BoardWatcherService {
   private draining: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopped = true;
+  private lastPrune = 0;
 
   constructor(
     private readonly board: MessageBoardService,
@@ -369,9 +371,22 @@ export class BoardWatcherService {
     return dispatched;
   }
 
-  /** One maintenance pass: replay unmatched events, then retry due runs. */
+  /** Finished runs are kept as long as board events (30 days); pending runs are never removed. */
+  async pruneRuns(): Promise<number> {
+    const cutoff = new Date(this.board.clock().getTime() - RUN_RETENTION_MS);
+    const deleted = await this.board.db.deleteFrom("board_watcher_runs").where("outcome", "is not", null)
+      .where("finished_at", "<", cutoff).returning("watcher_id").execute();
+    return deleted.length;
+  }
+
+  /** One maintenance pass: replay unmatched events, then retry due runs; prunes old runs hourly. */
   async sweep(): Promise<void> {
     try {
+      const now = this.board.clock().getTime();
+      if (now - this.lastPrune >= HOUR_MS) {
+        this.lastPrune = now;
+        await this.pruneRuns();
+      }
       await this.catchUp();
       if (this.options.actions) await this.retryPending();
     } catch (error: unknown) {

@@ -105,6 +105,20 @@ describe("watchers", () => {
     expect(run!.attempts).toBe(MAX_WATCHER_ATTEMPTS);
   });
 
+  // Fault detected (review): finished runs were never removed, so storage and the
+  // per-refresh run counts grew without bound.
+  it("prunes finished runs older than 30 days and keeps pending ones", async () => {
+    await runtime.watchers.create(owner, undefined, { name: "old-runs", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Done long ago" });
+    await settle();
+    fail = true;
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Still retrying" });
+    await settle();
+    await db.updateTable("board_watcher_runs").set({ finished_at: new Date(Date.now() - 31 * 86_400_000) }).where("outcome", "=", "ok").execute();
+    expect(await runtime.watchers.pruneRuns()).toBe(1);
+    expect(await db.selectFrom("board_watcher_runs").select("outcome").execute()).toEqual([{ outcome: null }]);
+  });
+
   it("records a failed run when the action kind is not available here", async () => {
     await runtime.watchers.create(owner, undefined, { name: "send-watch", tail: { channel: "dev" }, action: { kind: "send", session: "chat_123" } });
     await runtime.service.post(agent, undefined, { channel: "dev", text: "Ping" });
