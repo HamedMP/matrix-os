@@ -93,10 +93,11 @@ export type AppServiceDescription = z.infer<typeof AppServiceDescriptionSchema>;
  * A host whose transport drops error details (Electron IPC, `contextBridge`)
  * resolves a failed request with `{ [APP_CAPABILITY_ERROR_KEY]: status }`
  * instead. Only these statuses cross: they tell an app what to do (choose an
- * account, connect one, wait) and carry no provider or account detail.
+ * account, connect one, reload a changed item, wait) and carry no provider or
+ * account detail.
  */
 export const APP_CAPABILITY_ERROR_KEY = "__matrixAppCapabilityError";
-export const APP_CAPABILITY_FAILURE_STATUSES = [400, 403, 404, 409, 429] as const;
+export const APP_CAPABILITY_FAILURE_STATUSES = [400, 403, 404, 409, 412, 429] as const;
 export type AppCapabilityFailureStatus = (typeof APP_CAPABILITY_FAILURE_STATUSES)[number];
 
 function safeFailureStatus(value: unknown): AppCapabilityFailureStatus | undefined {

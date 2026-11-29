@@ -233,6 +233,7 @@ describe("Google calendar adapter: writes", () => {
   it("updates an event, keeping the attendees' existing answers and the booked room", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "list_events", { items: [GOOGLE_TIMED_EVENT], timeZone: "Europe/Berlin" });
+    bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT);
     bridge.reply(SERVICE, "update_event_details", { ...GOOGLE_TIMED_EVENT, summary: "Design review v2" });
     const [event] = await provider.listEvents({ calendarIds: [PRIMARY], start: "2026-11-23T00:00:00Z", end: "2026-11-24T00:00:00Z" });
 
@@ -250,14 +251,16 @@ describe("Google calendar adapter: writes", () => {
         { email: "cy@example.com", displayName: "Cy" },
         { email: "c_room4@resource.calendar.google.com", displayName: "Room 4", responseStatus: "accepted" },
       ],
+      etag: GOOGLE_TIMED_EVENT.etag,
       sendUpdates: "all",
     });
     expect(updated.title).toBe("Design review v2");
   });
 
-  it("moves an event with both times, reading the all-day flag from the cached event", async () => {
+  it("moves an event with both times, reading the all-day flag from the event as the provider holds it", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "list_events", { items: [GOOGLE_ALL_DAY_TRIP] });
+    bridge.reply(SERVICE, "get_event", GOOGLE_ALL_DAY_TRIP);
     bridge.reply(SERVICE, "update_event_details", { ...GOOGLE_ALL_DAY_TRIP, start: { date: "2026-12-01" }, end: { date: "2026-12-04" } });
     const [trip] = await provider.listEvents({ calendarIds: [PRIMARY], start: "2026-11-23T00:00:00Z", end: "2026-12-07T00:00:00Z" });
 
@@ -354,6 +357,7 @@ describe("Google calendar adapter: errors", () => {
     [409, "multiple_accounts"],
     [429, "rate_limited"],
     [403, "not_supported"],
+    [412, "conflict"],
   ] as const)("maps a %i failure reply through the real app capability client to %s", async (status, code) => {
     const real = createGoogleCalendarProvider({
       account: ACCOUNT, label: "Work", bridge: createAppCapabilityClient(async () => appCapabilityFailureReply(status)),

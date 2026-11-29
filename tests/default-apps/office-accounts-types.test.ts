@@ -129,7 +129,7 @@ describe("provider errors: one typed failure for every adapter", () => {
     expect(isProviderError(JSON.parse(JSON.stringify({ code: error.code, message: error.message })))).toBe(true);
     expect(isProviderError({ code: "exploded", message: "x" })).toBe(false);
     expect(isProviderError(new Error("boom"))).toBe(false);
-    expect([...PROVIDER_ERROR_CODES].sort()).toEqual(["failed", "multiple_accounts", "not_connected", "not_supported", "rate_limited"]);
+    expect([...PROVIDER_ERROR_CODES].sort()).toEqual(["conflict", "failed", "multiple_accounts", "not_connected", "not_supported", "rate_limited"]);
   });
 
   it("never copies an unknown error's text into what the owner sees", () => {
@@ -158,6 +158,9 @@ describe("provider errors: one typed failure for every adapter", () => {
     expect(providerErrorCodeForStatus(400)).toBe("not_supported");
     expect(providerErrorCodeForStatus(403)).toBe("not_supported");
     expect(providerErrorCodeForStatus(413)).toBe("not_supported");
+    // The item changed since it was read: reload it, retrying the same request fails again.
+    expect(providerErrorCodeForStatus(412)).toBe("conflict");
+    expect(isRetryableProviderError(new ProviderError("conflict"))).toBe(false);
     expect(isRetryableProviderError(new ProviderError("rate_limited"))).toBe(true);
     expect(isRetryableProviderError(new ProviderError("failed"))).toBe(true);
     expect(isRetryableProviderError(new ProviderError("not_connected"))).toBe(false);

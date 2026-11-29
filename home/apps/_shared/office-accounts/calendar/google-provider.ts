@@ -105,6 +105,10 @@ function reminders(list: readonly EventReminder[]): { method: string; minutes: n
   return list.map((reminder) => ({ method: reminder.method, minutes: reminder.minutesBefore }));
 }
 
+function eventChanged(): ProviderError {
+  return new ProviderError("conflict", "This event changed. Reload it and try again.");
+}
+
 function timeParams(times: ResolvedTimes): JsonRecord {
   return times.allDay
     ? allDayDates(times.start, times.end)
@@ -142,13 +146,6 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
     if (!entry || entry.event.id !== eventId) throw notSupported("This event cannot be found.");
     cache.set(entry);
     return entry;
-  }
-
-  /** The cached event, or the provider's when the cache no longer holds it (or holds only part of its guests). */
-  async function storedEvent(eventId: string, needAllGuests: boolean): Promise<CachedEvent> {
-    const cached = cache.get(eventId);
-    if (cached && (!needAllGuests || cached.attendeesComplete)) return cached;
-    return readEvent(eventId);
   }
 
   async function listCalendars(): Promise<CalendarInfo[]> {
@@ -239,32 +236,74 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
     if (changes.attendees !== undefined) requireAttendees(changes.attendees);
     const recurrence = changes.recurrence !== undefined ? requireRecurrence(changes.recurrence) : undefined;
     const reminderList = changes.reminders !== undefined ? requireReminders(changes.reminders) : undefined;
-
-    // The guest list, the repeat rule and a partial time change all depend on
-    // the stored event; the cache may have evicted it, so read it then.
+    // The guest list, the repeat rule and a partial time change depend on the
+    // stored event. A cached copy can be stale (a guest may have answered
+    // since), so those changes read the event now and send its etag.
     const needsStored = changes.attendees !== undefined || recurrence !== undefined || changeNeedsStoredTimes(changes);
-    const stored = needsStored ? await storedEvent(eventId, changes.attendees !== undefined) : cache.get(eventId);
-    if (recurrence && stored?.event.seriesId) throw notSupported("Change how the whole series repeats, not one occurrence.");
-    const times = resolveChangedTimes(changes, stored?.event);
-    const allDay = times?.allDay ?? stored?.event.allDay;
-    if (recurrence && allDay === undefined) throw notSupported("This event cannot be found.");
 
-    const params: JsonRecord = {
-      calendarId,
-      eventId: providerEventId,
-      ...(summary !== undefined ? { summary } : {}),
-      ...(times ? timeParams(times) : {}),
-      ...(description !== undefined ? { description } : {}),
-      ...(location !== undefined ? { location } : {}),
-      ...(changes.attendees !== undefined ? { attendees: attendeeParams(changes.attendees, stored) } : {}),
-      ...(changes.addOnlineMeeting ? { conferenceRequestId: meetingRequestId(salt, { eventId, changes }) } : {}),
-      ...(recurrence ? { recurrence: [rruleForDraft(recurrence, allDay === true)] } : {}),
-      ...(reminderList ? { reminders: reminders(reminderList) } : {}),
-      sendUpdates: invite.sendInvites ? "all" : "none",
-    };
-    const data = await caller.call("update_event_details", params);
-    const fallbackZone = times && !times.allDay ? times.timeZone : stored?.event.timeZone;
-    return eventFromReply(data, calendarId, fallbackZone);
+    /** The request for this change, built on `stored`: the event as the provider holds it, or the cached copy. */
+    function build(stored: CachedEvent | undefined): { params: JsonRecord; fallbackZone: string | undefined } {
+      if (recurrence && stored?.event.seriesId) throw notSupported("Change how the whole series repeats, not one occurrence.");
+      const times = resolveChangedTimes(changes, stored?.event);
+      const allDay = times?.allDay ?? stored?.event.allDay;
+      if (recurrence && allDay === undefined) throw notSupported("This event cannot be found.");
+      const params: JsonRecord = {
+        calendarId,
+        eventId: providerEventId,
+        ...(summary !== undefined ? { summary } : {}),
+        ...(times ? timeParams(times) : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(location !== undefined ? { location } : {}),
+        ...(changes.attendees !== undefined ? { attendees: attendeeParams(changes.attendees, stored) } : {}),
+        ...(changes.addOnlineMeeting ? { conferenceRequestId: meetingRequestId(salt, { eventId, changes }) } : {}),
+        ...(recurrence ? { recurrence: [rruleForDraft(recurrence, allDay === true)] } : {}),
+        ...(reminderList ? { reminders: reminders(reminderList) } : {}),
+        // The write applies only to the copy it was built on (412 otherwise).
+        ...(needsStored && stored?.etag ? { etag: stored.etag } : {}),
+        sendUpdates: invite.sendInvites ? "all" : "none",
+      };
+      return { params, fallbackZone: times && !times.allDay ? times.timeZone : stored?.event.timeZone };
+    }
+
+    /**
+     * What of `stored` the change was built from, apart from guests' answers.
+     * A retry after a conflict is safe only while this is unchanged.
+     */
+    function basis(stored: CachedEvent): string {
+      const parts: unknown[] = [];
+      if (changes.attendees !== undefined) {
+        parts.push(stored.attendeesComplete, stored.event.attendees.map((person) => person.address).sort(),
+          stored.resources.map((room) => room.address).sort());
+      }
+      if (changeNeedsStoredTimes(changes) || recurrence !== undefined) {
+        const { start, end, allDay, timeZone, seriesId } = stored.event;
+        parts.push(start, end, allDay, timeZone, seriesId ?? null);
+      }
+      return JSON.stringify(parts);
+    }
+
+    async function send(stored: CachedEvent | undefined): Promise<CalendarEvent> {
+      const { params, fallbackZone } = build(stored);
+      return eventFromReply(await caller.call("update_event_details", params), calendarId, fallbackZone);
+    }
+
+    if (!needsStored) return send(cache.get(eventId));
+    const fresh = await readEvent(eventId);
+    try {
+      return await send(fresh);
+    } catch (error: unknown) {
+      if (!(error instanceof ProviderError && error.code === "conflict")) throw error;
+    }
+    // Changed between the read and the write: retry once on the new copy, but
+    // only when what the owner's change was built from is still the same.
+    const again = await readEvent(eventId);
+    if (basis(again) !== basis(fresh)) throw eventChanged();
+    try {
+      return await send(again);
+    } catch (error: unknown) {
+      if (error instanceof ProviderError && error.code === "conflict") throw eventChanged();
+      throw error;
+    }
   }
 
   async function deleteEvent(eventId: string, invite: InviteOptions): Promise<void> {

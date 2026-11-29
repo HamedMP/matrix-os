@@ -27,6 +27,8 @@ const GOOGLE_CALENDAR_COLORS: Readonly<Record<string, string>> = {
   17: "#9a9cff", 18: "#b99aff", 19: "#c2c2c2", 20: "#cabdbf", 21: "#cca6ac", 22: "#f691b2", 23: "#cd74e6", 24: "#a47ae2",
 };
 
+/** The etags the gateway's update action accepts; any other value is dropped. */
+const ETAG = /^(W\/)?"[A-Za-z0-9_.:+=\/-]{1,128}"$/;
 const RESPONSES: readonly AttendeeResponse[] = ["accepted", "declined", "tentative", "needsAction"];
 const WRITABLE_ROLES = new Set(["owner", "writer"]);
 
@@ -139,5 +141,10 @@ export function normalizeGoogleEvent(raw: JsonRecord, calendarId: string, accoun
   if (recurrenceText) event.recurrenceText = recurrenceText;
   if (recurring && !recurring.includes("/")) event.seriesId = composeEventId(calendarId, recurring);
   if (meeting) event.onlineMeeting = meeting;
-  return { event, resources, attendeesComplete: raw.attendeesOmitted !== true, ...(selfAddress ? { selfAddress } : {}) };
+  const etag = asString(raw.etag);
+  return {
+    event, resources, attendeesComplete: raw.attendeesOmitted !== true,
+    ...(selfAddress ? { selfAddress } : {}),
+    ...(ETAG.test(etag) ? { etag } : {}),
+  };
 }

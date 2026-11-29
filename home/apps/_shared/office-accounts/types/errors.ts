@@ -5,13 +5,14 @@
  * details, internal paths or upstream names. They pick a code, and the message
  * is one of the fixed sentences below (or a short adapter-written one).
  */
-export const PROVIDER_ERROR_CODES = ["not_connected", "multiple_accounts", "rate_limited", "not_supported", "failed"] as const;
+export const PROVIDER_ERROR_CODES = ["not_connected", "multiple_accounts", "rate_limited", "not_supported", "conflict", "failed"] as const;
 
 /**
  * - `not_connected`: no account of this provider is connected. Offer to connect one.
  * - `multiple_accounts`: several accounts match and none was chosen. Ask which one.
  * - `rate_limited`: too many requests. Retry after a pause; keep cached data visible.
  * - `not_supported`: this provider cannot do the requested thing. Do not retry.
+ * - `conflict`: the item changed since it was read, so the change was not made. Reload it first.
  * - `failed`: anything else (timeout, upstream fault, unexpected reply). Retryable.
  */
 export type ProviderErrorCode = (typeof PROVIDER_ERROR_CODES)[number];
@@ -27,6 +28,7 @@ export const PROVIDER_ERROR_MESSAGES: Readonly<Record<ProviderErrorCode, string>
   multiple_accounts: "More than one account is connected. Choose one.",
   rate_limited: "Too many requests. Try again in a moment.",
   not_supported: "This account does not support that action.",
+  conflict: "This item changed. Reload it and try again.",
   failed: "Something went wrong. Try again.",
 });
 
@@ -78,9 +80,11 @@ export function toProviderError(value: unknown): ProviderError {
  * Maps the status of a failed `MatrixOS.service(...)` call to a code:
  * 404 no matching account, 409 several accounts and no label given, 429 the
  * app request budget is used up, 400, 403 and 413 a request the app may not or
- * cannot make (retrying fails the same way). Every other failure is `failed`.
+ * cannot make (retrying fails the same way), 412 the item changed since it was
+ * read and nothing was changed. Every other failure is `failed`.
  */
 export function providerErrorCodeForStatus(status: number): ProviderErrorCode {
+  if (status === 412) return "conflict";
   if (status === 404) return "not_connected";
   if (status === 409) return "multiple_accounts";
   if (status === 429) return "rate_limited";

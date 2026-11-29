@@ -5,6 +5,7 @@ import type { DirectApi, ServiceAction } from "./types.js";
 // Google Calendar API v3 scheduling (specs/2710-office-mail-suite/spec.md):
 // https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
 // https://developers.google.com/workspace/calendar/api/v3/reference/events/patch
+// (If-Match on an etag: https://developers.google.com/workspace/calendar/api/guides/version-resources)
 // https://developers.google.com/workspace/calendar/api/v3/reference/events/delete
 // https://developers.google.com/workspace/calendar/api/v3/reference/events/get
 // https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query
@@ -19,6 +20,8 @@ const TIME_ZONE = /^[A-Za-z0-9_+/-]{1,64}$/;
 const NO_CONTROL = /^[^\x00-\x1f\x7f]+$/;
 const RRULE = /^RRULE:[A-Z0-9=;,]{1,480}$/;
 const CONFERENCE_REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
+/** An entity tag as Google returns it: quoted, optionally weak, no spaces or control characters. */
+const ETAG = /^(W\/)?"[A-Za-z0-9_.:+=\/-]{1,128}"$/;
 
 function isRealDate(value: string): boolean {
   const m = DATE.exec(value);
@@ -78,6 +81,8 @@ const createFields = eventFields(createAttendee, "Up to 100 { email, displayName
 const updateFields: Record<string, CatalogField> = {
   ...eventFields(updateAttendee, "Replaces the stored list: up to 100 { email, displayName?, optional?, responseStatus? }"),
   eventId,
+  etag: opt(z.string().regex(ETAG), { type: "string", maxLength: 132, pattern: ETAG.source,
+    description: "The event's etag from get_event; the change is refused (412) if the event changed since" }),
   summary: opt(z.string().min(1).max(1024).refine(value => value.trim().length > 0), { type: "string", minLength: 1, maxLength: 1024 }),
 };
 
@@ -97,7 +102,7 @@ function validTimes(p: Params, required: boolean): boolean {
   if (timed === "both" && present(p, "recurrence") && !present(p, "timeZone")) return false;
   return true;
 }
-const OWN_KEYS = new Set(["calendarId", "eventId", "sendUpdates"]);
+const OWN_KEYS = new Set(["calendarId", "eventId", "sendUpdates", "etag"]);
 const changesSomething = (p: Params) => Object.keys(p).some(key => !OWN_KEYS.has(key) && p[key] !== undefined);
 
 const fieldsSchema = (fields: Record<string, CatalogField>) =>
@@ -170,11 +175,12 @@ export const GOOGLE_CALENDAR_SCHEDULING_WRITE_ACTIONS: Record<string, Record<str
         mapBody: eventBody,
       }, createSchema),
     update_event_details: scheduling(
-      "Change explicit fields of one event after approval; attendees replaces the list; sendUpdates=all emails attendees",
+      "Change explicit fields of one event after approval; attendees replaces the list; etag makes it apply only to an unchanged event; sendUpdates=all emails attendees",
       "write", updateFields, {
         method: "PATCH",
         url: p => `${eventUrl(p)}?${notify(p)}&conferenceDataVersion=1`,
         mapBody: eventBody,
+        ifMatch: p => p.etag === undefined ? undefined : z.string().regex(ETAG).parse(p.etag),
       }, updateSchema),
     delete_event: scheduling(
       "Move one event to the calendar's trash after approval; sendUpdates=all emails a cancellation",

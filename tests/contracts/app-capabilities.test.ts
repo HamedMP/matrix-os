@@ -9,7 +9,7 @@ import {
 } from "../../packages/contracts/src/app-capabilities";
 
 describe("app capability failure status across a host boundary", () => {
-  it.each([400, 403, 404, 409, 429])("carries a safe %i through a failure reply and throws it as status", async (status) => {
+  it.each([400, 403, 404, 409, 412, 429])("carries a safe %i through a failure reply and throws it as status", async (status) => {
     const reply = appCapabilityFailureReply(status);
     expect(reply).toEqual({ [APP_CAPABILITY_ERROR_KEY]: status });
     const client = createAppCapabilityClient(async () => reply);

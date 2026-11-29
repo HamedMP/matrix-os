@@ -255,6 +255,8 @@ export interface CachedEvent {
   attendeesComplete: boolean;
   /** The owner's address as it appears in the attendee list, when the provider marks it. */
   selfAddress?: string;
+  /** The provider's version tag for this copy, sent back so a write applies only to it. */
+  etag?: string;
 }
 
 export const MAX_CACHED_EVENTS = 1000;

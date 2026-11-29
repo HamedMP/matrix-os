@@ -11,7 +11,7 @@ import {
   type CalendarAccount,
   type EventDraft,
 } from "../../../../home/apps/_shared/office-accounts/types/calendar";
-import { FakeBridge } from "./fake-bridge";
+import { FakeBridge, statusError } from "./fake-bridge";
 import {
   GOOGLE_CALENDAR_LIST_PAGE_1,
   GOOGLE_CALENDAR_LIST_PAGE_2,
@@ -57,18 +57,19 @@ describe("Google calendar adapter: updates read the stored event when the cache 
   it("reads the stored event for the parts of a time change it was not given", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT);
-    bridge.reply(SERVICE, "update_event_details", GOOGLE_TIMED_EVENT, GOOGLE_TIMED_EVENT);
+    bridge.reply(SERVICE, "update_event_details", GOOGLE_TIMED_EVENT);
+    bridge.reply(SERVICE, "update_event_details", GOOGLE_TIMED_EVENT);
     const id = `${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`;
 
     await provider.updateEvent(id, { start: "2026-11-23T10:30:00+01:00" }, { sendInvites: true });
-    // The reply is held now, so the next change reads nothing.
-    await provider.updateEvent(id, { allDay: false, start: "2026-11-23T12:00:00+01:00", end: "2026-11-23T13:00:00+01:00" }, { sendInvites: false });
+    // Every time is given, so the next change reads nothing.
+    await provider.updateEvent(id, { allDay: false, start: "2026-11-23T12:00:00+01:00", end: "2026-11-23T13:00:00+01:00", timeZone: "Europe/Berlin" }, { sendInvites: false });
 
     expect(bridge.calls.map(({ action, params }) => ({ action, params }))).toEqual([
       { action: "get_event", params: { calendarId: PRIMARY, eventId: GOOGLE_TIMED_EVENT.id } },
       { action: "update_event_details", params: {
         calendarId: PRIMARY, eventId: GOOGLE_TIMED_EVENT.id, start: "2026-11-23T10:30:00+01:00", end: "2026-11-23T11:00:00+01:00",
-        timeZone: "Europe/Berlin", sendUpdates: "all",
+        timeZone: "Europe/Berlin", etag: GOOGLE_TIMED_EVENT.etag, sendUpdates: "all",
       } },
       { action: "update_event_details", params: {
         calendarId: PRIMARY, eventId: GOOGLE_TIMED_EVENT.id, start: "2026-11-23T12:00:00+01:00", end: "2026-11-23T13:00:00+01:00",
@@ -130,6 +131,7 @@ describe("Google calendar adapter: updates read the stored event when the cache 
   it("refuses guests that would leave no room for the booked rooms instead of dropping a booking", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "list_events", { items: [GOOGLE_TIMED_EVENT], timeZone: "Europe/Berlin" });
+    bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT);
     const [event] = await provider.listEvents({ calendarIds: [PRIMARY], ...WEEK });
 
     await expect(provider.updateEvent(event.id, { attendees: people(100) }, { sendInvites: true }))
@@ -153,6 +155,7 @@ describe("Google calendar adapter: updates read the stored event when the cache 
   it("changes a repeat rule only on the whole series, never on one occurrence", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "list_events", { items: [GOOGLE_RECURRING_OCCURRENCE], timeZone: "Europe/Berlin" });
+    bridge.reply(SERVICE, "get_event", GOOGLE_RECURRING_OCCURRENCE);
     const [occurrence] = await provider.listEvents({ calendarIds: [PRIMARY], ...WEEK });
 
     await expect(provider.updateEvent(occurrence.id, { recurrence: { freq: "daily", interval: 1, count: 3 } }, { sendInvites: false }))
@@ -179,6 +182,100 @@ describe("Google calendar adapter: updates read the stored event when the cache 
     const { bridge, provider } = setup();
     await expect(provider.createEvent(draft({ timeZone: "Mars Standard Time" }), { sendInvites: false })).rejects.toMatchObject({ code: "not_supported" });
     expect(bridge.calls).toEqual([]);
+  });
+});
+
+describe("Google calendar adapter: changes never send back a stale copy of the event", () => {
+  const ID = `${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`;
+  /** Google's copy after Bo accepted, which the listed copy does not know yet. */
+  const BO_ACCEPTED = { ...GOOGLE_TIMED_EVENT, etag: "\"3401234567890002\"", attendees: GOOGLE_TIMED_EVENT.attendees.map((person) =>
+    person.email === "bo@example.com" ? { ...person, responseStatus: "accepted" } : person) };
+  const ADD_CY = { attendees: [{ address: "ana@example.com" }, { address: "bo@example.com", optional: true }, { address: "cy@example.com" }] };
+
+  it("builds the guest list from the event as Google holds it now and sends its etag as the condition", async () => {
+    const { bridge, provider } = setup();
+    bridge.reply(SERVICE, "list_events", { items: [GOOGLE_TIMED_EVENT], timeZone: "Europe/Berlin" });
+    bridge.reply(SERVICE, "get_event", BO_ACCEPTED);
+    bridge.reply(SERVICE, "update_event_details", BO_ACCEPTED);
+    const [listed] = await provider.listEvents({ calendarIds: [PRIMARY], ...WEEK });
+    expect(listed.attendees.find((person) => person.address === "bo@example.com")?.response).toBe("needsAction");
+
+    await provider.updateEvent(listed.id, ADD_CY, { sendInvites: true });
+
+    expect(bridge.calls.map((call) => call.action)).toEqual(["list_events", "get_event", "update_event_details"]);
+    const sent = bridge.callsTo("update_event_details")[0].params;
+    expect(sent.etag).toBe(BO_ACCEPTED.etag);
+    expect(sent.attendees).toEqual([
+      { email: "ana@example.com", responseStatus: "tentative" },
+      { email: "bo@example.com", optional: true, responseStatus: "accepted" },
+      { email: "cy@example.com" },
+      { email: "c_room4@resource.calendar.google.com", displayName: "Room 4", responseStatus: "accepted" },
+    ]);
+  });
+
+  it("re-reads once and retries when only answers changed before the write landed", async () => {
+    const { bridge, provider } = setup();
+    const anaDeclined = { ...BO_ACCEPTED, etag: "\"3401234567890003\"", attendees: BO_ACCEPTED.attendees.map((person) =>
+      person.email === "Ana@Example.com" ? { ...person, responseStatus: "declined" } : person) };
+    bridge.reply(SERVICE, "get_event", BO_ACCEPTED, anaDeclined);
+    bridge.fail(SERVICE, "update_event_details", statusError(412));
+    bridge.reply(SERVICE, "update_event_details", anaDeclined);
+
+    await provider.updateEvent(ID, ADD_CY, { sendInvites: true });
+
+    expect(bridge.calls.map((call) => call.action)).toEqual(["get_event", "update_event_details", "get_event", "update_event_details"]);
+    const retry = bridge.callsTo("update_event_details")[1].params;
+    expect(retry.etag).toBe(anaDeclined.etag);
+    expect(retry.attendees).toContainEqual({ email: "ana@example.com", responseStatus: "declined" });
+    expect(retry.attendees).toContainEqual({ email: "bo@example.com", optional: true, responseStatus: "accepted" });
+  });
+
+  it("reports a conflict instead of retrying when someone else changed the guest list", async () => {
+    const { bridge, provider } = setup();
+    const daveAdded = { ...BO_ACCEPTED, etag: "\"3401234567890004\"", attendees: [...BO_ACCEPTED.attendees, { email: "dave@example.com", responseStatus: "needsAction" }] };
+    bridge.reply(SERVICE, "get_event", BO_ACCEPTED, daveAdded);
+    bridge.fail(SERVICE, "update_event_details", statusError(412));
+
+    const error = await provider.updateEvent(ID, ADD_CY, { sendInvites: true }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ProviderError);
+    expect(error).toMatchObject({ code: "conflict" });
+    expect((error as Error).message).toMatch(/changed/);
+    expect((error as Error).message).not.toMatch(/tenant-42|HTTP|412/);
+    expect(bridge.callsTo("update_event_details")).toHaveLength(1);
+  });
+
+  it("reports a conflict after one retry rather than retrying again", async () => {
+    const { bridge, provider } = setup();
+    bridge.reply(SERVICE, "get_event", BO_ACCEPTED, BO_ACCEPTED);
+    bridge.fail(SERVICE, "update_event_details", statusError(412));
+    bridge.fail(SERVICE, "update_event_details", statusError(412));
+
+    await expect(provider.updateEvent(ID, ADD_CY, { sendInvites: true })).rejects.toMatchObject({ code: "conflict" });
+    expect(bridge.callsTo("update_event_details")).toHaveLength(2);
+    expect(bridge.callsTo("get_event")).toHaveLength(2);
+  });
+
+  it("reports a conflict instead of retrying a partial time change after the event moved", async () => {
+    const { bridge, provider } = setup();
+    const moved = { ...GOOGLE_TIMED_EVENT, etag: "\"3401234567890005\"",
+      start: { dateTime: "2026-11-23T14:00:00+01:00", timeZone: "Europe/Berlin" }, end: { dateTime: "2026-11-23T16:00:00+01:00", timeZone: "Europe/Berlin" } };
+    bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT, moved);
+    bridge.fail(SERVICE, "update_event_details", statusError(412));
+
+    await expect(provider.updateEvent(ID, { start: "2026-11-23T10:30:00+01:00" }, { sendInvites: false })).rejects.toMatchObject({ code: "conflict" });
+    expect(bridge.callsTo("update_event_details")).toHaveLength(1);
+  });
+
+  it("changes only the title without reading the event or sending a guest list", async () => {
+    const { bridge, provider } = setup();
+    bridge.reply(SERVICE, "update_event_details", { ...GOOGLE_TIMED_EVENT, summary: "Renamed" });
+
+    await provider.updateEvent(ID, { title: "Renamed" }, { sendInvites: false });
+
+    expect(bridge.calls.map(({ action, params }) => ({ action, params }))).toEqual([
+      { action: "update_event_details", params: { calendarId: PRIMARY, eventId: GOOGLE_TIMED_EVENT.id, summary: "Renamed", sendUpdates: "none" } },
+    ]);
   });
 });
 

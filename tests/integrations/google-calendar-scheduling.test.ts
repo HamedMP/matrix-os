@@ -78,6 +78,12 @@ const cases: Case[] = [
     "PATCH", `${api}/calendars/c%40x.com/events/evt?sendUpdates=none&conferenceDataVersion=1`, { body: {
       summary: "Off", start: { date: "2026-10-19" }, end: { date: "2026-10-20" },
     } }],
+  ["update_event_details", { eventId: "evt", sendUpdates: "all", etag: "\"3401234567890000\"",
+    attendees: [{ email: "ada@example.com", responseStatus: "accepted" }, { email: "new@example.com" }] },
+    "PATCH", `${api}/calendars/primary/events/evt?sendUpdates=all&conferenceDataVersion=1`, {
+      body: { attendees: [{ email: "ada@example.com", responseStatus: "accepted" }, { email: "new@example.com" }] },
+      headers: { "If-Match": "\"3401234567890000\"" },
+    }],
   ["update_event_details", { eventId: "evt", sendUpdates: "none", conferenceRequestId: "retry-safe-1" },
     "PATCH", `${api}/calendars/primary/events/evt?sendUpdates=none&conferenceDataVersion=1`, { body: {
       conferenceData: { createRequest: { requestId: "retry-safe-1", conferenceSolutionKey: { type: "hangoutsMeet" } } },
@@ -280,6 +286,21 @@ describe("Google Calendar scheduling actions", () => {
     expect(reads.free_busy!.paramsSchema!.safeParse(params).success).toBe(false);
   });
 
+  it("sends an event etag only as a validated If-Match header, never as a change or in the body", () => {
+    const update = writes.update_event_details!;
+    for (const etag of ['"1"', '"3401234567890000"', 'W/"abc-1"']) {
+      expect(update.paramsSchema!.safeParse({ eventId: "evt", sendUpdates: "none", summary: "x", etag }).success, etag).toBe(true);
+    }
+    for (const etag of ["", "1", '"a\r\nX-Evil: 1"', '"a" "b"', '"' + "1".repeat(200) + '"', '"a\u0000"']) {
+      expect(update.paramsSchema!.safeParse({ eventId: "evt", sendUpdates: "none", summary: "x", etag }).success, JSON.stringify(etag)).toBe(false);
+    }
+    // An etag is a condition, not a change.
+    expect(update.paramsSchema!.safeParse({ eventId: "evt", sendUpdates: "none", etag: '"1"' }).success).toBe(false);
+    expect(update.directApi!.mapBody!({ eventId: "evt", sendUpdates: "none", summary: "x", etag: '"1"' })).toEqual({ summary: "x" });
+    expect(update.risk).toBe("write");
+    for (const other of ["create_event_with_attendees", "delete_event", "respond_event"]) expect(writes[other]!.params.etag).toBeUndefined();
+  });
+
   it("accepts the maximum 62 day window for 20 calendars", () => {
     expect(reads.free_busy!.paramsSchema!.safeParse({ items: Array.from({ length: 20 }, (_, i) => `p${i}@example.com`),
       timeMin: "2026-10-01T00:00:00Z", timeMax: "2026-12-02T00:00:00Z" }).success).toBe(true);
@@ -289,7 +310,7 @@ describe("Google Calendar scheduling actions", () => {
     const createKeys = ["attendees", "calendarId", "conferenceRequestId", "description", "end", "endDate", "location", "recurrence",
       "reminders", "sendUpdates", "start", "startDate", "summary", "timeZone"];
     expect(Object.keys(writes.create_event_with_attendees!.params).sort()).toEqual(createKeys);
-    expect(Object.keys(writes.update_event_details!.params).sort()).toEqual([...createKeys, "eventId"].sort());
+    expect(Object.keys(writes.update_event_details!.params).sort()).toEqual([...createKeys, "etag", "eventId"].sort());
     expect(writes.create_event_with_attendees!.params.sendUpdates).toMatchObject({ type: "string", required: true });
     expect(writes.create_event_with_attendees!.params.attendees!.type).toBe("array");
     expect(writes.create_event_with_attendees!.params.reminders!.type).toBe("array");
