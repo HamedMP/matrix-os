@@ -113,3 +113,40 @@ describe("calendar store: an account whose calendars did not load", () => {
     expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })[0]?.start).toBe("2026-11-23T11:00:00-05:00");
   });
 });
+
+describe("calendar store: refresh while the composer has guests", () => {
+  // Outcome: a guest's newly booked time is busy after Refresh, so it is not suggested again.
+  // Fault: refresh reloads events only and keeps the guest's old free/busy.
+  it("reads the guests' busy time again, replacing what was cached", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    expect(store.openNewDraft()).toBe(true);
+    await store.setAssistantAttendees(["ana@example.com"]);
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })[0]?.start).toBe("2026-11-23T11:00:00-05:00");
+    // Ana books 11:00-12:00 meanwhile.
+    provider.busy = [{ address: "ana@example.com", start: "2026-11-23T16:00:00Z", end: "2026-11-23T17:00:00Z", status: "busy" }];
+    await store.refresh();
+    const { assistant } = store.getSnapshot();
+    expect(assistant.status).toBe("ready");
+    expect(assistant.busy).toEqual(provider.busy);
+    expect(assistant.overlays["2026-11-23"]).toEqual([
+      { address: "ana@example.com", dayKey: "2026-11-23", startMinute: 660, endMinute: 720, status: "busy" },
+    ]);
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })[0]?.start).toBe("2026-11-23T12:00:00-05:00");
+  });
+
+  it("reports a failed lookup and suggests nothing from the busy time it could not refresh", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    expect(store.openNewDraft()).toBe(true);
+    await store.setAssistantAttendees(["ana@example.com"]);
+    provider.getFreeBusy = async () => {
+      throw new ProviderError("failed");
+    };
+    await store.refresh();
+    const { assistant } = store.getSnapshot();
+    expect(assistant.status).toBe("error");
+    expect(assistant.error).toBeTruthy();
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })).toEqual([]);
+  });
+});

@@ -85,8 +85,9 @@ export interface CalendarStore extends WriteActions, ScheduleActions {
    */
   readEvents(start: IsoInstant, end: IsoInstant): Promise<CalendarEvent[]>;
   /**
-   * Reads the shown range again and marks every other cached range to be read
-   * again when shown. What is cached stays until a newer reply replaces it.
+   * Reads the shown range again, and the composer's guests' busy time when it
+   * has guests, and marks every other cached range to be read again when
+   * shown. What is cached stays until a newer reply replaces it.
    */
   refresh(): Promise<void>;
   setView(view: CalendarView): void;
@@ -434,12 +435,11 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
     async refresh() {
       ctx.set((current) => ({ ...current, cache: markStale(current.cache) }));
+      // The open composer's guests may have booked time since; their busy time is read again with the events.
+      const busy = state.assistant.attendees.length > 0 ? schedule.loadBusy() : Promise.resolve();
       // An account whose calendars did not load is listed again; its events then load with the rest.
-      if (state.unreadAccounts.length > 0) {
-        await loadAccounts();
-        return;
-      }
-      await loadEvents({ force: true });
+      const events = state.unreadAccounts.length > 0 ? loadAccounts() : loadEvents({ force: true });
+      await Promise.all([events, busy]);
     },
 
     setView(view) {

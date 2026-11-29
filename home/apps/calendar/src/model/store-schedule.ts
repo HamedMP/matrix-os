@@ -392,7 +392,9 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       // With the owner's events counted, a range missing some of them would offer times over hidden meetings.
       // So would an account whose calendars did not load.
       const ownEventsMissing = request.includeOwnEvents !== false && (shownRangeTruncated(state) || unreadAccountsMessage(state) !== null);
-      if (ownEventsMissing || !isSlotDuration(durationMinutes) || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_SLOT_RESULTS) {
+      // Guests whose busy time is loading or failed to load may have booked any time since it was last read.
+      const guestsUnknown = state.assistant.attendees.length > 0 && state.assistant.status !== "ready";
+      if (ownEventsMissing || guestsUnknown || !isSlotDuration(durationMinutes) || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_SLOT_RESULTS) {
         ctx.set((current) => (current.proposals.some((item) => item.source === "assistant")
           ? { ...current, proposals: current.proposals.filter((item) => item.source !== "assistant") }
           : current));
