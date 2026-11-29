@@ -50,15 +50,7 @@ On failure `--json` prints `{"ok":false,"reason":…,"next":…}`; act on `reaso
    ```
 
 4. Keep the lease. A claim lasts 5 minutes by default (`--lease 30m`, at most
-   `1h`). Run `matrix board tasks renew <taskId>` well before it lapses. If the
-   work is one command, let the CLI do it all:
-
-   ```bash
-   matrix board tasks run --ready build --lease 10m -- pnpm test
-   ```
-
-   It sets `BOARD_TASK`, renews every third of the lease, completes on exit 0,
-   fails with `exit <code>` otherwise, and releases the task on Ctrl-C.
+   `1h`). Run `matrix board tasks renew <taskId>` well before it lapses.
 
 5. Settle exactly once:
    - Done: `matrix board tasks complete <taskId> "Fixed in https://github.com/…/pull/123"`.

@@ -161,7 +161,7 @@ const VERBS: Record<string, BoardVerb> = {
 
 const USAGE = `matrix board <verb>: post, reply, read, tail, wait, label, react, edit, delete, channels [create], actors, whoami, boards,
   schedule, schedules, watchers [create], grants explain,
-  tasks list|create|claim|renew|release|complete|fail|block|unblock|reopen|assign|needs|cancel|run.
+  tasks list|create|claim|renew|release|complete|fail|block|unblock|reopen|assign|needs|cancel.
 Global flags: --json, --board <name>, --as <profile>.`;
 
 /** Runs `matrix board …` and returns its exit code (0 ok, 1 failure or timeout, 2 usage, 130 interrupt). */
