@@ -130,7 +130,7 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
     async dispose(): Promise<void> {
       options.deepLinks.detach();
       await reopen.save(service.openInstallIds()).catch((error: unknown) => logFailure("could not save open apps", error));
-      mac?.stop();
+      await mac?.stop();
       await service.dispose();
     },
   };

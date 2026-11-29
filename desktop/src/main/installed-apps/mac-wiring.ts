@@ -53,6 +53,9 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   let installer: MacInstaller | null = null;
   let shims: AppShimHostController | null = null;
   let stopped = false;
+  // Launches under way. Each settles within its 10 s `open` timeout, and none
+  // start once stopped, so this stays small and drains on quit.
+  const launching = new Set<Promise<boolean>>();
 
   async function uninstall(installId: string): Promise<boolean> {
     if (!installer) throw new Error("Installed apps are unavailable");
@@ -94,6 +97,22 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
       cancelId: 1,
     });
     return response === 0;
+  }
+
+  async function launchShim(installId: string, launchOptions: { background?: boolean }): Promise<boolean> {
+    if (stopped || !shims?.running() || !installer) return false;
+    // Verify the bundle before macOS launches it; a stale install is forgotten here.
+    const bundlePath = await installer.launchablePath(installId);
+    // Matrix may have started quitting during verification: a shim opened now
+    // would find no server and start Matrix again.
+    if (!bundlePath || stopped || !shims?.running()) return false;
+    try {
+      await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
+      return true;
+    } catch (error: unknown) {
+      logFailure("could not launch an installed app", error);
+      return false;
+    }
   }
 
   return {
@@ -144,24 +163,17 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
     uninstall,
 
     /** Opens the install through its shim bundle, so the window gets its own Dock identity. False when it can't. */
-    async launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
-      if (stopped || !shims?.running() || !installer) return false;
-      // Verify the bundle before macOS launches it; a stale install is forgotten here.
-      const bundlePath = await installer.launchablePath(installId);
-      // Matrix may have started quitting during verification: a shim opened now
-      // would find no server and start Matrix again.
-      if (!bundlePath || stopped || !shims?.running()) return false;
-      try {
-        await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
-        return true;
-      } catch (error: unknown) {
-        logFailure("could not launch an installed app", error);
-        return false;
-      }
+    launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
+      if (stopped) return Promise.resolve(false);
+      const run = launchShim(installId, launchOptions).finally(() => { launching.delete(run); });
+      launching.add(run);
+      return run;
     },
 
-    stop(): void {
+    /** Quit: take no new launches, let any under way finish, then stop the shim server. */
+    async stop(): Promise<void> {
       stopped = true;
+      await Promise.allSettled([...launching]);
       shims?.stop();
     },
   };

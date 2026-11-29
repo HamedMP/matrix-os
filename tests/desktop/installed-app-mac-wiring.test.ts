@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   launchablePath: vi.fn(),
   running: vi.fn(() => true),
   appsDir: "" as string,
+  stopServer: vi.fn(() => { mocks.running.mockReturnValue(false); }),
 }));
 
 vi.mock("electron", () => ({
@@ -24,7 +25,7 @@ vi.mock("@desktop/main/installed-apps/mac-installer", () => ({
   },
 }));
 vi.mock("@desktop/main/installed-apps/shim-host", () => ({
-  createAppShimHost: () => ({ start: vi.fn(), stop: vi.fn(() => { mocks.running.mockReturnValue(false); }), running: mocks.running, quitShim: vi.fn() }),
+  createAppShimHost: () => ({ start: vi.fn(), stop: mocks.stopServer, running: mocks.running, quitShim: vi.fn() }),
 }));
 
 import { app } from "electron";
@@ -65,10 +66,29 @@ describe("macOS installed-app wiring", () => {
     let verified!: (path: string) => void;
     mocks.launchablePath.mockReturnValue(new Promise((resolve) => { verified = resolve; }));
     const launching = mac.launch(INSTALL_ID);
-    mac.stop();
+    const stopping = mac.stop();
     verified("/Apps/Notes.app");
     expect(await launching).toBe(false);
+    await stopping;
     expect(mocks.runTool).not.toHaveBeenCalledWith("/usr/bin/open", expect.anything(), expect.anything());
+  });
+
+  it("stops the shim server only after a shim launch already under way has finished", async () => {
+    const mac = setup();
+    await mac.start();
+    mocks.launchablePath.mockResolvedValue("/Apps/Notes.app");
+    let opened!: () => void;
+    mocks.runTool.mockReturnValueOnce(new Promise((resolve) => { opened = () => resolve({ stdout: "", stderr: "" }); }));
+    const launching = mac.launch(INSTALL_ID);
+    await vi.waitFor(() => expect(mocks.runTool).toHaveBeenCalledWith("/usr/bin/open", ["/Apps/Notes.app"], expect.anything()));
+    const stopping = mac.stop();
+    await Promise.resolve();
+    expect(mocks.stopServer).not.toHaveBeenCalled();
+    expect(await mac.launch(INSTALL_ID)).toBe(false);
+    opened();
+    await stopping;
+    expect(await launching).toBe(true);
+    expect(mocks.stopServer).toHaveBeenCalledOnce();
   });
 
   it("uses the apps folder override only in unpackaged runs", async () => {
