@@ -209,6 +209,8 @@ function recurrence(raw: unknown, unsupported: Unsupported): RecurrenceRef | nul
   if (!until && given(value.until)) return fail();
   const times = given(value.count) ? wholeIn(value.count, 1, MAX_RECURRENCE_COUNT) : null;
   if (times === null && given(value.count)) return fail();
+  // A series ends on a date or after a number of meetings, not both; keeping one would drop the other.
+  if (until && times !== null) return fail();
   if (until) result.until = until;
   else if (times !== null) result.count = times;
   return result;

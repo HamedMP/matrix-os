@@ -14,11 +14,11 @@ import {
   type EventDraft,
   type Recurrence,
 } from "../../../_shared/office-accounts/types/calendar";
-import { MS_PER_MINUTE, addDays, compareDayKeys, dayKeyAt, zonedInstant } from "../model/dates";
+import { MS_PER_MINUTE, addDays, zonedInstant } from "../model/dates";
 import { parseProposals } from "../model/proposals";
 import { NO_CALENDAR_MESSAGE, defaultCalendar } from "../model/store-schedule";
 import { cappedAddresses, resolvePeople, searchAtTime, searchAvailability, startsAtTime, type ResolvedPeople } from "./availability";
-import { clockLabel, durationLabel, eventLabel, eventRef, firstOf, plural, rangeLabel, slotRef, windowLabel } from "./describe";
+import { clockLabel, dayLabel, durationLabel, eventLabel, eventRef, firstOf, plural, rangeLabel, slotRef, windowLabel } from "./describe";
 import { MAX_DURATION_MINUTES, MAX_INTENT_ATTENDEES, MIN_DURATION_MINUTES } from "./parse-intent";
 import type { PeopleEntry } from "./prompt";
 import { MAX_WINDOW_DAYS, endOfDayInstant, instantOnDay, parseWallTime, resolveDateRef, resolveWindow, resolveWindowDetail, todayKey } from "./relative-dates";
@@ -162,25 +162,32 @@ async function proposeAnswer(intent: ProposeTimesIntent, options: ExecuteOptions
   return { kind: "proposals", text, notes: found.notes, events: [], slots: found.slots, window: found.window, proposals };
 }
 
-function recurrenceFor(ref: RecurrenceRef | null, startDay: string, options: ExecuteOptions, notes: string[]): Recurrence | undefined {
-  if (!ref) return undefined;
-  const { context } = options;
+/** The series to draft, or the question to ask when it cannot be drafted exactly as asked. */
+type RecurrenceChoice = { recurrence?: Recurrence; ask?: never } | { ask: string; recurrence?: never };
+
+/**
+ * The repeat exactly as asked. Its end (a date or a number of meetings) is
+ * never dropped or moved: a series whose first meeting would fall after its end
+ * date is asked about again, because the composer cannot set an end date and a
+ * series with no end would invite people forever.
+ */
+function recurrenceFor(ref: RecurrenceRef | null, startMs: number, context: CalendarAgentContext): RecurrenceChoice {
+  if (!ref) return {};
   let recurrence: Recurrence = { freq: ref.freq, interval: ref.interval, ...(ref.byDay ? { byDay: ref.byDay } : {}) } as Recurrence;
   if (ref.until) {
     const day = resolveDateRef(ref.until, context);
-    if (!day || compareDayKeys(day, startDay) < 0) {
-      notes.push("The end date of the series was before its first meeting, so the draft repeats with no end date. Set one in the draft.");
-    } else {
-      recurrence = { ...recurrence, until: endOfDayInstant(day, context) } as Recurrence;
+    if (!day) return { ask: UNSUPPORTED_ASKS.recurrence };
+    const until = endOfDayInstant(day, context);
+    if (instantToMs(until) < startMs) {
+      const first = dayLabel(zonedInstant(startMs, context.timeZone), context.timeZone);
+      const last = dayLabel(until, context.timeZone);
+      return { ask: `The first meeting would be on ${first}, after the series ends on ${last}. Tell me another start or end date for the series.` };
     }
+    recurrence = { ...recurrence, until } as Recurrence;
   } else if (ref.count !== undefined) {
     recurrence = { ...recurrence, count: ref.count } as Recurrence;
   }
-  if (!isValidRecurrence(recurrence)) {
-    notes.push("I could not set up the repeat; set it in the draft.");
-    return undefined;
-  }
-  return recurrence;
+  return isValidRecurrence(recurrence) ? { recurrence } : { ask: UNSUPPORTED_ASKS.recurrence };
 }
 
 async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): Promise<CalendarAgentAnswer> {
@@ -256,11 +263,13 @@ async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): P
     attendees: people.addresses.map((address) => ({ address })),
     addOnlineMeeting: intent.onlineMeeting,
   };
-  const recurrence = recurrenceFor(intent.recurrence, dayKeyAt(startMs, context.timeZone), options, notes);
+  const repeat = recurrenceFor(intent.recurrence, startMs, context);
+  if (repeat.ask !== undefined) return blank("clarify", repeat.ask, notes);
+  const { recurrence } = repeat;
   if (recurrence) draft.recurrence = recurrence;
   if (eventDraftIssues(draft).length > 0) return blank("error", "I could not put that draft together. Try again with a date and time.");
-  const repeat = recurrence ? " (repeats)" : "";
-  const text = `Draft ready: ${intent.title ? `"${intent.title}", ` : ""}${rangeLabel(start, end, context.timeZone)}${repeat}${people.addresses.length > 0 ? ` with ${plural(people.addresses.length, "person", "people")}` : ""}. ${NOTHING_SENT}`;
+  const repeats = recurrence ? " (repeats)" : "";
+  const text = `Draft ready: ${intent.title ? `"${intent.title}", ` : ""}${rangeLabel(start, end, context.timeZone)}${repeats}${people.addresses.length > 0 ? ` with ${plural(people.addresses.length, "person", "people")}` : ""}. ${NOTHING_SENT}`;
   return { kind: "draft", text, notes, events: [], slots: [slotRef(start, end)], draft };
 }
 

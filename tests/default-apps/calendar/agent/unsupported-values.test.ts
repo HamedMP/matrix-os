@@ -81,6 +81,40 @@ describe("calendar agent: values it cannot use", () => {
     }
   });
 
+  it("asks for another start or end instead of drafting a series with no end", async () => {
+    // Tomorrow is Tuesday 24 November; the series was asked to end today.
+    const { answer } = await answerFor(draft({ recurrence: { freq: "weekly", until: { type: "today" } } }));
+    expect(answer.kind).toBe("clarify");
+    expect("draft" in answer).toBe(false);
+    expect(answer.text).toMatch(/Tue 24 Nov/);
+    expect(answer.text).toMatch(/start or end/);
+  });
+
+  it("asks again when the first free time it finds falls after the end of the series", async () => {
+    // Sam is busy until Thursday morning; the series must end on Tuesday.
+    const reply = JSON.stringify({
+      intent: "draft_event", title: "Check-in", time: "11:00", window: { type: "next_days", days: 7 }, attendees: ["sam@example.com"],
+      recurrence: { freq: "daily", until: { type: "tomorrow" } },
+    });
+    const { answer } = await answerFor(reply);
+    expect(answer.kind).toBe("clarify");
+    expect("draft" in answer).toBe(false);
+  });
+
+  it("keeps the end of a series exactly as asked", async () => {
+    const until = await answerFor(draft({ recurrence: { freq: "weekly", until: { type: "offset", days: 21 } } }));
+    expect(until.answer.kind).toBe("draft");
+    expect("draft" in until.answer && until.answer.draft.recurrence).toEqual({ freq: "weekly", interval: 1, until: "2026-12-14T23:59:59-05:00" });
+    const count = await answerFor(draft({ recurrence: { freq: "weekly", count: 4 } }));
+    expect("draft" in count.answer && count.answer.draft.recurrence).toEqual({ freq: "weekly", interval: 1, count: 4 });
+  });
+
+  it("asks which end to use when a series names both an end date and a number of meetings", async () => {
+    const { answer } = await answerFor(draft({ recurrence: { freq: "weekly", until: { type: "offset", days: 21 }, count: 10 } }));
+    expect(answer.kind).toBe("clarify");
+    expect("draft" in answer).toBe(false);
+  });
+
   it("asks about guests it cannot read instead of leaving them off", async () => {
     for (const attendees of ["ana@example.com", [{ email: "ana@example.com" }], [42]]) {
       const { answer } = await answerFor(draft({ attendees }));
