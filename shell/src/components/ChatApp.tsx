@@ -212,6 +212,7 @@ interface ChatAppProps {
   /** The Chat's project, or the project a new Chat will be created in. */
   chatProjectId?: string;
   chatFileScope?: import("@matrix-os/contracts").CanonicalChatFileScope;
+  terminalControlWorktreeId?: string;
   projectSkillRootAvailable?: boolean | "pending";
   /** Puts a new Chat in a project or moves the active one; null removes it. */
   onSetChatProject?: (projectId: string | null) => void;
@@ -263,7 +264,7 @@ function ChatAppContent({
   providerSelection,
   executionControls,
   boundProviderInstanceId,
-  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
+  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, terminalControlWorktreeId, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onSubmitInput,
   composerDraftRequest,
@@ -450,12 +451,12 @@ function ChatAppContent({
   const attachmentPolicy = shellChatAttachmentPolicy(providerState.catalog, directBotId ? botExecution.agent?.selection : providerState.selected ? { instanceId: providerState.selected.instanceId, model: providerState.selected.modelId, options: providerState.selected.selectedOptions } : undefined, botPresentation?.kind === "recipe");
   const botIdentityUnknown = botBinding.status === "loading" || botBinding.status === "error" || botExecution.loading || Boolean(botExecution.error);
   const slashInstance = !botIdentityUnknown && !directBotId ? providerState.activeInstance ?? undefined : undefined;
-  const managedTerminalScope = sessionId && activeFileProjectId && activeFileWorktreeId && !collaborationView
+  const managedTerminalScope = sessionId && activeFileProjectId && terminalControlWorktreeId && !collaborationView
     && botBinding.status === "ordinary" && !botIdentityUnknown && routineOriginChat?.id === sessionId
     && routineOriginChat.ownerScope.type === "personal" && routineOriginChat.lifecycle === "active"
     && providerState.selectionAvailable && providerState.selected?.driverKind === "codex"
     && providerState.selected.interactionMode === "default" && providerState.selected.permissionMode === "full_access"
-    ? { chatId: sessionId, projectId: activeFileProjectId, worktreeId: activeFileWorktreeId } : undefined;
+    ? { chatId: sessionId, projectId: activeFileProjectId, worktreeId: terminalControlWorktreeId } : undefined;
   const slashCatalogLoading = botBinding.loading || providerState.loading;
   const projectSlash: ProjectChatSlashScope | undefined = !mobile && chatProjectId ? {
     projectId: chatProjectId,
