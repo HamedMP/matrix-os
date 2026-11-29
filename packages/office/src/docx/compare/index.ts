@@ -26,12 +26,12 @@ import type { HeaderFooterType, StoryId } from "../../api/docx-model.js";
 import { OfficeError } from "../../errors.js";
 import { lookupNamespace } from "../../xml/index.js";
 import { type DocxIndex, getDocxIndex } from "../internal.js";
+import { acceptRevisions } from "../revisions/index.js";
 import { mergeContainer } from "./build.js";
 import { ObjectAlphabet, extractBlocks } from "./extract.js";
 import { Importer } from "./importer.js";
 import type { BuildContext } from "./inline.js";
 import { readMedia } from "./media.js";
-import { acceptAllInPlace } from "./normalise.js";
 import { summarise } from "./summary.js";
 import type { BuildCounters, CompareDetailedOptions, CompareExpectation, CompareResult, Stamp } from "./types.js";
 import { noteTextsInView, storyTextInView, verifyComparison } from "./verify.js";
@@ -116,8 +116,9 @@ export async function compareDocumentsDetailed(
   if (lookupNamespace(target.store.main().doc.root, "w") !== lookupNamespace(source.store.main().doc.root, "w")) {
     throw new OfficeError("unsupported_format", "the two documents use different word-processing namespaces");
   }
-  acceptAllInPlace(target);
-  acceptAllInPlace(source);
+  // The private copies are brought to their accepted state by the engine behind `acceptRevisions`.
+  acceptRevisions(target, "all");
+  acceptRevisions(source, "all");
   const targetMedia = await readMedia(target);
   const sourceMedia = await readMedia(source);
 

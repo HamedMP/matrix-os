@@ -118,14 +118,13 @@ export function mergeParagraphs(index: DocxIndex, first: XmlElement, second: Xml
 }
 
 /**
- * The tree change of {@link mergeParagraphs}, without index bookkeeping, for
- * callers that work on bare XML. With `keepFirst` the first paragraph
+ * The tree change of {@link mergeParagraphs}, without index bookkeeping. With `keepFirst` the first paragraph
  * survives with its own properties and takes the mark state and content of
  * the second. Otherwise what is left in the first (bookmarks, comment
  * anchors) moves to the front of the second, which keeps its properties.
  * Returns the survivor.
  */
-export function joinParagraphElements(first: XmlElement, second: XmlElement, keepFirst: boolean): XmlElement {
+function joinParagraphElements(first: XmlElement, second: XmlElement, keepFirst: boolean): XmlElement {
   if (keepFirst) {
     moveMarkState(second, first);
     for (const node of contentNodes(second)) appendChild(first, node);
@@ -139,6 +138,34 @@ export function joinParagraphElements(first: XmlElement, second: XmlElement, kee
   }
   remove(first);
   return second;
+}
+
+/**
+ * Joins a chain of sibling paragraphs in one pass: every paragraph but the
+ * last lost its mark. The result is what joining them pairwise from the end
+ * with `survivor: "auto"` leaves, without moving the joined content again at
+ * every step: the survivor is the first paragraph that `hasText` (the last
+ * when none does), it keeps its properties and takes the mark state of the
+ * last paragraph, and the content of every paragraph lands in it in order.
+ * The other paragraphs leave the tree. Returns the survivor.
+ */
+export function joinParagraphChain(chain: readonly XmlElement[], hasText: (paragraph: XmlElement) => boolean): XmlElement {
+  const end = chain.length - 1;
+  let at = chain.findIndex((paragraph, position) => position < end && hasText(paragraph));
+  if (at === -1) at = end;
+  const survivor = chain[at] as XmlElement;
+  const last = chain[end] as XmlElement;
+  const anchor = contentNodes(survivor)[0] ?? null;
+  for (const paragraph of chain.slice(0, at)) {
+    for (const node of contentNodes(paragraph)) {
+      if (anchor === null) appendChild(survivor, node);
+      else insertBefore(anchor, node);
+    }
+  }
+  if (survivor !== last) moveMarkState(last, survivor);
+  for (const paragraph of chain.slice(at + 1)) for (const node of contentNodes(paragraph)) appendChild(survivor, node);
+  for (const paragraph of chain) if (paragraph !== survivor) remove(paragraph);
+  return survivor;
 }
 
 /** Sibling blocks of a block that hold content: paragraphs and tables, without section break records. */

@@ -4,9 +4,8 @@ import type { XmlElement } from "../../api/xml.js";
 import { createElement, insertBefore, remove } from "../../xml/index.js";
 import {
   clearMarkRevisions,
-  mergeParagraphs,
-  nextContentBlock,
-  previousContentBlock,
+  contentSiblings,
+  joinParagraphChain,
   pruneParagraphProps,
   removeBlock,
   sectionBreakOf,
@@ -14,7 +13,7 @@ import {
 import { setContentDeleted } from "../edit/text.js";
 import { fieldNodesToKeep, hoistAnchorsBefore, rescueAnchors } from "../edit/anchors.js";
 import { elementParent, hasElementChildren, isAttached, removeEmptyWrappers } from "../edit/xml-util.js";
-import type { DocxIndex, RevisionGroup } from "../internal.js";
+import type { BlockRecord, DocxIndex, RevisionGroup } from "../internal.js";
 import { REVISION_CONTAINERS, attr, closest, rowCells, tableRows } from "../internal.js";
 import { isCellMark, isPropertyChange, resolveCellMark, resolvePropertyChange } from "./properties.js";
 
@@ -174,32 +173,109 @@ export class Resolver {
     if (table !== null && isAttached(this.index, table)) this.touched.add(table);
   }
 
-  private resolveMark(mark: XmlElement): void {
-    const paragraph = closest(mark, "w:p");
-    if (paragraph === null) return;
-    if (this.keeps(mark)) {
-      remove(mark);
-      pruneParagraphProps(paragraph);
-      this.dirty(paragraph);
-      return;
+  /**
+   * Resolves the paragraph marks, `marks` ordered from the end of the
+   * document. A kept mark is removed. A paragraph whose mark goes joins the
+   * paragraph after it; a run of such paragraphs is joined in one pass
+   * (`joinParagraphChain`), so a long chain of deleted breaks costs linear
+   * work. A paragraph whose mark goes with no paragraph after it stays, or
+   * goes when it is empty and its container keeps a paragraph without it.
+   */
+  private resolveMarks(marks: readonly XmlElement[]): void {
+    const dropped: XmlElement[] = [];
+    const seen = new Set<XmlElement>();
+    for (const mark of marks) {
+      if (!isAttached(this.index, mark)) continue;
+      const paragraph = closest(mark, "w:p");
+      if (paragraph === null) continue;
+      if (this.keeps(mark)) {
+        remove(mark);
+        pruneParagraphProps(paragraph);
+        this.dirty(paragraph);
+      } else if (!seen.has(paragraph)) {
+        seen.add(paragraph);
+        dropped.push(paragraph);
+      }
     }
-    // The mark goes, and with it every other pending change of the mark.
-    const record = this.index.blockOf(paragraph);
-    const next = record === null ? null : nextContentBlock(this.index, record);
-    clearMarkRevisions(paragraph);
-    if (record !== null && next !== null && next.type === "paragraph") {
-      const survivor = mergeParagraphs(this.index, paragraph, next.element, { survivor: "auto" });
-      this.touched.add(survivor);
-      return;
+    if (dropped.length === 0) return;
+
+    // Everything is read from one state of the tree, before the joins change it.
+    const byContainer = new Map<XmlElement, BlockRecord[]>();
+    const hasText = new Map<XmlElement, boolean>();
+    for (const paragraph of dropped) {
+      const record = this.index.blockOf(paragraph);
+      if (record === null) {
+        clearMarkRevisions(paragraph);
+        this.dirty(paragraph);
+        continue;
+      }
+      hasText.set(paragraph, this.index.scan(paragraph).text.length > 0);
+      if (!byContainer.has(record.container)) byContainer.set(record.container, contentSiblings(this.index, record));
     }
-    this.dirty(paragraph);
-    if (record === null || sectionBreakOf(paragraph) !== null || this.index.scan(paragraph).text.length > 0) return;
-    // An empty paragraph whose mark went has nothing to join: it goes, unless its container needs it.
-    const current = this.index.blockOf(paragraph);
-    if (current === null) return;
-    const previous = previousContentBlock(this.index, current);
-    const following = nextContentBlock(this.index, current);
-    if (following !== null || (previous !== null && previous.type === "paragraph")) removeBlock(this.index, current);
+    const textOf = (paragraph: XmlElement): boolean => hasText.get(paragraph) === true;
+
+    for (const siblings of byContainer.values()) {
+      // Runs of paragraphs whose marks go, from the end: joining them one by one went from the end too.
+      for (let stop = siblings.length; stop > 0; ) {
+        const last = siblings[stop - 1] as BlockRecord;
+        if (last.type !== "paragraph" || !hasText.has(last.element)) {
+          stop -= 1;
+          continue;
+        }
+        let first = stop - 1;
+        while (first > 0) {
+          const previous = siblings[first - 1] as BlockRecord;
+          if (previous.type !== "paragraph" || !hasText.has(previous.element)) break;
+          first -= 1;
+        }
+        const run = siblings.slice(first, stop).map((record) => record.element);
+        const after = siblings[stop] ?? null;
+        const before = siblings[first - 1] ?? null;
+        this.resolveRun(run, after, before, textOf);
+        stop = first;
+      }
+    }
+  }
+
+  /** Joins one run of paragraphs whose marks go; `after` and `before` are the blocks around it. */
+  private resolveRun(
+    run: XmlElement[],
+    after: BlockRecord | null,
+    before: BlockRecord | null,
+    hasText: (paragraph: XmlElement) => boolean,
+  ): void {
+    for (const paragraph of run) clearMarkRevisions(paragraph);
+    let chain = run;
+    if (after !== null && after.type === "paragraph") {
+      chain = [...run, after.element];
+    } else {
+      // No paragraph follows: an empty paragraph goes when something else is left around it.
+      let end = run.length - 1;
+      while (end >= 0) {
+        const paragraph = run[end] as XmlElement;
+        this.dirty(paragraph);
+        if (sectionBreakOf(paragraph) !== null || hasText(paragraph)) break;
+        const previousIsParagraph = end > 0 || (before !== null && before.type === "paragraph");
+        if (after === null && !previousIsParagraph) break;
+        const parent = elementParent(paragraph);
+        // Bookmarks, comment anchors and open fields in it move to the nearest paragraph that stays.
+        this.dirty(rescueAnchors(paragraph));
+        remove(paragraph);
+        this.dirty(parent);
+        end -= 1;
+      }
+      chain = run.slice(0, end + 1);
+    }
+    if (chain.length < 2) return;
+    const parents = new Set<XmlElement>();
+    for (const paragraph of chain) {
+      const parent = elementParent(paragraph);
+      if (parent !== null) parents.add(parent);
+    }
+    const survivor = joinParagraphChain(chain, hasText);
+    for (const parent of parents) this.dirty(parent);
+    this.dirty(survivor);
+    this.touched.add(survivor);
   }
 
   run(): void {
@@ -225,7 +301,7 @@ export class Resolver {
     }
     for (const element of this.cells) if (isAttached(index, element)) this.resolveCell(element);
     for (const element of this.rows) if (isAttached(index, element)) this.resolveRow(element);
-    for (const { mark } of marks) if (isAttached(index, mark)) this.resolveMark(mark);
+    this.resolveMarks(marks.map(({ mark }) => mark));
     if (this.moveNames.size > 0) this.removeMoveMarkers(this.moveNames);
   }
 

@@ -279,4 +279,56 @@ describe("a paragraph break deleted in an input", () => {
     expect(alignments(document)).toEqual(alignments(accepted));
     expect(alignments(document)).toEqual(["right"]);
   });
+
+  it("keeps a bookmark that starts inside a pending deletion and ends outside it", async () => {
+    const deletion = `<w:del w:id="92" w:author="${AUTHOR}" w:date="2027-01-01T00:00:00Z"><w:bookmarkStart w:id="7" w:name="spot"/><w:r><w:delText>gone </w:delText></w:r></w:del>`;
+    const tracked = await buildDocx({ body: p(r("Keep ") + deletion + r("here") + `<w:bookmarkEnd w:id="7"/>`) });
+    const { document, summary } = await compareDocxDetailed(tracked, tracked, OPTIONS);
+    expect(summary.identical).toBe(true);
+    const xml = await (await reopen(document)).package.getPartText("/word/document.xml");
+    expect(xml).toMatch(/<w:bookmarkStart w:id="7" w:name="spot"\/>/);
+    expect(xml).toMatch(/<w:bookmarkEnd w:id="7"\/>/);
+  });
+
+  it("joins a paragraph across a content control the way accepting does", async () => {
+    const sdt = (content: string): string => `<w:sdt><w:sdtPr><w:id w:val="5"/></w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
+    const tracked = await buildDocx({ body: p(r("Before the control"), deletedMark) + sdt(p(r(" and inside it"))) + p(r("After")) });
+    const accepted = await openDocx(tracked);
+    accepted.acceptRevisions("all");
+    const { document, summary } = await compareDocxDetailed(tracked, tracked, OPTIONS);
+    expect(summary.identical).toBe(true);
+    expect(document.listRevisions()).toEqual([]);
+    expect(document.getPlainText()).toBe(accepted.getPlainText());
+    expect(document.getPlainText()).toBe("Before the control and inside it\nAfter\n");
+  });
+
+  it("joins a long chain of deleted breaks without moving the joined text again at every break", async () => {
+    // Joining pair by pair moved the growing paragraph at every break: about 3.5 s for this chain, against well under 0.5 s now.
+    const count = 2_000;
+    const chain = Array.from({ length: count }, (_, at) => p(r(`w${at} `), at < count - 1 ? deletedMark : "")).join("");
+    const tracked = await buildDocx({ body: chain });
+    const expected = `${Array.from({ length: count }, (_, at) => `w${at} `).join("")}\n`;
+    const started = performance.now();
+    const { document, summary } = await compareDocxDetailed(tracked, tracked, OPTIONS);
+    const accepted = await openDocx(tracked);
+    accepted.acceptRevisions("all");
+    const elapsed = performance.now() - started;
+    expect(summary.identical).toBe(true);
+    expect(document.getPlainText()).toBe(expected);
+    expect(accepted.getPlainText()).toBe(expected);
+    expect(elapsed).toBeLessThan(2_500);
+  }, 30_000);
+});
+
+describe("a document compared with itself", () => {
+  const fixtures = ["basic.docx", "contract.docx", "contract-v2.docx", "tracked.docx", "table.docx", "footnotes-headers.docx", "numbering.docx", "links-fields.docx", "unicode.docx", "comments.docx"];
+  it.each(fixtures)("%s has no revisions and accepts to its own accepted text", async (name) => {
+    const bytes = loadFixture(name);
+    const accepted = await openDocx(bytes);
+    accepted.acceptRevisions("all");
+    const document = await compareDocx(bytes, bytes, OPTIONS);
+    expect(document.listRevisions()).toEqual([]);
+    document.acceptRevisions("all");
+    expect(document.getPlainText()).toBe(accepted.getPlainText());
+  });
 });
