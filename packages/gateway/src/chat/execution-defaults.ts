@@ -49,6 +49,15 @@ export async function writeChatExecutionDefault(
       SET project_id = EXCLUDED.project_id, worktree_id = EXCLUDED.worktree_id, updated_at = now()`.execute(db);
 }
 
+/** Remove the owner's Chat default worktree; turns without a root then run in the Project folder. */
+export async function clearChatExecutionDefault(db: QueryExecutorProvider, owner: ChatOwner, chatId: string): Promise<void> {
+  CanonicalChatIdSchema.parse(chatId);
+  await sql`DELETE FROM chat_execution_defaults AS defaults
+    USING chats
+    WHERE defaults.chat_id = ${chatId} AND chats.id = defaults.chat_id
+      AND chats.owner_type = ${owner.type} AND chats.owner_id = ${owner.ownerId}`.execute(db);
+}
+
 /** The owner's Chat default worktree, or null when none applies to its current Project. */
 export async function readChatExecutionDefault(
   db: QueryExecutorProvider, owner: ChatOwner, chatId: string,
