@@ -12,6 +12,7 @@ import { AgentSlot } from "./AgentSlot";
 import type { AgentHighlight, AgentSlotPanelProps } from "./agentSlotTypes";
 import { CalendarMain } from "./CalendarMain";
 import { CalendarRail } from "./CalendarRail";
+import { CalendarSheet } from "./CalendarSheet";
 import { CalendarToolbar } from "./CalendarToolbar";
 import { calendarIndex } from "./colors";
 import { ConfirmGuestChange } from "./ConfirmGuestChange";
@@ -146,20 +147,22 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
     if (selected) void store.respond(selected.id, response);
   }
 
+  // The composer and the agent are transient, so they open as a sheet over the
+  // grid rather than as the frame's side column, which would narrow the grid.
   // The agent panel stays mounted (hidden) while the composer covers it, so
   // its answers are still there to pick another time from after Cancel.
-  const rightPanel = state.draft || agentOpen
+  const sheet = state.draft || agentOpen
     ? (
-      <>
+      <CalendarSheet label={state.draft ? "Event composer" : "Agent"}>
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
             <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} />
           </div>
         )}
-      </>
+      </CalendarSheet>
     )
-    : undefined;
+    : null;
   const pendingCount = state.pendingEventIds.length;
 
   return (
@@ -190,8 +193,6 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
         })}
         leftRail={<CalendarRail state={state} onPickDay={(day) => store.goToDate(day)} onToggle={(id, visible) => store.setCalendarVisible(id, visible)} />}
         leftRailLabel="Calendars"
-        rightPanel={rightPanel}
-        rightPanelLabel={state.draft ? "Event composer" : "Agent"}
         statusBar={(
           <>
             <span>Time zone: {state.timeZone} ({formatZoneShort(state.timeZone, currentTime)})</span>
@@ -200,23 +201,26 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
           </>
         )}
       >
-        <CalendarMain
-          store={store}
-          state={state}
-          now={currentTime}
-          calendarsById={calendarsById}
-          isEditable={isEditable}
-          onOpenEvent={openEvent}
-          onCreate={(day, start, end) => {
-            setSelectedId(null);
-            store.openDraftForGrid(day, start, end);
-          }}
-          onChangeTime={changes.changeTime}
-          onProposal={onProposal}
-          onPickDay={pickDay}
-          onNewEvent={openNew}
-          marker={state.draft ? null : marker}
-        />
+        <div className="cal-stage">
+          <CalendarMain
+            store={store}
+            state={state}
+            now={currentTime}
+            calendarsById={calendarsById}
+            isEditable={isEditable}
+            onOpenEvent={openEvent}
+            onCreate={(day, start, end) => {
+              setSelectedId(null);
+              store.openDraftForGrid(day, start, end);
+            }}
+            onChangeTime={changes.changeTime}
+            onProposal={onProposal}
+            onPickDay={pickDay}
+            onNewEvent={openNew}
+            marker={state.draft ? null : marker}
+          />
+          {sheet}
+        </div>
       </AppFrame>
       {selected && (
         <EventPopover
