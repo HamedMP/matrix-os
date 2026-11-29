@@ -195,11 +195,16 @@ export const SheetProposeEditsRequestSchema = z.strictObject({
   ifVersion: OfficeVersionSchema.optional(),
 });
 export const SheetPathRequestSchema = z.strictObject({ path: OfficeXlsxPathSchema });
+/**
+ * Change ids start again at c1 once every change is resolved and the journal is
+ * removed, so a list of ids only names the changes of the version it was listed
+ * at: `ifVersion` is required with ids, and a newer file answers `version_conflict`.
+ */
 export const SheetResolveChangesRequestSchema = z.strictObject({
   path: OfficeXlsxPathSchema,
   ids: IdsOrAll,
   ifVersion: OfficeVersionSchema.optional(),
-});
+}).refine((value) => value.ids === "all" || value.ifVersion !== undefined, { message: "Give ifVersion with change ids" });
 
 export type DocumentDescribeRequest = z.input<typeof DocumentDescribeRequestSchema>;
 export type DocumentReadTextRequest = z.input<typeof DocumentReadTextRequestSchema>;

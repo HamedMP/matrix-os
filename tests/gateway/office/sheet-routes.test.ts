@@ -243,7 +243,25 @@ describe("sheet changes list, accept and reject", () => {
 
   it("answers an unknown change id with stale_reference", async () => {
     const path = await h.copyFixture("model.xlsx");
-    const response = await h.post("/sheets/changes/accept", { path, ids: ["c-unknown"] });
+    const proposed = SheetProposeEditsReplySchema.parse(await json(await proposeRevenueFix(path)));
+    const response = await h.post("/sheets/changes/accept", { path, ids: ["c-unknown"], ifVersion: proposed.version });
     expect(response.status).toBe(409);
+  });
+
+  it("requires the listed version with specific change ids, since ids start again once a journal is cleared", async () => {
+    const path = await h.copyFixture("model.xlsx");
+    await proposeRevenueFix(path);
+    const listed = SheetChangesListReplySchema.parse(await json(await h.post("/sheets/changes/list", { path })));
+    for (const route of ["/sheets/changes/accept", "/sheets/changes/reject"]) {
+      expect((await h.post(route, { path, ids: [listed.changes[0]!.id] })).status, route).toBe(400);
+    }
+    // Every change resolved and saved: the journal goes, and the next proposal numbers from c1 again.
+    await h.post("/sheets/changes/reject", { path, ids: "all" });
+    const next = SheetProposeEditsReplySchema.parse(await json(await proposeRevenueFix(path)));
+    const stale = await h.post("/sheets/changes/accept", { path, ids: [listed.changes[0]!.id], ifVersion: listed.version });
+    expect(stale.status).toBe(409);
+    const saved = await h.xlsx(path);
+    expect(saved.listChanges().length).toBeGreaterThan(0);
+    expect(next.version).not.toBe(listed.version);
   });
 });
