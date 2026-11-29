@@ -155,6 +155,16 @@ describe("board event log, long-poll and socket", () => {
     expect(await readBoardEvents(db, board, { limit: 10 })).toEqual({ events: [], cursor: "5" });
   });
 
+  // Fault detected (review): the oldest-cursor check and the page read were separate queries, so a
+  // prune between them returned later events, or an empty page, without `missed`.
+  it("reports missed from the page itself when retention removed every event", async () => {
+    await tasks.board.post(as(owner), undefined, { channel: "dev", text: "Gone" });
+    await db.deleteFrom("board_events").execute();
+    const board = await tasks.board.resolveBoard(OWNER, undefined);
+    expect(await readBoardEvents(db, board, { after: "0", limit: 10 })).toEqual({ events: [], cursor: "2", missed: true });
+    expect(await readBoardEvents(db, board, { after: "2", limit: 10 })).toEqual({ events: [], cursor: "2" });
+  });
+
   it("reports missed when the cursor is older than the retained window", async () => {
     await tasks.board.post(as(owner), undefined, { channel: "dev", text: "Old" });
     clock += 31 * 24 * 60 * 60_000;

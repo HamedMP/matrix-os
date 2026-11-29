@@ -37,21 +37,13 @@ export async function readBoardEvents(
 ): Promise<BoardEventsPage> {
   const latest = String(board.last_cursor);
   if (options.after === undefined) return { events: [], cursor: latest };
-  let after = BigInt(options.after);
-  let missed = false;
-  const oldest = await db.selectFrom("board_events").select((eb) => eb.fn.min("cursor").as("cursor"))
-    .where("board_id", "=", board.id).executeTakeFirst();
-  const oldestCursor = oldest?.cursor == null ? null : BigInt(String(oldest.cursor));
+  const after = BigInt(options.after);
   if (after > BigInt(latest)) boardFail("invalid_input");
-  if (oldestCursor !== null && after < oldestCursor - 1n) {
-    missed = true;
-    after = oldestCursor - 1n;
-  } else if (oldestCursor === null && after < BigInt(latest)) {
-    missed = true;
-    after = BigInt(latest);
-  }
   const rows = await db.selectFrom("board_events").selectAll().where("board_id", "=", board.id)
     .where("cursor", ">", String(after) as never).orderBy("cursor").limit(options.limit).execute();
+  // Cursors are gapless, so the gap is read from this one page: a first row past `after + 1`, or no
+  // rows although `latest` is ahead, means retention removed events. One query cannot race a prune.
+  const missed = rows.length > 0 ? BigInt(String(rows[0]!.cursor)) > after + 1n : after < BigInt(latest);
   const events = rows.map((row): BoardEvent => ({
     cursor: String(row.cursor),
     type: row.type as BoardEvent["type"],
@@ -63,7 +55,7 @@ export async function readBoardEvents(
     ...(row.thread_id ? { threadId: row.thread_id } : {}),
     ...(row.payload && Object.keys(row.payload as object).length ? { payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as Record<string, unknown> } : {}),
   }));
-  const cursor = events.at(-1)?.cursor ?? String(after);
+  const cursor = events.at(-1)?.cursor ?? (missed ? latest : String(after));
   return { events: events.filter((event) => eventMatches(event, options)), cursor, ...(missed ? { missed: true } : {}) };
 }
 
