@@ -62,7 +62,9 @@ describe("task chats over the owner chat store", () => {
   });
   afterEach(async () => { await chatRepository.kysely.destroy(); });
 
-  const install = () => chatRepository.setProjectChatHook(createProjectChatHook({ repository: tasks, projects }));
+  const install = () => chatRepository.setProjectChatHook(createProjectChatHook({
+    repository: tasks, projects, moved: (ownerId, chatId, from) => service.noteMoved(ownerId, chatId, from),
+  }));
   const createChat = (requestId: string, projectId?: string, title = "Fix the login page") =>
     createCanonicalChatService(chatRepository).create(CHAT_OWNER, { clientRequestId: requestId, title, ...(projectId ? { projectId } : {}) });
   const taskFor = (chatId: string) => tasks.findByChatAny(OWNER.id, chatId);
@@ -154,6 +156,35 @@ describe("task chats over the owner chat store", () => {
     expect(left?.archived_at).not.toBeNull();
   });
 
+  // Faults detected: a move left comments on the old board, only the new board heard about
+  // it, and deleting a chat after it left its project kept the card.
+  it("moves comments with the task, tells the old board, and deletes a detached chat's task", async () => {
+    install();
+    const created = await createChat("req_move_comments", "proj_demo");
+    const task = (await taskFor(created.chat.id))!;
+    await service.addComment(CALLER, "board-demo", task.id, "Keep me");
+    let chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: "proj_other" });
+    events.length = 0;
+    await service.chatChanged(OWNER, created.chat.id, "chat.updated");
+    expect(events).toEqual([{ type: "task.deleted", taskId: task.id }, { type: "task.updated", taskId: task.id }]);
+    const comments = await service.listComments(CALLER, "other-work", task.id, undefined, 50);
+    expect(comments.comments.map((comment) => comment.body)).toEqual(["Keep me"]);
+
+    chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: null });
+    await chatRepository.hardDelete(CHAT_OWNER, { chatId: created.chat.id, clientRequestId: "req_delete_detached" });
+    expect((await taskFor(created.chat.id))?.deleted_at).not.toBeNull();
+  });
+
+  // Fault detected: chat titles can be longer than the old task limit, and the whole chat create rolled back.
+  it("keeps a bounded copy of a long chat title", async () => {
+    install();
+    const long = "L".repeat(200);
+    const created = await createCanonicalChatService(chatRepository).create(CHAT_OWNER, { clientRequestId: "req_long", title: long, projectId: "proj_demo" });
+    expect((await taskFor(created.chat.id))?.title).toBe(long);
+  });
+
   it("deletes both sides together", async () => {
     install();
     const viaChat = await createChat("req_delete_chat", "proj_demo");
@@ -184,6 +215,10 @@ describe("task chats over the owner chat store", () => {
     const legacy = await tasks.createTask({ ownerId: OWNER.id, projectId: "proj_demo" }, {
       id: "task_legacy", title: "From the old task list", clientRequestId: "req_legacy", payloadHash: "0".repeat(64),
     }, "system:import");
+    const archivedLegacy = await tasks.createTask({ ownerId: OWNER.id, projectId: "proj_demo" }, {
+      id: "task_legacy_old", title: "Archived import", clientRequestId: "req_legacy_old", payloadHash: "1".repeat(64),
+    }, "system:import");
+    await tasks.setArchived({ ownerId: OWNER.id, projectId: "proj_demo" }, archivedLegacy.row.id, true, "system:import");
     install();
 
     const { tasks: listed } = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: true });
@@ -193,11 +228,14 @@ describe("task chats over the owner chat store", () => {
     expect(listed.find((task) => task.chatId === archived.chat.id)?.archivedAt).not.toBeNull();
     const linked = listed.find((task) => task.id === legacy.row.id)!;
     expect(linked.chatId).toMatch(/^chat_/);
-    expect(await chatRow(linked.chatId!)).toMatchObject({ title: "From the old task list", project_id: "proj_demo" });
+    expect(await chatRow(linked.chatId!)).toMatchObject({ title: "From the old task list", project_id: "proj_demo", lifecycle: "active" });
+    // Fault detected: the archived task's chat was created active and archived in a second transaction.
+    const archivedTask = listed.find((task) => task.id === archivedLegacy.row.id)!;
+    expect(await chatRow(archivedTask.chatId!)).toMatchObject({ lifecycle: "archived" });
     expect((await tasks.getBoard({ ownerId: OWNER.id, projectId: "proj_demo" }))?.chats_linked_at).not.toBeNull();
 
     const again = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: true });
-    expect(again.tasks).toHaveLength(4);
+    expect(again.tasks).toHaveLength(5);
   });
 
   it("moves a Backlog task to In progress when its chat's first turn is accepted, and only then", async () => {
