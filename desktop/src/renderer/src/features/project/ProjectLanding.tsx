@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { FolderOpen, PencilEditIcon } from "@renderer/lib/hugeicons";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
-import { ProjectConversationList, useMinuteClock } from "@matrix-os/ui";
+import { ProjectConversationList, useMinuteClock, ProjectSetupEntry, useProjectSetupLaunch } from "@matrix-os/ui";
 import { ProjectViewSwitch, type ProjectHomeView } from "@matrix-os/ui/project-board";
 import type { CanonicalChatClient, CanonicalChatEventSource } from "../../lib/canonical-chat-client";
 import { DesktopProjectAgentContext } from "./DesktopProjectAgentContext";
@@ -43,7 +43,10 @@ export function ProjectLanding({ project, children, showMetadata = true, records
   const projectSlug = project.slug;
   const projectId = project.id;
   useEffect(() => () => endComposerRequest({ slug: projectSlug, id: projectId }), [projectSlug, projectId]);
-  const board = showMetadata && view === "board";
+  // A requested project setup takes the page to its chat; the overview steps aside meanwhile.
+  const setupLaunch = useProjectSetupLaunch();
+  const showOverview = showMetadata && !setupLaunch?.requested;
+  const board = showOverview && view === "board";
   const list = conversationListState(records, useProjectLandingChats(project, client, eventSource, active && !board));
   const actions = useProjectActions(project);
   const editButtonRef = useRef<HTMLButtonElement>(null);
@@ -60,9 +63,10 @@ export function ProjectLanding({ project, children, showMetadata = true, records
     {/* The full-width scroller reserves a gutter on both edges, so a growing chat
         list never shifts the layout and its centred column lines up with the
         composer below, which keeps its full width. */}
-    {showMetadata && !board ? <header className="min-h-0 w-full flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+    {showOverview && !board ? <header className="min-h-0 w-full flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
       <div className={`${PROJECT_LANDING_CONTENT_CLASS} pb-2 pt-[52px]`}>
         {header}
+        {setupLaunch ? <ProjectSetupEntry onStart={setupLaunch.request} /> : null}
         <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[18px]" style={{ color: "var(--text-tertiary)" }}>{project.description || "No description yet."}</p>
         <DesktopProjectAgentContext projectId={project.id}
           projectSlug={project.slug} filesPending={actions.pending} onOpenFiles={() => actions.showInFiles(true)} />
@@ -74,7 +78,7 @@ export function ProjectLanding({ project, children, showMetadata = true, records
         shrink for scrollable provider guidance in a short window. It stays
         mounted, hidden, behind the Board so switching back keeps it. */}
     {chatId && !board ? <DesktopChatTicketBar key={`${project.slug}/${chatId}`} project={project} chatId={chatId} /> : null}
-    <div hidden={board} className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showMetadata ? "shrink" : "flex-1"}`}>{children}</div>
+    <div hidden={board} className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showOverview ? "shrink" : "flex-1"}`}>{children}</div>
     {actions.dialog === "edit" ? <ProjectEditDialog project={project} returnFocusRef={editButtonRef} pending={actions.pending} error={actions.error} onClose={() => actions.setDialog(null)} onSave={actions.update} /> : null}
   </div>;
 }
