@@ -363,8 +363,16 @@ export class ProjectTaskRepository {
 
   /** Backfilled chat: Done, or In progress while its agent runs or waits (see `backfillStatus`); title and archived state copied. */
   async insertBackfilledInside(trx: ProjectTaskTrx, scope: TaskScope, chat: BackfillChat): Promise<TaskRow | undefined> {
+    // Reread the chat under a lock: one deleted or moved since it was listed gets no task here.
+    const current = await sql<{ title: string; lifecycle: "active" | "archived" }>`
+      SELECT title, lifecycle FROM chats
+      WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${scope.ownerId} AND project_id = ${scope.projectId}
+      FOR UPDATE`.execute(trx);
+    const live = current.rows[0];
+    if (!live) return undefined;
     const existing = await this.findByChat(trx, scope.ownerId, chat.id, true);
     if (existing) return undefined;
+    chat = { ...chat, title: live.title, lifecycle: live.lifecycle };
     return this.insertTaskInside(trx, scope, {
       id: `task_${randomUUID()}`, chatId: chat.id, title: clip(chat.title.trim() || "Untitled chat", TASK_LIMITS.title),
       status: backfillStatus(chat.runStatus), archived: chat.lifecycle === "archived",
@@ -548,6 +556,8 @@ export class ProjectTaskRepository {
       updated_at: at, revision: sql<number>`revision + 1`,
     }).where("owner_id", "=", row.owner_id).where("id", "=", row.id).returningAll().executeTakeFirstOrThrow();
     await trx.updateTable("project_task_activity").set({ project_id: to.projectId })
+      .where("owner_id", "=", row.owner_id).where("task_id", "=", row.id).execute();
+    await trx.updateTable("project_task_comments").set({ project_id: to.projectId })
       .where("owner_id", "=", row.owner_id).where("task_id", "=", row.id).execute();
     await this.log(trx, to, row.id, actor, "moved", "Moved here with its chat from another project", at);
     return moved;
