@@ -25,7 +25,10 @@ export type TaskAgentStatus = z.infer<typeof TaskAgentStatusSchema>;
 // Identifiers and bounds.
 
 export const TASK_LIMITS = {
-  title: 160,
+  /** Stored and returned titles; tasks from before every task was a chat may be this long. */
+  title: 300,
+  /** New and edited titles, which are chat titles too. */
+  chatTitle: 160,
   description: 50_000,
   comment: 10_000,
   labels: 20,
@@ -64,7 +67,7 @@ export const TaskRankSchema = z.string().min(1).max(TASK_LIMITS.rank).regex(/^[0
 export const TaskLabelSchema = z.string().trim().min(1).max(TASK_LIMITS.label)
   .regex(/^[^\u0000-\u001f\u007f,]+$/, "labels cannot contain control characters or commas");
 
-export const TaskTitleSchema = z.string().trim().min(1).max(TASK_LIMITS.title);
+export const TaskTitleSchema = z.string().trim().min(1).max(TASK_LIMITS.chatTitle);
 export const TaskDescriptionSchema = z.string().max(TASK_LIMITS.description);
 export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
