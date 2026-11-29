@@ -21,6 +21,12 @@ export interface CellDelta {
   col: number;
   before: RawCell;
   after: RawCell;
+  /**
+   * What the cell's element held before the edit besides `before` (rich text
+   * runs, cell metadata), as the engine's `beforeMarkup` gave it; undo puts it
+   * back with `before`. Null or absent when there was nothing.
+   */
+  beforeMarkup?: string | null;
 }
 
 export interface BandCell {
@@ -104,8 +110,14 @@ function rewrittenWeight(rewritten: Rewritten): number {
   return rewritten.rewrites.length + rewritten.names.length;
 }
 
+function cellsWeight(deltas: readonly CellDelta[]): number {
+  let chars = 0;
+  for (const delta of deltas) chars += delta.beforeMarkup?.length ?? 0;
+  return deltas.length + Math.ceil(chars / FEATURE_CHARS_PER_CELL);
+}
+
 function stepWeight(step: HistoryStep): number {
-  if (step.kind === "cells") return step.deltas.length;
+  if (step.kind === "cells") return cellsWeight(step.deltas);
   if (step.kind === "axis" && !step.insert) return step.band.cells.length + step.band.rewrites.length + featureWeight(step.band.features) + 1;
   if (step.kind === "axis") return rewrittenWeight(step.rewritten) + featureWeight(step.features) + 1;
   if (step.kind === "accepted") return step.changes.length;
@@ -273,7 +285,10 @@ export function applyStep(internals: WorkbookInternals, step: HistoryStep, forwa
       return;
     case "cells":
       for (const delta of step.deltas) {
-        internals.writeRawCell(delta.sheet, { row: delta.row, col: delta.col }, forward ? delta.after : delta.before);
+        const address = { row: delta.row, col: delta.col };
+        // Redo writes the content the edit wrote; the engine drops the old runs again as the edit did.
+        if (forward) internals.writeRawCell(delta.sheet, address, delta.after);
+        else internals.writeRawCell(delta.sheet, address, delta.before, delta.beforeMarkup ?? null);
       }
       return;
     case "axis":

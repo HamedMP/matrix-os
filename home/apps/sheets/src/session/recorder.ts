@@ -3,7 +3,8 @@
  *
  * The recorder listens to the engine's cell mutations. Between `begin` and
  * `commit` every changed cell is kept once, with its content before the first
- * change and after the last. Structure and layout edits go through the
+ * change and after the last, and what its element held besides that content
+ * (rich text runs, cell metadata) before the first change. Structure and layout edits go through the
  * recorder's own methods, which make the change and note how to reverse it.
  *
  * A mutation that arrives outside a transaction (someone edited the workbook
@@ -114,7 +115,9 @@ export class Recorder {
       open.overflow = true;
       return;
     }
-    open.cells.set(key, { sheet: mutation.sheet, row: mutation.row, col: mutation.col, before: mutation.before, after: mutation.after });
+    // Read now: the engine changes the element once the listener returns.
+    const beforeMarkup = mutation.beforeMarkup?.() ?? null;
+    open.cells.set(key, { sheet: mutation.sheet, row: mutation.row, col: mutation.col, before: mutation.before, after: mutation.after, beforeMarkup });
   }
 
   begin(label: string): void {
@@ -138,7 +141,8 @@ export class Recorder {
   private flushCells(open: OpenTransaction): void {
     if (open.cells.size === 0) return;
     const deltas: CellDelta[] = [];
-    for (const delta of open.cells.values()) if (!sameRaw(delta.before, delta.after)) deltas.push(delta);
+    // A cell that ends with its first content may still have lost its rich text on the way: keep it to put that back.
+    for (const delta of open.cells.values()) if (!sameRaw(delta.before, delta.after) || (delta.beforeMarkup ?? null) !== null) deltas.push(delta);
     open.cells = new Map();
     if (deltas.length > 0) open.steps.push({ kind: "cells", deltas });
   }
