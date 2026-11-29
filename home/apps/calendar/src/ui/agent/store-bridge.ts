@@ -123,10 +123,14 @@ export function placeProposals(store: CalendarStore, proposals: readonly Proposa
   return store.receiveProposals(proposals, "agent");
 }
 
-/** Opens a draft from a proposal; when it was dismissed from the grid meanwhile, from its slot instead. */
-export function openProposalDraft(store: CalendarStore, proposal: Proposal): boolean {
-  if (store.getSnapshot().proposals.some((item) => item.id === proposal.id)) return store.openDraftFromProposal(proposal.id);
-  if (!openSlotDraft(store, { id: proposal.id, start: proposal.start, end: proposal.end }, proposal.attendees.map((item) => item.address))) return false;
-  if (proposal.title) store.patchDraft({ title: proposal.title });
-  return true;
+export type ProposalOpenResult = "opened" | "used" | "failed";
+
+/**
+ * Opens a draft from the proposal exactly as the answer offered it (times,
+ * title, guests, calendar, zone), whatever the grid holds now. A proposal
+ * whose draft was already saved as an event is not opened again.
+ */
+export function openProposalDraft(store: CalendarStore, proposal: Proposal): ProposalOpenResult {
+  if (store.wasProposalUsed(proposal.id)) return "used";
+  return store.openDraftFromProposal(proposal) ? "opened" : "failed";
 }

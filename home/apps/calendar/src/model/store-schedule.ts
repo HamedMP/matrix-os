@@ -118,7 +118,11 @@ export interface ScheduleActions {
   /** A click in the bar row or a month cell. */
   openAllDayDraft(startDay: DayKey, lastDay?: DayKey): boolean;
   openEditDraft(eventId: string): boolean;
-  openDraftFromProposal(proposalId: string): boolean;
+  /**
+   * Opens a draft from a proposal on the grid (by id), or from a proposal an
+   * answer kept (the object), using that object's own contents.
+   */
+  openDraftFromProposal(proposal: string | Proposal): boolean;
   patchDraft(patch: Partial<Pick<EventDraft, "title" | "location" | "descriptionText" | "calendarId">>): void;
   setDraftTimes(startWall: string, endWall: string, timeZone?: string): void;
   setDraftAllDay(allDay: boolean): void;
@@ -156,7 +160,12 @@ export interface ScheduleActions {
   clearProposals(source?: ProposalSource): void;
   /** Removes a proposal after it became an event (also deletes its stored row). */
   proposalUsed(proposalId: string): void;
+  /** True when a draft from this proposal id was saved as an event (the most recent `MAX_USED_PROPOSALS`). */
+  wasProposalUsed(proposalId: string): boolean;
 }
+
+/** How many used proposal ids are remembered; older ones are forgotten first. */
+export const MAX_USED_PROPOSALS = 200;
 
 export function createScheduleActions(ctx: StoreContext, persistence: CalendarPersistence): ScheduleActions {
   let busyToken = 0;
@@ -251,6 +260,9 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     }
   }
 
+  // Ids of proposals whose draft became an event, oldest first, capped at MAX_USED_PROPOSALS.
+  const usedProposals: string[] = [];
+
   function removeProposal(proposalId: string): void {
     const proposal = ctx.get().proposals.find((item) => item.id === proposalId);
     ctx.set((state) => ({ ...state, proposals: state.proposals.filter((item) => item.id !== proposalId) }));
@@ -292,12 +304,12 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       return open(draft, { mode: "edit", eventId, original: draft, repeat: eventRepeat(event) });
     },
 
-    openDraftFromProposal(proposalId) {
-      const proposal = ctx.get().proposals.find((item) => item.id === proposalId);
+    openDraftFromProposal(ref) {
+      const proposal = typeof ref === "string" ? ctx.get().proposals.find((item) => item.id === ref) : ref;
       if (!proposal) return false;
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
-      return open(draftFromProposal(proposal, draftBase), { proposalId });
+      return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id });
     },
 
     patchDraft(patch) {
@@ -410,7 +422,14 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     },
 
     dismissProposal: removeProposal,
-    proposalUsed: removeProposal,
+    proposalUsed(proposalId) {
+      removeProposal(proposalId);
+      usedProposals.push(proposalId);
+      if (usedProposals.length > MAX_USED_PROPOSALS) usedProposals.splice(0, usedProposals.length - MAX_USED_PROPOSALS);
+    },
+    wasProposalUsed(proposalId) {
+      return usedProposals.includes(proposalId);
+    },
 
     clearProposals(source) {
       ctx.set((state) => ({ ...state, proposals: source ? state.proposals.filter((item) => item.source !== source) : [] }));

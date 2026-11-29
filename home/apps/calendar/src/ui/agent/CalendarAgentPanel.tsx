@@ -62,11 +62,18 @@ const TITLES: Record<CalendarAgentAnswer["kind"], string> = {
 };
 
 const OPEN_FAILED = "Could not open the draft. Try again.";
+const PROPOSAL_USED = "This time is already on your calendar.";
+
+/** The chip the owner last clicked, in the answer it belongs to: two answers can name the same time. */
+interface ActiveChip {
+  entryId: string;
+  id: string;
+}
 
 export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className }: CalendarAgentPanelProps) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [busy, setBusy] = useState(false);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [active, setActive] = useState<ActiveChip | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const token = useRef(0);
   const counter = useRef(0);
@@ -104,8 +111,8 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
     setBusy(false);
   }, []);
 
-  const highlight = useCallback((target: CalendarHighlight) => {
-    setActiveId(target.id);
+  const highlight = useCallback((entryId: string, target: CalendarHighlight) => {
+    setActive({ entryId, id: target.id });
     store.goToDate(dayKeyAt(instantToMs(target.start), store.getSnapshot().timeZone));
     onHighlight?.(target);
   }, [onHighlight, store]);
@@ -128,14 +135,18 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
           answer={answer}
           proposals={entry.proposals}
           timeZone={store.getSnapshot().timeZone}
-          activeId={activeId}
+          activeId={active?.entryId === entry.id ? active.id : null}
           actions={{
-            highlight,
+            highlight: (target: CalendarHighlight) => highlight(entry.id, target),
             openDraft: () => opened(answer.kind === "draft" && openAgentDraft(store, answer.draft)),
             openSlot: (slot: SlotRef) => opened(answer.kind === "reschedule"
               ? openRescheduleDraft(store, answer.eventId, slot)
               : openSlotDraft(store, slot, answer.kind === "slots" ? answer.attendees : [])),
-            openProposal: (proposal: Proposal) => opened(openProposalDraft(store, proposal)),
+            openProposal: (proposal: Proposal) => {
+              const result = openProposalDraft(store, proposal);
+              if (result === "used") setNotice(PROPOSAL_USED);
+              else opened(result === "opened");
+            },
           }}
         />
       ),

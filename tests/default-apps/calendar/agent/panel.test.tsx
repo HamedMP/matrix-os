@@ -102,6 +102,69 @@ describe("CalendarAgentPanel", () => {
     expect(provider.calls.filter((call) => WRITES.includes(call.method))).toEqual([]);
   });
 
+  // Outcome: "Open draft" on an earlier answer opens the meeting that answer offered, even when a later answer offered the same time.
+  // Fault: proposal ids are only the start and end, so the earlier answer opens the later answer's title and guests.
+  it("opens each answer's own meeting when two answers offer the same time", async () => {
+    let calls = 0;
+    const { store, provider } = await setup(() => {
+      calls += 1;
+      return JSON.stringify(calls === 1
+        ? { intent: "propose_times", title: "Ana sync", attendees: ["ana@example.com"], durationMinutes: 60, count: 1 }
+        : { intent: "propose_times", title: "Bo sync", attendees: ["bo@example.com"], durationMinutes: 60, count: 1 });
+    });
+    ask("propose a time with Ana");
+    await screen.findByRole("article", { name: "Suggested times" });
+    ask("propose a time with Bo");
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "Suggested times" })).toHaveLength(2));
+    const [anaCard, boCard] = screen.getAllByRole("article", { name: "Suggested times" });
+    const anaOpen = within(anaCard).getByRole("button", { name: /^Open draft for / });
+    // Both answers offer the same slot.
+    expect(within(boCard).getByRole("button", { name: /^Open draft for / }).getAttribute("aria-label")).toBe(anaOpen.getAttribute("aria-label"));
+
+    fireEvent.click(anaOpen);
+    expect(store.getSnapshot().draft?.draft).toMatchObject({ title: "Ana sync", attendees: [{ address: "ana@example.com" }] });
+    store.closeDraft();
+
+    fireEvent.click(within(boCard).getByRole("button", { name: /^Open draft for / }));
+    expect(store.getSnapshot().draft?.draft).toMatchObject({ title: "Bo sync", attendees: [{ address: "bo@example.com" }] });
+    expect(provider.calls.filter((call) => WRITES.includes(call.method))).toEqual([]);
+  });
+
+  // Outcome: the earlier answer's time chip is not shown as Bo's proposal block, and only the clicked chip shows as pressed.
+  // Fault: the chip id names the later answer's block, so the grid focuses Bo's meeting and both answers' chips look selected.
+  it("keeps time chips of different answers apart", async () => {
+    let calls = 0;
+    const { store, onHighlight } = await setup(() => {
+      calls += 1;
+      return JSON.stringify({ intent: "propose_times", title: calls === 1 ? "Ana sync" : "Bo sync", attendees: [calls === 1 ? "ana@example.com" : "bo@example.com"], durationMinutes: 60, count: 1 });
+    });
+    ask("propose a time with Ana");
+    await screen.findByRole("article", { name: "Suggested times" });
+    ask("propose a time with Bo");
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "Suggested times" })).toHaveLength(2));
+    const [anaCard, boCard] = screen.getAllByRole("article", { name: "Suggested times" });
+    fireEvent.click(within(anaCard).getByRole("button", { name: /^Show / }));
+    const target = onHighlight.mock.calls[0][0];
+    expect(store.getSnapshot().proposals.some((proposal) => proposal.id === target.id)).toBe(false);
+    expect(within(anaCard).getByRole("button", { name: /^Show / }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(boCard).getByRole("button", { name: /^Show / }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  // Outcome: a suggested time already turned into an event is not drafted a second time.
+  // Fault: once the proposal left the grid, "Open draft" reopens it from its slot and the owner can send the meeting twice.
+  it("says so instead of reopening a suggested time that already became an event", async () => {
+    const { store, provider } = await setup(() => JSON.stringify({ intent: "propose_times", title: "Kickoff", attendees: ["ana@example.com"], durationMinutes: 60, count: 1 }));
+    ask("propose a time for a kickoff with Ana");
+    const card = await screen.findByRole("article", { name: "Suggested times" });
+    fireEvent.click(within(card).getByRole("button", { name: /^Open draft for / }));
+    expect(await store.saveDraft({ sendInvites: false })).toBe(true);
+    expect(provider.calls.filter((call) => call.method === "createEvent")).toHaveLength(1);
+
+    fireEvent.click(within(card).getByRole("button", { name: /^Open draft for / }));
+    expect(store.getSnapshot().draft).toBeNull();
+    expect(await screen.findByText("This time is already on your calendar.")).toBeTruthy();
+  });
+
   it("opens a reschedule as the event's edit draft at the chosen time", async () => {
     const { store, provider, onHighlight } = await setup((prompt) => JSON.stringify({ intent: "reschedule", event: aliasFor(prompt, "1:1 with Sam"), window: { type: "this_week" } }));
     ask("move my Thursday one-on-one to a slot we are both free");

@@ -144,7 +144,7 @@ describe("calendar agent: write requests only ever yield drafts or proposals", (
     expect(answer.proposals[0]).toMatchObject({
       source: "agent", title: "Kickoff", calendarId: "work", timeZone: "America/New_York", attendees: [{ address: "bo@example.com" }],
     });
-    expect(answer.proposals[0].id).toMatch(/^agent:\d+-\d+$/);
+    expect(answer.proposals[0].id).toMatch(/^agent:slot\.\d+-\d+\.[0-9a-f]{8}$/);
     expect(answer.proposals[0].rowId).toBeUndefined();
   });
 

@@ -154,4 +154,19 @@ describe("proposals", () => {
     expect(parseProposals({ proposals: many }, "assistant")).toHaveLength(MAX_PROPOSALS);
     expect(parseProposals(null, "agent")).toEqual([]);
   });
+
+  // Outcome: the same slot offered for two different meetings stays two proposals; a stored row keeps its own id.
+  // Fault: ids built from start and end alone make one meeting's proposal stand in for another's.
+  it("gives each meeting at the same slot its own stable id, apart from stored rows", () => {
+    const slot = { start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z" };
+    const [ana] = parseProposals([{ ...slot, title: "Ana sync", attendees: ["ana@example.com"] }], "agent");
+    const [bo] = parseProposals([{ ...slot, title: "Bo sync", attendees: ["bo@example.com"] }], "agent");
+    expect(ana.id).not.toBe(bo.id);
+    // Parsing the parsed proposal again (as the store does) keeps its id.
+    expect(parseProposals([ana], "agent")[0].id).toBe(ana.id);
+    const [row] = parseProposals([{ ...slot, id: ana.id.slice("agent:".length), title: "Ana sync" }], "agent");
+    expect(row.rowId).toBeUndefined();
+    const [stored] = parseProposals([{ ...slot, id: "row-1", title: "Ana sync" }], "agent");
+    expect(stored.id).toBe("agent:row-1");
+  });
 });

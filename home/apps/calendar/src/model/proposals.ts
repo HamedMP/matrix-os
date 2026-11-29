@@ -28,7 +28,11 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
 
 export interface Proposal {
-  /** `<source>:<id>`; stable for the same slot from the same source. */
+  /**
+   * `<source>:<row id>` for a stored row, else `<source>:slot.<start>-<end>.<hash>`
+   * where the hash covers the title, guests, note, calendar and zone. Two
+   * offers of the same slot for different meetings never share an id.
+   */
   id: string;
   source: ProposalSource;
   start: IsoInstant;
@@ -85,6 +89,23 @@ function validZone(value: unknown): string | undefined {
   }
 }
 
+/** FNV-1a over the proposal's contents, as 8 hex digits. */
+function contentHash(proposal: Omit<Proposal, "id">): string {
+  const text = JSON.stringify([
+    proposal.title,
+    proposal.attendees.map((attendee) => [attendee.address, attendee.name ?? "", attendee.optional === true]),
+    proposal.note,
+    proposal.calendarId ?? "",
+    proposal.timeZone ?? "",
+  ]);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
 function parseOne(item: unknown, source: ProposalSource): Proposal | null {
   if (!item || typeof item !== "object" || Array.isArray(item)) return null;
   const record = item as Record<string, unknown>;
@@ -96,7 +117,7 @@ function parseOne(item: unknown, source: ProposalSource): Proposal | null {
   if (endMs <= startMs || endMs - startMs > MAX_PROPOSAL_MS) return null;
   const ownId = typeof record.id === "string" && SAFE_ID.test(record.id) ? record.id : null;
   const proposal: Proposal = {
-    id: `${source}:${ownId ?? `${startMs}-${endMs}`}`,
+    id: "",
     source,
     start,
     end,
@@ -110,6 +131,8 @@ function parseOne(item: unknown, source: ProposalSource): Proposal | null {
   const timeZone = validZone(record.timeZone ?? record.time_zone);
   if (timeZone) proposal.timeZone = timeZone;
   if (ownId) proposal.rowId = ownId;
+  // "." is not allowed in a row id, so a generated id never matches a stored row's.
+  proposal.id = `${source}:${ownId ?? `slot.${startMs}-${endMs}.${contentHash(proposal)}`}`;
   return proposal;
 }
 
