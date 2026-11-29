@@ -185,6 +185,33 @@ describe("installed app window controller", () => {
     expect(controller.current(item.installId)).toBeNull();
   });
 
+  it("keeps at most one write in flight per install and then writes only the latest bounds", async () => {
+    const item = record();
+    const finishes: Array<() => void> = [];
+    const { controller, windows, saveBounds } = setup({
+      records: [item],
+      saveBounds: () => new Promise<void>((resolve) => { finishes.push(resolve); }),
+    });
+    await controller.openOrFocus(item.installId);
+    for (let step = 1; step <= 5; step += 1) {
+      windows[0]!.moveTo(step * 10, step * 10);
+      vi.advanceTimersByTime(500);
+    }
+    expect(saveBounds).toHaveBeenCalledOnce();
+    finishes[0]!();
+    await vi.waitFor(() => expect(saveBounds).toHaveBeenCalledTimes(2));
+    expect(saveBounds).toHaveBeenLastCalledWith(item.installId, { x: 50, y: 50, width: 900, height: 600 });
+    let drained = false;
+    const drain = controller.closeAll().then(() => { drained = true; });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+    finishes[1]!();
+    await vi.waitFor(() => expect(saveBounds).toHaveBeenCalledTimes(3));
+    finishes[2]!();
+    await drain;
+    expect(saveBounds).toHaveBeenLastCalledWith(item.installId, { x: 50, y: 50, width: 900, height: 600 });
+  });
+
   it("closes every window, waits for state saves, and refuses opens after dispose", async () => {
     const items = [record(), record()];
     let finishSave!: () => void;

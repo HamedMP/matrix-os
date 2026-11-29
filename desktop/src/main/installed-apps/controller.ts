@@ -43,7 +43,9 @@ export function createInstalledAppWindowController<W extends InstalledAppWindowL
   const open = new Map<string, W>();
   const pending = new Map<string, Promise<InstalledAppOpenResult>>();
   const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const saves = new Set<Promise<void>>();
+  // Keyed by installId, so both hold at most one entry per install record (capped at 64).
+  const saves = new Map<string, Promise<void>>();
+  const queuedBounds = new Map<string, Required<WindowBounds>>();
   let disposed = false;
 
   const live = (installId: string): W | null => {
@@ -57,12 +59,27 @@ export function createInstalledAppWindowController<W extends InstalledAppWindowL
     win.focus();
   };
 
+  // One write in flight per install; bounds that arrive meanwhile replace each
+  // other, and only the latest is written once the current write settles.
+  const write = (installId: string, bounds: Required<WindowBounds>): Promise<void> =>
+    options.saveBounds(installId, bounds)
+      .catch((error: unknown) => logFailure("could not persist window state", error))
+      .then(() => {
+        const next = queuedBounds.get(installId);
+        if (!next) return;
+        queuedBounds.delete(installId);
+        return write(installId, next);
+      });
+
   const save = (installId: string, win: W) => {
     const { x, y, width, height } = win.getBounds();
-    const write = options.saveBounds(installId, { x, y, width, height })
-      .catch((error: unknown) => logFailure("could not persist window state", error))
-      .finally(() => { saves.delete(write); });
-    saves.add(write);
+    const bounds = { x, y, width, height };
+    if (saves.has(installId)) {
+      queuedBounds.set(installId, bounds);
+      return;
+    }
+    const chain = write(installId, bounds).finally(() => { saves.delete(installId); });
+    saves.set(installId, chain);
   };
 
   const clearTimer = (installId: string) => {
@@ -155,7 +172,7 @@ export function createInstalledAppWindowController<W extends InstalledAppWindowL
     /** Closes every window and resolves once their window state is written. */
     async closeAll(): Promise<void> {
       closeEach(open.keys());
-      await Promise.all([...saves]);
+      await Promise.all([...saves.values()]);
     },
 
     /** Quit: no further opens; close windows and flush their state. */
