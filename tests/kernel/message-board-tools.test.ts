@@ -29,6 +29,13 @@ describe("kernel message board tools", () => {
     expect(impl.taskSettle).not.toHaveBeenCalled();
   });
 
+  // Fault detected (review): whitespace-only text reached the board services and saved blank posts.
+  it("refuses blank text the HTTP routes would refuse", async () => {
+    const impl = tools();
+    expect((await tool(impl, "board_post").handler({ channel: "dev", text: "   \n " })).isError).toBe(true);
+    expect(impl.post).not.toHaveBeenCalled();
+  });
+
   it("wraps board content read by the kernel as untrusted data", async () => {
     const result = await tool(tools(), "board_read").handler({ target: "dev" });
     expect(result.content[0]!.text).toContain("EXTERNAL_UNTRUSTED_CONTENT");

@@ -35,7 +35,7 @@ const Board = z.string().trim().min(1).max(64).optional();
 const MessageId = z.string().regex(/^msg_[A-Za-z0-9]{8,40}$/);
 const Channel = z.string().regex(/^[a-z0-9_-]{1,48}(?:\/[a-z0-9_-]{1,48}){0,7}$/).max(200);
 const Scope = z.union([z.literal("*"), Channel, z.string().regex(/^[a-z0-9_-]{1,48}(?:\/[a-z0-9_-]{1,48}){0,7}\/$/)]);
-const Text = z.string().min(1).max(10_000);
+const Text = z.string().min(1).max(10_000).refine((value) => value.trim().length > 0, "Empty message");
 /** The board's own label rules (count cap, no `|`, no surrounding spaces): tools must not bypass them. */
 const Labels = LabelsSchema.optional();
 const Profile = z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,31}$/).optional();

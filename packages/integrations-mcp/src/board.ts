@@ -15,7 +15,7 @@ const Board = z.string().trim().min(1).max(64).optional();
 const MessageId = z.string().regex(/^msg_[A-Za-z0-9]{8,40}$/);
 const Channel = z.string().regex(/^[a-z0-9_-]{1,48}(?:\/[a-z0-9_-]{1,48}){0,7}$/).max(200);
 const Scope = z.string().regex(/^(?:\*|[a-z0-9_-]{1,48}(?:\/[a-z0-9_-]{1,48}){0,7}\/?)$/).max(201);
-const Text = z.string().min(1).max(10_000);
+const Text = z.string().min(1).max(10_000).refine((value) => value.trim().length > 0, "Empty message");
 const Labels = LabelsSchema.optional();
 const LabelKeys = z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(20).optional();
 const Profile = z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,31}$/).optional();

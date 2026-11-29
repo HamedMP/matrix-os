@@ -116,3 +116,14 @@ it("reads a channel page larger than the response bound with long texts cut and 
     await f.close();
   }
 });
+
+it("refuses blank text before calling the gateway", async () => {
+  const fetcher = vi.fn<GatewayFetcher>(async () => Response.json({}));
+  const f = await connect(fetcher);
+  try {
+    expect((await f.client.callTool({ name: "board_post", arguments: { channel: "dev", text: "   " } })).isError).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
