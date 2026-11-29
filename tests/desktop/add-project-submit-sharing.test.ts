@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  openExistingProject,
-  submitClone,
-  submitExistingFolder,
-  type AddProjectSubmitContext,
-} from "../../desktop/src/renderer/src/features/board/add-project-submit";
+import { openExistingProject, submitClone, submitExistingFolder, type AddProjectSubmitContext } from "@matrix-os/ui";
+import { createDesktopAddProjectContext } from "../../desktop/src/renderer/src/features/board/add-project-adapter";
+import { useBoard } from "../../desktop/src/renderer/src/stores/board";
+import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { cloneProject } from "../../desktop/src/renderer/src/features/board/clone-project";
+import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
 import type { Project } from "../../desktop/src/renderer/src/stores/board";
 
 const existingProject: Project = {
@@ -16,15 +15,15 @@ const existingProject: Project = {
   localPath: "projects/existing",
 };
 
-function context(overrides: Partial<AddProjectSubmitContext> = {}): AddProjectSubmitContext {
+function context(overrides: Partial<AddProjectSubmitContext<Project>> = {}): AddProjectSubmitContext<Project> {
   return {
-    api: {} as AddProjectSubmitContext["api"],
-    runtimeSlot: "primary",
     getProjects: () => [existingProject],
     createProject: vi.fn(async () => null),
+    cloneProject: vi.fn(async () => ({ ok: false as const, message: "unused" })),
+    createFolder: vi.fn(async () => ({ ok: false as const, message: "unused" })),
     selectProject: vi.fn(async () => undefined),
     loadProjects: vi.fn(async () => true),
-    openTab: vi.fn(),
+    openProject: vi.fn(),
     isCurrent: () => true,
     setError: vi.fn(),
     close: vi.fn(),
@@ -44,7 +43,7 @@ describe("add-project sharing handoff", () => {
     finish();
     await submission;
     expect(ctx.close).toHaveBeenCalledOnce();
-    expect(ctx.openTab).toHaveBeenCalledWith({kind:"project",projectSlug:existingProject.slug,title:existingProject.name});
+    expect(ctx.openProject).toHaveBeenCalledWith(existingProject);
   });
 
   it("runs completion navigation after the normal Project tab is opened",async()=>{
@@ -52,7 +51,7 @@ describe("add-project sharing handoff", () => {
     const ctx=context({onProjectReady:vi.fn(async()=>complete)});
     await openExistingProject(ctx,existingProject.slug);
     expect(complete).toHaveBeenCalledOnce();
-    expect(vi.mocked(ctx.openTab).mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+    expect(vi.mocked(ctx.openProject).mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
   });
 
   it("preserves the canonical project ID returned by clone creation", async () => {
@@ -60,7 +59,7 @@ describe("add-project sharing handoff", () => {
       post: vi.fn(async () => ({
         project: { id: "proj_clone", slug: "clone", name: "Clone", kind: "github" },
       })),
-    } as unknown as AddProjectSubmitContext["api"];
+    } as unknown as ApiClient;
 
     const result = await cloneProject({
       api,
@@ -73,8 +72,12 @@ describe("add-project sharing handoff", () => {
 
   it("opens a successful GitHub import in the same project home used for setup", async () => {
     const project: Project = { id: "proj_clone", slug: "clone", name: "Clone", kind: "github" };
-    const api = { post: vi.fn(async () => ({ project })) } as unknown as AddProjectSubmitContext["api"];
-    const ctx = context({ api, getProjects: () => [project] });
+    const api = { post: vi.fn(async () => ({ project })) } as unknown as ApiClient;
+    const selectProject = vi.fn(async () => undefined);
+    useBoard.setState({ projects: [project], selectProject, loadProjects: vi.fn(async () => true) });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    const onCreatedProject = vi.fn();
+    const ctx = createDesktopAddProjectContext({ api, isCurrent: () => true, setError: vi.fn(), close: vi.fn(), onCreatedProject });
 
     await submitClone(ctx, {
       url: "https://github.com/octocat/Hello-World",
@@ -83,13 +86,9 @@ describe("add-project sharing handoff", () => {
       clientRequestId: "req_clone",
     });
 
-    expect(ctx.selectProject).toHaveBeenCalledExactlyOnceWith(api, project.slug);
-    expect(ctx.openTab).toHaveBeenCalledExactlyOnceWith({
-      kind: "project",
-      projectSlug: project.slug,
-      title: project.name,
-    });
-    expect(ctx.onCreatedProject).toHaveBeenCalledExactlyOnceWith(project);
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith(api, project.slug);
+    expect(useTabs.getState().tabs).toEqual([expect.objectContaining({ kind: "project", projectSlug: project.slug, title: project.name })]);
+    expect(onCreatedProject).toHaveBeenCalledExactlyOnceWith(project);
   });
 
   it("does not treat opening an already connected project as project creation", async () => {
