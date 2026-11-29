@@ -450,6 +450,15 @@ export class ProjectTaskRepository {
   }
 
   /** Respace a column's ranks in their current order when inserts have used up the room between them. */
+  /**
+   * A rank at the top of `status` for an automation move, chosen under the
+   * board lock and rebalancing the column when ranks run out, like a person's move.
+   */
+  async topRankInside(trx: ProjectTaskTrx, scope: TaskScope, status: TaskStatus, taskId: string): Promise<string> {
+    await this.lockBoard(trx, scope);
+    return this.rankBetweenNeighbours(trx, scope, status, taskId, undefined, undefined);
+  }
+
   private async rebalanceColumn(trx: ProjectTaskTrx, scope: TaskScope, status: TaskStatus): Promise<void> {
     const rows = await trx.selectFrom("project_tasks").select(["id"])
       .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId)
