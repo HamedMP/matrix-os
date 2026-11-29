@@ -6,10 +6,10 @@ import { createNativeAppOpenResolver } from "../embeds/native-app-open";
 import { fetchAppLaunchToken, resolveAppLaunchUrl } from "../embeds/app-launch";
 import { requestGateway } from "../embeds/gateway-request";
 import { createWebContentsView } from "../embeds/web-contents-view";
-import { appEmbedPartition } from "../embeds/embed-manager";
 import type { LocalStore } from "../persistence/local-store";
 import { fitWindowBoundsToWorkArea } from "../platform/window-bounds";
 import type { InstalledAppAuthSnapshot } from "./app-host";
+import { installedAppPartition } from "./account-scope";
 import { createInstalledAppBrowserWindow } from "./app-window";
 import type { createInstalledAppDeepLinks } from "./deep-link";
 import { createInstalledAppStore } from "./record-store";
@@ -64,7 +64,8 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
         });
         return createWebContentsView({
           window,
-          partition: appEmbedPartition(target.slug),
+          // The host opens a view only after the record's account scope matched the session.
+          partition: installedAppPartition(record.accountScope, target.slug),
           allowedOrigins: [auth.getGatewayOrigin()],
           onState,
           disableWakeLocks: true,
