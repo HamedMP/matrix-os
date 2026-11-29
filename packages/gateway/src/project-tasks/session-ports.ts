@@ -48,6 +48,8 @@ export interface GitPort {
 export interface TaskChatTransaction {
   /** The owner database transaction both stores share. */
   board: ProjectTaskTrx;
+  /** Lock the chat row; paired writes take it before touching the task. */
+  lock(ownerScope: OwnerScope, chatId: string): Promise<void>;
   rename(ownerScope: OwnerScope, chatId: string, title: string): Promise<void>;
   setArchived(ownerScope: OwnerScope, chatId: string, archived: boolean): Promise<void>;
   remove(ownerScope: OwnerScope, chatId: string, clientRequestId: string): Promise<void>;
