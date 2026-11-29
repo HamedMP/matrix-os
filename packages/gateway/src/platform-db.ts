@@ -1,3 +1,8 @@
+import { revokeGoogleConnectedAccount } from './google-data/revoke-connected-account.js';
+import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integrations/pipedream-attempts/store.js";
+import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
+import { createNativeGmailStore } from "./integrations/native-gmail/store.js";
+import type { NativeGmailStore } from "./integrations/native-gmail/types.js";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql, type InsertObject } from "kysely";
 import pg from "pg";
@@ -185,6 +190,9 @@ export type CustomMcpServerBrokerRow = CustomMcpServersTable;
 // ---------------------------------------------------------------------------
 
 export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApprovalStore {
+  googleData?: GooglePlatformServices;
+  nativeGmailStore?: NativeGmailStore;
+  pipedreamGmailAttempts?: PipedreamAttemptStore;
   migrate(): Promise<void>;
 
   createUser(input: CreateUserInput): Promise<UsersTable>;
@@ -300,7 +308,13 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     };
   }
 
+  const nativeGmailStore = createNativeGmailStore(kysely);
+  const pipedreamGmailAttempts = createPipedreamAttemptStore(kysely);
+  const googleData = createGooglePlatformServices(kysely);
   const db: PlatformDb = {
+    googleData,
+    nativeGmailStore,
+    pipedreamGmailAttempts,
     ...createCustomMcpApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
     ...createCustomMcpExternalApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
     async migrate(): Promise<void> {
@@ -488,6 +502,9 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_live ON custom_mcp_tool_approvals(lease_id, expires_at) WHERE status = 'pending'`.execute(kysely);
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_expiry ON custom_mcp_tool_approvals(expires_at)`.execute(kysely);
       await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_receipt ON custom_mcp_tool_approvals(receipt_hash) WHERE receipt_hash IS NOT NULL`.execute(kysely);
+      await nativeGmailStore.migrate();
+      await pipedreamGmailAttempts.migrate();
+      await googleData.migrate();
     },
 
     async createUser(input: CreateUserInput): Promise<UsersTable> {
@@ -612,19 +629,17 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async disconnectService(id: string): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status: "revoked" })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status:'revoked'}).where('id','=',id).execute();
+      });
     },
 
     async updateServiceStatus(id: string, status: ServiceStatus): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        if(status!=='active')await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status}).where('id','=',id).execute();
+      });
     },
 
     async updateAccountEmail(id: string, email: string): Promise<void> {
@@ -922,6 +937,8 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async destroy(): Promise<void> {
+      await googleData.close();
+      await pipedreamGmailAttempts.shutdown();
       await kysely.destroy();
       if (pool) {
         await pool.end();

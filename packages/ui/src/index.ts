@@ -1,6 +1,9 @@
 export { createChatDriveProjectClient, type ChatDriveProjectClient } from "./organization-drive/chat-project-client.js";
 export { useChatDriveProjects } from "./organization-drive/use-chat-drive-projects.js";
 export { Button } from "./Button.js";
+export { ChatUsagePanel } from "./chat-usage/ChatUsagePanel.js";
+export { createChatUsageClient, ChatUsageUnavailable, chatUsageGroups } from "./chat-usage/client.js";
+export type { ChatUsageClient, ChatUsagePolicy, ChatUsageSummary, ChatUsageGroup, ChatUsageMutation, ChatUsageRequest } from "./chat-usage/client.js";
 export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button.js";
 
 export { Card, CardHeader, CardTitle, CardContent, CardFooter } from "./Card.js";
@@ -431,3 +434,6 @@ export { ProjectSetupLaunchProvider, useProjectSetupLaunch } from "./chat/Projec
 export { projectSetupGenerationText, projectSetupGenerationResultId, projectSetupControlsMessageId, projectSetupDetailPresentation } from "./chat/project-setup-presentation.js";
 
 export { useProjectSetupMarkdownEdits, type ProjectSetupMarkdownState } from "./chat/ProjectSetupMarkdown.js";
+
+export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
+export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";

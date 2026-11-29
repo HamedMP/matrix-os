@@ -1,3 +1,6 @@
+import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { loadPilotCohortPolicy } from '@matrix-os/contracts';
+import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
@@ -7,7 +10,7 @@ import { createAccountDeletionRoutes } from './account-deletion/routes.js';
 import { recordSiteRecipientLifecycle } from './sites/account-lifecycle.js';
 import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
-import { registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
+import { createGmailOwnerSessionVerifier, registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -269,6 +272,7 @@ export function createApp(deps: {
   platformSecret?: string;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
+  gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
   previewPairs?: PreviewPairRoutesDeps;
@@ -308,8 +312,13 @@ export function createApp(deps: {
   freeTier?: { config: FreeTierConfig; provisioner?: FreeRuntimeProvisioner };
   env?: NodeJS.ProcessEnv;
 }) {
-  const { db, docker, orchestrator, clerkAuth, matrixProvisioner } = deps;
+  const { db, docker, orchestrator, matrixProvisioner } = deps;
   const appEnv = deps.env ?? process.env;
+  const pilotCohortPolicy = loadPilotCohortPolicy(appEnv);
+  if (pilotCohortPolicy.status === 'invalid' || (pilotCohortPolicy.status === 'enabled' && !deps.clerkAuth)) {
+    throw new Error('Pilot access configuration unavailable');
+  }
+  const clerkAuth = restrictClerkAuthToPilot(deps.clerkAuth, pilotCohortPolicy);
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !deps.customerVpsService;
   const platformSecret = deps.platformSecret ?? appEnv.PLATFORM_SECRET ?? '';
@@ -414,6 +423,9 @@ export function createApp(deps: {
     }
   });
 
+  app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
+    jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
+
   app.route('/', createAccountDeletionRoutes({service:deps.accountDeletion?.service,
     verify:async(token)=>{const result=await clerkAuth?.verify(token);return result?.authenticated?result.userId??null:null;},
     webhookSecret:appEnv.CLERK_USER_WEBHOOK_SIGNING_SECRET, publishableKey:appEnv.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
@@ -488,6 +500,7 @@ export function createApp(deps: {
       createAuthRoutes({
         db,
         clerkAuth,
+        pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
         supportIdentitySecret: appEnv.POSTHOG_CONVERSATIONS_IDENTITY_SECRET,
         platformUrl: deviceAuthPublicUrl,
@@ -741,8 +754,10 @@ export function createApp(deps: {
 
   const integrationDeletionGuard=createAccountDeletionMutationGuard({db,env:appEnv,resolveOwner:c=>c.get('platformUserId') as string|undefined});
   app.use('/api/integrations/*',(c,next)=>c.req.path==='/api/integrations/webhook/connected'
+    || isGmailOAuthCallback(c.req.method,c.req.path) || isGmailPipedreamCallback(c.req.method,c.req.path)
     || (c.req.method==='GET' && c.req.path==='/api/integrations/available') ? next() : integrationDeletionGuard(c,next));
   app.route('/api/integrations', deps.integrationRoutes ?? createUnavailableIntegrationRoutes());
+  if (deps.gmailLaunchRoutes) app.route('/auth', deps.gmailLaunchRoutes);
   app.route('/internal/containers/:handle/preview-drive', createPreviewDriveRoutes({
     db, platformSecret, integration: deps.previewDriveIntegration, env: appEnv,
   }));
@@ -758,6 +773,7 @@ export function createApp(deps: {
     db,
     platformSecret,
     internalIntegrationRoutes: deps.internalIntegrationRoutes,
+    verifyGmailOwnerSession: createGmailOwnerSessionVerifier(clerkAuth, platformJwtSecret),
     privatePreviewEligibility,
   });
   registerGetStartedBotNameRoutes(app, { db, platformSecret, env: appEnv });
