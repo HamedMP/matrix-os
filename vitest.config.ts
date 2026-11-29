@@ -84,6 +84,7 @@ export default defineConfig({
       "@matrix-os/contracts/routine-destination": path.resolve(__dirname, "packages/contracts/src/routine-destination.ts"),
       "@matrix-os/contracts/herdr-terminals": path.resolve(__dirname, "packages/contracts/src/herdr-terminals.ts"),
       "@matrix-os/contracts/runtime-lifecycle": path.resolve(__dirname, "packages/contracts/src/runtime-lifecycle.ts"),
+      "@matrix-os/contracts/free-plan-copy": path.resolve(__dirname, "packages/contracts/src/free-plan-copy.ts"),
       "@matrix-os/contracts/routine-cli": path.resolve(__dirname, "packages/contracts/src/routine-cli.ts"),
       "@matrix-os/contracts/bots": path.resolve(__dirname, "packages/contracts/src/bots/index.ts"),
       "@matrix-os/contracts/keyboard-shortcuts": path.resolve(__dirname, "packages/contracts/src/keyboard-shortcuts.ts"),
@@ -132,6 +133,7 @@ export default defineConfig({
       ),
       "@matrix-os/kernel": path.resolve(__dirname, "packages/kernel/src/index.ts"),
       vitest: path.resolve(__dirname, "node_modules/vitest"),
+      "@tanstack/react-query": path.resolve(__dirname, "shell/node_modules/@tanstack/react-query"),
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
       "@aws-sdk/client-s3": path.resolve(__dirname, "node_modules/@aws-sdk/client-s3"),
@@ -165,7 +167,14 @@ export default defineConfig({
     // tests/e2e is owned by vitest.e2e.config.ts (bun run test:e2e); the
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
-    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next"],
+    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // These real-driver suites run in the mandatory disposable PostgreSQL lane.
+      // A WASM fallback cannot qualify row/advisory locks or transaction draining.
+      ...(!process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL ? [
+        "tests/gateway/google-data/provenance/**",
+        "tests/gateway/google-broker-collection-startup.test.ts",
+      ] : []),
+    ],
     coverage: {
       provider: "v8",
       include: [

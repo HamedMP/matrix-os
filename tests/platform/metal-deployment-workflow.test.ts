@@ -185,10 +185,11 @@ describe("production metal and free-tier deployment contract", () => {
       "scripts/ci/platform-metal-env.sh preflight-secrets",
       'metal_env_bindings="$(scripts/ci/platform-metal-env.sh env-bindings)"',
       'metal_secret_bindings="$(scripts/ci/platform-metal-env.sh secret-bindings)"',
-      "${google_env_bindings}${metal_env_bindings}\"",
-      "${sites_secret_bindings}${metal_secret_bindings}\"",
       "- \"scripts/ci/platform-metal-env.sh\"",
     ]) expect(workflow).toContain(line);
+    // Both bindings land in the full deploy's env and secret lists, wherever other features sit in them.
+    expect(workflow).toMatch(/--set-env-vars "\^\|\^PLATFORM_RUNTIME_MODE=[^"]*\$\{metal_env_bindings\}[^"]*"/);
+    expect(workflow).toMatch(/--set-secrets "PLATFORM_DATABASE_URL=[^"]*\$\{metal_secret_bindings\}[^"]*"/);
     for (const removed of ["MATRIX_FREE_TIER_INVITE_REQUIRED", "METAL_POOL_MAX_", "METAL_HOSTD_CA_PEM_ENABLED"]) {
       expect(workflow).not.toContain(removed);
     }

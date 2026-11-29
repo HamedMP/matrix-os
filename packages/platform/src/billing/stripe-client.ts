@@ -8,6 +8,36 @@ import type { MarketingAttribution } from './checkout-schemas.js';
 
 export const MAX_STRIPE_API_TIMEOUT_MS = 10_000;
 
+export type FreeOwnerCheckoutRefundStatus = 'pending' | 'requires_action' | 'succeeded' | 'failed' | 'canceled';
+
+/**
+ * Cancel the blocked session's subscription (no proration, no final invoice),
+ * then settle only the charge it caused: void its invoice while open, or
+ * refund its payment once paid (for a card trial, the first paid conversion
+ * invoice). With `refundId` the existing refund is polled instead of creating
+ * one; `refundRound` > 0 starts a new refund after a failed one.
+ */
+export interface FreeOwnerCheckoutCompensationInput {
+  sessionId: string;
+  refundId: string | null;
+  refundRound: number;
+  /** When set, compensate only if Stripe shows the session completed at or after it (else `blocked: false`). */
+  completedAfter: Date | null;
+  /** Persists the session's subscription before it is canceled; a failure aborts the cancel. */
+  linkSubscription: (subscriptionId: string) => Promise<void>;
+}
+
+export interface FreeOwnerCheckoutCompensation {
+  /** False when the session completed before the owner joined free: a legitimate purchase, left untouched. */
+  blocked: boolean;
+  subscriptionId: string | null;
+  /** False while the charge could still be collected. */
+  settled: boolean;
+  refund: { id: string; status: FreeOwnerCheckoutRefundStatus } | null;
+  /** The charge is disputed and cannot be refunded; an operator takes over. */
+  disputed?: true;
+}
+
 export interface StripeCheckoutSessionInput {
   idempotencyKey: string;
   clerkUserId: string;
@@ -79,6 +109,8 @@ export interface StripeBillingClient {
     id: string;
   }>;
   expireCheckoutSession?(id: string): Promise<StripeCheckoutSessionProjection>;
+  /** ENG-520 launch guard compensation for one blocked Checkout session (free-owner-stripe-compensation.ts). */
+  compensateFreeOwnerCheckout?(input: FreeOwnerCheckoutCompensationInput): Promise<FreeOwnerCheckoutCompensation>;
   retrieveTrackingCheckout?(id: string): Promise<unknown>;
   retrieveTrackingInvoice?(id: string): Promise<unknown>;
   retrieveCheckoutSession(id: string): Promise<StripeCheckoutSessionProjection>;
