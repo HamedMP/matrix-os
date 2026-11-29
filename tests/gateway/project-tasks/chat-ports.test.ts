@@ -55,6 +55,11 @@ describe("board chat port over the owner chat store", () => {
     await chats.bindWorktree(OWNER, elsewhere.chat.id, { projectId: "proj_demo", worktreeId: "wt_0123456789abcdef" });
     expect(await repository.getExecutionDefault(CHAT_OWNER, elsewhere.chat.id)).toBeNull();
 
+    await chats.clearWorktree({ type: "user", id: "someone_else" }, chat.chat.id);
+    expect(await repository.getExecutionDefault(CHAT_OWNER, chat.chat.id)).not.toBeNull();
+    await chats.clearWorktree(OWNER, chat.chat.id);
+    expect(await repository.getExecutionDefault(CHAT_OWNER, chat.chat.id)).toBeNull();
+
     expect(await chats.revision(OWNER, chat.chat.id)).toBe(chat.chat.revision);
     expect(await chats.revision({ type: "user", id: "someone_else" }, chat.chat.id)).toBeNull();
   });

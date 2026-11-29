@@ -6,12 +6,12 @@
  */
 import { sql, type Selectable } from "kysely";
 import {
-  TASK_LIMITS, rankBetween,
+  TASK_LIMITS,
   type ActorRef, type TaskActivityKind, type TaskPullRequest, type TaskSession, type TaskStatus,
 } from "@matrix-os/contracts/project-tasks";
 import type { BoardAutomationColumn, ProjectTaskDatabase, ProjectTaskDb, ProjectTaskTrx } from "./database.js";
 import { ProjectTaskError } from "./errors.js";
-import { TASK_STATUS_LABEL, pullRequestFromRow, type TaskRow, type TaskScope } from "./repository.js";
+import { ProjectTaskRepository, TASK_STATUS_LABEL, pullRequestFromRow, type TaskRow, type TaskScope } from "./repository.js";
 
 export type SessionRow = Selectable<ProjectTaskDatabase["project_task_sessions"]>;
 export const AUTOMATION_ACTOR: ActorRef = "system:automation";
@@ -39,7 +39,11 @@ function clip(value: string, max: number): string {
 }
 
 export class ProjectTaskSessionRepository {
-  constructor(private readonly db: ProjectTaskDb, private readonly now: () => Date = () => new Date()) {}
+  private readonly ranks: ProjectTaskRepository;
+
+  constructor(private readonly db: ProjectTaskDb, private readonly now: () => Date = () => new Date()) {
+    this.ranks = new ProjectTaskRepository(db, now);
+  }
 
   /** Session links of each task, main first, keyed by task id. */
   async listForTasks(scope: TaskScope, taskIds: readonly string[]): Promise<Record<string, SessionRow[]>> {
@@ -96,11 +100,18 @@ export class ProjectTaskSessionRepository {
         count = await countLinks();
       }
       if (count >= TASK_LIMITS.sessions) throw new ProjectTaskError("task_limit_reached");
+      // Two tasks taking the same free session lock different task rows; the unique index decides the winner.
       const row = await trx.insertInto("project_task_sessions").values({
         owner_id: scope.ownerId, task_id: taskId, session_ref: input.ref, kind: input.kind, title: clip(input.title, 200),
         role: count === 0 ? "main" : "extra", harness: input.harness ?? null,
         start_request_id: input.startRequestId ?? null, created_by: actor, created_at: at,
-      }).returningAll().executeTakeFirstOrThrow();
+      }).onConflict((conflict) => conflict.columns(["owner_id", "session_ref"]).doNothing()).returningAll().executeTakeFirst();
+      if (!row) {
+        const winner = await trx.selectFrom("project_task_sessions").selectAll()
+          .where("owner_id", "=", scope.ownerId).where("session_ref", "=", input.ref).executeTakeFirst();
+        if (!winner || winner.task_id !== taskId) throw new ProjectTaskError("task_session_taken");
+        return { row: winner, created: false };
+      }
       await this.touch(trx, scope, taskId, at);
       await this.log(trx, scope, taskId, actor, kind,
         `${kind === "session_started" ? "Started" : "Attached"} a terminal: ${clip(input.title, 200)}`, at);
@@ -138,6 +149,8 @@ export class ProjectTaskSessionRepository {
   /** Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere. */
   async advance(scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus): Promise<TaskRow | null> {
     return this.db.transaction().execute(async (trx) => {
+      // Board before task, the order person moves take, so the two never wait on each other.
+      await this.lockBoardFor(trx, scope);
       const current = await this.lockTask(trx, scope, taskId);
       return from.includes(current.status as TaskStatus) ? this.moveInside(trx, scope, current, to) : null;
     });
@@ -151,6 +164,7 @@ export class ProjectTaskSessionRepository {
     scope: TaskScope, taskId: string, pullRequest: TaskPullRequest | null, automation: BoardAutomationColumn,
   ): Promise<{ row: TaskRow; changed: boolean }> {
     return this.db.transaction().execute(async (trx) => {
+      await this.lockBoardFor(trx, scope);
       const current = await this.lockTask(trx, scope, taskId);
       const before = pullRequestFromRow(current);
       const at = this.now();
@@ -211,6 +225,11 @@ export class ProjectTaskSessionRepository {
       .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId).where("session_ref", "=", next.session_ref).execute();
   }
 
+  private async lockBoardFor(trx: ProjectTaskTrx, scope: TaskScope): Promise<void> {
+    await trx.selectFrom("project_board_settings").select("project_id")
+      .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId).forUpdate().executeTakeFirst();
+  }
+
   private async lockTask(trx: ProjectTaskTrx, scope: TaskScope, taskId: string): Promise<TaskRow> {
     const row = await trx.selectFrom("project_tasks").selectAll()
       .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId)
@@ -220,13 +239,10 @@ export class ProjectTaskSessionRepository {
   }
 
   private async moveInside(trx: ProjectTaskTrx, scope: TaskScope, current: TaskRow, to: TaskStatus): Promise<TaskRow> {
-    const top = await trx.selectFrom("project_tasks").select("rank")
-      .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId)
-      .where("status", "=", to).where("deleted_at", "is", null).where("id", "<>", current.id)
-      .orderBy("rank", "asc").limit(1).executeTakeFirst();
+    const rank = await this.ranks.topRankInside(trx, scope, to, current.id);
     const at = this.now();
     const row = await trx.updateTable("project_tasks")
-      .set({ status: to, rank: rankBetween(null, top?.rank ?? null), updated_at: at, revision: sql<number>`revision + 1` })
+      .set({ status: to, rank, updated_at: at, revision: sql<number>`revision + 1` })
       .where("owner_id", "=", scope.ownerId).where("id", "=", current.id).returningAll().executeTakeFirstOrThrow();
     await this.log(trx, scope, current.id, AUTOMATION_ACTOR, "moved",
       `${TASK_STATUS_LABEL[current.status as TaskStatus]} → ${TASK_STATUS_LABEL[to]}`, at);
