@@ -28,9 +28,24 @@ describe("main window action gate", () => {
       setAuthority: (next: typeof AUTHORITY | null) => { authority = next; } };
   }
 
-  it("delivers at once while the main window is open, as before", async () => {
+  it("delivers at once while the main window is open and its renderer is ready", async () => {
     const { gate, reopen } = setup({ open: true });
+    gate.rendererReady();
     await expect(ensure(gate, "App launch is unavailable")).resolves.toEqual(AUTHORITY);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("holds an action while the open main window reloads, until its renderer is ready again", async () => {
+    const { gate, reopen } = setup({ open: true });
+    gate.rendererReady();
+    gate.rendererReset();
+    let delivered = false;
+    const pending = ensure(gate, "App launch is unavailable").then(() => { delivered = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(delivered).toBe(false);
+    gate.rendererReady();
+    await pending;
+    expect(delivered).toBe(true);
     expect(reopen).not.toHaveBeenCalled();
   });
 

@@ -23,15 +23,13 @@ export function createMainWindowActionGate(options: {
   timeoutMs?: number;
 }) {
   const timeoutMs = options.timeoutMs ?? MAIN_WINDOW_ACTIONS_READY_TIMEOUT_MS;
+  // Cleared on every reload, crash or close; only a fresh readiness signal sets it.
   let ready = false;
-  // Set while a window this gate reopened has not yet reported ready.
-  let awaitingRenderer = false;
   let reopening: Promise<void> | null = null;
   // Insertion order is age; each waiter resolves true (ready) or false (timeout, evicted, quit).
   const waiters = new Map<symbol, (value: boolean) => void>();
 
   const reopen = (): Promise<void> => {
-    awaitingRenderer = true;
     reopening ??= options.reopenMainWindow().finally(() => { reopening = null; });
     return reopening;
   };
@@ -75,7 +73,7 @@ export function createMainWindowActionGate(options: {
       }
       const authority = { runtimeSlot: captured.runtimeSlot, authGeneration: captured.authGeneration };
       if (!isSenderCurrent()) throw new Error(failureMessage);
-      if (options.hasMainWindow() && !awaitingRenderer) return authority;
+      if (options.hasMainWindow() && ready) return authority;
       if (!options.hasMainWindow() || reopening) {
         try {
           await reopen();
@@ -102,7 +100,6 @@ export function createMainWindowActionGate(options: {
     /** The main renderer has its app, Chat and task listeners attached and is signed in. */
     rendererReady(): void {
       ready = true;
-      awaitingRenderer = false;
       settleAll(true);
     },
 
