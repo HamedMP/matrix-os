@@ -44,9 +44,11 @@ export function parsePastedTable(text: string): ImportResult {
   let used = 0;
   let width = 0;
   for (const record of records) {
+    // The reader keeps only fields with text, each with its column; the gaps between them are empty fields.
     const fields: string[] = [];
-    for (const field of record) {
+    for (const field of record.fields) {
       if (field.text.length > MAX_CELL_CHARS) return { ok: false, message: FIELD_TOO_LONG };
+      while (fields.length < field.col) fields.push("");
       fields.push(field.text.startsWith("=") || field.text.startsWith("'") ? `'${field.text}` : field.text);
     }
     while (fields.length > 0 && fields[fields.length - 1] === "") fields.pop();

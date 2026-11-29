@@ -22,9 +22,9 @@ function measured(text: string, delimiter: string): { fields: number; area: numb
   let used = 0;
   let width = 0;
   records.forEach((record, index) => {
-    fields += record.length;
-    let last = record.length;
-    while (last > 0 && record[last - 1]!.text === "") last--;
+    // The reader keeps only fields with text, each with its column; `width` counts every field position.
+    fields += record.width;
+    const last = record.fields.reduce((max, field) => (field.text === "" ? max : Math.max(max, field.col + 1)), 0);
     if (last > 0) used = index + 1;
     width = Math.max(width, last);
   });

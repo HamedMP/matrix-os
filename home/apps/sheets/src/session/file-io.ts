@@ -172,7 +172,7 @@ function hasOverlongField(text: string, delimiter: string): boolean {
   // No field can be longer than the text.
   if (text.length <= MAX_CELL_CHARS) return false;
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  return scanCsv(body, { delimiter, maxCells: MAX_OPEN_CSV_CELLS }).some((record) => record.some((field) => field.text.length > MAX_CELL_CHARS));
+  return scanCsv(body, { delimiter, maxCells: MAX_OPEN_CSV_CELLS }).some((record) => record.fields.some((field) => field.text.length > MAX_CELL_CHARS));
 }
 
 /** Opens file bytes. Throws {@link SheetSessionError}; nothing is written. */
