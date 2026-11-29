@@ -270,3 +270,20 @@ describe("matrix tasks get output", () => {
     ]));
   });
 });
+
+// Fault detected: a project chat's agent has a run token bounded to its board, but
+// `matrix tasks` only knew terminal credentials and asked for --project.
+describe("matrix tasks inside a project chat", () => {
+  it("uses the chat run token and defaults to the chat's own ticket", async () => {
+    vi.stubEnv("MATRIX_AGENT_INTEGRATIONS_TOKEN", "tok");
+    vi.stubEnv("GATEWAY_URL", "http://127.0.0.1:4000");
+    const calls = gateway((call) => call.path === "/api/project-tasks/session"
+      ? json({ session: { projectId: "proj_alpha", projectSlug: "matrix-os", taskId: "task_42" } })
+      : undefined);
+    capture();
+    await run("comment", { first: "Finished" });
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(expect.arrayContaining([
+      "GET /api/project-tasks/session", "POST /api/projects/matrix-os/tasks/task_42/comments",
+    ]));
+  });
+});
