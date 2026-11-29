@@ -224,6 +224,7 @@ async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): P
   // A series on named weekdays starts on one of them: Google would add any other first day to the series.
   const onDays = seriesDays(intent.recurrence);
   const meets = onDays ? seriesDaysLabel(onDays) : "";
+  const onDaySet = onDays ? new Set(onDays) : null;
   if (day && onDays && !onDays.includes(weekdayOf(day))) {
     return blank("clarify", `The series meets on ${meets}, but ${DAY_NAMES[weekdayOf(day)]} ${day} is not one of those days. Tell me the date of the first meeting.`, notes);
   }
@@ -262,7 +263,7 @@ async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): P
     for (let offset = 0; offset <= 7 && startMs === null; offset += 1) {
       const candidate = addDays(today, offset);
       const at = instantToMs(instantOnDay(candidate, minute, context));
-      if (at > context.now && (!onDays || onDays.includes(weekdayOf(candidate)))) startMs = at;
+      if (at > context.now && (!onDaySet || onDaySet.has(weekdayOf(candidate)))) startMs = at;
     }
     if (startMs === null) return blank("clarify", UNCLEAR_WINDOW, notes);
   } else {
