@@ -90,6 +90,8 @@ export interface AvailabilityRequest {
   count: number;
   /** An event that should not count as busy (the one being moved). */
   excludeEventId?: string;
+  /** Weekdays (0 Sunday) to search instead of the working days, such as the days a series meets. */
+  onDays?: readonly number[];
 }
 
 interface BusyRead {
@@ -151,7 +153,7 @@ export async function searchAvailability(
     rangeEnd: request.window.end,
     durationMinutes: request.durationMinutes,
     timeZone: context.timeZone,
-    workingHours: context.workingHours,
+    workingHours: request.onDays ? { ...context.workingHours, days: request.onDays } : context.workingHours,
     maxResults: request.count,
     notBefore: context.now,
     distinct: true,
@@ -164,11 +166,14 @@ export interface StartsAtTimeOptions {
   lengthMs?: number;
   /** A start that is not a new time (the time an event already has); left out. */
   skipStartMs?: number;
+  /** Only these weekdays (0 Sunday), working or not, such as the days a series meets; no fallback to other days. */
+  onDays?: readonly number[];
 }
 
 /**
  * Epoch-ms starts at exactly `minuteOfDay` on each day of `window` from now on,
- * earliest first: the working days, or every day when the window holds none.
+ * earliest first: the working days, or every day when the window holds none;
+ * only `options.onDays` when given.
  * Each start, and its end `lengthMs` later, lies inside the window.
  */
 export function startsAtTime(window: ResolvedWindow, minuteOfDay: number, context: CalendarAgentContext, options: StartsAtTimeOptions = {}): number[] {
@@ -183,7 +188,9 @@ export function startsAtTime(window: ResolvedWindow, minuteOfDay: number, contex
   }
   const workDays = new Set(context.workingHours.days);
   const working = days.filter((day) => workDays.has(weekdayOf(day)));
-  const starts = (working.length > 0 ? working : days)
+  const onDays = options.onDays ? new Set(options.onDays) : null;
+  const candidates = onDays ? days.filter((day) => onDays.has(weekdayOf(day))) : working.length > 0 ? working : days;
+  const starts = candidates
     .map((day) => instantToMs(instantOnDay(day, minuteOfDay, context)))
     .filter((ms) => ms >= floorMs && ms < endMs && ms + lengthMs <= endMs && ms !== options.skipStartMs);
   return [...new Set(starts)].sort((a, b) => a - b);
@@ -214,6 +221,8 @@ export interface AtTimeRequest {
   excludeEventId?: string;
   /** A start that is not a new time (the moved event's current one). */
   skipStartMs?: number;
+  /** Only these weekdays (0 Sunday); see `StartsAtTimeOptions.onDays`. */
+  onDays?: readonly number[];
 }
 
 /**
@@ -224,7 +233,7 @@ export interface AtTimeRequest {
  * left out rather than guessed.
  */
 export async function searchAtTime(request: AtTimeRequest, context: CalendarAgentContext, deps: CalendarAgentDeps): Promise<AvailabilityResult> {
-  const starts = startsAtTime(request.window, request.minuteOfDay, context, { lengthMs: request.lengthMs, skipStartMs: request.skipStartMs });
+  const starts = startsAtTime(request.window, request.minuteOfDay, context, { lengthMs: request.lengthMs, skipStartMs: request.skipStartMs, onDays: request.onDays });
   if (starts.length === 0) return { slots: [], events: [], notes: [], failed: false };
   const readStart = starts[0];
   const readEnd = Math.min(starts[starts.length - 1] + Math.max(request.lengthMs, MS_PER_MINUTE), readStart + MAX_EVENT_RANGE_DAYS * MINUTES_PER_DAY * MS_PER_MINUTE);

@@ -11,10 +11,11 @@ import {
   eventDraftIssues,
   instantToMs,
   isValidRecurrence,
+  WEEKDAYS,
   type EventDraft,
   type Recurrence,
 } from "../../../_shared/office-accounts/types/calendar";
-import { MS_PER_MINUTE, addDays, zonedInstant } from "../model/dates";
+import { MS_PER_MINUTE, addDays, weekdayOf, zonedInstant } from "../model/dates";
 import { parseProposals } from "../model/proposals";
 import { NO_CALENDAR_MESSAGE, defaultCalendar } from "../model/store-schedule";
 import { cappedAddresses, resolvePeople, searchAtTime, searchAvailability, startsAtTime, type ResolvedPeople } from "./availability";
@@ -190,6 +191,20 @@ function recurrenceFor(ref: RecurrenceRef | null, startMs: number, context: Cale
   return isValidRecurrence(recurrence) ? { recurrence } : { ask: UNSUPPORTED_ASKS.recurrence };
 }
 
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The weekdays (0 Sunday) a weekly series meets on, or undefined when it names none. */
+function seriesDays(ref: RecurrenceRef | null): number[] | undefined {
+  if (!ref?.byDay || ref.byDay.length === 0) return undefined;
+  return ref.byDay.map((day) => (WEEKDAYS.indexOf(day) + 1) % 7);
+}
+
+/** "Friday", "Wednesday or Friday". */
+function seriesDaysLabel(days: readonly number[]): string {
+  const names = days.map((day) => DAY_NAMES[day]);
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+}
+
 async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): Promise<CalendarAgentAnswer> {
   const { context, deps } = options;
   const calendar = defaultCalendar(context.calendars);
@@ -200,6 +215,12 @@ async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): P
   const day = intent.date ? resolveDateRef(intent.date, context) : null;
   if (intent.date && !day) return blank("clarify", UNCLEAR_WINDOW);
   const minute = parseWallTime(intent.time);
+  // A series on named weekdays starts on one of them: Google would add any other first day to the series.
+  const onDays = seriesDays(intent.recurrence);
+  const meets = onDays ? seriesDaysLabel(onDays) : "";
+  if (day && onDays && !onDays.includes(weekdayOf(day))) {
+    return blank("clarify", `The series meets on ${meets}, but ${DAY_NAMES[weekdayOf(day)]} ${day} is not one of those days. Tell me the date of the first meeting.`, notes);
+  }
 
   let startMs: number | null = null;
   if (day && minute !== null) {
@@ -210,38 +231,49 @@ async function draftAnswer(intent: DraftEventIntent, options: ExecuteOptions): P
     if (!chosen) return blank("clarify", UNCLEAR_WINDOW);
     const { window } = chosen;
     notes.unshift(...chosen.notes);
-    const starts = startsAtTime(window, minute, context);
-    if (starts.length === 0) return blank("clarify", `${clockLabel(minute)} has passed on every day you named. Tell me the date.`, notes);
+    const starts = startsAtTime(window, minute, context, { onDays });
+    if (starts.length === 0) {
+      const when = onDays ? `There is no ${meets} at ${clockLabel(minute)} left in the days you named.` : `${clockLabel(minute)} has passed on every day you named.`;
+      return blank("clarify", `${when} Tell me the date.`, notes);
+    }
     const lengthMs = duration * MS_PER_MINUTE;
     // The meeting must also end inside the window the owner named.
-    const fitting = startsAtTime(window, minute, context, { lengthMs });
+    const fitting = startsAtTime(window, minute, context, { lengthMs, onDays });
     if (fitting.length === 0) return blank("clarify", `A ${durationLabel(duration)} meeting at ${clockLabel(minute)} would end after the days you named. Tell me the date.`, notes);
-    const found = await searchAtTime({ addresses: people.addresses, window, minuteOfDay: minute, lengthMs, count: 1 }, context, deps);
+    const found = await searchAtTime({ addresses: people.addresses, window, minuteOfDay: minute, lengthMs, count: 1, onDays }, context, deps);
     notes.push(...found.notes);
     if (found.slots[0]) startMs = instantToMs(found.slots[0].start);
-    else {
+    else if (onDays && !found.failed) {
+      return blank("clarify", `I found no ${meets} when everyone is free at ${clockLabel(minute)}, ${windowLabel(window, context.timeZone)}. Tell me the date of the first meeting.`, notes);
+    } else {
       startMs = fitting[0];
       // A failed read already says so; it is not a finding that nobody is free.
       if (!found.failed) notes.push(`I found no day when everyone is free at ${clockLabel(minute)}, so check the time in the draft.`);
     }
   } else if (minute !== null) {
+    // The next day that time is still ahead, on a day the series meets when it names any.
     const today = todayKey(context);
-    const todayAt = instantToMs(instantOnDay(today, minute, context));
-    startMs = todayAt > context.now ? todayAt : instantToMs(instantOnDay(addDays(today, 1), minute, context));
+    for (let offset = 0; offset <= 7 && startMs === null; offset += 1) {
+      const candidate = addDays(today, offset);
+      const at = instantToMs(instantOnDay(candidate, minute, context));
+      if (at > context.now && (!onDays || onDays.includes(weekdayOf(candidate)))) startMs = at;
+    }
+    if (startMs === null) return blank("clarify", UNCLEAR_WINDOW, notes);
   } else {
     const chosen = day ? dayWindow(day, context) : windowFor(intent.window, DEFAULT_SEARCH, context, true);
     if (!chosen) return blank("clarify", UNCLEAR_WINDOW);
     const { window } = chosen;
     notes.unshift(...chosen.notes);
-    const found = await searchAvailability({ addresses: people.addresses, window, durationMinutes: duration, count: 1 }, context, deps);
+    const found = await searchAvailability({ addresses: people.addresses, window, durationMinutes: duration, count: 1, onDays }, context, deps);
     notes.push(...found.notes);
     if (found.slots[0]) startMs = instantToMs(found.slots[0].start);
     else {
       // The fallback stays inside the window: the first working-hours start there with room for the whole meeting.
-      const fallback = startsAtTime(window, context.workingHours.startMinute, context, { lengthMs: duration * MS_PER_MINUTE })[0];
-      if (fallback === undefined) {
-        if (found.failed) return blank("error", "Could not read your calendar. Try again.", notes);
-        return blank("clarify", `I found no ${durationLabel(duration)} time when everyone is free, ${windowLabel(window, context.timeZone)}. Tell me the time you want.`, notes);
+      const fallback = startsAtTime(window, context.workingHours.startMinute, context, { lengthMs: duration * MS_PER_MINUTE, onDays })[0];
+      if (found.failed && fallback === undefined) return blank("error", "Could not read your calendar. Try again.", notes);
+      if (fallback === undefined || (onDays && !found.failed)) {
+        const on = onDays ? ` on a ${meets}` : "";
+        return blank("clarify", `I found no ${durationLabel(duration)} time${on} when everyone is free, ${windowLabel(window, context.timeZone)}. Tell me the time you want.`, notes);
       }
       startMs = fallback;
       // A failed read already says so; it is not a finding that nobody is free.
