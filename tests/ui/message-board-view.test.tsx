@@ -35,6 +35,8 @@ describe("MessageBoard viewer", () => {
   it("shows the onboarding empty state with a post action and a CLI command", async () => {
     render(<MessageBoard client={live.client} />);
     expect(await screen.findByText("Nothing posted yet")).toBeInTheDocument();
+    // Fault detected (review): posts and task results were recorded by session replay.
+    expect(document.querySelector('[data-slot="message-board"]')).toHaveClass("ph-no-capture");
     expect(screen.getByText('matrix board post dev "Login test is flaky"')).toBeInTheDocument();
     // The board's controls are the shared packages/ui Button and Input, not restyled native ones.
     expect(screen.getByRole("button", { name: "Post a message" })).toHaveClass("matrix-btn", "matrix-btn-primary");

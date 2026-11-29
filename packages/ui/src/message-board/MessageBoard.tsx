@@ -116,7 +116,8 @@ export function MessageBoard({ client, initialBoard, headerAccessory }: MessageB
           onOpenThread={openThread} onBack={backToList} onClose={capacity === 3 ? closeDetail : undefined} onRetry={board.reload} />
       : <div className="grid h-full place-items-center px-6 text-center text-[13px]" style={textTertiary}>Select a thread to read it here.</div>;
 
-  return <div ref={ref} data-slot="message-board" className="flex h-full min-h-0 flex-col" style={{ background: "var(--bg-app, var(--background))", color: "var(--text-primary, var(--foreground))" }}>
+  // Board text is people's and agents' messages: keep it out of session replay on every surface.
+  return <div ref={ref} data-slot="message-board" className="ph-no-capture flex h-full min-h-0 flex-col" style={{ background: "var(--bg-app, var(--background))", color: "var(--text-primary, var(--foreground))" }}>
     <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3" style={subtleBorder}>
       <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold" style={textPrimary}>
         {board.board}
