@@ -126,6 +126,8 @@ export type ConversationTurnTimelinePresentation =
   | { kind: "user-followup"; message: ConversationMessagePresentation };
 
 export interface ConversationTurnPresentation {
+  /** A committed reply to a verified automatic Slack summary input. */
+  automaticSlackSummary?: true;
   /** Persisted request identity; paired with a durable occurrence for display only. */
   routineRequestId?: string;
   /** A real persisted source message, grouped for layout only; never a canonical Turn/Run. */

@@ -832,6 +832,7 @@ function ChatAppContent({
                       ) : (
                     <AssistantBubble
                       content={msg.content}
+                      automaticSlackSummary={msg.metadata?.automaticSlackSummary === true}
                       attachments={msg.attachments}
                       openAttachment={openMessageFile}
                       loadImage={loadShellChatImage}
@@ -980,12 +981,14 @@ function EmptyState({
 
 function AssistantBubble({
   content,
+  automaticSlackSummary,
   attachments,
   openAttachment,
   loadImage,
   onAction,
 }: {
   content: string;
+  automaticSlackSummary?: boolean;
   attachments?: ChatMessage["attachments"];
   openAttachment?: (path: string) => boolean | void;
   loadImage?: (src: string) => Promise<Blob>;
@@ -1002,7 +1005,7 @@ function AssistantBubble({
 
   return (
     <Message from="assistant">
-      <MessageContent>
+      <MessageContent className={automaticSlackSummary ? "rounded-2xl bg-secondary px-4 py-3" : undefined}>
         {attachments?.length ? <ChatAttachments align="start" attachments={attachments} open={openAttachment} loadImage={loadImage} /> : null}
         {thinking && <Reasoning content={thinking} />}
         {planSteps && <Plan steps={planSteps} />}
