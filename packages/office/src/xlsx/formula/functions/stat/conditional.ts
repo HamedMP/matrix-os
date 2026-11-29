@@ -63,7 +63,11 @@ function conditionsOf(args: readonly FormulaValue[], start: number, context: Fun
   return out;
 }
 
-type Reducer = { add(value: number): void; result(): FormulaValue };
+/**
+ * `blank` is what a matching blank cell of the target range adds; without it the blank is skipped, as SUMIFS
+ * and AVERAGEIFS do. Text in the target range is always skipped.
+ */
+type Reducer = { add(value: number): void; blank?(): void; result(): FormulaValue };
 
 function sumReducer(): Reducer {
   let sum = 0;
@@ -82,26 +86,29 @@ function averageReducer(): Reducer {
   };
 }
 
+/** MAXIFS and MINIFS: Excel counts a matching blank cell of the max or min range as 0. */
 function extremeReducer(largest: boolean): Reducer {
   let best: number | null = null;
-  return {
-    add: (n) => {
-      if (best === null || (largest ? n > best : n < best)) best = n;
-    },
-    result: () => best ?? 0,
+  const add = (n: number): void => {
+    if (best === null || (largest ? n > best : n < best)) best = n;
   };
+  return { add, blank: () => add(0), result: () => best ?? 0 };
 }
 
-/** Feeds the numbers of `target` at matching positions to the reducer. */
+/** Feeds the numbers, and blanks when the reducer takes them, of `target` at matching positions to the reducer. */
 function reduceMatches(target: Grid, conditions: Condition[], reducer: Reducer): FormulaValue {
   const grids = [target, ...conditions.map((c) => c.grid)];
   const failure = eachMatch(conditions, grids, (row, col) => {
     const cell = target.at(row, col);
     if (typeof cell === "number") reducer.add(cell);
+    else if (cell === null) reducer.blank?.();
     else if (isError(cell)) return cell;
     return undefined;
   });
-  return failure ?? reducer.result();
+  if (failure !== null) return failure;
+  // Matching positions beyond the used region are blank in the target as well.
+  if (reducer.blank !== undefined && blankMatches(conditions, grids) > 0) reducer.blank();
+  return reducer.result();
 }
 
 /** SUMIF and AVERAGEIF: `(range, criterion, [target])`. */
