@@ -91,6 +91,8 @@ export function createBoardClient(options: {
     } catch (error: unknown) {
       if (error instanceof BoardResponseTooLargeError) throw boardClientError("invalid_response");
       if (!(error instanceof SyntaxError)) throw boardClientError(init.signal?.aborted ? "interrupted" : "gateway_unreachable");
+      // A failed request falls back to its status below; a successful one must have been valid JSON.
+      if (response.ok) throw boardClientError("invalid_response");
     }
     if (!response.ok) {
       const parsed = MessageBoardErrorBodySchema.safeParse(payload);

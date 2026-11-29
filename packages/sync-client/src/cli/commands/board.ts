@@ -163,7 +163,9 @@ Global flags: --json, --board <name>, --as <profile>.`;
 
 /** Runs `matrix board …` and returns its exit code (0 ok, 1 failure or timeout, 2 usage, 130 interrupt). */
 export async function runBoardCli(argv: string[], overrides: Partial<BoardDeps> = {}): Promise<number> {
-  const deps: BoardDeps = { ...defaultBoardDeps(), ...overrides };
+  const base: BoardDeps = { ...defaultBoardDeps(), ...overrides };
+  // Board text comes from other people and agents: their control characters never reach the terminal raw.
+  const deps: BoardDeps = { ...base, io: { stdout: (line) => base.io.stdout(terminalSafe(line)), stderr: (line) => base.io.stderr(terminalSafe(line)) } };
   // Only the CLI's own flags count: a `--json` after `--` belongs to the command `tasks run` starts.
   const ownArgs = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
   const json = ownArgs.includes("--json");
@@ -195,3 +197,9 @@ export const boardCommand = defineCommand({
     process.exitCode = await runBoardCli(rawArgs);
   },
 });
+
+/** Escapes C0/C1 control characters (keeping newlines and tabs), so a post cannot drive the reader's terminal. */
+export function terminalSafe(line: string): string {
+  // eslint-disable-next-line no-control-regex
+  return line.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}

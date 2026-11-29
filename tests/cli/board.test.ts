@@ -257,3 +257,22 @@ describe("matrix board wait and tail", () => {
     expect(handlers.size).toBe(0);
   });
 });
+
+describe("matrix board output safety", () => {
+  // Fault detected (review): escape sequences in a post reached the reader's terminal raw.
+  it("escapes terminal control characters from board text and keeps newlines", async () => {
+    const h = await harness(() => json({ thread: { root: message(ROOT_ID, { text: "Title\u001b[2J\nsecond line" }), replies: [], task: null, needs: [] } }));
+    expect(await runBoardCli(["read", ROOT_ID], h.deps)).toBe(0);
+    const output = h.out.join("\n");
+    expect(output).not.toContain("\u001b");
+    expect(output).toContain("Title\\u001b[2J");
+    expect(output).toContain("second line");
+  });
+
+  // Fault detected (review): a malformed successful reply looked like an empty success.
+  it("rejects a successful reply that is not JSON", async () => {
+    const h = await harness(() => new Response("<html>proxy</html>", { status: 200 }));
+    expect(await runBoardCli(["channels", "--json"], h.deps)).toBe(1);
+    expect(JSON.parse(h.out[0]!)).toMatchObject({ ok: false, reason: "invalid_response" });
+  });
+});
