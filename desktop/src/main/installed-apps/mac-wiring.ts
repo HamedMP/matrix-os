@@ -53,9 +53,9 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   let installer: MacInstaller | null = null;
   let shims: AppShimHostController | null = null;
   let stopped = false;
-  // Launches under way. Each settles within its 10 s `open` timeout, and none
-  // start once stopped, so this stays small and drains on quit.
-  const launching = new Set<Promise<boolean>>();
+  // One launch under way per install (installs are capped at 64); repeat links
+  // share it. Each settles within its codesign and `open` timeouts, so quit drains it.
+  const launching = new Map<string, Promise<boolean>>();
 
   async function uninstall(installId: string): Promise<boolean> {
     if (!installer) throw new Error("Installed apps are unavailable");
@@ -165,15 +165,17 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
     /** Opens the install through its shim bundle, so the window gets its own Dock identity. False when it can't. */
     launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
       if (stopped) return Promise.resolve(false);
-      const run = launchShim(installId, launchOptions).finally(() => { launching.delete(run); });
-      launching.add(run);
+      const pending = launching.get(installId);
+      if (pending) return pending;
+      const run = launchShim(installId, launchOptions).finally(() => { launching.delete(installId); });
+      launching.set(installId, run);
       return run;
     },
 
     /** Quit: take no new launches, let any under way finish, then stop the shim server. */
     async stop(): Promise<void> {
       stopped = true;
-      await Promise.allSettled([...launching]);
+      await Promise.allSettled([...launching.values()]);
       shims?.stop();
     },
   };
