@@ -132,7 +132,7 @@ function names(value: unknown): NameRewrite[] {
   });
 }
 
-function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "index" | "count" | "snapshot" | "rewrites" | "names" | "merges" | "features" | "linked">, kind: AxisEntry["kind"]): AxisEntry {
+function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "index" | "count" | "snapshot" | "rewrites" | "names" | "merges" | "features" | "linked" | "lost">, kind: AxisEntry["kind"]): AxisEntry {
   const limit = kind === "insertRows" || kind === "deleteRows" ? MAX_ROWS : MAX_COLS;
   const index = int(o.index, 0, limit - 1);
   const count = int(o.count, 1, limit - index);
@@ -148,7 +148,10 @@ function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "i
   const kept = o.features === undefined || !isDelete ? null : features(o.features);
   // Written only when a deletion rewrote other sheets' features.
   const linked = o.linked === undefined || !isDelete ? [] : linkedFeatures(o.linked, sheetId);
-  return { ...base, kind, index, count, snapshot: shot, rewrites: rewrites(o.rewrites), names: names(o.names), merges, features: kept, linked };
+  // Written only when something the change rewrote was deleted since.
+  if (o.lost !== undefined && o.lost !== true) fail();
+  const lost = o.lost === true;
+  return { ...base, kind, index, count, snapshot: shot, rewrites: rewrites(o.rewrites), names: names(o.names), merges, features: kept, linked, lost };
 }
 
 function entry(value: unknown): JournalEntry {

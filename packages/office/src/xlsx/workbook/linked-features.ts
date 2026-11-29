@@ -22,6 +22,7 @@ import { type StructuralOp, rewriteForStructure } from "./refs-rewrite.js";
 import { attachSheet } from "./sheet-read.js";
 import { WORKSHEET_ORDER } from "./sheet-write.js";
 import { sheetOf } from "./state.js";
+import { moveFeatureRanges } from "./structure.js";
 import { insertInOrder } from "./xml-util.js";
 
 /** JSON. The feature markup of one other sheet, in document order, before and after a deletion. */
@@ -117,4 +118,20 @@ export function rewriteLinkedFeatures(linked: LinkedFeatures, rewrite: (text: st
   const before = apply(linked.before);
   const after = apply(linked.after);
   return before === linked.before && after === linked.after ? linked : { ...linked, before, after };
+}
+
+/**
+ * Moves the ranges of the kept markup, before and after alike, as inserting or deleting rows or columns of
+ * its own sheet moves the sheet's features, so that it still matches the sheet. `lost` is true when a feature
+ * lost all its cells: what it held cannot be put back.
+ */
+export function moveLinkedFeatures(linked: LinkedFeatures, op: StructuralOp): { linked: LinkedFeatures; lost: boolean } {
+  if (!readableLinkedFeatures(linked)) return { linked, lost: false };
+  let lost = false;
+  const apply = (elements: string[]): string[] => {
+    const wrapper = parseMarkup(linked.ns, elements);
+    if (moveFeatureRanges(wrapper, op)) lost = true;
+    return featureElements(wrapper).map((element) => serializeXml(element));
+  };
+  return { linked: { ...linked, before: apply(linked.before), after: apply(linked.after) }, lost };
 }

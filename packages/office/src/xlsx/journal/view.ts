@@ -34,7 +34,8 @@ function axisSummary(entry: AxisEntry): string {
 
 function viewOf(ctx: JournalContext, entry: JournalEntry): JournalChange {
   const proposal = ctx.store.proposals.get(entry.proposalId);
-  const stale = isStale(ctx, entry);
+  // A structural change that lost a cell or feature it rewrote cannot be rejected either.
+  const stale = isStale(ctx, entry) || ("lost" in entry && entry.lost);
   const base = {
     id: entry.id,
     proposalId: entry.proposalId,

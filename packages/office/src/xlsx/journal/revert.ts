@@ -99,6 +99,8 @@ function attempt(ctx: JournalContext, entry: JournalEntry, run: () => void): boo
 
 function revertAxis(ctx: JournalContext, entry: AxisEntry, restored: SheetCellRef[]): boolean {
   const { workbook, internals } = ctx;
+  // A cell or feature it rewrote was deleted since: the change cannot be taken back whole.
+  if (entry.lost) return false;
   const axis = axisOf(entry);
   const insert = isInsert(entry);
   const toOriginal = (sheet: string, row: number, col: number): { row: number; col: number } => {

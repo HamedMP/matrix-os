@@ -9,7 +9,14 @@ import { requireAddress } from "./a1.js";
 import { applyCellMarkup, parseCellMarkup } from "./cell-markup.js";
 import { checkValue, findCell, readRaw, writeCell } from "./cells.js";
 import { captureSheetFeatures, readableSheetFeatures, restoreSheetFeatures, rewriteSheetFeatures } from "./features.js";
-import { captureLinkedFeatures, holdsLinkedFeatures, readableLinkedFeatures, restoreLinkedFeatures, rewriteLinkedFeatures } from "./linked-features.js";
+import {
+  captureLinkedFeatures,
+  holdsLinkedFeatures,
+  moveLinkedFeatures,
+  readableLinkedFeatures,
+  restoreLinkedFeatures,
+  rewriteLinkedFeatures,
+} from "./linked-features.js";
 import type { CellMutationListener, RawCell, WorkbookInternals, WorkbookJournal } from "./internals.js";
 import type { SheetModel, WorkbookState } from "./model.js";
 import { flushNames } from "./names.js";
@@ -93,6 +100,7 @@ export function makeInternals(workbook: Workbook, state: WorkbookState): Workboo
     readableLinkedFeatures,
     restoreLinkedFeatures: (linked) => restoreLinkedFeatures(state, linked),
     rewriteLinkedFeatures,
+    moveLinkedFeatures: (linked, axis, index, count) => moveLinkedFeatures(linked, { axis, index, count }),
     setJournal(journal: WorkbookJournal | null): void {
       state.journal = journal;
     },

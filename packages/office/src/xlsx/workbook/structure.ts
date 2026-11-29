@@ -132,12 +132,24 @@ function moveRangeList(text: string, op: StructuralOp): string | null {
  * of the features are rewritten with every other formula of the workbook.
  */
 function moveSheetFeatures(sheet: SheetModel, op: StructuralOp): void {
-  const root = attachSheet(sheet).doc.root;
+  moveFeatureRanges(attachSheet(sheet).doc.root, op);
+}
+
+/**
+ * Moves the ranges of the features under a worksheet element (the sheet's
+ * own, or kept markup wrapped in one) as {@link moveSheetFeatures} does.
+ * Returns true when a feature lost all its cells and was removed.
+ */
+export function moveFeatureRanges(root: XmlElement, op: StructuralOp): boolean {
+  let removed = false;
   const adjust = (element: XmlElement, attr: string): boolean => {
     const value = getAttr(element, attr);
     if (value === null) return true;
     const moved = moveRangeList(value, op);
-    if (moved === null) return false;
+    if (moved === null) {
+      removed = true;
+      return false;
+    }
     if (moved !== value) setAttr(element, attr, moved);
     return true;
   };
@@ -156,11 +168,12 @@ function moveSheetFeatures(sheet: SheetModel, op: StructuralOp): void {
   const filter = kid(root, "autoFilter");
   if (filter !== null && !adjust(filter, "ref")) remove(filter);
   const extensions = kid(root, "extLst");
-  if (extensions === null) return;
+  if (extensions === null) return removed;
   forEachExtensionElement(extensions, "sqref", (ranges) => {
     const text = textContent(ranges);
     const moved = moveRangeList(text, op);
     if (moved === null) {
+      removed = true;
       // The validation or format that owns the ranges has no cell left.
       const owner = ranges.parent;
       if (owner !== null && owner.kind === "element") {
@@ -174,6 +187,7 @@ function moveSheetFeatures(sheet: SheetModel, op: StructuralOp): void {
       setTextContent(ranges, moved);
     }
   });
+  return removed;
 }
 
 /**

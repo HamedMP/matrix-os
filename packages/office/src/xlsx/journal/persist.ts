@@ -59,6 +59,7 @@ export function entryJson(entry: JournalEntry): Record<string, unknown> {
         merges: entry.merges,
         features: entry.features,
         ...(entry.linked.length === 0 ? {} : { linked: entry.linked }),
+        ...(entry.lost ? { lost: true } : {}),
       };
   }
 }

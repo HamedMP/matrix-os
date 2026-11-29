@@ -12,7 +12,7 @@
 import type { DefinedName, SheetId, SheetInfo, Workbook } from "../../api/xlsx.js";
 import { OfficeError } from "../../errors.js";
 import { MAX_COLS, MAX_ROWS } from "../workbook/a1.js";
-import { type StructuralOp, rewriteForRemoval, rewriteForRename, rewriteForStructure } from "../workbook/refs-rewrite.js";
+import { type StructuralOp, movePoint, rewriteForRemoval, rewriteForRename, rewriteForStructure } from "../workbook/refs-rewrite.js";
 import { type Axis, captureBand, sameRanges } from "./band.js";
 import { type JournalContext, type OriginalMethods, isActive } from "./context.js";
 import { readableEntry } from "./parse.js";
@@ -68,6 +68,38 @@ function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, owner: 
   }
 }
 
+/**
+ * Moves what pending structural changes keep by position on `sheet` (the
+ * cells whose formulas they rewrote, the feature markup of the sheet) as the
+ * rows or columns of `op` moved the sheet. A position that was deleted marks
+ * its change as lost. The sheet's own pending changes cannot exist here: a
+ * sheet with pending changes refuses structural edits.
+ */
+function moveKeptPositions(ctx: JournalContext, sheet: SheetId, op: StructuralOp): void {
+  for (const entry of ctx.store.entries.values()) {
+    if (entry.kind === "cell" || entry.kind === "addSheet" || entry.kind === "renameSheet") continue;
+    if (entry.rewrites !== null && entry.rewrites.some((r) => r.sheet === sheet)) {
+      const kept = [];
+      for (const r of entry.rewrites) {
+        if (r.sheet !== sheet) {
+          kept.push(r);
+          continue;
+        }
+        const at = movePoint(op.axis === "row" ? r.row : r.col, op);
+        if (at < 0) entry.lost = true;
+        else kept.push(op.axis === "row" ? { ...r, row: at } : { ...r, col: at });
+      }
+      entry.rewrites = kept;
+    }
+    entry.linked = entry.linked.map((record) => {
+      if (record.sheet !== sheet) return record;
+      const moved = ctx.internals.moveLinkedFeatures(record, op.axis, op.index, op.count);
+      if (moved.lost) entry.lost = true;
+      return moved.linked;
+    });
+  }
+}
+
 /** Inserts (`count` above 0) or deletes rows or columns through the workbook's own method. */
 export function applyAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: number, count: number): void {
   const key = ctx.workbook.getSheet(sheet).name.toLowerCase();
@@ -76,6 +108,7 @@ export function applyAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index
   else (count > 0 ? o.insertColumns : o.deleteColumns)(sheet, index, Math.abs(count));
   const op: StructuralOp = { axis, index, count };
   rewriteOldFormulas(ctx, (text, owner) => rewriteForStructure(text, owner === sheet, key, op));
+  moveKeptPositions(ctx, sheet, op);
 }
 
 export function applyRename(ctx: JournalContext, sheet: SheetId, name: string): void {
@@ -148,6 +181,7 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
     merges: null,
     features,
     linked,
+    lost: false,
   };
   if (info.mergedRanges.length > MAX_KEPT_MERGES || namesBefore.length > MAX_KEPT_NAMES || !readableEntry(entryJson(before))) {
     throw unkeepable();
@@ -182,6 +216,7 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
     merges: sameRanges(info.mergedRanges, mergesAfter) ? null : { before: info.mergedRanges, after: mergesAfter },
     features,
     linked,
+    lost: false,
   };
   ctx.store.add(entry);
   // Rewritten formulas and names can come out longer than a journal holds: the edit is then taken back.

@@ -160,6 +160,11 @@ export interface WorkbookInternals {
   restoreLinkedFeatures(linked: LinkedFeatures): void;
   /** Applies a formula rewrite to the kept markup, before and after alike. */
   rewriteLinkedFeatures(linked: LinkedFeatures, rewrite: (text: string) => string): LinkedFeatures;
+  /**
+   * Moves the ranges of the kept markup as inserting (`count` above 0) or deleting (`count` below 0) rows or
+   * columns of its sheet moves the sheet's features. `lost` is true when a feature lost all its cells.
+   */
+  moveLinkedFeatures(linked: LinkedFeatures, axis: "row" | "col", index: number, count: number): { linked: LinkedFeatures; lost: boolean };
 
   /** Attaches the journal that serves the proposal methods of the workbook. */
   setJournal(journal: WorkbookJournal | null): void;
