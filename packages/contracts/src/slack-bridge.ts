@@ -2,6 +2,9 @@ import { z } from "zod/v4";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 
+/** Fixed server-authored input saved with an automated Slack review. */
+export const ROUTED_REVIEW_INSTRUCTION = "Review the supplied GitHub patch. Give a file-specific verdict in English in this private Chat.";
+
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
 export const SLACK_DEV_OAUTH_BROWSER_ORIGIN = 'https://app.matrix-os.com';
 export const SLACK_DEV_OAUTH_CONFIG_PATH = '/api/slack/dev-oauth/config';
