@@ -27,24 +27,26 @@ export interface CalendarRuntime {
   getFreeBusy: FreeBusyLookup;
 }
 
-function currentBridge(): Partial<CalendarBridge> | null {
-  const host = globalThis as { MatrixOS?: Partial<CalendarBridge> };
-  return host.MatrixOS ?? null;
+/** The host bridge, or null outside Matrix OS. Only the app entry reads `window.MatrixOS`; everything else is handed the bridge. */
+export type HostCalendarBridge = Partial<CalendarBridge> | null;
+
+function hasAccounts(bridge: HostCalendarBridge): bridge is Partial<CalendarBridge> & Pick<CalendarBridge, "service" | "integrations"> {
+  return typeof bridge?.service === "function" && typeof bridge.integrations === "function";
 }
 
-function hasDb(bridge: Partial<CalendarBridge> | null): bridge is Partial<CalendarBridge> & Pick<CalendarBridge, "db"> {
+function hasDb(bridge: HostCalendarBridge): bridge is Partial<CalendarBridge> & Pick<CalendarBridge, "db"> {
   const db = bridge?.db;
   return Boolean(db && typeof db.find === "function" && typeof db.bulkInsert === "function" && typeof db.compareAndSwap === "function");
 }
 
 /** The store and provider lookups the app runs on. Without a bridge (a plain browser tab) accounts fail with a generic message. */
-export function createAppRuntime(): CalendarRuntime {
-  const bridge = currentBridge();
+export function createAppRuntime(bridge: HostCalendarBridge): CalendarRuntime {
   let connections: CalendarConnection[] = [];
   const store = createCalendarStore({
     connect: async () => {
-      const accounts = await listCalendarAccounts();
-      connections = accounts.map((connected) => ({ account: connected.account, provider: createCalendarProvider(connected) }));
+      if (!hasAccounts(bridge)) throw new ProviderError("not_supported", "Calendar accounts are not available here.");
+      const accounts = await listCalendarAccounts(bridge);
+      connections = accounts.map((connected) => ({ account: connected.account, provider: createCalendarProvider(connected, bridge) }));
       return connections;
     },
     persistence: hasDb(bridge) ? createDbPersistence(bridge.db) : createMemoryPersistence(),
@@ -61,8 +63,8 @@ export function createAppRuntime(): CalendarRuntime {
 }
 
 /** The store alone, for callers that do not need provider lookups. */
-export function createAppStore(): CalendarStore {
-  return createAppRuntime().store;
+export function createAppStore(bridge: HostCalendarBridge): CalendarStore {
+  return createAppRuntime(bridge).store;
 }
 
 const started = new WeakSet<CalendarStore>();
@@ -72,12 +74,11 @@ const started = new WeakSet<CalendarStore>();
  * reloads agent proposals whenever the agent writes the proposals table.
  * Returns the unsubscribe for the table watch.
  */
-export function startAppStore(store: CalendarStore): () => void {
+export function startAppStore(store: CalendarStore, bridge: HostCalendarBridge): () => void {
   if (!started.has(store)) {
     started.add(store);
     void store.init();
   }
-  const bridge = currentBridge();
   if (!hasDb(bridge) || typeof bridge.db.onChange !== "function") return () => undefined;
   return bridge.db.onChange(PROPOSALS_TABLE, () => {
     void store.loadAgentProposals();
