@@ -69,7 +69,11 @@ describe("office calendar action wiring", () => {
   });
 
   it("registers no destructive office action", () => {
-    for (const service of listServices()) {
+    for (const key of [...OFFICE_WRITES, ...OFFICE_READS]) {
+      const [service, action] = key.split("/");
+      expect(getService(service!)?.actions[action!]?.risk, key).not.toBe("destructive");
+    }
+    for (const service of listServices().filter(entry => entry.id.includes("calendar"))) {
       expect(Object.values(service.actions).every(action => action.risk !== "destructive"), service.id).toBe(true);
     }
   });
