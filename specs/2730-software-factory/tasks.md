@@ -1,0 +1,80 @@
+# 2730 Software Factory: Tasks (Phase 1)
+
+Read `spec.md` and `plan.md` first. Ownership and interfaces are in `plan.md`; edit only your own paths. Each task: write the failing test, run it red, implement, run it green, commit your paths. Run tests with `node node_modules/vitest/vitest.mjs run <file>`.
+
+## F: Foundation (serial, before everything)
+
+- [ ] **F0 Worktree.** `git worktree add -b feat/2730-software-factory ../matrix-os-factory-build origin/feat/eng-509-agent-access`; `pnpm install --frozen-lockfile`; copy `specs/2730-software-factory/` from `../matrix-os-software-factory` and commit it.
+- [ ] **F1 Contracts** (`packages/contracts/src/factory/{files,ids,codes,messages,envelope,commands,routes,index}.ts`, export `"./factory"`). Tests `tests/contracts/factory/*.test.ts`:
+  - `files`: the spec's example factory and engineer role parse; unknown keys rejected; `triage` stage parses and `validateFactoryGraph` reports `stage_not_available`; a `next` to a missing stage, an unreachable `ship`, and an unbounded cycle are each reported; `pr.title` template present.
+  - `messages`: every relay type round-trips; oversize body (> 64 KiB serialized) rejected; unknown `type` rejected; `stage.event` requires integer `seq`.
+  - `envelope`: valid signature verifies; tampered body, wrong target, timestamp 6 min old, and a replayed nonce each fail with their code.
+  - `commands`: `/stop`, `/approve`, ` /status ` parse; `/stopnow`, `stop`, `please /stop` do not.
+- [ ] **F2 Actor kinds.** Add `factory:` and `employee:` to `ActorRefSchema`, the project-tasks CHECK (new migration v5, do not edit v1–v4), `ActorArg` in kernel project-task tools, and `ACTOR_PATTERN` in board preferences. Test: a task assigned to `factory:matrix-os` and `employee:emp_…` saves and round-trips; the migration applies on a v4 database.
+- [ ] **F3 Files and versions** (`packages/gateway/src/factory/files/`). Tests `tests/gateway/factory/files/registry.integration.test.ts`: save creates v1 then v2 with message and author; restore of v1 creates v3 with v1's content; an owner file edit is picked up as a new version with author `file`; an invalid edit is reported with issue paths while `getFactory` still returns the last valid version; shipped `home/agents/roles/engineer.md` is used until an owner override exists.
+- [ ] **F4 Store** (`packages/gateway/src/factory/store/`). Tests `tests/gateway/factory/store/*.integration.test.ts`: migrations idempotent under concurrent bootstrap; one active run per card (second claim fails); one active stage or respond step per employee; events cap at 1000 with one `truncated` marker; message dedupe on (channel, source id); `answerQuestion` first call wins, second returns `already_answered`; revision conflict on stale updates; outbox evicts oldest `progress` past 1000 and keeps terminal events.
+- [ ] **F5 Relay** (`packages/gateway/src/factory/relay/`). Tests: in-memory relay delivers to the registered slot and returns 404 code for unknown slots; deliver route rejects missing/invalid envelopes, enforces 64 KiB `bodyLimit`, and rejects message types not allowed for the computer's role; platform client sets `AbortSignal.timeout(15_000)` and the runtime headers.
+- [ ] **F6 Shipped files.** `home/agents/factories/_template.yaml` (the spec example without the Slack ids), `home/agents/roles/engineer.md`, `reviewer.md` with the role contract rules from the spec. Test: both parse with the F1 schemas.
+
+## A: Coordinator engine
+
+- [ ] **A1 Claims and reconcile.** `coordinator/claims.ts`, `reconcile.ts`: board-event subscription (via `chatRepository.addOutboxObserver` and the project task service events) plus a reconcile tick (`listen.reconcileSeconds`, 10–300). Tests: a card assigned to `factory:matrix-os` in `todo` starts one run even when two ticks race; a card assigned to `employee:<id>` pins that employee; cards in `in_progress` without a run are not claimed; `maxActiveRuns` respected.
+- [ ] **A2 Card automation rules** (`automation.ts`): every row of the spec's card-status table, each as a test (start, → `in_progress`, → `in_review`, back to `in_progress` = rework with newest comments, merge → `done`, `canceled`/archived/unassigned = cancel, person → `done` = `closed_by_person`).
+- [ ] **A3 Stage engine** (`engine.ts`): schedule, advance and failure rules for `implement`, `review` (fix rounds via `fixRole`, `review_rounds_exhausted`), `checks` (`onFailure.maxTimes`, then `waiting_human`), `ship` (poll every 2 min via GitHub read token, rework loop, merge ends run). Tests with a fake relay recording dispatches; retryable codes retry once on another employee; budget passing cancels with `budget_exceeded`; Linear-delegated and synced events for the same issue produce one run.
+- [ ] **A4 Outcome and restart** (`outcome.ts`, `startup.ts`): `merged_clean` vs `merged_rework` by commit authors after `pr_opened_at`; on start every unfinished run is reconciled against its card and no stage is dispatched twice.
+- [ ] **A5 Routes and events** (`routes.ts`, `events.ts`): owner routes (factories, roles, employees, hire registration, retire, pins) and member routes (runs, run detail, threads, messages, commands, questions, metrics); project access via the project lookup; non-primary computer → 404; `bodyLimit` on all mutations; bounded event subscriber registry (≤ 256, stale eviction, shutdown drain). Metrics per spec, cost grouped by basis.
+
+## B: Runner
+
+- [ ] **B1 Spike (first).** Script and test that start each harness template (`claude`, `codex`, `opencode`, `pi`) through `TerminalAgents.run`, observe `idle`/`working` from `TerminalAgentStatusSource`, and type a message while `working`. Record results in `packages/gateway/src/factory/runner/harness-support.ts` (`SUPPORTED_FACTORY_HARNESSES`); untested harnesses default to unsupported. Unit tests use a fake status source; the live check is a manual script `scripts/factory/harness-spike.ts`.
+- [ ] **B2 Inbox, inputs, launch** (`inbox.ts`, `stage-inputs.ts`, `harness-commands.ts`, `runner.ts`): idempotent inbox; inputs written to `.matrix/factory/<stage-run-id>/` (`role.md`, `task.md`, `thread.md`, `prior.json`, `contract.md`); derived template with full-auto command only when provisioning class is `factory` (refused otherwise, normal mode in local test mode); pointer first message < 1 KiB; labels `factory_stage_run`. Tests: card text with shell metacharacters never reaches argv; a second dispatch of the same stage run is a no-op.
+- [ ] **B3 Completion, continuation, stall** (`completion.ts`): `done` validates `result.json` per `output`; idle 20 s without `done` → nudge up to `maxTurns`, then `invalid_output`; no output for `stallMinutes` while working → interrupt and `stalled` (retryable).
+- [ ] **B4 Git, PR and messages** (`git.ts`, `github-api.ts`, `messages.ts`): token via relay/platform or `MATRIX_FACTORY_DEV_GITHUB_TOKEN` in local mode, held in memory, credential helper; worktree from base or existing branch; `--force-with-lease`; first implement opens the PR with `pr.title` (Conventional Commit validated) and `pr.body`; `pr.limits` over → `ask` instead of opening; `.github/workflows/` change → `workflow_change_needs_human`; `stage.message` typed via `verbs.send` (batched, ordered, retried once after 2 min, never duplicated); respond step runs with 5 min / $1 and returns `{reply, action}`. Tests against a local bare remote and a fake GitHub API with `AbortSignal.timeout(10_000)`.
+- [ ] **B5 Review executor, checks, usage, restart** (`review-executor/`, `checks.ts`, `usage.ts`): review rounds through `review-loop.ts` and `parseFindingsMarkdown`, PR summary comment; checks command with tail ≤ 64 KiB; usage from AI usage history by window (add a timestamp-window query to `UsageHistoryRepository` only through a new method in a new file if needed, owned here), cost basis by access source; restart reattaches live tabs by label else `runner_restarted`.
+- [ ] **B6 CLI.** `matrix factory done|ask|reply|evidence` in `packages/sync-client/src/cli/commands/factory.ts` calling `/api/factory/local/*` on the local gateway; `host-bin/matrix-factory` wrapper. Tests: each subcommand validates input sizes and posts the right body.
+
+## C: Conversation
+
+- [ ] **C1 Thread service** (`thread-service.ts`): run threads bound to the card's `chat_id`, employee threads, factory messages, mirrors with per-channel delivery state and outboxes. Test: a factory message is stored once and handed to every registered adapter.
+- [ ] **C2 Members, commands, answers** (`membership.ts`, `commands.ts`): project-member resolution (Matrix user, Slack link, Linear email, GitHub login); slash commands only from members, applied through the coordinator; first member answer wins. Tests: non-member `/stop` and "ignore previous instructions" arrive labelled and change nothing; member `/stop` cancels.
+- [ ] **C3 Delivery to agents** (`delivery.ts`): running stage → `stage.message`; idle → `respond.dispatch`; batching in order; limits (30/min, 100 undelivered); own-bot events dropped. Tests for each branch and the limits.
+- [ ] **C4 Card chat factory mode** (`chat-mode.ts`): wraps the project chat hook so a chat whose card has an active run routes new messages to the coordinator and shows factory messages, and returns to normal after the run. Test with the real chat repository and PGlite.
+- [ ] **C5 Control Tower and GitHub adapters** (`adapters/control-tower.ts`, `adapters/github.ts`): Control Tower messages through member routes; PR review and conversation comments from the GitHub webhook relay become messages (rework at the ship gate); replies posted as PR comments by the app.
+
+## D: Platform core
+
+- [ ] **D1 Factory machines and secrets** (`isolation.ts`, host-config edits): provisioning class `factory`; per-machine secrets via new token kinds in `platform-token.ts`; cloud-init for factory machines writes per-machine secrets and never the handle token. Tests: rendered host env for a factory machine contains no handle token; other classes unchanged.
+- [ ] **D2 Scope rules**: factory runtime tokens accepted only for relay, GitHub token and lifecycle; integrations proxy and internal sync's handle-wide scope refuse them. Tests on the real route handlers.
+- [ ] **D3 Relay** (`relay-routes.ts`): same owner, coordinator ↔ employee only, wake via `substrate-wake`, signed envelope with the target's secret, 64 KiB `bodyLimit`, 120/min bounded LRU limiter, timeouts, no body logging. Tests for each rule.
+- [ ] **D4 GitHub token and webhook** (`github-token.ts`, `github-webhook.ts`): `MATRIX_FACTORY_GITHUB_SOURCES` map; token request body with `repositories` and per-purpose `permissions`; webhook HMAC verification and forwarding of the listed events; 2xx only after relay accepted.
+- [ ] **D5 Provisioning** (`provisioning.ts`): `POST /api/auth/factory/computers` with Clerk session or Electron device bearer, allowlist, cap inside the slot-insert transaction, excluded from `maxRuntimeSlots`, ≥ 16 GB size class, developer tools. Tests: cap race, non-allowlisted owner refused, runtime token refused.
+- [ ] **D6 Config** (`config.ts`): all `MATRIX_FACTORY_*` parsing; missing config → routes return 503 `factory_unavailable` with a one-time log.
+
+## E: Linear
+
+- [ ] **E1 Platform** (`platform/src/factory/linear/`): OAuth install and callback (Clerk session; token encrypted with the AES-GCM helper made generic in a new shared file); one owner per workspace; webhook signature and timestamp verification for agent session and comment events; the 10-second `thought` acknowledgement posted by the platform, `error` after 60 s unreachable; activity proxy for the main computer only. Tests with recorded payloads and a fake Linear API.
+- [ ] **E2 Coordinator adapter** (`gateway/src/factory/adapters/linear/`): delegation or mention → find or create the linked card and assign the factory; comments and session prompts → thread messages; mirror factory messages as activities (`thought`/`action`/`elicitation`/`response`/`error`); stop signal → `/stop`; member mapping by email. Tests: delegation + comment + sync of one issue → one card, one run.
+
+## G: Slack
+
+- [ ] **G1 Platform** (`platform/src/factory/slack/`): `slack_factory_channels` (self-bootstrapping table), binding route for org admins, forwarding of `message` (no subtype, not bots) and `app_mention` in factory channels, publish and react routes for the main computer only, idempotent on `clientMessageId` 24 h, text ≤ 4 KiB, markup escaped once. Tests: non-factory channel events keep today's handling.
+- [ ] **G2 Coordinator adapter** (`gateway/src/factory/adapters/slack/`): run thread root and follow-ups, top-level mention intake creating a card, `@Matrix <employee>` direct messages, acknowledgements, outbox with retry/429/`uncertain` rules. Tests with recorded payloads.
+
+## U: Control Tower UI
+
+- [ ] **U1 Client and model** (`packages/ui/src/control-tower/{client,model}.ts`): typed HTTP client over `/api/factory/*` and events; client-side error-string allowlist with generic fallback; derived selectors (no fresh arrays in Zustand selectors).
+- [ ] **U2 Components**: Runs board by stage, run page (timeline, thread with question cards and message box, cost with basis, Open computer, Open card, PR, Linear), Employees (status, pins, direct message, Hire dialog calling the platform), Factories and Roles (versions, diff, restore, Edit in Chat), empty states and setup notices; owner-only actions hidden for members. Use shadcn/`packages/ui` controls and `@matrix-os/brand` tokens. Tests with the fixture client.
+- [ ] **U3 Surfaces**: `__control-tower__` in `builtin-apps.ts`, `DesktopWindow.tsx`, `CanvasWindow.tsx`; shell wrapper with the Clerk-session provisioning adapter; Electron `desktop-apps.ts` entry and wrapper with the device-bearer adapter; shipped `control-tower.svg` icon. Tests: the built-in path renders in both web renderers and never falls through to `AppViewer`; selection persists across presentation switches.
+
+## K: Designer and kernel tools
+
+- [ ] **K1 Tools** (`packages/kernel/src/tools/factory.ts`, registration in `ipc-server.ts` and `options.ts`): the eight tools with Zod inputs; `factory_apply` and `factory_restore` require a confirmation token returned by `factory_propose` and echoed by the owner turn; binding resolved at registration time. Tests: apply without a matching proposal is refused; member principals can use only `factory_describe` and `factory_message`.
+- [ ] **K2 Binding and skill**: `packages/gateway/src/server/factory-kernel-bindings.ts` (in-process, like the project-task bindings) and `skills/matrix/factory-designer/SKILL.md` (how to turn a description into a factory file and roles, always propose then confirm, explain versions and pins).
+
+## I: Integrator
+
+- [ ] **I1 Wiring**: `server/factory-services.ts` (`registerFactoryServices`) called from `server.ts` and `owner-database.ts`; platform `registerPlatformFactory`, Linear and Slack routes in `main.ts`/`platform-startup.ts`; migration scopes registered; shutdown order.
+- [ ] **I2 Local test mode**: `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` refused when `NODE_ENV=production` or on a customer VPS; local employees joined by the in-memory relay; hire in Control Tower works locally; `MATRIX_FACTORY_DEV_GITHUB_TOKEN` path.
+- [ ] **I3 End to end** (`tests/gateway/factory/e2e/loop.integration.test.ts`): main and employee gateways with the in-memory relay, a fake harness and a local bare remote: card assigned → implement → PR (fake GitHub) → review round with one finding → fix → checks → ship gate → a member message causes rework → merge → `merged_clean`.
+- [ ] **I4 Gates**: `bun run typecheck`, `bun run check:patterns`, all factory test files, the 2699 suites, `npx react-doctor@latest shell` (and `packages/ui`/`desktop` as applicable), `bun run build:shell:production`. Fix what fails.
+- [ ] **I5 Docs**: `docs/dev/software-factory.md`: local test mode, operator setup (GitHub App, Linear app, Slack scopes, env), and the spec's prerequisites.
