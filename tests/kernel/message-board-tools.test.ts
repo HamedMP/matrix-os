@@ -36,6 +36,13 @@ describe("kernel message board tools", () => {
     expect(impl.post).not.toHaveBeenCalled();
   });
 
+  // Fault detected (review): an empty label patch reached the service and reported a change.
+  it("refuses a label patch that changes nothing", async () => {
+    const impl = tools();
+    expect((await tool(impl, "board_label").handler({ id: "msg_abcdefgh1234" })).isError).toBe(true);
+    expect(impl.label).not.toHaveBeenCalled();
+  });
+
   it("wraps board content read by the kernel as untrusted data", async () => {
     const result = await tool(tools(), "board_read").handler({ target: "dev" });
     expect(result.content[0]!.text).toContain("EXTERNAL_UNTRUSTED_CONTENT");

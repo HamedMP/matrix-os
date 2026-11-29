@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v4";
-import { BlockTaskRequestSchema, FailTaskRequestSchema, LabelsSchema } from "@matrix-os/contracts/message-board";
+import { BlockTaskRequestSchema, FailTaskRequestSchema, LabelsSchema, readBoundedText } from "@matrix-os/contracts/message-board";
 import { gatewayAuthHeaders, type GatewayFetcher } from "../../kernel/dist/tools/integrations.js";
 
 /**
@@ -71,8 +71,7 @@ async function call(fetcher: GatewayFetcher, method: string, path: string, board
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!(response instanceof Response)) throw new Error("BoardResponseUnavailable");
-    const raw = await response.text();
-    if (raw.length > maxBytes) throw new Error("BoardResponseTooLarge");
+    const raw = await readBoundedText(response, maxBytes);
     let parsed = raw ? JSON.parse(raw) as Record<string, unknown> : {};
     if (!response.ok) {
       const reason = typeof parsed.reason === "string" ? parsed.reason : "unavailable";

@@ -53,7 +53,7 @@ const ReplySchema = z.object({ board: Board, id: MessageId, text: Text, profile:
 const LabelSchema = z.object({
   board: Board, id: MessageId, set: Labels, unset: z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(20).optional(),
   if: Labels, ifUnset: z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(20).optional(),
-}).strict();
+}).strict().refine((patch) => Boolean(patch.set && Object.keys(patch.set).length) || Boolean(patch.unset?.length), "Nothing to change");
 const WaitSchema = z.object({
   board: Board, after: z.string().regex(/^[0-9]{1,18}$/).optional(), channel: Scope.optional(), thread: MessageId.optional(),
   timeoutSeconds: z.number().int().min(1).max(25).optional(),

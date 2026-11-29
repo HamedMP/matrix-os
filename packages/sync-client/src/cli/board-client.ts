@@ -1,5 +1,8 @@
-import { MessageBoardErrorBodySchema } from "@matrix-os/contracts/message-board";
+import { BoardResponseTooLargeError, MessageBoardErrorBodySchema, readBoundedText } from "@matrix-os/contracts/message-board";
 import type { TerminalCaller } from "./terminal-agent-client.js";
+
+/** A whole thread (200 replies of 10,000 characters) fits; anything larger is refused unread. */
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 /** Header naming the Matrix terminal pane a loopback board call comes from (`<session>:<pane>`). */
@@ -83,8 +86,10 @@ export function createBoardClient(options: {
     }
     let payload: unknown = {};
     try {
-      payload = await response.json();
+      const raw = await readBoundedText(response, MAX_RESPONSE_BYTES);
+      payload = raw ? JSON.parse(raw) : {};
     } catch (error: unknown) {
+      if (error instanceof BoardResponseTooLargeError) throw boardClientError("invalid_response");
       if (!(error instanceof SyntaxError)) throw boardClientError(init.signal?.aborted ? "interrupted" : "gateway_unreachable");
     }
     if (!response.ok) {
