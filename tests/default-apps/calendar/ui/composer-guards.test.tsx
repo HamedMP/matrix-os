@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventDraft } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { MEETING_FIXED_HINT } from "../../../../home/apps/calendar/src/ui/composerOptions";
 import { event } from "../model/fixtures";
@@ -49,6 +49,25 @@ describe("event composer guards", () => {
     await settle();
     expect(toolbarButton("New event").disabled).toBe(false);
     expect(store.getSnapshot().draft).toBeNull();
+  });
+
+  // Outcome: switching the composer from one meeting to another searches again for the new one.
+  // Fault: with the same guests and length, B kept A's suggestions, which treat A's time as free and can double-book the owner.
+  it("searches suggestions again when the composer moves to another meeting with the same guests", async () => {
+    const guest = { address: "ana@example.com", name: "Ana", optional: false, response: "needsAction" as const };
+    const a = event({ id: "work/a", calendarId: "work", title: "A", start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z", attendees: [guest] });
+    const b = event({ id: "work/b", calendarId: "work", title: "B", start: "2026-11-25T19:00:00Z", end: "2026-11-25T20:00:00Z", attendees: [guest] });
+    const { store } = await setup({ events: [...baseEvents(), a, b] });
+    act(() => {
+      store.openEditDraft("work/a");
+    });
+    await settle();
+    const search = vi.spyOn(store, "findSlots");
+    act(() => {
+      store.openEditDraft("work/b");
+    });
+    await settle();
+    expect(search).toHaveBeenCalled();
   });
 
   // Outcome: an existing event's video meeting is shown on and cannot be unchecked, since it cannot be removed.

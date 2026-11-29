@@ -36,6 +36,8 @@ export function useComposerAssistant(store: CalendarStore, draft: EventDraft, st
   const currentGuests = normalizeAttendeeAddresses(attendeeKey ? attendeeKey.split(",") : []).join(",") === state.assistant.attendees.join(",");
   const ready = status === "ready" && state.eventsStatus === "ready" && currentGuests;
   const ownerKey = useMemo(() => ownerBusyKey(state.events), [state.events]);
+  // The meeting being edited does not block its own new time, so suggestions belong to that meeting alone.
+  const movingId = state.draft?.mode === "edit" ? state.draft.eventId ?? "" : "";
 
   useEffect(() => {
     void store.setAssistantAttendees(attendeeKey ? attendeeKey.split(",") : []);
@@ -47,15 +49,19 @@ export function useComposerAssistant(store: CalendarStore, draft: EventDraft, st
   }, [store]);
 
   // Searches again when availability or the owner's events arrive, or the
-  // guests or length change; not on every keystroke.
+  // guests, length or edited meeting change; not on every keystroke.
   useEffect(() => {
-    if (!attendeeKey || !ready) return;
+    if (!attendeeKey || !ready) {
+      // Another meeting's suggestions must not stay offered while this one's are not ready.
+      store.clearProposals("assistant");
+      return;
+    }
     if (!searchable) {
       store.clearProposals("assistant");
       return;
     }
     store.findSlots({ durationMinutes: allDay ? undefined : durationMinutes });
-  }, [store, ready, busyStart, ownerKey, attendeeKey, durationMinutes, allDay, searchable]);
+  }, [store, ready, busyStart, ownerKey, attendeeKey, durationMinutes, allDay, searchable, movingId]);
 
   return { searchable, ready };
 }
