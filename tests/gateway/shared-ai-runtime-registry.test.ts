@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { SharedAiRuntimeRegistry } from "../../packages/gateway/src/collaboration/shared-ai-runtime-registry.js";
+import { createSharedScopedClient } from "../../packages/gateway/src/collaboration/shared-scoped-client.js";
 const runtime = (suffix: string) => `runtime_${suffix.padStart(32, "0")}`;
 describe("shared AI runtime registry", () => {
+  it("pins the trusted resolved model before the isolated worker can call the broker", async () => {
+    const registry = new SharedAiRuntimeRegistry();
+    const client = createSharedScopedClient({ registry,
+      scopeId: "10000000-0000-4000-8000-000000000001", chatId: "chat_1", ownerId: "owner_1", actorId: "editor_1",
+      providerIdentity: { driverKind: "claude_code", instanceId: "claude_shared", accessSourceId: "owner_claude_profile" },
+      resolveExecutionModel: async model => model === "opus" ? "claude-opus-5" : null,
+      client: { capability: () => { throw new Error("unused"); },
+        createRuntime: async () => ({ runtimeHandle: runtime("1"), executionGeneration: "7", state: "running" as const }),
+        runChat: async request => {
+          expect(request.model).toBe("claude-opus-5");
+          expect(registry.authorize({ ...request, action: "inference.messages", modelId: request.model }))
+            .toMatchObject({ allowed: true, allowedModelIds: ["claude-opus-5"] });
+          return { runtimeHandle: request.runtimeHandle, executionGeneration: request.executionGeneration, text: "Reply" };
+        }, stopRuntime: async () => ({}) },
+    });
+    const state = await client.createRuntime({ scopeHandle: "scope_10000000000040008000000000000001", workload: "chat_ai",
+      adapterId: "claude-code", harnessVersion: "test" });
+    expect(await client.runChat({ ...state, model: "opus", prompt: "Hi" })).toMatchObject({ text: "Reply" });
+    await expect(client.runChat({ ...state, model: "invented", prompt: "Hi" })).rejects.toThrow("execution model");
+  });
   it("authorizes only the exact active runtime generation, action, and selected model", () => {
     const registry = new SharedAiRuntimeRegistry({ now: () => new Date("2026-09-10T00:00:00.000Z") });
     registry.bind({
@@ -65,6 +86,29 @@ describe("shared AI runtime registry", () => {
     expect(registry.size).toBe(1);
     registry.shutdown();
     expect(registry.size).toBe(0);
+  });
+  it("revokes every broker binding in one scope or only the departed actor", () => {
+    const registry = new SharedAiRuntimeRegistry();
+    const bind = (index: number, scopeId: string, actorId: string) => registry.bind({
+      runtimeHandle: runtime(String(index)),
+      scopeId,
+      chatId: `chat_${index}`,
+      ownerId: "owner_1",
+      actorId,
+      executionGeneration: "7",
+      providerIdentity: { driverKind: "codex", instanceId: "codex_default" },
+    });
+    const scopeA = "10000000-0000-4000-8000-000000000001";
+    const scopeB = "10000000-0000-4000-8000-000000000002";
+    bind(1, scopeA, "actor_1");
+    bind(2, scopeA, "actor_2");
+    bind(3, scopeB, "actor_1");
+
+    expect(registry.releaseScope(scopeA, "actor_1")).toBe(1);
+    expect(registry.lookup({ runtimeHandle: runtime("1"), executionGeneration: "7" })).toBeNull();
+    expect(registry.lookup({ runtimeHandle: runtime("2"), executionGeneration: "7" })).not.toBeNull();
+    expect(registry.releaseScope(scopeA)).toBe(1);
+    expect(registry.size).toBe(1);
   });
   it("authorizes a Codex runtime only for Responses with its exact owner-bound model", () => {
     const registry = new SharedAiRuntimeRegistry();

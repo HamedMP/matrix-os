@@ -59,7 +59,7 @@ export class CollaborationChatExecutionAdapter {
     resolveCanonicalProviderAuthority?(
       scopeId: string,
       ownerId: string,
-      selection: CollaborationAiRequest["selection"],
+      selection: CollaborationAiRequest["selection"] | null,
       boundDriverKind: CanonicalProviderDriverKind | null,
     ): Promise<CanonicalSharedProviderAuthority | null>;
     /** Trusted server resolver; no request payload may select a shared execution root. */
@@ -85,7 +85,12 @@ export class CollaborationChatExecutionAdapter {
     requests: readonly CollaborationAiRequest[],
   ) {
     requireChatContext(context, "read");
-    const { capability } = await this.resolveCapability(context);
+    // This is a membership-authorized read, not admission to a provider.
+    // Project Chats can be opened while native discovery is slow/offline.
+    // submit() and dispatch still resolve the fresh owner route independently.
+    const { capability } = context.membershipScopeId !== context.scopeId
+      ? await this.projectReadCapability(context)
+      : await this.resolveCapability(context);
     const pending = await this.options.repository.listSharedPendingApprovals(
       ownerFor(context), context.resourceId, context.scopeId,
     );
@@ -271,6 +276,7 @@ export class CollaborationChatExecutionAdapter {
       selection: row.selection,
       ...(row.retryOfRequestId ? { retryOfRequestId: row.retryOfRequestId } : {}),
       ...(row.runId ? { runId: row.runId } : {}),
+      ...(row.messageId ? { messageId: row.messageId } : {}),
       ...(state === "interrupted" && interruption ? { interruptedReason: interruption.reason } : {}),
       ...(state === "cancelled" && decision ? { decidedBy: { actorId: decision.actorId, relation: decision.relation } } : {}),
       acceptedAt: row.createdAt,
@@ -295,29 +301,35 @@ export class CollaborationChatExecutionAdapter {
       ownerFor(context),
       { chatId: context.resourceId, scopeId: context.scopeId, actorId: context.actorId },
     );
-    if (capability.status !== "available" && capability.status !== "owner_binding_required") {
+    const inheritedProject = context.membershipScopeId !== context.scopeId;
+    if (!inheritedProject && capability.status !== "available" && capability.status !== "owner_binding_required") {
       return { capability };
     }
     // Owner terms and source selection gate the capability itself, not only
     // dispatch: a participant without acknowledged terms, and any actor on a
     // scope without an owner-selected source, sees it as unavailable, so no
     // request is accepted that could never run.
-    if (context.actorId !== context.ownerId) {
+    if (!inheritedProject && context.actorId !== context.ownerId) {
       const mode = await this.options.resolveEffectiveSubmitMode?.(context.scopeId) ?? "owner_only";
       if (mode !== "members") return { capability: { ...capability, status: "unavailable" } };
     }
-    if (this.options.resolveOwnerSourceAdmission) {
+    // Project authority below already resolves the fresh owner source. Repeating
+    // that discovery here can consume the relay's entire availability budget.
+    if (!inheritedProject && this.options.resolveOwnerSourceAdmission) {
       const admission = await this.options.resolveOwnerSourceAdmission(context.scopeId, context.ownerId);
       if (admission === "missing") return { capability: { ...capability, status: "unavailable" } };
     }
 
     let canonicalProviderAuthority: CanonicalSharedProviderAuthority | undefined;
-    if (capability.effectiveSelection && this.options.resolveCanonicalProviderAuthority) {
+    if (inheritedProject && !this.options.resolveCanonicalProviderAuthority) {
+      return { capability: { ...capability, status: "unavailable" } };
+    }
+    if ((inheritedProject || capability.effectiveSelection) && this.options.resolveCanonicalProviderAuthority) {
       try {
         canonicalProviderAuthority = await this.options.resolveCanonicalProviderAuthority(
           context.scopeId,
           context.ownerId,
-          capability.effectiveSelection,
+          capability.effectiveSelection ?? null,
           boundDriverKind ?? null,
         ) ?? undefined;
       } catch (error: unknown) {
@@ -331,13 +343,15 @@ export class CollaborationChatExecutionAdapter {
 
     let readiness: "ready" | "reconnect_required" | "unavailable" = "ready";
     try {
-      // Readiness follows the server-validated owner policy selection. For a
-      // bound Chat the immutable driver/Instance still constrains that authority.
-      readiness = await this.options.resolveProviderReadiness?.(
-        context.ownerId,
-        canonicalProviderAuthority?.selection ?? capability.effectiveSelection ?? null,
-        canonicalProviderAuthority?.driverKind ?? boundDriverKind ?? null,
-      ) ?? "ready";
+      // Provider Settings resolution already proves exact-route readiness. Other
+      // authorities (including Matrix bots) retain their dedicated readiness check.
+      readiness = canonicalProviderAuthority?.currentOwnerRoute === true
+        ? "ready"
+        : await this.options.resolveProviderReadiness?.(
+            context.ownerId,
+            canonicalProviderAuthority?.selection ?? capability.effectiveSelection ?? null,
+            canonicalProviderAuthority?.driverKind ?? boundDriverKind ?? null,
+          ) ?? "ready";
     } catch (error: unknown) {
       console.warn("[collaboration] shared AI Provider readiness unavailable",
         error instanceof Error ? error.name : "UnknownError");
@@ -356,7 +370,7 @@ export class CollaborationChatExecutionAdapter {
     const effectiveCapability = canonicalProviderAuthority
       ? { ...capability, status: "available" as const, effectiveSelection: canonicalProviderAuthority.selection }
       : capability;
-    if (capability.status === "available") {
+    if (capability.status === "available" || inheritedProject) {
       return { capability: effectiveCapability, ...(canonicalProviderAuthority ? { canonicalProviderAuthority } : {}) };
     }
     if (!capability.effectiveSelection || !canonicalProviderAuthority) {
@@ -365,12 +379,20 @@ export class CollaborationChatExecutionAdapter {
     return { capability: effectiveCapability, canonicalProviderAuthority };
   }
 
+  private async projectReadCapability(context: AuthorizedCollaborationContext): Promise<{ capability: SharedAiCapability }> {
+    const { boundDriverKind: _driver, ...capability } = await this.options.repository.getSharedAiCapability(
+      ownerFor(context), { chatId: context.resourceId, scopeId: context.scopeId, actorId: context.actorId },
+    );
+    return { capability: { ...capability, status: this.options.resolveCanonicalProviderAuthority
+      && capability.status !== "unavailable" ? "available" : "unavailable" } };
+  }
+
   private async notify(scopeId: string): Promise<void> {
     await this.options.onCommitted?.(scopeId);
   }
 
   private async requireSubmitMode(context: AuthorizedCollaborationContext): Promise<void> {
-    if (context.actorId === context.ownerId) return;
+    if (context.actorId === context.ownerId || context.membershipScopeId !== context.scopeId) return;
     const mode = await this.options.resolveEffectiveSubmitMode?.(context.scopeId) ?? "owner_only";
     if (mode !== "members") {
       throw new CollaborationAuthorizationError("forbidden", "Member AI submission is unavailable");

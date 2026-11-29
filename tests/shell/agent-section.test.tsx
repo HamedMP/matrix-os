@@ -9,6 +9,9 @@ import { IdentityPersonalitySection } from "../../shell/src/components/settings/
 import * as checkoutActions from "../../shell/src/lib/ai-credit-checkout.js";
 import type { BrowserSpeechClient } from "../../packages/ui/src/speech/browser-client.js";
 
+// This suite isolates provider workflows; analytics has its own authenticated-panel coverage.
+vi.mock("../../shell/src/components/settings/sections/ChatUsageSettings", () => ({ WebChatUsageSettings: () => null }));
+
 const providerControllerState = vi.hoisted(() => ({
   snapshot: {} as unknown,
   error: null as string | null,
@@ -46,6 +49,7 @@ vi.mock("@matrix-os/ui", async () => ({
     </div>
     );
   },
+  sessionProviderSettingsSnapshotCache: undefined,
   useProviderSettingsController: () => ({
     snapshot: providerControllerState.snapshot,
     selectedHarnessId: null,
@@ -107,7 +111,7 @@ describe("Canvas settings sections", () => {
       previewQuota: { requestsRemaining: 24 },
     });
     expect(fetcher).toHaveBeenCalledWith(
-      `${window.location.origin}/vm/alice/~runtime/studio/api/speech/capabilities`,
+      `${window.location.origin}/vm/alice/~runtime/studio/api/speech/capabilities?dictation=extended`,
       expect.objectContaining({ method: "GET", credentials: "include", redirect: "error" }),
     );
   });

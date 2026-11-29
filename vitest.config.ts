@@ -41,10 +41,20 @@ export default defineConfig({
   resolve: {
     conditions: ["node"],
     alias: {
+      "@matrix-os/terminal-runtime/held-launch-channel": path.resolve(__dirname, "packages/terminal-runtime/src/held-launch-channel.ts"),
+      "@matrix-os/terminal-runtime/workspace-launch-protocol": path.resolve(__dirname, "packages/terminal-runtime/src/workspace-launch-protocol.ts"),
+      "@matrix-os/terminal-runtime/generation-closure": path.resolve(__dirname, "packages/terminal-runtime/src/generation-closure.mjs"),
+      "@matrix-os/terminal-runtime/native-host-descriptor": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-descriptor.ts"),
+      "@matrix-os/terminal-runtime/native-host-unit": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-unit.ts"),
+      "@matrix-os/terminal-runtime/native-host-lifecycle": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-lifecycle.ts"),
+      "@matrix-os/terminal-runtime/generation-lock": path.resolve(__dirname, "packages/terminal-runtime/src/generation-lock.ts"),
       "@matrix-os/brand/themes": path.resolve(__dirname, "packages/brand/src/themes"),
+      "@matrix-os/ui/routine-action": path.resolve(__dirname, "packages/ui/src/routine-action/index.ts"),
       "@matrix-os/ui/appearance": path.resolve(__dirname, "packages/ui/src/appearance/index.ts"),
+      "@matrix-os/ui/shortcuts": path.resolve(__dirname, "packages/ui/src/shortcuts/index.ts"),
       "@matrix-os/ui/collaborative-app-sharing": path.resolve(__dirname, "packages/ui/src/collaboration/collaborative-app-sharing.ts"),
       "@matrix-os/ui/feature-flags": path.resolve(__dirname, "packages/ui/src/feature-flags.ts"),
+      "@matrix-os/ui/random-uuid": path.resolve(__dirname, "packages/ui/src/random-uuid.ts"),
       "@matrix-os/brand/boot-screen": path.resolve(__dirname, "packages/brand/src/boot-screen.ts"),
       "vitest-environment-gateway-renderer": path.resolve(__dirname, "tests/helpers/gateway-renderer-environment.ts"),
       "@": path.resolve(__dirname, "shell/src"),
@@ -53,9 +63,11 @@ export default defineConfig({
       "@matrix-os/brand/tokens": path.resolve(__dirname, "packages/brand/src/tokens.ts"),
       "@matrix-os/brand/marks": path.resolve(__dirname, "packages/brand/src/marks.ts"),
       "@matrix-os/brand": path.resolve(__dirname, "packages/brand/src/index.ts"),
+      "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
       "@matrix-os/contracts/command-preview-policy": path.resolve(__dirname, "packages/contracts/src/command-preview-policy.mjs"),
       "@matrix-os/contracts/integration-marketplace": path.resolve(__dirname, "packages/contracts/src/integration-marketplace.ts"),
       "@matrix-os/contracts/managed-integrations": path.resolve(__dirname, "packages/contracts/src/managed-integrations.ts"),
+      "@matrix-os/contracts/remote-mcp-catalog": path.resolve(__dirname, "packages/contracts/src/remote-mcp-catalog.ts"),
       "@matrix-os/contracts/bokio-integration": path.resolve(__dirname, "packages/contracts/src/bokio-integration.ts"),
       "@matrix-os/contracts/data-imports": path.resolve(__dirname, "packages/contracts/src/data-imports.ts"),
       "@matrix-os/contracts/http-request-deadlines": path.resolve(__dirname, "packages/contracts/src/http-request-deadlines.ts"),
@@ -69,9 +81,21 @@ export default defineConfig({
       "@matrix-os/contracts/ai-usage/node": path.resolve(__dirname, "packages/contracts/src/ai-usage/node.ts"),
       "@matrix-os/contracts/ai-usage": path.resolve(__dirname, "packages/contracts/src/ai-usage/index.ts"),
       "@matrix-os/contracts/local-chat-import": path.resolve(__dirname, "packages/contracts/src/local-chat-import/index.ts"),
+      "@matrix-os/contracts/routine-destination": path.resolve(__dirname, "packages/contracts/src/routine-destination.ts"),
+      "@matrix-os/contracts/herdr-terminals": path.resolve(__dirname, "packages/contracts/src/herdr-terminals.ts"),
+      "@matrix-os/contracts/runtime-lifecycle": path.resolve(__dirname, "packages/contracts/src/runtime-lifecycle.ts"),
+      "@matrix-os/contracts/routine-cli": path.resolve(__dirname, "packages/contracts/src/routine-cli.ts"),
       "@matrix-os/contracts/bots": path.resolve(__dirname, "packages/contracts/src/bots/index.ts"),
+      "@matrix-os/contracts/keyboard-shortcuts": path.resolve(__dirname, "packages/contracts/src/keyboard-shortcuts.ts"),
       "@matrix-os/contracts/slack-bridge": path.resolve(__dirname, "packages/contracts/src/slack-bridge.ts"),
       "@matrix-os/bot-runtime": path.resolve(__dirname, "packages/bot-runtime/src/index.ts"),
+      "@matrix-os/herdr-core-client/protocol": path.resolve(__dirname, "packages/herdr-core-client/src/protocol.ts"),
+      "@matrix-os/herdr-core-client/client": path.resolve(__dirname, "packages/herdr-core-client/src/client.ts"),
+      "@matrix-os/herdr-core-client/sessions": path.resolve(__dirname, "packages/herdr-core-client/src/sessions.ts"),
+      "@matrix-os/herdr-core-client/session-host": path.resolve(__dirname, "packages/herdr-core-client/src/session-host.ts"),
+      "@matrix-os/herdr-core-client/terminal": path.resolve(__dirname, "packages/herdr-core-client/src/terminal.ts"),
+      "@matrix-os/herdr-core-client/describe-error": path.resolve(__dirname, "packages/herdr-core-client/src/describe-error.ts"),
+      "@matrix-os/herdr-core-client": path.resolve(__dirname, "packages/herdr-core-client/src/index.ts"),
       "@matrix-os/contracts/preview-pair-artifact": path.resolve(__dirname, "packages/contracts/src/preview-pair-artifact.ts"),
       "@matrix-os/contracts/preview-pair-launch": path.resolve(__dirname, "packages/contracts/src/preview-pair-launch.ts"),
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
@@ -108,6 +132,7 @@ export default defineConfig({
       ),
       "@matrix-os/kernel": path.resolve(__dirname, "packages/kernel/src/index.ts"),
       vitest: path.resolve(__dirname, "node_modules/vitest"),
+      "@tanstack/react-query": path.resolve(__dirname, "shell/node_modules/@tanstack/react-query"),
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
       "@aws-sdk/client-s3": path.resolve(__dirname, "node_modules/@aws-sdk/client-s3"),
@@ -118,6 +143,7 @@ export default defineConfig({
     // tokens with no network, and a failed capture would add stray lines to spawned CLI stderr.
     env: { MATRIX_NO_TELEMETRY: "1" },
     globals: true,
+    setupFiles: ["tests/setup/flush-jsdom-timers.ts"],
     server: {
       deps: { inline: ["@testing-library/jest-dom"] },
     },
@@ -140,13 +166,21 @@ export default defineConfig({
     // tests/e2e is owned by vitest.e2e.config.ts (bun run test:e2e); the
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
-    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next"],
+    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // These real-driver suites run in the mandatory disposable PostgreSQL lane.
+      // A WASM fallback cannot qualify row/advisory locks or transaction draining.
+      ...(!process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL ? [
+        "tests/gateway/google-data/provenance/**",
+        "tests/gateway/google-broker-collection-startup.test.ts",
+      ] : []),
+    ],
     coverage: {
       provider: "v8",
       include: [
         "packages/kernel/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         "packages/gateway/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         "packages/platform/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+        "packages/hostd/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         "desktop/src/renderer/src/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
       ],
       exclude: [

@@ -1,11 +1,15 @@
+import { useDesktopRoutineConfirmation } from "./use-desktop-routine-confirmation";
+import { RoutineActionIdSchema } from "@matrix-os/contracts";
 import { browserPermissionRequest, type BrowserPermissionChoice } from "@matrix-os/contracts";
 import { useChatReadState, mergeChatReadState, type CanonicalChatClientAdmission } from "@matrix-os/ui";
-import { canonicalChatApprovals, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
+import { canonicalChatApprovals, canonicalChatDisplayedIncomingSeq, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { useCanonicalInputSubmission } from "./use-canonical-input-submission";
 import type {
   CanonicalChatDetailResponse,
+  CanonicalChatExecutionRootRef,
   CanonicalChatApprovalDecision,
   CanonicalChatRecord,
+  CanonicalChatTurnAdmissionResponse,
   CanonicalCreateChatTurnRequest,
   CanonicalQueueChatTurnRequest,
   CanonicalSteerChatRunRequest,
@@ -23,7 +27,8 @@ import { canonicalChatSubmitFailureMessage } from "./canonical-chat-submit-error
 import { canonicalChatRequestId } from "./canonical-chat-submission";
 import { completedResponseAnalytics } from "../../lib/canonical-chat-analytics";
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED } from "@matrix-os/ui";
-import { admitDesktopChatTurn } from "./canonical-chat-turn-admission";
+import { useCanonicalPendingSend } from "./use-canonical-pending-send";
+import { admitDesktopChatTurn, resolveDesktopAdmittedDetail, withChatContinuationRoot } from "./canonical-chat-turn-admission";
 
 export type CanonicalChatRouteStatus = "idle" | "loading" | "ready" | "error";
 const INITIAL_DETAIL_RETRY_MS = 200;
@@ -82,6 +87,8 @@ export function useCanonicalChatRouteController({
   admissionIdentity?: unknown;
 }) {
   const [admissions] = useState(createCanonicalChatAdmissionTracker);
+  const pendingSend = useCanonicalPendingSend(admissionIdentity);
+  const { startDraftSession, show: showPendingSend, clear: clearPendingSend } = pendingSend;
   const admissionSequence = useRef(0);
   const latestAdmissionId = useRef<string | undefined>(undefined);
   const selectionEpoch = useRef(0);
@@ -415,13 +422,14 @@ export function useCanonicalChatRouteController({
   const selectChat = useCallback((chatId: string | null) => {
     admissionSequence.current += 1;
     selectionEpoch.current += 1;
+    startDraftSession(selectionEpoch.current);
     detailRequestSequence.current += 1;
     setActiveChatId(chatId);
     activeChatIdRef.current = chatId;
     detailRef.current = null;
     setDetail(null);
     setError(null);
-  }, []);
+  }, [startDraftSession]);
 
   const search = useCallback(async (query: string) => {
     await load(query);
@@ -457,12 +465,41 @@ export function useCanonicalChatRouteController({
     }
   }, [client, detail, loadDetail, updateDetail]);
 
+  const pendingDraft = (draftKey: string) => {
+    const chatId = activeChatIdRef.current;
+    return chatId ? admissions.pendingDraft(admissionIdentity, chatId, draftKey) : null;
+  };
+
+  const canOfferProjectCheckout = (
+    input: Omit<CanonicalCreateChatTurnRequest, "clientRequestId" | "baseRevision">,
+    worktree: Extract<CanonicalChatExecutionRootRef, { kind: "worktree" }>,
+    revision: number,
+  ) => {
+    const current = detailRef.current;
+    const chatId = activeChatIdRef.current;
+    const authority = admissionAuthority.current;
+    if (!authority.valid || authority.client !== client || authority.identity !== admissionIdentity
+      || !routeScopeRef.current?.active || !current || !chatId || current.record.chat.id !== chatId || current.record.activeRun
+      || current.record.chat.revision !== revision) return false;
+    const inherited = withChatContinuationRoot(input, current, chatId);
+    const root = inherited.executionRoot;
+    return !input.executionRoot && root?.kind === "worktree" && root.projectId === worktree.projectId
+      && root.worktreeId === worktree.worktreeId && !admissions.hasUnresolved(admissionIdentity, chatId, input);
+  };
+
   const submitTurn = useCallback(async (
     input: Omit<CanonicalCreateChatTurnRequest, "clientRequestId" | "baseRevision"> & { clientRequestId?: string },
     title: string,
     initialProjectId: string | null = projectId,
     onAccepted?: () => void,
     onRejected?: () => void,
+    options?: {
+      draftKey?: string;
+      confirmed?: (receipt: CanonicalChatTurnAdmissionResponse) => void;
+      unconfirmed?: () => void;
+    },
+    /** The pending message shows; the composer lets its draft go. */
+    onShown?: () => void,
   ) => {
     const routeScope = routeScopeRef.current;
     const selectedChatId = activeChatIdRef.current;
@@ -472,23 +509,38 @@ export function useCanonicalChatRouteController({
     const isCurrentScope = () => Boolean(routeScope?.active && routeScopeRef.current === routeScope
       && activeChatIdRef.current === selectedChatId && authority.valid && admissionAuthority.current === authority);
     if (!isCurrentScope()) return null;
+    let pendingRequestId: string | undefined;
+    let admissionConfirmed = false;
+    const pendingToken = {};
+    const sendDraftSession = selectionEpoch.current;
     try {
-      const current = detail;
+      const current = detailRef.current;
       const admitted: CanonicalChatClientAdmission | null = await admitDesktopChatTurn({ client, tracker: admissions, identity: admissionIdentity,
-        scope: selectedChatId ?? `new:${initialProjectId ?? "global"}:${selectionEpoch.current}`, input, title, projectId: initialProjectId, detail,
+        scope: selectedChatId ?? `new:${initialProjectId ?? "global"}:${selectionEpoch.current}`,
+        input, title, projectId: initialProjectId, detail: current, selectedChatId, draftKey: options?.draftKey,
         current: () => detailRef.current,
         isCurrent: () => admissionAuthority.current.valid && admissionAuthority.current.mounted
           && admissionAuthority.current.client === client && admissionAuthority.current.identity === admissionIdentity,
         canAcknowledge: () => admissionAuthority.current.mounted && admissionAuthority.current.client === client
           && admissionAuthority.current.identity === admissionIdentity,
         mayDispatch: isCurrentScope,
-        onPrepared: id => { latestAdmissionId.current = id; },
+        onPrepared: id => {
+          latestAdmissionId.current = id;
+          if (selectedChatId) pendingRequestId = id;
+          const sessionEnded = () => selectionEpoch.current !== sendDraftSession;
+          showPendingSend({ token: pendingToken, identity: admissionIdentity, sourceChatId: selectedChatId ?? undefined, draftSession: sendDraftSession },
+            { requestId: id, chatId: selectedChatId ?? "", parts: input.parts }, sessionEnded);
+          if ((selectedChatId ?? undefined) !== undefined || !sessionEnded()) onShown?.();
+        },
         onAccepted: () => onAccepted?.(), onRejected,
-        onConfirmed: id => {
+        onConfirmed: (id, receipt) => {
           const current = admissionAuthority.current;
           if (!current.valid || !current.mounted || current.client !== client || current.identity !== admissionIdentity
             || activeChatIdRef.current !== selectedChatId) return;
-          if (latestAdmissionId.current === id) setError(current => current === CHAT_ADMISSION_UNCONFIRMED ? null : current);
+          if (latestAdmissionId.current !== id) return;
+          admissionConfirmed = true;
+          setError(current => current === CHAT_ADMISSION_UNCONFIRMED ? null : current);
+          if (isCurrentScope() && receipt.turn.clientRequestId === id) options?.confirmed?.(receipt);
         },
         onSnapshot: fresh => {
           if (!isCurrentScope() || admissionSequence.current !== sequence) return;
@@ -499,16 +551,7 @@ export function useCanonicalChatRouteController({
       });
       if (!admitted) return null;
       if (!isCurrentScope() || admissionSequence.current !== sequence) return null;
-      const streamed = detailRef.current;
-      const next: CanonicalChatDetailResponse = admitted.recoveredDetail ?? {
-        ...(current ?? { activities: [] }),
-        record: admitted.record,
-        messages: [...(current?.messages ?? []), admitted.message],
-        turns: [...(current?.turns ?? []), admitted.turn],
-        runs: [...(current?.runs ?? []), admitted.run],
-      };
-      const resolved = streamed?.record.chat.id === next.record.chat.id
-        && streamed.record.chat.revision >= next.record.chat.revision ? streamed : next;
+      const resolved = resolveDesktopAdmittedDetail(admitted, current, detailRef.current);
       setActiveChatId(admitted.record.chat.id);
       activeChatIdRef.current = admitted.record.chat.id;
       detailRef.current = resolved;
@@ -521,11 +564,17 @@ export function useCanonicalChatRouteController({
       return admitted;
     } catch (error: unknown) {
       console.warn("[canonical-chat] submit failed:", diagnosticErrorKind(error instanceof ChatAdmissionUnconfirmed ? error.cause : error));
-      if (!isCurrentScope() || admissionSequence.current !== sequence) return null;
+      if (!isCurrentScope() || admissionSequence.current !== sequence || admissionConfirmed) return null;
+      if (pendingRequestId && error instanceof ChatAdmissionUnconfirmed) options?.unconfirmed?.();
       setError(error instanceof ChatAdmissionUnconfirmed ? CHAT_ADMISSION_UNCONFIRMED : canonicalChatSubmitFailureMessage(error));
       return null;
+    } finally {
+      // Accepted turns now come from the detail; a rejected send's draft goes
+      // back to the composer. Clear only this send's message, even after a chat
+      // switch, never a newer one.
+      clearPendingSend(pendingToken);
     }
-  }, [client, detail, projectId, admissions, admissionIdentity]);
+  }, [client, projectId, admissions, admissionIdentity, showPendingSend, clearPendingSend]);
 
   const cancelActiveRun = useCallback(async () => {
     const activeRun = detail?.record.activeRun;
@@ -604,9 +653,10 @@ export function useCanonicalChatRouteController({
     const routeScope = routeScopeRef.current;
     const isCurrentScope = () => Boolean(routeScope?.active && routeScopeRef.current === routeScope
       && activeChatIdRef.current === current.record.chat.id);
+    if (!isCurrentScope()) return null;
     try {
       const response = await client.queueTurn(current.record.chat.id, {
-        ...input,
+        ...withChatContinuationRoot(input, current, activeChatIdRef.current),
         clientRequestId: input.clientRequestId ?? canonicalChatRequestId(),
         baseRevision: current.record.chat.revision,
       });
@@ -840,20 +890,28 @@ export function useCanonicalChatRouteController({
 
   const submitInput = useCanonicalInputSubmission({ client, detailRef, scopeRef: routeScopeRef, loadDetail, setError });
 
+  const routineConfirmation = useDesktopRoutineConfirmation({ client, identity: admissionIdentity, active, chatId: activeChatId, projectId });
   const submitApproval = useCallback(async (
     approvalId: string,
     decision: CanonicalChatApprovalDecision,
     browserChoice?: BrowserPermissionChoice,
   ) => {
+    const routine = RoutineActionIdSchema.safeParse(approvalId).success;
+    if (routine && !routineConfirmation.isCurrent()) return false;
     const current = detailRef.current;
     const activeRun = current?.record.activeRun;
     if (!current || !activeRun) return false;
     const routeScope = routeScopeRef.current;
-    const isCurrentScope = () => Boolean(routeScope?.active && routeScopeRef.current === routeScope);
+    const isCurrentScope = () => Boolean(routeScope?.active && routeScopeRef.current === routeScope && (!routine || routineConfirmation.isCurrent()));
     try {
       const approval = canonicalChatApprovals(current).find(item =>
         item.pending && item.runId === activeRun.runId && item.approvalId === approvalId);
       if (approval?.browserApproval && !browserChoice) throw new Error("Browser scope required");
+      if (routine) {
+        if (!approval) return false;
+        await routineConfirmation.open(approvalId);
+        return isCurrentScope(); // Browser opening is pending; canonical events alone settle the decision.
+      }
       await client.submitApproval(current.record.chat.id, activeRun.runId, approvalId, browserChoice ? browserPermissionRequest(approval, browserChoice, canonicalChatRequestId()) : {
         clientRequestId: canonicalChatRequestId(),
         decision,
@@ -869,7 +927,7 @@ export function useCanonicalChatRouteController({
       await loadDetail(current.record.chat.id);
       return false;
     }
-  }, [client, loadDetail]);
+  }, [client, loadDetail, routineConfirmation]);
 
   const retryTurn = useCallback(async (turnId: string) => {
     const current = detailRef.current;
@@ -944,7 +1002,7 @@ export function useCanonicalChatRouteController({
   useChatReadState({
     chatId: activeChatId,
     state: detail?.record.chat.id === activeChatId ? detail.record.readState : undefined,
-    throughSeq: Math.max(0, ...(detail?.messages ?? []).filter((message) => message.role === "assistant" && message.state === "committed").map((message) => message.seq)),
+    throughSeq: canonicalChatDisplayedIncomingSeq(detail?.messages ?? []),
     active, onRead: updateReadState,
   });
 
@@ -953,6 +1011,8 @@ export function useCanonicalChatRouteController({
     items,
     activeChatId,
     detail,
+    pendingTurn: pendingSend.pendingTurn,
+    displayTranscript: pendingSend.transcript(detail, activeChatId),
     streamedMessageIds: streamedMessagesRef.current.chatId === activeChatId
       ? streamedMessagesRef.current.ids
       : [],
@@ -963,6 +1023,8 @@ export function useCanonicalChatRouteController({
     refresh: load,
     moveProject,
     submitTurn,
+    canOfferProjectCheckout,
+    pendingDraft,
     cancelActiveRun,
     steerActiveRun,
     queueTurn,

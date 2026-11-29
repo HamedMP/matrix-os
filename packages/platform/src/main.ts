@@ -1,11 +1,16 @@
+import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { loadPilotCohortPolicy } from '@matrix-os/contracts';
+import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
 import { createPreviewDriveRoutes, type PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createPreviewPairRoutes, type PreviewPairRoutesDeps } from './preview-pair/routes.js';
 import { createAccountDeletionRoutes } from './account-deletion/routes.js';
+import { recordSiteRecipientLifecycle } from './sites/account-lifecycle.js';
+import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
-import { registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
+import { createGmailOwnerSessionVerifier, registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -18,12 +23,12 @@ import {
 } from '@matrix-os/observability';
 import type Dockerode from 'dockerode';
 import { Agent } from 'undici';
+import { createCustomerVpsProxyDispatcher } from './customer-vps-dispatcher.js';
 import { z } from 'zod/v4';
 import {
   type PlatformDB,
   getContainer,
   getContainerByClerkId,
-  getActiveUserMachineByClerkId,
   getActiveUserMachineByHandle,
   getRunningUserMachineByClerkId,
   getRunningUserMachineByHandle,
@@ -55,9 +60,6 @@ import { CustomerVpsError } from './customer-vps-errors.js';
 import {
   buildCustomerVpsProxyUrl,
 } from './profile-routing.js';
-import {
-  getRuntimeAccessDecision,
-} from './billing.js';
 import { getRuntimeEntitlementDecision, getRuntimeEntitlementDecisionForUser, resolveEffectiveBillingEntitlement, stripeBillingEntitlementsEnabled } from './runtime-entitlement.js';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
 import { createAccountDeletionBillingWebhookGuard } from './account-deletion/billing-webhook-guard.js';
@@ -68,6 +70,7 @@ import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
+import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
   sanitizeProxyResponseHeaders,
 } from './proxy-headers.js';
@@ -77,7 +80,7 @@ import {
   createUnavailableStripeBillingClient,
 } from './stripe-billing.js';
 import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
-import { registerSiteRoutes } from './sites/registration.js';
+import { deriveSiteEmailReadiness, registerSiteRoutesIfConfigured } from './sites/registration.js';
 import { recordPlatformHttpRequest } from './metrics.js';
 import {
   createLaunchReadinessService,
@@ -92,9 +95,13 @@ import { createGoldenSnapshotRoutes } from './golden-snapshot-routes.js';
 import type { GoldenSnapshotService } from './golden-snapshot-service.js';
 import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
 import { createLegacyContainerRoutes } from './legacy-container-routes.js';
+import type { FreeTierConfig } from './free-tier/config.js';
+import type { FreeRuntimeProvisioner } from './free-tier/provision-free-runtime.js';
+import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
+import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { registerCustomMcpRoutes } from './custom-mcp-route-registration.js';
 import { createUnavailableIntegrationRoutes } from './integration-route-fallback.js';
 import {
@@ -134,6 +141,10 @@ import {
   resolveAppDomainIdentity,
 } from './session-routing-identity.js';
 import { createSessionRoutingMiddleware } from './session-routing-middleware.js';
+import { runtimeProxyBodyLimitBytes } from './runtime-proxy-fetch.js';
+import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
+import type { SubstrateRegistry } from './substrates/registry.js';
+import { proxyLegacyRouteToSubstrate } from './substrates/legacy-proxy-route.js';
 import {
   resolveContainerEndpoint,
 } from './container-endpoint.js';
@@ -184,15 +195,9 @@ const containerProxyDispatcher = new Agent({
   connections: 64,
 });
 
-const customerVpsProxyDispatcher = new Agent({
-  pipelining: 0,
-  keepAliveTimeout: 1,
-  keepAliveMaxTimeout: 1,
-  connections: 64,
-  connect: {
-    rejectUnauthorized: shouldVerifyCustomerVpsTls(),
-  },
-});
+// Customer VPS origins are stable per machine, so this pool keeps warm TLS
+// connections; see customer-vps-dispatcher.ts for the stale-socket policy.
+const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ verifyTls: shouldVerifyCustomerVpsTls() });
 const WS_TOKEN_EXPIRES_IN_SEC = 5 * 60;
 
 const SocialSendBodySchema = z.object({
@@ -267,12 +272,19 @@ export function createApp(deps: {
   platformSecret?: string;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
+  gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
   previewPairs?: PreviewPairRoutesDeps;
   customMcpRoutes?: Hono<any>;
   internalCustomMcpRoutes?: Hono<any>;
   internalCustomMcpApprovalRoutes?: Hono<any>;
+  /** Spec 2691: Matrix Core tools for the external `/mcp` endpoint (set once Custom MCP starts). */
+  externalCoreMcp?: ExternalCoreMcp;
+  /** Organization → Connections admin routes (spec 2691); platform-owned, never proxied to a VPS. */
+  orgMcpRoutes?: Hono<any>;
+  /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
+  coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
   internalFundedAiRelayRoutes?: Hono<any>;
@@ -296,10 +308,17 @@ export function createApp(deps: {
   sitesObjectStore?: CustomerVpsObjectStore;
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
+  substrateRegistry?: SubstrateRegistry;
+  freeTier?: { config: FreeTierConfig; provisioner?: FreeRuntimeProvisioner };
   env?: NodeJS.ProcessEnv;
 }) {
-  const { db, docker, orchestrator, clerkAuth, matrixProvisioner } = deps;
+  const { db, docker, orchestrator, matrixProvisioner } = deps;
   const appEnv = deps.env ?? process.env;
+  const pilotCohortPolicy = loadPilotCohortPolicy(appEnv);
+  if (pilotCohortPolicy.status === 'invalid' || (pilotCohortPolicy.status === 'enabled' && !deps.clerkAuth)) {
+    throw new Error('Pilot access configuration unavailable');
+  }
+  const clerkAuth = restrictClerkAuthToPilot(deps.clerkAuth, pilotCohortPolicy);
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !deps.customerVpsService;
   const platformSecret = deps.platformSecret ?? appEnv.PLATFORM_SECRET ?? '';
@@ -404,11 +423,20 @@ export function createApp(deps: {
     }
   });
 
+  app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
+    jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
+
   app.route('/', createAccountDeletionRoutes({service:deps.accountDeletion?.service,
     verify:async(token)=>{const result=await clerkAuth?.verify(token);return result?.authenticated?result.userId??null:null;},
     webhookSecret:appEnv.CLERK_USER_WEBHOOK_SIGNING_SECRET, publishableKey:appEnv.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
     exportData:deps.accountDeletion?.exportData,exportPlatformData:deps.accountDeletion?.exportPlatformData,
     registerAppleAuthorization:deps.accountDeletion?.registerAppleAuthorization,
+    recordRecipientLifecycle: appEnv.ACCOUNT_DELETION_SECRET
+      ? event => recordSiteRecipientLifecycle(db, { ...event, secret: appEnv.ACCOUNT_DELETION_SECRET })
+      : undefined,
+    recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
+      ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,
+        appEnv.ACCOUNT_DELETION_SECRET!) : undefined,
     newRequestsEnabled:appEnv.ACCOUNT_DELETION_ENABLED==='true'}));
 
   // Health check (unauthenticated)
@@ -472,6 +500,7 @@ export function createApp(deps: {
       createAuthRoutes({
         db,
         clerkAuth,
+        pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
         supportIdentitySecret: appEnv.POSTHOG_CONVERSATIONS_IDENTITY_SECRET,
         platformUrl: deviceAuthPublicUrl,
@@ -489,7 +518,7 @@ export function createApp(deps: {
   }
 
   if (deps.whatsappRoutes) app.route('/', deps.whatsappRoutes);
-  app.route('/', createPlatformMcpRoutes({ db, env: appEnv }));
+  app.route('/', createPlatformMcpRoutes({ db, env: appEnv, coreMcp: () => deps.externalCoreMcp }));
   app.route('/', createPreviewPairRoutes({ ...deps.previewPairs,
     enabled: (appEnv.MATRIX_PREVIEW_PAIR_ENABLED === 'true' || appEnv.MATRIX_PREVIEW_PAIR_MAINTENANCE_ENABLED === 'true')
       && deps.previewPairs?.enabled === true }));
@@ -545,6 +574,7 @@ export function createApp(deps: {
     ensureProvisionedPlatformUser,
     resolveAppDomainIdentity,
     getGatewayUrlForHandle,
+    freeRuntimeProvisioner: deps.freeTier?.provisioner,
   }));
 
   const billingStripe=createAccountDeletionGuardedStripeClient(db, appEnv.STRIPE_SECRET_KEY
@@ -566,6 +596,7 @@ export function createApp(deps: {
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
     redditConversions: createRedditConversionsClient({ env: appEnv }),
+    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
@@ -574,46 +605,17 @@ export function createApp(deps: {
   // Onboarding journey (spec 092): one server-owned signup-to-ready state every
   // surface renders from. Triggers provisioning through the same building blocks
   // as /api/auth/provision-runtime so billing and identity checks stay identical.
-  async function provisionRuntimeForJourney(clerkUserId: string, runtimeSlot: string): Promise<void> {
-    if (!deps.customerVpsService) {
-      throw new CustomerVpsError(503, 'provider_unavailable', 'Provisioning unavailable');
-    }
-    if (stripeBillingEntitlementsEnabled(appEnv)) {
-      const checkedAt = new Date();
-      const entitlement = await resolveEffectiveBillingEntitlement(db, clerkUserId, checkedAt, runtimeSlot, appEnv);
-      if (!getRuntimeAccessDecision(entitlement, checkedAt).runtimeProxyAllowed) {
-        throw new CustomerVpsError(402, 'billing_required', 'Billing upgrade required');
-      }
-    }
-    const identity = await selectProvisionIdentityForClerkUser(db, clerkUserId, appEnv);
-    if (!identity) {
-      throw new CustomerVpsError(409, 'invalid_state', 'Handle unavailable');
-    }
-    const existingMachine = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
-    const provisioned = await deps.customerVpsService.provision({
-      handle: identity.handle,
-      clerkUserId,
-      runtimeSlot,
-      ...(existingMachine?.status === 'failed' ? { developerTools: existingMachine.developerTools } : {}),
-    });
-    await ensureProvisionedPlatformUser(db, {
-      clerkUserId,
-      handle: identity.handle,
-      displayName: identity.displayName,
-      email: identity.email,
-      runtimeId: `vps:${provisioned.machineId}`,
-    });
-    if (matrixProvisioner) {
-      try {
-        await matrixProvisioner.provisionUser(identity.handle);
-      } catch (matrixErr: unknown) {
-        console.error(
-          `[matrix] Failed to provision Matrix accounts for ${identity.handle}:`,
-          matrixErr instanceof Error ? matrixErr.message : String(matrixErr),
-        );
-      }
-    }
-  }
+  const provisionRuntimeForJourney = createJourneyProvisioner({
+    db,
+    appEnv,
+    customerVpsService: deps.customerVpsService,
+    freeRuntimeProvisioner: deps.freeTier?.provisioner,
+    matrixProvisioner,
+    stripeBillingEntitlementsEnabled,
+    resolveEffectiveBillingEntitlement,
+    selectProvisionIdentityForClerkUser,
+    ensureProvisionedPlatformUser,
+  });
 
   const privatePreviewAccess = createPrivatePreviewAccess({
     env: appEnv,
@@ -630,7 +632,9 @@ export function createApp(deps: {
   app.route('/', createJourneyRoutes({
     db,
     resolveUserId: resolveJourneyUser,
-    provisionRuntime: deps.customerVpsService ? provisionRuntimeForJourney : undefined,
+    provisionRuntime: provisionRuntimeForJourney,
+    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+    reconcileStaleRuntime: deps.freeTier?.provisioner?.reconcileStaleRuntime,
     resumePrebillingPreparation: prebilling
       ? (input) => prebilling.resumePreparation(input)
       : undefined,
@@ -673,6 +677,8 @@ export function createApp(deps: {
   // Collaboration routes must precede personal session routing so recipients
   // without a provisioned computer reach the owner's registered authority.
   deps.collaboration?.register(app);
+  if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
+  if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
   const browserApprovals = registerBrowserChatApprovalRoutes(app, { platformSecret, env: appEnv, lookup: deps.browserApprovalMachineLookup });
@@ -696,10 +702,12 @@ export function createApp(deps: {
   if (deps.internalFundedAiOperatorRoutes) {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
+  registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
 
-  registerSiteRoutes(app, { db, platformSecret, storage: deps.sitesObjectStore,
+  registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
-    dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent });
+    dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
+    clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }) });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
@@ -711,7 +719,16 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
-  app.use('*', bodyLimit({ maxSize: PROXY_BODY_LIMIT }), createSessionRoutingMiddleware({
+  const proxyBodyLimit = bodyLimit({ maxSize: PROXY_BODY_LIMIT });
+  const speechUploadBodyLimit = bodyLimit({
+    maxSize: runtimeProxyBodyLimitBytes('POST', '/api/speech/transcriptions', PROXY_BODY_LIMIT),
+  });
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  app.use('*', (c, next) => (
+    runtimeProxyBodyLimitBytes(c.req.method, c.req.path, PROXY_BODY_LIMIT) > PROXY_BODY_LIMIT
+      ? speechUploadBodyLimit(c, next)
+      : proxyBodyLimit(c, next)
+  ), createSessionRoutingMiddleware({
     db,
     docker,
     orchestrator,
@@ -732,12 +749,15 @@ export function createApp(deps: {
     getRuntimeEntitlementDecisionForUser,
     getGatewayUrlForHandle,
     logRouteError: logPlatformRouteError,
+    substrates,
   }));
 
   const integrationDeletionGuard=createAccountDeletionMutationGuard({db,env:appEnv,resolveOwner:c=>c.get('platformUserId') as string|undefined});
   app.use('/api/integrations/*',(c,next)=>c.req.path==='/api/integrations/webhook/connected'
+    || isGmailOAuthCallback(c.req.method,c.req.path) || isGmailPipedreamCallback(c.req.method,c.req.path)
     || (c.req.method==='GET' && c.req.path==='/api/integrations/available') ? next() : integrationDeletionGuard(c,next));
   app.route('/api/integrations', deps.integrationRoutes ?? createUnavailableIntegrationRoutes());
+  if (deps.gmailLaunchRoutes) app.route('/auth', deps.gmailLaunchRoutes);
   app.route('/internal/containers/:handle/preview-drive', createPreviewDriveRoutes({
     db, platformSecret, integration: deps.previewDriveIntegration, env: appEnv,
   }));
@@ -753,6 +773,7 @@ export function createApp(deps: {
     db,
     platformSecret,
     internalIntegrationRoutes: deps.internalIntegrationRoutes,
+    verifyGmailOwnerSession: createGmailOwnerSessionVerifier(clerkAuth, platformJwtSecret),
     privatePreviewEligibility,
   });
   registerGetStartedBotNameRoutes(app, { db, platformSecret, env: appEnv });
@@ -917,6 +938,11 @@ export function createApp(deps: {
     const path = c.req.path.replace(`/proxy/${handle}`, '') || '/';
     const qs = buildForwardedQueryString(c.req.url, APP_ASSET_ROUTE_OMITTED_QUERY_PARAMS);
     const runningMachine = await getRunningUserMachineByHandle(db, handle);
+    // Platform-secret callers are not the owner, so they reach an on-demand runtime only while it is routable.
+    if (runningMachine && runningMachine.substrate !== 'vps') {
+      return proxyLegacyRouteToSubstrate(c, { db, substrates, machine: runningMachine, path, queryString: qs,
+        vpsDispatcher: customerVpsProxyDispatcher, logRouteError: logPlatformRouteError });
+    }
     if (runningMachine) {
       const targetUrl = buildCustomerVpsProxyUrl(runningMachine, path, qs);
       if (!targetUrl) {

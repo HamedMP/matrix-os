@@ -1,3 +1,4 @@
+import { useShellsWithAgentStatus } from "./useShellsWithAgentStatus";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { deleteTerminalSession } from "./terminal-session-delete";
 import type { TerminalWorkspace } from "@matrix-os/contracts";
@@ -19,7 +20,7 @@ import {
   hasPaneId,
 } from "./terminal-layout";
 import {
-  terminalAgentVisibleInstallCommand,
+  terminalAgentCreateOptions,
   type TerminalAgentMenuAction,
   type TerminalAgentOption,
 } from "./terminal-agent-options";
@@ -42,6 +43,9 @@ import {
 } from "./TerminalSidebarItems";
 import { TERMINAL_MONO_FONT_FAMILY } from "./terminal-typography";
 import { DesktopTerminalSidebar } from "./DesktopTerminalSidebar";
+import { shouldShowHerdrSessions } from "@matrix-os/ui/herdr-sessions";
+import { ShellHerdrSessions, useShellHerdrSessions } from "./ShellHerdrSessions";
+import type { DesktopTerminalSessionState } from "./useDesktopTerminalSessionState";
 
 const SHELLS_REFRESH_INTERVAL_MS = 5_000;
 const SHELL_SESSION_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -224,14 +228,16 @@ export function LocalTerminalSidebar({
 }: {
   canvasZoom?: number;
   desktopParity?: boolean;
-  onDesktopSessionStateChange?: (state: { count: number; ready: boolean }) => void;
+  onDesktopSessionStateChange?: (state: Partial<DesktopTerminalSessionState>) => void;
 } = {}) {
   const ctx = useTerminalAppContext();
-  const [shells, setShells] = useState<ShellSessionSummary[]>([]);
+  const [listedShells, setShells] = useState<ShellSessionSummary[]>([]);
+  const shells = useShellsWithAgentStatus(listedShells);
   const [shellsAuthoritative, setShellsAuthoritative] = useState(false);
   const [shellsStale, setShellsStale] = useState(false);
   const [shellsLoading, setShellsLoading] = useState(false);
   const [shellsError, setShellsError] = useState<string | null>(null);
+  const herdr = useShellHerdrSessions();
   const shellRefreshStateRef = useRef<ShellRefreshState>({
     shells: [],
     authoritative: false,
@@ -569,11 +575,17 @@ export function LocalTerminalSidebar({
     ? activePaneSessionId
     : null;
   const drawerWidth = ctx.mobile ? "100%" : clampTerminalSidebarWidth(ctx.sidebarWidth);
-  const desktopSessionCount = shellsAuthoritative ? shells.length : 0;
+  // Herdr rows count too: a computer with only Herdr sessions must still show the sidebar.
+  const herdrSessionCount = shouldShowHerdrSessions(herdr.list) ? herdr.list.sessions.length : 0;
+  const desktopSessionCount = (shellsAuthoritative ? shells.length : 0) + herdrSessionCount;
   const desktopSessionsReady = shellsAuthoritative || Boolean(shellsError);
+  const desktopSessionName = shells.find((shell) => shell.name === activeShellName)?.subtitle?.trim();
   useEffect(() => {
     onDesktopSessionStateChange?.({ count: desktopSessionCount, ready: desktopSessionsReady });
   }, [desktopSessionCount, desktopSessionsReady, onDesktopSessionStateChange]);
+  useEffect(() => {
+    onDesktopSessionStateChange?.({ sessionId: activeShellName, name: desktopSessionName });
+  }, [activeShellName, desktopSessionName, onDesktopSessionStateChange]);
   const queueFocusAfterManagedShellDelete = (shellName: string) => {
     const shellIndex = unfilteredRenderedShells.findIndex((shell) => shell.name === shellName);
     const remainingShells = unfilteredRenderedShells.filter((shell) => shell.name !== shellName);
@@ -762,14 +774,7 @@ export function LocalTerminalSidebar({
     const cwd = ctx.sidebarSelectedPath ?? DEFAULT_CWD;
     try {
       const label = action === "launch" ? option.label : `Install ${option.label}`;
-      const cmd = action === "launch"
-        ? option.launchCommand ?? (option.claudeMode ? "claude" : undefined)
-        : terminalAgentVisibleInstallCommand(option);
-      const name = await ctx.createShellSessionTab(label, cwd, {
-        cmd,
-        ...(action === "launch" ? { agent: option.id } : {}),
-        ...(action === "launch" && option.id === "codex" ? { compatMode: "codex-tui" } : {}),
-      });
+      const name = await ctx.createShellSessionTab(label, cwd, terminalAgentCreateOptions(option, action));
       if (name) {
         await fetchShells({ silent: true });
       } else {
@@ -812,6 +817,9 @@ export function LocalTerminalSidebar({
     />
   ) : null;
   const statusDotStyles = <style>{SHELL_STATUS_DOT_CSS}</style>;
+  const herdrSessions = (
+    <ShellHerdrSessions herdr={herdr} selectedSessionId={activePaneSessionId ?? null} onOpen={openActiveShell} />
+  );
 
   if (desktopParity) {
     return (
@@ -828,6 +836,7 @@ export function LocalTerminalSidebar({
             anchorElement: anchor,
             returnFocusElement: anchor,
           })}
+          extra={herdrSessions}
         />
         {closeConfirmationOverlay}
       </>
@@ -1124,6 +1133,7 @@ export function LocalTerminalSidebar({
             onDragEnd={finishShellDrag}
           />
         )}
+        {!shellsLoading && herdrSessions}
       </div>
       <div
         data-testid="terminal-sidebar-footer"

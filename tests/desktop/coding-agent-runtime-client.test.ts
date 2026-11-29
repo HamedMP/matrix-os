@@ -5,6 +5,7 @@ import {
   createCodingAgentTurn,
   createCodingAgentSourcePullRequest,
   fetchCodingAgentProjectWorkspace,
+  fetchCodingAgentRuntimeSummary,
   fetchCodingAgentFileBrowse,
   fetchCodingAgentFileContent,
   fetchCodingAgentFileSearch,
@@ -210,6 +211,17 @@ function threadSnapshotBody() {
 }
 
 describe("coding agent desktop runtime client", () => {
+  it("asks the gateway for recent threads when fetching the runtime summary", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+
+    await expect(fetchCodingAgentRuntimeSummary(auth("review"), fetchFn)).rejects.toThrow("runtime summary unavailable");
+
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://runtime.test/api/coding-agents/summary?runtime=review&include=recentThreads",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
   it("fetches and updates notification preferences with bearer auth", async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ preferences: { attentionPush: { approval: true, input: true, failed: false, completed: true } } }), { status: 200 }))
@@ -227,7 +239,7 @@ describe("coding agent desktop runtime client", () => {
       signal: expect.any(Object),
     }));
     expect(fetchFn).toHaveBeenNthCalledWith(2, "https://runtime.test/api/coding-agents/notification-preferences", expect.objectContaining({
-      method: "PUT",
+      method: "PATCH",
       headers: expect.objectContaining({ Authorization: "Bearer desktop-token" }),
       body: JSON.stringify({ attentionPush: { approval: true, input: true, failed: true, completed: true } }),
       signal: expect.any(Object),
@@ -243,7 +255,7 @@ describe("coding agent desktop runtime client", () => {
     }), { status: 200 }));
 
     await expect(fetchCodingAgentNotificationPreferences(auth(), fetchFn)).rejects.toThrow("notification settings unavailable");
-    await expect(updateCodingAgentNotificationPreferences(auth(), { attentionPush: { failed: true } } as never, fetchFn)).rejects.toThrow("notification settings unavailable");
+    await expect(updateCodingAgentNotificationPreferences(auth(), { attentionPush: {} }, fetchFn)).rejects.toThrow("notification settings unavailable");
   });
 
   it("fetches thread snapshots with bearer auth and validates safe output", async () => {

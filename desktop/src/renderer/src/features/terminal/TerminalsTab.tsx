@@ -21,9 +21,13 @@ import { TerminalSessionSidebar } from "./TerminalSessionSidebar";
 import { DesktopTerminalSharing } from "./DesktopTerminalSharing";
 import { TerminalSidebarLayout } from "./TerminalSidebarLayout";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
+import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { DesktopHerdrSessions } from "./DesktopHerdrSessions";
+import { herdrDesktopSessionFromRefKey } from "./herdr-desktop-session";
 import {
   parseTerminalAgentStatuses,
-  terminalAgentVisibleInstallCommand,
+  terminalAgentCreateOptions,
   UNKNOWN_TERMINAL_AGENT_STATUSES,
   type TerminalAgentMenuAction,
   type TerminalAgentOption,
@@ -97,6 +101,8 @@ export default function TerminalsTab({
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const shells = useShellSessions((s) => s.sessions);
+  const agentTabs = useTerminalAgentEvents((s) => s.tabs);
+  const listedShells = useMemo(() => mergeTerminalAgentStatus(shells, agentTabs), [shells, agentTabs]);
   const loading = useShellSessions((s) => s.loading);
   const creating = useShellSessions((s) => s.creating);
   const error = useShellSessions((s) => s.error);
@@ -115,6 +121,10 @@ export default function TerminalsTab({
   const [selectedName, setSelectedName] = useState<string | null>(() => mostRecentShell(shells)?.name ?? null);
   const [liveSessionName, setLiveSessionName] = useState<string | null>(null);
   const [openedSessionNames, setOpenedSessionNames] = useState<string[]>([]);
+  // Herdr sessions are never in the Matrix session list (spec 2701); the ones
+  // opened here are kept beside it so selection and headers can find them.
+  const [herdrOpened, setHerdrOpened] = useState<ShellSessionSummary[]>([]);
+  const knownShells = useMemo(() => [...shells, ...herdrOpened], [shells, herdrOpened]);
   const [busyNames, setBusyNames] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ShellSessionSummary | null>(null);
   const [renamingName, setRenamingName] = useState<string | null>(null);
@@ -150,17 +160,17 @@ export default function TerminalsTab({
 
   useEffect(() => {
     if (loading || error || authoritativeRevision === 0) return;
-    const liveNames = new Set(shells.map((shell) => shell.name));
+    const liveNames = new Set(knownShells.map((shell) => shell.name));
     setOpenedSessionNames((current) => {
       const retained = current.filter((name) => liveNames.has(name));
       return retained.length === current.length ? current : retained;
     });
     setLiveSessionName((current) => current && liveNames.has(current) ? current : null);
     setSelectedName((current) => current && liveNames.has(current) ? current : null);
-  }, [authoritativeRevision, error, loading, shells]);
+  }, [authoritativeRevision, error, loading, knownShells]);
 
   const latestShell = useMemo(() => mostRecentShell(shells), [shells]);
-  const selected = selectedName && shells.some((shell) => shell.name === selectedName)
+  const selected = selectedName && knownShells.some((shell) => shell.name === selectedName)
     ? selectedName
     : latestShell?.name ?? null;
   const visibleSessionNames = useMemo(() => {
@@ -179,6 +189,7 @@ export default function TerminalsTab({
   renamingNameRef.current = renamingName;
   const busyNamesRef = useRef<string[]>([]);
   busyNamesRef.current = busyNames;
+  const missingRequestRefreshRef = useRef<{ requestId: number; afterSequence: number } | null>(null);
 
   const isShellBusy = (name: string) => busyNames.includes(name);
 
@@ -242,10 +253,7 @@ export default function TerminalsTab({
 
   const createAgentSession = async (option: TerminalAgentOption, action: TerminalAgentMenuAction) => {
     if (!api || creating) return;
-    const created = await create(api, {
-      cmd: action === "launch" ? option.launchCommand : terminalAgentVisibleInstallCommand(option),
-      ...(action === "launch" ? { agent: option.id } : {}),
-    });
+    const created = await create(api, terminalAgentCreateOptions(option, action));
     if (created) showShellDetail(created);
   };
 
@@ -261,13 +269,18 @@ export default function TerminalsTab({
     }
   }, [api, patchUiState]);
 
+  const openHerdrSession = useCallback((shell: ShellSessionSummary) => {
+    setHerdrOpened((current) => [...current.filter((known) => known.name !== shell.name), shell].slice(-MAX_PRESERVED_TERMINALS));
+    showShellDetail(shell);
+  }, [showShellDetail]);
+
   useEffect(() => {
     if (!latestShell || (selectedName && liveSessionName)) return;
     const selectedShell = selectedName
-      ? shells.find((shell) => shell.name === selectedName)
+      ? knownShells.find((shell) => shell.name === selectedName)
       : latestShell;
     if (selectedShell) showShellDetail(selectedShell);
-  }, [latestShell, liveSessionName, selectedName, shells, showShellDetail]);
+  }, [latestShell, liveSessionName, selectedName, knownShells, showShellDetail]);
 
   useEffect(() => {
     if (!terminalSessionRequest) return;
@@ -277,9 +290,26 @@ export default function TerminalsTab({
       consumeTerminalSessionRequest(terminalSessionRequest.requestId);
       return;
     }
-    const requestedShell = shells.find((shell) => shell.name === terminalSessionRequest.sessionName);
+    const requestedShell = knownShells.find((shell) => shell.name === terminalSessionRequest.sessionName);
+    const requestedHerdr = requestedShell ? null : herdrDesktopSessionFromRefKey(terminalSessionRequest.sessionName);
+    if (requestedHerdr) {
+      openHerdrSession(requestedHerdr);
+      consumeTerminalSessionRequest(terminalSessionRequest.requestId);
+      return;
+    }
     if (!requestedShell) {
-      if (!loading && !creating && !error && loadSequence > 0) {
+      if (loading || creating || error || loadSequence === 0) return;
+      // The agent events stream can name a tab before the periodic list refresh has it,
+      // so a missing tab gets one fresh list before the request is dropped.
+      const refresh = missingRequestRefreshRef.current;
+      if (api && refresh?.requestId !== terminalSessionRequest.requestId) {
+        missingRequestRefreshRef.current = { requestId: terminalSessionRequest.requestId, afterSequence: loadSequence };
+        void syncShellSessions(api).catch((err: unknown) => {
+          console.error("[terminals] Refresh for a requested tab failed:", err instanceof Error ? err.name : "unknown");
+        });
+        return;
+      }
+      if (!refresh || loadSequence > refresh.afterSequence) {
         consumeTerminalSessionRequest(terminalSessionRequest.requestId);
       }
       return;
@@ -287,12 +317,14 @@ export default function TerminalsTab({
     showShellDetail(requestedShell);
     consumeTerminalSessionRequest(terminalSessionRequest.requestId);
   }, [
+    api,
     consumeTerminalSessionRequest,
     creating,
     error,
     loading,
     loadSequence,
-    shells,
+    knownShells,
+    openHerdrSession,
     showShellDetail,
     terminalSessionRequest,
   ]);
@@ -356,7 +388,7 @@ export default function TerminalsTab({
   };
 
   const overviewSelected = selected === null;
-  const headerSession = shells.find((shell) => shell.name === selected);
+  const headerSession = knownShells.find((shell) => shell.name === selected);
 
   return (
     <TerminalSidebarLayout header={(controls) => (<>
@@ -372,7 +404,7 @@ export default function TerminalsTab({
       <TerminalSessionSidebar
         showHeader={false}
         {...controls}
-        sessions={shells}
+        sessions={listedShells}
         selectedName={selectedName}
         creating={creating}
         disabled={!api}
@@ -401,6 +433,7 @@ export default function TerminalsTab({
         }}
         deletingName={deleteTarget && isShellBusy(deleteTarget.name) ? deleteTarget.name : null}
         onDelete={setDeleteTarget}
+        extra={<DesktopHerdrSessions api={api} selectedName={selectedName} onOpen={openHerdrSession} />}
       />
     )}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -452,6 +485,7 @@ export default function TerminalsTab({
             <RetainedPane
               as="section"
               key={sessionName}
+              data-terminal-session={sessionName}
               active={active && selected}
               visible={visible && selected}
               className="absolute inset-0 flex min-h-0 flex-col overflow-hidden rounded-lg"

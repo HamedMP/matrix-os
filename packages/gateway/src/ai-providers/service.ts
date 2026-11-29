@@ -1,3 +1,4 @@
+import type { MatrixOpenAiConnection } from "@matrix-os/contracts";
 import type { NativeObservationReadScope } from "./hermes-observation-renewal.js";
 import type { CanonicalNativeHarnessCatalogReader } from "./native-harness-canonical-projection.js";
 import type { ProviderSnapshotReadOptions } from "./snapshot-read-options.js";
@@ -9,6 +10,8 @@ import {
   AiProviderReadinessSchema,
   AiProviderSnapshotV3Schema,
   FUNDED_AI_READINESS_TIMEOUTS,
+  isFundedCloudflarePreviewCohortModel,
+  isFundedCloudflarePreviewModel,
   AiProviderDriverViewSchema,
   type AiAccessSourceView,
   type AiProviderAccountView,
@@ -27,6 +30,7 @@ import {
   AI_PROVIDER_CATALOG_VERSION,
   buildBundledModelCatalog,
   eligibleModelsForSource,
+  FUNDED_PREVIEW_CHAT_ROUTES,
   OWNER_OPENAI_MODEL_IDS,
 } from "./model-catalog.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
@@ -75,6 +79,7 @@ interface AiProviderServiceOptions {
   codexNativeKeyReadiness?: () => Promise<AiProviderReadiness | null>;
   codexLocalObservation?: (signal: AbortSignal) => Promise<CodexLocalCredentialObservation>;
   /** Saved source authority only; this read must not discover or enable a connection. */
+  matrixOpenAiConnection?: () => Promise<MatrixOpenAiConnection | undefined>;
   matrixAnthropicConnection?: () => Promise<MatrixAnthropicConnection | undefined>;
   /** Fresh configured-owner peer authority only; no credentials or renderer owner IDs. */
   chatGptPlanObservation?: (signal: AbortSignal) => Promise<BotProviderConnection | undefined>;
@@ -214,6 +219,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
   readonly #fundedReadiness?: FundedAiReadinessReader;
   readonly #codexNativeKeyReadiness?: AiProviderServiceOptions["codexNativeKeyReadiness"];
   readonly #codexLocalObservation?: AiProviderServiceOptions["codexLocalObservation"];
+  readonly #matrixOpenAiConnection?: AiProviderServiceOptions["matrixOpenAiConnection"];
   readonly #matrixAnthropicConnection?: AiProviderServiceOptions["matrixAnthropicConnection"];
   readonly #chatGptPlanObservation?: AiProviderServiceOptions["chatGptPlanObservation"];
 
@@ -240,6 +246,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     this.#fundedReadiness = options.fundedReadinessReader;
     this.#codexNativeKeyReadiness = options.codexNativeKeyReadiness;
     this.#codexLocalObservation = options.codexLocalObservation;
+    this.#matrixOpenAiConnection = options.matrixOpenAiConnection;
     this.#matrixAnthropicConnection = options.matrixAnthropicConnection;
     this.#chatGptPlanObservation = options.chatGptPlanObservation;
   }
@@ -452,7 +459,10 @@ export class AiProviderService implements AiProviderSnapshotReader {
       "matrix",
       now,
     );
-    const catalog = buildBundledModelCatalog();
+    const discoveredFundedModelIds = funded?.discoverableModelIds ?? funded?.allowedModelIds ?? [];
+    const catalog = buildBundledModelCatalog()
+      .filter(model => !isFundedCloudflarePreviewModel(model.id)
+        || isFundedCloudflarePreviewCohortModel(model.id) && discoveredFundedModelIds.includes(model.id));
     const observeFundedSource = (sourceId: string) => fundedSourceObservation(
       eligibleModelsForSource(sourceId, catalog).map(model => model.id), matrixReadiness, funded,
     );
@@ -460,6 +470,13 @@ export class AiProviderService implements AiProviderSnapshotReader {
       matrix_cloudflare: observeFundedSource("matrix_cloudflare"),
       matrix_included: observeFundedSource("matrix_included"),
     };
+    const previewSources = FUNDED_PREVIEW_CHAT_ROUTES.flatMap(({ sourceId, vendor }) => {
+      const { eligibleModelIds, discoverableModelIds, readiness } = observeFundedSource(sourceId);
+      return discoverableModelIds.length === 0 ? [] : [sourceFromReadiness({
+        id: sourceId, displayName: "Matrix AI", fundingKind: "matrix_included", vendor, accountLabel: "Included",
+        eligibleModelIds, discoverableModelIds, policyVersion: AI_PROVIDER_CATALOG_VERSION,
+      }, readiness)];
+    });
 
     const accessSources: AiAccessSourceView[] = [
       sourceFromReadiness({
@@ -469,6 +486,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
         discoverableModelIds: fundedSources.matrix_cloudflare.discoverableModelIds,
         policyVersion: AI_PROVIDER_CATALOG_VERSION,
       }, fundedSources.matrix_cloudflare.readiness),
+      ...previewSources,
       sourceFromReadiness({
         id: "matrix_included",
         displayName: "Matrix AI",
@@ -486,6 +504,9 @@ export class AiProviderService implements AiProviderSnapshotReader {
         vendor: "anthropic",
         accountLabel: null,
         eligibleModelIds: eligibleModelsForSource("owner_anthropic_key", catalog).map((model) => model.id),
+        ...(credentials.ownerApiKey.credentialGeneration
+          ? { credentialGeneration: credentials.ownerApiKey.credentialGeneration }
+          : {}),
         policyVersion: AI_PROVIDER_CATALOG_VERSION,
       }, apiKeyReadiness),
       sourceFromReadiness({
@@ -634,10 +655,12 @@ export class AiProviderService implements AiProviderSnapshotReader {
         }
       : { providerInstanceId: null, accessSourceId: null, modelId: null };
 
+    const matrixOpenAiConnection = canonicalOnly ? undefined : await this.#matrixOpenAiConnection?.();
     const matrixAnthropicConnection = canonicalOnly ? undefined : await this.#matrixAnthropicConnection?.();
     options.signal?.throwIfAborted();
     const snapshot = AiProviderSnapshotV3Schema.parse({
       contractVersion: 3,
+      ...(matrixOpenAiConnection ? { matrixOpenAiConnection } : {}),
       ...(matrixAnthropicConnection ? { matrixAnthropicConnection } : {}),
       ...(nativeHarnessCatalog ? { nativeHarnessCatalog } : {}),
       revision: 0,

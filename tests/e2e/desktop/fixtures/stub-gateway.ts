@@ -2,7 +2,8 @@
 // app consumes (specs/094-electron-macos-shell/contracts/gateway-contract.md).
 // Device auth approves instantly; one project with tasks; one fake zellij echo
 // session with sequence-numbered output; scripted kernel stream.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { resolve } from "node:path";
 import { readBuildSource } from "../../../../scripts/release/build-source.mjs";
@@ -48,6 +49,17 @@ export interface StubGateway {
 }
 
 export interface StubGatewayOptions {
+  /** Serve real Files endpoints behind the isolated fixture's bearer check. */
+  ownerFiles?: RequestListener;
+  appSharing?: {
+    appId: string;
+    organizationId: string;
+    registrationIncarnation: string;
+    readiness: Record<string, unknown>;
+    activeShare: Record<string, unknown>;
+    stoppedShare: Record<string, unknown>;
+    preflight: Record<string, unknown>;
+  };
   identity?: { userId: string; handle: string; displayName: string };
   organizationManagement?: {
     organizations: Array<Record<string, unknown>>;
@@ -657,13 +669,16 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
     deletedConversationIds: [],
     kernelConnections: 0,
   };
-  let currentToken = TOKEN;
+  const initialToken = options.ownerFiles ? randomUUID() : TOKEN;
+  let currentToken = initialToken;
   const organizationManagement = options.organizationManagement ? structuredClone(options.organizationManagement) : null;
+  let appReadinessChecked = false;
+  let appShareActive = false;
   const activeTerminalOutputs: Partial<Record<string, (data: string) => void>> = {};
   const terminalOutputSequences: Record<string, number> = {};
   let createdHermesConversation = false;
   const hermesConversationContexts = new Map<string, Map<string, string>>([
-    [TOKEN, new Map()],
+    [initialToken, new Map()],
     [REVIEW_TOKEN, new Map()],
   ]);
   const busyHermesConversations = new Set<string>();
@@ -706,7 +721,7 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
       state.tokenRequests += 1;
       await readBody(req);
       json(res, 200, {
-        accessToken: TOKEN,
+        accessToken: initialToken,
         expiresAt: Date.now() + 3_600_000,
         userId: options.identity?.userId ?? "user-1",
         handle: options.identity?.handle ?? "neo",
@@ -742,6 +757,51 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
     if (req.headers.authorization !== `Bearer ${currentToken}` && !syntheticOrganizationRoute) {
       json(res, 401, { error: "unauthorized" });
       return;
+    }
+
+    if (options.ownerFiles && path.startsWith("/api/files/")) {
+      options.ownerFiles(req, res);
+      return;
+    }
+
+    if (options.appSharing && path.startsWith(`/api/collaboration/apps/${options.appSharing.appId}/`)) {
+      const appPath = `/api/collaboration/apps/${options.appSharing.appId}`;
+      if (req.method === "GET" && path === `${appPath}/readiness`) {
+        json(res, 200, appReadinessChecked ? options.appSharing.readiness : null);
+        return;
+      }
+      if (req.method === "GET" && path === `${appPath}/readiness/registration`) {
+        json(res, 200, { registrationIncarnation: options.appSharing.registrationIncarnation });
+        return;
+      }
+      if (req.method === "POST" && path === `${appPath}/readiness/check`) {
+        appReadinessChecked = true;
+        json(res, 200, options.appSharing.readiness);
+        return;
+      }
+      if (req.method === "GET" && path === `${appPath}/share`) {
+        json(res, 200, appShareActive ? options.appSharing.activeShare : null);
+        return;
+      }
+      if (req.method === "POST" && path === `${appPath}/share/preflight`) {
+        json(res, 200, options.appSharing.preflight);
+        return;
+      }
+      if (req.method === "POST" && path === `${appPath}/share`) {
+        const body = await readBody(req);
+        if (!appReadinessChecked || body.organizationId !== options.appSharing.organizationId) {
+          json(res, 400, { error: "invalid_share" });
+          return;
+        }
+        appShareActive = true;
+        json(res, 200, options.appSharing.activeShare);
+        return;
+      }
+      if (req.method === "DELETE" && path === `${appPath}/share`) {
+        appShareActive = false;
+        json(res, 200, options.appSharing.stoppedShare);
+        return;
+      }
     }
 
     if (req.method === "GET" && path === "/api/speech/capabilities" && options.speechCapabilities) {
@@ -1387,6 +1447,8 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
         apps: [
           { slug: "notes", name: "Notes", category: "productivity" },
           { slug: "pomodoro", name: "Pomodoro", category: "productivity" },
+          // An app the owner built: Matrix default apps cannot start sharing.
+          { slug: "team-tracker", name: "Team Tracker", category: "productivity" },
         ],
       });
       return;

@@ -10,6 +10,7 @@ import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orche
 import {
   CanonicalChatProviderRegistry,
   type CanonicalChatProviderAdapter,
+  type CanonicalProviderRunInput,
 } from "../../packages/gateway/src/chat/provider-adapter.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 
@@ -27,6 +28,36 @@ describe("CanonicalChatOrchestrator", () => {
     await repository.kysely.destroy();
   });
 
+
+  it("requires private canonical provenance even for an owner using a scheduler-shaped request ID", async () => {
+    const chatId = "chat_routine_0123456789abcdef0123456789abcdef";
+    await repository.create(owner, { id: chatId, clientRequestId: "req_create_scheduler", title: "Scheduler" });
+    const providerStart = vi.fn(adapter(async function* () {
+      yield { type: "run.completed", outcome: "completed" };
+    }).start);
+    const orchestrator = new CanonicalChatOrchestrator({
+      repository,
+      catalog: { getCatalog: async () => catalog() },
+      adapters: new CanonicalChatProviderRegistry([adapter(providerStart)]),
+    });
+    const internalLooking = { userId: owner.ownerId, source: "configured-container" as const };
+    const input = {
+      clientRequestId: "req_cli_routine_0123456789abcdef0123456789abcdef",
+      baseRevision: 0,
+      parts: [{ type: "text" as const, text: "Untrusted prompt" }],
+      selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+      interactionMode: "default" as const,
+      permissionMode: "supervised" as const,
+    };
+    try {
+      await expect(orchestrator.admitTurn(internalLooking, owner, chatId, input)).rejects.toMatchObject({ status: 404 });
+      await expect(orchestrator.enqueueQueuedTurn(internalLooking, owner, chatId, input)).rejects.toMatchObject({ status: 404 });
+      expect(providerStart).not.toHaveBeenCalled();
+      expect((await repository.exportChat(owner, chatId))?.turns).toEqual([]);
+    } finally {
+      await orchestrator.close();
+    }
+  });
 
   it("commits admission before Provider work, revalidates the root, and replays normalized output", async () => {
     await repository.create(owner, {
@@ -299,6 +330,49 @@ describe("CanonicalChatOrchestrator", () => {
 
     releaseProvider();
     await orchestrator.drain();
+  });
+
+  it("prepares private Claude steering history from the active Turn and already committed input", async () => {
+    const chatId = "chat_protected_steer";
+    await repository.create(owner, { id: chatId, clientRequestId: "req_create_protected_steer", title: "Protected Steer" });
+    let prepareContext: CanonicalProviderRunInput["prepareSteeringContext"];
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const prepare = vi.fn(async () => prepareContext!());
+    const provider = { ...adapter(async function* (input) {
+      prepareContext = input.prepareSteeringContext;
+      await held;
+      yield { type: "run.completed", outcome: "completed" };
+    }), driverKind: "claude_code" as const, steer: vi.fn(async ({ prompt }: { prompt: string }) => {
+      if (prompt === "latest direction") await prepare();
+    }) };
+    const orchestrator = new CanonicalChatOrchestrator({ repository, adapters: new CanonicalChatProviderRegistry([provider]),
+      catalog: { getCatalog: async () => {
+        const initial = catalog();
+        return { ...initial, drivers: initial.drivers.map(driver => ({ ...driver, kind: "claude_code" as const })),
+          instances: initial.instances.map(instance => ({ ...instance, driverKind: "claude_code" as const })) };
+      } } });
+    try {
+      const admitted = await orchestrator.admitTurn(principal, owner, chatId, {
+        clientRequestId: "req_protected_input", baseRevision: 0, parts: [{ type: "text", text: "original owner task" }],
+        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" }, interactionMode: "default", permissionMode: "supervised",
+      });
+      await vi.waitFor(() => expect(prepareContext).toBeTypeOf("function"));
+      const readPage = vi.spyOn(repository, "getDetailPage");
+      const steer = (key: string, text: string) => orchestrator.steerRun(owner, chatId, admitted.run.id, {
+        clientRequestId: key, expectedTurnId: admitted.turn.id, parts: [{ type: "text", text }],
+      });
+      const prior = await steer("req_earlier_direction", "earlier accepted direction");
+      expect(prepare).not.toHaveBeenCalled();
+      await steer("req_latest_direction", "latest direction");
+      expect(readPage).toHaveBeenCalledExactlyOnceWith(owner, chatId, { limit: 40 });
+      await expect(prepare.mock.results[0]!.value).resolves.toMatchObject({ history: {
+        chatId, throughSeq: prior.message.seq, text: "User: original owner task\n\nUser: earlier accepted direction",
+      } });
+    } finally {
+      release();
+      await orchestrator.drain();
+    }
   });
 
   it("retries durable steering finalization after the Provider has accepted", async () => {
@@ -1860,9 +1934,12 @@ describe("CanonicalChatOrchestrator", () => {
     ]));
   });
 
-  it("limits one owner to eight concurrent Runs without consuming the global registry", async () => {
+  it.each([false, true])("allows 64 concurrent Runs and rejects the 65th across owners: %s", async (multipleOwners) => {
     const provider = adapter(async function* (input) {
-      await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+      await new Promise<void>((resolve) => {
+        if (input.signal.aborted) resolve();
+        else input.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
       yield { type: "run.completed", outcome: "aborted" };
     });
     const orchestrator = new CanonicalChatOrchestrator({
@@ -1871,29 +1948,33 @@ describe("CanonicalChatOrchestrator", () => {
       adapters: new CanonicalChatProviderRegistry([provider]),
       now: () => new Date("2026-08-26T00:00:00.000Z"),
     });
-    for (let index = 0; index < 9; index += 1) {
-      await repository.create(owner, {
-        id: `chat_concurrent_${index}`,
-        clientRequestId: `req_create_concurrent_${index}`,
-        title: `Concurrent ${index}`,
-      });
-    }
-    for (let index = 0; index < 8; index += 1) {
-      await orchestrator.admitTurn(principal, owner, `chat_concurrent_${index}`, {
-        clientRequestId: `req_concurrent_turn_${index}`,
-        baseRevision: 0,
-        parts: [{ type: "text", text: `run ${index}` }],
-        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
-        interactionMode: "default",
-        permissionMode: "supervised",
-      });
-    }
-
+    const runOwner = (index: number) => multipleOwners && index % 2 === 1
+      ? { ...owner, ownerId: "owner_concurrent_other" } : owner;
     try {
-      await expect(orchestrator.admitTurn(principal, owner, "chat_concurrent_8", {
-        clientRequestId: "req_concurrent_turn_8",
+      for (let index = 0; index < 65; index += 1) {
+        await repository.create(runOwner(index), {
+          id: `chat_concurrent_${index}`,
+          clientRequestId: `req_create_concurrent_${index}`,
+          title: `Concurrent ${index}`,
+        });
+      }
+      for (let index = 0; index < 64; index += 1) {
+        const scope = runOwner(index);
+        await orchestrator.admitTurn({ ...principal, userId: scope.ownerId }, scope, `chat_concurrent_${index}`, {
+          clientRequestId: `req_concurrent_turn_${index}`,
+          baseRevision: 0,
+          parts: [{ type: "text", text: `run ${index}` }],
+          selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+          interactionMode: "default",
+          permissionMode: "supervised",
+        });
+      }
+
+      expect(orchestrator.activeCount).toBe(64);
+      await expect(orchestrator.admitTurn(principal, owner, "chat_concurrent_64", {
+        clientRequestId: "req_concurrent_turn_64",
         baseRevision: 0,
-        parts: [{ type: "text", text: "run 8" }],
+        parts: [{ type: "text", text: "run 64" }],
         selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
         interactionMode: "default",
         permissionMode: "supervised",
@@ -1901,9 +1982,9 @@ describe("CanonicalChatOrchestrator", () => {
     } finally {
       await orchestrator.close();
     }
-    const rejected = await repository.exportChat(owner, "chat_concurrent_8");
-    expect(rejected?.runs[0]).toMatchObject({ status: "failed", outcome: "failed" });
-  });
+    const rejected = await repository.exportChat(owner, "chat_concurrent_64");
+    expect(rejected?.runs).toEqual([]);
+  }, 60_000);
 
   it("commits successful output at the former text-delta activity boundary", async () => {
     await repository.create(owner, {

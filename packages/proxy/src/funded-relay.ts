@@ -1,10 +1,20 @@
 import { createRelayTerminalRecorder } from "./funded-relay-terminal-outcome.js";
-import { postpaidAuthorizationMatches, postpaidExactFinalization } from "./funded-relay-postpaid.js";
+import { customerAuthorizationMatches, customerExactFinalization, postpaidAuthorizationMatches } from "./funded-relay-postpaid.js";
 import { createRelayRequestDrain, RELAY_SHUTDOWN_TIMEOUT_MS } from "./funded-relay-lifecycle.js";
-import { isManagedWorkersAiModel } from "@matrix-os/contracts";
+import { createFundedPricingRegistry } from "./funded-relay-pricing-registry.js";
+import { createGenerationIdentityReader, identitiesMatch } from "./funded-relay-generation-identity.js";
+import type { FundedPricingReviews } from "./funded-pricing-review.js";
+import { coalesceQualifiedResponse } from './funded-qualified-stream.js';
+import { createQualifiedFundedRoute, isQualifiedFundedCredential } from './funded-qualified-route.js';
+import { snapshotFundedRelayConfig, type ManagedRouteControlConfig } from './managed-route-control-config.js';
 import { createHmac, randomUUID } from "node:crypto";
 import {
   FundedAiClaimKeySchema,
+  isFundedCloudflarePreviewCohortModel,
+  isFundedCloudflarePreviewModel,
+  isFundedThirdPartyPreviewModel,
+  matchesFundedCloudflarePreviewBinding,
+  isManagedFundedOpenAiModel,
   FundedAiPolicyCheckRequestSchema,
   JEV_MODEL_ID,
   type FundedAiFinalizationRequest,
@@ -16,7 +26,8 @@ import { z } from "zod/v4";
 import { isFundedProxyApiKey } from "./auth.js";
 import { AdmissionController, type AdmissionLease } from "./funded-relay-admission.js";
 import { refundFundedCapacityAttempt } from "./funded-relay-capacity.js";
-import { COUNT_TOKENS_BODY_LIMIT_BYTES, type FundedRelayConfig } from "./funded-relay-config.js";
+import { COUNT_TOKENS_BODY_LIMIT_BYTES, fundedCloudflarePreviewUpstream,
+  type FundedRelayConfig } from "./funded-relay-config.js";
 import {
   cloudflareJevTarget,
   normalizeFundedJevEvaluationResponse,
@@ -29,7 +40,7 @@ import { serializeFundedOpenAiRequest, workersAiTarget } from "./funded-relay-op
 import { normalizeWorkersAiResponse } from "./funded-relay-workers-response.js";
 import {
   createFundedPlatformClient,
-  FundedControlPlaneError,
+  FundedControlPlaneError, fundedBusyResponse,
   type FundedPlatformClient,
 } from "./funded-relay-platform-client.js";
 import {
@@ -60,14 +71,8 @@ interface FundedRelayDependencies extends FundedRelayConfig {
   now?: () => Date;
   requestIdFactory?: () => string;
   platformClient?: FundedPlatformClient;
+  managedRouteControl?: ManagedRouteControlConfig;
 }
-
-type VerifiedFundedIdentity = FundedAiIdentity & {
-  tokenId: string;
-  audience: string;
-  scope: string;
-  expiresAt: string;
-};
 
 interface ActiveRequestState {
   controller: AbortController;
@@ -78,6 +83,7 @@ interface ActiveRequestState {
 }
 
 export interface FundedRelay {
+  pricingReviewsFor(modelId: string, signal: AbortSignal): Promise<FundedPricingReviews | null>;
   register(app: Hono): void;
   close(signal?: AbortSignal): Promise<boolean>;
 }
@@ -184,6 +190,7 @@ function controlPlaneError(c: Context, error: unknown): Response {
       if (error.priorityReason) response.headers.set("x-matrix-funded-reason", error.priorityReason);
       return response;
     }
+    if (error.status === 503 && error.busy) return fundedBusyResponse(error.busy);
   }
   const errorName = error instanceof Error ? error.name : "UnknownError";
   console.warn("[proxy] Funded AI control request failed", { errorName });
@@ -228,6 +235,7 @@ function cloudflareHeaders(input: {
     "content-type": "application/json",
     "anthropic-version": "2023-06-01",
     "cf-aig-authorization": `Bearer ${input.gatewayToken}`,
+    "cf-aig-skip-cache": "true",
     "cf-aig-collect-log-payload": "false",
     "cf-aig-zdr": "true",
     "cf-aig-metadata": JSON.stringify(input.metadata),
@@ -241,24 +249,24 @@ function rateLimitHeader(response: Response, name: string): number | undefined {
   return value && /^\d{1,12}$/.test(value) ? Number(value) : undefined;
 }
 
-function identitiesMatch(left: VerifiedFundedIdentity, right: VerifiedFundedIdentity): boolean {
-  return left.tokenId === right.tokenId && left.ownerId === right.ownerId
-    && left.machineId === right.machineId && left.runtimeSlot === right.runtimeSlot
-    && left.audience === right.audience && left.scope === right.scope && left.expiresAt === right.expiresAt;
-}
-
 function fundedCredential(c: Context): string {
   const key = c.req.header("x-api-key") ?? "";
-  if (isFundedProxyApiKey(key)) return key;
   const bearer = /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+  // Any qualified prefix selects the fail-closed boundary; conflicting headers cannot downgrade it.
+  if (isQualifiedFundedCredential(key) || isQualifiedFundedCredential(bearer)) {
+    if (key && bearer && key !== bearer) return 'sk-matrix-google-funded-invalid';
+    return isQualifiedFundedCredential(key) ? key : bearer;
+  }
+  if (isFundedProxyApiKey(key)) return key;
   return isFundedProxyApiKey(bearer) ? bearer : key;
 }
 
 function createDisabledRelay(): FundedRelay {
   return {
+    pricingReviewsFor: async () => null,
     register(app) {
       app.all("/v1/*", async (c, next) => {
-        if (!isFundedProxyApiKey(fundedCredential(c))) return next();
+        if (!(isFundedProxyApiKey(fundedCredential(c)) || isQualifiedFundedCredential(fundedCredential(c)))) return next();
         return errorResponse(c, 403, "permission_error", "Matrix-funded AI is disabled");
       });
     },
@@ -271,13 +279,30 @@ function createDisabledRelay(): FundedRelay {
 
 export function createFundedRelay(dependencies: FundedRelayDependencies | null): FundedRelay {
   if (!dependencies) return createDisabledRelay();
-  const config = dependencies;
+  const { fetch: providedFetch, now: providedNow, requestIdFactory: providedIds, platformClient: providedPlatform, managedRouteControl, ...input } = dependencies;
+  const config = { ...(managedRouteControl ? snapshotFundedRelayConfig(input) : input), fetch: providedFetch, now: providedNow, requestIdFactory: providedIds, platformClient: providedPlatform };
   const fetchImpl = config.fetch ?? fetch;
   const now = config.now ?? (() => new Date());
   const requestIdFactory = config.requestIdFactory ?? randomUUID;
+  const qualifiedRoute = createQualifiedFundedRoute({ config, settings: managedRouteControl, fetch: fetchImpl, now, releaseRejected: releaseBeforeStart });
   const admission = new AdmissionController(config, () => now().getTime());
-  const platform = config.platformClient ?? createFundedPlatformClient({ ...config, fetch: fetchImpl });
+  const createControlClient = () => createFundedPlatformClient({ ...config, fetch: fetchImpl });
+  const registryClient = config.pricingRegistryEnabled ? createControlClient() : undefined;
+  const platform = config.platformClient ?? registryClient ?? createControlClient();
+  const readGenerationIdentity = createGenerationIdentityReader({ platform, now, secret: config.metadataSecret });
   const shutdown = new AbortController();
+  const pricingShutdown = new AbortController();
+  const pricingRegistry = registryClient && createFundedPricingRegistry({
+    readPricingReviews: registryClient.readPricingReviews,
+    reportPricingRouteFailure: registryClient.reportPricingRouteFailure,
+    now, shutdown: pricingShutdown.signal,
+    reportPaymentFailure: config.cloudflarePreview !== undefined,
+  });
+  async function pricingReviewsFor(modelId: string, signal: AbortSignal): Promise<FundedPricingReviews | null> {
+    if (!pricingRegistry) return config.pricingReviews ?? [];
+    const review = await pricingRegistry.read(modelId, signal);
+    return review ? [review] : null;
+  }
   let closing = false;
   let terminalComplete = true;
   let closeResult: Promise<boolean> | undefined;
@@ -358,7 +383,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       anthropicBeta = resolveRequestedBetas(c.req.header("anthropic-beta"), config.allowedBetas);
       if (!isOpenAi) assertFundedSystemMessageBeta(parsedBody as FundedRequest, anthropicBeta);
       model = mapFundedModel(parsedBody.model);
-      if (isManagedWorkersAiModel(model.nativeModelId) !== isOpenAi) throw new Error("Unsupported funded AI model");
+      if (isManagedFundedOpenAiModel(model.nativeModelId) !== isOpenAi) throw new Error("Unsupported funded AI model");
     } catch (error) {
       if (error instanceof Error && error.name === "BodyLimitError") throw error;
       if (error instanceof Error && error.message === "Unsupported funded AI model") {
@@ -370,39 +395,66 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     if (c.req.path === MESSAGES_PATH && parsedBody.max_tokens === undefined) {
       return errorResponse(c, 400, "invalid_request_error", "Invalid AI request");
     }
-    if (isOpenAi && (!config.workersAiToken || config.reservationMode !== "usage")) {
+    const isPreviewModel = isFundedCloudflarePreviewModel(model.nativeModelId);
+    const preview = config.cloudflarePreview;
+    if (isFundedThirdPartyPreviewModel(model.nativeModelId)
+      || preview && !isFundedCloudflarePreviewCohortModel(model.nativeModelId)) {
+      return errorResponse(c, 403, "permission_error", "This model is not enabled");
+    }
+    const openAiRouteConfigured = isPreviewModel ? preview !== undefined : config.workersAiToken !== undefined;
+    if (isOpenAi && (config.reservationMode !== "usage" || !openAiRouteConfigured)) {
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
 
     const credential = fundedCredential(c);
+    let qualified: ReturnType<typeof qualifiedRoute> | undefined;
+    try { if (isQualifiedFundedCredential(credential)) qualified = qualifiedRoute(credential, model.canonicalModelId); }
+    catch (error) { return controlPlaneError(c, error); }
     const checkInput = FundedAiPolicyCheckRequestSchema.safeParse({
       credential,
       modelId: model.canonicalModelId,
     });
-    if (!checkInput.success) return errorResponse(c, 401, "authentication_error", "Unauthorized");
-    let checked: Awaited<ReturnType<FundedPlatformClient["check"]>>;
+    if (!qualified && !checkInput.success) return errorResponse(c, 401, "authentication_error", "Unauthorized");
+    // Reuse identity only when no upstream request can precede live admission.
+    const boundsInputTokens = c.req.path !== COUNT_TOKENS_PATH && (isOpenAi || config.reservationMode === "usage");
+    let checked: Awaited<ReturnType<typeof readGenerationIdentity>>;
     try {
-      checked = await platform.check(checkInput.data, state.lifetimeSignal);
+      checked = qualified ? await qualified.check(state.lifetimeSignal) : await readGenerationIdentity(checkInput.data!, state.lifetimeSignal, boundsInputTokens);
     } catch (error) {
       return controlPlaneError(c, error);
     }
-    const runtimeRef = runtimeAdmissionRef(checked.identity, config.metadataSecret);
+    const { identity } = checked;
+    if (preview && !matchesFundedCloudflarePreviewBinding(preview, identity)) {
+      return errorResponse(c, 403, "permission_error", "This model is not enabled");
+    }
+    const reviews = pricingRegistry
+      ? await pricingReviewsFor(model.canonicalModelId, state.lifetimeSignal) : config.pricingReviews;
+    if (reviews === null) return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+
+    let previewUpstream: { target: string; headers: Headers } | undefined;
+    try {
+      if (preview) previewUpstream = fundedCloudflarePreviewUpstream(preview, model.nativeModelId);
+    } catch (error) {
+      console.warn("[proxy] Funded Preview credential unavailable", { errorName: error instanceof Error ? error.name : "UnknownError" });
+      return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+    }
+    const runtimeRef = runtimeAdmissionRef(identity, config.metadataSecret);
     const runtimeAttempt = admission.beginRuntimeAttempt(runtimeRef);
     if (!runtimeAttempt) {
       return rateLimited(c);
     }
     const requestId = requestIdFactory();
-    const upstreamHeaders = cloudflareHeaders({
+    const upstreamHeaders = previewUpstream?.headers ?? cloudflareHeaders({
       anthropicBeta,
       gatewayToken: config.gatewayToken,
       metadata: cloudflareMetadata({
-        identity: checked.identity,
+        identity,
         canonicalModelId: model.canonicalModelId,
         requestId,
         secret: config.metadataSecret,
       }),
     });
-    if (isOpenAi) {
+    if (isOpenAi && !previewUpstream) {
       upstreamHeaders.delete("anthropic-version");
       upstreamHeaders.delete("anthropic-beta");
       upstreamHeaders.delete("cf-aig-authorization");
@@ -412,7 +464,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
 
     let inputTokens: number;
     try {
-      if (c.req.path !== COUNT_TOKENS_PATH && (isOpenAi || config.reservationMode === "usage")) {
+      if (boundsInputTokens) {
         // Bound provider liability without requiring an unavailable tokenizer.
         // This is not an observed count and never substitutes for actual usage.
         inputTokens = maximumFundedInputTokens(model.canonicalModelId);
@@ -446,7 +498,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         inputTokens,
         maxOutputTokens: parsedBody.max_tokens!,
         now: now(),
-        pricingReviews: config.pricingReviews,
+        pricingReviews: reviews,
       });
     } catch (error) {
       const errorName = error instanceof Error ? error.name : "UnknownError";
@@ -455,31 +507,41 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
     }
     const maxCostMicrousd = estimate.amountMicrousd;
 
+    // Qualified Gmail uses a separately approved prepaid usage hold.
+    const billing = qualified ? "prepaid" : checked.customerBilling;
     let authorization: Awaited<ReturnType<FundedPlatformClient["authorize"]>>;
     try {
       const claimKey = fundedClaimKey(c);
-      authorization = await platform.authorize({
+      authorization = qualified ? await qualified.authorize({ requestId, maxCostMicrousd, ...(claimKey ? { claimKey } : {}) }, state.lifetimeSignal) : await platform.authorize({
         credential,
         requestId,
         modelId: model.canonicalModelId,
         maxCostMicrousd,
         billingMode: "usage",
-        billingPolicy: "postpaid",
+        ...(billing === "prepaid" ? {} : { billingPolicy: "postpaid" as const }), // Free runtimes prepay.
         ...(claimKey ? { claimKey } : {}),
       }, state.lifetimeSignal);
     } catch (error) {
-      refundFundedCapacityAttempt(runtimeAttempt, error);
+      if (checked.discardCachedIdentity && error instanceof FundedControlPlaneError && error.identityDenied) {
+        // Stale credentials and policy cannot consume the runtime's attempt quota.
+        checked.discardCachedIdentity();
+        runtimeAttempt.refund();
+      } else {
+        refundFundedCapacityAttempt(runtimeAttempt, error);
+      }
       return controlPlaneError(c, error);
     }
     const reservation = authorization.reservation;
-    if (!identitiesMatch(checked.identity, authorization.identity)
-      || !postpaidAuthorizationMatches(reservation, { requestId, modelId: model.canonicalModelId, maxCostMicrousd })) {
+    if (!identitiesMatch(identity, authorization.identity)
+      || !customerAuthorizationMatches(billing, reservation, { requestId, modelId: model.canonicalModelId, maxCostMicrousd })) {
       await releaseBeforeStart(reservation.reservationId, authorization.identity.tokenId);
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
     // Authorization can cross the operator review deadline. Release its
     // untouched reservation before start rather than dispatching stale pricing.
-    if (!isFundedModelPriceCurrent(model.canonicalModelId, now(), config.pricingReviews)) {
+    const startReviews = pricingRegistry
+      ? await pricingReviewsFor(model.canonicalModelId, state.lifetimeSignal) : reviews;
+    if (startReviews === null || !isFundedModelPriceCurrent(model.canonicalModelId, now(), startReviews)) {
       await releaseBeforeStart(reservation.reservationId, authorization.identity.tokenId);
       return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
     }
@@ -512,7 +574,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       if (result.mode === "conservative") {
         if (!await terminal.unknown(terminalState) && closing) terminalComplete = false;
       } else {
-        settlementQueue.enqueue(postpaidExactFinalization(finalizationLocator, result, terminalState));
+        settlementQueue.enqueue(customerExactFinalization(billing, finalizationLocator, result, terminalState));
       }
     };
 
@@ -521,14 +583,14 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       firstResponseController.abort(new DOMException("AI first response timed out", "TimeoutError"));
     }, config.firstResponseTimeoutMs);
     const generationSignal = AbortSignal.any([state.lifetimeSignal, firstResponseController.signal]);
-    const generationUrl = isOpenAi
+    const generationUrl = previewUpstream?.target ?? (isOpenAi
       ? workersAiTarget(config.gatewayBaseUrl, model.nativeModelId).url
-      : `${config.gatewayBaseUrl}${MESSAGES_PATH}${requestSearch}`;
+      : `${config.gatewayBaseUrl}${MESSAGES_PATH}${requestSearch}`);
     // Retain pseudonymous generation receipts even when gateway collection is
     // disabled. Payload suppression/ZDR remain set; counting and probes keep
     // their existing headers.
     const generationHeaders = new Headers(upstreamHeaders);
-    generationHeaders.set("cf-aig-collect-log", "true");
+    if (!previewUpstream) generationHeaders.set("cf-aig-collect-log", "true");
     const generationInit: RequestInit = {
       method: "POST",
       headers: generationHeaders,
@@ -536,8 +598,9 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       redirect: "error",
       signal: generationSignal,
     };
-    let dispatched = false;
+    let dispatched = false; let startedConfirmed = false;
     try {
+      await qualified?.validate(generationSignal, generationUrl);
       const started = await platform.start(
         { reservationId: reservation.reservationId, tokenId: authorization.identity.tokenId,
           ...(reservation.billingMode === "usage" ? { executionId: terminal.executionId } : {}) },
@@ -549,12 +612,30 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         throw new Error("Funded AI start response did not match its reservation");
       }
       terminal.started(started);
+      startedConfirmed = true;
+      if (pricingRegistry) {
+        const current = await pricingRegistry.read(model.canonicalModelId, generationSignal, true);
+        if (!current || current.version !== estimate.pricingVersion
+          || Date.parse(current.validThrough) <= now().getTime() || generationSignal.aborted) {
+          clearTimeout(firstResponseTimer);
+          // Platform started this reservation. Relay can attest zero provider cost
+          // because the generation request has not been dispatched.
+          await enqueueFinalization({ mode: "exact", actualCostMicrousd: 0 }, "failed");
+          resourceLease.release();
+          state.resourceLease = null;
+          return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+        }
+      }
+      await qualified?.validate(generationSignal, generationUrl);
       dispatched = true;
       const fetched = terminal.response(await fetchImpl(generationUrl, generationInit));
+      try { await qualified?.validate(state.lifetimeSignal, generationUrl); }
+      catch (error) { await fetched.body?.cancel().catch(cleanup => console.warn("[qualified-relay] Result cleanup:", cleanup instanceof Error ? cleanup.name : "UnknownError")); throw error; }
       const upstream = isOpenAi && fetched.ok
         ? normalizeWorkersAiResponse(fetched, model.nativeModelId, config.maxResponseBytes) : fetched;
       clearTimeout(firstResponseTimer);
       if (!upstream.ok) {
+        pricingRegistry?.reportFailure(model.canonicalModelId, estimate.pricingVersion, upstream.status, generationSignal);
         await enqueueFinalization(await classifyFundedUpstreamRejection({
           upstream, canonicalModelId: model.canonicalModelId,
           requestPath: c.req.path, signal: state.lifetimeSignal,
@@ -579,8 +660,12 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         state.resourceLease = null;
         return new Response(null, { status: upstream.status, headers: safeUpstreamHeaders(upstream) });
       }
+      let completedSourceBytes: number | undefined;
+      const responseSource = qualified ? coalesceQualifiedResponse(upstream.body, {
+        onComplete: bytes => { completedSourceBytes = bytes; },
+      }) : upstream.body;
       const responseBody = boundedBody(
-        upstream.body,
+        responseSource,
         config.maxResponseBytes,
         resourceLease,
         (reason) => state.controller.abort(reason),
@@ -593,20 +678,30 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
             pricingVersion: estimate.pricingVersion,
             maxCaptureBytes: config.maxResponseBytes,
           });
+          let trackedBytes = 0;
           return {
-            push: (chunk: Uint8Array) => tracker.push(chunk),
+            push: (chunk: Uint8Array) => { tracker.push(chunk); trackedBytes += chunk.byteLength; },
             complete: () => enqueueFinalization(tracker.complete()),
-            ambiguous: () => enqueueFinalization({ mode: "conservative" }, "cancelled"),
+            // Only source EOF and every observed byte permit exact usage.
+            // Refusing output must not erase already-known provider usage.
+            ambiguous: () => qualified && completedSourceBytes !== undefined && trackedBytes === completedSourceBytes
+              ? enqueueFinalization(tracker.complete())
+              : enqueueFinalization({ mode: "conservative" }, "cancelled"),
             unconfirmed: () => { if (closing) terminalComplete = false; },
           };
         })(),
         Math.min(10_000, 2 * config.platformTimeoutMs),
+        qualified ? () => qualified.validate(state.lifetimeSignal, generationUrl) : undefined,
       );
       state.handedOff = true;
       return new Response(responseBody, { status: upstream.status, headers: safeUpstreamHeaders(upstream) });
     } catch (error) {
       clearTimeout(firstResponseTimer);
-      if (!dispatched && error instanceof FundedControlPlaneError) {
+      if (qualified && !dispatched && startedConfirmed) {
+        enqueueFinalization({ mode: 'exact', actualCostMicrousd: 0 }); resourceLease.release(); state.resourceLease = null;
+        return controlPlaneError(c, error);
+      }
+      if (!dispatched && (qualified || error instanceof FundedControlPlaneError)) {
         const released = await releaseBeforeStart(reservation.reservationId, authorization.identity.tokenId);
         resourceLease.release();
         state.resourceLease = null;
@@ -619,6 +714,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       state.resourceLease = null;
       const errorName = error instanceof Error ? error.name : "UnknownError";
       console.warn("[proxy] Funded AI upstream request failed", { errorName });
+      if (qualified && error instanceof FundedControlPlaneError) return controlPlaneError(c, error);
       if (state.lifetimeSignal.aborted || firstResponseController.signal.aborted) {
         return errorResponse(c, 504, "timeout_error", "AI access timed out");
       }
@@ -627,6 +723,9 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
   }
 
   async function handleEvaluation(c: Context, state: ActiveRequestState, probe = false): Promise<Response> {
+    if (config.cloudflarePreview) {
+      return jevNotStarted(errorResponse(c, 403, "permission_error", "This model is not enabled"));
+    }
     if (!config.workersAiToken) {
       return jevNotStarted(errorResponse(c, 503, "api_error", "AI access is temporarily unavailable"));
     }
@@ -752,6 +851,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         headers: {
           authorization: `Bearer ${config.workersAiToken}`,
           "cf-aig-gateway-id": target.gatewayId,
+          "cf-aig-skip-cache": "true",
           "cf-aig-collect-log-payload": "false",
           "content-type": "application/json",
         },
@@ -847,6 +947,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
   }
 
   return {
+    pricingReviewsFor,
     register(app) {
       app.use("/v1/*", async (c, next) => {
         if (c.req.path === JEV_READINESS_PATH
@@ -854,7 +955,9 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
           return errorResponse(c, 403, "permission_error", "AI access is unavailable");
         }
         const providedKey = fundedCredential(c);
-        if (!isFundedProxyApiKey(providedKey)) return next();
+        if (isQualifiedFundedCredential(providedKey) && c.req.path !== CHAT_COMPLETIONS_PATH)
+          return errorResponse(c, 503, 'api_error', 'AI access is temporarily unavailable');
+        if (!(isFundedProxyApiKey(providedKey) || isQualifiedFundedCredential(providedKey))) return next();
         if (c.req.method !== "POST") return errorResponse(c, 404, "not_found_error", "AI route not found");
         if (c.req.path !== MESSAGES_PATH && c.req.path !== COUNT_TOKENS_PATH
           && c.req.path !== CHAT_COMPLETIONS_PATH && c.req.path !== EVALUATE_PATH && c.req.path !== JEV_READINESS_PATH) {
@@ -936,6 +1039,7 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
       if (closeResult) return closeResult;
       const signal = shutdownSignal ?? AbortSignal.timeout(RELAY_SHUTDOWN_TIMEOUT_MS);
       closing = true;
+      pricingShutdown.abort("relay shutting down");
       admission.close();
       settlementQueue.beginShutdown(signal);
       // Install the deadline before cancellation starts, without aborting the

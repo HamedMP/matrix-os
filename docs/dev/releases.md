@@ -4,6 +4,8 @@ Matrix OS production releases are VPS-native host bundles. R2 stores immutable t
 
 For installable CLI releases, use [CLI Release Process](cli-release.md). CLI versions publish `@finnaai/matrix` and use `cli-v<version>` tags; they are intentionally separate from host-bundle versions.
 
+Agent runbooks: `.agents/skills/release-full-stable/SKILL.md` coordinates the interactive end-to-end release; `.agents/skills/release-platform/SKILL.md` deploys the platform service; and `.agents/skills/release-matrix-stable/SKILL.md` cuts a host-bundle canary, writes its changelog, and promotes it to `stable`.
+
 ## Release Artifact Inventory
 
 Matrix OS has five release lanes. They do not all map to GitHub Packages:
@@ -13,7 +15,7 @@ Matrix OS has five release lanes. They do not all map to GitHub Packages:
 | Customer runtime | VPS host bundle | Immutable R2 objects plus platform Postgres release/channel rows | `.github/workflows/host-bundle-release.yml` |
 | Platform | Platform service image | Google Artifact Registry and Cloud Run | `.github/workflows/platform-cloud-run.yml` |
 | Mobile | Mobile native builds | EAS Build, App Store Connect/TestFlight, and Google Play | `apps/mobile/eas.json` and [Mobile Shell](mobile-shell.md) |
-| Mobile | Mobile OTA update | EAS Update `preview` channel, promoted by hand to `production` | `.github/workflows/mobile-ota-update.yml` and [Mobile Shell](mobile-shell.md#over-the-air-updates-eas-update) |
+| Mobile | Mobile OTA update | EAS Update `preview` channel, published by hand, then promoted by hand to `production` | `.github/workflows/mobile-ota-update.yml` and [Mobile Shell](mobile-shell.md#over-the-air-updates-eas-update) |
 | Desktop | Desktop installers and OTA metadata | GitHub Releases for `dev`, `canary`, `beta`, and `stable` | `.github/workflows/desktop-release.yml` and `desktop-release-canary.yml` |
 | CLI | `@finnaai/matrix` CLI and standalone binaries | npm, GitHub Releases, and Homebrew | `.github/workflows/cli-release.yml` and `release.yml` |
 

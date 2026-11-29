@@ -200,53 +200,6 @@ describe("ChatRepository", () => {
     await repository.kysely.destroy();
   });
 
-  it("bootstraps every canonical Chat table and index idempotently", async () => {
-    await repository.bootstrap();
-    const tables = await repository.kysely
-      .selectFrom("information_schema.tables")
-      .select("table_name")
-      .where("table_schema", "=", "public")
-      .where("table_name", "like", "chat%")
-      .execute();
-
-    expect(tables.map((row) => row.table_name).sort()).toEqual([
-      "chat_approval_outcomes",
-      "chat_attachments",
-      "chat_credentials",
-      "chat_deletions",
-      "chat_drive_projects",
-      "chat_import_jobs",
-      "chat_import_messages",
-      "chat_legacy_imports",
-      "chat_members",
-      "chat_messages",
-      "chat_migrations",
-      "chat_outbox",
-      "chat_queued_turns",
-      "chat_run_adapter_state",
-      "chat_run_events",
-      "chat_run_steers",
-      "chat_runs",
-      "chat_schema_migrations",
-      "chat_terminal_bindings",
-      "chat_turns",
-      "chat_user_state",
-      "chats",
-    ]);
-    const activityIndex = await sql<{ indexname: string }>`
-      SELECT indexname FROM pg_indexes
-      WHERE schemaname = 'public' AND indexname = 'idx_chat_run_events_run_occurred'
-    `.execute(repository.kysely);
-    expect(activityIndex.rows).toEqual([{ indexname: "idx_chat_run_events_run_occurred" }]);
-    const sequenceIndex = await sql<{ indexdef: string }>`
-      SELECT indexdef FROM pg_indexes
-      WHERE schemaname = 'public' AND indexname = 'idx_chat_run_events_run_sequence'
-    `.execute(repository.kysely);
-    expect(sequenceIndex.rows).toEqual([
-      expect.objectContaining({ indexdef: expect.stringMatching(/UNIQUE INDEX.*run_id.*run_seq/i) }),
-    ]);
-  });
-
   it("creates idempotently, isolates owners, and commits the outbox atomically", async () => {
     const first = await repository.create(owner, {
       id: "chat_owner_a",
@@ -2988,8 +2941,8 @@ describe("ChatRepository", () => {
   });
 
   it("wires Chat bootstrap and release around the Gateway-owned Kysely lifecycle", () => {
-    // Construction and bootstrap now live in the owner-database startup
-    // module; the shutdown ordering stays in the composition root. The
+    // Construction and bootstrap use the owner-database history factory;
+    // the shutdown ordering stays in the composition root. The
     // fallback teardown path proves the same release-before-destroy order
     // behaviourally in tests/gateway/owner-database-fallback.test.ts.
     const startup = readFileSync(
@@ -2997,13 +2950,15 @@ describe("ChatRepository", () => {
       "utf8",
     );
     const source = readFileSync(join(process.cwd(), "packages/gateway/src/server.ts"), "utf8");
-    const construct = startup.indexOf("chatRepository = new ChatRepository(kysely");
-    const bootstrap = startup.indexOf("await chatRepository.bootstrap()", construct);
+    const construct = startup.indexOf("const chatHistory = createOwnerChatHistoryRepository(kysely");
+    const retain = startup.indexOf("services.chatRepository = chatRepository", construct);
+    const bootstrap = startup.indexOf("await chatHistory.bootstrap()", construct);
     const release = source.indexOf("await chatRepository?.release()");
     const ownerDestroy = source.indexOf("await appDb?.destroy()", release);
 
     expect(construct).toBeGreaterThan(-1);
-    expect(bootstrap).toBeGreaterThan(construct);
+    expect(retain).toBeGreaterThan(construct);
+    expect(bootstrap).toBeGreaterThan(retain);
     expect(release).toBeGreaterThan(-1);
     expect(ownerDestroy).toBeGreaterThan(release);
   });

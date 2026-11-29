@@ -39,12 +39,23 @@ describe("IPC sender policy", () => {
     // reviewed change to this list, not a silent edit to the allowlist.
     const expected = [
       "app:get-version", "app:get-zoom", "app:set-zoom", "auth:status", "runtime:list-computers",
-      "terminal:read-clipboard-files", "terminal-window:focus-main",
-      "local-terminal:ack", "local-terminal:attach", "local-terminal:create", "local-terminal:detach",
-      "local-terminal:input", "local-terminal:kill", "local-terminal:list", "local-terminal:resize",
+      "shortcuts:get", "shortcuts:set-terminal-claims", "terminal:read-clipboard-files", "terminal-window:focus-main",
+      "local-terminal:attach", "local-terminal:create", "local-terminal:detach",
+      "local-terminal:kill", "local-terminal:list", "local-terminal:put", "local-terminal:remove",
+      "local-terminal:machines", "local-terminal:machine-add", "local-terminal:machine-remove", "local-terminal:machine-connect",
+      "local-terminal:ssh-login", "local-terminal:tailscale-peers", "local-terminal:machine-login",
+      "local-terminal:machine-install", "local-terminal:machine-update",
+      "local-terminal:read", "local-terminal:rename", "local-terminal:resize", "local-terminal:seen", "local-terminal:watch",
     ].sort();
     const { terminal, authorize, from } = setup();
     expect(allChannels.filter((channel) => authorize(from(terminal), channel)).sort()).toEqual(expected);
+  });
+
+  it("lets only the main window recolour the native title bar overlay", () => {
+    const { main, terminal, authorize, from } = setup();
+    const colors = { color: "#fafafa", symbolColor: "#242323" };
+    expect(authorize(from(main), "window:set-titlebar-overlay", colors)).toBe(true);
+    expect(authorize(from(terminal), "window:set-titlebar-overlay", colors)).toBe(false);
   });
 
   it("lets the Terminal window read its appearance and no other saved state", () => {
@@ -59,7 +70,7 @@ describe("IPC sender policy", () => {
 
   it("lets the Terminal window listen to exactly these events", () => {
     expect([...TERMINAL_WINDOW_EVENT_CHANNELS].sort()).toEqual(
-      ["auth:changed", "local-terminal:closed", "local-terminal:output", "window:focus-changed"],
+      ["auth:changed", "local-terminal:facts", "shortcuts:changed", "terminal-window:command", "window:focus-changed"],
     );
     for (const channel of TERMINAL_WINDOW_EVENT_CHANNELS) expect(Object.keys(EVENT_CHANNELS), channel).toContain(channel);
   });
@@ -91,6 +102,18 @@ describe("IPC sender policy", () => {
     expect(authorize(from(terminal), "auth:status")).toBe(false);
     main.webContents.isDestroyed = () => true;
     expect(authorize(from(main), "auth:status")).toBe(false);
+  });
+
+  it("lets only the two windows' own top-level frames claim Terminal keys", () => {
+    const { main, terminal, authorize, from } = setup();
+    const claims = { bindings: ["Ctrl+Shift+Left"] };
+    expect(authorize(from(main), "shortcuts:set-terminal-claims", claims)).toBe(true);
+    expect(authorize(from(terminal), "shortcuts:set-terminal-claims", claims)).toBe(true);
+    // An embedded app view is neither window's web contents.
+    const appView = fakeWindow("https://app.example/");
+    expect(authorize(from(appView), "shortcuts:set-terminal-claims", claims)).toBe(false);
+    expect(authorize({ sender: main.webContents, senderFrame: { name: "subframe" } }, "shortcuts:set-terminal-claims", claims))
+      .toBe(false);
   });
 
   it("rejects everything when the windows are absent", () => {

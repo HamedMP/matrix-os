@@ -3,6 +3,8 @@ import {
   canonicalProviderFundingState,
   canonicalProviderModelCanBeSelected,
   canonicalProviderModelRouteLabel,
+  MATRIX_PI_CHAT_INSTANCE_ID,
+  retiredManagedWorkersAiModel,
   type CanonicalChatModelSelection,
   type CanonicalProviderCatalog,
 } from "@matrix-os/contracts";
@@ -108,6 +110,9 @@ function savedSelection(catalog: Catalog, selection: Selection) {
   const available = runnable && selection !== null && selectionBindingCurrent(instance, selection);
   const selectable = listed && canonicalProviderModelCanBeSelected(instance, model.id)
     && selection !== null && selectionBindingCurrent(instance, selection);
+  const retiredModel = selection?.instanceId === MATRIX_PI_CHAT_INSTANCE_ID
+    ? retiredManagedWorkersAiModel(selection.model)
+    : undefined;
   return {
     key: selection ? modelKey(selection.instanceId, selection.model) : null,
     instance,
@@ -116,7 +121,8 @@ function savedSelection(catalog: Catalog, selection: Selection) {
     selectable,
     /** The model can run, but not as saved: choosing it again names the account it runs through now. */
     rebind: runnable && !available,
-    modelLabel: model?.displayName ?? selection?.model ?? "Models unavailable",
+    retiredModel,
+    modelLabel: model?.displayName ?? retiredModel?.displayName ?? selection?.model ?? "Models unavailable",
     // A saved model whose credit is held is listed as held instead.
     state: available || (listed && creditReserved(instance)) ? null : catalog ? "unavailable" : "checking",
   };
@@ -127,7 +133,7 @@ function savedSelection(catalog: Catalog, selection: Selection) {
  * its identity is not lost, but it cannot be chosen.
  */
 function lostChoice(saved: ReturnType<typeof savedSelection>, engineId: string, listed: ModelChoice[]): ModelChoice[] {
-  if (!saved.key || !saved.instance || !saved.state) return [];
+  if (!saved.key || !saved.instance || !saved.state || saved.retiredModel) return [];
   if (engineIdOf(saved.instance) !== engineId || listed.some((model) => model.key === saved.key)) return [];
   return [{
     key: saved.key,
@@ -201,14 +207,19 @@ export function modelTrigger(catalog: Catalog, selection: Selection, catalogLoad
   };
 }
 
-function modelNotes(instances: ProviderInstance[], state: string, only: (model: ProviderModel) => boolean): ModelNote[] {
-  return instances.flatMap((instance) => instance.models.filter(only).map((model) => ({
+function modelNotes(instances: ProviderInstance[], state: string): ModelNote[] {
+  return instances.flatMap((instance) => instance.models.map((model) => ({
     key: modelKey(instance.id, model.id),
     text: joined(canonicalProviderModelRouteLabel(instance, model.displayName), state),
   })));
 }
 
-/** The lines under the trigger: what cannot run, and what to do about a saved model that cannot. */
+/**
+ * The lines under the trigger: whose credit is held, and what to do about a
+ * saved model that cannot run. A model that is not chosen and cannot run is
+ * marked in the sheet only, so the composer does not warn about it whatever
+ * is chosen.
+ */
 export function modelNotices(catalog: Catalog, selection: Selection, catalogLoading: boolean) {
   const saved = savedSelection(catalog, selection);
   const instances = offered(catalog);
@@ -221,12 +232,7 @@ export function modelNotices(catalog: Catalog, selection: Selection, catalogLoad
     : `${reason}. Choose another model or check Agents & providers.`;
 
   return {
-    reserved: modelNotes(instances.filter(creditReserved), "Credit reserved", () => true),
-    unavailable: modelNotes(
-      instances.filter((instance) => instance.availability === "available"),
-      "Model unavailable",
-      (model) => model.availability !== "available",
-    ),
+    reserved: modelNotes(instances.filter(creditReserved), "Credit reserved"),
     recovery: selection && !saved.available && !catalogLoading ? remedy : null,
   };
 }

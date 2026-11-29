@@ -64,7 +64,9 @@ const IssuedOwnerRuntimeTicketSchema = z.object({
 
 /** `unauthenticated`: the platform no longer recognizes the actor (sign in again); `denied`: the home ended or refused access. */
 export type CollaborationDirectErrorCode =
-  | "upgrade_required" | "host_offline" | "unauthenticated" | "denied" | "unavailable" | "not_found" | "invalid_request" | "invalid_response";
+  | "upgrade_required" | "host_offline" | "unauthenticated" | "denied" | "unavailable" | "not_found" | "invalid_request" | "invalid_response"
+  /** ENG-579: a write to an app shared view-only; the session and access remain intact. */
+  | "read_only";
 
 /** Safe, generic client error: never carries provider, host or path detail. */
 export class CollaborationDirectError extends Error {
@@ -200,7 +202,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
   const isPlatformChallenge = (response: Response, origin: string): boolean =>
     origin === platform.origin && response.status === 401 && response.headers.has(PLATFORM_CHALLENGE_HEADER);
 
-  /** Platform: `POST /api/collaboration/connections`. A 404/503 means the home is unreachable or the scope is unknown. */
+  /** Platform connection tickets distinguish unknown/denied scopes (404) from offline homes (503). */
   const issueTicket = async (scopeId: string, purpose: "direct_session" | "events" | "terminal", key: ProofKeyPair) => {
     const response = await guardedFetch(fetchImpl, new URL("/api/collaboration/connections", platform).href, {
       method: "POST",
@@ -210,7 +212,11 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
       body: JSON.stringify({ clientRequestId: randomId(), scopeId, purpose, proofPublicKey: key.publicKeyRaw }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    if (response.status === 404 || response.status === 503) {
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw new CollaborationDirectError("not_found", "Collaboration resource not found");
+    }
+    if (response.status === 503) {
       await response.body?.cancel();
       throw new CollaborationDirectError("host_offline", "Collaboration home is unavailable");
     }
@@ -453,6 +459,9 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     const challenged = isPlatformChallenge(response, connected.origin);
     if (challenged) initial.state = "unauthenticated";
     else if (initial.state === "unauthenticated") initial.state = "connected";
+    if (response.status === 403 && !challenged && await isReadOnlyRefusal(response)) {
+      throw new CollaborationDirectError("read_only", "This app is view-only");
+    }
     throwForStatus(response.status, challenged);
     if (response.status === 204) {
       await response.body?.cancel();
@@ -595,6 +604,43 @@ async function guardedFetch(fetchImpl: typeof fetch, url: string, init: RequestI
   }
 }
 
+const MAX_REFUSAL_BODY_BYTES = 512;
+
+/**
+ * Reads at most 512 bytes of a home's 403 body (the caller throws on 403 either way, so the body is
+ * consumed here, never cloned); only the exact `read_only` code is distinguished.
+ */
+async function isReadOnlyRefusal(response: Response): Promise<boolean> {
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (!response.body || !response.headers.get("content-type")?.startsWith("application/json")
+    || !Number.isFinite(declared) || declared > MAX_REFUSAL_BODY_BYTES) {
+    await response.body?.cancel();
+    return false;
+  }
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(MAX_REFUSAL_BODY_BYTES);
+  let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (size + next.value.byteLength > MAX_REFUSAL_BODY_BYTES) {
+        await reader.cancel();
+        return false;
+      }
+      bytes.set(next.value, size);
+      size += next.value.byteLength;
+    }
+    const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))) as unknown;
+    return typeof body === "object" && body !== null && (body as { code?: unknown }).code === "read_only";
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) {
+      console.warn("[collaboration-direct] refusal body unreadable", error instanceof Error ? error.name : "UnknownError");
+    }
+    return false;
+  }
+}
+
 /** `platformChallenge`: the 401 came from the platform itself, so the actor must sign in again. */
 function throwForStatus(status: number, platformChallenge = false): void {
   if (status >= 200 && status < 300) return;
@@ -608,6 +654,7 @@ function throwForStatus(status: number, platformChallenge = false): void {
 
 function scopeStateFor(code: CollaborationDirectErrorCode): DirectScopeState {
   if (code === "host_offline") return "offline";
+  if (code === "not_found") return "denied";
   if (code === "upgrade_required" || code === "unauthenticated" || code === "denied") return code;
   return "idle";
 }

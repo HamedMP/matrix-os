@@ -102,6 +102,9 @@ export function ChatPromptInput({
               maxWidth: "100%",
             }}
             onKeyDown={(e) => {
+              // Enter confirms an IME candidate before it can submit a prompt.
+              // Safari can report the final composition key as keyCode 229.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (onTextareaKeyDown?.(e)) return;
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -151,7 +154,7 @@ export function ChatPromptInput({
 export function ChatPromptStopButton({ onAbort }: { onAbort():void }) {
   return <button type="button" aria-label="Stop" onClick={onAbort}
     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-    style={{ background: "var(--composer-stop-bg, var(--danger-muted))", color: "var(--danger)" }}>
+    style={{ background: "var(--composer-stop-bg, var(--danger-muted))", color: "var(--danger-text, var(--destructive-text, var(--danger)))" }}>
     <HugeiconsIcon icon={CircleStop} size={16} strokeWidth={1.5} aria-hidden />
   </button>;
 }

@@ -9,9 +9,12 @@ const projects = [
   ['packages/gateway', 'tsconfig.json', true],
   ['packages/platform', 'tsconfig.typecheck.json', true],
   ['packages/proxy', 'tsconfig.json', true],
+  ['packages/hostd', 'tsconfig.json', true],
   ['packages/edge-router', 'tsconfig.json', false],
+  ['packages/pr-evidence-worker', 'tsconfig.json', false],
   ['desktop', 'tsconfig.json', false],
   ['desktop', 'tsconfig.node.json', false],
+  ['shell', 'tsconfig.e2e.json', false],
 ];
 
 // Use the alias directly: package-local tsc must remain TypeScript 5 for builds

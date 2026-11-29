@@ -1,4 +1,5 @@
 import { DesktopPreviewSummarySchema } from "./preview-pair";
+import { DesktopDevRunSummarySchema } from "./dev-run-label";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
 // (specs/094-electron-macos-shell/contracts/ipc-contract.md). Both main and
 // preload import this module; every channel is validated on both sides
@@ -9,7 +10,10 @@ import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
 import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
 import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat-import-ipc";
+import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
+import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
+import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
   AppGenerateEventSchema,
@@ -67,8 +71,9 @@ import {
 } from "./desktop-update";
 import { DesktopAnalyticsDetailSchema } from "./desktop-analytics";
 import { TerminalClipboardResultSchema } from "./terminal-clipboard";
-import { TERMINAL_WINDOW_INVOKE } from "./terminal-window";
+import { TERMINAL_WINDOW_EVENTS, TERMINAL_WINDOW_INVOKE } from "./terminal-window";
 import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
+import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
 
 const Empty = z.object({}).strict();
 
@@ -142,6 +147,7 @@ const STATE_KEYS = [
   "recents",
   "projectViews",
   "providerPreferences",
+  // keyboardShortcuts is deliberately absent: only shortcuts:set may write it.
 ] as const;
 
 const MAX_STATE_VALUE_BYTES = 64 * 1024;
@@ -160,11 +166,15 @@ const BoundedJsonValue = z.unknown().refine(
 
 export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
+  ...SHARED_APP_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
   ...LOCAL_CHAT_IMPORT_INVOKE,
+  ...CHAT_ELECTRON_PREVIEW_INVOKE,
+  ...MAC_TERMINAL_PROBE_INVOKE,
   ...AI_USAGE_INVOKE,
+  ...SHORTCUT_INVOKE,
   "terminal:read-clipboard-files": { request: Empty, response: TerminalClipboardResultSchema },
   "analytics:flush-complete": { request: Empty, response: Ok },
   "app:open-chat-complete": { request: NativeAppChatCompletionSchema, response: Ok },
@@ -375,6 +385,7 @@ export const INVOKE_CHANNELS = {
   // to the sender's webContents and reports menu-driven steps back via the
   // app:zoom-changed event.
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
+  "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
@@ -382,6 +393,10 @@ export const INVOKE_CHANNELS = {
     response: ZoomFactorResultSchema,
   },
   "window:toggle-maximize": { request: Empty, response: Ok },
+  "window:set-titlebar-overlay": {
+    request: z.strictObject({ color: z.string().regex(/^#[\da-f]{6}$/i), symbolColor: z.string().regex(/^#[\da-f]{6}$/i) }),
+    response: Ok,
+  },
   "state:get": {
     request: z.object({ key: z.enum(STATE_KEYS) }).strict(),
     response: z.object({ value: z.unknown() }).strict(),
@@ -536,7 +551,10 @@ export const INVOKE_CHANNELS = {
 
 export const EVENT_CHANNELS = {
   ...LOCAL_TERMINAL_EVENTS,
+  ...TERMINAL_WINDOW_EVENTS,
+  ...SHARED_APP_DEEP_LINK_EVENTS,
   ...LOCAL_CHAT_IMPORT_EVENTS,
+  ...SHORTCUT_EVENTS,
   "app:generate": AppGenerateEventSchema,
   "app:open": NativeAppOpenEventSchema,
   "app:open-chat": NativeAppOpenChatEventSchema,
@@ -573,21 +591,6 @@ export const EVENT_CHANNELS = {
   "update:state-changed": DesktopUpdateSnapshotSchema,
   "window:focus-changed": z.object({ focused: z.boolean() }).strict(),
   "app:zoom-changed": ZoomFactorResultSchema,
-  "menu:action": z
-    .object({
-      action: z.enum([
-        "new-thread",
-        "new-context",
-        "new-tab",
-        "close-tab",
-        "close-app",
-        "palette",
-        "quick-open",
-        "refresh-home",
-      ]),
-    })
-    .strict(),
-  "menu:navigate": z.object({ kind: z.enum(["settings", "board", "project", "terminals"]) }).strict(),
 } as const;
 
 export type InvokeChannel = keyof typeof INVOKE_CHANNELS;

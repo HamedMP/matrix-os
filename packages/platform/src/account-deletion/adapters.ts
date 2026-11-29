@@ -28,6 +28,7 @@ export interface AccountDeletionAdapterOptions {
   credentialSecret?: string;
   matrixHomeserverUrl?: string;
   apple?: AppleDeletionConfig;
+  nativeGmail?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
   pipedream?: { listAccounts(externalUserId: string): Promise<Array<{ id: string }>>; revokeAccount(id: string): Promise<void> };
   customMcp?: { remove(userId: string, serverId: string): Promise<void> };
   twilio?: { accountSid: string; authToken: string; publicBaseUrl: string };
@@ -176,7 +177,8 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           lease_expires_at:null,revision:sql`revision + 1`}).where('clerk_user_id','=',owner).execute();
         return;
       }
-      if (!options.customerVpsService || !options.hetzner?.listServersByLabel) throw new Error('Runtime cleanup configuration unavailable');
+      if (!options.customerVpsService || (machines.some(machine => machine.substrate !== 'metal')
+        && !options.hetzner?.listServersByLabel)) throw new Error('Runtime cleanup configuration unavailable');
       if (machines.some((machine)=>machine.recovery_encrypted_payload && !machine.recovery_create_action_id
         && !machine.hetzner_server_id)) {
         // An empty label scan cannot prove an ambiguously accepted create never reached the provider.
@@ -190,7 +192,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           .map((machine)=>machine.recovery_create_action_id!)])];
       if (actionIds.length>1000) throw new Error('Runtime cleanup capacity exceeded');
       for (const actionId of actionIds) {
-        if (!options.hetzner.getAction) throw new Error('Runtime create reconciliation unavailable');
+        if (!options.hetzner?.getAction) throw new Error('Runtime create reconciliation unavailable');
         const action = await options.hetzner.getAction(actionId);
         if (!action || action.status==='running') throw new Error('Runtime provider create pending');
       }
@@ -212,20 +214,31 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
             if (!(error instanceof CustomerVpsError && error.status === 404 && error.code === 'not_found')) throw error;
           }
         }
+        if (machine.substrate === 'metal') {
+          // A metal VM has no Hetzner server; only a completed hostd teardown of every generation proves it gone.
+          const open = await db.executor.selectFrom('metal_vm_deletions').select('id').where('machine_id','=',machine.machine_id)
+            .where('completed_at','is',null).limit(1).execute();
+          const done = await db.executor.selectFrom('metal_vm_deletions').select('id').where('machine_id','=',machine.machine_id)
+            .where('generation','=',machine.generation).limit(1).execute();
+          if (open.length || (machine.metal_host_id && !done.length)) throw new Error('Runtime cleanup pending');
+          continue;
+        }
+        const hetzner = options.hetzner;
+        if (!hetzner?.listServersByLabel) throw new Error('Runtime cleanup configuration unavailable');
         const queued = await db.executor.selectFrom('provider_deletion_queue').select('provider_server_id')
           .where('machine_id','=',machine.machine_id).limit(1001).execute();
         if (queued.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
         const serverIds = [...new Set([machine.hetzner_server_id, machine.recovery_old_server_id,
           ...queued.map((row)=>parseNullableProviderActionId(row.provider_server_id))].filter((id): id is number => id !== null))];
-        const orphans = await options.hetzner.listServersByLabel(`machine_id=${machine.machine_id}`);
+        const orphans = await hetzner.listServersByLabel(`machine_id=${machine.machine_id}`);
         if (orphans.length > 100) throw new Error('Runtime cleanup capacity exceeded');
         for (const server of orphans) {
           if (server.labels?.clerk_user_id !== owner) throw new Error('Runtime ownership mismatch');
           if (!serverIds.includes(server.id)) serverIds.push(server.id);
         }
         for (const serverId of serverIds) {
-          if (await options.hetzner.getServer(serverId)) await options.hetzner.deleteServer(serverId);
-          if (await options.hetzner.getServer(serverId)) throw new Error('Runtime cleanup pending');
+          if (await hetzner.getServer(serverId)) await hetzner.deleteServer(serverId);
+          if (await hetzner.getServer(serverId)) throw new Error('Runtime cleanup pending');
         }
         await db.executor.updateTable('provider_deletion_queue').set({ completed_at: new Date().toISOString(), last_error: null })
           .where('machine_id','=',machine.machine_id).where('completed_at','is',null).execute();
@@ -238,10 +251,15 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       if(!servicesPresent && users.some((user)=>user.pipedream_external_id)) throw new Error('Integration inventory unavailable');
       if (servicesPresent) {
         for (const user of users) {
-          const services = await sql<{ pipedream_account_id: string }>`SELECT pipedream_account_id FROM connected_services
-            WHERE user_id = ${user.id} AND status <> 'revoked' LIMIT 1001`.execute(db.executor);
+          const services = await sql<{ id: string; pipedream_account_id: string }>`SELECT id, pipedream_account_id FROM connected_services
+            WHERE user_id = ${user.id} AND (status <> 'revoked' OR left(pipedream_account_id,6) = 'gmail_') LIMIT 1001`.execute(db.executor);
           if (services.rows.length > 1000) throw new Error('Integration cleanup capacity exceeded');
-          if ((services.rows.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
+          const native = services.rows.filter(row => row.pipedream_account_id.startsWith('gmail_'));
+          if (native.length && !options.nativeGmail) throw new Error('Gmail cleanup configuration unavailable');
+          for (const row of native) {
+            if (!await options.nativeGmail!.revoke({ userId: user.id, connectionId: row.id })) throw new Error('Gmail cleanup unavailable');
+          }
+          if ((services.rows.length !== native.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
           if (options.pipedream) {
             const accounts = await options.pipedream.listAccounts(user.pipedream_external_id ?? user.id);
             if (accounts.length > 1000) throw new Error('Integration cleanup capacity exceeded');
@@ -319,7 +337,8 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       if (!options.objectStore) throw new Error('Storage cleanup configuration unavailable');
       await eraseOwnerStorage(options.objectStore, context.clerkUserId, options.r2PrefixRoot);
     },
-    async data(context) { await eraseOwnerPlatformData(db, context.clerkUserId, options.ownerHash); },
+    async data(context) { await eraseOwnerPlatformData(db, context.clerkUserId,
+      options.ownerHash, options.credentialSecret); },
     async clerk(context) {
       await assertClerkOwnershipSafe(context.clerkUserId,true);
       await clerk(`/users/${encodeURIComponent(context.clerkUserId)}`, 'DELETE', true);

@@ -5,6 +5,7 @@ import { useConnection } from "../../../stores/connection";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../../stores/runtime-generation";
 import { AlertTriangle, ArrowUpCircleIcon, LoaderCircle, RefreshCw } from "../../../lib/hugeicons";
 import { Card, Empty, Row, SettingsSectionHeader } from "./section-kit";
+import PrivateNetworkSection from "./PrivateNetworkSection";
 
 const RELEASE_CHANNELS = ["stable", "canary", "beta", "dev"] as const;
 type ReleaseChannel = typeof RELEASE_CHANNELS[number];
@@ -228,7 +229,7 @@ export default function SystemSection() {
             <Row label="Installed version" value={installedVersion ?? "–"} />
             <Row label="Running version" value={runningVersion ?? "–"} />
             {versionMismatch ? (
-              <p role="status" className="text-sm" style={{ color: "var(--warning)" }}>
+              <p role="status" className="text-sm" style={{ color: "var(--warning-text)" }}>
                 The running services do not match the installed update. Restart Matrix services to finish applying it.
               </p>
             ) : null}
@@ -322,6 +323,8 @@ export default function SystemSection() {
           })}
         </div>}
       </Card>
+
+      <PrivateNetworkSection />
     </>
   );
 }

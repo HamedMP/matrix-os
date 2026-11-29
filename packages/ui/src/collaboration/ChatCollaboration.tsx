@@ -1,8 +1,9 @@
+import { resolveCanonicalChatScope } from "./resolve-chat-scope.js";
+import { randomUUID } from "../random-uuid.js";
 import {
   CollaborationChatMessagesResponseSchema,
   CollaborationChatSchema,
   CollaborativeAppDirectoryItemSchema,
-  CollaborativeAppDirectoryResponseSchema,
   CollaborationDiscoveryResponseSchema,
   CollaborationDiscoveryItemSchema,
   CollaborationInvitationSchema,
@@ -12,9 +13,11 @@ import {
   type CanonicalChatMessagePart,
   type CollaborativeAppDirectoryItem,
 } from "@matrix-os/contracts";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CanonicalPartView, keyedCanonicalParts } from "./CanonicalPartView.js";
+import { ChatHumanMessageBubble } from "../chat/ChatHumanMessageBubble.js";
+import { Conversation, ConversationContent, ConversationItem } from "../chat/ChatConversation.js";
 import { z } from "zod/v4";
 import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 import { collaborationDraftKey, collaborationDraftModeKey, createCollaborationDraftStore, type CollaborationDraft } from "./chat-state.js";
@@ -29,7 +32,7 @@ import { useSessionDiscussion } from "./useSessionDiscussion.js";
 import { notifyCollaborationDiscoveryChanged } from "./discovery-events.js";
 import { isAcceptedProjectOwnedByRail } from "./discovery-visibility.js";
 import { SharedAppViewer } from "./SharedAppViewer.js";
-import { createSharedAppTransport } from "./shared-app-transport.js";
+import { createSharedAppTransport, startSharedAppLaunch, type SharedAppInitialLaunch } from "./shared-app-transport.js";
 import type { CollaborationDirectClient } from "./direct-client.js";
 
 type DiscoveryItem = z.infer<typeof CollaborationDiscoveryItemSchema>;
@@ -39,7 +42,7 @@ export type ChatCollaborationView =
   | { kind: "home" }
   | { kind: "invitation"; invitationId: string }
   | { kind: "chat"; scopeId: string }
-  | { kind: "canonical-chat"; chatId: string }
+  | { kind: "canonical-chat"; chatId: string; projectId?: string }
   | { kind: "terminal"; scopeId: string }
   | { kind: "project"; scopeId: string }
   | { kind: "app"; scopeId: string; expectedBuildId?: string; expectedShareRevision?: string };
@@ -91,7 +94,7 @@ export function ChatCollaboration({
     api={api} scopeId={view.scopeId}
     expectedBuildId={view.expectedBuildId} expectedShareRevision={view.expectedShareRevision} />;
   if (view.kind === "canonical-chat") return <CanonicalSharedChatPanel api={api} actorId={actorId}
-    runtimeId={runtimeId ?? "platform"} chatId={view.chatId} storage={storage} onMetadata={onChatMetadata}
+    runtimeId={runtimeId ?? "platform"} chatId={view.chatId} projectId={view.projectId} storage={storage} onMetadata={onChatMetadata}
     headerContainer={headerContainer} layers={layers} />;
   return <SharedChatPanel api={api} actorId={actorId} runtimeId={runtimeId ?? "platform"}
     scopeId={view.scopeId} storage={storage} onMetadata={onChatMetadata} headerContainer={headerContainer} layers={layers} />;
@@ -103,17 +106,24 @@ function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevisi
   expectedBuildId?: string;
   expectedShareRevision?: string;
 }) {
-  const [target, setTarget] = useState<CollaborativeAppDirectoryItem | null>(null);
+  const [opened, setOpened] = useState<{ target: CollaborativeAppDirectoryItem; initialLaunch?: SharedAppInitialLaunch } | null>(null);
   const [failed, setFailed] = useState(false);
+  const target = opened?.target ?? null;
   useEffect(() => {
     let active = true;
+    // A link pinned to a build and share revision already names everything the launch needs,
+    // so it starts alongside the lookup (ENG-490). The launch re-checks membership itself, and
+    // its result is only used once the lookup confirms the same target.
+    const initialLaunch = expectedBuildId && expectedShareRevision
+      ? startSharedAppLaunch(api, scopeId, { buildId: expectedBuildId, shareRevision: expectedShareRevision })
+      : undefined;
     void findSharedApp(api, scopeId)
       .then((value) => {
         if ((expectedBuildId && value.buildId !== expectedBuildId)
           || (expectedShareRevision && value.shareRevision !== expectedShareRevision)) {
           throw new Error("SharedAppTargetChanged");
         }
-        if (active) setTarget(value);
+        if (active) setOpened({ target: value, ...(initialLaunch ? { initialLaunch } : {}) });
       })
       .catch((failure: unknown) => {
         console.warn("[shared-app] discovery failed", failure instanceof Error ? failure.name : "UnknownError");
@@ -122,9 +132,9 @@ function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevisi
     return () => { active = false; };
   }, [api, expectedBuildId, expectedShareRevision, scopeId]);
   const direct = directClientOf(api);
-  const transport = useMemo(() => target && direct
-    ? createSharedAppTransport({ platform: api, direct, target })
-    : null, [api, direct, target]);
+  const transport = useMemo(() => opened && direct
+    ? createSharedAppTransport({ platform: api, direct, target: opened.target, initialLaunch: opened.initialLaunch })
+    : null, [api, direct, opened]);
   if (failed || (target && !direct)) return <SafeError title="Shared app unavailable" />;
   if (!target || !transport) return <p role="status" className="p-8">Loading shared app…</p>;
   return <SharedAppViewer target={target} transport={transport} />;
@@ -164,14 +174,8 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
   const [invitationError, setInvitationError] = useState(false);
   const [organizationPending, setOrganizationPending] = useState<string | null>(null);
   const [organizationError, setOrganizationError] = useState<string | null>(null);
-  const [apps, setApps] = useState<CollaborativeAppDirectoryItem[]>([]);
-  const [appCursor, setAppCursor] = useState<string | null>(null);
-  const [appsLoading, setAppsLoading] = useState(true);
-  const [appsLoadingMore, setAppsLoadingMore] = useState(false);
-  const [appsUnavailable, setAppsUnavailable] = useState(false);
-  const visibleItems = useMemo(() => hideAcceptedProjects
-    ? items.filter((item) => !isAcceptedProjectOwnedByRail(item))
-    : items, [hideAcceptedProjects, items]);
+  const visibleItems = useMemo(() => items.filter((item) => item.kind !== "app"
+    && (!hideAcceptedProjects || !isAcceptedProjectOwnedByRail(item))), [hideAcceptedProjects, items]);
   useEffect(() => {
     let active = true;
     void Promise.all([api.get("/api/collaboration/inbox"), api.get("/api/collaboration/shared")])
@@ -179,10 +183,10 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
         if (!active) return;
         const inboxPage = CollaborationDiscoveryResponseSchema.parse(inbox);
         const sharedPage = CollaborationDiscoveryResponseSchema.parse(shared);
-        setItems([
+        setItems(appendUniqueDiscoveryItems([], [
           ...inboxPage.items,
           ...sharedPage.items,
-        ]);
+        ]));
         setInboxCursor(inboxPage.nextCursor ?? null);
         setSharedCursor(sharedPage.nextCursor ?? null);
         setError(false);
@@ -194,42 +198,6 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [api]);
-  useEffect(() => {
-    let active = true;
-    void api.get("/api/collaboration/shared-apps?limit=50")
-      .then((value) => {
-        const page = CollaborativeAppDirectoryResponseSchema.parse(value);
-        if (!active) return;
-        setApps(page.items);
-        setAppCursor(page.nextCursor ?? null);
-        setAppsUnavailable(false);
-      })
-      .catch((failure: unknown) => {
-        console.warn("[chat-collaboration] app discovery failed", failure instanceof Error ? failure.name : "UnknownError");
-        if (active) setAppsUnavailable(true);
-      })
-      .finally(() => { if (active) setAppsLoading(false); });
-    return () => { active = false; };
-  }, [api]);
-  const loadMoreApps = async () => {
-    if (!appCursor || appsLoadingMore) return;
-    setAppsLoadingMore(true);
-    try {
-      const page = CollaborativeAppDirectoryResponseSchema.parse(await api.get(
-        `/api/collaboration/shared-apps?limit=50&cursor=${encodeURIComponent(appCursor)}`,
-      ));
-      setApps((current) => page.items.reduce<CollaborativeAppDirectoryItem[]>((all, item) => (
-        all.some((candidate) => candidate.scopeId === item.scopeId) ? all : [...all, item]
-      ), current));
-      setAppCursor(page.nextCursor ?? null);
-      setAppsUnavailable(false);
-    } catch (failure: unknown) {
-      console.warn("[chat-collaboration] app discovery page failed", failure instanceof Error ? failure.name : "UnknownError");
-      setAppsUnavailable(true);
-    } finally {
-      setAppsLoadingMore(false);
-    }
-  };
   const loadMore = async () => {
     if (loadingMore || (!inboxCursor && !sharedCursor)) return;
     setLoadingMore(true);
@@ -242,9 +210,7 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
       const inboxPage = inbox ? CollaborationDiscoveryResponseSchema.parse(inbox) : null;
       const sharedPage = shared ? CollaborationDiscoveryResponseSchema.parse(shared) : null;
       const additions = [...(inboxPage?.items ?? []), ...(sharedPage?.items ?? [])];
-      setItems((current) => additions.reduce<DiscoveryItem[]>((combined, item) => (
-        combined.some((existing) => discoveryKey(existing) === discoveryKey(item)) ? combined : [...combined, item]
-      ), current));
+      setItems((current) => appendUniqueDiscoveryItems(current, additions));
       if (inboxPage) setInboxCursor(inboxPage.nextCursor ?? null);
       if (sharedPage) setSharedCursor(sharedPage.nextCursor ?? null);
     } catch (failure: unknown) {
@@ -261,7 +227,7 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
     try {
       const result = z.looseObject({ scopeId: z.uuid() }).parse(await api.post(
         `/api/collaboration/invitations/${encodeURIComponent(item.invitationId)}/${action}`,
-        { clientRequestId: crypto.randomUUID(), expectedRevision: item.resource.revision },
+        { clientRequestId: randomUUID(), expectedRevision: item.resource.revision },
       ));
       setItems((current) => current.filter((candidate) => discoveryKey(candidate) !== discoveryKey(item)));
       notifyCollaborationDiscoveryChanged();
@@ -322,7 +288,7 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
       <p className="font-medium">Shared items are unavailable</p>
       <p className="mt-1 text-sm">Refresh the page to try again.</p>
     </div> : null}
-    {!loading && !appsLoading && !error && visibleItems.length === 0 && apps.length === 0 ? <div className="rounded-2xl border p-10 text-center">
+    {!loading && !error && visibleItems.length === 0 ? <div className="rounded-2xl border p-10 text-center">
       <div aria-hidden className="text-3xl">◇</div>
       <h2 className="mt-3 text-lg font-medium">Nothing shared yet</h2>
       <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>{hideAcceptedProjects
@@ -330,13 +296,6 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
         : "Invitations and accepted shared items will appear here."}</p>
     </div> : null}
     <div className="grid gap-3">
-      {apps.map((app) => <article key={`app:${app.scopeId}`} className="flex flex-wrap items-center gap-4 rounded-2xl border p-4">
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{appDisplayName(app.appId)}</p>
-          <p className="text-sm" style={{ color: "var(--text-secondary)" }}>App · shared by {app.owner.displayName}</p>
-        </div>
-        <button type="button" className={buttonClass} onClick={() => openApp(app.scopeId, app)}>Open app</button>
-      </article>)}
       {visibleItems.map((item) => item.status === "organization_pending"
         ? <article key={`org:${item.scopeId}`} className="flex flex-wrap items-center gap-4 rounded-2xl border p-4">
           <div className="min-w-0 flex-1">
@@ -383,10 +342,6 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
               : <button type="button" className={buttonClass} onClick={() => openProject(item.scopeId)}>Open project</button>}
         </article>)}
     </div>
-    {appsUnavailable ? <p role="status" className="text-sm">Shared apps are temporarily unavailable.</p> : null}
-    {appCursor ? <button type="button" className={buttonClass} disabled={appsLoadingMore} onClick={() => void loadMoreApps()}>
-      {appsLoadingMore ? "Loading…" : "Load more shared apps"}
-    </button> : null}
     {invitationError ? <p role="alert" className="text-sm">Invitation could not be updated. Try again.</p> : null}
     {paginationError ? <p role="alert" className="text-sm">More shared items could not be loaded. Try again.</p> : null}
     {inboxCursor || sharedCursor ? <button type="button" className={buttonClass} disabled={loadingMore} onClick={() => void loadMore()}>
@@ -395,9 +350,6 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
   </main>;
 }
 
-function appDisplayName(appId: string): string {
-  return appId.replaceAll(/[-_]+/g, " ").replace(/^./, (value) => value.toUpperCase());
-}
 
 function SharedTerminalView({ api, actorId, scopeId, layers }: {
   api: CollaborationApi;
@@ -440,6 +392,17 @@ function discoveryKey(item: DiscoveryItem): string {
   return item.status === "organization_pending" ? `org:${item.scopeId}` : `scope:${item.scopeId}`;
 }
 
+function appendUniqueDiscoveryItems(current: DiscoveryItem[], additions: DiscoveryItem[]): DiscoveryItem[] {
+  const seen = new Set(current.map(discoveryKey));
+  const combined = [...current];
+  for (const item of additions) {
+    if (seen.has(discoveryKey(item))) continue;
+    seen.add(discoveryKey(item));
+    combined.push(item);
+  }
+  return combined;
+}
+
 function openAcceptedChat(
   item: DiscoveryItem,
   openChat: (scopeId: string, chatId?: string, title?: string) => void,
@@ -474,7 +437,7 @@ function InvitationView({ api, invitationId, openChat, openTerminal, openProject
     try {
       const result = z.looseObject({ scopeId: z.uuid() }).parse(await api.post(
         `/api/collaboration/invitations/${encodeURIComponent(invitation.id)}/${action}`,
-        { clientRequestId: crypto.randomUUID(), expectedRevision: invitation.revision },
+        { clientRequestId: randomUUID(), expectedRevision: invitation.revision },
       ));
       notifyCollaborationDiscoveryChanged();
       if (action === "accept") {
@@ -732,7 +695,7 @@ function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, on
     dispatch({ type: "send_started" });
     try {
       await api.post(`/api/collaboration/scopes/${encodeURIComponent(scopeId)}/chat/messages`, {
-        clientRequestId: crypto.randomUUID(), expectedRevision: state.scope.revision, text: state.draft.text.trim(),
+        clientRequestId: randomUUID(), expectedRevision: state.scope.revision, text: state.draft.text.trim(),
       });
       draftStore.clear(draftKey);
       dispatch({ type: "draft_changed", draft: { text: "", mode: "discussion" } });
@@ -784,6 +747,7 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
 }) {
   const [discussionOpen, setDiscussionOpen] = useState(false);
   const discussionTrigger = useRef<HTMLButtonElement>(null);
+  const timeline = projectSharedChatTimeline(state.messages);
   const discussion = useSessionDiscussion({ api, scope: state.scope, actorId, runtimeId, open: discussionOpen, storage });
   const closeDiscussion = useCallback(() => {
     setDiscussionOpen(false);
@@ -800,26 +764,29 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
       </button>
       <SessionAccessControl key={state.scope.id} api={api} scope={state.scope} zIndex={layers?.popover} />
     </div>;
-  return <main data-slot="native-shared-chat" className="relative mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col overflow-hidden">
+  return <main data-slot="native-shared-chat" className="relative mx-auto flex h-full min-h-0 w-full flex-col overflow-hidden">
     {headerContainer
       ? createPortal(collaborationChrome, headerContainer)
       : <div data-slot="collaboration-session-subheader" className="flex min-h-11 items-center justify-end border-b px-3">
         {collaborationChrome}
       </div>}
-    <SharedChatHistory state={state} loadMoreMessages={loadMoreMessages} />
     <SharedChatControls key={state.scope.id} api={api} scope={state.scope} actorId={actorId}
       resourceRevision={state.chat.revision} draft={state.draft} updateDraft={updateDraft}
       changeDraftMode={changeDraftMode} discussionSending={state.sending} discussionError={state.error === "send"}
-      sendDiscussion={send} refreshVersion={state.refreshVersion} />
+      sendDiscussion={send} refreshVersion={state.refreshVersion}
+      renderedMessageIds={timeline.map(message => message.id)}
+      renderHistory={renderStatus => <SharedChatHistory state={state} actorId={actorId}
+        timeline={timeline} loadMoreMessages={loadMoreMessages} renderRequestStatus={renderStatus} />} />
     <SessionDiscussionLayer open={discussionOpen} onClose={closeDiscussion} discussion={discussion} zIndex={layers?.dialog} />
   </main>;
 }
 
-export function CanonicalSharedChatPanel({ api, actorId, runtimeId, chatId, storage, onMetadata, headerContainer, layers }: {
+export function CanonicalSharedChatPanel({ api, actorId, runtimeId, chatId, projectId, storage, onMetadata, headerContainer, layers }: {
   api: CollaborationApi;
   actorId: string;
   runtimeId: string;
   chatId: string;
+  projectId?: string;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   onMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
   headerContainer?: HTMLElement | null;
@@ -833,7 +800,7 @@ export function CanonicalSharedChatPanel({ api, actorId, runtimeId, chatId, stor
   useEffect(() => {
     let current = true;
     setResolution({ chatId, scopeId: null, loading: true });
-    void resolveCanonicalChatScope(api, chatId).then((scopeId) => {
+    void resolveCanonicalChatScope(api, chatId, projectId).then((scopeId) => {
       if (current) setResolution({ chatId, scopeId, loading: false });
     }).catch((error: unknown) => {
       console.warn("[chat-collaboration] canonical scope resolution failed",
@@ -841,7 +808,7 @@ export function CanonicalSharedChatPanel({ api, actorId, runtimeId, chatId, stor
       if (current) setResolution({ chatId, scopeId: null, loading: false });
     });
     return () => { current = false; };
-  }, [api, chatId]);
+  }, [api, chatId, projectId]);
   if (resolution.chatId !== chatId || resolution.loading) {
     return <p role="status" className="p-8">Loading shared Chat…</p>;
   }
@@ -850,56 +817,47 @@ export function CanonicalSharedChatPanel({ api, actorId, runtimeId, chatId, stor
     scopeId={resolution.scopeId} storage={storage} onMetadata={onMetadata} headerContainer={headerContainer} layers={layers} />;
 }
 
-async function resolveCanonicalChatScope(api: CollaborationApi, chatId: string): Promise<string | null> {
-  let cursor: string | undefined;
-  const seenCursors = Object.create(null) as Record<string, true | undefined>;
-  for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
-    const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
-    const page = CollaborationDiscoveryResponseSchema.parse(
-      await api.get(`/api/collaboration/shared?limit=100${suffix}`),
-    );
-    const match = page.items.find((item) => item.status === "accepted"
-      && item.resource !== undefined && "chat" in item.resource && item.resource.chat.id === chatId);
-    if (match?.status === "accepted") return match.scopeId;
-    if (!page.nextCursor) return null;
-    if (seenCursors[page.nextCursor]) throw new Error("CollaborationDiscoveryCursorLoop");
-    seenCursors[page.nextCursor] = true;
-    cursor = page.nextCursor;
-  }
-  throw new Error("CollaborationDiscoveryPageLimit");
-}
 
-function SharedChatHistory({ state, loadMoreMessages }: {
+function SharedChatHistory({ state, actorId, loadMoreMessages, renderRequestStatus, timeline }: {
+  timeline: ReturnType<typeof projectSharedChatTimeline>;
+  renderRequestStatus: (messageId: string) => ReactNode;
   state: SharedChatState;
+  actorId: string;
   loadMoreMessages: () => Promise<void>;
 }) {
-  const timeline = projectSharedChatTimeline(state.messages);
-  return <section aria-label="Chat history" className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+  return <Conversation><ConversationContent className="justify-start gap-6 pt-8 sm:pt-12">
     {timeline.length === 0 ? <div className="py-12 text-center">
       <div aria-hidden className="text-3xl">◇</div><h2 className="mt-3 font-medium">Start a conversation</h2>
       <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>Everyone here collaborates with the same Matrix AI session.</p>
-    </div> : timeline.map((message) => <NativeSharedMessageView key={message.id} message={message} />)}
+    </div> : timeline.map((message) => <ConversationItem key={message.id} messageId={message.id} scrollAnchor={message.side === "human"}>
+      <NativeSharedMessageView message={message} actorId={actorId} ownerId={state.scope?.ownerId} />
+      {message.side === "human" ? renderRequestStatus(message.id) : null}
+    </ConversationItem>)}
     {state.historyPageError ? <p role="alert" className="text-center text-sm">More messages could not be loaded. Try again.</p> : null}
     {state.hasMoreMessages ? <div className="text-center"><button type="button" className={buttonClass}
       disabled={state.loadingMoreMessages} onClick={() => void loadMoreMessages()}>
       {state.loadingMoreMessages ? "Loading…" : "Load more messages"}
     </button></div> : null}
-  </section>;
+  </ConversationContent></Conversation>;
 }
 
-function NativeSharedMessageView({ message }: { message: ReturnType<typeof projectSharedChatTimeline>[number] }) {
-  if (message.side === "human") return <article className="ml-auto max-w-[82%] text-right">
+function NativeSharedMessageView({ message, actorId, ownerId }: {
+  message: ReturnType<typeof projectSharedChatTimeline>[number]; actorId: string; ownerId?: string;
+}) {
+  if (message.side === "human") return <article className="ml-auto flex max-w-[min(85%,48rem)] flex-col items-end text-right">
     <p className="mb-1 flex items-center justify-end gap-1.5 px-1 text-[11px] text-muted-foreground">
       <span>{message.attribution?.displayName ?? "Unknown participant"}</span>
+      {message.attribution?.actorId === actorId ? <span className="text-muted-foreground">(You)</span>
+        : message.attribution?.actorId === ownerId ? <span className="text-muted-foreground">(Owner)</span> : null}
       <span aria-hidden className="grid size-5 place-items-center rounded-full bg-[var(--bg-hover)] text-[9px] font-semibold">
         {(message.attribution?.displayName ?? "?").slice(0, 1).toUpperCase()}
       </span>
     </p>
-    <div className="inline-block rounded-2xl bg-[var(--bg-hover)] px-4 py-2 text-left text-sm">
+    <ChatHumanMessageBubble className="text-left">
       {keyedCanonicalParts(message.id, message.parts).map(({ key, part }) => <CanonicalPartView key={key} part={part} human />)}
-    </div>
+    </ChatHumanMessageBubble>
   </article>;
-  return <article className="mr-auto max-w-[88%]">
+  return <article className="mr-auto w-full">
     <div className="space-y-2 break-words">
       {keyedCanonicalParts(message.id, message.parts).map(({ key, part }) => <CanonicalPartView key={key} part={part} />)}
     </div>

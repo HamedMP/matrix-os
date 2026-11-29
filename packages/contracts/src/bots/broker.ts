@@ -1,3 +1,4 @@
+import { RoutineCliOperationSchema } from "#bots/routine-cli";
 import { BotToolDisplaySchema } from "#bots/tool-display";
 import {BotRoutineProposalSchema,BotRoutineToolControlSchema} from "#bots/routines";
 import { z } from "zod/v4";
@@ -28,6 +29,7 @@ const textEncoder = new TextEncoder();
 
 /** M1 capabilities. Later milestones add handoffs and computer actions. */
 export const BotToolCapabilitySchema = z.enum([
+  "routine.cli",
   "routine.propose",
   "routine.control",
   "agent.task",
@@ -39,6 +41,7 @@ export const BotToolCapabilitySchema = z.enum([
   "jev.inbox",
   "mcp.inventory",
   "mcp.describe",
+  "mcp.search",
   "mcp.call",
   "memory.propose",
   "memory.search",
@@ -56,14 +59,18 @@ const capability = <Name extends z.infer<typeof BotToolCapabilitySchema>, Args e
 const BotToolRequestUnionSchema = z.discriminatedUnion("capability", [
   capability("browser.action", SharedBrowserActionSchema),
   capability("github.developer", GithubDeveloperActionSchema),
-  capability("routine.propose",BotRoutineProposalSchema),
-  capability("routine.control",BotRoutineToolControlSchema),
+  capability("routine.cli", RoutineCliOperationSchema),
+  capability("routine.propose",BotRoutineProposalSchema).extend({ routineRequestId: z.uuid().optional() }),
+  capability("routine.control",BotRoutineToolControlSchema).extend({ routineRequestId: z.uuid().optional() }),
   capability("agent.task", z.object({ prompt: canonicalBoundedText(16 * 1024, 32 * 1024) }).strict()),
   capability("jev.inbox", JevInboxInputSchema),
   capability("integration.inventory", z.object({ service: BotIntegrationServiceSchema.optional() }).strict()),
   capability("integration.describe", z.object({ service: BotIntegrationServiceSchema }).strict()),
   capability("mcp.inventory", z.object({}).strict()),
   capability("mcp.describe", z.object({ serverId: z.uuid() }).strict()),
+  // Matrix Core MCP progressive discovery; results carry the serverId mcp_describe/mcp_call take.
+  capability("mcp.search", z.object({ query: canonicalBoundedText(200, 800),
+    service: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9-]*$/).optional() }).strict()),
   capability("mcp.call", z.object({ serverId: z.uuid(), tool: canonicalBoundedText(128, 512),
     arguments: z.record(z.string().min(1).max(128), z.unknown())
       .refine((params) => canonicalEncodedByteLength(params) <= MAX_INTEGRATION_PARAMS_BYTES, { message: "Parameters are too large" }),
@@ -208,9 +215,14 @@ export const BotBrokerRequestSchema = z.discriminatedUnion("action", [
   z.object({ ...BrokerEnvelope, action: z.literal("bot.input.image"), image: BotImageChunkRequestSchema }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.session.load") }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.session.save"), session: BotSessionSaveRequestSchema }).strict(),
-  z.object({ ...BrokerEnvelope, action: z.literal("bot.tool"), tool: BotToolRequestSchema }).strict(),
+  z.object({ ...BrokerEnvelope, action: z.literal("bot.tool"), tool: BotToolRequestSchema,
+    /** New routine tools require newline dispatch with a retained cancellable write direction. */
+    transport: z.literal("live").optional(),
+  }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.event"), event: BotEventSchema }).strict(),
-]).refine((request) => canonicalEncodedByteLength(request) <= BOT_BROKER_MAX_FRAME_BYTES, { message: "Broker request is too large" });
+]).refine(request => request.action !== "bot.tool" || (request.tool.capability === "routine.cli" ? request.transport === "live" : request.transport === undefined),
+  { message: "Routine CLI calls require their live transport" })
+  .refine((request) => canonicalEncodedByteLength(request) <= BOT_BROKER_MAX_FRAME_BYTES, { message: "Broker request is too large" });
 
 export const BotSessionSnapshotSchema = z.object({
   /** Required so a worker cannot silently reuse summaries when invalidation metadata is missing. */

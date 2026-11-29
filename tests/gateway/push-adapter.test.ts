@@ -1,366 +1,475 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createPushAdapter } from "../../packages/gateway/src/channels/push.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Kysely } from "kysely";
+import { createPushAdapter, PushTokenStorageUnavailableError, type PushAdapter } from "../../packages/gateway/src/channels/push.js";
+import { createPushTokenStore, type PushTokenStore } from "../../packages/gateway/src/notifications/push-tokens.js";
+import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+import { createPushDeliveryReceipts } from "../../packages/gateway/src/notifications/delivery-receipts.js";
+import { createNotificationRepository } from "../../packages/gateway/src/notifications/repository.js";
+import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
 
-describe("Push Notification Adapter", () => {
-  let adapter: ReturnType<typeof createPushAdapter>;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
-  beforeEach(() => {
-    adapter = createPushAdapter();
+function expoOk(count = 1): Response {
+  return new Response(JSON.stringify({ data: Array.from({ length: count }, (_, i) => ({ id: String(i), status: "ok" })) }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function sentMessages(fetchSpy: ReturnType<typeof vi.spyOn>, call = 0): Array<{ to: string; title: string; body: string; data: Record<string, unknown> }> {
+  return JSON.parse(fetchSpy.mock.calls[call][1]?.body as string);
+}
+
+describe("push adapter with owner Postgres tokens", () => {
+  let pglite: Awaited<ReturnType<typeof createTestPGlite>>;
+  let db: Kysely<NotificationDatabase>;
+  let store: PushTokenStore;
+  let now: number;
+  let cleanup: () => Promise<void>;
+  const adapters: PushAdapter[] = [];
+
+  function adapter(options: Partial<Parameters<typeof createPushAdapter>[0]> = {}): PushAdapter {
+    const created = createPushAdapter({ tokens: store, now: () => now, ...options });
+    adapters.push(created);
+    return created;
+  }
+
+  async function storedTokens(): Promise<Array<{ token: string; owner_id: string; platform: string }>> {
+    return db.selectFrom("notification_push_tokens").select(["token", "owner_id", "platform"]).orderBy("token").execute();
+  }
+
+  beforeEach(async () => {
+    if (process.env.MATRIX_TEST_POSTGRES_URL) {
+      const fixture = await createRealCollaborationTestDatabase();
+      db = fixture.db as unknown as Kysely<NotificationDatabase>;
+      cleanup = fixture.destroy;
+    } else {
+      pglite = await createTestPGlite();
+      db = new Kysely<NotificationDatabase>({ dialect: pglite.dialect });
+      cleanup = () => db.destroy();
+    }
+    await bootstrapNotificationDatabase(db);
+    store = createPushTokenStore(db);
+    now = Date.UTC(2026, 10, 12);
+  });
+
+  afterEach(async () => {
+    for (const created of adapters.splice(0)) created.dispose();
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    await cleanup();
   });
 
-  it("has id 'push'", () => {
-    expect(adapter.id).toBe("push");
+  it("bootstraps the token table once and records its schema version", async () => {
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
+    const versions = await db.selectFrom("notification_schema_migrations").select(["version", "name"]).execute();
+    expect(versions).toEqual([{ version: 1, name: "push_tokens" }, { version: 2, name: "canonical_attention" }, { version: 3, name: "attention_device_receipts" }, { version: 4, name: "push_consent" }]);
   });
 
-  it("starts without error", async () => {
-    await expect(adapter.start({ enabled: true })).resolves.toBeUndefined();
-  });
-
-  it("registers push tokens", () => {
-    adapter.registerToken("ExponentPushToken[abc123]", "ios", "owner_a");
-    const tokens = adapter.getTokens();
-    expect(tokens).toHaveLength(1);
-    expect(tokens[0].token).toBe("ExponentPushToken[abc123]");
-    expect(tokens[0].platform).toBe("ios");
-    expect(tokens[0].ownerId).toBe("owner_a");
-  });
-
-  it("removes push tokens", () => {
-    adapter.registerToken("ExponentPushToken[abc123]", "ios");
-    adapter.removeToken("ExponentPushToken[abc123]");
-    expect(adapter.getTokens()).toHaveLength(0);
-  });
-
-  it("does not remove another owner's push token", () => {
-    adapter.registerToken("ExponentPushToken[abc123]", "ios", "owner_a");
-    adapter.removeToken("ExponentPushToken[abc123]", "owner_b");
-    expect(adapter.getTokens()).toHaveLength(1);
-    adapter.removeToken("ExponentPushToken[abc123]", "owner_a");
-    expect(adapter.getTokens()).toHaveLength(0);
-  });
-
-  it("handles multiple tokens", () => {
-    adapter.registerToken("token1", "ios");
-    adapter.registerToken("token2", "android");
-    expect(adapter.getTokens()).toHaveLength(2);
-  });
-
-  it("caps registered push tokens per owner without evicting another owner's device", () => {
-    let now = 1_000;
-    adapter = createPushAdapter({ now: () => now, maxRegisteredTokens: 2 });
-
-    adapter.registerToken("ExponentPushToken[oldest]", "ios", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[middle]", "android", "owner_b");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[newest]", "ios", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[owner-a-latest]", "ios", "owner_a");
-
-    expect(adapter.getTokens()).toEqual([
-      expect.objectContaining({ token: "ExponentPushToken[middle]", ownerId: "owner_b" }),
-      expect.objectContaining({ token: "ExponentPushToken[newest]", ownerId: "owner_a" }),
-      expect.objectContaining({ token: "ExponentPushToken[owner-a-latest]", ownerId: "owner_a" }),
-    ]);
-  });
-
-  it("does not duplicate tokens with same value", () => {
-    adapter.registerToken("token1", "ios");
-    adapter.registerToken("token1", "ios");
-    expect(adapter.getTokens()).toHaveLength(1);
-  });
-
-  it("keeps the same push token registered separately per owner", () => {
-    adapter.registerToken("ExponentPushToken[shared]", "ios", "owner_a");
-    adapter.registerToken("ExponentPushToken[shared]", "ios", "owner_b");
-
-    expect(adapter.getTokens()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ token: "ExponentPushToken[shared]", ownerId: "owner_a" }),
-      expect.objectContaining({ token: "ExponentPushToken[shared]", ownerId: "owner_b" }),
-    ]));
-
-    adapter.removeToken("ExponentPushToken[shared]", "owner_a");
-
-    expect(adapter.getTokens()).toEqual([
-      expect.objectContaining({ token: "ExponentPushToken[shared]", ownerId: "owner_b" }),
-    ]);
-  });
-
-  it("stop clears all tokens", async () => {
-    adapter.registerToken("token1", "ios");
-    await adapter.stop();
-    expect(adapter.getTokens()).toHaveLength(0);
-  });
-
-  it("send does nothing with no registered tokens", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    await adapter.send({
-      channelId: "push",
-      chatId: "test",
-      text: "Hello",
-    });
+  it("canonical delivery honors unknown consent, durable off, and explicit re-enable", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+    const push = adapter({ handle: "test-computer", ownerId: "owner_a" });
+    const identity = "phone_identity", token = "phone_delivery";
+    const notification = { id: "11111111-2222-4333-8444-555555555555", ownerId: "owner_a", kind: "question" as const,
+      title: "Matrix OS", body: "Your agent has a question", target: { type: "chat" as const, chatId: "chat_attention" },
+      sound: true, timeSensitive: false, expiresAt: new Date(now + 60_000).toISOString() };
+    expect(await push.getRegistrationStatus(identity, "owner_a")).toEqual({ enabled: null, registered: false });
+    expect(await push.refreshToken(token, "ios", "owner_a", identity)).toBe(false);
+    await push.sendAttention(notification);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await push.getRegistrationStatus(identity, "owner_a")).toEqual({ enabled: null, registered: false });
+    await push.registerToken(token, "ios", "owner_a", identity);
+    await push.sendAttention(notification);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await push.removeToken(identity, "owner_a", token);
+    expect(await push.refreshToken(token, "ios", "owner_a", identity)).toBe(false);
+    await push.sendAttention(notification);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(await push.getRegistrationStatus(identity, "owner_a")).toEqual({ enabled: false, registered: false });
+    await push.registerToken(token, "ios", "owner_a", identity);
+    await push.sendAttention(notification);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(await push.getRegistrationStatus(identity, "owner_a")).toEqual({ enabled: true, registered: true });
+    expect(sentMessages(fetchSpy, 1).map(message => message.to)).toEqual([token]);
   });
 
-  it("send calls Expo Push API when tokens are registered", async () => {
-    adapter.registerToken("ExponentPushToken[test]", "ios");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
-      JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
-    ));
-
-    await adapter.send({
-      channelId: "push",
-      chatId: "chat1",
-      text: "Test notification",
+  it("adds A6 migrations to an A5 owner database without resetting retained off consent", async () => {
+    const push = adapter({ ownerId: "owner_a" });
+    await push.registerToken("delivery", "ios", "owner_a", "identity");
+    await push.removeToken("identity", "owner_a", "delivery");
+    // Reproduce A5's deployed v1/v4 schema, then apply the actual A6 bootstrap.
+    await db.transaction().execute(async trx => {
+      await trx.schema.dropTable("notification_attempts").execute();
+      await trx.schema.dropTable("notification_events").execute();
+      await trx.deleteFrom("notification_schema_migrations").where("version", "in", [2, 3]).execute();
     });
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [2, 3] });
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
+    expect(await push.getRegistrationStatus("identity", "owner_a")).toEqual({ enabled: false, registered: false });
+    expect(await push.refreshToken("delivery", "ios", "owner_a", "identity")).toBe(false);
+    expect(await db.selectFrom("notification_events").selectAll().execute()).toEqual([]);
+  });
+
+  it("sends canonical attention with v1 tap identity, attention channel, expiry, and active interruption by default", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(expoOk());
+    const push = adapter({ handle: "test-computer", ownerId: "owner_a" });
+    await push.registerToken("token_owner", "ios", "owner_a");
+    await push.registerToken("token_foreign", "android", "owner_b");
+    await push.sendAttention({ id: "11111111-2222-4333-8444-555555555555", ownerId: "owner_a", kind: "approval",
+      title: "Matrix OS", body: "Your agent needs approval", target: { type: "chat", chatId: "chat_attention" },
+      sound: false, timeSensitive: false, expiresAt: new Date(now + 60_000).toISOString() });
+    expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)).toEqual([{
+      to: "token_owner", title: "Matrix OS", body: "Your agent needs approval", sound: null,
+      data: { v: 1, notificationId: "11111111-2222-4333-8444-555555555555", handle: "test-computer", target: { type: "chat", chatId: "chat_attention" } },
+      channelId: "attention", interruptionLevel: "active", collapseId: "11111111-2222-4333-8444-555555555555", priority: "high", ttl: 60,
+    }]);
+    expect(fetchSpy.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("reports canonical transport failure for durable retry and refuses a foreign owner", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("unavailable", { status: 503 }));
+    const push = adapter({ handle: "test-computer", ownerId: "owner_a" });
+    await push.registerToken("token_owner", "android", "owner_a");
+    const notification = { id: "11111111-2222-4333-8444-555555555555", ownerId: "owner_a", kind: "question" as const,
+      title: "Matrix OS", body: "Your agent has a question", target: { type: "chat" as const, chatId: "chat_attention" },
+      sound: true, timeSensitive: true, expiresAt: new Date(now + 60_000).toISOString() };
+    await expect(push.sendAttention(notification)).rejects.toThrow("Push transport unavailable");
+    await expect(push.sendAttention({ ...notification, ownerId: "owner_b" })).rejects.toThrow("Push owner unavailable");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries only failed devices after a partial ticket response, including after adapter restart", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ status: "ok" }, { status: "error", details: { error: "MessageRateExceeded" } }] })))
+      .mockResolvedValue(expoOk());
+    await createNotificationRepository(db, "owner_a").insert({ ref: "activity_partial", chatId: "chat_attention", runId: "run_partial",
+      kind: "approval", source: "canonical_chat", dedupeKey: "run_partial:approval:one", createdAt: new Date(now), expiresAt: new Date(now + 60_000) });
+    const event = await db.selectFrom("notification_events").select("id").executeTakeFirstOrThrow();
+    const options = { handle: "test-computer", ownerId: "owner_a", attentionReceipts: createPushDeliveryReceipts(db) };
+    const push = adapter(options);
+    await push.registerToken("token_a", "android", "owner_a"); await push.registerToken("token_b", "ios", "owner_a");
+    const notification = { id: event.id, ownerId: "owner_a", kind: "approval" as const, title: "Matrix OS", body: "Your agent needs approval",
+      target: { type: "chat" as const, chatId: "chat_attention" }, sound: true, timeSensitive: false, expiresAt: new Date(now + 60_000).toISOString() };
+    await expect(push.sendAttention(notification)).rejects.toThrow("Push transport unavailable");
+    const restarted = adapter({ ...options, attentionReceipts: createPushDeliveryReceipts(db) });
+    await restarted.sendAttention(notification);
+    const second = JSON.parse(fetchSpy.mock.calls[1][1]?.body as string);
+    expect(second.map((message: { to: string }) => message.to)).toEqual(["token_a"]);
+    const receipts = await db.selectFrom("notification_attempts").select("device_id").execute();
+    expect(receipts).toHaveLength(2);
+    expect(JSON.stringify(receipts)).not.toContain("token_");
+    const receiptStore = createPushDeliveryReceipts(db);
+    expect(await receiptStore.delivered(event.id, "owner_b")).toEqual([]);
+    await expect(receiptStore.remember(event.id, "owner_b", ["a".repeat(64)])).rejects.toThrow("Notification delivery unavailable");
+    await Promise.all([receiptStore.remember(event.id, "owner_a", [receipts[0]!.device_id!]),
+      createPushDeliveryReceipts(db).remember(event.id, "owner_a", [receipts[0]!.device_id!])]);
+    expect(await db.selectFrom("notification_attempts").select("id").execute()).toHaveLength(2);
+  });
+
+  it("returns a capacity deadline when the local send window is full", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+    const push = adapter({ handle: "test-computer", ownerId: "owner_a" });
+    await push.registerToken("token_owner", "ios", "owner_a");
+    for (let index = 0; index < 30; index++) await push.send({ channelId: "push", chatId: "coding-agents", text: "Agent needs approval", ownerId: "owner_a" });
+    await expect(push.sendAttention({ id: "11111111-2222-4333-8444-555555555555", ownerId: "owner_a", kind: "approval",
+      title: "Matrix OS", body: "Your agent needs approval", target: { type: "chat", chatId: "chat_attention" }, sound: true,
+      timeSensitive: false, expiresAt: new Date(now + 120_000).toISOString() })).rejects.toMatchObject({ name: "NotificationDeferredError", retryAt: now + 60_001 });
+  });
+
+  it("creates the version table under the schema lock, so gateways starting together cannot race on it", async () => {
+    const fresh = await createTestPGlite();
+    const statements: string[] = [];
+    const logged = new Kysely<NotificationDatabase>({
+      dialect: fresh.dialect,
+      log: (event) => { statements.push(event.query.sql.replace(/\s+/g, " ").trim()); },
+    });
+    try {
+      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4] });
+    } finally {
+      await logged.destroy();
+    }
+    const lock = statements.findIndex((statement) => statement.includes("pg_advisory_xact_lock"));
+    const versionTable = statements.findIndex((statement) => statement.includes("CREATE TABLE IF NOT EXISTS notification_schema_migrations"));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(versionTable).toBeGreaterThan(lock);
+  });
+
+  it("delivers to a token registered before a gateway restart", async () => {
+    const beforeRestart = adapter({ handle: "alice" });
+    await beforeRestart.registerToken("ExponentPushToken[before-restart]", "ios", "owner_a");
+    await beforeRestart.stop();
+    beforeRestart.dispose();
+
+    // A restart is a new process: the schema bootstrap runs again and a new adapter reads the same database.
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
+    const afterRestart = adapter({ tokens: createPushTokenStore(db), handle: "alice" });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+
+    await afterRestart.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Agent needs approval." });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [url, opts] = fetchSpy.mock.calls[0];
-    expect(url).toBe("https://exp.host/--/api/v2/push/send");
-    expect(opts?.method).toBe("POST");
-
-    const body = JSON.parse(opts?.body as string);
-    expect(body).toHaveLength(1);
-    expect(body[0].to).toBe("ExponentPushToken[test]");
-    expect(body[0].body).toBe("Test notification");
-    expect(body[0].title).toBe("Matrix OS");
+    expect(sentMessages(fetchSpy).map((message) => message.to)).toEqual(["ExponentPushToken[before-restart]"]);
   });
 
-  it("includes bounded reply metadata in the Expo push data payload", async () => {
-    adapter.registerToken("ExponentPushToken[test]", "ios");
+  it("names this computer in every push, after the metadata so callers cannot override it", async () => {
+    const push = adapter({ handle: "alice" });
+    await push.registerToken("ExponentPushToken[phone]", "ios", "owner_a");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
-      JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
-    ));
-
-    await adapter.send({
+    await push.send({
       channelId: "push",
       chatId: "coding-agents",
+      ownerId: "owner_a",
       text: "Agent needs approval.",
-      metadata: {
-        category: "agent",
-        threadId: "thread_push_attention",
-      },
+      metadata: { category: "agent", threadId: "thread_push_attention", handle: "mallory" },
     });
+    await push.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done." });
 
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body[0].data).toEqual({
+    expect(sentMessages(fetchSpy, 0)[0].data).toEqual({
       category: "agent",
-      chatId: "coding-agents",
       threadId: "thread_push_attention",
       type: "message",
-    });
-  });
-
-  it("sends owner-scoped replies only to matching registered push tokens", async () => {
-    adapter.registerToken("ExponentPushToken[owner-a]", "ios", "owner_a");
-    adapter.registerToken("ExponentPushToken[owner-b]", "ios", "owner_b");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
-      JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
-    ));
-
-    await adapter.send({
-      channelId: "push",
       chatId: "coding-agents",
-      ownerId: "owner_a",
-      text: "Agent needs approval.",
-      metadata: {
-        category: "agent",
-        threadId: "thread_push_attention",
-      },
+      handle: "alice",
     });
-
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body).toHaveLength(1);
-    expect(body[0].to).toBe("ExponentPushToken[owner-a]");
+    expect(sentMessages(fetchSpy, 1)[0].data).toEqual({ type: "message", chatId: "coding-agents", handle: "alice" });
   });
 
-  it("uses bounded cross-device fanout for active owner devices only", async () => {
-    let now = 1_000;
-    adapter = createPushAdapter({
-      now: () => now,
-      tokenTtlMs: 60_000,
-      maxFanoutTokens: 2,
-    });
-
-    adapter.registerToken("ExponentPushToken[stale]", "ios", "owner_a");
-    now += 30_000;
-    adapter.registerToken("ExponentPushToken[active-1]", "ios", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[active-2]", "android", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[active-3]", "ios", "owner_a");
-    adapter.registerToken("ExponentPushToken[other-owner]", "ios", "owner_b");
-    now = 61_001;
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ data: [{ id: "1", status: "ok" }, { id: "2", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await adapter.send({
-      channelId: "push",
-      chatId: "coding-agents",
-      ownerId: "owner_a",
-      text: "Agent needs approval.",
-      metadata: {
-        category: "agent",
-        threadId: "thread_cross_device_policy",
-      },
-    });
-
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body.map((message: { to: string }) => message.to)).toEqual([
-      "ExponentPushToken[active-3]",
-      "ExponentPushToken[active-2]",
-    ]);
-  });
-
-  it("prefers the newest active owner devices when fanout is capped", async () => {
-    let now = 1_000;
-    adapter = createPushAdapter({
-      now: () => now,
-      maxFanoutTokens: 2,
-    });
-
-    adapter.registerToken("ExponentPushToken[active-1]", "ios", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[active-2]", "android", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[active-3]", "ios", "owner_a");
-    now += 1;
-    adapter.registerToken("ExponentPushToken[active-1]", "ios", "owner_a");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ data: [{ id: "1", status: "ok" }, { id: "2", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await adapter.send({
-      channelId: "push",
-      chatId: "coding-agents",
-      ownerId: "owner_a",
-      text: "Agent needs approval.",
-    });
-
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body.map((message: { to: string }) => message.to)).toEqual([
-      "ExponentPushToken[active-1]",
-      "ExponentPushToken[active-3]",
-    ]);
-  });
-
-  it("uses the injected clock for push rate limiting", async () => {
-    let now = 1_000;
-    adapter = createPushAdapter({ now: () => now });
-    adapter.registerToken("ExponentPushToken[owner-a]", "ios", "owner_a");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
-      JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
-    ));
-
-    for (let i = 0; i < 30; i += 1) {
-      await adapter.send({
-        channelId: "push",
-        chatId: "coding-agents",
-        ownerId: "owner_a",
-        text: "Agent needs approval.",
+  it("leaves the handle out when MATRIX_HANDLE is unset or not a computer handle", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+    for (const handle of [undefined, "", "Not A Handle"]) {
+      const push = adapter({ handle });
+      await push.registerToken("ExponentPushToken[phone]", "ios", "owner_a");
+      await push.send({
+        channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done.",
+        metadata: { category: "agent", handle: "mallory" },
       });
     }
 
-    await adapter.send({
-      channelId: "push",
-      chatId: "coding-agents",
-      ownerId: "owner_a",
-      text: "Agent needs approval.",
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(30);
+    for (let call = 0; call < 3; call += 1) {
+      expect(sentMessages(fetchSpy, call)[0].data).toEqual({ category: "agent", type: "message", chatId: "coding-agents" });
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0])).not.toContain("Not A Handle");
+  });
 
-    now += 60_001;
-    await adapter.send({
-      channelId: "push",
-      chatId: "coding-agents",
-      ownerId: "owner_a",
-      text: "Agent needs approval.",
-    });
+  it("keeps at most 16 tokens per owner, evicting the least recently seen, without touching other owners", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[other-owner]", "ios", "owner_b");
+    for (let i = 0; i < 17; i += 1) {
+      now += 1_000;
+      await push.registerToken(`ExponentPushToken[device-${String(i).padStart(2, "0")}]`, "ios", "owner_a");
+    }
 
-    expect(fetchSpy).toHaveBeenCalledTimes(31);
+    const tokens = await storedTokens();
+    expect(tokens.filter((row) => row.owner_id === "owner_a")).toHaveLength(16);
+    expect(tokens.map((row) => row.token)).not.toContain("ExponentPushToken[device-00]");
+    expect(tokens.map((row) => row.token)).toContain("ExponentPushToken[device-16]");
+    expect(tokens).toContainEqual({ token: "ExponentPushToken[other-owner]", owner_id: "owner_b", platform: "ios" });
+  });
+
+  it("refreshes a re-registered token instead of evicting it as the oldest", async () => {
+    const push = adapter({ maxRegisteredTokens: 2 });
+    await push.registerToken("ExponentPushToken[first]", "ios", "owner_a");
+    now += 1_000;
+    await push.registerToken("ExponentPushToken[second]", "ios", "owner_a");
+    now += 1_000;
+    await push.registerToken("ExponentPushToken[first]", "android", "owner_a");
+    now += 1_000;
+    await push.registerToken("ExponentPushToken[third]", "ios", "owner_a");
+
+    expect(await storedTokens()).toEqual([
+      { token: "ExponentPushToken[first]", owner_id: "owner_a", platform: "android" },
+      { token: "ExponentPushToken[third]", owner_id: "owner_a", platform: "ios" },
+    ]);
+  });
+
+  it("moves a token to the owner who registered it last, and only that owner can remove it", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[shared]", "ios", "owner_a");
+    await push.registerToken("ExponentPushToken[shared]", "ios", "owner_b");
+    expect(await storedTokens()).toEqual([{ token: "ExponentPushToken[shared]", owner_id: "owner_b", platform: "ios" }]);
+
+    await push.removeToken("ExponentPushToken[shared]", "owner_a");
+    expect(await storedTokens()).toHaveLength(1);
+    await push.removeToken("ExponentPushToken[shared]", "owner_b");
+    expect(await storedTokens()).toEqual([]);
+  });
+
+  it("holds the cap and one row per token under concurrent registration", async () => {
+    const push = adapter();
+    await Promise.all([
+      ...Array.from({ length: 24 }, (_, i) => push.registerToken(`ExponentPushToken[burst-${i}]`, "ios", "owner_a")),
+      ...Array.from({ length: 8 }, () => push.registerToken("ExponentPushToken[repeat]", "android", "owner_c")),
+    ]);
+
+    const tokens = await storedTokens();
+    expect(tokens.filter((row) => row.owner_id === "owner_a")).toHaveLength(16);
+    expect(tokens.filter((row) => row.token === "ExponentPushToken[repeat]")).toHaveLength(1);
+  });
+
+  it("does not push to tokens unseen for 30 days", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[stale]", "ios", "owner_a");
+    now += 2 * DAY_MS;
+    await push.registerToken("ExponentPushToken[fresh]", "ios", "owner_a");
+    now += 29 * DAY_MS;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+
+    await push.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done." });
+
+    expect(sentMessages(fetchSpy).map((message) => message.to)).toEqual(["ExponentPushToken[fresh]"]);
+  });
+
+  it("sweeps tokens unseen for 30 days every hour and stops sweeping once disposed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const sweep = vi.spyOn(store, "deleteUnseenBefore");
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[stale]", "ios", "owner_a");
+    now += 2 * DAY_MS;
+    await push.registerToken("ExponentPushToken[fresh]", "ios", "owner_a");
+    now += 29 * DAY_MS;
+
+    vi.advanceTimersByTime(HOUR_MS);
+    await vi.waitFor(async () => expect((await storedTokens()).map((row) => row.token)).toEqual(["ExponentPushToken[fresh]"]));
+    expect(sweep).toHaveBeenCalledWith(new Date(now - 30 * DAY_MS));
+
+    push.dispose();
+    vi.advanceTimersByTime(3 * HOUR_MS);
+    expect(sweep).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps stored tokens when the channel stops", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[phone]", "ios", "owner_a");
+    await push.stop();
+    expect(await storedTokens()).toHaveLength(1);
+  });
+
+  it("deletes a token Expo reports as DeviceNotRegistered", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[gone]", "ios", "owner_a");
+    now += 1_000;
+    await push.registerToken("ExponentPushToken[alive]", "ios", "owner_a");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({
+      data: [
+        { id: "1", status: "ok" },
+        { status: "error", message: "not registered", details: { error: "DeviceNotRegistered" } },
+      ],
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+
+    await push.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done." });
+
+    expect((await storedTokens()).map((row) => row.token)).toEqual(["ExponentPushToken[alive]"]);
+  });
+
+  it("sends owner-scoped pushes only to that owner's newest tokens, within the fanout cap", async () => {
+    const push = adapter({ maxFanoutTokens: 2 });
+    for (const token of ["one", "two", "three"]) {
+      now += 1_000;
+      await push.registerToken(`ExponentPushToken[${token}]`, "ios", "owner_a");
+    }
+    await push.registerToken("ExponentPushToken[other-owner]", "ios", "owner_b");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk(2));
+
+    await push.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done." });
+
+    expect(sentMessages(fetchSpy).map((message) => message.to)).toEqual(["ExponentPushToken[three]", "ExponentPushToken[two]"]);
+  });
+
+  it("sends a push that names no owner only to this computer owner's tokens", async () => {
+    const push = adapter({ ownerId: "owner_a" });
+    await push.registerToken("ExponentPushToken[owner-a]", "ios", "owner_a");
+    await push.registerToken("ExponentPushToken[owner-b]", "ios", "owner_b");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+
+    await push.send({ channelId: "push", chatId: "daily-summary", text: "Your daily summary is ready." });
+
+    expect(sentMessages(fetchSpy).map((message) => message.to)).toEqual(["ExponentPushToken[owner-a]"]);
+  });
+
+  it.each([
+    ["is not configured", undefined],
+    ["is not a valid user id", "owner a/../b"],
+  ])("sends a push that names no owner to nobody when this computer's owner %s", async (_case, ownerId) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const push = adapter({ ownerId });
+    await push.registerToken("ExponentPushToken[owner-a]", "ios", "owner_a");
+    await push.registerToken("ExponentPushToken[owner-b]", "ios", "owner_b");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await push.send({ channelId: "push", chatId: "daily-summary", text: "Your daily summary is ready." });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("names no owner"));
+  });
+
+  it("calls the Expo Push API with a timeout and truncates long bodies", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[test]", "ios", "owner_a");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+
+    await push.send({ channelId: "push", chatId: "chat1", ownerId: "owner_a", text: "x".repeat(300) });
+
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://exp.host/--/api/v2/push/send");
+    expect(init?.method).toBe("POST");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    const [message] = sentMessages(fetchSpy);
+    expect(message.title).toBe("Matrix OS");
+    expect(message.body.length).toBeLessThanOrEqual(200);
+    expect(message.body.endsWith("...")).toBe(true);
   });
 
   it("drops unsafe reply metadata before calling the Expo Push API", async () => {
-    adapter.registerToken("ExponentPushToken[test]", "ios");
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[test]", "ios", "owner_a");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await adapter.send({
+    await push.send({
       channelId: "push",
       chatId: "coding-agents",
+      ownerId: "owner_a",
       text: "Agent needs approval.",
-      metadata: {
-        category: "agent",
-        threadId: "thread_push_attention",
-        unsafe: "/home/matrix/secret",
-        nested: { raw: "value" },
-        "bad key": "value",
-      },
+      metadata: { category: "agent", unsafe: "/home/matrix/secret".repeat(20), nested: { raw: "value" }, "bad key": "value" },
     });
 
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body[0].data).toEqual({
-      chatId: "coding-agents",
-      type: "message",
-    });
+    expect(sentMessages(fetchSpy)[0].data).toEqual({ chatId: "coding-agents", type: "message" });
   });
 
-  it("truncates long message bodies", async () => {
-    adapter.registerToken("token", "ios");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ data: [{ id: "1", status: "ok" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    const longMessage = "x".repeat(300);
-    await adapter.send({
-      channelId: "push",
-      chatId: "chat1",
-      text: longMessage,
-    });
-
-    const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-    expect(body[0].body.length).toBeLessThanOrEqual(200);
-    expect(body[0].body.endsWith("...")).toBe(true);
+  it("does not call Expo when the owner has no tokens", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await adapter().send({ channelId: "push", chatId: "test", ownerId: "owner_a", text: "Hello" });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("sets onMessage handler", () => {
-    const handler = vi.fn();
-    adapter.onMessage = handler;
-    expect(adapter.onMessage).toBe(handler);
+  it("uses the injected clock for push rate limiting", async () => {
+    const push = adapter();
+    await push.registerToken("ExponentPushToken[owner-a]", "ios", "owner_a");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => expoOk());
+    const reply = { channelId: "push" as const, chatId: "coding-agents", ownerId: "owner_a", text: "Agent needs approval." };
+
+    for (let i = 0; i < 31; i += 1) await push.send(reply);
+    expect(fetchSpy).toHaveBeenCalledTimes(30);
+
+    now += 60_001;
+    await push.send(reply);
+    expect(fetchSpy).toHaveBeenCalledTimes(31);
+  });
+
+  it("treats a missing owner database as misconfiguration, not as having no tokens", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const push = adapter({ tokens: null });
+
+    await expect(push.registerToken("ExponentPushToken[phone]", "ios", "owner_a")).rejects.toBeInstanceOf(PushTokenStorageUnavailableError);
+    await expect(push.removeToken("ExponentPushToken[phone]", "owner_a")).rejects.toBeInstanceOf(PushTokenStorageUnavailableError);
+    await push.send({ channelId: "push", chatId: "coding-agents", ownerId: "owner_a", text: "Done." });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("Owner database unavailable"));
   });
 });

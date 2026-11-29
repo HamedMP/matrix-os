@@ -87,6 +87,7 @@ export function Dialog({
   trigger,
   onOpenChange,
   portalContainer,
+  centerX,
 }: {
   open: boolean;
   onClose: () => void;
@@ -102,6 +103,7 @@ export function Dialog({
   trigger?: ReactNode;
   onOpenChange?: (open: boolean) => void;
   portalContainer?: HTMLElement | null;
+  centerX?: number;
 }) {
   const contained = Boolean(portalContainer);
   return (
@@ -131,6 +133,7 @@ export function Dialog({
           style={{
             zIndex: DESKTOP_Z_INDEX.dialog,
             width,
+            ...(centerX === undefined ? {} : { left: centerX }),
             maxWidth: contained ? "calc(100% - 32px)" : "calc(100vw - 32px)",
             background: "var(--bg-overlay)",
             borderColor: "var(--border-default)",
@@ -189,7 +192,7 @@ export function ContextMenu({
               disabled={item.disabled}
               onSelect={item.onSelect}
               className="flex cursor-default items-center px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-[var(--bg-hover)] data-[disabled]:opacity-40"
-              style={{ color: item.danger ? "var(--danger)" : "var(--text-primary)" }}
+              style={{ color: item.danger ? "var(--danger-text)" : "var(--text-primary)" }}
             >
               {item.label}
             </RadixContextMenu.Item>

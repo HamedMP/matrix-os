@@ -6,9 +6,7 @@ export function SlackInstallPanel({onInstall,platformOrigin,allowDevelopmentOrig
   const open=async(url:string)=>{try {setError(false);await onInstall?.(url);} catch (error:unknown) {
     console.warn('[messaging] browser unavailable',error instanceof Error ? error.name : 'UnknownError');setError(true);
   }};
-  return <section aria-label="Messaging" style={{maxWidth:640,color:'var(--matrix-fg, var(--text-primary, var(--foreground)))'}}>
-    <h2 style={{fontSize:20,fontWeight:600,marginBottom:8}}>Messaging</h2>
-    <p style={{color:'var(--matrix-muted-fg, var(--text-secondary, var(--muted-foreground)))',lineHeight:1.6,marginBottom:24}}>Talk to your Matrix assistant from the apps you already use.</p>
+  return <section aria-label="Slack" style={{maxWidth:640,marginTop:24,color:'var(--matrix-fg, var(--text-primary, var(--foreground)))'}}>
     <div style={{border:'1px solid var(--matrix-border, var(--border-subtle, var(--border)))',borderRadius:'var(--matrix-radius-lg, 14px)',padding:24}}>
       <h3 style={{display:'flex',alignItems:'center',gap:10,fontSize:17,fontWeight:600}}><SlackMark />Slack</h3>
       <p style={{lineHeight:1.6,margin:'12px 0 20px'}}>Message your personal assistant privately, or ask your company assistant in a connected channel.</p>

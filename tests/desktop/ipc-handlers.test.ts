@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerIpcHandlers, type HandlerContext } from "../../desktop/src/main/ipc/handlers";
 import { AppError } from "../../desktop/src/shared/app-error";
+import { resolveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+
+const SHORTCUT_SNAPSHOT = {
+  platform: "mac",
+  overrides: { version: 1, overrides: {} },
+  effective: resolveShortcuts(null, "mac"),
+};
 
 type IpcListener = (event: unknown, payload: unknown) => Promise<unknown> | unknown;
 
@@ -46,6 +53,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
     authorizeSender: vi.fn(() => true),
     openTerminalWindow: vi.fn(async () => undefined),
     focusMainWindow: vi.fn(),
+    setTitlebarOverlay: vi.fn(),
     getWhatsNew: vi.fn(async () => ({ release: null, shouldOpen: false })),
     acknowledgeWhatsNew: vi.fn(async () => undefined),
     getAppVersion: vi.fn(() => "1.4.0-canary.2"),
@@ -79,6 +87,12 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
     submitInputAnswer: vi.fn(),
     createAgentThread: vi.fn(),
     createAgentTurn: vi.fn(),
+    shortcuts: {
+      snapshot: vi.fn(() => SHORTCUT_SNAPSHOT),
+      set: vi.fn(async () => SHORTCUT_SNAPSHOT),
+      setRecording: vi.fn(),
+      setTerminalClaims: vi.fn(),
+    },
     ...overrides,
   } as unknown as HandlerContext;
 
@@ -131,6 +145,19 @@ describe("registerIpcHandlers", () => {
       channel: "stable",
     });
     expect(getAppVersion).toHaveBeenCalledOnce();
+  });
+
+  it("returns no dev-run label unless the main process configured one", async () => {
+    await expect(makeHarness().invoke("app:get-dev-run")).resolves.toBeNull();
+  });
+
+  it("returns the validated dev-run label and rejects malformed payloads", async () => {
+    const summary = { label: "PR #3314", sha: "abc123def456", branch: "feat/x", platformOrigin: "https://pr-3314-preview.matrix-os.com", apiOrigin: null };
+    await expect(makeHarness({ getDevRunSummary: async () => summary }).invoke("app:get-dev-run")).resolves.toEqual(summary);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(makeHarness({ getDevRunSummary: async () => ({ ...summary, label: "x".repeat(81) }) }).invoke("app:get-dev-run"))
+      .rejects.toThrow("internal error");
+    warn.mockRestore();
   });
 
   it("reports the build channel so prerelease builds can quiet advisory notices", async () => {
@@ -1311,6 +1338,17 @@ describe("registerIpcHandlers", () => {
     expect(harness.ctx.toggleWindowMaximize).toHaveBeenCalledOnce();
   });
 
+  it("applies validated Windows control colors to the native overlay", async () => {
+    const harness = makeHarness();
+    const colors = { color: "#fafafa", symbolColor: "#242323" };
+
+    await expect(harness.invoke("window:set-titlebar-overlay", colors)).resolves.toEqual({ ok: true });
+    expect(harness.ctx.setTitlebarOverlay).toHaveBeenCalledWith(colors);
+    await expect(harness.invoke("window:set-titlebar-overlay", { ...colors, color: "red;unsafe" }))
+      .rejects.toThrow("invalid request");
+    expect(harness.ctx.setTitlebarOverlay).toHaveBeenCalledOnce();
+  });
+
   it("degrades zoom channels to the default when the event has no usable sender", async () => {
     const harness = makeHarness();
 
@@ -1341,9 +1379,68 @@ describe("registerIpcHandlers sender authorization", () => {
     expect(harness.ctx.openTerminalWindow).toHaveBeenCalledTimes(1);
     await expect(harness.invoke("terminal-window:focus-main")).resolves.toEqual({ ok: true });
     expect(harness.ctx.focusMainWindow).toHaveBeenCalledTimes(1);
+    await expect(harness.invoke("terminal-window:focus-main", { to: "settings" })).resolves.toEqual({ ok: true });
+    expect(harness.ctx.focusMainWindow).toHaveBeenLastCalledWith("settings");
+    await expect(harness.invoke("terminal-window:focus-main", { to: "files" })).rejects.toThrow("invalid request");
   });
 
   it("refuses to register without window services", () => {
     expect(() => makeHarness({ authorizeSender: undefined as never })).toThrow("window services unavailable");
+  });
+
+  it("refuses to register without the title bar overlay service", () => {
+    expect(() => makeHarness({ setTitlebarOverlay: undefined as never })).toThrow("window services unavailable");
+  });
+  it("serves keyboard shortcut snapshots and changes from the shortcut service", async () => {
+    const harness = makeHarness();
+    const overrides = { version: 1, overrides: { "app.close": ["Cmd+Shift+W"] } };
+
+    await expect(harness.invoke("shortcuts:get")).resolves.toEqual(SHORTCUT_SNAPSHOT);
+    await expect(harness.invoke("shortcuts:set", { overrides })).resolves.toEqual(SHORTCUT_SNAPSHOT);
+    expect(harness.ctx.shortcuts.set).toHaveBeenCalledWith(overrides);
+  });
+
+  it("keeps rejected keyboard shortcut changes generic", async () => {
+    const harness = makeHarness();
+    vi.mocked(harness.ctx.shortcuts.set).mockRejectedValue(new Error("invalid request"));
+    await expect(harness.invoke("shortcuts:set", { overrides: { version: 1, overrides: { "app.close": ["Cmd+C"] } } }))
+      .rejects.toThrow(/^invalid request$/);
+    await expect(harness.invoke("shortcuts:set", { overrides: { version: 2, overrides: {} } }))
+      .rejects.toThrow(/^invalid request$/);
+    expect(harness.ctx.shortcuts.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts and stops shortcut recording on the sender webContents only", async () => {
+    const harness = makeHarness();
+    const sender = { setIgnoreMenuShortcuts: vi.fn(), isDestroyed: vi.fn(() => false) };
+
+    await expect(harness.invoke("shortcuts:set-recording", { recording: true }, { sender })).resolves.toEqual({ ok: true });
+    expect(harness.ctx.shortcuts.setRecording).toHaveBeenCalledWith(sender, true);
+    await expect(harness.invoke("shortcuts:set-recording", { recording: true }, {})).rejects.toThrow(/^invalid request$/);
+    expect(harness.ctx.shortcuts.setRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets Terminal key claims for the sender web contents only", async () => {
+    const harness = makeHarness();
+    const sender = { id: 1 };
+    await expect(harness.invoke("shortcuts:set-terminal-claims", { bindings: ["Ctrl+Shift+Left"] }, { sender }))
+      .resolves.toEqual({ ok: true });
+    expect(harness.ctx.shortcuts.setTerminalClaims).toHaveBeenCalledWith(sender, ["Ctrl+Shift+Left"]);
+    await expect(harness.invoke("shortcuts:set-terminal-claims", { bindings: [] }, {})).rejects.toThrow(/^invalid request$/);
+    await expect(harness.invoke("shortcuts:set-terminal-claims", { bindings: ["Ctrl+Shift+ArrowLeft"] }, { sender }))
+      .rejects.toThrow(/^invalid request$/);
+    expect(harness.ctx.shortcuts.setTerminalClaims).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses Terminal key claims from a sender the policy rejects", async () => {
+    const authorizeSender = vi.fn((_event: unknown, channel: string) => channel !== "shortcuts:set-terminal-claims");
+    const harness = makeHarness({ authorizeSender });
+    await expect(harness.invoke("shortcuts:set-terminal-claims", { bindings: ["Ctrl+Shift+Left"] }, { sender: {} }))
+      .rejects.toThrow(/^invalid request$/);
+    expect(harness.ctx.shortcuts.setTerminalClaims).not.toHaveBeenCalled();
+  });
+
+  it("refuses to register without the shortcut service", () => {
+    expect(() => makeHarness({ shortcuts: undefined as never })).toThrow("shortcut service unavailable");
   });
 });

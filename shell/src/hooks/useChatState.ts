@@ -28,6 +28,16 @@ const MAX_SEEN_REPLAY_EVENTS = 2_000;
 
 export interface ChatState {
   navigationFresh?:boolean;
+  /** The global navigation window was cut off, so older Chats may be missing from it. */
+  navigationTruncated?:boolean;
+  /** Changes on every Chat change except streamed run text. */
+  chatChangeRevision?:number;
+  chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
+  /** The newest run start/end/wait changes, each tagged with its revision. */
+  chatRunStatusChange?:import("@/hooks/useCanonicalChatState").ChatRunStatusChanges;
+  navigationPage?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["navigationPage"];
+  searchConversations?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["search"];
+  navigationUpdatedAt?: number;
   navigationClassifications?:readonly {chatId:string;classification:import("@matrix-os/contracts").CanonicalChatNavigationItem["classification"]}[];
   collaborationView?: ChatCollaborationView;
   openSharedChat?: (scopeId: string) => void;
@@ -46,6 +56,7 @@ export interface ChatState {
   composerIdentity?: object;
   isCurrentAuthority?: () => boolean;
   botEventRevision?: number;
+  routineOriginChat?: import("@matrix-os/ui/routine-origin").RoutineOriginChat;
   queuedTurns?: CanonicalChatQueuedTurn[];
   cancelQueuedTurn?: (id: string) => Promise<boolean>;
   steerQueuedTurn?: (id: string) => Promise<boolean>;
@@ -53,7 +64,9 @@ export interface ChatState {
   canSteerQueuedTurns?: boolean;
   /** The open Chat's project, or the project a new Chat will be created in. */
   chatProjectId?: string;
-  projectSkillRootAvailable?: boolean;
+  /** Verified active/latest-run scope; unavailable must never fall back to main. */
+  chatFileScope?: import("@matrix-os/contracts").CanonicalChatFileScope;
+  projectSkillRootAvailable?: boolean | "pending";
   /** Picks the project for a new Chat or moves the open Chat; resolves false when it was not saved. */
   setChatProject?: (projectId: string | null) => Promise<boolean>;
   messages: ChatMessage[];
@@ -74,6 +87,15 @@ export interface ChatState {
   renameConversation?: (id: string, title: string) => Promise<boolean>;
   /** Permanently deletes a Chat; resolves false when the server refused it. */
   deleteConversation?: (id: string) => Promise<boolean>;
+  archiveConversation?: (id: string) => Promise<{ chatId: string; revision: number } | null>;
+  restoreConversation?: (id: string, revision: number) => Promise<boolean>;
+  listArchivedConversations?: (cursor?: string) => Promise<import("@matrix-os/contracts").CanonicalChatListResponse>;
+  archiveProjectChats?: (projectId: string) => Promise<{ archived: Array<{ chatId: string; revision: number }>; archivedCount: number; skippedCount: number } | null>;
+  restoreArchivedChats?: (chats: Array<{ chatId: string; revision: number }>) => Promise<readonly string[]>;
+  chatRowActions?: ReturnType<typeof import("@/lib/canonical-chat-client").createCanonicalChatRowActions>;
+  archiveClient?: import("@matrix-os/ui").ChatArchiveClient;
+  sideChatClient?: import("@matrix-os/ui").SideChatClient;
+  terminalSessionIds?: readonly string[];
   composerDraftRequest: { id: number; text: string; merge?: boolean } | null;
   /** `merge` keeps the owner's own text and adds the request below it. */
   requestComposerDraft: (text: string, options?: { merge?: boolean }) => void;
@@ -97,7 +119,12 @@ export interface ChatState {
 }
 
 export interface ChatSubmitOptions {
-  onAccepted?: () => void;
+  /** Receives the new Chat ID when admission will open it from this draft. */
+  onAccepted?: (openedChatId?: string) => void;
+  /** The pending message is visible in the transcript; the composer may let the draft go. */
+  onShown?: () => void;
+  /** The gateway might have accepted the send even though acknowledgement was unavailable. */
+  onAdmissionUnconfirmed?: () => void;
   resources?: CanonicalChatResourceReference[];
   clientRequestId?: string;
   displayText?: string;

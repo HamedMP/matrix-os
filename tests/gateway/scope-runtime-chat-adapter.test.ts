@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createScopeRuntimeChatProviderAdapter } from "../../packages/gateway/src/collaboration/scope-runtime-chat-adapter.js";
+import { ScopeRuntimeClientError } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
 const scopeId = "10000000-0000-4000-8000-000000000001";
 const runtimeHandle = "runtime_22222222222222222222222222222222";
 const sandbox = {
@@ -20,7 +21,7 @@ describe("scope runtime canonical Chat adapter", () => {
         available: true as const,
         profileId: "scope-runtime-chat-v1",
         executionGeneration: "7",
-        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.240", workloads: ["chat_ai" as const] }],
+        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai" as const] }],
       }),
       createRuntime: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", state: "running" as const })),
       runChat: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", text: "Scoped answer" })),
@@ -31,7 +32,7 @@ describe("scope runtime canonical Chat adapter", () => {
       scopeId,
       executionGeneration: "7",
       adapterId: "claude-code",
-      harnessVersion: "2.1.240",
+      harnessVersion: "2.1.301",
       sandbox,
       runtimes: noRuntimes,
       onLoss: noLoss,
@@ -42,7 +43,7 @@ describe("scope runtime canonical Chat adapter", () => {
       scopeHandle: "scope_10000000000040008000000000000001",
       workload: "chat_ai",
       adapterId: "claude-code",
-      harnessVersion: "2.1.240",
+      harnessVersion: "2.1.301",
       sandbox,
     });
     expect(client.runChat).toHaveBeenCalledWith({
@@ -106,7 +107,7 @@ describe("scope runtime canonical Chat adapter", () => {
       scopeId,
       executionGeneration: "7",
       adapterId: "claude-code",
-      harnessVersion: "2.1.240",
+      harnessVersion: "2.1.301",
       runtimes: noRuntimes,
       onLoss: noLoss,
     });
@@ -130,7 +131,7 @@ describe("scope runtime canonical Chat adapter", () => {
         available: true as const,
         profileId: "scope-runtime-chat-v1",
         executionGeneration: "7",
-        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.240", workloads: ["chat_ai" as const] }],
+        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai" as const] }],
       }),
       createRuntime: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", state: "running" as const })),
       runChat: vi.fn(() => new Promise<{ runtimeHandle: string; executionGeneration: string; text: string }>((resolve) => {
@@ -143,7 +144,7 @@ describe("scope runtime canonical Chat adapter", () => {
       scopeId,
       executionGeneration: "7",
       adapterId: "claude-code",
-      harnessVersion: "2.1.240",
+      harnessVersion: "2.1.301",
       sandbox,
       runtimes: noRuntimes,
       onLoss: noLoss,
@@ -164,13 +165,40 @@ describe("scope runtime canonical Chat adapter", () => {
     await iterator.return?.(undefined);
     expect(client.stopRuntime).toHaveBeenCalledTimes(1);
   });
+  it("treats a runtime already stopped by revocation as confirmed cancellation", async () => {
+    const release = vi.fn();
+    const client = {
+      capability: () => ({ available: false as const, reason: "supervisor_unavailable" as const }),
+      createRuntime: vi.fn(),
+      runChat: vi.fn(),
+      stopRuntime: vi.fn(async () => { throw new ScopeRuntimeClientError("runtime_not_found"); }),
+    };
+    const adapter = createScopeRuntimeChatProviderAdapter({
+      client,
+      scopeId,
+      executionGeneration: "7",
+      adapterId: "claude-code",
+      harnessVersion: "2.1.301",
+      sandbox,
+      runtimes: { bind: vi.fn(), release },
+      onLoss: noLoss,
+    });
+
+    await expect(adapter.cancel?.({
+      owner: { type: "personal", ownerId: "owner" },
+      chatId: "chat_shared",
+      runId: "run_shared",
+      state: { runtimeHandle, executionGeneration: "7" },
+    })).resolves.toBeUndefined();
+    expect(release).toHaveBeenCalledWith(runtimeHandle);
+  });
   it("forwards the authoritative sandbox manifest and never launches without one", async () => {
     const client = {
       capability: () => ({
         available: true as const,
         profileId: "scope-runtime-chat-v1",
         executionGeneration: "7",
-        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.240", workloads: ["chat_ai" as const] }],
+        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai" as const] }],
         sandbox: { policyVersion: 1, policyDigest: "c".repeat(64), workloads: ["chat_ai" as const] },
       }),
       createRuntime: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", state: "running" as const })),
@@ -178,7 +206,7 @@ describe("scope runtime canonical Chat adapter", () => {
       stopRuntime: vi.fn(async () => ({ state: "stopped" })),
     };
     const base = {
-      client, scopeId, executionGeneration: "7", adapterId: "claude-code" as const, harnessVersion: "2.1.240",
+      client, scopeId, executionGeneration: "7", adapterId: "claude-code" as const, harnessVersion: "2.1.301",
       runtimes: noRuntimes, onLoss: noLoss,
     };
     const bare = [];

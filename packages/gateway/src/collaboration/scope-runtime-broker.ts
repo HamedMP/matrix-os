@@ -1,16 +1,13 @@
-import { BOT_IMAGE_INFERENCE_FRAME_MAX_BYTES, INFERENCE_RESPONSE_BODY_MAX_BYTES, INFERENCE_RESPONSE_FRAME_MAX_BYTES } from "@matrix-os/contracts";
-import { ScopeRuntimeBotInferenceRequestSchema } from "@matrix-os/scope-runtime/broker-protocol";
-import { isInferenceStream, writeInferenceStream } from './inference-stream-transport.js';
+import { INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
 import {
-  ScopeRuntimeBrokerRequestSchema,
   ScopeRuntimeBrokerResponseSchema,
   type ScopeRuntimeBrokerRequest,
   type ScopeRuntimeBrokerResponse,
 } from "@matrix-os/scope-runtime/broker-protocol";
-import { chmod, lstat, unlink } from "node:fs/promises";
-import { createServer, type Server, type Socket } from "node:net";
 import { Agent } from "undici";
+import { createClaudeOwnerIdentityResolver, type ResolveClaudeOwnerIdentity } from "./claude-owner-identity.js";
 import { z } from "zod/v4";
+import { isCompleteCodexResponseStream } from "./codex-response-stream.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import {
   buildKernelCredentialLaunch,
@@ -28,13 +25,6 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_IN_FLIGHT = 8;
 const INFERENCE_TIMEOUT_MS = 30_000;
 const EGRESS_TIMEOUT_MS = 10_000;
-/** Bot session frames carry a whole transcript: the 512 KiB session plus envelope headroom. */
-const MAX_REQUEST_FRAME_BYTES = 640 * 1024;
-const MAX_RESPONSE_FRAME_BYTES = 1024 * 1024;
-const MAX_BROKER_CONNECTIONS = 64;
-/** Matches the bot worker's bridge: the longest funded queue wait plus one model call. */
-const MAX_ROUTED_REQUEST_TIMEOUT_MS = 11 * 60_000;
-
 const InferenceBodySchema = z.object({
   model: z.string().min(1).max(256),
   stream: z.literal(true),
@@ -219,11 +209,13 @@ export function createScopeRuntimeBroker(options: {
   fundedAdmission?: FundedAdmissionQueue;
   resolveCredentials?: ResolveCredentials;
   resolveCodexIdentity?: ResolveCodexOwnerIdentity;
+  resolveClaudeIdentity?: ResolveClaudeOwnerIdentity;
   resolveEgress?: ResolveEgress;
   fetchImpl?: typeof fetch;
   maxInFlight?: number;
 }) {
   const resolveCredentials = options.resolveCredentials ?? buildKernelCredentialLaunch;
+  const resolveClaudeIdentity = options.resolveClaudeIdentity ?? createClaudeOwnerIdentityResolver(options.homePath);
   const resolveCodexIdentity = options.resolveCodexIdentity
     ?? createCodexOwnerIdentityResolver({ homePath: options.homePath, fetchImpl: options.fetchImpl });
   const resolveEgress = options.resolveEgress ?? defaultResolveEgress;
@@ -282,19 +274,30 @@ export function createScopeRuntimeBroker(options: {
       const env = credentialLaunch.env;
       const apiKey = env?.ANTHROPIC_API_KEY;
       const authToken = env?.ANTHROPIC_AUTH_TOKEN;
-      if ((!apiKey && !authToken) || (apiKey && authToken)) {
+      const nativeProfile = authorization.accessSourceId === "owner_claude_profile"
+        || authorization.accessSourceId === "owner_anthropic_profile";
+      // A selected native account cannot silently use an ambient/key route.
+      if (nativeProfile && (apiKey || authToken)) return failure(request.requestId, "provider_unavailable");
+      const nativeIdentity = nativeProfile
+        ? await resolveClaudeIdentity(AbortSignal.any([lifetime.signal, AbortSignal.timeout(INFERENCE_TIMEOUT_MS)])) : null;
+      if ((!apiKey && !authToken && !nativeIdentity) || (apiKey && authToken)) {
+        console.warn("[collaboration] selected inference identity unavailable", { nativeProfile });
         return failure(request.requestId, "provider_unavailable");
       }
-      const baseUrl = env?.ANTHROPIC_BASE_URL?.replace(/\/$/, "") ?? "https://api.anthropic.com";
+      const baseUrl = nativeProfile ? "https://api.anthropic.com"
+        : env?.ANTHROPIC_BASE_URL?.replace(/\/$/, "") ?? "https://api.anthropic.com";
       const headers = new Headers({
         accept: "text/event-stream",
         "content-type": "application/json",
       });
       if (apiKey) headers.set("x-api-key", apiKey);
       if (authToken) headers.set("authorization", `Bearer ${authToken}`);
+      if (nativeIdentity) headers.set("authorization", BearerHeaderSchema.parse(nativeIdentity.authorization));
       for (const [name, value] of Object.entries(request.headers)) {
         if (value) headers.set(name, value);
       }
+      if (nativeIdentity) headers.set("anthropic-beta",
+        [headers.get("anthropic-beta"), "oauth-2025-04-20"].filter(Boolean).join(","));
       const funded = authorization.accessSourceId === "matrix_included" ? options.fundedAdmission : undefined;
       // The runtime handle is authenticated and unique per shared run, so it keeps each turn's place in line.
       if (authorization.accessSourceId === "matrix_included") headers.set("x-matrix-funded-claim-key", request.runtimeHandle);
@@ -334,6 +337,7 @@ export function createScopeRuntimeBroker(options: {
         : await send();
       if (response === "denied") return failure(request.requestId, "action_denied");
       if (!response.ok) {
+        console.warn("[collaboration] shared inference upstream unavailable", { status: response.status, nativeProfile });
         await discard(response);
         return failure(request.requestId, "provider_unavailable");
       }
@@ -367,30 +371,38 @@ export function createScopeRuntimeBroker(options: {
         if (identity.url === "https://chatgpt.com/backend-api/codex/responses") {
           headers.set("originator", "codex_cli_rs");
         }
-        return fetchImpl(identity.url, {
+        const response = await fetchImpl(identity.url, {
           method: "POST",
           headers,
           body: request.body,
           redirect: "error",
           signal,
         });
+        return { response, url: identity.url };
       };
-      let response = await send();
-      if (response.status === 401) {
-        await discard(response);
-        response = await send(true);
+      let upstream = await send();
+      if (upstream.response.status === 401) {
+        await discard(upstream.response);
+        upstream = await send(true);
       }
+      const response = upstream.response;
       if (!response.ok) {
+        console.warn("[collaboration] shared Codex upstream unavailable", { status: response.status });
         await discard(response);
         return failure(request.requestId, "provider_unavailable");
       }
       const body = await readBoundedBody(response, INFERENCE_RESPONSE_BODY_MAX_BYTES);
+      const headers = !response.headers.has("content-type")
+        && upstream.url === "https://chatgpt.com/backend-api/codex/responses"
+        && isCompleteCodexResponseStream(body)
+        ? { "content-type": "text/event-stream" }
+        : safeResponseHeaders(response, "inference");
       return ScopeRuntimeBrokerResponseSchema.parse({
         version: 1,
         requestId: request.requestId,
         ok: true,
         status: response.status,
-        headers: safeResponseHeaders(response, "inference"),
+        headers,
         body,
       });
     }
@@ -454,228 +466,4 @@ export function createScopeRuntimeBroker(options: {
   };
 }
 
-function notFound(error: unknown): boolean {
-  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
-}
-
-async function removeBrokerSocket(path: string): Promise<void> {
-  try {
-    const entry = await lstat(path);
-    if (!entry.isSocket() || entry.isSymbolicLink()) throw new Error("Unsafe scope broker socket path");
-    await unlink(path);
-  } catch (error: unknown) {
-    if (!notFound(error)) throw error;
-  }
-}
-
-export function createScopeRuntimeBrokerServer(options: {
-  socketPath: string;
-  broker: {
-    handle(request: ScopeRuntimeBrokerRequest): Promise<ScopeRuntimeBrokerResponse>;
-    close(): Promise<void> | void;
-  };
-  /**
-   * Lets the registry that owns a frame's runtime handle take the whole frame
-   * (bot workloads). Returns undefined to use the shared broker path; a
-   * routed handler resolving undefined drops the connection.
-   */
-  routeFrame?(raw: unknown, signal: AbortSignal): Promise<Record<string, unknown> | undefined> | undefined;
-  /** Explicitly registered Bot routes only; generic/shared frame caps remain unchanged. */
-  botImageFrames?: boolean;
-  maxConnections?: number;
-  requestTimeoutMs?: number;
-  /**
-   * Idle timeout once a frame is routed. A routed handler bounds its own work
-   * (a background model call may wait up to ten minutes for funded capacity).
-   */
-  routedRequestTimeoutMs?: number;
-}) {
-  const maxConnections = Math.max(1, Math.min(
-    Math.trunc(options.maxConnections ?? MAX_BROKER_CONNECTIONS),
-    MAX_BROKER_CONNECTIONS,
-  ));
-  const requestTimeoutMs = Math.max(1, Math.min(
-    Math.trunc(options.requestTimeoutMs ?? 35_000),
-    60_000,
-  ));
-  const routedRequestTimeoutMs = Math.max(1, Math.min(
-    Math.trunc(options.routedRequestTimeoutMs ?? MAX_ROUTED_REQUEST_TIMEOUT_MS),
-    MAX_ROUTED_REQUEST_TIMEOUT_MS,
-  ));
-  const sockets = new Set<Socket>();
-  const operations = new Set<Promise<void>>();
-  let server: Server | undefined;
-  let closed = false;
-
-  function accept(socket: Socket): void {
-    if (closed || sockets.size >= maxConnections) {
-      socket.destroy();
-      return;
-    }
-    sockets.add(socket);
-    const transport = new AbortController();
-    let input = "";
-    let rejected = false;
-    let started = false;
-    let streamingRequest = false;
-    socket.setEncoding("utf8");
-    socket.setTimeout(requestTimeoutMs, () => socket.destroy());
-    socket.once("error", (error: unknown) => {
-      console.warn("[collaboration] scope broker socket failed:",
-        error instanceof Error ? error.name : "UnknownError");
-    });
-    socket.once("close", () => { sockets.delete(socket); transport.abort(new Error('Inference transport closed')); });
-    socket.on("data", (chunk) => {
-      if (rejected) return;
-      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      if (started) {
-        if (text.trim()) socket.destroy();
-        return;
-      }
-      input += text;
-      if (Buffer.byteLength(input, "utf8") > (options.botImageFrames ? BOT_IMAGE_INFERENCE_FRAME_MAX_BYTES : MAX_REQUEST_FRAME_BYTES)) {
-        rejected = true;
-        input = "";
-        socket.destroy();
-        return;
-      }
-      // Streaming keeps the caller's write direction open for cancellation.
-      // Legacy/control frames still require the original request EOF boundary.
-      const newline = input.indexOf('\n');
-      if (newline >= 0) {
-        try {
-          const candidate = ScopeRuntimeBotInferenceRequestSchema.safeParse(JSON.parse(input.slice(0, newline)));
-          if (candidate.success && candidate.data.responseMode === 'stream') {
-            if (input.slice(newline + 1).trim()) { rejected = true; socket.destroy(); return; }
-            streamingRequest = true;
-            dispatch();
-          }
-        } catch (error: unknown) {
-          if (!(error instanceof SyntaxError)) {
-            console.warn('[scope-runtime] stream request validation failed:', error instanceof Error ? error.name : 'UnknownError');
-            socket.destroy();
-          }
-        }
-      }
-    });
-    socket.once("end", () => {
-      if (streamingRequest) {
-        transport.abort(new Error('Inference consumer disconnected'));
-        socket.destroy();
-      } else dispatch();
-    });
-    function dispatch(): void {
-      if (started) return;
-      started = true;
-      if (closed || rejected) {
-        socket.destroy();
-        return;
-      }
-      const operation = (async () => {
-        try {
-          const frames = input.split("\n").filter((frame) => frame.trim().length > 0);
-          if (frames.length !== 1) {
-            socket.destroy();
-            return;
-          }
-          const raw: unknown = JSON.parse(frames[0]!);
-          if (Buffer.byteLength(input, "utf8") > MAX_REQUEST_FRAME_BYTES
-            && (!options.botImageFrames || !ScopeRuntimeBotInferenceRequestSchema.safeParse(raw).success)) { socket.destroy(); return; }
-          input = '';
-          const routed = options.routeFrame?.(raw, transport.signal);
-          let frame: string;
-          let maxResponseFrameBytes = MAX_RESPONSE_FRAME_BYTES;
-          if (routed) {
-            socket.setTimeout(routedRequestTimeoutMs);
-            const response = await routed;
-            if (!response) {
-              socket.destroy();
-              return;
-            }
-            if (isInferenceStream(response)) {
-              const request = ScopeRuntimeBotInferenceRequestSchema.safeParse(raw);
-              if (!request.success || request.data.responseMode !== 'stream' || request.data.requestId !== response.requestId) {
-                socket.destroy(); return;
-              }
-              await writeInferenceStream(socket, response, transport.signal);
-              return;
-            }
-            if (ScopeRuntimeBotInferenceRequestSchema.safeParse(raw).success) {
-              frame = `${JSON.stringify(ScopeRuntimeBrokerResponseSchema.parse(response))}\n`;
-              maxResponseFrameBytes = INFERENCE_RESPONSE_FRAME_MAX_BYTES;
-            } else {
-              frame = `${JSON.stringify(response)}\n`;
-            }
-          } else {
-            const request = ScopeRuntimeBrokerRequestSchema.parse(raw);
-            const response = await options.broker.handle(request);
-            frame = `${JSON.stringify(ScopeRuntimeBrokerResponseSchema.parse(response))}\n`;
-            if (request.action !== "egress.fetch") maxResponseFrameBytes = INFERENCE_RESPONSE_FRAME_MAX_BYTES;
-          }
-          if (Buffer.byteLength(frame, "utf8") > maxResponseFrameBytes) {
-            socket.destroy();
-            return;
-          }
-          if (!closed && !socket.destroyed) socket.end(frame);
-          else socket.destroy();
-        } catch (error: unknown) {
-          if (!(error instanceof SyntaxError) && !(error instanceof z.ZodError)) {
-            console.warn("[collaboration] scope broker request failed:",
-              error instanceof Error ? error.name : "UnknownError");
-          }
-          socket.destroy();
-        }
-      })();
-      operations.add(operation);
-      void operation.finally(() => operations.delete(operation)).catch((error: unknown) => {
-        console.warn("[collaboration] scope broker request cleanup failed:",
-          error instanceof Error ? error.name : "UnknownError");
-      });
-    }
-  }
-
-  return {
-    async start(): Promise<void> {
-      if (closed || server) throw new Error("Scope broker server cannot start");
-      await removeBrokerSocket(options.socketPath);
-      const candidate = createServer({ allowHalfOpen: true }, accept);
-      server = candidate;
-      try {
-        await new Promise<void>((resolve, reject) => {
-          candidate.once("error", reject);
-          candidate.listen(options.socketPath, resolve);
-        });
-        // Workloads use systemd DynamicUser, so filesystem ownership cannot be
-        // assigned ahead of launch. Authorization still requires an active,
-        // unpredictable runtime handle and current execution generation.
-        await chmod(options.socketPath, 0o666);
-      } catch (error: unknown) {
-        server = undefined;
-        candidate.close();
-        throw error;
-      }
-    },
-    async close(): Promise<void> {
-      if (closed) return;
-      closed = true;
-      const current = server;
-      server = undefined;
-      const serverClosed = current
-        ? new Promise<void>((resolve) => current.close(() => resolve()))
-        : Promise.resolve();
-      for (const socket of sockets) socket.destroy();
-      await serverClosed;
-      await Promise.allSettled([...operations]);
-      await options.broker.close();
-      try {
-        const entry = await lstat(options.socketPath);
-        if (entry.isSocket() && !entry.isSymbolicLink()) await unlink(options.socketPath);
-      } catch (error: unknown) {
-        if (!notFound(error)) {
-          console.warn("[collaboration] scope broker socket cleanup failed:",
-            error instanceof Error ? error.name : "UnknownError");
-        }
-      }
-    },
-  };
-}
+export { createScopeRuntimeBrokerServer } from "./scope-runtime-broker-server.js";

@@ -18,6 +18,7 @@ export { resolveActivePath } from "./FilePreviewPane";
 export type { FileSelection } from "./FilePreviewPane";
 
 import { useDesktopFileDownload } from "./use-file-download";
+import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
 
@@ -65,6 +66,25 @@ export default function FilesWorkspace() {
   const nextTabId = useRef(1);
   const newItemInputRef = useRef<HTMLInputElement | null>(null);
   const pendingCreation = useRef<{ request: NewItemRequest; controller: AbortController } | null>(null);
+  const currentTabs = useRef(tabs);
+
+  useLayoutEffect(() => {
+    currentTabs.current = tabs;
+  }, [tabs]);
+
+  const trash = useFileTrash(runtimeSlot, authGeneration, (path, removed) => {
+    const contains = (target: string) => target === path || target.startsWith(`${path}/`);
+    const parent = path.split("/").slice(0, -1).join("/");
+    const affected = currentTabs.current.filter((tab) => !tab.project && (tab.path === parent || contains(tab.path)));
+    setRefreshes((current) => {
+      const next = { ...current };
+      for (const tab of affected) next[tab.id] = (current[tab.id] ?? 0) + 1;
+      return next;
+    });
+    if (removed) setSelections((current) => Object.fromEntries(
+      Object.entries(current).map(([tabId, selection]) => [tabId, selection && contains(selection.path) ? null : selection]),
+    ));
+  });
 
   useLayoutEffect(() => () => {
     const operation = pendingCreation.current;
@@ -267,12 +287,15 @@ export default function FilesWorkspace() {
                   </section>
                   {!tab.project.directory ? <InspectorFilePreview target={tab.project.target} /> : <p className="p-4 text-sm">Choose a file to preview.</p>}
                 </div> : <ComputerFileBrowser
+                  allowTrash
                   // Keep the creation seed stable; current tab path is navigation output.
                   initialPath={tab.initialPath}
                   onPathChange={(path) => updateTabPath(tab.id, path)}
                   onSelectionChange={(next: BrowserSelection | null) => setSelections((current) => ({ ...current, [tab.id]: next ? { slot: runtimeSlot, authGeneration, path: next.path, entry: next.entry } : null }))}
                   onDownload={download.download}
                   downloadPending={download.pending}
+                  onMoveToTrash={active ? trash.move : undefined}
+                  trashPending={trash.pending}
                   onOpenFolderInNewTab={openFolderTab}
                   onRequestCreateFolder={(parentPath) => requestNewItem("folder", tab.id, parentPath)}
                   onRequestCreateFile={(parentPath) => requestNewItem("file", tab.id, parentPath)}
@@ -307,7 +330,7 @@ export default function FilesWorkspace() {
           <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>New {itemKind}</h2>
           <p className="mt-1 text-xs" style={{ color: "var(--text-tertiary)" }}>Create inside {newItemRequest?.parentPath || "Matrix home"}.</p>
           <input ref={newItemInputRef} aria-label={`${itemLabel} name`} maxLength={128} disabled={creatingItem} value={newItemName} onChange={(event) => setNewItemName(event.target.value)} className="mt-4 h-10 w-full rounded-lg border px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]" style={{ borderColor: "var(--border-default)", background: "var(--bg-surface)", color: "var(--text-primary)" }} />
-          {newItemError ? <p role="alert" className="mt-2 text-xs" style={{ color: "var(--danger)" }}>{newItemError}</p> : null}
+          {newItemError ? <p role="alert" className="mt-2 text-xs" style={{ color: "var(--danger-text)" }}>{newItemError}</p> : null}
           <div className="mt-5 flex justify-end gap-2"><Button type="button" variant="ghost" onClick={closeCreationDialog} disabled={creatingItem}>Cancel</Button><Button type="submit" variant="primary" disabled={creatingItem}>{creatingItem ? "Creating…" : `Create ${itemKind}`}</Button></div>
         </form>
       </Dialog>

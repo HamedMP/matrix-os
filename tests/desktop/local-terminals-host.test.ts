@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync, realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeFrame, HC_FRAME } from "@desktop/main/local-terminals/hc-protocol";
+import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { fakeCore } from "./fixtures/fake-herdr-core";
+import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@matrix-os/herdr-core-client/sessions";
 import { createLocalTerminalHost, localShellEnv, type LocalTerminalHostOptions } from "@desktop/main/local-terminals/host";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
@@ -20,6 +21,20 @@ describe("local shell environment", () => {
       XDG_CONFIG_HOME: "/elsewhere", undefinedValue: undefined,
     })).toEqual({ HOME: "/Users/neo", USER: "neo", SHELL: "/bin/zsh", PATH: "/usr/bin", LANG: "en_US.UTF-8", LC_ALL: "C",
       TMPDIR: "/tmp/x", SSH_AUTH_SOCK: "/tmp/agent" });
+  });
+});
+
+describe("local status reporter", () => {
+  it("installs a private executable reporter and emits herdr's actual OSC format", async () => {
+    const { installLocalStatusReporter } = await import("@desktop/main/local-terminals/status-reporter");
+    const root = scratchDir("mx-status-");
+    const bin = await installLocalStatusReporter(root);
+    const executable = join(bin, "matrix-status");
+    expect(statSync(executable).mode & 0o777).toBe(0o700);
+    expect(execFileSync(executable, ["blocked", "approve v2?"], { encoding: "utf8" }))
+      .toBe("\x1b]7501;state=blocked:msg=YXBwcm92ZSB2Mj8=\x1b\\");
+    expect(() => execFileSync(executable, ["bogus"], { stdio: "ignore" })).toThrow();
+    expect(() => execFileSync(executable, ["blocked", "x".repeat(201)], { stdio: "ignore" })).toThrow();
   });
 });
 
@@ -163,6 +178,96 @@ describe("local terminal host against a scripted core", () => {
     if (call.method === "terminal.list") core.reply(call.id, { result: { terminals } });
   };
 
+  // Spec 2706 layer 4: status follows herdr-core's events, and "seen" is Herdr's own label.
+  function fakeEvents(facts: Array<Record<string, unknown>>) {
+    const state = { started: 0, stopped: 0, onChange: null as null | ((facts: unknown[]) => void) };
+    return {
+      state,
+      createEvents: (options: { onChange(facts: unknown[]): void }) => {
+        state.onChange = options.onChange;
+        return {
+          start: () => { state.started += 1; },
+          stop: () => { state.stopped += 1; },
+          facts: () => facts,
+          fact: (id: string) => facts.find((fact) => fact.id === id),
+        } as never;
+      },
+    };
+  }
+
+  it("follows status only once the core runs, and stops when told", async () => {
+    const events = fakeEvents([{ id: "t1", title: "zsh", status: null, statusAt: null, turn: 0, seenTurn: null, finished: false }]);
+    const { host, sink } = start(listing([]), { createEvents: events.createEvents as never });
+    const facts = vi.fn();
+    Object.assign(sink, { facts });
+    expect(await host.watch()).toEqual([expect.objectContaining({ id: "t1" })]);
+    expect(events.state.started).toBe(1);
+    events.state.onChange?.([]);
+    expect(facts).toHaveBeenCalledWith([]);
+    host.unwatch();
+    expect(events.state.stopped).toBe(1);
+  });
+
+  // Fault detected (Greptile, #3566): a window closed while the core was starting left the events client running.
+  it("does not start following when the window left while the core was starting", async () => {
+    const events = fakeEvents([]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { host } = start(listing([]), {
+      createEvents: events.createEvents as never,
+      startCore: vi.fn(async () => { await gate; }),
+      openSocket: (() => { let dials = 0; const live = fakeCore(); return () => (dials++ === 0 ? deadSocket("ENOENT") : live.socket); })(),
+    });
+    const watching = host.watch();
+    host.unwatch();
+    release();
+    await expect(watching).rejects.toThrow("watch ended");
+    expect(events.state.started).toBe(0);
+  });
+
+  it("marks seen with Herdr's turn label, or the finished label once a terminal ended", async () => {
+    const events = fakeEvents([
+      { id: "t1", title: "claude", status: "done", statusAt: 1, turn: 7, seenTurn: 6, finished: false },
+      { id: "t2", title: "tests", status: null, statusAt: 1, turn: 2, seenTurn: null, finished: true, finishedSeen: false },
+    ]);
+    const labels: unknown[] = [];
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.label") { labels.push(call.params); core.reply(call.id, { result: {} }); }
+    }, { createEvents: events.createEvents as never });
+    await host.seen("t1");
+    await host.seen("t2");
+    expect(labels).toEqual([
+      { terminal: "t1", labels: { "herdr.seen": "7" } },
+      { terminal: "t2", labels: { "matrix.seen.finished": "1" } },
+    ]);
+    await expect(host.seen("t9")).rejects.toThrow("not listed");
+  });
+
+  // Spec 2706 layer 7.
+  it("starts a shell on an added machine and an ssh login terminal with a fixed argv", async () => {
+    const runs: Array<Record<string, unknown>> = [];
+    let next = 3;
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call.params); core.reply(call.id, { result: { address: runs.length === 1 ? `t${next++}` : `t${next++}` } }); }
+    });
+    expect(await host.create({ cols: 80, rows: 24 }, { machine: "vps" })).toBe("vps/t3");
+    expect(runs[0]).toEqual({ on: "vps", size: { cols: 80, rows: 24 }, no_parent: true, no_notify: true, wait: false });
+    expect(await host.sshLogin("can@10.0.0.7:2222", { cols: 80, rows: 24 })).toBe("t4");
+    expect(runs[1]).toMatchObject({ labels: { "matrix.title": "ssh can@10.0.0.7:2222" } });
+    const argv = runs[1]!.argv as string[];
+    // Fault detected (Greptile, #3570): OpenSSH does not read a trailing :port.
+    expect(argv.slice(argv.indexOf("ssh"))).toEqual(["ssh", "-p", "2222", "--", "can@10.0.0.7"]);
+  });
+
+  it("removes a finished terminal with herdr-core's terminal.rm", async () => {
+    const calls: unknown[] = [];
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.rm") { calls.push(call.params); core.reply(call.id, { result: { removed: true } }); }
+    });
+    await host.remove("vps/t3");
+    expect(calls).toEqual([{ terminal: "vps/t3" }]);
+  });
+
   it("lists live terminals with safe titles, and one malformed entry does not hide the rest", async () => {
     const { host } = start(listing([
       { address: "t1", state: "live", title: "\u202Egnp.exe\u0007 build", status: { state: "blocked", message: "free text" } },
@@ -212,7 +317,45 @@ describe("local terminal host against a scripted core", () => {
       expect(argv.join(" ")).toContain(`-u ${name}`);
     }
     expect(argv.slice(-2)).toEqual(["/bin/zsh", "-l"]);
-    expect(Object.keys(runs[0]!.params.env as object).sort()).toEqual(["COLORTERM", "TERM", "TERM_PROGRAM"]);
+    expect(Object.keys(runs[0]!.params.env as object).sort()).toEqual(["COLORTERM", "PATH", "TERM", "TERM_PROGRAM"]);
+  });
+
+  // Fault detected: an agent started from the window runs a command the renderer
+  // chose, runs outside the user's home, or loses its login environment.
+  it("starts a known agent through the login shell, in a folder under home only", async () => {
+    const runs: Call[] = [];
+    const { host, root } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t8" } }); }
+    });
+    mkdirSync(join(root, "projects", "app"), { recursive: true });
+    symlinkSync(tmpdir(), join(root, "escape"));
+    await expect(host.create({ cols: 100, rows: 30 }, { agent: "codex", folder: "projects/app" })).resolves.toBe("t8");
+    const argv = runs[0]!.params.argv as string[];
+    expect(argv.slice(-6)).toEqual(["/bin/sh", "-c", '"$1" -l -i -c "$2"; exec "$1" -l', "matrix-agent", "/bin/zsh", "codex --no-daemon"]);
+    expect(runs[0]!.params.cwd).toBe(realpathSync(join(root, "projects", "app")));
+    expect(runs[0]!.params.labels).toEqual({ "matrix.agent": "codex" });
+    await expect(host.create({ cols: 100, rows: 30 }, { folder: "escape" })).rejects.toThrow("not a folder in your home");
+    await expect(host.create({ cols: 100, rows: 30 }, { folder: "missing" })).rejects.toThrow("not a folder in your home");
+    expect(runs).toHaveLength(1);
+  });
+
+  it("renames through a label that wins over the program's title, and puts pasted files beside the terminal", async () => {
+    const calls: Call[] = [];
+    const { host } = start((core, call) => {
+      calls.push(call);
+      if (call.method === "terminal.label") core.reply(call.id, { result: {} });
+      if (call.method === "terminal.put") core.reply(call.id, { result: { path: "/tmp/hc/t1/shot.png", bytes: 2 } });
+      if (call.method === "terminal.list") {
+        core.reply(call.id, { result: { terminals: [{ address: "t1", state: "live", title: "zsh", labels: { "matrix.title": "review\u202e" } }] } });
+      }
+    });
+    await host.rename("t1", "review");
+    await expect(host.put("t1", "shot.png", "aGk=")).resolves.toBe("/tmp/hc/t1/shot.png");
+    await expect(host.list()).resolves.toEqual([{ id: "t1", title: "review", status: null }]);
+    expect(calls.filter((call) => call.method !== "terminal.list").map((call) => [call.method, call.params])).toEqual([
+      ["terminal.label", { terminal: "t1", labels: { "matrix.title": "review" } }],
+      ["terminal.put", { terminal: "t1", name: "shot.png", data: "aGk=" }],
+    ]);
   });
 
   it("limits how fast terminals are started, not how many exist", async () => {
@@ -238,11 +381,11 @@ describe("local terminal host against a scripted core", () => {
     expect(await host.list()).toHaveLength(51);
   });
 
-  function attaching() {
+  function attaching(overrides: Partial<LocalTerminalHostOptions> = {}) {
     let channel = 10;
     const started = start((core, call) => {
       if (call.method === "terminal.attach") core.reply(call.id, { result: { channel: ++channel } });
-    });
+    }, overrides);
     return { ...started, lastChannel: () => channel };
   }
 
@@ -262,12 +405,25 @@ describe("local terminal host against a scripted core", () => {
     expect(host.acknowledge(attachId + 1, 1)).toBe(false);
   });
 
+  it("draws attachments from a budget shared with the window's other hosts", async () => {
+    const slots = createAttachmentSlots(2);
+    const taken = slots.acquire();
+    const { host } = attaching({ slots });
+    const attachId = await host.attach("t1", { cols: 80, rows: 24 });
+    expect(attachId).not.toBe(taken);
+    await expect(host.attach("t1", { cols: 80, rows: 24 })).rejects.toThrow("too many");
+    host.detach(attachId);
+    expect(slots.acquire()).not.toBeNull();
+  });
+
   it("frees every attachment when the window goes away, so a new window can attach again", async () => {
     const { host, sink, cores } = attaching();
-    const first = await Promise.all(Array.from({ length: 8 }, () => host.attach("t1", { cols: 80, rows: 24 })));
+    // Fault detected (Greptile, #3569): the budget of 8 left panes 9-16 of a full tab unattached.
+    const first = await Promise.all(Array.from({ length: DEFAULT_MAX_ATTACHMENTS }, () => host.attach("t1", { cols: 80, rows: 24 })));
+    expect(DEFAULT_MAX_ATTACHMENTS).toBeGreaterThanOrEqual(16);
     await expect(host.attach("t1", { cols: 80, rows: 24 })).rejects.toThrow("too many");
     host.detachAll();
-    expect(cores[0]!.sent.frames.filter((frame) => frame.kind === HC_FRAME.CLOSE)).toHaveLength(8);
+    expect(cores[0]!.sent.frames.filter((frame) => frame.kind === HC_FRAME.CLOSE)).toHaveLength(DEFAULT_MAX_ATTACHMENTS);
     // The window is gone: nothing is announced to it, and its ids are dead.
     expect(sink.closed).not.toHaveBeenCalled();
     expect(host.input(first[0]!, "ls", false)).toBe(false);
@@ -316,6 +472,117 @@ describe("local terminal host against a scripted core", () => {
     expect(sink.closed).toHaveBeenCalledTimes(1);
     // Nothing is left attached for a dead terminal.
     expect(host.input(sink.closed.mock.calls[0]![0] as number, "x", false)).toBe(false);
+  });
+
+  function probing() {
+    const { host, cores } = start((core, call) => {
+      if (call.method === "terminal.run") core.reply(call.id, { result: { address: "t24" } });
+      if (call.method === "terminal.attach") core.reply(call.id, { result: { channel: 24 } });
+      if (call.method === "terminal.kill") core.reply(call.id, { result: {} });
+    });
+    const core = () => cores[0]!;
+    const input = () => core().sent.frames.filter((frame) => frame.kind === HC_FRAME.DATA);
+    const output = (data: string) => core().stream(24, HC_FRAME.DATA, Buffer.from(data));
+    const attached = () => vi.waitFor(() => {
+      expect(core().sent.calls.find((call) => call.method === "terminal.attach")?.params.terminal).toBe("t24");
+    });
+    return { host, core, cores, input, output, attached };
+  }
+
+  it("waits before sending the trigger, ignores unverified output and closes only the dedicated check", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const runCall = core().sent.calls.find((call) => call.method === "terminal.run")!;
+    const argv = runCall.params.argv as string[];
+    expect(runCall.params.labels).toEqual({ "matrix.title": "Mac terminal check" });
+    expect(argv.slice(0, 5)).toEqual(["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc"]);
+    expect(argv[6]).toContain("/usr/bin/uname -s");
+    expect(probe.id).toBe("t24");
+    expect(input()).toHaveLength(0);
+
+    const run = probe.run(new AbortController().signal);
+    const completed = vi.fn();
+    void run.then(completed, completed);
+    await attached();
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Darwin:\r\n`);
+    expect(input()).toHaveLength(0);
+    output("Mac terminal check ready\r\nMATRIX_MAC_PROBE_");
+    output(`READY:${argv.at(-1)}:\x1b[4;1H`);
+    await vi.waitFor(() => expect(input().map((frame) => [frame.channel, frame.payload.toString("ascii")])).toEqual([[24, `${argv.at(-2)}\r`]]));
+    output("Darwin\r\nMATRIX_MAC_PROBE_RESULT:wrong:Darwin:\r\n");
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Darwinfoo:\r\n`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(completed).not.toHaveBeenCalled();
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Dar`);
+    output("win:\r\n");
+    await expect(run).resolves.toBe("Darwin");
+    await expect(probe.run(new AbortController().signal)).rejects.toThrow();
+    expect(input()).toHaveLength(1);
+    await Promise.all([probe.dispose(), probe.dispose()]);
+    expect(core().sent.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params)).toEqual([{ terminal: "t24" }]);
+  });
+
+  it("releases the attachment on cancel and ignores late readiness", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const controller = new AbortController();
+    const failure = expect(probe.run(controller.signal)).rejects.toThrow();
+    await attached();
+    controller.abort();
+    await failure;
+    expect(core().sent.frames.find((frame) => frame.kind === HC_FRAME.CLOSE)?.channel).toBe(24);
+    output("Mac terminal check ready\r\n");
+    expect(input()).toHaveLength(0);
+    await probe.dispose();
+  });
+
+  it("returns only verified fixed system checks from the dedicated terminal", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe("system-checks");
+    const argv = core().sent.calls.find(call => call.method === "terminal.run")!.params.argv as string[];
+    const tag = argv.at(-1);
+    expect(argv[6]).toContain("/usr/bin/uname -s");
+    expect(argv[6]).toContain("/usr/bin/uname -m");
+    expect(argv[6]).toContain("/usr/bin/sw_vers -productVersion");
+    const run = probe.run(new AbortController().signal);
+    const complete = vi.fn();
+    void run.then(complete, complete);
+    try {
+      await attached();
+      output(`MATRIX_MAC_PROBE_READY:${tag}:\r\n`);
+      await vi.waitFor(() => expect(input()).toHaveLength(1));
+      output(`MATRIX_MAC_CHECKS:${tag}:Darwin,arm64,USER_VALUE:\r\n`);
+      output(`MATRIX_MAC_PROBE_RESULT:${tag}:Darwin:\r\n`);
+      output("MATRIX_MAC_CHECKS:wrong:Darwin,arm64,15.7.2:\r\n");
+      await new Promise(resolve => setImmediate(resolve));
+      expect(complete).not.toHaveBeenCalled();
+      output(`MATRIX_MAC_CHECKS:${tag}:Darwin,arm`);
+      output("64,15.7.2:\r\n");
+      await expect(run).resolves.toEqual({ kernel: "Darwin", architecture: "arm64", macOSVersion: "15.7.2" });
+      expect(input()).toHaveLength(1);
+    } finally {
+      await probe.dispose();
+    }
+  });
+
+  it("rejects an oversized output instead of waiting indefinitely for a frame", async () => {
+    const { host, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const failure = expect(probe.run(new AbortController().signal)).rejects.toThrow("output");
+    await attached();
+    output("X".repeat(4_097));
+    await failure;
+    await probe.dispose();
+  });
+
+  it("never redials to close an address after its original core disconnects", async () => {
+    const { host, core, cores } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const original = core();
+    original.socket.emit("close");
+    await expect(probe.dispose()).rejects.toThrow();
+    expect(original.sent.calls.some((call) => call.method === "terminal.kill")).toBe(false);
+    expect(cores).toHaveLength(1);
   });
 });
 
@@ -378,7 +645,35 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     expect(text).toContain("MX_42");
     const names = [...text.matchAll(/E:([A-Z_a-z0-9]+)=/g)].map((match) => match[1]!);
     expect(names).toEqual(expect.arrayContaining(["HOME", "PATH", "TERM"]));
-    for (const name of names) expect(name, name).not.toMatch(/^(XDG_|HC_|MATRIX_|ELECTRON_|NODE_)/);
+    // The login shell's own startup files may set other XDG_* names (Ubuntu's
+    // /etc/profile.d sets XDG_DATA_DIRS); the core's isolation variables must not appear.
+    for (const name of names) expect(name, name).not.toMatch(/^(XDG_(STATE_HOME|CONFIG_HOME|RUNTIME_DIR)$|HC_|MATRIX_|ELECTRON_|NODE_)/);
+    host.detach(attachId);
+  }, 30_000);
+
+  it("runs matrix-status in the login shell and relays bounded status messages", async () => {
+    const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
+    host.input(attachId, 'matrix-status blocked "approve the migration?"\r', false);
+    await vi.waitFor(async () => expect((await host.list()).find(terminal => terminal.id === terminalId)?.status).toBe("blocked"), { timeout: 10_000 });
+    expect((await host.list()).find(terminal => terminal.id === terminalId)).toMatchObject({ status: "blocked", statusMessage: "approve the migration?" });
+    host.input(attachId, 'matrix-status blocked "approve v2?"\r', false);
+    await vi.waitFor(async () => expect((await host.list()).find(terminal => terminal.id === terminalId)?.statusMessage).toBe("approve v2?"), { timeout: 10_000 });
+    host.detach(attachId);
+  }, 30_000);
+
+  it("passes focus to a program that asked for focus reports, and answers its colour query from the display facts", async () => {
+    const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
+    host.facts(attachId, { fg: "#eeeeee", bg: "#123456", cursor: "#ff0000", cell: [9, 18] });
+    host.input(attachId, "stty -echo raw; printf '\\033[?1004h\\033]11;?\\007'; dd bs=1 count=30 2>/dev/null | od -c; stty sane\r", false);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    host.focus(attachId, true);
+    host.focus(attachId, false);
+    // The core's answer to OSC 11, then the focus reports, as the program read them.
+    await until(() => /0000036/.test(outputs.get(attachId) ?? ""));
+    // od prints each byte, with its own offset columns between them.
+    const read = (outputs.get(attachId) ?? "").split(/\s+/).filter((token) => !/^[0-7]{7}$/.test(token)).join("");
+    expect(read).toContain("]11;rgb:1212/3434/5656");
+    expect(read).toContain("033[I033[O");
     host.detach(attachId);
   }, 30_000);
 
@@ -399,6 +694,42 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     expect(mismatched.status()).toBe("version-mismatch");
     mismatched.dispose();
     expect((await host.list()).map((terminal) => terminal.id)).toEqual([terminalId]);
+  }, 30_000);
+
+  it.skipIf(process.platform !== "darwin")("runs uname in a visible dedicated Mac PTY without changing the existing terminal", async () => {
+    const probe = await host.prepareChatTerminalProbe();
+    try {
+      expect(await host.list()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: terminalId }),
+        { id: probe.id, title: "Mac terminal check", status: null },
+      ]));
+      const attachId = await host.attach(probe.id, { cols: 100, rows: 30 });
+      await until(() => (outputs.get(attachId) ?? "").includes("Mac terminal check ready"));
+      expect(outputs.get(attachId)).not.toContain("/usr/bin/uname -s");
+      await expect(probe.run(new AbortController().signal)).resolves.toBe("Darwin");
+      await until(() => (outputs.get(attachId) ?? "").includes("/usr/bin/uname -s\r\nDarwin\r\n"));
+      host.detach(attachId);
+    } finally {
+      await probe.dispose();
+    }
+    expect((await host.list()).map((terminal) => terminal.id)).toEqual([terminalId]);
+  }, 30_000);
+
+  it.skipIf(process.platform !== "darwin")("runs all three approved commands in a fresh Mac PTY", async () => {
+    const probe = await host.prepareChatTerminalProbe("system-checks");
+    try {
+      const attachId = await host.attach(probe.id, { cols: 100, rows: 30 });
+      await until(() => (outputs.get(attachId) ?? "").includes("Mac terminal check ready"));
+      const result = await probe.run(new AbortController().signal);
+      expect(result).toEqual({ kernel: "Darwin", architecture: expect.stringMatching(/^(arm64|x86_64)$/),
+        macOSVersion: expect.stringMatching(/^\d+\.\d+(?:\.\d+)?$/) });
+      await until(() => (outputs.get(attachId) ?? "").includes("/usr/bin/sw_vers -productVersion\r\n"));
+      expect(outputs.get(attachId)).toContain("/usr/bin/uname -s\r\nDarwin\r\n/usr/bin/uname -m\r\n");
+      host.detach(attachId);
+    } finally {
+      await probe.dispose();
+    }
+    expect((await host.list()).map(terminal => terminal.id)).toEqual([terminalId]);
   }, 30_000);
 
   it("ends a terminal on request and reports its stream closed", async () => {

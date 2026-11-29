@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connectHc, HcCallError, HcProtocolError, HcVersionMismatchError } from "@desktop/main/local-terminals/hc-client";
-import { encodeFrame, HC_FRAME, HcFrameDecoder, HC_MAX_PAYLOAD } from "@desktop/main/local-terminals/hc-protocol";
+import { connectHc, HcCallError, HcProtocolError, HcVersionMismatchError } from "@matrix-os/herdr-core-client/client";
+import { encodeFrame, HC_FRAME, HcFrameDecoder, HC_MAX_PAYLOAD } from "@matrix-os/herdr-core-client/protocol";
 
 describe("herdr-core frame codec", () => {
   it("round-trips frames split at arbitrary byte boundaries", () => {
@@ -10,6 +10,29 @@ describe("herdr-core frame codec", () => {
     const decoder = new HcFrameDecoder();
     const frames = [...bytes].flatMap((byte) => decoder.push(Buffer.from([byte])));
     expect(frames.map((frame) => [frame.channel, frame.kind, frame.payload.toString("utf8")])).toEqual([[0, 0, "{}"], [7, 0, "héllo"], [7, 2, ""]]);
+  });
+
+  it("assembles a frame split over many reads without joining every read", () => {
+    const payload = Buffer.alloc(256 * 1024, 0x61);
+    const bytes = Buffer.concat([encodeFrame(3, HC_FRAME.DATA, payload), encodeFrame(3, HC_FRAME.CLOSE, Buffer.alloc(0))]);
+    const decoder = new HcFrameDecoder();
+    const concat = vi.spyOn(Buffer, "concat");
+    const frames: Array<{ channel: number; kind: number; payload: Buffer }> = [];
+    for (let offset = 0; offset < bytes.length; offset += 1_000) frames.push(...decoder.push(bytes.subarray(offset, offset + 1_000)));
+    expect(concat).not.toHaveBeenCalled();
+    concat.mockRestore();
+    expect(frames.map((frame) => [frame.channel, frame.kind, frame.payload.length])).toEqual([[3, HC_FRAME.DATA, payload.length], [3, HC_FRAME.CLOSE, 0]]);
+    expect(frames[0]!.payload.equals(payload)).toBe(true);
+  });
+
+  it("hands out whole frames as views of the read, and keeps them intact as more arrives", () => {
+    const read = Buffer.concat([encodeFrame(1, HC_FRAME.DATA, Buffer.from("first")), encodeFrame(1, HC_FRAME.DATA, Buffer.from("sec"))]);
+    const decoder = new HcFrameDecoder();
+    const [first] = decoder.push(read.subarray(0, read.length - 2));
+    expect(first!.payload.buffer).toBe(read.buffer);
+    const [second] = decoder.push(read.subarray(read.length - 2));
+    decoder.push(encodeFrame(1, HC_FRAME.DATA, Buffer.from("third")));
+    expect([first!.payload.toString(), second!.payload.toString()]).toEqual(["first", "sec"]);
   });
 
   it("rejects a frame that claims more than the protocol cap", () => {
@@ -169,5 +192,44 @@ describe("herdr-core client", () => {
     expect(disconnected).toHaveBeenCalledTimes(1);
     await expect(connection.call("terminal.list", {})).rejects.toThrow("disconnected");
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("tells a listener added after the connection already ended", async () => {
+    const { core, connection } = await connected();
+    core.socket.emit("close");
+    const disconnected = vi.fn();
+    connection.onDisconnect(disconnected);
+    expect(disconnected).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A core the app does not own (Herdr sessions on a Matrix computer, spec 651 J6)
+// is accepted by rule, and what it prints before the handshake is not trusted.
+describe("herdr-core client talking to a core it did not start", () => {
+  it("accepts a core by rule instead of by exact version, and still refuses another generation", async () => {
+    const seen: unknown[] = [];
+    const newer = fakeCore({ hello: { result: { version: "0.1.20", generation: 1, framed: true, features: ["framed", "shell"], methods: ["terminal.list"], core: {} } } });
+    const connection = await connectHc({ open: () => newer.socket, accepts: (hello) => { seen.push(hello); return true; } });
+    expect(connection.version).toBe("0.1.20");
+    expect(seen).toEqual([{ version: "0.1.20", generation: 1, features: ["framed", "shell"], methods: ["terminal.list"] }]);
+
+    const refused = fakeCore({ version: "0.1.20" });
+    await expect(connectHc({ open: () => refused.socket, accepts: () => false })).rejects.toBeInstanceOf(HcVersionMismatchError);
+    expect(refused.sent.calls).toEqual([]);
+
+    const generation = fakeCore({ generation: 2 });
+    await expect(connectHc({ open: () => generation.socket, accepts: () => true })).rejects.toBeInstanceOf(HcVersionMismatchError);
+    expect(generation.sent.calls).toEqual([]);
+  });
+
+  it("reports text printed before the handshake as a protocol error and stops", async () => {
+    const socket = new EventEmitter() as EventEmitter & { write(data: Buffer | string): void; destroy(): void };
+    const written: string[] = [];
+    let destroyed = false;
+    socket.write = (data) => { written.push(String(data)); queueMicrotask(() => socket.emit("data", Buffer.from("Welcome to the box!\n{\"id\":1}\n"))); };
+    socket.destroy = () => { destroyed = true; };
+    await expect(connectHc({ open: () => socket, accepts: () => true })).rejects.toBeInstanceOf(HcProtocolError);
+    expect(destroyed).toBe(true);
+    expect(written).toHaveLength(1);
   });
 });

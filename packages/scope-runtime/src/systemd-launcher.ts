@@ -50,13 +50,15 @@ import type {
   ScopeRuntimeLauncher,
   ScopeRuntimeReconciledRuntime,
 } from "./supervisor.js";
-import { scopeRuntimeWorkerFailureForExitCode } from "./worker-common.js";
+import { SCOPE_RUNTIME_CODEX_EXECUTABLE, scopeRuntimeWorkerFailureForExitCode } from "./worker-common.js";
 import {
   SCOPE_RUNTIME_SANDBOX_CAPABILITY,
   assertSandboxEnvironment,
   buildSandboxSystemdProperties,
   validateSandboxMountSources,
 } from "./sandbox.js";
+
+import { stopSystemdRuntime, type SystemdStopInspection } from "./systemd-stop.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -209,7 +211,7 @@ export function buildBotSystemdRunArgs(
   ];
 }
 
-async function defaultRunCommand(command: string, args: readonly string[]): Promise<{ stdout: string }> {
+export async function defaultRunCommand(command: string, args: readonly string[]): Promise<{ stdout: string }> {
   const result = await execFileAsync(command, [...args], {
     encoding: "utf8",
     timeout: COMMAND_TIMEOUT_MS,
@@ -627,7 +629,7 @@ async function cleanupOrphanedRuntimeRoots(
 }
 
 export function createSystemdScopeRuntimeLauncher(
-  input: LauncherPaths & { runCommand?: ScopeRuntimeCommandRunner },
+  input: LauncherPaths & { runCommand?: ScopeRuntimeCommandRunner; stopInspection?: SystemdStopInspection },
 ): ScopeRuntimeLauncher {
   const paths: ResolvedLauncherPaths = {
     stateRoot: assertTrustedAbsolutePath(input.stateRoot),
@@ -636,7 +638,7 @@ export function createSystemdScopeRuntimeLauncher(
     workerFile: assertTrustedAbsolutePath(input.workerFile),
     brokerSocket: assertTrustedAbsolutePath(input.brokerSocket),
     nodeBinary: assertTrustedAbsolutePath(input.nodeBinary ?? "/opt/matrix/runtime/node/bin/node"),
-    codexBinary: assertTrustedAbsolutePath(input.codexBinary ?? "/opt/matrix/runtime/node/bin/codex"),
+    codexBinary: assertTrustedAbsolutePath(input.codexBinary ?? SCOPE_RUNTIME_CODEX_EXECUTABLE),
     sandboxRoots: (input.sandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
     botSandboxRoots: (input.botSandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
     managedPiSandboxRoots: (input.managedPiSandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
@@ -800,25 +802,19 @@ export function createSystemdScopeRuntimeLauncher(
       }
       return runWorkerBotCommand(commandSocketPath(input.runtimeHandle), input);
     },
-    async stop(runtimeHandle: string): Promise<void> {
+    async stop(runtimeHandle: string, expectedGeneration?: string): Promise<void> {
       const handle = RuntimeHandleSchema.parse(runtimeHandle);
-      const name = unitName(handle);
-      try {
-        await runCommand("/usr/bin/systemctl", ["is-active", "--quiet", name]);
-        await runCommand("/usr/bin/systemctl", ["stop", name]);
-      } catch (error: unknown) {
-        if (!inactiveUnitError(error)) throw error;
-      }
-      try {
-        await runCommand("/usr/bin/systemctl", ["reset-failed", name]);
-      } catch (error: unknown) {
-        if (!inactiveUnitError(error)) {
-          console.warn("[scope-runtime] failed-unit cleanup unavailable:",
-            error instanceof Error ? error.name : "UnknownError");
-        }
-      }
-      const suffix = handle.slice("runtime_".length);
-      await rm(join(paths.stateRoot, "runtimes", suffix), { recursive: true, force: true });
+      const runtimeRoot = join(paths.stateRoot, "runtimes", handle.slice("runtime_".length));
+      await stopSystemdRuntime({
+        runtimeHandle: handle, expectedGeneration, runCommand, inspection: input.stopInspection,
+        async readProvenance() {
+          await assertPrivateDirectory(paths.stateRoot);
+          await assertPrivateDirectory(join(paths.stateRoot, "runtimes"));
+          await assertPrivateDirectory(runtimeRoot);
+          return readRuntimeProvenance(runtimeRoot, handle);
+        },
+      });
+      await rm(runtimeRoot, { recursive: true, force: true });
     },
   };
 }

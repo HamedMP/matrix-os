@@ -13,6 +13,7 @@ import {
 import { Button, ContextMenu } from "../../design/primitives";
 import { toUserMessage } from "../../lib/errors";
 import { useConnection } from "../../stores/connection";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import {
   parseBrowserEntries,
   isManagedBrowserPath,
@@ -35,6 +36,7 @@ import {
   SortHeader,
   UploadStatusList,
 } from "./browser-views";
+import { canMoveFileToTrash, FileTrashDialogs, OpenTrashButton, useFileTrash } from "./FileTrashControls";
 import { useFileUploads } from "./use-file-uploads";
 
 type BrowserStatus = "loading" | "ready" | "error";
@@ -72,6 +74,8 @@ export default function ComputerFileBrowser({
   onOpenFile,
   onDownload,
   downloadPending = false,
+  onMoveToTrash,
+  trashPending = false,
   onSelectionChange,
   onChooseFolder,
   onCreateFolder,
@@ -83,6 +87,7 @@ export default function ComputerFileBrowser({
   onRequestCreateFolder,
   onRequestCreateFile,
   refreshRevision = 0,
+  allowTrash = false,
 }: {
   compact?: boolean;
   fillAvailableHeight?: boolean;
@@ -97,6 +102,8 @@ export default function ComputerFileBrowser({
   onOpenFile?: (path: string) => void;
   onDownload?: (path: string, size?: number) => void;
   downloadPending?: boolean;
+  onMoveToTrash?: (path: string) => void;
+  trashPending?: boolean;
   onSelectionChange?: (selection: BrowserSelection | null) => void;
   onChooseFolder?: (path: string) => void;
   onCreateFolder?: (path: string) => void;
@@ -108,6 +115,7 @@ export default function ComputerFileBrowser({
   onRequestCreateFolder?: (parentPath: string) => void;
   onRequestCreateFile?: (parentPath: string) => void;
   refreshRevision?: number;
+  allowTrash?: boolean;
 }) {
   const api = useConnection((state) => state.api);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
@@ -145,8 +153,7 @@ export default function ComputerFileBrowser({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepth = useRef(0);
   const [dragActive, setDragActive] = useState(false);
-  const [contextFile, setContextFile] = useState<{ path: string; size?: number; scope: string } | null>(null);
-  const [contextDirectory, setContextDirectory] = useState<{ path: string; name: string } | null>(null);
+  const [context, setContext] = useState<(BrowserSelection & { scope: string; directory: string; runtime: number; listing: number }) | null>(null);
   const refreshMounted = useRef(false);
 
   const markFocusForRestore = useCallback(() => {
@@ -159,6 +166,9 @@ export default function ComputerFileBrowser({
   // or replacement session never shows the previous owner's directory names or
   // lets stale rows fire onOpenFile/onChooseFolder against the new API.
   const browserScope = `${runtimeSlot}|${authGeneration}`;
+  const contextTarget = context?.scope === browserScope ? context : null;
+  const contextFile = contextTarget?.entry.type === "file" ? contextTarget : null;
+  const contextDirectory = contextTarget?.entry.type === "directory" ? contextTarget : null;
   const [loadedScope, setLoadedScope] = useState(browserScope);
   const scoped = loadedScope === browserScope;
   const viewCurrentPath = scoped ? currentPath : "";
@@ -204,6 +214,15 @@ export default function ComputerFileBrowser({
       setError(toUserMessage(err));
     }
   }, [api]);
+
+  const trashEnabled = allowTrash && mode === "browse";
+  const trash = useFileTrash(trashEnabled, (movedPath) => {
+    if (movedPath && viewSelectedPath === movedPath) {
+      setSelectedPath(null);
+      onSelectionChange?.(null);
+    }
+    void load(viewCurrentPath);
+  }, onMoveToTrash);
 
   const fileUploads = useFileUploads({
     api,
@@ -400,7 +419,7 @@ export default function ComputerFileBrowser({
   } else if (viewStatus === "error") {
     content = (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
-        <span className="text-sm" style={{ color: "var(--danger)" }}>{viewError}</span>
+        <span className="text-sm" style={{ color: "var(--danger-text)" }}>{viewError}</span>
         <Button variant="subtle" onClick={() => void load(viewCurrentPath)}>Try again</Button>
       </div>
     );
@@ -437,6 +456,7 @@ export default function ComputerFileBrowser({
             ? (files) => enqueueFiles(files, path)
             : undefined}
           contextPath={path}
+          attachmentPath={mode === "browse" && entry.type === "file" && !isManagedBrowserPath(path) ? path : undefined}
         />
       );
       return entryButton;
@@ -524,6 +544,7 @@ export default function ComputerFileBrowser({
         }}
         onSearchQueryChange={setSearchQuery}
         showViewSwitcher={!forceList}
+        actions={trashEnabled ? <OpenTrashButton trash={trash} /> : undefined}
       />
 
       {mode === "browse" ? (
@@ -541,14 +562,28 @@ export default function ComputerFileBrowser({
       ) : null}
       <ContextMenu items={mode === "browse"
         ? [
-            ...(contextFile && contextFile.scope === browserScope && onDownload
-              ? [{ label: "Download", disabled: downloadPending, onSelect: () => onDownload(contextFile.path, contextFile.size) }]
+            ...(contextFile && onDownload
+              ? [{ label: "Download", disabled: downloadPending, onSelect: () => onDownload(contextFile.path, contextFile.entry.sizeBytes) }]
               : []),
             ...(contextDirectory && onOpenFolderInNewTab
-              ? [{ label: "Open in new tab", onSelect: () => onOpenFolderInNewTab(contextDirectory.path, contextDirectory.name) }]
+              ? [{ label: "Open in new tab", onSelect: () => onOpenFolderInNewTab(contextDirectory.path, contextDirectory.entry.name) }]
               : []),
             ...(onRequestCreateFolder && !isProtectedFolderCreationParentPath(contextDirectory?.path ?? viewCurrentPath)
               ? [{ label: "New folder…", onSelect: () => onRequestCreateFolder(contextDirectory?.path ?? viewCurrentPath) }]
+              : []),
+            ...(trashEnabled && contextTarget?.directory === viewCurrentPath && api && viewStatus === "ready" && !viewReadOnly
+              && canMoveFileToTrash(contextTarget.path) && !contextTarget.path.includes("//")
+              && !/[\u0000-\u001f\u007f]/.test(contextTarget.path)
+              ? [{
+                  label: "Move to Trash",
+                  danger: true,
+                  disabled: trashPending || trash.pending,
+                  onSelect: () => {
+                    if (contextTarget.listing === requestGeneration.current && isCurrentRuntimeGeneration(contextTarget.runtime)) {
+                      trash.requestMove(contextTarget.path, contextTarget.entry.type);
+                    }
+                  },
+                }]
               : []),
           ]
         : []}>
@@ -561,8 +596,10 @@ export default function ComputerFileBrowser({
             ? target.closest<HTMLElement>("[data-files-entry-path]")?.dataset.filesEntryPath
             : undefined;
           const entry = scoped && path ? viewEntries.find((item) => joinPath(viewCurrentPath, item.name) === path) : undefined;
-          setContextDirectory(path && entry?.type === "directory" ? { path, name: entry.name } : null);
-          setContextFile(path && entry?.type === "file" ? { path, size: entry.sizeBytes, scope: browserScope } : null);
+          setContext(path && entry ? {
+            path, entry, scope: browserScope, directory: viewCurrentPath,
+            runtime: captureRuntimeGeneration(), listing: requestGeneration.current,
+          } : null);
         }}
         className={`${compact && !fillAvailableHeight ? "h-52" : "min-h-0 flex-1"} relative overflow-y-auto ${
           compact && effectiveView === "list" ? "px-1.5 pb-1.5" : compact || effectiveView === "grid" ? "p-1.5" : "pb-4"
@@ -592,6 +629,7 @@ export default function ComputerFileBrowser({
       </div>
       </ContextMenu>
 
+      {trashEnabled ? <FileTrashDialogs trash={trash} /> : null}
       <UploadStatusList uploads={fileUploads.uploads} onRetry={fileUploads.retry} onRemove={fileUploads.remove} />
 
       {onChooseFolder ? (

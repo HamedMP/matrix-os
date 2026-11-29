@@ -1,3 +1,4 @@
+import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";
 export { CanonicalChatCommandPreviewSchema } from "#command-preview";
@@ -150,6 +151,7 @@ export const CanonicalChatSchema = z.object({
   titleVersion: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   activityAt: IsoTimestampSchema.optional(),
   lifecycle: z.enum(["active", "archived"]),
+  archivedAt: IsoTimestampSchema.optional(),
   attention: CanonicalChatAttentionSchema,
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   messageCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -279,6 +281,7 @@ export const CanonicalChatApprovalDecisionSchema = z.enum([
 ]);
 
 export const CanonicalChatMessagePartSchema = z.discriminatedUnion("type", [
+  RoutineChatReceiptPartSchema,
   ImportedChatProvenancePartSchema,
   ImportedChatReferencePartSchema,
   z.object({
@@ -371,6 +374,9 @@ export const CanonicalChatMessageSchema = z.object({
 }).strict().superRefine((message, ctx) => {
   if (canonicalEncodedByteLength(message) > 128 * 1024) {
     ctx.addIssue({ code: "custom", path: ["parts"], message: "Message exceeds encoded byte limit" });
+  }
+  if (message.parts.some(part => part.type === "routine_receipt") && (message.role !== "system" || message.state !== "committed" || message.runId !== undefined || message.turnId !== undefined)) {
+    ctx.addIssue({ code: "custom", path: ["parts"], message: "Routine receipts require a committed server system message" });
   }
   if (message.role === "user") {
     message.parts.forEach((part, index) => {

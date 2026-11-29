@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
 import {
   buildRendererCsp,
   installGatewayCors,
@@ -57,7 +58,7 @@ function corsSession() {
 }
 
 type BeforeSendHeadersListener = (
-  details: { url: string; requestHeaders: Record<string, string> },
+  details: { url: string; method?: string; requestHeaders: Record<string, string> },
   callback: (response: { requestHeaders: Record<string, string> }) => void,
 ) => void;
 
@@ -73,9 +74,9 @@ function headerSession() {
   };
   return {
     session,
-    fire(url: string, requestHeaders: Record<string, string> = {}) {
+    fire(url: string, requestHeaders: Record<string, string> = {}, method = "GET") {
       const cb = vi.fn();
-      listener?.({ url, requestHeaders }, cb);
+      listener?.({ url, method, requestHeaders }, cb);
       return cb.mock.calls[0]?.[0]?.requestHeaders ?? {};
     },
   };
@@ -116,6 +117,44 @@ function analyticsSession() {
 }
 
 describe("installHeaderInjection", () => {
+  it.each(["same", "account", "runtime", "origin", "signed-out"])("fences private request bytes before credential injection when the session is %s", async change => {
+    let scope = { authGeneration: 3, runtimeSlot: "computer-a" };
+    let origin = GATEWAY;
+    let signedIn = true;
+    const original = { ...scope };
+    let listener!: (details: { url: string; requestHeaders: Record<string, string> }, callback: (decision: { requestHeaders: Record<string, string>; cancel?: boolean }) => void) => void;
+    let dispatch!: () => void;
+    const waitForDispatch = new Promise<void>(resolve => { dispatch = resolve; });
+    const forwarded = vi.fn();
+    const token = vi.fn(() => `fixture-owner-${scope.authGeneration}`);
+    const session = { webRequest: { onBeforeSendHeaders: (value: typeof listener) => { listener = value; }, onHeadersReceived: () => {} } };
+    installHeaderInjection(session, token, () => origin, "null", () => signedIn ? scope : null);
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      await waitForDispatch;
+      let decision!: { requestHeaders: Record<string, string>; cancel?: boolean };
+      listener({ url, requestHeaders: Object.fromEntries(new Headers(init?.headers)) }, result => { decision = result; });
+      if (decision.cancel) throw new DOMException("Canceled", "AbortError");
+      forwarded(url, init?.body, decision.requestHeaders);
+      return Response.json({ ok: true });
+    });
+    const api = createApiClient({ baseUrl: GATEWAY, getRuntimeSlot: () => scope.runtimeSlot, fetchFn, session: original });
+    const request = api.post("/api/chats/chat_private/side-chat/turns", { text: "Original owner's private question" });
+    if (change === "account") scope = { ...scope, authGeneration: 4 };
+    if (change === "runtime") scope = { ...scope, runtimeSlot: "computer-b" };
+    if (change === "origin") origin = "https://replacement.matrix.test";
+    if (change === "signed-out") signedIn = false;
+    dispatch();
+    if (change === "same") {
+      await expect(request).resolves.toEqual({ ok: true });
+      expect(forwarded).toHaveBeenCalledWith(expect.stringContaining("runtime=computer-a"), expect.stringContaining("private question"), expect.objectContaining({ Authorization: "Bearer fixture-owner-3" }));
+      expect(Object.keys(forwarded.mock.calls[0]![2]).some(key => key.toLowerCase() === "x-matrix-session")).toBe(false);
+    } else {
+      await expect(request).rejects.toBeInstanceOf(Error);
+      expect(forwarded).not.toHaveBeenCalled();
+      expect(token).not.toHaveBeenCalled();
+    }
+  });
+
   it("sets the trusted Matrix OS referrer for packaged Support widget calls", () => {
     const { session, fire } = headerSession();
     installHeaderInjection(session, () => null, () => GATEWAY, "null");
@@ -167,6 +206,54 @@ describe("installHeaderInjection", () => {
   });
 });
 
+describe("gateway WebSocket Origin", () => {
+  // A private self-hosted gateway refuses browser WebSocket upgrades from an
+  // Origin other than its own shell. The packaged renderer is a file:// page
+  // (Origin "null", which a sandboxed frame on any site can also send) and the
+  // dev renderer is on localhost, so the trusted core names the gateway itself.
+  it("sends the gateway's own origin on renderer WebSockets to the active gateway", () => {
+    const tailnet = "https://matrix.example-tailnet.ts.net";
+    for (const rendererOrigin of ["null", "http://localhost:5173"]) {
+      const { session, fire } = headerSession();
+      installHeaderInjection(session, () => "matrix-token", () => tailnet, rendererOrigin);
+      expect(fire(`wss://matrix.example-tailnet.ts.net/ws/terminal/herdr?id=t1`, { Origin: rendererOrigin })).toEqual({
+        Authorization: "Bearer matrix-token",
+        Origin: tailnet,
+      });
+      expect(fire("ws://matrix.example-tailnet.ts.net:80/ws/terminal/tab", { origin: "null" }).Origin).toBeUndefined();
+    }
+    const plain = headerSession();
+    installHeaderInjection(plain.session, () => null, () => "http://matrix.example-tailnet.ts.net", "null");
+    const headers = plain.fire("ws://matrix.example-tailnet.ts.net/ws/terminal/tab", { origin: "null" });
+    expect(headers).toEqual({ Origin: "http://matrix.example-tailnet.ts.net" });
+  });
+
+  // Review P1 (Greptile, #3530 at bed14b4e4e): the gateway also refuses
+  // state-changing HTTP requests from a foreign browser Origin, so the packaged
+  // renderer's writes (Origin "null") were refused on private self-hosted computers.
+  it("sends the gateway's own origin on renderer writes to the active gateway", () => {
+    const tailnet = "https://matrix.example-tailnet.ts.net";
+    const { session, fire } = headerSession();
+    installHeaderInjection(session, () => "matrix-token", () => tailnet, "null");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(fire(`${tailnet}/api/terminal/herdr/sessions/t1`, { Origin: "null" }, method), method).toEqual({
+        Authorization: "Bearer matrix-token",
+        Origin: tailnet,
+      });
+    }
+  });
+
+  it("leaves reads and other hosts' requests with the renderer's own Origin", () => {
+    const { session, fire } = headerSession();
+    installHeaderInjection(session, () => null, () => GATEWAY, "null");
+    for (const method of ["GET", "HEAD", "OPTIONS"]) {
+      expect(fire(`${GATEWAY}/api/apps`, { Origin: "null" }, method).Origin, method).toBe("null");
+    }
+    expect(fire("wss://evil.example/ws", { Origin: "null" }).Origin).toBe("null");
+    expect(fire("https://evil.example/api/apps", { Origin: "null" }, "POST").Origin).toBe("null");
+  });
+});
+
 describe("installGatewayCors", () => {
   it("permits canonical chat metadata and resumable stream preflights", () => {
     const { session, fire } = corsSession();
@@ -175,7 +262,7 @@ describe("installGatewayCors", () => {
     const allowed = res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]
       .toLowerCase().split(/,\s*/);
     expect(allowed).toEqual(expect.arrayContaining([
-      "x-matrix-chat-metadata", "x-matrix-chat-import-source", "x-matrix-chat-protocol", "last-event-id",
+      "x-matrix-chat-metadata", "x-matrix-chat-import-source", "x-matrix-chat-protocol", "last-event-id", "x-matrix-session",
     ]));
   });
 

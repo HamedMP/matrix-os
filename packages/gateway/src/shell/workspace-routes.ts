@@ -1,3 +1,6 @@
+import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
+import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
+import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import {
@@ -17,6 +20,7 @@ import {
 } from "@matrix-os/contracts";
 import type { Context } from "hono";
 import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
+import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
 import {
   ProjectFenceError,
@@ -43,7 +47,8 @@ const CreateTabSchema = z.object({
     threadId: ThreadIdSchema.optional(),
   }).strict().optional(),
   chatId: CanonicalChatIdSchema.optional(),
-}).strict();
+  managedLaunch: TerminalManagedLaunchSchema.optional(),
+}).strict().refine(input => !input.managedLaunch || (!input.command && !input.agent && !input.chatId));
 const RenameTabSchema = z.object({
   name: SafeDisplayStringSchema,
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -70,6 +75,8 @@ const PasteAssetsSchema = z.object({
 }).strict();
 
 export interface TerminalWorkspaceRouteRuntime {
+  prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
+  completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
   listWorkspaces(): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
@@ -77,6 +84,7 @@ export interface TerminalWorkspaceRouteRuntime {
     name: string;
     cwd: string;
     accessScope?: TerminalTab["accessScope"];
+    nativeHost?: import("@matrix-os/contracts").TerminalNativeHostRef;
     command?: string[];
     agent?: TerminalTab["agent"];
   }): Promise<TerminalTab>;
@@ -136,6 +144,8 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       operation: () => Promise<T>,
     ): Promise<T> {
       if (!options.projectOperationAdmission) return operation();
+      // Herdr terminals (spec 2701) belong to no Matrix project; the owner gate still applies.
+      if (isHerdrTerminalRef({ workspaceId })) return operation();
       const workspace = (await options.runtime.listWorkspaces())
         .find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
@@ -185,10 +195,13 @@ export async function terminalRuntimeRefAccess(
 export function createTerminalWorkspaceRoutes(options: {
   runtime: TerminalWorkspaceRouteRuntime;
   homePath?: string;
+  managedLaunch?: Pick<CanonicalTerminalLaunch, "launch" | "fence" | "fenceWorkspace" | "available">;
   getPrincipal: (context: Context) => RequestPrincipal;
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
   terminalOwnerIds: readonly string[];
   projectOperationAdmission?: LegacyProjectOperationAdmission;
+  /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
+  herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
   chatTerminals?: {
     prepare(principal: RequestPrincipal, chatId: string): Promise<{ runId?: string; cwd?: string }>;
     bind(principal: RequestPrincipal, input: {
@@ -259,6 +272,13 @@ export function createTerminalWorkspaceRoutes(options: {
         ? await options.chatTerminals.prepare(principal, body.chatId)
         : null;
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), workspaceId, "run", async () => {
+        if (body.managedLaunch) {
+          if (!options.managedLaunch || options.getPreviewTerminalOwner?.(c)) return c.json({ tab: await options.runtime.createTab(workspaceId, {
+            tabId: body.tabId, name: body.name, cwd: body.cwd, accessScope: "owner", agent: { providerId: body.managedLaunch.harness },
+            command: terminalNativeOrdinaryCommand(body.managedLaunch),
+          }) }, 201);
+          return c.json({ tab: await options.managedLaunch.launch(principal, workspaceId, { ...body, managedLaunch: body.managedLaunch }) }, 201);
+        }
         const tab = await options.runtime.createTab(workspaceId, {
           ...(body.tabId ? { tabId: body.tabId } : {}),
           name: body.name,
@@ -317,6 +337,7 @@ export function createTerminalWorkspaceRoutes(options: {
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
       const principal = options.getPrincipal(c);
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "run", async () => {
+        options.managedLaunch?.fence(ref);
         await deleteTab(ref);
         return c.body(null, 204);
       });
@@ -352,6 +373,7 @@ export function createTerminalWorkspaceRoutes(options: {
         if (bound.includes(sessionId)) return c.json({ error: "Terminal operation failed" }, 404);
       }
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "run", async () => {
+        if (action.type === "close") options.managedLaunch?.fence(ref);
         await options.runtime.paneAction!(ref, action);
         return c.json({ ok: true });
       });
@@ -376,23 +398,20 @@ export function createTerminalWorkspaceRoutes(options: {
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
       const input = PasteAssetsSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
+      if (isHerdrTerminalRef(ref)) {
+        // Herdr terminals run as the owner on this machine, so a pasted file under
+        // the Matrix home is readable there. Owner only: never preview delegation.
+        const herdr = options.herdrTerminals;
+        if (!herdr || terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed" || !(await herdr.listed(ref))) {
+          return c.json({ error: "Terminal operation failed" }, 404);
+        }
+        return c.json({ assets: await savePasteAssets(options.homePath, input, "") });
+      }
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "write", async () => {
         const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
         const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
         if (!tab) return c.json({ error: "Terminal operation failed" }, 404);
-        const assets = [];
-        for (const asset of input.assets) {
-          const bytes = input.kind === "file" && asset.dataBase64 === "" ? new Uint8Array() : decodeBase64(asset.dataBase64);
-          assets.push(await saveTerminalPasteAsset({
-            homePath: options.homePath!,
-            cwd: tab.cwd,
-            bytes,
-            contentType: asset.mimeType,
-            filename: asset.name,
-            kind: input.kind,
-          }));
-        }
-        return c.json({ assets });
+        return c.json({ assets: await savePasteAssets(options.homePath!, input, tab.cwd) });
       });
     } catch (error) { return requestFailure(c, error); }
   });
@@ -414,6 +433,7 @@ export function createTerminalWorkspaceRoutes(options: {
         if (impact.runningTabs > 0 && !body.confirmTerminate) {
           return c.json({ error: "terminal_termination_confirmation_required", ...impact }, 409);
         }
+        options.managedLaunch?.fenceWorkspace(workspaceId);
         await options.runtime.deleteWorkspace(workspaceId, body);
         return c.body(null, 204);
       });
@@ -421,6 +441,15 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   return app;
+}
+
+async function savePasteAssets(homePath: string, input: z.infer<typeof PasteAssetsSchema>, cwd: string) {
+  const assets = [];
+  for (const asset of input.assets) {
+    const bytes = input.kind === "file" && asset.dataBase64 === "" ? new Uint8Array() : decodeBase64(asset.dataBase64);
+    assets.push(await saveTerminalPasteAsset({ homePath, cwd, bytes, contentType: asset.mimeType, filename: asset.name, kind: input.kind }));
+  }
+  return assets;
 }
 
 function decodeBase64(value: string): Uint8Array {

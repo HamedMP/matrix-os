@@ -1,3 +1,4 @@
+import { randomUUID } from "../random-uuid.js";
 import {
   CollaborativeAppReadinessSchema,
   CollaborativeAppShareSchema,
@@ -37,6 +38,7 @@ const PreflightSchema = z.discriminatedUnion("eligible", [
   }),
 ]);
 const SAFE_UNAVAILABLE = "App collaboration readiness is unavailable.";
+const isShareableStatus = (status: CollaborativeAppReadiness["status"]) => status === "ready" || status === "blocked";
 const CHECKING_POLL_MS = 5_000;
 const MAX_CHECKING_POLLS = 36;
 const SAFE_SHARE_UNAVAILABLE = "App sharing is unavailable. Try again.";
@@ -196,7 +198,7 @@ export function useCollaborativeAppSharing(input: {
         ?? CurrentRegistrationSchema.parse(await input.api.get(`${path}/registration`)).registrationIncarnation;
       const response = await input.api.post(`${path}/check`, {
         organizationId: parsed.organizationId,
-        clientRequestId: parsed.clientRequestId ?? crypto.randomUUID(),
+        clientRequestId: parsed.clientRequestId ?? randomUUID(),
         expectedRegistrationIncarnation,
       });
       const next = CollaborativeAppReadinessSchema.parse(response);
@@ -215,16 +217,35 @@ export function useCollaborativeAppSharing(input: {
     ? phase
     : currentReadiness?.status ?? (safeMessage ? "failed" : "idle");
 
+  /** Deletes one known share by its own revisions; null when that failed. */
+  const revokeShare = useCallback(async (target: CollaborativeAppShare): Promise<CollaborativeAppShare | null> => {
+    if (!path || !input.api.delete) return null;
+    try {
+      return CollaborativeAppShareSchema.parse(await input.api.delete(path.replace(/\/readiness$/, "/share"), {
+        clientRequestId: randomUUID(),
+        expectedShareRevision: target.shareRevision,
+        expectedBindingRevision: target.bindingRevision,
+      }));
+    } catch (error: unknown) {
+      console.warn("[collaborative-app-share] revoke after cancel failed", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  }, [input.api, path]);
+
   const createShare = useCallback(async (rawInput: {
     organizationId: string;
     clientRequestId?: string;
-  }): Promise<CollaborativeAppShare | null> => {
+  }, options: {
+    /** Re-checked after preflight; returning false stops before the share mutation. */
+    shouldContinue?: () => boolean;
+  } = {}): Promise<CollaborativeAppShare | null> => {
     const generation = ++shareGeneration.current;
     setActionState("sharing");
     setActionMessage(null);
     try {
       const parsed = CreateShareInputSchema.parse(rawInput);
-      if (!path || currentReadiness?.status !== "ready") throw new Error("ReadinessUnavailable");
+      // ENG-579: a completed check shares; `blocked` (not collaborative) opens view-only for members.
+      if (!path || !currentReadiness || !isShareableStatus(currentReadiness.status)) throw new Error("ReadinessUnavailable");
       const sharePath = path.replace(/\/readiness$/, "/share");
       const preflight = PreflightSchema.parse(await input.api.post(`${sharePath}/preflight`, {
         organizationId: parsed.organizationId,
@@ -232,15 +253,31 @@ export function useCollaborativeAppSharing(input: {
         expectedBuildId: currentReadiness.build.buildId,
       }));
       if (!preflight.eligible) throw new Error(`SharePreflight:${preflight.reason}`);
+      if (options.shouldContinue && !options.shouldContinue()) {
+        if (shareGeneration.current === generation) setActionState("idle");
+        return null;
+      }
       const next = preflight.existingShare ?? CollaborativeAppShareSchema.parse(await input.api.post(sharePath, {
         organizationId: parsed.organizationId,
-        clientRequestId: parsed.clientRequestId ?? crypto.randomUUID(),
+        clientRequestId: parsed.clientRequestId ?? randomUUID(),
         expectedResourceRevision: preflight.resourceRevision,
         expectedReadinessRevision: currentReadiness.revision,
         readinessId: preflight.readinessId,
         buildId: preflight.buildId,
         confirmationToken: preflight.confirmationToken,
       }));
+      // Cancelled while the share request was in flight: revoke exactly the share
+      // just created (its own revisions; the hook's snapshot is still stale here).
+      if (options.shouldContinue && !options.shouldContinue() && !preflight.existingShare) {
+        const revoked = await revokeShare(next);
+        if (shareGeneration.current === generation) {
+          setShare(revoked ?? next);
+          setShareKnown(revoked !== null);
+          setActionState(revoked ? "idle" : "failed");
+          if (!revoked) setActionMessage("Sharing could not be stopped. Refresh and try again.");
+        }
+        return null;
+      }
       if (shareGeneration.current !== generation) return null;
       setShare(next);
       setShareKnown(true);
@@ -254,7 +291,7 @@ export function useCollaborativeAppSharing(input: {
       }
       return null;
     }
-  }, [currentReadiness, input.api, path]);
+  }, [currentReadiness, input.api, path, revokeShare]);
 
   const stopShare = useCallback(async (clientRequestId?: string): Promise<CollaborativeAppShare | null> => {
     const generation = ++shareGeneration.current;
@@ -265,7 +302,7 @@ export function useCollaborativeAppSharing(input: {
       const next = CollaborativeAppShareSchema.parse(await input.api.delete(
         path.replace(/\/readiness$/, "/share"),
         {
-          clientRequestId: clientRequestId ?? crypto.randomUUID(),
+          clientRequestId: clientRequestId ?? randomUUID(),
           expectedShareRevision: share.shareRevision,
           expectedBindingRevision: share.bindingRevision,
         },
@@ -294,7 +331,9 @@ export function useCollaborativeAppSharing(input: {
     safeMessage,
     actionState,
     actionMessage,
-    canShare: readinessRequestKey === requestKey && phase === "idle" && currentReadiness?.status === "ready",
+    canShare: readinessRequestKey === requestKey && phase === "idle" && !!currentReadiness && isShareableStatus(currentReadiness.status),
+    /** The current build passed every collaborative gate: members can edit, not only view. */
+    collaborative: readinessRequestKey === requestKey && currentReadiness?.status === "ready",
     refresh,
     refreshShare,
     recheck,

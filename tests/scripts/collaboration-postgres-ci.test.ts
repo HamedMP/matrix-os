@@ -7,7 +7,8 @@ import { parse } from "yaml";
 import { collaborationPostgresFiles, runCollaborationPostgres } from "../../scripts/ci/collaboration-postgres.mjs";
 
 const roots: string[] = [];
-const anchors = ["tests/gateway/personal-sync-share-inventory-postgres.test.ts",
+const anchors = ["tests/gateway/owner-database-chat-foundation-postgres.test.ts",
+  "tests/gateway/personal-sync-share-inventory-postgres.test.ts",
   "tests/platform/collaboration-cutover-postgres.test.ts", "tests/platform/organization-authority-postgres.test.ts"];
 const factory = `createReal${"Collaboration"}TestDatabase`;
 function put(root: string, file: string, source: string) {
@@ -42,7 +43,9 @@ describe("collaboration PostgreSQL CI inventory", () => {
     const files = collaborationPostgresFiles(process.cwd());
     expect(files.length).toBeGreaterThanOrEqual(39);
     expect(files).toContain("tests/platform/collaboration-registration-recovery.test.ts");
+    expect(files).toContain("tests/gateway/owner-database-chat-foundation-postgres.test.ts");
     expect(files).toContain("tests/gateway/direct-resource-policy-postgres.test.ts");
+    expect(files).toContain("tests/gateway/chat-native-scheduled-postgres.test.ts");
     expect(files).toContain("tests/platform/platform-migration-revision-db.test.ts");
     expect(files).toEqual([...files].sort());
   });
@@ -153,16 +156,29 @@ describe("required collaboration PostgreSQL workflow", () => {
   it("retains required jobs, exact-source checkout and all commands within measured bounded qualification windows", () => {
     const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8")); const job = workflow.jobs["funded-postgres"];
     expect(job.needs).toBe("changes");
-    expect(job["timeout-minutes"]).toBeGreaterThanOrEqual(20);
+    // Run44769544317 reached the final bounded runner at23m17, then the25m
+    // job deadline killed passing assertions. Preserve its full240s aggregate
+    // allowance plus120s for reports/cleanup; no suite deadline is relaxed.
+    const observedPreQualificationSeconds = 23 * 60 + 17;
+    expect(job["timeout-minutes"] * 60).toBeGreaterThanOrEqual(observedPreQualificationSeconds + 240 + 120);
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
     expect(job.if).not.toMatch(/dedicated|ci-backend/);
     expect(job.steps[0].with.ref).toBe("${{ needs.changes.outputs.source_sha }}");
     const fundedTestSteps = job.steps.filter((step: { run?: string }) => step.run?.includes("pnpm exec vitest run"));
     expect(fundedTestSteps.length).toBeGreaterThanOrEqual(6);
     expect(new Set(fundedTestSteps.map((step: { run?: string }) => step.run)).size).toBe(fundedTestSteps.length);
+    const routine = workflow.jobs["routine-postgres"];
+    const routineTestSteps = routine.steps.filter((step: { run?: string }) => step.run?.includes("pnpm exec vitest run"));
     for (const suite of ["deployed-v9-schema-postgres", "routine-fencing-postgres", "routine-process-postgres"]) {
-      expect(fundedTestSteps.filter((step: { run?: string }) => step.run?.includes(`tests/gateway/bots/${suite}.test.ts`))).toHaveLength(1);
+      expect(fundedTestSteps.some((step: { run?: string }) => step.run?.includes(`tests/gateway/bots/${suite}.test.ts`))).toBe(false);
+      expect(routineTestSteps.filter((step: { run?: string }) => step.run?.includes(`tests/gateway/bots/${suite}.test.ts`))).toHaveLength(1);
     }
+    expect(routine.needs).toBe(job.needs);
+    expect(routine.if).toBe(job.if);
+    expect(routine.services).toEqual(job.services);
+    expect(routine.env).toEqual(job.env);
+    expect(routine.steps.slice(0, 6)).toEqual(job.steps.slice(0, 6));
+    expect(workflow.jobs["ci-results"].needs).toContain("routine-postgres");
     expect(fundedTestSteps[5].run).toContain("tests/gateway/browser-approval-repository.test.ts --maxWorkers=1 --no-file-parallelism");
     expect(job.steps.find((step: { name?: string }) => step.name === "Build test prerequisites once").run).toBe("bun run test:prepare");
     const collaboration = workflow.jobs["collaboration-postgres"];

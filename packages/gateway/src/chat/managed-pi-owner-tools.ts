@@ -1,9 +1,13 @@
 /** Gateway-only owner tools. No recipe identity or bearer reaches the Pi worker. */
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { GoogleCollectionClientDependencies } from "../google-data/runtime/collection-client.js";
+import type { GoogleProcessingClaim } from "../google-data/runtime/envelope.js";
 import { SharedBrowserError, type SharedBrowserBroker, type SharedBrowserBinding } from "../shared-browser/broker.js";
+import { sharedBrowserFailureResult } from "../shared-browser/action-failure.js";
 import type { BotToolCapability, BotToolRequest, BotToolResult, CanonicalChatApprovalDecision, CanonicalOwnerScope } from "@matrix-os/contracts";
 import type { BotIntegrationClient, BotIntegrationConnection } from "../bots/integration-client.js";
-import { BotBrokerActionError } from "../bots/broker-actions.js";
+import { BotBrokerActionError, BotBrokerToolEffectUnknownError } from "../bots/broker-actions.js";
 import type { ManagedPiRuntimeBinding } from "../bots/runtime-registry.js";
 import { getService } from "../integrations/registry.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
@@ -19,16 +23,16 @@ const MAX_RUNS = 64;
 const MAX_ACTIONS = 60;
 const MAX_RESULT_BYTES = 192 * 1024;
 const HUMAN_WAIT_MS = 10 * 60_000;
-type Submit = { owner: CanonicalOwnerScope; chatId: string; runId: string; approvalId: string; decision: CanonicalChatApprovalDecision; clientRequestId: string; platformApprovalProof?: string };
+type Submit = { owner: CanonicalOwnerScope; chatId: string; runId: string; approvalId: string; decision: CanonicalChatApprovalDecision; clientRequestId: string; platformApprovalProof?: string; actionDigest?: string };
 type McpControl = ReturnType<typeof createClaudeCustomMcpApprovalControl>;
-type Prepared = { args: string; account?: BotIntegrationConnection; receipt?: string };
+type Prepared = { args: string; account?: BotIntegrationConnection; receipt?: string; googleClaim?: GoogleProcessingClaim };
 interface Run {
   binding: ManagedPiRuntimeBinding;
   emit(event: CanonicalProviderRunEvent): void;
   controller: AbortController;
   prepared: Map<string, Prepared>; // <=60 actions, erased on close.
   seen: Set<string>; // <=60 actions, erased on close.
-  pending?: { id: string; expiresAt: number; resolve(decision: CanonicalChatApprovalDecision): void };
+  pending?: { id: string; expiresAt: number; actionDigest?: string; resolve(decision: CanonicalChatApprovalDecision, proof?: string): void };
   mcp?: McpControl;
   mcpInitialization?: Promise<McpControl>;
   revoking?: Promise<boolean>;
@@ -52,13 +56,16 @@ export function createManagedPiOwnerTools(deps: {
   approvals?: CustomMcpApprovalClient;
   sharedBrowser?: SharedBrowserBroker;
   githubDeveloper?: boolean;
+  authorizeExternalEgress?(binding: ManagedPiRuntimeBinding, signal: AbortSignal): Promise<void>;
+  googleCollection?: { prepare(binding: ManagedPiRuntimeBinding, accountId: string, signal: AbortSignal,
+    requestConsent: GoogleCollectionClientDependencies['requestConsent'], actionId: string): Promise<GoogleProcessingClaim> };
 }) {
   const runs = new Map<string, Run>(); // capacity64, close on terminal/cancel; run deadline bounds lifetime.
   const capabilities: BotToolCapability[] = [
     ...(deps.githubDeveloper ? ["github.developer"] as const : []),
     ...(deps.sharedBrowser ? ["browser.action"] as const : []),
     ...(deps.integrations ? ["integration.inventory", "integration.describe", "integration.call"] as const : []),
-    ...(deps.mcp && deps.approvals ? ["mcp.inventory", "mcp.describe", "mcp.call"] as const : []),
+    ...(deps.mcp && deps.approvals ? ["mcp.inventory", "mcp.describe", "mcp.search", "mcp.call"] as const : []),
   ];
   const browserBinding = (binding: ManagedPiRuntimeBinding): SharedBrowserBinding => ({ ownerId: binding.ownerId, chatId: binding.chatId, runId: binding.runId, harness: "pi" });
   function revoke(run: Run): Promise<boolean> {
@@ -116,25 +123,50 @@ export function createManagedPiOwnerTools(deps: {
     return reviewed;
   }
   async function ask(run: Run, request: BotToolRequest, selected: Pick<BotIntegrationConnection, "label" | "connectionId">, signal: AbortSignal, title = "Allow this connected service action?"): Promise<void> {
-    const description = `Account ${selected.label} (${selected.connectionId})\n${JSON.stringify(request.args)}`;
+    await askOwner(run, title, `Account ${selected.label} (${selected.connectionId})\n${JSON.stringify(request.args)}`, signal);
+  }
+  async function askOwner(run: Run, title: string, description: string, signal: AbortSignal, actionDigest?: string): Promise<string | undefined> {
     if (description.length > 4000 || run.pending) throw new BotBrokerActionError("invalid_arguments");
     const id = randomUUID();
-    await new Promise<void>((resolve, reject) => {
-      const finish = (approved: boolean, decision: CanonicalChatApprovalDecision) => {
+    return new Promise<string | undefined>((resolve, reject) => {
+      const finish = (approved: boolean, decision: CanonicalChatApprovalDecision, proof?: string) => {
         if (run.pending?.id !== id) return;
         run.pending = undefined; clearTimeout(timer); signal.removeEventListener("abort", abort);
         run.emit(CanonicalProviderRunEventSchema.parse({ type: "approval.resolved", approvalId: id, decision }));
-        if (approved) resolve(); else reject(new BotBrokerActionError("denied"));
+        if (approved) resolve(proof); else reject(new BotBrokerActionError("denied"));
       };
       const abort = () => finish(false, "cancel");
       const expiresAt = Date.now() + HUMAN_WAIT_MS;
       const timer = setTimeout(abort, HUMAN_WAIT_MS); timer.unref?.();
-      run.pending = { id, expiresAt, resolve: decision => finish(decision === "approve", decision) };
+      run.pending = { id, expiresAt, actionDigest, resolve: (decision, proof) => finish(decision === "approve", decision, proof) };
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) { abort(); return; }
       run.emit(CanonicalProviderRunEventSchema.parse({ type: "approval.requested", approvalId: id,
-        title, safeDescription: description, risk: "high", allowedDecisions: ["approve", "decline", "cancel"] }));
+        title, safeDescription: description, risk: "high", ...(actionDigest ? { actionDigest } : {}), allowedDecisions: ["approve", "decline", "cancel"] }));
     });
+  }
+  async function prepareGoogleConsent(binding: ManagedPiRuntimeBinding, run: Run, selected: BotIntegrationConnection,
+    actionId: string, signal: AbortSignal, allowPrompt: boolean): Promise<GoogleProcessingClaim> {
+    if (!deps.googleCollection) throw new BotBrokerActionError("unavailable");
+    return deps.googleCollection.prepare(binding, selected.connectionId, signal, async (notice, consentSignal) => {
+      if (!allowPrompt) throw new BotBrokerActionError("not_granted");
+      const { disclosure, expiresAt } = notice;
+      const kinds = { 'gmail-metadata': 'Email details', 'gmail-content': 'Email contents',
+        'gmail-attachments': 'Attachments', 'google-derived-context': 'Saved email context' };
+      const seconds = disclosure.retention.maxAgeSeconds;
+      const unit = seconds % 86400 === 0 ? [seconds / 86400, "day"] as const
+        : seconds % 3600 === 0 ? [seconds / 3600, "hour"] as const
+          : seconds % 60 === 0 ? [seconds / 60, "minute"] as const : [seconds, "second"] as const;
+      const duration = `${unit[0]} ${unit[1]}${unit[0] === 1 ? "" : "s"}`;
+      const description = [`Account: ${selected.label}`, `Purpose: ${disclosure.purpose}`,
+        `Recipients: ${disclosure.recipients.map(recipient => `${recipient.name} (${recipient.role})`).join(", ")}`,
+        `Data: ${disclosure.dataKinds.map(kind => kinds[kind]).join(", ")}`,
+        `Retention: up to ${duration}`, `Permission expires: ${expiresAt}`,
+        'This permission is separate from connecting Gmail.'].join("\n");
+      const proof = await askOwner(run, "Allow this AI to use Gmail data?", description, consentSignal, notice.actionDigest);
+      if (!proof) throw new BotBrokerActionError("denied");
+      return { platformApprovalProof: proof };
+    }, actionId);
   }
   async function prepare(binding: ManagedPiRuntimeBinding, request: BotToolRequest, callerSignal: AbortSignal): Promise<void> {
     const { run, permissionMode, signal } = await live(binding, callerSignal);
@@ -148,10 +180,18 @@ export function createManagedPiOwnerTools(deps: {
       const action = await actionFor(binding, request.args, permissionMode, signal);
       if (action.risk !== "read" && permissionMode !== "full_access") throw new BotBrokerActionError("denied");
       prepared.account = await account(binding, request.args, signal);
-      if (action.risk !== "read") await ask(run, request, prepared.account, signal);
+      if (action.risk !== "read") await askOwner(run, "Allow this connected service action?", `Account ${prepared.account.label} (${prepared.account.connectionId})\n${JSON.stringify(request.args)}`, signal);
+      if (prepared.account.service === "gmail") {
+        // Human interaction belongs to the broker's bounded approval preflight,
+        // before its short external dispatch deadline and effect checkpoint.
+        prepared.googleClaim = structuredClone(await prepareGoogleConsent(binding, run, prepared.account, request.args.action, signal, true));
+      }
     } else if (request.capability === "mcp.call") {
       if (permissionMode !== "full_access" || !deps.approvals) throw new BotBrokerActionError("denied");
+      // Approval preparation itself forwards tool arguments to the control plane.
+      await deps.authorizeExternalEgress?.(binding, signal);
       const control = await initializeMcp(run);
+      await deps.authorizeExternalEgress?.(binding, signal);
       prepared.receipt = await new Promise<string | undefined>((resolve, reject) => {
         const abort = () => { signal.removeEventListener("abort", abort); control.onToolPermissionCancel(request.toolCallId); reject(new BotBrokerActionError("denied")); };
         signal.addEventListener("abort", abort, { once: true });
@@ -220,13 +260,17 @@ export function createManagedPiOwnerTools(deps: {
       if (!prepared || prepared.args !== JSON.stringify(request.args)) throw new BotBrokerActionError("denied");
       if (request.capability === "browser.action") {
         if (permissionMode !== run.browserPermissionMode || !run.browserRegistered || !deps.sharedBrowser) throw new BotBrokerActionError("not_granted");
-        try { return text(await deps.sharedBrowser.execute(browserBinding(binding), request.args, signal)); }
+        const sharedBinding = browserBinding(binding);
+        try { await deps.authorizeExternalEgress?.(binding, signal); return text(await deps.sharedBrowser.execute(sharedBinding, request.args, signal)); }
         catch (error: unknown) {
-          if (error instanceof SharedBrowserError && !error.dispatched && error.code === "tab_limit") {
-            return text({ success: false, content: error.message, automation: deps.sharedBrowser.status() });
-          }
-          if (error instanceof SharedBrowserError && !error.dispatched && ["observe_again", "browser_changed", "browser_busy"].includes(error.code)) {
-            return text({ success: false, content: "Browser control changed. Wait for the owner to resume, then take a fresh snapshot; never replay the refused action.", automation: deps.sharedBrowser.status() });
+          const failure = sharedBrowserFailureResult(error, sharedBinding, deps.sharedBrowser, { includeUnavailable: true });
+          if (failure) {
+            const result = text(failure);
+            // The driver can lose a later command's acknowledgement after an earlier mutation.
+            if (error instanceof SharedBrowserError && error.code === "browser_unavailable") {
+              throw new BotBrokerToolEffectUnknownError(result);
+            }
+            return result;
           }
           if (error instanceof SharedBrowserError && error.code === "run_unavailable" && !error.dispatched) throw new BotBrokerActionError("stale_generation");
           throw error;
@@ -244,11 +288,35 @@ export function createManagedPiOwnerTools(deps: {
         if (!prepared.account || selected.connectionId !== prepared.account.connectionId || selected.label !== prepared.account.label) throw new BotBrokerActionError("not_granted");
         const action = await actionFor(binding, request.args, permissionMode, signal);
         await live(binding, signal);
+        let processingClaim: GoogleProcessingClaim | undefined;
+        if (selected.service === "gmail") {
+          if (!prepared.googleClaim) throw new BotBrokerActionError("not_granted");
+          // Revalidate the exact live policy before collection. A revoked/stale grant
+          // fails closed here; another human wait must start a fresh preflight.
+          processingClaim = await prepareGoogleConsent(binding, run, selected, request.args.action, signal, false);
+          const { collectionExpiresAt: originalExpiry, ...originalGrant } = prepared.googleClaim;
+          const { collectionExpiresAt: currentExpiry, ...currentGrant } = processingClaim;
+          if (!isDeepStrictEqual(originalGrant, currentGrant)
+            || !Number.isFinite(Date.parse(originalExpiry)) || !Number.isFinite(Date.parse(currentExpiry))) {
+            throw new BotBrokerActionError("not_granted");
+          }
+          processingClaim.collectionExpiresAt = new Date(Math.min(Date.parse(originalExpiry), Date.parse(currentExpiry))).toISOString();
+          if (Date.parse(processingClaim.collectionExpiresAt) <= Date.now()) throw new BotBrokerActionError("not_granted");
+          const afterConsent = await live(binding, signal);
+          await actionFor(binding, request.args, afterConsent.permissionMode, signal);
+          const afterAccount = await account(binding, request.args, signal);
+          if (afterAccount.connectionId !== selected.connectionId || afterAccount.label !== selected.label) throw new BotBrokerActionError("not_granted");
+          const finalAuthority = await live(binding, signal);
+          if (action.risk !== "read" && finalAuthority.permissionMode !== "full_access") throw new BotBrokerActionError("denied");
+        }
+        if (selected.service !== "gmail") await deps.authorizeExternalEgress?.(binding, signal);
         return text(await deps.integrations!.call(binding.ownerId, { service: request.args.service, action: request.args.action,
-          label: selected.label, params: request.args.params, read: action.risk === "read" }, signal));
+          label: selected.label, connectionId: selected.connectionId, params: request.args.params, read: action.risk === "read",
+          ...(processingClaim ? { processingClaim } : {}) }, signal));
       }
       if (request.capability === "mcp.inventory") return text(await deps.mcp!.inventory(binding.ownerId, signal));
       if (request.capability === "mcp.describe") return text(await deps.mcp!.describe(binding.ownerId, request.args.serverId, signal));
+      if (request.capability === "mcp.search") return text(await deps.mcp!.search(binding.ownerId, request.args, signal));
       if (request.capability === "mcp.call") {
         if (permissionMode !== "full_access" || !run.generation) throw new BotBrokerActionError("denied");
         const evidence = botToolDisplayInput("mcp_call", request.args);
@@ -262,6 +330,7 @@ export function createManagedPiOwnerTools(deps: {
           for (const event of mapBotEvent({ type: "tool_progress", toolCallId: request.toolCallId, capability: request.capability,
             phase: "updated", display: { ...evidence.display, ...output } }, { toolOutputKey: deps.toolOutputKey })) run.emit(event);
         } : undefined;
+        await deps.authorizeExternalEgress?.(binding, signal);
         return text(await deps.mcp!.call(binding.ownerId, { ...request.args, runId: binding.runId,
           ...(prepared.receipt ? { approvalReceipt: prepared.receipt } : {}) }, signal, ...(onProgress ? [onProgress] as const : [] as const)));
       }
@@ -277,7 +346,10 @@ export function createManagedPiOwnerTools(deps: {
           run.pending.resolve("cancel");
           throw new BotBrokerActionError("denied");
         }
-        run.pending.resolve(input.decision); return;
+        if (run.pending.actionDigest && input.decision === "approve"
+          && (input.actionDigest !== run.pending.actionDigest || !input.platformApprovalProof))
+          throw new BotBrokerActionError("denied");
+        run.pending.resolve(input.decision, input.platformApprovalProof); return;
       }
       if (!run.mcp) throw new BotBrokerActionError("denied");
       await run.mcp.submit(input.approvalId, input.decision, { chatId: input.chatId, clientRequestId: input.clientRequestId, platformApprovalProof: input.platformApprovalProof });

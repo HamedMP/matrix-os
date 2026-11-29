@@ -1,6 +1,8 @@
-import type { CanonicalChatClientAdmission } from "@matrix-os/ui";
 "use client";
-import { browserPermissionRequest, type BrowserPermissionChoice } from "@matrix-os/contracts";
+import type { CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
+import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
+import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
 
 import {
   generatedChatTitle,
@@ -20,6 +22,7 @@ import {
   type CanonicalSubmitChatInputRequest,
   type CanonicalChatDetailResponse,
   canonicalChatApprovals,
+  canonicalChatDisplayedIncomingSeq,
   canonicalChatExecutionControls,
 } from "@matrix-os/contracts";
 import {
@@ -29,6 +32,7 @@ import {
   useCanonicalChatStopRecovery,
   applyCanonicalChatContent,
   type CanonicalChatEventConnectionState,
+  type CanonicalChatInvalidation,
 } from "@matrix-os/ui";
 import { useShellChatNavigation } from "./useChatNavigation";
 import { useUnreadChatNavigation } from "./useUnreadChatNavigation";
@@ -43,15 +47,53 @@ import {
   canonicalShellChatFailureMessage,
   isDefinitiveCanonicalChatRejection,
 } from "@/lib/canonical-chat-client";
-import { projectCanonicalTranscript } from "@/lib/canonical-chat-terminal-notices";
-import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED } from "@matrix-os/ui";
-import { admitShellChatTurn } from "./canonical-chat-turn-admission";
+import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
+import { canonicalTranscriptWithPendingSend, nextPendingCanonicalSend, optimisticCanonicalSendParts, type PendingCanonicalSend } from "./canonical-chat-pending-send";
+import { admitShellChatTurn, advanceChatRecordForRoutineReceipts } from "./canonical-chat-turn-admission";
 
 const ACTIVE_RUN_FALLBACK_POLL_MS = 2_000;
 const EVENT_INVALIDATION_COALESCE_MS = 200;
 
 function requestId(): string {
-  return `req_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+  return `req_${randomUUID().replaceAll("-", "")}`;
+}
+
+// Events that can add, move, remove or reclassify a Chat. Run, queue and
+// interaction events only change a Chat's state, which the shared list carries.
+const CHAT_MEMBERSHIP_EVENTS: ReadonlySet<string> = new Set([
+  "chat.created", "chat.updated", "chat.deleted", "chat.user_state_updated",
+  "migration.completed", "bot.created", "bot.authority.changed",
+]);
+
+export function isChatMembershipEvent(event: CanonicalChatInvalidation): boolean {
+  return event.type === "chat.full_refresh" || CHAT_MEMBERSHIP_EVENTS.has(event.eventType);
+}
+
+// Events that start or end a run or change what it waits on. Streamed run text
+// (run.activity, run.message) leaves the status unchanged.
+const CHAT_RUN_STATUS_EVENTS: ReadonlySet<string> = new Set([
+  "turn.accepted", "queue.claimed", "run.completed", "run.failed", "run.aborted",
+  "interaction.requested", "interaction.resolved",
+]);
+
+export function isChatRunStatusEvent(event: CanonicalChatInvalidation): event is Extract<CanonicalChatInvalidation, { type: "chat.changed" }> {
+  return event.type === "chat.changed" && CHAT_RUN_STATUS_EVENTS.has(event.eventType);
+}
+
+// The newest run status changes, each tagged with its own revision so a consumer
+// can act only on changes after the last revision it handled.
+const MAX_RUN_STATUS_CHANGES = 32;
+
+export type ChatRunStatusChanges = {
+  revision: number;
+  changes: readonly { revision: number; chatId: string }[];
+};
+
+export function appendChatRunStatusChange(previous: ChatRunStatusChanges | undefined, chatId: string | null): ChatRunStatusChanges {
+  const base = previous ?? { revision: 0, changes: [] };
+  if (chatId === null) return base;
+  const revision = base.revision + 1;
+  return { revision, changes: [...base.changes, { revision, chatId }].slice(-MAX_RUN_STATUS_CHANGES) };
 }
 
 function conversationMeta(record: ChatNavigationRecord) {
@@ -67,15 +109,17 @@ function conversationMeta(record: ChatNavigationRecord) {
   };
 }
 
-function canUseProjectSkillRoot(detail: CanonicalChatDetailResponse | null): boolean {
+function projectSkillRootAvailability(detail: CanonicalChatDetailResponse | null): boolean | "pending" {
   if (!detail?.record.projectId || detail.record.chat.collaboration?.mode === "shared") return false;
   const activeRunId = detail.record.activeRun?.runId;
   if (activeRunId) {
     const root = detail.runs.find(run => run.id === activeRunId)?.executionRoot;
-    if (root?.kind !== "project" || root.projectId !== detail.record.projectId) return false;
+    // The active-run record can arrive before the run and its checkout projection.
+    if (!root) return "pending";
+    if (root.kind !== "project" || root.projectId !== detail.record.projectId) return false;
   }
   const latestRoot = detail.runs.at(-1)?.executionRoot;
-  return !latestRoot || latestRoot.kind === "project";
+  return !latestRoot || (latestRoot.kind === "project" && latestRoot.projectId === detail.record.projectId);
 }
 
 function collaborationViewFromLocation(pathname: string, search = ""): ChatCollaborationView | null {
@@ -128,6 +172,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 } = {}): ChatState {
   const [mentionRequests] = useState(createChatMentionRequestTracker);
   const [admissions] = useState(createCanonicalChatAdmissionTracker);
+  // The message being sent, shown from the moment it is sent.
+  const [pendingSend, setPendingSend] = useState<PendingCanonicalSend | null>(null);
+  // Each New Chat starts a draft session; a draft send shows only in its own.
+  const [draftSession, setDraftSession] = useState(0);
+  const draftSessionRef = useRef(0);
   const [gatewayUrl] = useState(getGatewayUrl);
   const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl }), [gatewayUrl]);
   const eventSource = useMemo(() => createSharedCanonicalChatEventSource({
@@ -188,6 +237,21 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     eventSource.connectionState(),
   );
   const [botEventRevision, setBotEventRevision] = useState(0);
+  // Bumps only when a Chat may have been added, moved, removed or reclassified, so scoped reads can refresh.
+  const [chatChangeRevision, setChatChangeRevision] = useState(0);
+  // Retain the newest 500 read mutations, scoped to the verified owner/runtime.
+  // Older paged rows are not inserted into the global navigation window.
+  const [readUpdates, setReadUpdates] = useState<{ identity: string; records: ChatNavigationRecord[] }>({ identity: navigationIdentity, records: [] });
+  const rememberReadState = useCallback((record: ChatNavigationRecord) => {
+    if (!isCurrent() || !record.readState) return;
+    setReadUpdates(previous => {
+      const records = previous.identity === navigationIdentity ? previous.records : [];
+      const known = records.find(item => item.chat.id === record.chat.id);
+      const latest = known ? mergeChatReadState(known, record) : record;
+      return { identity: navigationIdentity, records: [...records.filter(item => item.chat.id !== record.chat.id).slice(-499), latest] };
+    });
+  }, [navigationIdentity, isCurrent]);
+  const [chatRunStatusChange, setChatRunStatusChange] = useState<ChatRunStatusChanges>(() => appendChatRunStatusChange(undefined, null));
   const [composerDraftRequest, setComposerDraftRequest] = useState<{ id: number; text: string; merge?: boolean } | null>(null);
   // One active input attempt per hook; bounded and retained for ambiguous retries.
   const inputAttempt = useRef<{ key: string; clientRequestId: string; inFlight: boolean } | null>(null);
@@ -211,12 +275,16 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 
   useEffect(() => {
     if (previousNavigationIdentity.current === navigationIdentity) return;
+    const initialAuthorityResolved = previousComposerIdentity.current.scope === undefined && navigationScope !== undefined;
     previousNavigationIdentity.current = navigationIdentity;
     detailRequestGeneration.current += 1;
     activeChatIdRef.current = activeChatId;
     detailRef.current = null;
     setDetail(null);
-    setSelectedCollaborationView(null);
+    // Startup sign-in must not erase a deep link. Re-read the validated URL so
+    // an intervening New Chat wins; switching verified viewers still clears it.
+    setSelectedCollaborationView(initialAuthorityResolved && typeof window !== "undefined"
+      ? collaborationViewFromLocation(window.location.pathname, window.location.search) : null);
     setSafeError(null);
     inputAttempt.current = null;
     draftSendAttempt.current = null;
@@ -226,7 +294,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       previousComposerIdentity.current = composerIdentity;
       setComposerDraftRequest(null);
     }
-  }, [navigationIdentity, activeChatId, composerIdentity]);
+  }, [navigationIdentity, activeChatId, composerIdentity, navigationScope]);
 
   useEffect(() => {
     const synchronizeFromHistory = () => {
@@ -259,7 +327,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 
   const loadList=useCallback(async()=>{if (!isCurrent()) return; refreshUnread(); await navigation.store?.refresh();},[navigation.store, refreshUnread, isCurrent]);
 
-  const loadDetail = useCallback(async (chatId: string) => {
+  const loadDetail = useCallback(async (chatId: string, onFailure?: (error: unknown) => void) => {
     if (!isCurrent()) return null;
     const generation = ++detailRequestGeneration.current;
     try {
@@ -290,6 +358,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       }
       console.warn("[canonical-chat] Shell detail unavailable:", error instanceof Error ? error.name : "UnknownError");
       setDetailError({ scope: navigationIdentity, chatId, notFound: error instanceof CanonicalShellChatRequestError && error.status === 404 });
+      onFailure?.(error);
       return null;
     }
   }, [client, navigationIdentity, isCurrent]);
@@ -321,11 +390,23 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   }, [eventSource]);
 
   useEffect(() => {
-    const selectedRefresh = createCanonicalChatRefresh(async () => (
-      !activeChatId || Boolean(await loadDetail(activeChatId))
-    ));
+    const selectedRefresh = createCanonicalChatRefresh(async () => {
+      if (!activeChatId || !isCurrent() || activeChatIdRef.current !== activeChatId) return true;
+      let retry = true;
+      const snapshot = await loadDetail(activeChatId, error => {
+        if (error instanceof CanonicalShellChatRequestError && error.status >= 400 && error.status < 500) {
+          retry = error.status === 408 || error.status === 429;
+        }
+      });
+      return Boolean(snapshot) || !retry;
+    });
     const subscription = eventSource.subscribe((event) => {
       if (!isCurrent()) return;
+      if (isChatMembershipEvent(event)) setChatChangeRevision((revision) => (revision + 1) % 1_000_000);
+      if (isChatRunStatusEvent(event)) {
+        const { chatId } = event;
+        setChatRunStatusChange((previous) => appendChatRunStatusChange(previous, chatId));
+      }
       admissions.invalidate(navigationIdentity, event.type === "chat.changed" ? event.chatId : undefined);
       if (event.type === "chat.changed" && event.chatId === activeChatId
         && /^(?:interaction\.|bot\.)/.test(event.eventType)) {
@@ -356,11 +437,14 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       }
 
     });
+    // Subscribe first. Admission may have missed events received in the draft view.
+    if (activeChatId) selectedRefresh.schedule();
+    else setDetail(null);
     return () => {
       subscription.dispose();
       selectedRefresh.dispose();
     };
-  }, [activeChatId, eventSource, loadDetail, loadList, setRecords, refreshUnread, navigation.store, isCurrent]);
+  }, [activeChatId, eventSource, loadDetail, setRecords, refreshUnread, navigation.store, isCurrent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -395,14 +479,6 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   }, [loadDetail, navigation.store]);
 
   useEffect(() => {
-    if (!activeChatId) {
-      setDetail(null);
-      return;
-    }
-    void loadDetail(activeChatId);
-  }, [activeChatId, loadDetail]);
-
-  useEffect(() => {
     if (!activeChatId || !detail?.record.activeRun || eventConnectionState === "open") return;
     let cancelled = false;
     let timer: number | undefined;
@@ -435,16 +511,19 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       return false;
     }
     const sourceChatId = activeChatId;
+    const currentDraftProjectId = () => {
+      const current = draftProjectRef.current;
+      return current?.identity === navigationIdentity ? current.projectId : undefined;
+    };
     const projectSkillProjectId = options.projectSkillProjectId;
     const currentProjectSkillScope = () => {
       if (!projectSkillProjectId) return true;
       if (activeChatIdRef.current !== sourceChatId) return false;
       if (sourceChatId) {
         const current = detailRef.current;
-        return current?.record.projectId === projectSkillProjectId && canUseProjectSkillRoot(current);
+        return current?.record.projectId === projectSkillProjectId && projectSkillRootAvailability(current) === true;
       }
-      return draftProjectRef.current?.identity === navigationIdentity
-        && draftProjectRef.current.projectId === projectSkillProjectId;
+      return currentDraftProjectId() === projectSkillProjectId;
     };
     if (!currentProjectSkillScope()) {
       setSafeError("The selected project skill is unavailable in this Chat.");
@@ -454,6 +533,21 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     latestAdmissionId.current = undefined;
     setSubmitting(true);
     setSafeError(null);
+    const pendingToken = {};
+    const sendDraftSession = draftSessionRef.current;
+    // Picking a project changes the draft's destination within the same session.
+    const sourceIsSelected = () => activeChatIdRef.current === sourceChatId
+      && (sourceChatId !== undefined
+        || (draftSessionRef.current === sendDraftSession && currentDraftProjectId() === draftProjectId));
+    const showPending = (turn: Omit<PendingCanonicalTurn, "createdAt">) => {
+      // A draft send whose New Chat session has ended no longer shows.
+      if (sourceChatId === undefined && draftSessionRef.current !== sendDraftSession) return;
+      setPendingSend(previous => sourceChatId === undefined && draftSessionRef.current !== sendDraftSession ? previous
+        : nextPendingCanonicalSend(previous, { token: pendingToken, identity: navigationIdentity, sourceChatId, draftSession: sendDraftSession }, turn));
+      // Shown: the composer empties now, not on acceptance, so the text never shows twice.
+      options.onShown?.();
+    };
+    const optimisticParts = optimisticCanonicalSendParts(text, options.promptText, options.resources);
     const send = async () => {
       const uploadedReferences: string[] = [];
       const removeUploads = () => Promise.allSettled(uploadedReferences.map(reference => client.deleteAttachment(reference)));
@@ -480,6 +574,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             draftSendAttempt.current = { payload, clientRequestId: options.clientRequestId ?? requestId() };
           }
           draftRequestId = draftSendAttempt.current.clientRequestId;
+          showPending({ requestId: draftRequestId, chatId: "", parts: optimisticParts });
           setActiveChatId(undefined);
           record = await client.create({
             clientRequestId: `${draftRequestId}_chat`,
@@ -488,6 +583,9 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             ...(draftProjectId ? { projectId: draftProjectId } : {}),
           });
           if (!isCurrent() || !matchesProjectSkill(record.projectId)) return false;
+          showPending({ requestId: draftRequestId, chatId: record.chat.id, parts: optimisticParts });
+        } else {
+          showPending({ requestId: options.clientRequestId ?? requestId(), chatId: record.chat.id, parts: optimisticParts });
         }
         if ((files?.length ?? 0) > 8) throw new Error("TooManyAttachments");
         const uploadResults = await Promise.allSettled((files ?? []).map(async (file, index) => {
@@ -507,6 +605,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         if (failedUpload?.status === "rejected") throw failedUpload.reason;
         const attachmentParts = uploadResults.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : []);
+        record = advanceChatRecordForRoutineReceipts(record, detailRef.current);
         admissionAttempted = true;
         const parts: CanonicalChatMessagePart[] = [
           ...(text.trim() ? [{ type: "text" as const, text: options.promptText?.trim() || text.trim() }] : []),
@@ -542,16 +641,18 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           return isCurrent();
         }
         const submittedDraft = composerDraftSequence.current;
+        const canSelectAdmittedChat = () => sourceIsSelected() && composerDraftSequence.current === submittedDraft;
+        showPending({ requestId: input.clientRequestId, chatId: record.chat.id, parts });
         const admitted: CanonicalChatClientAdmission = await admitShellChatTurn({ tracker: admissions, identity: navigationIdentity, client, record, input,
           seed: input.clientRequestId, current: () => detailRef.current, isCurrent,
           onRejected: () => mentionRequests.accepted(requestScope, input.clientRequestId),
           onPrepared: id => { latestAdmissionId.current = id; },
           onAccepted: () => {
             mentionRequests.accepted(requestScope, input.clientRequestId);
-            options.onAccepted?.();
+            options.onAccepted?.(sourceChatId === undefined && canSelectAdmittedChat() ? record.chat.id : undefined);
           },
           onConfirmed: id => {
-            if (isCurrent() && latestAdmissionId.current === id && activeChatIdRef.current === sourceChatId && composerDraftSequence.current === submittedDraft) {
+            if (isCurrent() && latestAdmissionId.current === id && canSelectAdmittedChat()) {
               setSafeError(current => current === CHAT_ADMISSION_UNCONFIRMED ? null : current);
               activeChatIdRef.current = record.chat.id; setActiveChatId(record.chat.id);
             }
@@ -560,7 +661,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         turnAdmitted = true;
         if (draftSendAttempt.current?.clientRequestId === draftRequestId) draftSendAttempt.current = null;
         mentionRequests.accepted(requestScope, admitted.turn.clientRequestId);
-        if (activeChatIdRef.current === sourceChatId) {
+        // Seed the transcript immediately, including when confirmation already opened it.
+        if (canSelectAdmittedChat() || activeChatIdRef.current === record.chat.id) {
           activeChatIdRef.current = record.chat.id;
           setActiveChatId(record.chat.id);
           const current = detailRef.current?.record.chat.id === record.chat.id ? detailRef.current : null;
@@ -575,8 +677,12 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             setDetail(next);
           }
         }
-        await loadList();
-        await loadDetail(record.chat.id);
+        // New Chats catch up in the selection effect. Existing Chats need a
+        // post-send read only if the live stream can't carry the changes.
+        if (eventSource.connectionState() !== "open") {
+          await loadList();
+          if (sourceChatId !== undefined && activeChatIdRef.current === record.chat.id) await loadDetail(record.chat.id);
+        }
         return isCurrent();
       } catch (error: unknown) {
         if (!isCurrent()) return false;
@@ -586,17 +692,22 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         }
         if (!isCurrent()) return false;
         console.warn("[canonical-chat] Shell Turn admission failed:", error instanceof Error ? error.name : "UnknownError");
-        if (activeChatIdRef.current === sourceChatId) setSafeError(error instanceof ChatAdmissionUnconfirmed
+        if (!turnAdmitted && !definitelyUnadmitted) options.onAdmissionUnconfirmed?.();
+        if (sourceIsSelected()) setSafeError(error instanceof ChatAdmissionUnconfirmed
           ? CHAT_ADMISSION_UNCONFIRMED : canonicalShellChatFailureMessage(error));
         return turnAdmitted;
       }
     };
     return send().finally(() => {
+      // Clear only this send's message; a newer send may already show its own.
+      // An accepted send's turn is in the detail by now; a rejected send's text
+      // goes back to the composer, which let it go when the message showed.
+      setPendingSend(pending => pending?.token === pendingToken ? null : pending);
       if (!isCurrent()) return;
       submittingRef.current = false;
       setSubmitting(false);
     });
-  }, [activeChatId, client, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId]);
+  }, [activeChatId, client, eventSource, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId]);
 
   const cancelQueuedTurn = useCallback(async (queuedTurnId: string) => {
     if (!isCurrent()) return false;
@@ -640,6 +751,9 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const newChat = useCallback(async (projectId?: string) => {
     if (!isCurrent()) return;
     draftSendAttempt.current = null;
+    draftSessionRef.current += 1;
+    setDraftSession(draftSessionRef.current);
+    setPendingSend(pending => pending?.sourceChatId === undefined ? null : pending);
     setDraftProjectId(projectId);
     activeChatIdRef.current = undefined;
     detailRef.current = null;
@@ -653,6 +767,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 
   const switchConversation = useCallback((chatId: string) => {
     if (!isCurrent()) return;
+    if (activeChatIdRef.current === chatId) {
+      setActiveChatId(chatId);
+      void loadDetail(chatId);
+      return;
+    }
     setDraftProjectId(undefined);
     activeChatIdRef.current = chatId;
     detailRef.current = null;
@@ -662,7 +781,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView(null);
     leaveSharedChatPath();
-  }, [setActiveChatId, setDraftProjectId, isCurrent]);
+  }, [setActiveChatId, setDraftProjectId, isCurrent, loadDetail]);
 
   const openSharedChat = useCallback((scopeId: string) => {
     if (!isCurrent()) return;
@@ -785,16 +904,14 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     }
   }, [client, loadDetail, isCurrent]);
 
-  const renameConversation = useCallback(async (chatId: string, title: string) => {
+  const renameConversation = useCallback(async (chatId: string, title: string, onSavedVersion?: (version: number) => void) => {
     if (!isCurrent()) return false;
-    const current = detailRef.current?.record.chat.id === chatId
+    let current = detailRef.current?.record.chat.id === chatId
       ? detailRef.current.record
       : records.find((record) => record.chat.id === chatId);
-    if (!current) {
-      setSafeError("The Chat could not be renamed. Refresh and try again.");
-      return false;
-    }
     try {
+      if (current === undefined) current = (await client.detail(chatId)).record;
+      if (!isCurrent()) return false;
       const updated = await client.updateTitle(chatId, {
         expectedTitleVersion: current.chat.titleVersion ?? 0,
         title,
@@ -812,6 +929,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         setDetail(next);
       }
       setSafeError(null);
+      if (updated.chat.titleVersion !== undefined) onSavedVersion?.(updated.chat.titleVersion);
       return true;
     } catch (error: unknown) {
       if (!isCurrent()) return false;
@@ -878,11 +996,109 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     }
   }, [client, setRecords, newChat, isCurrent]);
 
+  const archiveConversation = useCallback(async (chatId: string) => {
+    if (!isCurrent()) return null;
+    try {
+      const current = recordsRef.current.find((item) => item.chat.id === chatId)
+        ?? (await client.detail(chatId)).record;
+      if (!isCurrent() || current.activeRun) return null;
+      const updated = await client.updateLifecycle(chatId, { lifecycle: "archived", baseRevision: current.chat.revision });
+      if (!isCurrent()) return null;
+      setRecords((existing) => existing.filter((record) => record.chat.id !== chatId));
+      if (activeChatIdRef.current === chatId) await newChat();
+      return { chatId, revision: updated.chat.revision };
+    } catch (error: unknown) {
+      console.warn("[canonical-chat] Shell archive failed:", error instanceof Error ? error.name : "UnknownError");
+      if (isCurrent()) setSafeError("The Chat could not be archived. Try again.");
+      return null;
+    }
+  }, [client, setRecords, newChat, isCurrent]);
+
+  const restoreConversation = useCallback(async (chatId: string, revision: number) => {
+    if (!isCurrent()) return false;
+    try {
+      await client.updateLifecycle(chatId, { lifecycle: "active", baseRevision: revision });
+      if (!isCurrent()) return false;
+      await loadList();
+      return true;
+    } catch (error: unknown) {
+      console.warn("[canonical-chat] Shell restore failed:", error instanceof Error ? error.name : "UnknownError");
+      if (isCurrent()) setSafeError("The Chat could not be restored. Try again.");
+      return false;
+    }
+  }, [client, loadList, isCurrent]);
+  const chatRowActions = useMemo(() => createCanonicalChatRowActions({
+    client, isCurrent, records: () => navigation.store?.getSnapshot().items ?? [],
+    publish: updated => {
+      setRecords(current => current.map(record => record.chat.id === updated.chat.id ? mergeChatNavigationRecord(record, updated) : record));
+      setDetail(current => current?.record.chat.id === updated.chat.id ? { ...current, record: updated } : current);
+      void loadList();
+    }, reportFailure: () => setSafeError("The Chat could not be updated. Try again."),
+  }), [client, isCurrent, setRecords, loadList, navigation.store]);
+  const archiveClient = useMemo(() => ({
+    list: client.list, search: client.search,
+    updateLifecycle: async (id: string, input: { baseRevision: number; lifecycle: "active" | "archived" }) => {
+      if (!isCurrent()) throw new Error("ChatAuthorityChanged");
+      const updated = await client.updateLifecycle(id, input);
+      if (!isCurrent()) throw new Error("ChatAuthorityChanged");
+      setRecords(current => input.lifecycle === "archived" ? current.filter(row => row.chat.id !== id)
+        : [updated, ...current.filter(row => row.chat.id !== id)].slice(0, 1000));
+      if (input.lifecycle === "archived" && activeChatIdRef.current === id) await newChat();
+      return updated;
+    },
+    delete: async (id: string, requestId: string) => {
+      if (!isCurrent()) throw new Error("ChatAuthorityChanged");
+      const result = await client.delete(id, requestId);
+      if (!isCurrent()) throw new Error("ChatAuthorityChanged");
+      setRecords(current => current.filter(row => row.chat.id !== id));
+      return result;
+    },
+  }), [client, isCurrent, newChat, setRecords]);
+  const listArchivedConversations = useCallback((cursor?: string) => client.list({ lifecycle: "archived", limit: 50, ...(cursor ? { cursor } : {}) }), [client]);
+  const archiveProjectChats = useCallback(async (projectId: string) => {
+    if (!isCurrent()) return null;
+    try {
+      const result = await client.archiveProjectChats(projectId);
+      if (!isCurrent()) return null;
+      setRecords(current => current.filter(record => !result.archivedIds.includes(record.chat.id)));
+      if (activeChatIdRef.current && result.archivedIds.includes(activeChatIdRef.current)) await newChat();
+      return result;
+    } catch (error: unknown) {
+      console.warn("[canonical-chat] Shell project archive failed:", error instanceof Error ? error.name : "UnknownError");
+      if (isCurrent()) setSafeError("Project chats could not be archived. Try again.");
+      return null;
+    }
+  }, [client, isCurrent, newChat, setRecords]);
+  const restoreArchivedChats = useCallback(async (chats: Array<{ chatId: string; revision: number }>) => {
+    if (!isCurrent()) return [];
+    const restoredIds: string[] = [];
+    let failed = false;
+    for (const chat of chats) {
+      try {
+        await client.updateLifecycle(chat.chatId, { lifecycle: "active", baseRevision: chat.revision });
+        restoredIds.push(chat.chatId);
+      } catch (error: unknown) {
+        failed = true;
+        console.warn("[canonical-chat] Shell project restore failed:", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+    if (!isCurrent()) return restoredIds;
+    try {
+      await loadList();
+    } catch (error: unknown) {
+      console.warn("[canonical-chat] Shell project restore failed:", error instanceof Error ? error.name : "UnknownError");
+      failed = true;
+    }
+    if (failed && isCurrent()) setSafeError("Some project chats could not be restored. Try again.");
+    return restoredIds;
+  }, [client, isCurrent, loadList]);
+
   const updateReadState = useCallback(async (chatId: string, input: import("@matrix-os/contracts").CanonicalUpdateChatReadStateRequest) => {
     if (!isCurrent()) return false;
     try {
       const response = await client.updateReadState(chatId, input);
       if (!isCurrent()) return false;
+      rememberReadState(response);
       setRecords((current) => current.map((record) => mergeChatReadState(record, response)));
       const current = detailRef.current;
       if (current?.record.chat.id === chatId) {
@@ -897,10 +1113,12 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       setSafeError("The Chat could not be updated. Try again.");
       return false;
     }
-  }, [client, setRecords, isCurrent]);
+  }, [client, setRecords, isCurrent, rememberReadState]);
 
   const selectedDetail = sameAuthority && detail?.record.chat.id === activeChatId ? detail : null;
-  const messages = selectedDetail ? projectCanonicalTranscript(selectedDetail) : [];
+  const messages = canonicalTranscriptWithPendingSend({ detail: selectedDetail, activeChatId, draftSession,
+    pending: sameAuthority && pendingSend?.identity === navigationIdentity ? pendingSend : null,
+    collaborationViewOpen: Boolean(selectedCollaborationView) });
   const selectedDetailError = detailError?.scope === navigationIdentity && detailError.chatId === activeChatId
     ? "Chat could not be loaded. Try again." : null;
   const visibleError = (sameAuthority ? safeError : null) ?? selectedDetailError ?? unreadNavigation.error ?? navigation.error;
@@ -911,10 +1129,16 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     ? selectedDetail.record
     : records.find((record) => record.chat.id === activeChatId);
   const detailLoading = activeChatId !== undefined && detail?.record.chat.id !== activeChatId;
+  // A newly opened setup Chat can be absent from navigation until its first detail arrives.
+  const sharedRecord = activeRecord && "collaboration" in activeRecord.chat
+    && activeRecord.chat.collaboration?.mode === "shared";
+  const checkoutPending = sameAuthority && detailLoading && !selectedDetailError
+    && (!activeRecord || (Boolean(activeRecord.projectId) && !sharedRecord));
   const projectedSharedChat = sharedChatMembershipFromProjection(selectedDetail?.record.chat.collaboration);
   const collaborationView = (sameAuthority ? selectedCollaborationView : null)
     ?? (projectedSharedChat && activeRecord
-      ? { kind: "canonical-chat" as const, chatId: activeRecord.chat.id }
+      ? { kind: "canonical-chat" as const, chatId: activeRecord.chat.id,
+        ...(activeRecord.projectId ? { projectId: activeRecord.projectId } : {}) }
       : undefined);
   return {
     collaborationView,
@@ -923,7 +1147,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     openSharedHome,
     unreadOnly, setUnreadOnly,
     readState: selectedDetail?.record.readState,
-    displayedThroughSeq: Math.max(0, ...(selectedDetail?.messages ?? []).filter((message) => message.role === "assistant" && message.state === "committed").map((message) => message.seq)),
+    displayedThroughSeq: canonicalChatDisplayedIncomingSeq(selectedDetail?.messages ?? []),
     updateReadState,
     messages,
     sessionId: activeChatId,
@@ -933,6 +1157,10 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     connected,
     queue: [],
     agentClient: authority.agentClient,
+    sideChatClient: client,
+    archiveClient,
+    chatRowActions,
+    terminalSessionIds: selectedDetail?.terminalSessionIds ?? [],
     browserPermissions: client.browserPermissions,
     agentSummaryClient: authority.summaryClient,
     authorityKey: navigationIdentity,
@@ -940,11 +1168,16 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     composerIdentity,
     isCurrentAuthority: isCurrent,
     botEventRevision,
+    routineOriginChat: selectedDetail?.record.chat,
     queuedTurns: selectedDetail?.queuedTurns ?? [],
     cancelQueuedTurn,
     steerQueuedTurn,
     chatProjectId: activeChatId ? activeRecord?.projectId : draftProjectId,
-    projectSkillRootAvailable: activeChatId ? canUseProjectSkillRoot(selectedDetail) : Boolean(draftProjectId),
+    chatFileScope: activeChatId ? canonicalChatFileScope(selectedDetail) : draftProjectId
+      ? { kind: "project" as const, projectId: draftProjectId } : { kind: "home" as const },
+    projectSkillRootAvailable: activeChatId
+      ? checkoutPending ? "pending" : projectSkillRootAvailability(selectedDetail)
+      : Boolean(draftProjectId),
     setChatProject,
     canSteerQueuedTurns: selectedDetail?.runs.find((run) => run.id === selectedDetail.record.activeRun?.runId)?.capabilitySnapshot.steering === "same_run",
     providerSelection: selectedDetail?.record.chat.currentSelection,
@@ -954,10 +1187,22 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     boundProviderInstanceId: selectedDetail?.record.providerBinding?.instanceId,
     conversations: records.map(conversationMeta),
     navigationFresh:navigation.fresh,
+    navigationTruncated:navigation.truncated,
+    chatChangeRevision,
+    chatReadStateUpdates: readUpdates.identity === navigationIdentity && sameAuthority ? readUpdates.records : [],
+    chatRunStatusChange,
+    navigationPage: client.navigationPage,
+    searchConversations: client.search,
+    navigationUpdatedAt: navigation.updatedAt,
     navigationClassifications: unreadNavigation.items.map(item=>({chatId:item.chat.id,classification:item.classification})),
     activeConversationTitle: activeRecord?.chat.title,
     renameConversation,
     deleteConversation,
+    archiveConversation,
+    restoreConversation,
+    listArchivedConversations,
+    archiveProjectChats,
+    restoreArchivedChats,
     composerDraftRequest: sameAuthority && previousComposerIdentity.current === composerIdentity ? composerDraftRequest : null,
     requestComposerDraft: (text, options) => {
       if (isCurrent()) setComposerDraftRequest({ id: ++composerDraftSequence.current, text, ...(options?.merge ? { merge: true } : {}) });

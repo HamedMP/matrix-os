@@ -1,9 +1,10 @@
+export * from "#notifications";
+export * from "#messaging-origin";
 export * from "#preview-pair";
 import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 export * from "#browser-chat-approval";
-export * from "#messaging-origin";
 export { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
-export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient } from "#app-capabilities";
+export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient } from "#app-capabilities";
 export type { AppCapabilityInput, AppCapabilities, AppServiceDescription } from "#app-capabilities";
 export * from "#sites";
 export * from "#chat-drive-project";
@@ -45,7 +46,7 @@ import {
   textEncoder,
 } from "#legacy-contract-primitives";
 
-export const CODEX_VERIFIED_VERSION = "0.162.1";
+export const CODEX_VERIFIED_VERSION = "0.171.0";
 export const CODEX_VERIFIED_NPM_PACKAGE = `@openai/codex@${CODEX_VERIFIED_VERSION}`;
 /** Keep Codex output in xterm's normal buffer so scrollback remains selectable. */
 export const CODEX_TERMINAL_LAUNCH_COMMAND = "codex --no-alt-screen";
@@ -56,6 +57,7 @@ export * from "#billing-public";
 export * from "#agent-runtime-config";
 export * from "#agent-thread-contracts";
 export * from "#canonical-chat";
+export * from "#desktop-pairing";
 export * from "#canonical-chat-execution-controls";
 export * from "#chat-agents";
 export * from "#chat-agent-context";
@@ -74,6 +76,8 @@ export * from "#canonical-chat-surface";
 export * from "#collaboration";
 export * from "#collaboration-capabilities";
 export * from "#collaborative-app-sharing";
+export * from "#collaborative-app-handoff";
+export * from "#shared-app-link";
 export * from "#collaboration-direct";
 export * from "#collaboration-execution";
 export * from "#collaboration-peer";
@@ -81,6 +85,8 @@ export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
 export * from "#organization-management";
+export * from "#organization-mcp";
+export * from "#core-repo";
 export * from "#custom-mcp-policy";
 export * from "#hermes-configuration";
 export * from "#jev-hermes-route";
@@ -89,6 +95,7 @@ export * from "#kernel-conversations";
 export * from "#provider-settings";
 export * from "#provider-managed-credit";
 export * from "#funded-ai";
+export * from "#funded-ai-pricing";
 export * from "#jev";
 export * from "#jev-inbox";
 export * from "#get-started";
@@ -195,6 +202,20 @@ export const TerminalTabStatusSchema = z.enum([
   "unavailable",
 ]);
 
+/** Public I/O/cleanup reference. It cannot authenticate a source or restore proof. */
+export const TerminalNativeHostRefSchema = z.object({
+  path: z.string().max(103).regex(/^\/(?:[A-Za-z0-9_.-]+\/)*matrix-terminal-[a-f0-9]{32}\/io\.sock$/),
+  generation: z.string().regex(/^gen_[a-f0-9]{64}$/),
+}).strict();
+export const TerminalNativeHostStateSchema = TerminalNativeHostRefSchema.extend({
+  // A real canonical reservation exists before host dispatch; never replay it.
+  dispatchPending: z.literal(true).optional(),
+  stopRequested: z.literal(true).optional(),
+  // Unit stopped is independent of native exit status, which remains unknown.
+  managerStopped: z.literal(true).optional(),
+}).strict();
+export type TerminalNativeHostRef = z.infer<typeof TerminalNativeHostRefSchema>;
+
 export const TerminalTabSchema = z.object({
   id: TerminalTabIdSchema,
   workspaceId: TerminalWorkspaceIdSchema,
@@ -208,6 +229,7 @@ export const TerminalTabSchema = z.object({
       message: "Terminal cwd cannot contain traversal",
     }),
   status: TerminalTabStatusSchema,
+  nativeHost: TerminalNativeHostStateSchema.optional(),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   order: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   accessScope: z.enum(["owner", "chat", "legacy"]).optional(),
@@ -454,26 +476,6 @@ export const RuntimeLimitsSchema = z.object({
   maxTerminalInputBytes: z.number().int().min(1).max(256 * 1024),
   maxListItems: z.number().int().min(1).max(200),
 }).strict();
-
-export const CodingAgentAttentionNotificationKindSchema = z.enum(["approval", "input", "failed", "completed"]);
-
-export const CodingAgentNotificationPreferencesSchema = z.object({
-  attentionPush: z.object({
-    approval: z.boolean(),
-    input: z.boolean(),
-    failed: z.boolean(),
-    completed: z.boolean().default(true),
-  }).strict(),
-}).strict();
-
-export const CodingAgentNotificationPreferencesUpdateSchema = CodingAgentNotificationPreferencesSchema;
-
-export type CodingAgentAttentionNotificationKind =
-  z.infer<typeof CodingAgentAttentionNotificationKindSchema>;
-export type CodingAgentNotificationPreferences =
-  z.infer<typeof CodingAgentNotificationPreferencesSchema>;
-export type CodingAgentNotificationPreferencesUpdate =
-  z.infer<typeof CodingAgentNotificationPreferencesUpdateSchema>;
 
 export const ProviderKindSchema = z.enum(["claude", "codex", "opencode", "cursor", "pi", "custom"]);
 export const ProviderAvailabilitySchema = z.enum([
@@ -984,6 +986,12 @@ export const RuntimeSummarySchema = z.object({
     hasMore: false,
     limit: 20,
   }),
+  /** Recently completed or aborted runs, newest first; empty from older gateways. */
+  recentThreads: boundedListSchema(AgentThreadSummarySchema, 20).default({
+    items: [],
+    hasMore: false,
+    limit: 10,
+  }),
   terminalWorkspaces: boundedListSchema(TerminalWorkspaceSchema, 100).default({
     items: [],
     hasMore: false,
@@ -1428,6 +1436,7 @@ export {
   legacyDesktopImportFromConfig,
   normalizeOsViewMode,
   osViewFixedAppAppearanceForPath,
+  isOsViewFixedAppPath,
   osViewBundledIconUrlForPath,
   osViewUsesBundledArtworkForLegacyIcon,
   osViewIconUrlForApp,
@@ -1467,6 +1476,7 @@ export type {
 } from "#os-view";
 
 export { resolveChatMessageLink, resolveChatAppReference } from "#chat-links";
+export * from "#messaging-settings";
 export { ShareSnapshotSchema, ShareTokenSchema, shareHtml, isPublicShareLink, type ShareSnapshot } from "#chat-sharing";
 export * from "#terminal-keyboard";
 
@@ -1497,4 +1507,20 @@ export * from "#routine-action";
 export * from "#routine-full-access";
 export * from "#routine-full-access-view";
 
+export * from "#routine-chat-origin";
 export * from "#routine-origin-proof";
+
+export * from "#runtime-substrate";
+export * from "#hostd-api";
+
+export * from "#project-setup";
+
+export * from '#managed-google-route';
+export * from '#managed-google-route-control';
+export * from '#google-qualified-funded';
+export * from '#google-qualified-authorization';
+export * from '#gmail-consent-revocation';
+export * from '#pilot-cohort';
+export * from "#native-mobile-target";
+
+export * from "#matrix-openai-connection";

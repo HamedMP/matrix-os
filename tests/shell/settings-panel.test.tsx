@@ -7,6 +7,11 @@ import { SHELL_Z_INDEX } from "../../shell/src/lib/shell-layering.js";
 
 const billingState = vi.hoisted(() => ({
   active: true as boolean | null,
+  mobile: false,
+}));
+
+vi.mock("@/hooks/useMobileViewport", () => ({
+  useMobileViewport: () => billingState.mobile,
 }));
 
 vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: { id: "user_owner" }, isLoaded: true }) }));
@@ -66,6 +71,21 @@ describe("Settings panel", () => {
   beforeEach(() => {
     vi.resetModules();
     billingState.active = true;
+    billingState.mobile = false;
+  });
+
+  it("opens the resolved Billing detail on Web Mobile when inactive billing overrides Appearance", async () => {
+    billingState.mobile = true;
+    billingState.active = false;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { rerender } = render(<Settings open={false} onOpenChange={() => {}} />);
+    rerender(<Settings open onOpenChange={() => {}} />);
+    const billing = screen.getByText("Billing settings settings");
+    expect(billing.closest("main")?.hidden).toBe(false);
+    expect(screen.getByRole("button", { name: "Back to settings" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to settings" }));
+    expect(billing.closest("main")?.hidden).toBe(true);
+    expect(screen.getByRole("button", { name: "Billing" })).toBeTruthy();
   });
 
   it("renders the Clerk account button in the settings navigation footer", async () => {
@@ -122,7 +142,50 @@ describe("Settings panel", () => {
     expect(screen.getByRole("button", { name: "Connect Apps" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("keeps account controls available while billing is locked for provisioning", async () => {
+  it("opens the real Settings integration section from the approval pill when billing is inactive", async () => {
+    billingState.active = false;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { ShellExternalMcpApprovalsPill } = await import("../../shell/src/components/ShellExternalMcpApprovalsPill.js");
+    const { useSettingsNavigation } = await import("../../shell/src/hooks/useSettingsNavigation.js");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ approvals: [{
+      approvalId: "11111111-1111-4111-8111-111111111111", service: "linear", tool: "create_issue",
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    }] })));
+    function Harness() {
+      const navigation = useSettingsNavigation();
+      return <>
+        <ShellExternalMcpApprovalsPill openSettings={navigation.openSettings} />
+        <Settings open={navigation.settingsOpen} defaultSection={navigation.settingsDefaultSection}
+          navigationRequestId={navigation.settingsNavigationRequestId}
+          onOpenChange={navigation.setSettingsOpen} />
+      </>;
+    }
+    try {
+      render(<Harness />);
+      fireEvent.click(await screen.findByRole("button", { name: "1 external MCP write waiting for approval" }));
+      expect(await screen.findByText("Integration settings")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Connect Apps" }).getAttribute("aria-current")).toBe("page");
+      expect(screen.queryByText("Billing settings settings")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Appearance", exact: true }));
+      expect(screen.getByText("Appearance settings")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "1 external MCP write waiting for approval" }));
+      expect(await screen.findByText("Integration settings")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps an explicit provisioning billing lock when a closed panel receives an integrations link", async () => {
+    billingState.active = false;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const view = render(<Settings open={false} lockedSection="billing" billingMode="provisioning" onOpenChange={() => {}} />);
+    view.rerender(<Settings open defaultSection="integrations" lockedSection="billing" billingMode="provisioning" onOpenChange={() => {}} />);
+    expect(await screen.findByText("Billing settings provisioning")).toBeTruthy();
+    expect(screen.queryByText("Integration settings")).toBeNull();
+  });
+
+  it.each([false, true])("keeps account controls available while billing is locked for provisioning (mobile=%s)", async (mobile) => {
+    billingState.mobile = mobile;
     billingState.active = false;
     const { Settings } = await import("../../shell/src/components/Settings.js");
 
@@ -152,7 +215,7 @@ describe("Settings panel", () => {
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     const accountRegion = screen.getByRole("region", { name: "Account" });
     expect(nav.contains(accountRegion)).toBe(false);
-    expect(nav.className).toContain("sm:overflow-y-auto");
+    expect(nav.className).toContain("overflow-y-auto");
     expect(accountRegion.className).toContain("sticky");
     expect(accountRegion.className).toContain("sm:static");
   });

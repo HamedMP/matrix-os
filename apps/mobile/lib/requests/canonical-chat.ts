@@ -1,5 +1,6 @@
 import {
   chatMessageVersionUrl,
+  chatReadStateVersionUrl,
   CanonicalCancelChatRunRequestSchema,
   CanonicalChatApiCursorSchema,
   CanonicalChatDetailResponseSchema,
@@ -15,6 +16,7 @@ import {
   CanonicalCreateChatTurnRequestSchema,
   CanonicalProviderCatalogSchema,
   CanonicalRetryChatTurnRequestSchema,
+  CanonicalUpdateChatReadStateRequestSchema,
   type CanonicalChatDetailResponse,
   type CanonicalChatListResponse,
   type CanonicalChatRecord,
@@ -25,10 +27,11 @@ import {
   type CanonicalCreateChatTurnRequest,
   type CanonicalProviderCatalog,
   type CanonicalRetryChatTurnRequest,
+  type CanonicalUpdateChatReadStateRequest,
 } from "@matrix-os/contracts";
 
-import { gatewayRequestUrl } from "@/lib/requests/answers";
-import { buildGatewayRequestUrl, fetchAuthenticatedJson } from "@/lib/requests/http";
+import { gatewayRequestUrl } from "./answers";
+import { buildGatewayRequestUrl, createRequestTimeout, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
 const CHATS_UNAVAILABLE_ERROR = "Chats unavailable. Try again.";
 const CHAT_CREATE_ERROR = "Could not start a new chat. Try again.";
@@ -37,6 +40,7 @@ const CHAT_TURN_ERROR = "Could not send message. Try again.";
 const CHAT_SEARCH_ERROR = "Search unavailable. Try again.";
 const RUN_CANCEL_ERROR = "Could not stop the run. Try again.";
 const TURN_RETRY_ERROR = "Could not retry. Try again.";
+const READ_STATE_ERROR = "Could not update the chat.";
 const PROVIDER_CATALOG_ERROR = "Models unavailable. Try again.";
 const CHAT_DETAIL_LIMIT = 200;
 // The most the list and search routes return for one request.
@@ -63,7 +67,7 @@ function validProjectId(projectId: string): boolean {
 }
 
 function fetchChatPage(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   { cursor, limit = CHAT_PAGE_MAX, projectId }: ChatPageOptions & { projectId?: string },
 ): Promise<CanonicalChatListResponse> {
@@ -92,7 +96,7 @@ function fetchChatPage(
  * `nextCursor` has older chats after it, even when the page itself is empty.
  */
 export function fetchChats(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   options: ChatPageOptions = {},
 ): Promise<CanonicalChatListResponse> {
@@ -101,7 +105,7 @@ export function fetchChats(
 
 /** One page of the chats in the project with this id (not its slug). */
 export function fetchProjectChats(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   projectId: string,
   options: ChatPageOptions = {},
@@ -127,7 +131,7 @@ export interface ChatSearchOptions {
  * start of a word. An empty query has no results and makes no request.
  */
 export async function searchChats(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   query: string,
   { limit = CHAT_SEARCH_DEFAULT_LIMIT, projectId, scope }: ChatSearchOptions = {},
@@ -162,7 +166,7 @@ export async function searchChats(
  * itself, which is as much a success as `"aborted"`.
  */
 export async function cancelChatRun(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   chatId: string,
   runId: string,
@@ -196,7 +200,7 @@ export async function cancelChatRun(
  * answered as `"already_accepted"`.
  */
 export async function retryChatTurn(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   chatId: string,
   turnId: string,
@@ -237,8 +241,38 @@ export function isChatUnread(record: CanonicalChatRecord): boolean {
   return record.readState?.unread ?? false;
 }
 
+/**
+ * Marks the chat read (through the given message) or unread, as Desktop does
+ * when a chat is open on screen. The server refuses a `mark_read` whose
+ * `baseVersion` is not the chat's current read version.
+ */
+export async function updateChatReadState(
+  clerkToken: RequestToken,
+  computerGatewayUrl: string,
+  chatId: string,
+  request: CanonicalUpdateChatReadStateRequest,
+): Promise<CanonicalChatRecord> {
+  const chat = CanonicalChatIdSchema.safeParse(chatId);
+  const body = CanonicalUpdateChatReadStateRequestSchema.safeParse(request);
+  const url = chat.success && body.success
+    ? gatewayRequestUrl(computerGatewayUrl, `/api/chats/${encodeURIComponent(chat.data)}/read-state`, {
+      readStateVersion: READ_STATE_VERSION,
+    })
+    : null;
+  if (!url || !body.success) throw new Error(READ_STATE_ERROR);
+  return fetchAuthenticatedJson({
+    url,
+    token: clerkToken,
+    schema: CanonicalChatRecordSchema,
+    errorMessage: READ_STATE_ERROR,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body.data),
+  });
+}
+
 export async function createChat(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   input: CanonicalCreateChatRequest,
 ): Promise<CanonicalChatRecord> {
@@ -261,30 +295,65 @@ export async function createChat(
 }
 
 export function fetchChatDetail(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   chatId: string,
+  { timeoutMs }: { timeoutMs?: number } = {},
 ): Promise<CanonicalChatDetailResponse> {
+  let url: string;
+  try {
+    // Without readStateVersion the gateway leaves the read state out, and the
+    // chat screen could not mark the chat read.
+    url = chatReadStateVersionUrl(chatMessageVersionUrl(buildGatewayRequestUrl(
+      computerGatewayUrl,
+      `/api/chats/${encodeURIComponent(chatId)}`,
+      { limit: String(CHAT_DETAIL_LIMIT), fundingVersion: "1" },
+    )));
+  } catch {
+    return Promise.reject(new Error(CHAT_DETAIL_ERROR));
+  }
+  // Recovery reads supply a deadline that covers every wake attempt.
+  const deadline = timeoutMs === undefined ? undefined : createRequestTimeout(timeoutMs);
+  return fetchAuthenticatedJson({
+    url: url + "&routineReceiptVersion=1",
+    token: clerkToken,
+    schema: CanonicalChatDetailResponseSchema,
+    errorMessage: CHAT_DETAIL_ERROR,
+    timeoutMs,
+    signal: deadline?.signal,
+  }).finally(() => deadline?.cancel());
+}
+
+/**
+ * Whether a chat is on the computer. Resolves false only when the computer
+ * answers that it has no such chat; any other failure rejects.
+ */
+export function chatExists(
+  clerkToken: RequestToken,
+  computerGatewayUrl: string,
+  chatId: string,
+  timeoutMs?: number,
+): Promise<boolean> {
+  const parsedChatId = CanonicalChatIdSchema.safeParse(chatId);
+  if (!parsedChatId.success) return Promise.reject(new Error(CHAT_DETAIL_ERROR));
   let url: string;
   try {
     url = chatMessageVersionUrl(buildGatewayRequestUrl(
       computerGatewayUrl,
-      `/api/chats/${encodeURIComponent(chatId)}`,
-      { limit: String(CHAT_DETAIL_LIMIT), fundingVersion: "1" },
+      `/api/chats/${encodeURIComponent(parsedChatId.data)}`,
+      { limit: "1" },
     ));
-  } catch {
-    return Promise.reject(new Error(CHAT_DETAIL_ERROR));
+  } catch (err: unknown) {
+    return Promise.reject(err instanceof Error ? err : new Error(CHAT_DETAIL_ERROR));
   }
-  return fetchAuthenticatedJson({
-    url,
-    token: clerkToken,
-    schema: CanonicalChatDetailResponseSchema,
-    errorMessage: CHAT_DETAIL_ERROR,
-  });
+  return fetchAuthenticatedResponse(
+    { url, token: clerkToken, errorMessage: CHAT_DETAIL_ERROR, timeoutMs, expectedStatuses: [404] },
+    async (response) => response.status !== 404,
+  );
 }
 
 export async function admitChatTurn(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   chatId: string,
   input: CanonicalCreateChatTurnRequest,
@@ -295,7 +364,7 @@ export async function admitChatTurn(
       computerGatewayUrl,
       `/api/chats/${encodeURIComponent(chatId)}/turns`,
       { fundingVersion: "1" },
-    ));
+    ), true);
   } catch {
     throw new Error(CHAT_TURN_ERROR);
   }
@@ -312,7 +381,7 @@ export async function admitChatTurn(
 }
 
 export function fetchChatProviderCatalog(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
 ): Promise<CanonicalProviderCatalog> {
   let url: string;

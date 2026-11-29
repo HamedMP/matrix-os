@@ -1,3 +1,5 @@
+import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
+import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
 import {hasCompanyDriveMaterial} from "../chat/drive-sharing-guard.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
@@ -142,11 +144,37 @@ async function inheritedResourceScope(
       // Reserving the stable scope here must not widen or end membership early.
       return existing.id;
     }
-    if (existing.parent_scope_id !== input.projectScopeId
-      || existing.authority_runtime_id !== input.authorityRuntimeId
-      || Number(existing.authority_generation) !== input.authorityGeneration) {
+    if (existing.parent_scope_id !== input.projectScopeId) {
       throw new ProjectInheritanceError("conflict");
     }
+    if (input.lifecycle === "preparing" && existing.lifecycle === "private") {
+      const member = await trx.selectFrom("collaboration_members").select("actor_id")
+        .where("scope_id", "=", existing.id).limit(1).executeTakeFirst();
+      if (member) throw new ProjectInheritanceError("conflict");
+      const rebound = await trx.updateTable("collaboration_scopes").set({
+        lifecycle: "preparing",
+        authority_runtime_id: input.authorityRuntimeId,
+        authority_generation: input.authorityGeneration,
+        ...(input.kind === "chat" ? {
+          execution_generation: input.executionCapability?.executionGeneration ?? null,
+          execution_eligibility: input.executionCapability
+            ? jsonb(input.executionCapability.eligibility)
+            : null,
+        } : {}),
+        updated_at: input.now,
+      }).where("id", "=", existing.id)
+        .where("parent_scope_id", "=", input.projectScopeId)
+        .where("membership_mode", "=", "inherited")
+        .where("lifecycle", "=", "private")
+        .where("revision", "=", Number(existing.revision))
+        .where("auth_epoch", "=", Number(existing.auth_epoch))
+        .returning("id").executeTakeFirst();
+      if (!rebound) throw new ProjectInheritanceError("conflict");
+      return rebound.id;
+    }
+    if (existing.authority_runtime_id !== input.authorityRuntimeId
+      || Number(existing.authority_generation) !== input.authorityGeneration
+      || existing.lifecycle !== input.lifecycle) throw new ProjectInheritanceError("conflict");
     return existing.id;
   }
 
@@ -250,6 +278,7 @@ export function createProjectInheritanceResolver(options: {
     raw: BindingInput,
   ): Promise<{ binding: ProjectResourceBinding; chatEvent: ChatOutboxEvent | null }> {
     const input = parseBindingInput(raw);
+    if (input.kind === "chat") await boundedProvenanceTransaction<OwnerCollaborationDatabase, void>(trx, lockGoogleContexts<OwnerCollaborationDatabase>);
     let chatEvent: ChatOutboxEvent | null = null;
     const project = await trx.selectFrom("collaboration_scopes").selectAll()
       .where("id", "=", input.projectScopeId).forUpdate().executeTakeFirst();
@@ -265,7 +294,9 @@ export function createProjectInheritanceResolver(options: {
     }
     if (input.kind === "chat") {
       await trx.selectFrom("chats").select("id").where("id", "=", input.resourceId).forUpdate().executeTakeFirst();
-      if (await hasCompanyDriveMaterial(trx, input.resourceId)) throw new ProjectInheritanceError("resource_blocked");
+      if (await hasGoogleContextMarker(trx, input.ownerId, input.resourceId) || await hasCompanyDriveMaterial(trx, input.resourceId)) {
+        throw new ProjectInheritanceError("resource_blocked");
+      }
     }
     const existing = await trx.selectFrom("collaboration_resource_bindings").selectAll()
       .where("project_scope_id", "=", input.projectScopeId)

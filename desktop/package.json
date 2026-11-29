@@ -2,7 +2,7 @@
   "name": "desktop",
   "version": "0.1.24",
   "private": true,
-  "description": "Matrix OS Operator \u2014 Electron desktop shell",
+  "description": "Matrix OS Operator — Electron desktop shell",
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
@@ -34,6 +34,7 @@
     "@lexical/react": "^0.41.0",
     "@lezer/highlight": "^1.2.3",
     "@matrix-os/brand": "workspace:*",
+    "@matrix-os/herdr-core-client": "workspace:*",
     "@matrix-os/ui": "workspace:*",
     "@radix-ui/react-context-menu": "^2.2.16",
     "@radix-ui/react-dialog": "^1.1.15",

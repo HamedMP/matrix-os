@@ -105,6 +105,7 @@ describe('customer VPS host bundle', () => {
     expect(script).toContain('matrix-shell');
     expect(script).toContain('matrix-code');
     expect(script).toContain('matrix-sync-agent');
+    expect(script).toContain('chmod 0755 "$STAGE_DIR/bin/matrix-status"');
     expect(script).toContain('sha256sum');
     expect(script).toContain("pnpm --filter '@matrix-os/gateway' rebuild node-pty");
     expect(script).toContain('scripts/build-default-apps.mjs');
@@ -239,7 +240,7 @@ describe('customer VPS host bundle', () => {
     expect(installer).toContain(`CODEX_VERSION="${CODEX_VERIFIED_VERSION}"`);
     expect(installer).toContain('"@openai/codex@${CODEX_VERSION}"');
     expect(installer).toContain('OPENCODE_AI_VERSION="${OPENCODE_AI_VERSION:-latest}"');
-    expect(installer).toContain('PI_CODING_AGENT_VERSION="${PI_CODING_AGENT_VERSION:-latest}"');
+    expect(installer).toContain('PI_CODING_AGENT_VERSION="${PI_CODING_AGENT_VERSION:-1.6.0}"');
     expect(installer).toContain('"opencode-ai@${OPENCODE_AI_VERSION}"');
     expect(installer).toContain('run_npm_install()');
     expect(installer).toContain('run_as_root()');
@@ -288,7 +289,7 @@ describe('customer VPS host bundle', () => {
     expect(ownerEnv).toContain('matrix_migrate_legacy_dotdir ".local" 0755 "$owner" "$group"');
     expect(ownerEnv).toContain('matrix_migrate_legacy_dotdir ".hermes" 0700 "$owner" "$group"');
     expect(hermesInstaller).toContain('source /opt/matrix/bin/matrix-owner-env');
-    expect(hermesInstaller).toContain('matrix_install_owner_dirs "$MATRIX_RUNTIME_USER" "$MATRIX_RUNTIME_USER"');
+    expect(hermesInstaller).toContain('matrix_install_owner_dirs "$MATRIX_RUNTIME_USER" "$MATRIX_RUNTIME_GROUP"');
     expect(hermesInstaller).toContain('matrix_migrate_legacy_dotdir ".hermes" 0700');
     expect(hermesInstaller).toContain('HOME="$MATRIX_RUNTIME_HOME"');
     expect(hermesInstaller).toContain('HERMES_HOME="$HERMES_HOME"');
@@ -398,6 +399,47 @@ test "$(readlink "$MATRIX_LEGACY_HOME/.hermes")" = "$MATRIX_HOME/.hermes"
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it('owner env leaves a self-hosted person\'s real home alone when legacy migration is skipped', () => {
+    const root = process.cwd();
+    const tempDir = mkdtempSync(join(tmpdir(), 'matrix-owner-env-skip-'));
+    const matrixHome = join(tempDir, 'alice', 'matrix');
+    const personalHome = join(tempDir, 'alice');
+    try {
+      mkdirSync(join(personalHome, '.config', 'herdr'), { recursive: true });
+      writeFileSync(join(personalHome, '.config', 'herdr', 'config.toml'), 'theme = "dark"\n');
+      const result = spawnSync('bash', ['-c', `
+set -euo pipefail
+source "$OWNER_ENV"
+matrix_export_owner_env
+matrix_reconcile_owner_home "$(id -un)" "$(id -gn)"
+test -d "$MATRIX_HOME/.config"
+`], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          OWNER_ENV: join(root, 'distro/customer-vps/host-bin/matrix-owner-env'),
+          MATRIX_HOME: matrixHome,
+          MATRIX_LEGACY_HOME: personalHome,
+          MATRIX_SKIP_LEGACY_HOME_MIGRATION: '1',
+        },
+      });
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+      expect(lstatSync(join(personalHome, '.config')).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(personalHome, '.config', 'herdr', 'config.toml'))).toBe(true);
+      expect(existsSync(join(matrixHome, '.config', 'herdr'))).toBe(false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('gateway launcher hands bundled app files to the configured runtime user', () => {
+    const launcher = readFileSync(join(process.cwd(), 'distro/customer-vps/host-bin/matrix-gateway'), 'utf8');
+    expect(launcher).toContain('runtime_owner="${MATRIX_RUNTIME_USER:-matrix}"');
+    expect(launcher).toContain('chown -R "${runtime_owner}:${MATRIX_RUNTIME_GROUP:-$runtime_owner}" "$MATRIX_HOME/system/icons" "$MATRIX_HOME/apps"');
+    expect(launcher).not.toContain('chown -R matrix:matrix');
   });
 
   it('bundled home sync preserves customized default app files', () => {
@@ -839,9 +881,11 @@ test "$(readlink "$MATRIX_LEGACY_HOME/.hermes")" = "$MATRIX_HOME/.hermes"
   it('preview VPS workflow waits for the exact healthy runtime before advertising it', () => {
     const root = process.cwd();
     const workflow = readFileSync(join(root, '.github/workflows/preview-vps.yml'), 'utf8');
+    const runtimeReader = readFileSync(join(root, 'scripts/read-preview-runtime.sh'), 'utf8');
 
     expect(workflow).toContain('Waiting for ${HANDLE} to install ${VERSION}');
-    expect(workflow).toContain(
+    expect(workflow).toContain('runtime="$(.trusted-preview-workflow/scripts/read-preview-runtime.sh)"');
+    expect(runtimeReader).toContain(
       'select(.handle == $h and .runtimeSlot == $h and .status != "deleted" and .deletedAt == null)',
     );
     expect(workflow).toContain('.healthy == true and .runtimeVersion == $v');
@@ -999,6 +1043,7 @@ test "$(readlink "$MATRIX_LEGACY_HOME/.hermes")" = "$MATRIX_HOME/.hermes"
     const root = process.cwd();
     const workflow = readFileSync(join(root, '.github/workflows/preview-vps.yml'), 'utf8');
     const provisioningWait = readFileSync(join(root, 'scripts/wait-preview-provisioning.sh'), 'utf8');
+    const runtimeReader = readFileSync(join(root, 'scripts/read-preview-runtime.sh'), 'utf8');
 
     expect(workflow.match(/select\(\.handle == \$h and \.status != "deleted" and \.deletedAt == null\)/g))
       .toHaveLength(2);
@@ -1006,7 +1051,7 @@ test "$(readlink "$MATRIX_LEGACY_HOME/.hermes")" = "$MATRIX_HOME/.hermes"
       'select(.handle == $h and .machineId == $id and .runtimeSlot == $h and .deletedAt == null)',
     );
     expect(provisioningWait).toContain('select(.handle == $h and .machineId == $id and .deletedAt == null)');
-    expect(workflow).toContain(
+    expect(runtimeReader).toContain(
       'select(.handle == $h and .runtimeSlot == $h and .status != "deleted" and .deletedAt == null)',
     );
     expect(workflow).toContain(

@@ -2,16 +2,18 @@
 
 import React from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OSWindow, TopBar } from "../../desktop/src/renderer/src/features/desktop-shell/OSWindow";
 import TerminalsTab from "../../desktop/src/renderer/src/features/terminal/TerminalsTab";
+import { useDesktopTerminalControls } from "../../desktop/src/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { useSessions } from "../../desktop/src/renderer/src/stores/sessions";
 import { useShellSessions } from "../../desktop/src/renderer/src/stores/shell-sessions";
 import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance";
 import { useTerminalAppearance } from "../../desktop/src/renderer/src/stores/terminal-appearance";
+import { useTerminalAgentEvents } from "../../desktop/src/renderer/src/stores/terminal-agent-events";
 
 const terminalMounts = vi.hoisted(() => new Map<string, number>());
 const installedAgents = {
@@ -141,6 +143,19 @@ describe("TerminalsTab", () => {
     expect(document.querySelector("[data-terminal-overview] h1")).toBeNull();
   });
 
+  it("does not show a routine confirmations entry in signed-in Electron Terminal", () => {
+    useShellSessions.setState({
+      sessions: [{ name: "matrix-main", status: "active" }],
+      loading: false,
+      error: null,
+    });
+
+    renderTab();
+
+    expect(screen.getByTestId("terminal-view-matrix-main")).toBeTruthy();
+    expect(screen.queryByText("Routine confirmations")).toBeNull();
+  });
+
   it("changes only the inner shell palette while native Terminal chrome stays on Desktop tokens", async () => {
     useShellSessions.setState({
       sessions: [{ name: "matrix-main", status: "active" }],
@@ -234,6 +249,30 @@ describe("TerminalsTab", () => {
     expect(screen.getByRole("button", { name: "Open matrix-open" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open matrix-bg" })).toBeTruthy();
     expect(screen.queryByText("Workspace Only")).toBeNull();
+  });
+
+  // Fault detected: a remote agent waiting on the person shows no status in the Electron
+  // Terminal sidebar, or a finished-history entry keeps showing a stale dot.
+  it("overlays live agent status from the events stream onto remote tab rows", () => {
+    const workspaceId = `tws_${"0".repeat(32)}`;
+    const blocked = `${workspaceId}:tt_${"a".repeat(32)}`;
+    const closed = `${workspaceId}:tt_${"b".repeat(32)}`;
+    useShellSessions.setState({ sessions: [
+      { name: blocked, subtitle: "review", status: "active" },
+      { name: closed, subtitle: "build", status: "active" },
+    ] as never });
+    useTerminalAgentEvents.setState({ connected: true, tabs: {
+      [blocked]: { ref: { workspaceId, tabId: `tt_${"a".repeat(32)}` }, name: "review", cwd: "", state: "live", agentStatus: "blocked" },
+      [closed]: { ref: { workspaceId, tabId: `tt_${"b".repeat(32)}` }, name: "build", cwd: "", state: "finished", agentStatus: "working" },
+    } });
+
+    renderTab();
+
+    const row = screen.getByRole("button", { name: "Open review" });
+    expect(row.querySelector('[data-agent-status="waiting"]')?.getAttribute("title")).toBe("Needs you");
+    expect(screen.getByRole("button", { name: "Open build" }).querySelector("[data-agent-status]")).toBeNull();
+    act(() => { useTerminalAgentEvents.setState({ tabs: {} }); });
+    expect(row.querySelector("[data-agent-status]")).toBeNull();
   });
 
   it("does not duplicate the Mission Control breadcrumb inside the Terminal surface", () => {
@@ -523,6 +562,74 @@ describe("TerminalsTab", () => {
     expect(useTabs.getState().terminalSessionRequest).toBeNull();
   });
 
+  // Fault detected (review of #3300 @b0ffbf47c): Open on an attention card for a tab the
+  // last list refresh had not seen yet was dropped instead of selecting that tab.
+  it("refreshes the list once for a requested tab it has not seen yet", async () => {
+    useTabs.setState(useTabs.getInitialState(), true);
+    const load = vi.fn(async () => {
+      const sessions = [
+        { name: "matrix-main", status: "active" as const, placement: "active" as const },
+        { name: "matrix-new", status: "active" as const, placement: "active" as const },
+      ];
+      useShellSessions.setState((state) => ({ sessions, loading: false, loadSequence: state.loadSequence + 1 }));
+      return sessions;
+    });
+    useShellSessions.setState({
+      sessions: [{ name: "matrix-main", status: "active", placement: "active" }],
+      loading: false,
+      creating: false,
+      error: null,
+      loadSequence: 1,
+      load,
+    });
+    renderTab();
+
+    act(() => useTabs.getState().requestTerminalSession("matrix-new"));
+
+    expect(await screen.findByRole("heading", { name: "matrix-new" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(useTabs.getState().terminalSessionRequest).toBeNull();
+  });
+
+  it("opens a requested Herdr session, which the Matrix session list never has", async () => {
+    // Found on a live VPS: Open on a Herdr attention alert was dropped (spec 2701).
+    useTabs.setState(useTabs.getInitialState(), true);
+    const sessions = [{ name: "matrix-main", status: "active" as const, placement: "active" as const }];
+    const load = vi.fn(async () => sessions);
+    useShellSessions.setState({ sessions, loading: false, creating: false, error: null, loadSequence: 1, load });
+    renderTab();
+
+    const herdrRef = `tws_00000000000000000000006865726472:tt_${"e".repeat(32)}`;
+    act(() => useTabs.getState().requestTerminalSession(herdrRef));
+
+    expect(await screen.findByRole("heading", { name: "Herdr session" })).toBeTruthy();
+    expect(load).not.toHaveBeenCalled();
+    expect(useTabs.getState().terminalSessionRequest).toBeNull();
+
+    // A later authoritative Matrix list must not unselect it.
+    act(() => useShellSessions.setState((state) => ({
+      sessions: [...sessions], loadSequence: state.loadSequence + 1, authoritativeRevision: (state.authoritativeRevision ?? 0) + 1,
+    })));
+    expect(await screen.findByRole("heading", { name: "Herdr session" })).toBeTruthy();
+  });
+
+  it("drops a requested tab that a fresh list still does not have", async () => {
+    useTabs.setState(useTabs.getInitialState(), true);
+    const sessions = [{ name: "matrix-main", status: "active" as const, placement: "active" as const }];
+    const load = vi.fn(async () => {
+      useShellSessions.setState((state) => ({ sessions, loading: false, loadSequence: state.loadSequence + 1 }));
+      return sessions;
+    });
+    useShellSessions.setState({ sessions, loading: false, creating: false, error: null, loadSequence: 1, load });
+    renderTab();
+
+    act(() => useTabs.getState().requestTerminalSession("matrix-gone"));
+
+    await waitFor(() => expect(useTabs.getState().terminalSessionRequest).toBeNull());
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: "matrix-gone" })).toBeNull();
+  });
+
   it("keeps a requested Recent pending during a create-triggered canonical refresh", () => {
     useTabs.setState(useTabs.getInitialState(), true);
     useTabs.getState().requestTerminalSession("matrix-created");
@@ -764,7 +871,8 @@ describe("TerminalsTab", () => {
 
     fireEvent.click(screen.getByRole("menuitem", { name: /Codex/ }));
     await waitFor(() => expect(createShell).toHaveBeenCalledWith(useConnection.getState().api, {
-      cmd: "codex --no-alt-screen",
+      managedAgent: "codex",
+      compatMode: "codex-tui",
       agent: "codex",
     }));
   });
@@ -1064,4 +1172,43 @@ describe("TerminalsTab", () => {
     expect(screen.getByText("No shell sessions yet")).toBeTruthy();
   });
 
+});
+
+// Fault detected (Greptile on #3530): a Herdr pane enabled Split, Maximize and Close, which
+// went to Matrix-only pane routes that need a real Matrix workspace, and failed.
+describe("pane controls for a Herdr session", () => {
+  afterEach(() => { cleanup(); });
+  const HERDR_SESSION = `tws_00000000000000000000006865726472:tt_${"9".repeat(32)}`;
+  function controlsProps(onPaneAction?: (action: { type: string }) => void) {
+    const api = { get: vi.fn(async () => ({ preferences: { keyboard: { profile: "mac", overrides: {} } } })), put: vi.fn(), post: vi.fn() };
+    const term = { focus: vi.fn(), scrollToTop: vi.fn(), scrollToBottom: vi.fn() };
+    return {
+      api, term,
+      props: {
+        api: api as never, sessionName: HERDR_SESSION, active: true, socketState: "attached" as const,
+        writable: true, isMac: true, attachmentRef: { current: null }, termRef: { current: term }, onPaneAction,
+      },
+    };
+  }
+
+  it("disables computer pane actions in the main window", async () => {
+    const { api, props } = controlsProps();
+    const { result } = renderHook(() => useDesktopTerminalControls(props));
+    expect(result.current.enabled).toBe(true);
+    expect(result.current.paneActionsEnabled).toBe(false);
+    await act(async () => { await result.current.runAction({ type: "split", direction: "right" }); });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Terminal window's own pane actions and scrolls the pane's own history", async () => {
+    const onPaneAction = vi.fn();
+    const { api, term, props } = controlsProps(onPaneAction);
+    const { result } = renderHook(() => useDesktopTerminalControls(props));
+    expect(result.current.paneActionsEnabled).toBe(true);
+    await act(async () => { await result.current.runAction({ type: "split", direction: "right" }); });
+    await act(async () => { await result.current.runAction({ type: "scroll", edge: "top" }); });
+    expect(onPaneAction).toHaveBeenCalledWith({ type: "split", direction: "right" });
+    expect(term.scrollToTop).toHaveBeenCalledOnce();
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });

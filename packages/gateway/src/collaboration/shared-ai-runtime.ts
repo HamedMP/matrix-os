@@ -1,3 +1,6 @@
+import { createSharedScopedClient } from "./shared-scoped-client.js";
+import { createSharedNativeModelResolver, createSharedProviderAuthorityResolver, executableChatSelectionForOwnerRoute } from "./shared-provider-authority.js";
+export { canonicalChatSelectionForOwnerAuthority, catalogChatSelectionForOwnerAuthority, executableChatSelectionForOwnerRoute } from "./shared-provider-authority.js";
 import {
   CanonicalChatModelSelectionSchema,
   type CanonicalChatModelSelection,
@@ -18,7 +21,6 @@ import type { ScopeRuntimeSandboxManifest, ScopeRuntimeWorkload } from "@matrix-
 import type { Kysely } from "kysely";
 import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
 import {
-  validateChatProviderSelection,
   type ChatProviderCatalogService,
 } from "../chat/provider-catalog.js";
 import { SharedChatRunPreparationError } from "../chat/shared-execution-coordinator.js";
@@ -76,10 +78,9 @@ import {
 import { SharedAiRuntimeRegistry } from "./shared-ai-runtime-registry.js";
 import type { CollaborationActorProofVerifier } from "./actor-proof.js";
 import type { SharedRunOwnerSource, SharedRunOwnerSourceDecision } from "./shared-run-owner-source.js";
-import { SHARED_RUN_SELECTION_REQUIREMENTS, resolveSharedProviderReadiness } from "./shared-provider-readiness.js";
+import { resolveSharedProviderReadiness, sharedNativeSelectionReady } from "./shared-provider-readiness.js";
 import type { CollaborationExecutionPolicyRepository } from "./execution-policy.js";
 import { prepareSharedMatrixBotAdapter, resolveSharedMatrixBotReadiness, type SharedMatrixBotExtension } from "./shared-matrix-bot.js";
-import { MATRIX_BOT_INSTANCE_ID, MATRIX_BOT_MODEL } from "../bots/selection.js";
 export { prepareSharedMatrixBotAdapter, resolveSharedMatrixBotReadiness, type SharedMatrixBotExtension } from "./shared-matrix-bot.js";
 const SUPERVISOR_SOCKET = "/run/matrix-scope-runtime/supervisor.sock";
 const BROKER_SOCKET = "/run/matrix-scope-runtime/broker.sock";
@@ -347,8 +348,8 @@ export async function createSharedAiRuntime(options: {
               admit: (decision, modelId) => admitRun({
                 bindings: options.ownerSource.bindings, run, scopeId, chatId,
                 requestId: execution.queuedTurnId, requestingActorId: execution.requestingActorId,
-                policyRevision: decision.policyRevision, audienceGeneration: String(execution.authorityGeneration),
-                harness: decision.harness, modelId, rootFingerprint: run.executionRootFingerprint!,
+                decision: { ...decision, modelId }, audienceGeneration: String(execution.authorityGeneration),
+                rootFingerprint: run.executionRootFingerprint!,
               }),
             });
           }
@@ -364,6 +365,17 @@ export async function createSharedAiRuntime(options: {
             requestingActorId: execution.requestingActorId,
             driverKind: execution.driverKind,
           });
+          const executableSelection = executableChatSelectionForOwnerRoute(ownerDecision);
+          if (ownerDecision.authorityKind === "provider_settings_active" && !await sharedNativeSelectionReady(
+            options.providerCatalog, context.ownerId, execution.selection, execution.driverKind,
+          )) throw new SharedChatRunPreparationError("unavailable");
+          if (ownerDecision.authorityKind === "provider_settings_active"
+            && (executableSelection.instanceId !== execution.selection.instanceId
+              || executableSelection.model !== execution.selection.model
+              || ownerDecision.providerAccessSourceId !== execution.providerAccessSourceId
+              || ownerDecision.routeGeneration !== execution.routeGeneration)) {
+            throw new SharedChatRunPreparationError("unavailable");
+          }
           const providerIdentity = sharedProviderIdentityFor(execution.driverKind, ownerDecision);
           // S07 seam, S09 resolver: every shared run mounts exactly the authoritative root
           // through the manifest source (the S09 execution-root resolver by default); no
@@ -388,15 +400,13 @@ export async function createSharedAiRuntime(options: {
             chatId,
             requestId: execution.queuedTurnId,
             requestingActorId: execution.requestingActorId,
-            policyRevision: ownerDecision.policyRevision,
+            decision: ownerDecision,
             audienceGeneration: String(execution.authorityGeneration),
-            harness: ownerDecision.harness,
-            modelId: execution.selection.model,
             rootFingerprint: sandbox.worktree.fingerprint,
           });
           const factory = adapter.adapterId === "codex" ? createSharedCodexAdapter : createSharedClaudeAdapter;
           return factory({
-            client: scopedClient({
+            client: createSharedScopedClient({
               client,
               registry,
               scopeId,
@@ -404,6 +414,13 @@ export async function createSharedAiRuntime(options: {
               ownerId: context.ownerId,
               actorId: context.actorId,
               providerIdentity,
+              ...(execution.driverKind === "claude_code" && options.providerCatalog?.resolveExecutionModel ? {
+                resolveExecutionModel: createSharedNativeModelResolver({ providerCatalog: options.providerCatalog,
+                  ownerId: context.ownerId, decision: ownerDecision, selection: execution.selection }),
+              } : {}),
+              ...(ownerDecision.authorityKind === "provider_settings_active"
+                ? { ownerRoute: ownerDecision }
+                : {}),
             }),
             scopeId,
             executionGeneration: capability.executionGeneration,
@@ -434,6 +451,12 @@ export async function createSharedAiRuntime(options: {
       },
     );
   };
+
+  const resolveCanonicalProviderAuthority = createSharedProviderAuthorityResolver({ ...options, eligibility });
+  options.repository.setSharedProviderAuthorityResolver(
+    ({ scopeId, ownerId, selection, driverKind }) =>
+      resolveCanonicalProviderAuthority(scopeId, ownerId, selection, driverKind),
+  );
 
   const chatExecutionAdapter = new CollaborationChatExecutionAdapter({
     repository: options.repository,
@@ -501,36 +524,7 @@ export async function createSharedAiRuntime(options: {
       ...(options.providerCatalog ? { providerCatalog: options.providerCatalog } : {}),
     }, ownerId, selection, boundDriverKind),
     }),
-    resolveCanonicalProviderAuthority: async (scopeId, ownerId, selection, boundDriverKind) => {
-      const decision = await options.ownerSource.authority({ scopeId, ownerId });
-      if (selection.instanceId === MATRIX_BOT_INSTANCE_ID) {
-        if (boundDriverKind !== null && boundDriverKind !== "matrix_bot") return null;
-        if (!options.matrixBot || selection.model !== MATRIX_BOT_MODEL
-          || !sharedAiEligibilitySupportsDriver(eligibility, "matrix_bot", MATRIX_BOT_INSTANCE_ID)
-          || await options.matrixBot.readiness?.(ownerId, selection, decision) !== "ready") return null;
-        return { driverKind: "matrix_bot" as const, selection };
-      }
-      const driverKind = decision.harness === "codex" ? "codex" as const : "claude_code" as const;
-      if (boundDriverKind !== null && boundDriverKind !== driverKind) return null;
-      const policySelection = { ...selection, model: decision.modelId };
-      if (boundDriverKind === null) {
-        if (!options.providerCatalog) return null;
-        const catalog = await options.providerCatalog.getCatalog({ userId: ownerId, source: "jwt" });
-        const validated = validateChatProviderSelection({
-          catalog,
-          selection: policySelection,
-          requirements: SHARED_RUN_SELECTION_REQUIREMENTS,
-        });
-        if (!validated.ok || validated.instance.driverKind !== driverKind) return null;
-      }
-      // The owner's first binding may only name a driver this runtime can
-      // execute in isolation; the queue re-verifies the signed eligibility.
-      const adapterId = sharedAiAdapterFor(driverKind, policySelection.instanceId);
-      if (!adapterId || !eligibility.adapters.some((adapter) => adapter.adapterId === adapterId)) {
-        return null;
-      }
-      return { driverKind, selection: policySelection };
-    },
+    resolveCanonicalProviderAuthority,
     requestDispatch: dispatch,
     onCommitted: (scopeId) => options.eventRegistry.broadcastScope(scopeId),
     runLoss: options.runLoss,
@@ -552,6 +546,11 @@ export async function createSharedAiRuntime(options: {
         if (context.resourceId !== binding.chatId || context.ownerId !== binding.ownerId) {
           return { allowed: false };
         }
+        if (binding.ownerRoute && !await options.ownerSource.matchesCurrent({
+          scopeId: binding.scopeId,
+          ownerId: binding.ownerId,
+          expected: binding.ownerRoute,
+        })) return { allowed: false };
         return registry.authorize(request);
       } catch (error: unknown) {
         console.warn("[collaboration] shared AI broker reauthorization failed",
@@ -639,6 +638,30 @@ export async function createSharedAiRuntime(options: {
         loss: options.runLoss,
         reason,
         orchestrator: options.orchestrator,
+      });
+    },
+    /** Revoke broker authority synchronously, then drain every active shared run. */
+    async prepareOwnerRouteChange(): Promise<void> {
+      registry.shutdown();
+      await sandboxRuntimes.stopAll();
+      await interruptActiveSharedRuns({
+        db: options.db,
+        loss: options.runLoss,
+        reason: "run_unit_exit",
+        orchestrator: options.orchestrator,
+      });
+    },
+    async revokeScope(scopeId: string, actorId?: string): Promise<void> {
+      registry.releaseScope(scopeId, actorId);
+      if (actorId === undefined) await sandboxRuntimes.stopForScope(scopeId);
+      else await sandboxRuntimes.stopForActor(scopeId, actorId);
+      await interruptActiveSharedRuns({
+        db: options.db,
+        loss: options.runLoss,
+        reason: "run_unit_exit",
+        orchestrator: options.orchestrator,
+        scopeId,
+        ...(actorId === undefined ? {} : { requestingActorId: actorId }),
       });
     },
     async shutdown(): Promise<void> {
@@ -820,50 +843,6 @@ async function ownerIdFor(
   return scope.owner_id;
 }
 
-function scopedClient(input: {
-  client: ReturnType<typeof createScopeRuntimeClient>;
-  registry: SharedAiRuntimeRegistry;
-  scopeId: string;
-  chatId: string;
-  ownerId: string;
-  actorId: string;
-  providerIdentity:
-    | { driverKind: "claude_code"; instanceId: "claude_shared"; accessSourceId: KernelCredentialAccessSourceId }
-    | { driverKind: "codex"; instanceId: "codex_default" };
-}) {
-  return {
-    capability: () => input.client.capability(),
-    async createRuntime(request: Parameters<typeof input.client.createRuntime>[0]) {
-      const created = await input.client.createRuntime(request);
-      try {
-        input.registry.bind({
-          runtimeHandle: created.runtimeHandle,
-          scopeId: input.scopeId,
-          chatId: input.chatId,
-          ownerId: input.ownerId,
-          actorId: input.actorId,
-          executionGeneration: created.executionGeneration,
-          providerIdentity: input.providerIdentity,
-        });
-      } catch (error: unknown) {
-        await input.client.stopRuntime({ runtimeHandle: created.runtimeHandle }).catch((stopError: unknown) => {
-          console.warn("[collaboration] unbound shared runtime cleanup failed",
-            stopError instanceof Error ? stopError.name : "UnknownError");
-        });
-        throw error;
-      }
-      return created;
-    },
-    async runChat(request: Parameters<typeof input.client.runChat>[0]) {
-      input.registry.selectModel(request.runtimeHandle, request.model);
-      return input.client.runChat(request);
-    },
-    async stopRuntime(request: Parameters<typeof input.client.stopRuntime>[0]) {
-      input.registry.release(request.runtimeHandle);
-      return input.client.stopRuntime(request);
-    },
-  };
-}
 
 /**
  * The provider identity a scoped runtime is bound to. Claude runs only on the
@@ -941,24 +920,27 @@ async function admitRun(input: {
   chatId: string;
   requestId: string;
   requestingActorId: string;
-  policyRevision: string;
+  decision: SharedRunOwnerSourceDecision;
   audienceGeneration: string;
-  harness: "codex" | "claude_code";
-  modelId: string;
   rootFingerprint: string | null;
 }): Promise<void> {
   const executionRoot: CanonicalChatExecutionRootRef | null = input.run.executionRoot ?? null;
-  await input.bindings.admit({
+  const admission = {
     runId: input.run.id,
     requestId: input.requestId,
     scopeId: input.scopeId,
     requestingActorId: input.requestingActorId,
-    expectedPolicyRevision: input.policyRevision,
+    expectedPolicyRevision: input.decision.policyRevision,
     executionRoot,
     rootFingerprint: input.rootFingerprint
       ?? createHash("sha256").update(`no-root:${input.chatId}`).digest("hex"),
     audienceGeneration: input.audienceGeneration,
-    harness: input.harness,
-    modelId: input.modelId,
-  });
+    harness: input.decision.harness,
+    modelId: input.decision.modelId,
+  };
+  if (input.decision.authorityKind === "provider_settings_active") {
+    await input.bindings.admitCurrentRoute(admission, input.decision);
+  } else {
+    await input.bindings.admit(admission);
+  }
 }

@@ -132,15 +132,21 @@ export async function enableOwnerSharedAi(options: {
 }
 
 export interface OwnerCollaborationStartupOptions {
+  /** Owner startup supplies a factory bound to its already-prepared database.
+   * Direct callers retain the standalone constructor's schema readiness check. */
+  createCollaboration?: typeof createGatewayCollaboration;
   homePath: string;
   chatRepository: ChatRepository;
   appRegistry: AppRegistry;
   canvasRepository: CanvasRepository;
+  /** The owner's app key-value store; organization-shared apps read it through `readData`. */
+  kvStore?: { read(app: string, key: string): Promise<string | null> } | null;
   collaborationConfig: GatewayCollaborationConfig;
   providerSnapshotReader: CanonicalProviderSnapshotReader;
   codingAgentProjectManager: ReturnType<typeof createProjectManager>;
   ownerChatExecutionRoots: ChatExecutionRootResolver;
   terminalWorkspaceRuntime: TerminalRuntimeSocketClient;
+  retireTerminalRoutineSource?: Parameters<typeof createCanonicalTerminalCollaborationBridge>[0]["retireRoutineSource"];
 }
 
 export async function constructOwnerCollaboration(options: OwnerCollaborationStartupOptions) {
@@ -166,7 +172,7 @@ export async function constructOwnerCollaboration(options: OwnerCollaborationSta
   const construction = await constructGatewayCollaborationOrFailClosed(
     async () => {
       try {
-        const runtime = await createGatewayCollaboration({
+        const runtime = await (options.createCollaboration ?? createGatewayCollaboration)({
           db: ownerChatRepository.kysely as Kysely<any>,
           chatRepository: ownerChatRepository,
           config: collaborationConfig,
@@ -204,6 +210,7 @@ export async function constructOwnerCollaboration(options: OwnerCollaborationSta
         db: ownerChatRepository.kysely as unknown as Kysely<OwnerCollaborationDatabase>,
         ownerId: collaborationConfig.ownerId ?? "",
         runtime: terminalWorkspaceRuntime,
+        retireRoutineSource: options.retireTerminalRoutineSource,
       });
       runtime.enableSharedTerminal({
         registry: terminalBridge.registry,
@@ -221,6 +228,7 @@ export async function constructOwnerCollaboration(options: OwnerCollaborationSta
         homePath,
         ownerId: collaborationConfig.ownerId,
         appRegistry,
+        kvStore: options.kvStore ?? null,
         canvasRepository,
         chatRepository: ownerChatRepository,
         chatExecutionRoots: ownerChatExecutionRoots,

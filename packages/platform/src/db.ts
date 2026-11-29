@@ -3,6 +3,7 @@ import {
   Kysely,
   PostgresDialect,
   sql,
+  type ColumnType,
   type Generated,
   type Insertable,
   type InsertObject,
@@ -17,7 +18,9 @@ import { runPlatformStartupMigrations } from './database/run-migrations.js';
 import { parseStringArray } from './database/json.js';
 import { mapUserMachine, type UserMachineProvisioningClass } from './database/user-machine-records.js';
 import { z } from 'zod/v4';
+import type { SubstrateKind } from '@matrix-os/contracts';
 import type {
+  BillingEntitlementPlanSlug,
   BillingEntitlementSource,
   BillingEntitlementStatus,
   MatrixBillingInterval,
@@ -100,6 +103,19 @@ export interface UserMachinesTable {
   activation_state: Generated<string>;
   prebilling_intent_id: Generated<string | null>;
   activation_authorized_at: Generated<string | null>;
+  substrate: Generated<string>;
+  generation: Generated<number>;
+  substrate_ref: Generated<string | null>;
+  private_address: Generated<string | null>;
+  last_activity_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  metal_host_id: Generated<string | null>;
+  metal_vm_id: Generated<string | null>;
+  next_wake_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  awake_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  wake_failures: Generated<number>;
 }
 
 export interface AiFundedGlobalPolicyTable {
@@ -116,6 +132,7 @@ export interface AiFundedRuntimePoliciesTable {
   runtime_slot: string;
   enabled: boolean;
   allowed_model_ids: string;
+  uses_free_model_default: Generated<boolean>;
   monthly_budget_microusd: number;
   expires_at: string | null;
   next_issue_at: string;
@@ -167,6 +184,8 @@ export interface AiFundedPriorityClaimsTable {
 }
 
 export interface AiFundedUsageReservationsTable {
+  /** The free plan funded this reservation (spec 2691), recorded at creation. */
+  free_funded: Generated<boolean>;
   terminal_outcome: Generated<string | null>;
   charge_waiver: Generated<string | null>;
   customer_charge_release: Generated<string | null>;
@@ -840,10 +859,20 @@ export interface PlatformDatabase {
   public_site_versions: import('./sites/types.js').SiteVersionsTable;
   public_site_aliases: import('./sites/types.js').SiteAliasesTable;
   public_site_access_links: import('./sites/types.js').SiteAccessLinksTable;
+  public_site_email_invitations: import('./sites/types.js').SiteEmailInvitationsTable;
+  public_site_viewer_grants: import('./sites/types.js').SiteViewerGrantsTable;
+  public_site_viewer_sessions: import('./sites/types.js').SiteViewerSessionsTable;
+  public_site_invitation_deliveries: import('./sites/types.js').SiteInvitationDeliveriesTable;
+  public_site_access_audit_events: import('./sites/types.js').SiteAccessAuditEventsTable;
+  public_site_recipient_lifecycle: import('./sites/types.js').SiteRecipientLifecycleTable;
+  public_site_clerk_session_terminations: import('./sites/types.js').SiteClerkSessionTerminationsTable;
   account_deletion_jobs: AccountDeletionJobsTable;
   users: UsersTable;
   containers: ContainersTable;
   user_machines: UserMachinesTable;
+  metal_hosts: import('./database/migrations/metal-hosts.js').MetalHostsTable;
+  metal_vm_deletions: import('./database/migrations/metal-hosts.js').MetalVmDeletionsTable;
+  free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
   ai_funded_runtime_policies: AiFundedRuntimePoliciesTable;
   ai_runtime_credentials: AiRuntimeCredentialsTable;
@@ -1019,6 +1048,23 @@ export interface UserMachineRecord {
   activationState: 'awaiting_billing' | 'authorized';
   prebillingIntentId: string | null;
   activationAuthorizedAt: string | null;
+  substrate: SubstrateKind;
+  /** Bumped whenever the runtime's compute is replaced. */
+  generation: number;
+  substrateRef: string | null;
+  privateAddress: string | null;
+  lastActivityAt: string | null;
+  startedAt: string | null;
+  /** Metal substrate host (metal_hosts.id); null for every other substrate. */
+  metalHostId: string | null;
+  /** hostd VM id on that host; null until the VM is created. */
+  metalVmId: string | null;
+  /** Metal sleep: when the sleeper must wake this sleeping runtime; null when nothing is scheduled. */
+  nextWakeAt: string | null;
+  /** Metal sleep: when the runtime last became running. */
+  awakeSince: string | null;
+  /** Metal sleep: when the 6 h idle guard last suspended a runtime that still reported work. */
+  idleGuardAt: string | null;
 }
 
 export type BillingCheckoutAttemptStatus = 'creating' | 'open' | 'paid' | 'expired' | 'abandoned';
@@ -1143,7 +1189,7 @@ export interface NewBillingCustomer {
 export interface BillingEntitlementRecord {
   clerkUserId: string;
   source: BillingEntitlementSource;
-  planSlug: MatrixBillingPlanSlug | 'internal';
+  planSlug: BillingEntitlementPlanSlug;
   status: BillingEntitlementStatus;
   maxRuntimeSlots: number;
   includedRuntimeSlots: number;
@@ -1318,6 +1364,17 @@ export interface NewUserMachine {
   activationState?: 'awaiting_billing' | 'authorized';
   prebillingIntentId?: string | null;
   activationAuthorizedAt?: string | null;
+  substrate?: SubstrateKind;
+  generation?: number;
+  substrateRef?: string | null;
+  privateAddress?: string | null;
+  lastActivityAt?: string | null;
+  startedAt?: string | null;
+  metalHostId?: string | null;
+  metalVmId?: string | null;
+  nextWakeAt?: string | null;
+  awakeSince?: string | null;
+  idleGuardAt?: string | null;
 }
 
 export interface NewProviderDeletionQueueRecord {

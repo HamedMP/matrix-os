@@ -1,4 +1,6 @@
+import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isDirectLoopbackCaller, isLocalTerminalAgentRoute } from "./terminal-agent/local-token.js";
 import type { Context, MiddlewareHandler } from "hono";
 import {
   PREVIEW_TERMINAL_ACCESS_HEADER,
@@ -20,6 +22,7 @@ import {
   MissingRequestPrincipalError,
   SAFE_PRINCIPAL_USER_ID,
   markAuthContextReady,
+  markDelegatedRunPrincipal,
   markVerifiedRuntimeBearer,
   requireRequestPrincipal,
   setPlatformVerifiedPrincipal,
@@ -117,6 +120,8 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws",
   "/ws/voice",
   "/ws/terminal/tab",
+  "/ws/terminal/herdr",
+  "/ws/terminal/events",
   "/ws/onboarding",
   "/ws/vocal",
 ];
@@ -165,7 +170,7 @@ function isPreviewOwnerApiPath(path: string, webSocket: boolean): boolean {
 }
 
 function isPreviewTerminalPath(path: string): boolean {
-  return path.startsWith("/api/terminal/") || path === "/ws/terminal/tab";
+  return path.startsWith("/api/terminal/") || path === "/ws/terminal/tab" || path === "/ws/terminal/events";
 }
 
 export function readPreviewTerminalOwner(c: Pick<Context, "get">): string | undefined {
@@ -193,6 +198,15 @@ const previewMcpProjectionRateLimiter = createRateLimiter({
 // legitimate provider just gets delayed, not permanently silenced.
 const webhookRateLimiter = createRateLimiter({
   maxAttempts: 120,
+  windowMs: 60_000,
+  lockoutMs: 30_000,
+});
+
+// Public-site visitor data (2694) arrives from the platform, so every visitor shares
+// the platform's source address. Give it its own bounded pre-signature budget instead
+// of the webhook quota; the route still enforces its per-site limit after verification.
+const siteDataSignatureRateLimiter = createRateLimiter({
+  maxAttempts: 6_000,
   windowMs: 60_000,
   lockoutMs: 30_000,
 });
@@ -231,6 +245,8 @@ export function authMiddleware(
     webhookProviders?: Set<string>;
     resolveMatrixMcpCapability?: (token: string, method: string, path: string) => string | null;
     resolveMatrixMcpRunContext?: (token: string, method: string, path: string) => MatrixMcpRunContext | null;
+    /** The local terminal-agent token for calls from inside this machine's terminals. */
+    localTerminalAgentToken?: () => string | undefined;
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
@@ -266,10 +282,12 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
-    // Public site submission is authenticated by its narrowly scoped HMAC verifier.
-    if (c.req.method === "POST" && /^\/api\/internal\/sites\/[a-f0-9-]{36}\/submit$/.test(normalizedPath)
-      && c.req.header("x-matrix-site-signature") && c.req.header("x-matrix-site-timestamp")) {
-      if (!webhookRateLimiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
+    // Public site submission and visitor data are authenticated by their narrowly scoped HMAC verifier.
+    const siteSignaturePath = c.req.method === "POST"
+      ? /^\/api\/internal\/sites\/[a-f0-9-]{36}\/(submit|data)$/.exec(normalizedPath) : null;
+    if (siteSignaturePath && c.req.header("x-matrix-site-signature") && c.req.header("x-matrix-site-timestamp")) {
+      const limiter = siteSignaturePath[1] === "data" ? siteDataSignatureRateLimiter : webhookRateLimiter;
+      if (!limiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
       return nextWithReady(c, next);
     }
 
@@ -308,6 +326,17 @@ export function authMiddleware(
       && !COLLABORATION_OWNER_BEARER_PATH.test(normalizedPath))
       || COLLABORATION_WEBSOCKET_PATH.test(normalizedPath)) {
       return nextWithReady(c, next);
+    }
+
+    // Exact raw POST is owned by the source-capability consumer. No owner principal is created.
+    // Never widen to encoded aliases, query bearers, other methods or an API prefix.
+    if (c.req.method === "POST" && normalizedPath === ROUTINE_CLI_EXECUTION_PATH
+      && new URL(c.req.raw.url).pathname === ROUTINE_CLI_EXECUTION_PATH) {
+      const url = new URL(c.req.raw.url);
+      if (url.search || ["x-platform-user-id", "x-platform-verified", "x-matrix-clerk-user-id", "x-matrix-user-id", "x-clerk-user-id"].some(name => c.req.raw.headers.has(name))) return unauthorized(c);
+      if (!webhookRateLimiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
+      // Keep configured-owner/dev principal fallback unavailable in source-only context.
+      return next();
     }
 
     if (ROUTE_SCOPED_BEARER_PATHS.some((p) => normalizedPath === p)) {
@@ -386,6 +415,20 @@ export function authMiddleware(
         ? queryToken
         : null;
 
+    // Calls from inside this machine's terminals (spec 2692): owner-level, but only on
+    // the terminal-agent routes and only from a direct loopback caller.
+    const localTerminalToken = options?.localTerminalAgentToken?.();
+    if (presentedToken && localTerminalToken && timingSafeCompare(presentedToken, localTerminalToken)) {
+      const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+      if (!isLocalTerminalAgentRoute(c.req.method, new URL(c.req.raw.url).pathname)
+        || !isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name))) {
+        if (!rateLimiter.check(getClientIp(c))) return tooManyRequests(c);
+        return unauthorized(c);
+      }
+      markVerifiedRuntimeBearer(c);
+      return nextWithReady(c, next);
+    }
+
     if (presentedToken) {
       const matrixMcpContext = options?.resolveMatrixMcpRunContext?.(presentedToken, c.req.method, normalizedPath);
       const matrixMcpActor = matrixMcpContext?.actorId
@@ -395,6 +438,7 @@ export function authMiddleware(
       if (matrixMcpActor) {
         if (c.req.header("x-platform-user-id") || c.req.header("x-platform-verified")) return unauthorized(c);
         setPlatformVerifiedPrincipal(c, matrixMcpActor);
+        markDelegatedRunPrincipal(c);
         c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, matrixMcpContext ?? { actorId: matrixMcpActor });
         return nextWithReady(c, next);
       }
@@ -407,6 +451,7 @@ export function authMiddleware(
         // platform identity headers are never accepted with it.
         if (c.req.header("x-platform-user-id") || c.req.header("x-platform-verified")) return unauthorized(c);
         setPlatformVerifiedPrincipal(c, hermesActor);
+        markDelegatedRunPrincipal(c);
         return nextWithReady(c, next);
       }
     }

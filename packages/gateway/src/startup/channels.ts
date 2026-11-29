@@ -8,7 +8,12 @@ import { registerCodingAgentAttentionNotifications } from "../coding-agents/atte
 import { createCodingAgentNotificationPreferenceStore } from "../coding-agents/notification-preferences.js";
 import { createChannelManager, type ChannelManager } from "../channels/manager.js";
 import { createOutboundQueue } from "../security/outbound-queue.js";
-import { createPushAdapter } from "../channels/push.js";
+import { createPushAdapter, type PushAdapter } from "../channels/push.js";
+import type { PushTokenStore } from "../notifications/push-tokens.js";
+import type { OwnerDatabaseServices } from "./owner-database.js";
+import { initializeCanonicalNotifications } from "./notifications.js";
+import { isCanonicalNotificationThread } from "../notifications/canonical-thread.js";
+import { createPushDeliveryReceipts } from "../notifications/delivery-receipts.js";
 import { createSessionStore } from "../session-store.js";
 import { createTelegramAdapter, type TelegramAdapter } from "../channels/telegram.js";
 import { createTelegramStream } from "../channels/telegram-stream.js";
@@ -16,6 +21,7 @@ import { formatForChannel } from "../channels/format.js";
 import type { ChannelConfig, ChannelId } from "../channels/types.js";
 
 export interface GatewayChannelStartupOptions {
+  notificationServices?: OwnerDatabaseServices | null;
   homePath: string;
   configPath: string;
   dispatcher: Dispatcher;
@@ -27,18 +33,23 @@ export interface GatewayChannelStartupOptions {
   /** Speech-to-text used for Telegram voice notes. Required: without it voice messages
       silently stop transcribing, which no test covers. */
   channelStt: Parameters<TelegramAdapter["setVoiceContext"]>[0]["stt"];
+  /** Owner Postgres push tokens; null when the owner database is missing (push registration then fails closed). */
+  pushTokens: PushTokenStore | null;
 }
 
 export interface GatewayChannels {
+  closeChannels(): Promise<void>;
   channelManager: ChannelManager;
-  pushAdapter: ReturnType<typeof createPushAdapter>;
+  pushAdapter: PushAdapter;
   codingAgentAttentionNotifications: ReturnType<typeof registerCodingAgentAttentionNotifications> | undefined;
+  /** Settles (never rejects) once every enabled adapter has finished starting or failed to start. */
+  ready: Promise<void>;
 }
 
 export function initializeGatewayChannels(options: GatewayChannelStartupOptions): GatewayChannels {
   const { homePath, configPath, dispatcher, conversations, codingAgentThreadStore,
     codingAgentNotificationPreferenceStore, finalizeWithSummary, logBestEffortFailure,
-    channelStt } = options;
+    channelStt, pushTokens } = options;
   // Channel manager -- reads config, starts enabled adapters
   let channelsConfig: Partial<Record<ChannelId, ChannelConfig>> = {};
   try {
@@ -52,7 +63,12 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
 
   const outboundQueue = createOutboundQueue(homePath);
 
-  const pushAdapter = createPushAdapter();
+  const pushAdapter = createPushAdapter({
+    attentionReceipts: options.notificationServices?.kyselyInstance ? createPushDeliveryReceipts(options.notificationServices.kyselyInstance) : undefined,
+    tokens: pushTokens,
+    handle: process.env.MATRIX_HANDLE,
+    ownerId: process.env.MATRIX_USER_ID || process.env.MATRIX_CLERK_USER_ID,
+  });
 
   const channelSessions = createSessionStore(join(homePath, "system", "sessions.json"));
 
@@ -189,10 +205,22 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
       threads: codingAgentThreadStore,
       send: (reply) => channelManager.send(reply),
       preferences: codingAgentNotificationPreferenceStore,
+      isCanonicalThread: async (ownerId, threadId) => {
+        const services = options.notificationServices;
+        return !!(services?.notificationRouter && process.env.MATRIX_NOTIFICATIONS_ROUTER !== "off"
+          && services.chatRepository && await isCanonicalNotificationThread(services.chatRepository.kysely, codingAgentThreadStore, ownerId, threadId));
+      },
     })
     : undefined;
+  if (options.notificationServices) options.notificationServices.notificationRouter = initializeCanonicalNotifications({
+    db: options.notificationServices.kyselyInstance, push: pushAdapter, preferences: codingAgentNotificationPreferenceStore.preferences,
+  });
 
-  channelManager.start().then(() => {
+  const started = channelManager.start();
+  const ready = started.then(() => undefined, (err: unknown) => {
+    logBestEffortFailure("Channel startup failed", err);
+  });
+  started.then(() => {
     channelManager.replay().catch((err: unknown) => {
       logBestEffortFailure("Failed to replay queued channel messages", err);
     });
@@ -227,5 +255,9 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
     }
   });
 
-  return { channelManager, pushAdapter, codingAgentAttentionNotifications };
+  return { channelManager, pushAdapter, codingAgentAttentionNotifications, ready, async closeChannels() {
+    codingAgentAttentionNotifications?.dispose();
+    await options.notificationServices?.notificationRouter?.close();
+    pushAdapter.dispose();
+  } };
 }

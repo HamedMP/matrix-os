@@ -76,8 +76,15 @@ describe("terminal agent options", () => {
     const command = terminalAgentVisibleInstallCommand(pi!);
     expect(command).toContain("sh -lc ");
     expect(command).toContain("--ignore-scripts --prefix");
-    expect(command).toContain("@earendil-works/pi-coding-agent@latest");
+    expect(command).toContain("@earendil-works/pi-coding-agent@1.6.0");
     expect(command).not.toContain('exec "${SHELL:-sh}" -l');
   });
 
+});
+
+it("offers the same five fixed native entries in Web Canvas/Web Desktop and Electron Desktop, including Hermes without a fake npm installer", () => {
+  for (const options of [TERMINAL_AGENT_OPTIONS, DESKTOP_TERMINAL_AGENT_OPTIONS]) {
+    expect(options.map(option => option.id).sort()).toEqual(["claude", "codex", "hermes", "opencode", "pi"]);
+    expect(options.find(option => option.id === "hermes")).toMatchObject({ launchCommand: "hermes", installPackage: null });
+  }
 });

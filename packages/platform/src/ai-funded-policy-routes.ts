@@ -9,6 +9,7 @@ import {
   FundedAiPromotionalGrantResponseSchema,
   FundedAiFinalizationRequestSchema,
   FundedAiPolicyCheckRequestSchema,
+  FundedAiPricingReviewSnapshotSchema, FundedAiPricingRouteFailureSchema, type FundedAiPricingReview,
   FundedAiSafeErrorSchema,
   FundedAiReleaseRequestSchema,
   FundedAiRuntimeFundingSummaryResponseSchema,
@@ -16,7 +17,15 @@ import {
   FundedAiRuntimeFundingSummaryRequestSchema,
   FundedAiRouteReadinessReceiptSchema,
   FundedAiRouteReadinessRequestSchema,
+  FUNDED_AI_LEGACY_READINESS_MODEL_IDS,
+  FUNDED_AI_READINESS_CATALOG,
   FUNDED_AI_READINESS_TIMEOUTS,
+  FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS,
+  isFundedCloudflarePreviewCohortModel,
+  isFundedCloudflarePreviewModel,
+  isFundedThirdPartyPreviewModel,
+  matchesFundedCloudflarePreviewBinding,
+  type FundedAiIdentity,
   JEV_MODEL_ID,
   FundedAiSettlementRequestSchema,
   FundedAiStartRequestSchema,
@@ -38,6 +47,8 @@ import { observeFundedModelRoutes } from "./ai-funded-route-observations.js";
 
 import { fundedReadinessPhase } from "./ai-funded-readiness-phase.js";
 import { isBoundedPreviewProvisioningClass, readActivePreviewRuntimeAccess } from "./preview-runtime-access.js";
+import { createQualifiedFundedRuntimeRoutes, createQualifiedFundedRelayRoutes } from './ai-funded-qualified-routes.js';
+import type { QualifiedFundedService } from './ai-funded-qualified-service.js';
 
 const RUNTIME_BODY_LIMIT = 1024;
 const RELAY_BODY_LIMIT = 4 * 1024;
@@ -153,12 +164,17 @@ function runtimeVerificationToken(options: {
 
 async function authenticatedRuntimeMachine(
   c: Context,
-  options: { db: PlatformDB; platformSecret: string; previewRuntimeSecret?: string; now?: () => Date },
+  options: { db: PlatformDB; platformSecret: string; previewRuntimeSecret?: string;
+    cloudflareBinding?: FundedAiIdentity; now?: () => Date },
   runtimeSlot: string,
 ): Promise<Awaited<ReturnType<typeof getRunningUserMachineByHandle>> | undefined> {
   const handle = HandleSchema.parse(c.req.param("handle"));
   const machine = await getRunningUserMachineByHandle(options.db, handle, runtimeSlot);
   if (!machine) return undefined;
+  if (options.cloudflareBinding && (machine.provisioningClass !== "private-preview"
+    || !matchesFundedCloudflarePreviewBinding(options.cloudflareBinding, {
+      ownerId: machine.clerkUserId, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot,
+    }))) return undefined;
   let runtimeSecret = options.platformSecret;
   if (isBoundedPreviewProvisioningClass(machine.provisioningClass)) {
     const allocation = await readActivePreviewRuntimeAccess(options.db, {
@@ -173,7 +189,7 @@ async function authenticatedRuntimeMachine(
   return timingSafeTokenEquals(token, expected) ? machine : undefined;
 }
 
-function safeError(code: FundedAiSafeError["error"]["code"]): FundedAiSafeError {
+function safeError(code: Exclude<FundedAiSafeError["error"]["code"], "busy">): FundedAiSafeError {
   const message = {
     unauthorized: "Unauthorized",
     access_disabled: "Matrix-funded AI is unavailable",
@@ -200,6 +216,13 @@ function policyErrorResponse(c: Context, error: unknown) {
     if (error.code === "rate_limited") {
       return c.json(error.reason ? { error: { ...safeError("rate_limited").error, reason: error.reason } } : safeError("rate_limited"), 429);
     }
+    if (error.code === "busy" && error.retry) {
+      c.header("Retry-After", String(error.retry.afterSeconds));
+      return c.json(FundedAiSafeErrorSchema.parse({
+        error: { code: "busy", message: "Matrix AI is busy; try again later", retryAt: error.retry.at },
+      }), 503);
+    }
+    if (error.code === "busy") return c.json(safeError("unavailable"), 503);
     if (error.code === "revision_conflict") return c.json(safeError("revision_conflict"), 409);
     if (error.code === "idempotency_conflict") return c.json(safeError("idempotency_conflict"), 409);
     if (error.code === "reservation_expired") return c.json(safeError("reservation_expired"), 409);
@@ -238,7 +261,9 @@ export function createAiFundedRuntimeRoutes(options: {
   topUpEnabled?: boolean;
   promotionalGrant?: AiFundedPromotionalGrantConfig;
   routeProbes?: FundedModelProbeService;
+  cloudflareBinding?: FundedAiIdentity;
   isolatedChat?: IsolatedChatEnvelope;
+  qualified?: QualifiedFundedService;
   now?: () => Date;
 }) {
   if (!options.repository || !options.db) throw new Error("Funded AI runtime dependencies are missing");
@@ -250,6 +275,7 @@ export function createAiFundedRuntimeRoutes(options: {
   const now = options.now ?? (() => new Date());
   const isolatedChat = options.isolatedChat ? IsolatedChatEnvelopeSchema.parse(options.isolatedChat) : undefined;
   const app = new Hono();
+  if (options.qualified) app.route('/qualified', createQualifiedFundedRuntimeRoutes({ service: options.qualified }));
   app.use("*", async (c, next) => {
     noStore(c);
     const parsedHandle = HandleSchema.safeParse(c.req.param("handle"));
@@ -318,11 +344,13 @@ export function createAiFundedRuntimeRoutes(options: {
       }
       const schema = body.data.includeChatAvailability
         ? FundedAiRuntimeChatFundingSummaryResponseSchema : FundedAiRuntimeFundingSummaryResponseSchema;
+      const allowedModelIds = summary.policy.allowedModelIds.filter(options.cloudflareBinding
+        ? isFundedCloudflarePreviewCohortModel : model => !isFundedCloudflarePreviewModel(model));
       return c.json(schema.parse({
         contractVersion: 1,
         funding: { ...summary.funding,
           topUpEnabled: machine.provisioningClass === "customer" && options.topUpEnabled === true },
-        policy: summary.policy,
+        policy: { ...summary.policy, allowedModelIds },
         ...(body.data.includeChatAvailability ? { chatAvailability: summary.chatAvailability } : {}),
       }), 200);
     } catch (error) {
@@ -374,10 +402,16 @@ export function createAiFundedRuntimeRoutes(options: {
       stage = "funding_read";
       const first = await read();
       const firstNow = now().getTime();
+      const expandedCatalog = c.req.header(FUNDED_AI_READINESS_CATALOG.header) === FUNDED_AI_READINESS_CATALOG.version;
+      const aggregateModels = !expandedCatalog ? FUNDED_AI_LEGACY_READINESS_MODEL_IDS
+        : options.cloudflareBinding ? FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS : FUNDED_PROBE_MODELS;
+      const requestedModels = body.data.modelId === JEV_MODEL_ID ? [JEV_MODEL_ID] : aggregateModels;
       const eligible = first.policy.enabled && Date.parse(first.policy.checkedAt) <= firstNow
         && Date.parse(first.policy.staleAfter) > firstNow && first.funding.remainingBudgetMicrousd > 0
-        ? (body.data.modelId === JEV_MODEL_ID ? [JEV_MODEL_ID] : FUNDED_PROBE_MODELS)
-          .filter((model) => first.policy.allowedModelIds.includes(model) && (!cacheOnly || model === phase!.modelId)) : [];
+        ? requestedModels.filter(model => first.policy.allowedModelIds.includes(model)
+          && (!options.cloudflareBinding || isFundedCloudflarePreviewCohortModel(model))
+          && (!cacheOnly || model === phase!.modelId))
+          .slice(0, FUNDED_AI_READINESS_CATALOG.maxModels) : [];
       if (Date.now() >= deadlineAtMs) throw new Error("Funded route readiness timed out");
       stage = "model_health";
       const observations = options.routeProbes
@@ -609,10 +643,14 @@ export function createAiFundedOperatorRoutes(options: {
 export function createAiFundedRelayRoutes(options: {
   relayControlToken: string;
   repository: AiFundedPolicyRepository;
+  listPricingReviews?: () => Promise<FundedAiPricingReview[]>;
+  invalidatePricingRoute?: (modelId: string, version: string, observedAt: Date) => Promise<void>;
+  qualified?: QualifiedFundedService;
 }) {
   if (!options.repository) throw new Error("Funded AI relay dependencies are missing");
   if (options.relayControlToken.length < 32) throw new Error("Funded AI relay authentication is misconfigured");
   const app = new Hono();
+  if (options.qualified) app.route('/qualified', createQualifiedFundedRelayRoutes({ service: options.qualified, controlToken: options.relayControlToken }));
   app.use("*", async (c, next) => {
     noStore(c);
     const authorization = c.req.header("authorization");
@@ -622,10 +660,38 @@ export function createAiFundedRelayRoutes(options: {
     }
     return next();
   });
+  const listPricingReviews = options.listPricingReviews;
+  if (listPricingReviews) {
+    app.get("/pricing-reviews", async (c) => {
+      try {
+        const reviews = await listPricingReviews();
+        return c.json(FundedAiPricingReviewSnapshotSchema.parse({ contractVersion: 1, reviews }), 200);
+      } catch (error) {
+        return policyErrorResponse(c, error);
+      }
+    });
+  }
+  const invalidatePricingRoute = options.invalidatePricingRoute;
+  if (invalidatePricingRoute) {
+    app.post("/pricing-route-failure", bodyLimit({ maxSize: RUNTIME_BODY_LIMIT }), async (c) => {
+      const failure = FundedAiPricingRouteFailureSchema.safeParse(await readStrictJson(c));
+      if (!failure.success) return c.json(safeError("invalid_request"), 400);
+      const observedAt = new Date(failure.data.observedAt);
+      const ageMs = Date.now() - observedAt.getTime();
+      if (ageMs < -5_000 || ageMs > 5 * 60_000) return c.json(safeError("invalid_request"), 400);
+      try {
+        await invalidatePricingRoute(failure.data.modelId, failure.data.version, observedAt);
+        return c.body(null, 204);
+      } catch (error) {
+        return policyErrorResponse(c, error);
+      }
+    });
+  }
   app.post("/authorize", bodyLimit({ maxSize: RELAY_BODY_LIMIT }), async (c) => {
     const request = FundedAiAuthorizationRequestSchema.safeParse(await readStrictJson(c));
     if (!request.success) return c.json(safeError("invalid_request"), 400);
     try {
+      if (isFundedThirdPartyPreviewModel(request.data.modelId)) return c.json(safeError("model_not_allowed"), 403);
       return c.json(await options.repository.authorize(request.data), 200);
     } catch (error) {
       return policyErrorResponse(c, error);
@@ -635,6 +701,7 @@ export function createAiFundedRelayRoutes(options: {
     const request = FundedAiPolicyCheckRequestSchema.safeParse(await readStrictJson(c));
     if (!request.success) return c.json(safeError("invalid_request"), 400);
     try {
+      if (isFundedThirdPartyPreviewModel(request.data.modelId)) return c.json(safeError("model_not_allowed"), 403);
       return c.json(await options.repository.checkPolicy(request.data), 200);
     } catch (error) {
       return policyErrorResponse(c, error);

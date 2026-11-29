@@ -1,3 +1,5 @@
+import type { GoogleDataPilotConfig } from '../google-data/runtime/pilot-config.js';
+import type { GooglePilotStorage } from './google-pilot-storage.js';
 /**
  * Orchestrate owner Postgres startup as one transaction of process resources.
  * A partial bootstrap must release every acquired handle before the gateway
@@ -30,13 +32,17 @@ import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
 import type { OwnerToolOutputProjection } from "../chat/owner-tool-output.js";
 import { ChatRepository } from "../chat/repository.js";
 import { createDiscussionOnlyChatExecutionGuard } from "../collaboration/chat-scope.js";
-import type { GatewayCollaborationConfig, GatewayCollaborationConfigurationFailure, GatewayCollaborationRuntime } from "../collaboration/wiring.js";
+import { prepareGatewayCollaborationDatabase, type GatewayCollaborationConfig, type GatewayCollaborationConfigurationFailure, type GatewayCollaborationRuntime } from "../collaboration/wiring.js";
 import { MessagingKyselyRepository } from "../messages/repository.js";
+import { createPushTokenStore, type PushTokenStore } from "../notifications/push-tokens.js";
+import { bootstrapNotificationDatabase, type NotificationDatabase } from "../notifications/schema.js";
 import { registerNativeAppStorage } from "../native-app-storage.js";
 import { OsViewStateRepository } from "../os-view-state/repository.js";
 import type { createProjectManager } from "../project-manager.js";
 import type { createWorktreeManager } from "../worktree-manager.js";
 import { constructOwnerCollaboration } from "./collaboration.js";
+import { createOwnerChatHistoryRepository } from "./chat-history.js";
+import { startCodexImageBackfill, type BackgroundRepairHandle } from "../chat/codex-image-backfill.js";
 
 export interface OwnerDatabaseBootstrapOptions {
   databaseUrl?: string;
@@ -70,6 +76,7 @@ export async function bootOwnerDatabaseWithFallback(
 }
 
 export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
+  notificationRouter?: ReturnType<typeof import("../notifications/router.js").createNotificationRouter>;
   appDb: AppDb | null;
   queryEngine: QueryEngine | null;
   kvStore: KvStore | null;
@@ -81,14 +88,19 @@ export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   canvasSubscriptionHub: CanvasSubscriptionHub | null;
   canvasCleanupTimer: ReturnType<typeof setInterval> | null;
   chatRepository: ChatRepository | null;
+  googleCopies?: GooglePilotStorage;
   chatEventStream: ReturnType<typeof createGatewayChatEventStream> | null;
   chatExecutionRoots: ChatExecutionRootResolver | null;
   chatCollaborationGuard: ReturnType<typeof createDiscussionOnlyChatExecutionGuard> | null;
   collaboration: GatewayCollaborationRuntime | null;
   messagingRepository: MessagingKyselyRepository | null;
+  pushTokens: PushTokenStore | null;
+  /** Aborts one-time background repairs, such as recovering Codex images, on shutdown. */
+  backgroundRepairs: BackgroundRepairHandle | null;
 }
 
 export interface InitializeOwnerDatabaseOptions {
+  googlePilot?: GoogleDataPilotConfig;
   databaseUrl?: string;
   homePath: string;
   collaborationConfig: GatewayCollaborationConfig | null;
@@ -97,6 +109,7 @@ export interface InitializeOwnerDatabaseOptions {
   codingAgentProjectManager: ReturnType<typeof createProjectManager>;
   codingAgentWorktreeManager: ReturnType<typeof createWorktreeManager>;
   terminalWorkspaceRuntime: TerminalRuntimeSocketClient;
+  retireTerminalRoutineSource?: Parameters<typeof constructOwnerCollaboration>[0]["retireTerminalRoutineSource"];
   terminalRuntimeOwnerIds: readonly string[];
   projectOwnerToolOutput: OwnerToolOutputProjection;
   capture: AiCaptureFn;
@@ -120,13 +133,14 @@ export async function initializeOwnerDatabaseServices(
     canvasService: null, canvasSubscriptionHub: null, canvasCleanupTimer: null,
     chatRepository: null, chatEventStream: null, chatExecutionRoots: null,
     chatCollaborationGuard: null, collaboration: null, messagingRepository: null,
+    pushTokens: null, backgroundRepairs: null,
   };
   let failClosedReason = options.initialFailureReason;
   const result = await bootOwnerDatabaseWithFallback({
     databaseUrl: options.databaseUrl,
     services,
     initialize: async () => {
-      const { db, kysely } = createAppDb(options.databaseUrl!);
+      const { db, kysely } = createAppDb(options.databaseUrl!, options.googlePilot?.enabled ? { connectionTimeoutMillis: 2000 } : undefined);
       services.appDb = db;
       services.kyselyInstance = kysely;
       await db.bootstrap();
@@ -144,9 +158,16 @@ export async function initializeOwnerDatabaseServices(
       const osViewStateRepository = new OsViewStateRepository(kysely as Kysely<any>);
       services.osViewStateRepository = osViewStateRepository;
       await osViewStateRepository.bootstrap();
-      const chatRepository = new ChatRepository(kysely as Kysely<any>);
+      const chatHistory = createOwnerChatHistoryRepository(kysely as Kysely<any>, { pilot: options.googlePilot });
+      const chatRepository = chatHistory.repository;
       services.chatRepository = chatRepository;
-      await chatRepository.bootstrap();
+      services.googleCopies = chatHistory.googleCopies;
+      await chatHistory.bootstrap();
+      services.backgroundRepairs = startCodexImageBackfill(chatRepository, options.homePath);
+      // Private Chat ownership/credential checks also read collaboration metadata.
+      // DDL failure belongs to owner startup teardown, outside the optional
+      // collaboration construction fallback. Preparation creates no authority.
+      const createCollaboration = await prepareGatewayCollaborationDatabase(kysely);
       const ownerChatExecutionRoots = createChatExecutionRootResolver({
         homePath: options.homePath,
         projects: options.codingAgentProjectManager,
@@ -157,16 +178,19 @@ export async function initializeOwnerDatabaseServices(
       await bootstrapChatSharing(chatRepository.kysely);
       if (options.collaborationConfig) {
         const construction = await constructOwnerCollaboration({
-          homePath: options.homePath, chatRepository, appRegistry, canvasRepository,
+          createCollaboration,
+          homePath: options.homePath, chatRepository, appRegistry, canvasRepository, kvStore,
           collaborationConfig: options.collaborationConfig,
           providerSnapshotReader: options.providerSnapshotReader,
           codingAgentProjectManager: options.codingAgentProjectManager,
           ownerChatExecutionRoots, terminalWorkspaceRuntime: options.terminalWorkspaceRuntime,
+          retireTerminalRoutineSource: options.retireTerminalRoutineSource,
         });
         if (construction.ok) services.collaboration = construction.runtime;
         else failClosedReason = construction.reason;
       }
       services.chatEventStream = createGatewayChatEventStream({
+        onChatEvent: input => services.notificationRouter?.onChatEvent(input),
         projectOwnerToolOutput: options.projectOwnerToolOutput,
         repository: chatRepository,
         reconcileOwner: (owner) => options.getCanonicalChatOrchestrator()?.reconcileActiveRuns(owner) ?? Promise.resolve(),
@@ -192,6 +216,8 @@ export async function initializeOwnerDatabaseServices(
       const messagingRepository = new MessagingKyselyRepository(kysely as Kysely<any>);
       services.messagingRepository = messagingRepository;
       await messagingRepository.bootstrap();
+      await bootstrapNotificationDatabase(kysely as Kysely<NotificationDatabase>);
+      services.pushTokens = createPushTokenStore(kysely as Kysely<NotificationDatabase>);
       services.canvasSubscriptionHub = new CanvasSubscriptionHub({
         authorize: async (subscriber) => Boolean(await canvasRepository.get(
           { ownerScope: "personal", ownerId: subscriber.userId }, subscriber.canvasId,

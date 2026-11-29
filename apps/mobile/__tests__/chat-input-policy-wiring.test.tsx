@@ -20,12 +20,13 @@ jest.mock("@/lib/canonical-chat-session-context", () => ({
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({
     detail: {
-      record: { chat: { id: "chat_a", revision: 1, currentSelection: mockSelection } }, runs: [], messages: [], turns: [],
+      record: { chat: { ownerScope: { type: "personal", ownerId: "user_a" }, id: "chat_a", revision: 1, currentSelection: mockSelection } }, runs: [], messages: [], turns: [],
     },
     computer: mockComputer,
   }),
 }));
 jest.mock("@/lib/queries/use-canonical-chats", () => ({ useCanonicalChats: () => ({ chats: [] }) }));
+jest.mock("@/lib/queries/use-mark-chat-read", () => ({ useMarkChatRead: jest.fn() }));
 jest.mock("@/lib/queries/use-chat-provider-catalog", () => ({
   useChatProviderCatalog: () => ({ catalog: mockCatalog, isPending: false, isFetching: false }),
 }));

@@ -24,6 +24,7 @@ skills=(
   apple-design
   browser-admin
   chat-import
+  collaborative-app-builder
   css-animations
   debug-app
   design-system
@@ -33,6 +34,7 @@ skills=(
   integrations
   jev-email-triage
   landing-design
+  mac-verification
   personal-daily-brief
   review-animations
   shadcn

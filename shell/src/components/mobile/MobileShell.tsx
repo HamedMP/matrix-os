@@ -25,6 +25,7 @@ import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { AnimatePresence, motion, MotionConfig, type PanInfo } from "framer-motion";
 import { toast } from "sonner";
 import { MobileLauncher } from "./MobileLauncher";
+import { useSharedLauncherApps } from "@/hooks/useSharedLauncherApps";
 import { MobileDock } from "./MobileDock";
 import { MobileAppIcon } from "./MobileAppIcon";
 import type { MobileApp } from "./mobile-app";
@@ -157,6 +158,7 @@ interface MobileShellProps {
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the five states (apps, openStack, view, settingsOpen, time) are independent concerns with separate update sites and lifecycles (registry load, foreground stack, view mode, settings dialog, clock tick), not one related state machine; collapsing them into a reducer would couple unrelated transitions and is not a mechanical, behavior-identical change.
 export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, cacheScope }: MobileShellProps) {
   const chat = useChatContext();
+  const sharedLauncher = useSharedLauncherApps(true);
 
   const [apps, setApps] = useState<MobileApp[]>(() => mergeMobileApps(
     BUILT_IN_APPS,
@@ -307,7 +309,10 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
 
   const openSharedApp = useCallback((target: CollaborativeAppDirectoryItem) => {
     const path = sharedAppWindowPath(target);
-    openApp({ id: `shared-app:${target.scopeId}`, name: sharedAppWindowTitle(target), path, iconSlug: "apps" }, {
+    openApp({
+      id: `shared-app:${target.scopeId}`, name: sharedAppWindowTitle(target), path, iconSlug: "apps",
+      ...(target.iconUrl ? { iconUrl: target.iconUrl } : {}),
+    }, {
       sharedAppTarget: target,
     });
   }, [openApp]);
@@ -525,8 +530,9 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
               exit="exit"
             >
               <MobileLauncher
-                apps={displayApps}
-                onOpen={openApp}
+                sharedDirectory={sharedLauncher}
+                apps={[...displayApps, ...sharedLauncher.apps.map((app) => ({ ...app, id: app.path, iconSlug: "apps" }))]}
+                onOpen={(app) => app.sharedAppTarget ? openSharedApp(app.sharedAppTarget) : openApp(app)}
                 onOpenSettings={() => {
                   setSettingsDefaultSection("agents-providers");
                   setSettingsOpen(true);
@@ -679,7 +685,8 @@ function MobileAppFrame({
         activeConversationTitle={chat.activeConversationTitle}
         onRenameConversation={chat.renameConversation}
         onSubmit={chat.submitMessage}
-              agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} onSetChatProject={chat.setChatProject}
+              agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} routineOriginChat={chat.routineOriginChat} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} chatFileScope={chat.chatFileScope} onSetChatProject={chat.setChatProject} navigationTruncated={chat.navigationTruncated} chatChangeRevision={chat.chatChangeRevision} chatReadStateUpdates={chat.chatReadStateUpdates} chatRunStatusChange={chat.chatRunStatusChange}
+              loadNavigationPage={chat.navigationPage} searchConversations={chat.searchConversations} navigationUpdatedAt={chat.navigationUpdatedAt}
         onSubmitApproval={chat.submitApproval}
                 browserPermissions={chat.browserPermissions}
         onSubmitInput={chat.submitInput}
@@ -704,7 +711,8 @@ function MobileAppFrame({
       </div>
     );
   }
-  return <AppViewer path={app.path} onOpenApp={onOpenApp} />;
+  // Web Mobile has no title-bar Share, so owner apps keep the inline organization share.
+  return <AppViewer path={app.path} onOpenApp={onOpenApp} inlineShareControls />;
 }
 
 function AppSwitcher({
@@ -792,7 +800,7 @@ function AppSwitcher({
                 touchAction: "pan-y",
               }}
             >
-              <MobileAppIcon slug={o.app.iconSlug} iconUrl={o.app.iconUrl} size={44} />
+              <MobileAppIcon slug={o.app.iconSlug} iconUrl={o.app.iconUrl} size={44} fallbackName={o.sharedAppTarget ? o.app.name : undefined} />
               <button
                 onClick={() => onSelect(o.id)}
                 type="button"

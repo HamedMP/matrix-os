@@ -65,3 +65,26 @@ export function terminalRuntimeErrorFromDetails(input: {
   }
   return new TerminalRuntimeError(input.code);
 }
+
+/** Storage failures stay fatal even when a session adapter encounters them. */
+export class TerminalRuntimeStorageError extends TerminalRuntimeError {
+  constructor(cause?: unknown, message = "Terminal runtime storage unavailable") {
+    super("unavailable", message, { cause });
+    this.name = "TerminalRuntimeStorageError";
+  }
+}
+
+export type ZellijStructuredCommand = "list-tabs" | "list-panes";
+export type ZellijOutputErrorReason = "non_json" | "schema_invalid";
+
+/** A structured Zellij response was unreadable. Keep only diagnostic metadata. */
+export class ZellijOutputError extends TerminalRuntimeError {
+  constructor(
+    readonly command: ZellijStructuredCommand,
+    readonly reason: ZellijOutputErrorReason,
+    readonly invalidFields: readonly string[] = [],
+  ) {
+    super("unavailable");
+    this.name = "ZellijOutputError";
+  }
+}

@@ -47,8 +47,11 @@ const record: CanonicalChatRecord = {
 
 function routeService(overrides: Partial<CanonicalChatRouteService> = {}): CanonicalChatRouteService {
   return {
+    navigationPage: vi.fn(async () => ({ items: [], totalCount: 0 })),
     create: vi.fn(async () => record),
     updateProject: vi.fn(async () => record),
+    updateLifecycle: vi.fn(async () => record),
+    archiveProjectChats: vi.fn(async () => ({ archivedIds: [], archived: [], skippedIds: [], archivedCount: 0, skippedCount: 0 })),
     updateTitle: vi.fn(async () => record),
     updateLegacyTitle: vi.fn(async () => record),
     updateReadState: vi.fn(async () => record),
@@ -119,6 +122,62 @@ function acknowledge(
 }
 
 describe("canonical Chat routes", () => {
+  it("treats a scheduler's backing Chat as absent before invoking public reads or mutations", async () => {
+    const backingChatId = "chat_routine_0123456789abcdef0123456789abcdef";
+    const service = routeService();
+    const app = appFor(service);
+    for (const [method, suffix] of [["GET", ""], ["POST", "/turns"], ["PATCH", "/title"], ["DELETE", ""]] as const) {
+      const response = await app.request(`/api/chats/${backingChatId}${suffix}`, { method });
+      expect(response.status).toBe(404);
+    }
+    const encoded = await app.request(`/api/chats/%63${backingChatId.slice(1)}`);
+    expect(encoded.status).toBe(404);
+    expect(service.getDetail).not.toHaveBeenCalled();
+    expect(service.admitTurn).not.toHaveBeenCalled();
+    expect(service.updateTitle).not.toHaveBeenCalled();
+    expect(service.delete).not.toHaveBeenCalled();
+  });
+
+  it("validates archive and restore requests and derives the owner", async () => {
+    const updateLifecycle = vi.fn(async () => record);
+    const app = appFor(routeService({ updateLifecycle }));
+    const request = (body: unknown) => app.request("/api/chats/chat_route_test/lifecycle", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await request({ lifecycle: "archived", baseRevision: 0 })).status).toBe(200);
+    expect(updateLifecycle).toHaveBeenCalledWith(
+      { type: "personal", ownerId: "owner_1" }, "chat_route_test",
+      { lifecycle: "archived", baseRevision: 0 },
+    );
+    expect((await request({ lifecycle: "deleted", baseRevision: 0 })).status).toBe(400);
+    expect((await request({ lifecycle: "active", baseRevision: 0, ownerId: "other" })).status).toBe(400);
+  });
+
+  it("archives a bounded project ID for the authenticated owner", async () => {
+    const archiveProjectChats = vi.fn(async () => ({ archivedIds: [record.chat.id], archived: [{ chatId: record.chat.id, revision: 1 }], skippedIds: [], archivedCount: 1, skippedCount: 0 }));
+    const app = appFor(routeService({ archiveProjectChats }));
+    const result = await app.request("/api/projects/project_1/chats/archive", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ archivedIds: [record.chat.id], archived: [{ chatId: record.chat.id, revision: 1 }], skippedIds: [], archivedCount: 1, skippedCount: 0 });
+    expect(archiveProjectChats).toHaveBeenCalledWith({ type: "personal", ownerId: "owner_1" }, "project_1");
+    expect((await app.request("/api/projects/bad%20project/chats/archive", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    })).status).toBe(400);
+  });
+
+  it("passes a bounded status page query to the authenticated navigation reader", async () => {
+    const navigationPage = vi.fn(async () => ({ items: [], totalCount: 4, nextCursor: "navcur_next" }));
+    const app = appFor(routeService({ navigationPage }));
+    const result = await app.request("/api/chat-navigation/page?group=working&limit=10");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [], totalCount: 4, nextCursor: "navcur_next" });
+    expect(navigationPage).toHaveBeenCalledWith({ type: "personal", ownerId: "owner_1" }, { group: "working", limit: 10 });
+    expect((await app.request("/api/chat-navigation/page?group=project")).status).toBe(400);
+    expect((await app.request("/api/chat-navigation/page?group=done&limit=101")).status).toBe(400);
+  });
+
   it("derives personal ownership and creates a Chat through the shared service", async () => {
     const create = vi.fn(async (_owner: ChatOwner, _input: CanonicalCreateChatRequest) => record);
     const service = routeService({ create });
@@ -556,6 +615,18 @@ describe("canonical Chat routes", () => {
     );
   });
 
+  it("passes a bounded search cursor to the service", async () => {
+    const search = vi.fn(async () => ({ items: [], nextCursor: "chatcur_next" }));
+    const app = appFor(routeService({ search }));
+    const response = await app.request("/api/chats/search?query=release&limit=20&cursor=chatcur_previous");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], nextCursor: "chatcur_next" });
+    expect(search).toHaveBeenCalledWith(
+      { type: "personal", ownerId: "owner_1" },
+      { query: "release", limit: 20, cursor: "chatcur_previous" },
+    );
+  });
+
   it("returns bounded detail and hides other-owner Chats as not found", async () => {
     const detail: CanonicalChatDetailResponse = {
       record,
@@ -631,6 +702,45 @@ describe("canonical Chat routes", () => {
     }
   });
 
+  it.each(["existing", "unclaimed"])("keeps an %s scheduler Chat create key private", async (state) => {
+    const pglite = await KyselyPGlite.create();
+    const repository = new ChatRepository(pglite.dialect);
+    const backingChatId = "chat_routine_0123456789abcdef0123456789abcdef";
+    const requestId = `req_${backingChatId}`;
+    const service = createCanonicalChatService(repository);
+    const publicCreate = vi.spyOn(service, "create");
+    const app = appFor(service);
+    const postChat = (clientRequestId: string, title: string) => app.request("/api/chats", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientRequestId, title }),
+    });
+
+    try {
+      await repository.bootstrap();
+      if (state === "existing") {
+        const internal = await repository.create({ type: "personal", ownerId: "owner_1" }, {
+          id: backingChatId, clientRequestId: requestId, title: "Private schedule worker",
+        });
+        expect(internal.chat.id).toBe(backingChatId);
+      }
+
+      const rejected = await postChat(requestId, "Public retry");
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toEqual({ error: "Invalid request" });
+      expect(publicCreate).not.toHaveBeenCalled();
+
+      const ordinaryKey = `${requestId}_ordinary`;
+      const created = await postChat(ordinaryKey, "Ordinary Chat");
+      const retried = await postChat(ordinaryKey, "Retried");
+      expect(created.status).toBe(201);
+      expect(retried.status).toBe(201);
+      expect(await retried.json()).toEqual(await created.json());
+    } finally {
+      await repository.kysely.destroy();
+    }
+  });
+
   it("enqueues a bounded next Turn through an explicit owner-derived route", async () => {
     const queuedAt = "2026-08-31T09:00:00.000Z";
     const queued = {
@@ -677,6 +787,7 @@ describe("canonical Chat routes", () => {
       { type: "personal", ownerId: "owner_1" },
       "chat_route_test",
       expect.objectContaining({ clientRequestId: "req_route_queue" }),
+      { routineCreationProof: undefined },
     );
   });
 

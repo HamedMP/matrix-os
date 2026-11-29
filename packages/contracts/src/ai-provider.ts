@@ -1,7 +1,11 @@
+import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
-import { MatrixAnthropicConnectionSchema } from "#matrix-anthropic-connection";
+import {
+  MatrixAnthropicConnectionSchema,
+  MatrixAnthropicCredentialGenerationSchema,
+} from "#matrix-anthropic-connection";
 
 function unique(values: readonly string[]): boolean {
   return new Set(values).size === values.length;
@@ -17,6 +21,9 @@ export const AiProviderVendorSchema = z.enum([
   "openai",
   "baseten",
   "cloudflare",
+  "google",
+  "moonshotai",
+  "alibaba",
 ]);
 
 export const AiProviderReadinessStateSchema = z.enum([
@@ -104,6 +111,8 @@ export const AiAccessSourceViewSchema = AiProviderReadinessSchema.extend({
   eligibleModelIds: z.array(ProviderModelReferenceSchema).max(64),
   /** Fresh policy inventory for internal catalog projection; never execution authority. */
   discoverableModelIds: z.array(ProviderModelReferenceSchema).max(64).optional(),
+  /** Opaque owner-key incarnation used to fence work accepted before key replacement. */
+  credentialGeneration: MatrixAnthropicCredentialGenerationSchema.optional(),
   policyVersion: AiPolicyVersionSchema,
   localObservation: AiProviderLocalObservationSchema.optional(),
 }).strict().superRefine((source, ctx) => {
@@ -265,6 +274,7 @@ export const AiNativeHarnessCatalogSchema = z.object({
 export const AiProviderSnapshotV3Schema = z.object({
   contractVersion: z.literal(3),
   nativeHarnessCatalog: AiNativeHarnessCatalogSchema.optional(),
+  matrixOpenAiConnection: MatrixOpenAiConnectionSchema.optional(),
   matrixAnthropicConnection: MatrixAnthropicConnectionSchema.optional(),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   refreshedAt: IsoTimestampSchema,

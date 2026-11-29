@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { MatrixDB } from "./db.js";
 import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
+import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
 import { buildSystemPrompt } from "./prompt.js";
@@ -48,6 +49,8 @@ const IPC_TOOL_NAMES = [
   "mcp__matrix-os-ipc__fork_app",
   "mcp__matrix-os-ipc__list_integration_inventory",
   "mcp__matrix-os-ipc__describe_service",
+  "mcp__matrix-os-ipc__get_gmail_connection_options",
+  "mcp__matrix-os-ipc__get_connection_attempt",
   "mcp__matrix-os-ipc__connect_service",
   "mcp__matrix-os-ipc__call_service",
   "mcp__matrix-os-ipc__list_connected_services",
@@ -242,6 +245,8 @@ export interface KernelConfig {
   requestApproval?: RequestApprovalFn;
   osViewTools?: OsViewAgentTools;
   ownerAudioTranscriber?: OwnerAudioTranscriber;
+  /** Persistent terminal and coding-agent tools, provided by the gateway. */
+  terminalTools?: TerminalAgentKernelTools;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -263,6 +268,7 @@ export async function kernelOptions(config: KernelConfig) {
     homePath,
     config.osViewTools,
     config.ownerAudioTranscriber,
+    config.terminalTools,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
@@ -310,6 +316,7 @@ export async function kernelOptions(config: KernelConfig) {
       "WebFetch",
       ...IPC_TOOL_NAMES,
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
+      ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
       ...browserToolNames,
     ],
     skills: "all" as const,

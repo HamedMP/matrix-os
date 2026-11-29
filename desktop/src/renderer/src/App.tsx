@@ -1,4 +1,5 @@
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
+import { DevRunBanner } from "./features/preview/DevRunBanner";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
 import { NativeChatBadge } from "./features/chat/NativeChatBadge";
 import RuntimeCompatibilityGate from "./features/updates/RuntimeCompatibilityGate";
@@ -15,16 +16,20 @@ import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetH
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
+import { useShortcuts } from "./stores/shortcuts";
 import { useConnection, wireConnectionEvents } from "./stores/connection";
 import { wireNativeAppOpening } from "./lib/native-app-opening";
+import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
   const status = useConnection((s) => s.status);
   const refresh = useConnection((s) => s.refresh);
   const loadAppearance = useAppearance((s) => s.load);
+  const loadShortcuts = useShortcuts((s) => s.load);
 
   useEffect(() => wireNativeAppOpening(), []);
+  useEffect(() => wireSharedAppDeepLinks(), []);
   useEffect(() => startDesktopProviderCatalogCoordinator(), []);
 
   useEffect(() => {
@@ -33,13 +38,16 @@ export default function App() {
     // Apply the persisted theme once at boot; tokens.css keeps the first paint
     // on the Matrix palette until this resolves.
     void loadAppearance();
-  }, [loadAppearance, refresh]);
+    // Shortcut hints stay hidden until the bindings arrive from main.
+    void loadShortcuts();
+  }, [loadAppearance, loadShortcuts, refresh]);
 
   return (
     <GettingStartedVisibilityProvider scope={scope}>
     <GetStartedAnswersProvider scope={scope}>
     <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
       <div className="flex h-full flex-col" style={{ background: "var(--bg-app)" }}>
+        <DevRunBanner />
         <PreviewPairBanner />
         {status === "loading" ? (
           <MatrixBootScreen label="Connecting to your Matrix computer" />
@@ -49,6 +57,7 @@ export default function App() {
           <>
             {/* Outside the runtime gate: organizations come from the platform, not the computer. */}
             <DesktopDefaultOrganization />
+            <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
           </>
         )}

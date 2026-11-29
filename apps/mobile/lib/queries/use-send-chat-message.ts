@@ -1,4 +1,4 @@
-import type { CanonicalChatModelSelection } from "@matrix-os/contracts";
+import type { CanonicalChatModelSelection, CanonicalChatTurnAdmissionResponse } from "@matrix-os/contracts";
 import { useAuth } from "@clerk/clerk-expo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -14,6 +14,8 @@ import {
   uploadChatAttachment,
 } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+import { AuthenticatedRequestError, type RequestToken } from "@/lib/requests/http";
+import { recoverNewChatAdmission } from "./new-chat-admission-recovery";
 
 interface SendChatMessageInput {
   chatId: string | null;
@@ -56,7 +58,7 @@ const NO_ATTACHMENTS: readonly ComposerAttachment[] = [];
  * there are removed again: no message names them.
  */
 async function uploadAttachments(
-  token: string,
+  token: RequestToken,
   gatewayUrl: string,
   attachments: readonly ComposerAttachment[],
 ): Promise<string[]> {
@@ -73,7 +75,7 @@ async function uploadAttachments(
 }
 
 /** Best effort: an upload left behind is cleared by the computer in time. */
-async function removeUploads(token: string, gatewayUrl: string, paths: readonly string[]): Promise<void> {
+async function removeUploads(token: RequestToken, gatewayUrl: string, paths: readonly string[]): Promise<void> {
   const removals = await Promise.allSettled(paths.map((path) => removeChatAttachment(token, gatewayUrl, path)));
   if (removals.some((removal) => removal.status === "rejected")) {
     console.warn("[chat] an unused attachment upload could not be removed");
@@ -104,6 +106,10 @@ export function useSendChatMessage() {
       const computer = await fetchActiveComputer(token);
       if (!computer) throw new Error("Computer unavailable.");
       const gatewayUrl = `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`;
+      if (attachments.some(({ matrixSource }) => matrixSource
+        && (matrixSource.gatewayUrl !== gatewayUrl || matrixSource.userId !== userId))) {
+        throw new Error("Choose the Matrix file again on this computer.");
+      }
 
       // Decided before anything is uploaded, so an attachment the computer
       // could not be told about never leaves the phone.
@@ -111,18 +117,14 @@ export function useSendChatMessage() {
       if (attachmentParts.some((part) => part === null)) throw new Error("Attachment cannot be sent.");
       // Uploaded before the chat is created, so a failed upload leaves no
       // empty chat behind.
-      const newUploads = await uploadAttachments(token, gatewayUrl, attachments);
-      // A session token lasts a minute and an upload can take most of one, so
-      // what follows an upload asks for the token again.
-      const sendToken = attachments.length > 0 ? await getToken() : token;
-      if (!sendToken) throw new Error("Not signed in.");
+      const newUploads = await uploadAttachments(getToken, gatewayUrl, attachments);
 
       let targetChatId = chatId;
       let revision = baseRevision;
       if (!targetChatId) {
         let record;
         try {
-          record = await createChat(sendToken, gatewayUrl, {
+          record = await createChat(getToken, gatewayUrl, {
             clientRequestId: chatRequestId,
             title: text ? canonicalChatTitle(text) : attachmentsTitle(attachments),
             currentSelection: selection,
@@ -131,7 +133,7 @@ export function useSendChatMessage() {
         } catch (error: unknown) {
           // This send has asked for no turn yet, and no earlier one named
           // what it has just put on the computer.
-          await removeUploads(sendToken, gatewayUrl, newUploads);
+          await removeUploads(getToken, gatewayUrl, newUploads);
           throw error;
         }
         targetChatId = record.chat.id;
@@ -148,9 +150,9 @@ export function useSendChatMessage() {
 
       // Uploads stay if this fails: the answer may only have been lost, and
       // the turn it admitted names them. Sending again finds them in place.
-      let admission;
+      let admission: CanonicalChatTurnAdmissionResponse;
       try {
-        admission = await admitChatTurn(sendToken, gatewayUrl, targetChatId, {
+        admission = await admitChatTurn(getToken, gatewayUrl, targetChatId, {
           clientRequestId: turnRequestId,
           baseRevision: revision,
           parts: [
@@ -162,13 +164,22 @@ export function useSendChatMessage() {
           permissionMode,
         });
       } catch (error: unknown) {
-        // Read an existing chat again: if the computer did admit the turn,
-        // its message shows up and takes the place of the one marked as not
-        // sent. Not awaited -- the failure is reported either way.
         if (chatId) {
+          // An existing chat can reconcile an admission whose answer was lost
+          // through its normal detail query.
           void queryClient.invalidateQueries({ queryKey: mobileQueryKeys.canonicalChatDetail(uid, computerKey, chatId) });
+          throw error;
         }
-        throw error;
+
+        // A received client error is a refusal, so there is no uncertain
+        // admission to reconcile. Keep recovery for 5xx and missing responses.
+        if (error instanceof AuthenticatedRequestError && error.status !== undefined
+          && error.status >= 400 && error.status < 500) throw error;
+
+        const recovered = await recoverNewChatAdmission({ gatewayUrl, chatId: targetChatId, turnRequestId, getToken });
+        const { detail } = recovered;
+        queryClient.setQueryData(mobileQueryKeys.canonicalChatDetail(uid, computerKey, targetChatId), detail);
+        admission = recovered.admission;
       }
 
       if (!chatId) {

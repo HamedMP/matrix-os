@@ -1,5 +1,8 @@
+import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
+import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
+import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
-import { CanonicalChatNavigationQuerySchema, CanonicalChatNavigationResponseSchema, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse } from "@matrix-os/contracts";
+import { CanonicalChatNavigationQuerySchema, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
 import { projectChatRecipeSources } from "./recipe-source-wire.js";
 import { ChatMetadataVersionSchema, projectChatMetadata, ChatImportSourceVersionSchema, projectChatImportSource } from "./metadata-wire.js";
 import { projectChatFundingErrors } from "./funding-error-wire.js";
@@ -13,6 +16,7 @@ import {
   ChatAssistantTextWireVersionSchema,
   ChatQuestionDescriptionWireVersionSchema,
   ChatMessageWireVersionSchema,
+  ChatRoutineReceiptWireVersionSchema,
   projectChatMessageResponse,
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -46,6 +50,7 @@ import {
   CanonicalRetryChatTurnRequestSchema,
   CanonicalSteerChatRunRequestSchema,
   CanonicalUpdateChatProjectRequestSchema,
+  CanonicalUpdateChatLifecycleRequestSchema,
   CanonicalUpdateChatTitleRequestSchema,
   CanonicalUpdateChatUserStateRequestSchema,
   type CanonicalChatDetailResponse,
@@ -72,6 +77,7 @@ import {
   type CanonicalRetryChatTurnRequest,
   type CanonicalSteerChatRunRequest,
   type CanonicalUpdateChatProjectRequest,
+  type CanonicalUpdateChatLifecycleRequest,
   type CanonicalUpdateChatTitleRequest,
   type CanonicalUpdateChatUserStateRequest,
 } from "@matrix-os/contracts";
@@ -111,7 +117,9 @@ const ChatListQuerySchema = z.object({
 const ChatSearchQuerySchema = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  cursor: CanonicalChatApiCursorSchema.optional(),
   projectId: CanonicalCreateChatRequestSchema.shape.projectId.optional(),
+  lifecycle: z.enum(["active", "archived"]).optional(),
   scope: z.enum(["global"]).optional(),
 }).strict().refine((input) => input.scope === undefined || input.projectId === undefined, {
   message: "Global scope cannot include a Project",
@@ -124,12 +132,18 @@ const ChatDetailQuerySchema = z.object({
 
 export interface CanonicalChatRouteService {
   navigation?(owner: ChatOwner, input: CanonicalChatNavigationQuery): Promise<CanonicalChatNavigationResponse>;
+  navigationPage?(owner: ChatOwner, input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
   create(owner: ChatOwner, input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   updateProject(
     owner: ChatOwner,
     chatId: string,
     input: CanonicalUpdateChatProjectRequest,
   ): Promise<CanonicalChatRecord>;
+  updateLifecycle(owner: ChatOwner, chatId: string, input: CanonicalUpdateChatLifecycleRequest): Promise<CanonicalChatRecord>;
+  archiveProjectChats(owner: ChatOwner, projectId: string): Promise<{
+    archivedIds: string[]; archived: Array<{ chatId: string; revision: number }>;
+    skippedIds: string[]; archivedCount: number; skippedCount: number;
+  }>;
   updateTitle(
     owner: ChatOwner,
     chatId: string,
@@ -158,7 +172,9 @@ export interface CanonicalChatRouteService {
   search(owner: ChatOwner, input: {
     query: string;
     limit: number;
+    cursor?: string;
     projectId?: string | null;
+    lifecycle?: "active" | "archived";
   }): Promise<CanonicalChatListResponse>;
   getDetail(owner: ChatOwner, chatId: string, input: {
     limit: number;
@@ -172,13 +188,14 @@ export interface CanonicalChatRouteService {
     owner: ChatOwner,
     chatId: string,
     input: CanonicalCreateChatTurnRequest,
-    provenance?: { previewTurnProof?: string },
+    provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatTurnAdmissionResponse>;
   enqueueQueuedTurn(
     principal: RequestPrincipal,
     owner: ChatOwner,
     chatId: string,
     input: CanonicalQueueChatTurnRequest,
+    provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatQueueAdmissionResponse>;
   cancelQueuedTurn(
     owner: ChatOwner,
@@ -318,6 +335,7 @@ export function createCanonicalChatRoutes(options: {
 }): Hono {
   const routes = new Hono();
   routes.use("/api/chats/*", async (context, next) => {
+    if (isRoutineDirectResourcePath(context.req.path)) return notFound(context);
     if (!ChatImportSourceVersionSchema.safeParse(context.req.query("importSourceVersion")).success
       || (context.req.queries("importSourceVersion")?.length ?? 0) > 1
       || !ChatMessageWireVersionSchema.safeParse(context.req.query("messageVersion")).success
@@ -325,6 +343,8 @@ export function createCanonicalChatRoutes(options: {
       || (context.req.queries("assistantTextVersion")?.length ?? 0) > 1
       || !ChatQuestionDescriptionWireVersionSchema.safeParse(context.req.query("questionDescriptionVersion")).success
       || (context.req.queries("questionDescriptionVersion")?.length ?? 0) > 1
+      || !ChatRoutineReceiptWireVersionSchema.safeParse(context.req.query("routineReceiptVersion")).success
+      || (context.req.queries("routineReceiptVersion")?.length ?? 0) > 1
       || !ChatInputWireVersionSchema.safeParse(context.req.query("inputVersion")).success
       || !ChatCommandPreviewWireVersionSchema.safeParse(context.req.query("commandPreviewVersion")).success
       || (context.req.queries("commandPreviewVersion")?.length ?? 0) > 1
@@ -371,6 +391,8 @@ export function createCanonicalChatRoutes(options: {
     try {
       const parsed = CanonicalCreateChatRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
+      // The schema guarantees req_. Keep scheduler backing Chat keys private across retries.
+      if (isRoutineDirectChatId(parsed.data.clientRequestId.slice("req_".length))) return validationError(context);
       const result = await options.service.create(
         ownerFromPrincipal(options.getPrincipal(context)),
         parsed.data,
@@ -431,12 +453,29 @@ export function createCanonicalChatRoutes(options: {
     }
   });
 
+  routes.get("/api/chat-navigation/page", async (context) => {
+    context.header("Cache-Control", "private, no-store");
+    try {
+      const parsed = CanonicalChatNavigationPageQuerySchema.safeParse(context.req.query());
+      if (!parsed.success || Object.keys(context.req.query()).some(key => (context.req.queries(key)?.length ?? 0) > 1)) {
+        return validationError(context);
+      }
+      if (!options.service.navigationPage) throw new Error("Navigation is unavailable");
+      const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data);
+      return context.json(CanonicalChatNavigationPageResponseSchema.parse(result));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
+  });
+
   routes.get("/api/chats/search", async (context) => {
     try {
       const parsed = ChatSearchQuerySchema.safeParse({
         query: context.req.query("query"),
         limit: context.req.query("limit"),
+        cursor: context.req.query("cursor"),
         projectId: context.req.query("projectId"),
+        lifecycle: context.req.query("lifecycle"),
         scope: context.req.query("scope"),
       });
       if (!parsed.success) return validationError(context);
@@ -445,6 +484,8 @@ export function createCanonicalChatRoutes(options: {
         {
           query: parsed.data.query,
           limit: parsed.data.limit,
+          ...(parsed.data.cursor ? { cursor: parsed.data.cursor } : {}),
+          ...(parsed.data.lifecycle ? { lifecycle: parsed.data.lifecycle } : {}),
           ...(parsed.data.scope === "global"
             ? { projectId: null }
             : parsed.data.projectId === undefined ? {} : { projectId: parsed.data.projectId }),
@@ -467,6 +508,36 @@ export function createCanonicalChatRoutes(options: {
         parsed.data,
       );
       return chatJson(context, CanonicalChatRecordSchema.parse(result));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
+  });
+
+  routes.patch("/api/chats/:chatId/lifecycle", updateBodyLimit, async (context) => {
+    try {
+      const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const parsed = CanonicalUpdateChatLifecycleRequestSchema.safeParse(await context.req.json());
+      if (!parsed.success) return validationError(context);
+      return chatJson(context, CanonicalChatRecordSchema.parse(await options.service.updateLifecycle(
+        ownerFromPrincipal(options.getPrincipal(context)), chatId, parsed.data,
+      )));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
+  });
+
+  routes.post("/api/projects/:projectId/chats/archive", updateBodyLimit, async (context) => {
+    try {
+      const projectId = CanonicalCreateChatRequestSchema.shape.projectId.unwrap().parse(context.req.param("projectId"));
+      if (!z.object({}).strict().safeParse(await context.req.json()).success) return validationError(context);
+      const result = await options.service.archiveProjectChats(ownerFromPrincipal(options.getPrincipal(context)), projectId);
+      const parsed = z.object({
+        archivedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archived: z.array(z.object({ chatId: CanonicalChatIdSchema, revision: z.number().int().nonnegative() }).strict()).max(10000),
+        skippedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archivedCount: z.number().int().nonnegative(), skippedCount: z.number().int().nonnegative(),
+      }).strict().parse(result);
+      return chatJson(context, parsed);
     } catch (error: unknown) {
       return handleError(context, error);
     }
@@ -561,6 +632,7 @@ export function createCanonicalChatRoutes(options: {
         ChatCommandPreviewWireVersionSchema.parse(context.req.query("commandPreviewVersion")),
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
+        ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
       ));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -584,6 +656,7 @@ export function createCanonicalChatRoutes(options: {
         ChatCommandPreviewWireVersionSchema.parse(context.req.query("commandPreviewVersion")),
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
+        ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
       ));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -601,7 +674,9 @@ export function createCanonicalChatRoutes(options: {
         ownerFromPrincipal(principal),
         chatId,
         parsed.data,
-        { previewTurnProof: context.req.header("x-matrix-preview-drive-turn-proof") },
+        { routineCreationProof: context.req.header(ROUTINE_CREATION_PROOF_HEADER),
+          previewTurnProof: context.req.header("x-matrix-preview-drive-turn-proof"),
+          routineFullAccessProof: context.req.header(ROUTINE_FULL_ACCESS_PROOF_HEADER) },
       );
       return chatJson(context, projectChatMessageResponse(
         CanonicalChatTurnAdmissionResponseSchema.parse(result),
@@ -610,6 +685,7 @@ export function createCanonicalChatRoutes(options: {
         ChatCommandPreviewWireVersionSchema.parse(context.req.query("commandPreviewVersion")),
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
+        ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
       ), 202);
     } catch (error: unknown) {
       return handleError(context, error);
@@ -627,6 +703,7 @@ export function createCanonicalChatRoutes(options: {
         ownerFromPrincipal(principal),
         chatId,
         parsed.data,
+        { routineCreationProof: context.req.header(ROUTINE_CREATION_PROOF_HEADER) },
       );
       return chatJson(context, CanonicalChatQueueAdmissionResponseSchema.parse(result), 201);
     } catch (error: unknown) {
@@ -705,6 +782,7 @@ export function createCanonicalChatRoutes(options: {
         ChatCommandPreviewWireVersionSchema.parse(context.req.query("commandPreviewVersion")),
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
+        ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
       ));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -735,6 +813,7 @@ export function createCanonicalChatRoutes(options: {
         ChatCommandPreviewWireVersionSchema.parse(context.req.query("commandPreviewVersion")),
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
+        ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
       ));
       } catch (error: unknown) {
         return handleError(context, error);
@@ -793,6 +872,7 @@ export function createCanonicalChatRoutes(options: {
       const parsed = CanonicalSubmitChatApprovalRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
       const proof = context.req.header("x-matrix-custom-mcp-approval-proof");
+      const routineProof = context.req.header("x-matrix-routine-action-proof");
       const browserProof = context.req.header("x-matrix-browser-approval-proof");
       const result = await options.service.submitApproval(
         ownerFromPrincipal(options.getPrincipal(context)),
@@ -800,7 +880,7 @@ export function createCanonicalChatRoutes(options: {
         runId,
         approvalId,
         parsed.data,
-        { ...(proof ? { platformApprovalProof: proof } : {}), ...(browserProof ? { browserApprovalProof: browserProof } : {}) },
+        { ...(routineProof ? { routineActionProof: routineProof } : {}), ...(proof ? { platformApprovalProof: proof } : {}), ...(browserProof ? { browserApprovalProof: browserProof } : {}) },
       );
       return chatJson(context, CanonicalChatApprovalSubmissionResponseSchema.parse(result));
     } catch (error: unknown) {

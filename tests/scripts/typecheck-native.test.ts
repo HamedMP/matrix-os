@@ -10,12 +10,13 @@ const load = () => import(pathToFileURL(join(root, 'scripts/typecheck.mjs')).hre
 const configs = [
   'packages/observability/tsconfig.json', 'packages/integrations-mcp/tsconfig.json',
   'packages/gateway/tsconfig.json', 'packages/platform/tsconfig.typecheck.json',
-  'packages/proxy/tsconfig.json', 'packages/edge-router/tsconfig.json',
-  'desktop/tsconfig.json', 'desktop/tsconfig.node.json',
+  'packages/proxy/tsconfig.json', 'packages/hostd/tsconfig.json', 'packages/edge-router/tsconfig.json',
+  'packages/pr-evidence-worker/tsconfig.json',
+  'desktop/tsconfig.json', 'desktop/tsconfig.node.json', 'shell/tsconfig.e2e.json',
 ];
 
 describe('native standalone typecheck', () => {
-  it('checks all eight original projects with the pinned native entry point', async () => {
+  it('checks every standalone project with the pinned native entry point', async () => {
     const { runTypechecks } = await load();
     const calls: { binary: string; args: string[]; options: { cwd: string; timeout: number } }[] = [];
     const status = runTypechecks({ root, nativeEntry: '/compiler/bin/tsc', run: (binary: string, args: string[], options: typeof calls[number]['options']) => {
@@ -34,14 +35,15 @@ describe('native standalone typecheck', () => {
     const { runTypechecks } = await load();
     const argsByProject: string[][] = [];
     runTypechecks({ root, nativeEntry: '/compiler/bin/tsc', run: (_binary: string, args: string[]) => { argsByProject.push(args); return { status: 0 }; } });
-    expect(argsByProject.slice(0, 5).map(args => args.slice(args.indexOf('--types'), args.indexOf('--types') + 2))).toEqual(Array(5).fill(['--types', '*']));
-    expect(argsByProject.slice(5).every(args => !args.includes('--types'))).toBe(true);
+    expect(argsByProject.slice(0, 6).map(args => args.slice(args.indexOf('--types'), args.indexOf('--types') + 2))).toEqual(Array(6).fill(['--types', '*']));
+    expect(argsByProject.slice(6).every(args => !args.includes('--types'))).toBe(true);
     expect(argsByProject.every(args => args.includes('--noUncheckedSideEffectImports') && args[args.indexOf('--noUncheckedSideEffectImports') + 1] === 'false')).toBe(true);
     expect(JSON.parse(readFileSync(join(root, 'desktop/tsconfig.json'), 'utf8')).compilerOptions.types).toEqual([]);
     expect(JSON.parse(readFileSync(join(root, 'packages/edge-router/tsconfig.json'), 'utf8')).compilerOptions.types).toEqual(['@cloudflare/workers-types']);
+    expect(JSON.parse(readFileSync(join(root, 'packages/pr-evidence-worker/tsconfig.json'), 'utf8')).compilerOptions.types).toEqual(['@cloudflare/workers-types']);
   });
 
-  it('offers the same eight projects through each package’s legacy compiler for parity checks', async () => {
+  it('offers the same projects through each package’s legacy compiler for parity checks', async () => {
     const { runTypechecks } = await load();
     const calls: { binary: string; args: string[]; cwd: string }[] = [];
     expect(runTypechecks({ root, compiler: 'legacy', run: (binary: string, args: string[], options: { cwd: string }) => { calls.push({ binary, args, cwd: options.cwd }); return { status: 0 }; } })).toBe(0);

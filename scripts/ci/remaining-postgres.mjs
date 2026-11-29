@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
+import { gmailPostgresFiles } from './gmail-postgres.mjs';
 
 // Explicit ownership: newly discovered real-server suites must be assigned to a
 // hosted lane before qualification succeeds. Existing hosted selections stay put.
@@ -16,6 +17,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/bots/interactions-repository.test.ts',
   'tests/gateway/bots/managed-custom-recovery.test.ts',
   'tests/gateway/bots/memory-repository.test.ts',
+  'tests/gateway/bots/routine-direct-chat-contexts.test.ts',
   'tests/gateway/bots/sessions-repository.test.ts',
   'tests/gateway/bots/tasks-repository.test.ts',
   'tests/gateway/chat-order-title.test.ts',
@@ -23,6 +25,15 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
+  'tests/platform/ai-funded-metal-free-runtime.test.ts',
+  'tests/platform/free-funded-policy.test.ts',
+  'tests/platform/free-prepaid-unknown-usage.test.ts',
+  'tests/platform/free-tier-invites-postgres.test.ts',
+  'tests/platform/free-tier-metal.test.ts',
+  'tests/platform/free-tier-postgres-helper.test.ts',
+  'tests/platform/metal-hosts-migration.test.ts',
+  'tests/platform/sites-email-invitations-postgres.test.ts',
+  'tests/platform/sites-invitation-delivery.test.ts',
   'tests/platform/sites-postgres.test.ts',
   'tests/platform/sites-publish-admission-postgres.test.ts',
   'tests/platform/sites-recovery-postgres.test.ts',
@@ -32,7 +43,7 @@ export const REMAINING_POSTGRES_FILES = [
 const testFile = /\.(?:test|integration)\.tsx?$/;
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts',
   'tests/platform/collaboration-test-support.ts', 'tests/gateway/bots/bot-state-support.ts']);
-const environmentNames = new Set(['MATRIX_TEST_POSTGRES_URL', 'CHAT_TEST_DATABASE_URL']);
+const environmentNames = new Set(['MATRIX_TEST_POSTGRES_URL', 'CHAT_TEST_DATABASE_URL', 'MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL']);
 const realFactory = /^createReal[A-Za-z]*(?:Database|Db)$/;
 
 function sourceInventory(root, directory = 'tests', files = new Map()) {
@@ -102,15 +113,26 @@ export function remainingPostgresInventory(root = process.cwd(), remainingFiles 
   const collaborationFiles = JSON.parse(readFileSync(path.join(root, 'scripts/ci/collaboration-postgres-files.json'), 'utf8'));
   validateFiles(collaborationFiles, sources, 'collaboration');
   const workflow = parseYaml(readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
-  const steps = workflow?.jobs?.['funded-postgres']?.steps ?? [];
+  // Both hosted PostgreSQL lanes count: routine suites run beside the funded ones.
+  const steps = ['funded-postgres', 'routine-postgres'].flatMap(id => workflow?.jobs?.[id]?.steps ?? []);
   // Recognize canonical command lines, not a filename mentioned by echo/comment.
   // Dynamic shell selection is deliberately not evidence of a hosted assignment.
-  const commands = steps.filter(step => step.if !== false && !['false', '${{ false }}'].includes(step.if))
+  const patterns = steps.filter(step => step.if !== false && !['false', '${{ false }}'].includes(step.if))
     .flatMap(step => [...String(step.run ?? '').replace(/\\\r?\n/g, ' ').matchAll(/(?:^|\n)[ \t]*pnpm[ \t]+exec[ \t]+vitest[ \t]+run[ \t]+([^\n]+)/g)]
-      .map(match => match[1].split('#')[0])).join('\n');
-  const patterns = [...commands.matchAll(/(?:^|\s)(tests\/[a-zA-Z0-9_./*?-]+\.test\.tsx?)(?=\s|$)/g)].map(match => match[1]);
+      .flatMap(match => {
+        const command = match[1].split('#')[0].trim();
+        const unitPatterns = [...command.matchAll(/(?:^|\s)(tests\/[a-zA-Z0-9_./*?-]+\.test\.tsx?)(?=\s|$)/g)].map(value => value[1]);
+        // Integration files are excluded by the default config. Count only this
+        // dedicated real-DB lane with its explicit URL mapping and worker bounds.
+        const routine = command.match(/^--config vitest\.routine-cli-integration\.config\.ts (tests\/gateway\/bots\/routine-cli-[a-z0-9*-]+\.postgres\.integration\.ts) --maxWorkers=[1-4]$/);
+        return routine && step.env?.MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL === '${{ env.MATRIX_TEST_POSTGRES_URL }}'
+          ? [...unitPatterns, routine[1]] : unitPatterns;
+      }));
   if (!patterns.length) throw Error('Funded PostgreSQL hosted selection is missing');
-  const fundedFiles = [...sources.keys()].filter(file => patterns.some(pattern => path.matchesGlob(file, pattern)));
+  const gmailEnabled = steps.some(step => step.if !== false && !['false', '${{ false }}'].includes(step.if)
+    && String(step.run ?? '').split('\n').some(line => /^\s*node scripts\/ci\/gmail-postgres\.mjs\s*$/.test(line)));
+  const gmailFiles = new Set(gmailEnabled ? gmailPostgresFiles(root) : []);
+  const fundedFiles = [...sources.keys()].filter(file => gmailFiles.has(file) || patterns.some(pattern => path.matchesGlob(file, pattern)));
   const funded = new Set(fundedFiles), collaboration = new Set(collaborationFiles), remaining = new Set(remainingFiles);
   const overlap = remainingFiles.filter(file => funded.has(file) || collaboration.has(file));
   if (overlap.length) throw Error(`Remaining PostgreSQL files already assigned to a hosted lane: ${overlap.join(', ')}`);
@@ -175,8 +197,9 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   let failed = false, assertions = 0;
   const batches = [];
   // Hosted batch 2 exceeded 60s while all assertions seen before the timeout passed.
-  // Keep a bounded per-batch cap and enough total margin for all five batches.
-  const deadline = now() + 240000;
+  // Keep a bounded per-batch cap, and a total that grows with the batch count:
+  // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
+  const deadline = now() + Math.ceil(files.length / 4) * 60000;
   for (let offset = 0; offset < files.length; offset += 4) {
     const selected = files.slice(offset, offset + 4), report = path.join(output, `batch-${1 + offset / 4}.json`);
     if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');

@@ -1,9 +1,23 @@
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
+import { createRoutineOriginStartup, type RoutineOriginStartup } from "./routine-origin.js";
+import { createRoutineCliRuntime, type RoutineCliRuntime } from "../bots/routine-cli-runtime.js";
+import { createRoutineCliDestinationService } from "../bots/routine-cli-destination-service.js";
+import { createRoutineDirectChatContexts } from "../bots/routine-direct-chat-contexts.js";
 import {createBotRoutineApprovals} from "../bots/routine-approval.js";
 import {createBotRoutineExecution,type BotRoutineExecution} from "../bots/routine-execution.js";
 import {BotStateError} from "../bots/repositories/shared.js";
+import { createGooglePurgeDeliveryPoller } from '../google-data/purge-delivery/poller.js';
+import { createGooglePilotCopyLifecycle, type GooglePilotPurgeCommand, type GooglePilotPurgeReceipt } from './google-pilot-copy-lifecycle.js';
+import type { ExecutionAdmissionFence } from '../execution-admission-fence.js';
+import { createGooglePilotArtifactAdmission } from './google-pilot-artifact-admission.js';
+import { createGoogleContextAdmission } from './google-context-admission.js';
+import type { GooglePilotStorage } from './google-pilot-storage.js';
+import type { GoogleDataPilotConfig } from '../google-data/runtime/pilot-config.js';
+import { createGoogleQualifiedCredentialManager } from '../google-data/managed/credential-manager.js';
+import type { FundedAiRuntimeConfig } from '../funded-ai-credential-manager.js';
 import { createBotInputHistoryReader } from "../bots/historical-input.js";
 import { createSharedAttachmentSource } from "../bots/shared-integration-attachment.js";
+import { createGoogleBrokerRuntime } from './google-data.js';
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -85,6 +99,9 @@ import { createNativeBotTasks } from '../bots/native-task-service.js';
 import { createBotExecutorReadiness } from '../bots/executor-readiness.js';
 import type { NativeProviderProfileGuard } from '../ai-providers/native-provider-profile-guard.js';
 import type { createCompanyBotRuntime } from "./company-bot-runtime.js";
+import type { OwnedInferenceAnalytics } from '../bots/inference-analytics.js';
+import { createBotInferenceComposition } from './bot-inference-composition.js';
+import { closeOwnedInferenceAnalytics, createBotConnectionReconciler, createBotServicesCloser, startBotInteractionSweeper } from './bot-services-close.js';
 
 /** Passes before the first run is admitted; any rest is finished in the background. */
 const MAX_CHECKPOINT_RECONCILE_PASSES = 50;
@@ -129,10 +146,14 @@ export async function runConnectionReconciliationPass(
   }
 }
 
-export interface BotServices {
+export interface BotServices extends RoutineOriginStartup {
+  routineCli?: RoutineCliRuntime;
+  routineDestination?: ReturnType<typeof createRoutineCliDestinationService>;
   routines?: BotRoutineExecution;
+  purgeGoogleAccount?(command: GooglePilotPurgeCommand, signal?: AbortSignal): Promise<GooglePilotPurgeReceipt>;
   providerConnections?: BotProviderConnectionsService;
   chatgptPlanPeers?: ChatGptPlanPeers;
+  cancelOpenAiInference?(): void;
   cancelAnthropicInference?(): void;
   recipes: BotRecipeCatalog;
   instantiation: BotInstantiation;
@@ -155,13 +176,25 @@ export interface BotServices {
 }
 
 export async function startBots(options: {
+  routineCliTransport?: { binPath: string; endpoint: string };
+  routineActionPlatform?: { platformUrl: string; token: string; handle: string; machineId: string; runtimeSlot: string };
+  /** This owner host transfers runtime lifecycle ownership; it retains its database pool. */
+  chatAnalytics?: OwnedInferenceAnalytics;
   toolOutputKey?: Buffer;
   runtimeOwnerId?: string | null;
+  /** Fixed trusted runtime config only; preserve each actual principal's existing owner data. */
+  configuredOwnerIds?: readonly string[];
+  googlePilot?: GoogleDataPilotConfig;
+  googleCopies?: GooglePilotStorage;
+  executionAdmissionFence?: ExecutionAdmissionFence;
+  pendingExecutionCount?: () => number;
+  qualifiedFundedConfig?: FundedAiRuntimeConfig;
   computerId?: string | null;
   nativeProfileGuard?: NativeProviderProfileGuard;
+  matrixOpenAi?: import("../bots/matrix-openai-api.js").MatrixOpenAiAuthority;
   matrixAnthropic?: import("../bots/matrix-anthropic-api.js").MatrixAnthropicAuthority;
   homePath: string;
-  repository: Pick<ChatRepository, "kysely" | "withTransaction" | "get" | "getTurnRunContext" | "getDetailPage">;
+  repository: Pick<ChatRepository, "kysely" | "withTransaction" | "withContextTransaction" | "publishCommittedExternalOutbox" | "get" | "getTurnRunContext" | "getDetailPage" | "findTurnAdmission" | "findQueuedAdmission" | "appendRoutineReceipt">;
   agents: ChatAgentStore;
   executionRoots: Pick<ChatExecutionRootResolver, "resolve">;
   providers: { getSnapshot(): Promise<AiProviderSnapshotV3> };
@@ -178,8 +211,16 @@ export async function startBots(options: {
   /** Test hook for startup checkpoint passes; bounded to the defaults. */
   checkpointReconcile?: { passes?: number; intervalMs?: number };
 }): Promise<BotServices | undefined> {
+  const pilot = options.googlePilot ?? { enabled: false as const };
   const now = () => options.now?.() ?? new Date();
   const lifetime = new AbortController();
+  // Register each acquired resource immediately: any later startup failure must drain it.
+  const startupCleanup: Array<() => void | Promise<void>> = [];
+  const startupDrain: Array<() => void | Promise<void>> = [];
+  try {
+  startupCleanup.push(() => closeOwnedInferenceAnalytics(options.chatAnalytics));
+  if (pilot.enabled && (pilot.ownerId !== options.runtimeOwnerId || !options.googleCopies || !options.host?.available || !options.executionAdmissionFence || !options.pendingExecutionCount || !options.integrations)) throw new Error('Google pilot unavailable');
+  if (pilot.enabled && options.qualifiedFundedConfig && options.qualifiedFundedConfig.identity.ownerId !== pilot.ownerId) throw new Error('Google pilot unavailable');
   const db = ownerBotExecutor(options.repository.kysely);
   try {
     await bootstrapBotDatabase(db);
@@ -187,6 +228,8 @@ export async function startBots(options: {
     await bootstrapCollaborationDatabase(db as never);
   } catch (error: unknown) {
     console.warn("[bots] bot state unavailable:", error instanceof Error ? error.name : "UnknownError");
+    if (pilot.enabled) throw new Error("Google pilot unavailable");
+    await closeOwnedInferenceAnalytics(options.chatAnalytics);
     return undefined;
   }
   const recipes = createBotRecipeCatalog();
@@ -215,15 +258,17 @@ export async function startBots(options: {
         signal.throwIfAborted();
         return occurrence;
       } }) : undefined;
+  startupCleanup.push(() => { chatgptPlanPeers?.close(); });
   // Prepared tool work must recheck both definition and current native source consent.
   const revalidateNativeSource = createBotSourceRevalidator({ lifetime: lifetime.signal, revalidateDefinition: (binding,executor) => procedures.revalidate(binding,executor),
-    ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}) });
+    ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}) });
   const revalidateSource:typeof revalidateNativeSource=async(binding,signal,executor)=>{if(!isManagedPiBinding(binding) && binding.requestClass==="background") await routines.assertBinding(binding,executor);await revalidateNativeSource(binding,signal,executor);};
   const providerConnections = createBotProviderConnections({ ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), db, ownerId: options.runtimeOwnerId ?? '', computerId: options.computerId ?? '',
     agentExists: async (ownerId, botId) => { const agent = await options.agents.get({ type: 'personal', ownerId }, botId); return Boolean(agent?.recipeRef && !agent.archived); },
     observeClaude: options.nativeProfileGuard && options.host?.available ? createClaudeTaskObserver({ homePath: options.homePath, providers: options.providers })
       : async () => ({ available: false, reason: 'unsupported_runtime' }),
   });
+  const routineDestination = createRoutineCliDestinationService({ db, agents: options.agents, ownerId: options.runtimeOwnerId, computerId: options.computerId, configuredOwnerIds: options.configuredOwnerIds });
   const bindings = createBotBindingsRepository(db);
   const instantiation = createBotInstantiation({
     db,
@@ -231,7 +276,7 @@ export async function startBots(options: {
     agents: options.agents,
     recipes,
     validateSelection: createBotCreationSelectionValidator({ available: () => Boolean(options.host?.available), providers: options.providers,
-      ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}) }),
+      ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}) }),
     customRecipes,
     ensureWorkspace: (botId) => ensureBotWorkspace(options.homePath, botId),
   });
@@ -241,6 +286,7 @@ export async function startBots(options: {
     ensureWorkspace: botId => ensureBotWorkspace(options.homePath, botId),
     hasLiveRuntime: (ownerId, chatId) => recoveryRegistry?.hasChatRuntime(ownerId, chatId) ?? false });
   const reconciler = createBotOperationReconciler({ operations: createBotOperationsRepository(db), instantiation });
+  startupCleanup.push(() => reconciler.stop());
   await reconciler.start();
   const transact = createBotStateTransactions(options.repository);
   const routineApprovals=createBotRoutineApprovals({db,transact,source:chatgptPlanPeers,now:options.now,definitionRevision:async(ownerId,botId)=>{const agent=await options.agents.get({type:"personal",ownerId},botId);if(!agent?.recipeRef || agent.archived) throw new BotStateError("not_found");return agent.revision;}});
@@ -258,38 +304,18 @@ export async function startBots(options: {
     decideApproval:(tx,interaction,decision)=>(interaction.payload as {tool?:string}).tool==="routine.activate" ? routineApprovals.decide(tx,interaction,decision) : accessHandlers.decideApproval(tx,interaction,decision),
     ...(connections ? {startConnect:connections.startConnect} : {}),
   }});
+  const routineOriginRuntime = createRoutineOriginStartup({ db, transact, repository: options.repository, interactions, agents: options.agents,
+    computerId: options.computerId ?? undefined, platform: options.routineActionPlatform, now: options.now });
   const authority = createBotAuthority({ resolveProcedure, transact, agents: options.agents, recipes, ...(integrationClient ? { client: integrationClient } : {}) });
-  // Started connection requests are completed from the inventory; passes never overlap and stop on close.
-  let connectionTimer: ReturnType<typeof setInterval> | undefined;
-  let connecting: Promise<unknown> | undefined;
-  const startConnectionReconciler = (admit: BotContinuationAdmitter) => {
-    if (!connections || connectionTimer) return;
-    connectionTimer = setInterval(() => {
-      connecting ??= runConnectionReconciliationPass(connections, admit).catch((error: unknown) => {
-        console.warn("[bots] connection reconciliation unavailable:", error instanceof Error ? error.name : "UnknownError");
-      }).finally(() => { connecting = undefined; });
-    }, CONNECTION_RECONCILE_MS);
-    connectionTimer.unref();
-  };
-  const stopConnections = async () => {
-    if (connectionTimer) clearInterval(connectionTimer);
-    connectionTimer = undefined;
-    await connecting;
-  };
+  const connectionReconciler = createBotConnectionReconciler({ available: Boolean(connections), intervalMs: CONNECTION_RECONCILE_MS,
+    reconcile: admit => runConnectionReconciliationPass(connections!, admit) });
+  const startConnectionReconciler = connectionReconciler.start;
+  const stopConnections = connectionReconciler.stop;
+  startupCleanup.push(stopConnections);
   const memory = createBotMemoryService({ transact });
   const grants = createBotGrantService({ transact });
-  // Overdue questions are expired and announced; passes never overlap and stop on close.
-  let sweeping: Promise<unknown> | undefined;
-  const sweep = setInterval(() => {
-    sweeping ??= interactions.expireAllDue().catch((error: unknown) => {
-      console.warn("[bots] question expiry failed:", error instanceof Error ? error.name : "UnknownError");
-    }).finally(() => { sweeping = undefined; });
-  }, INTERACTION_SWEEP_MS);
-  sweep.unref();
-  const stopSweep = async () => {
-    clearInterval(sweep);
-    await sweeping;
-  };
+  const stopSweep = startBotInteractionSweeper({ intervalMs: INTERACTION_SWEEP_MS, expire: () => interactions.expireAllDue() });
+  startupCleanup.push(stopSweep);
   const botChats = createCustomBotChats({ chats: options.repository, agents: options.agents });
   const tasks: BotServices["tasks"] = async (ownerId, chatId) => {
     const botId = await botChats.directBot({ type: "personal", ownerId }, chatId);
@@ -302,14 +328,19 @@ export async function startBots(options: {
   };
   const host = options.host;
   if (!host?.available) {
+    startupCleanup.push(async () => { await routineOriginRuntime.routineOrigin?.close(); });
+  routineOriginRuntime.routineOrigin?.start();
     return {
-      recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
+      ...routineOriginRuntime,
+      recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
       async close() {
+        await routineOriginRuntime.routineOrigin?.close();
         await routines.stop();
         chatgptPlanPeers?.close();
         await stopConnections();
         await stopSweep();
         await reconciler.stop();
+        await closeOwnedInferenceAnalytics(options.chatAnalytics);
       },
     };
   }
@@ -341,6 +372,7 @@ export async function startBots(options: {
       .finally(() => { reconciling = undefined; });
   }, interval) : undefined;
   checkpointTimer?.unref();
+  startupCleanup.push(async () => { if (checkpointTimer) clearInterval(checkpointTimer); await reconciling; });
   // Staged saves a stopped process left behind are removed at start and then periodically.
   let sweepingSaves: Promise<unknown> | undefined;
   const sweepSaves = () => {
@@ -351,29 +383,55 @@ export async function startBots(options: {
   sweepSaves();
   const saveSweepTimer = setInterval(sweepSaves, SAVE_SWEEP_INTERVAL_MS);
   saveSweepTimer.unref();
+  startupCleanup.push(async () => { clearInterval(saveSweepTimer); await sweepingSaves; });
 
   const registry = new BotRuntimeRegistry();
+  const routineCli = options.routineActionPlatform && options.computerId && options.configuredOwnerIds?.length
+    ? createRoutineCliRuntime({ db, computerId: options.computerId, configuredOwnerIds: options.configuredOwnerIds,
+      agents: options.agents, repository: options.repository, transact, approvals: routineApprovals, control: routines, registry,
+      directChatContexts: createRoutineDirectChatContexts({ db, agents: options.agents, repository: options.repository,
+        ensureWorkspace: botId => ensureBotWorkspace(options.homePath, botId), now: options.now }),
+      platform: options.routineActionPlatform, now: options.now }) : undefined;
   recoveryRegistry = registry;
+  startupCleanup.push(() => { registry.shutdown(); });
+  startupCleanup.push(async () => { await routineCli?.close(); });
+  const qualifiedCredentials = pilot.enabled && options.qualifiedFundedConfig
+    ? createGoogleQualifiedCredentialManager(options.qualifiedFundedConfig) : undefined;
+  startupCleanup.push(async () => { await qualifiedCredentials?.close(); });
+  const googleData = await createGoogleBrokerRuntime({ database: options.repository.kysely, registry, pilotAdmission: pilot,
+    ...(qualifiedCredentials ? { qualifiedCredentials } : {}),
+    ...(options.googleCopies ? { admitContext: createGoogleContextAdmission({ registry, repository: options.repository, adapter: options.googleCopies.context }) } : {}),
+    ...(options.matrixOpenAi ? { openaiCredentials: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { credentials: options.matrixAnthropic } : {}),
+    ...(options.integrations ? { transport: options.integrations } : {}) });
+  startupCleanup.push(() => googleData.close());
+  const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,
+    ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry,
+    fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;
+  startupDrain.push(async () => { await copyLifecycle?.close(); });
+  const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,
+    transport: options.integrations!, purgeAccount: copyLifecycle.purgeAccount, lifetime: lifetime.signal }) : undefined;
+  startupDrain.push(async () => { await purgeDelivery?.close(); });
   let brokerTool: import('../bots/broker-actions.js').BotBrokerActions['callTool'] = async () => { throw new Error('Bot broker not registered'); };
-  const nativeTasks = options.nativeProfileGuard ? createNativeBotTasks({ homePath: options.homePath, connections: providerConnections,
-    registry, profileGuard: options.nativeProfileGuard, lifetime: lifetime.signal, callTool: (binding, request, signal) => brokerTool(binding, request, signal) }) : undefined;
   const jevTools = options.jev ? createBotJevTools({ agents: options.agents, recipes, workflow: options.jev,
     signalFor: binding => registry.inferenceSignal(binding) ?? undefined,
     listGrants: (ownerId, botId) => createBotGrantsRepository(db).listLive({ ownerId, botId, audience: "direct", now: now().toISOString() }),
     ...(integrationTools ? { ensureAccess: (binding: import("../bots/runtime-registry.js").BotRuntimeBinding, signal: AbortSignal) => integrationTools.ensureAccess(binding, "gmail", ["read", "label"], signal) } : {}),
   }) : undefined;
+  startupCleanup.push(async () => { await jevTools?.close(); });
   const admission = createPrivateBotAdmission({ db, host, roots: options.executionRoots, registry, homePath: options.homePath,
     ...(options.group ? { authorizeGroup: options.group.authorizeGroup, getGroupRevocation: options.group.getGroupRevocation } : {}) });
+  const managedRoutineCli = routineCli && options.routineCliTransport ? { runtime: routineCli, ...options.routineCliTransport } : undefined;
   const managedCapabilities: import("@matrix-os/contracts").BotToolCapability[] = [
     "github.developer",
+    ...(managedRoutineCli ? ["routine.cli"] as const : []),
     ...(options.sharedBrowser ? ["browser.action"] as const : []),
     ...(integrationClient ? ["integration.inventory", "integration.describe", "integration.call"] as const : []),
-    ...(options.managedMcp ? ["mcp.inventory", "mcp.describe", "mcp.call"] as const : []),
+    ...(options.managedMcp ? ["mcp.inventory", "mcp.describe", "mcp.search", "mcp.call"] as const : []),
   ];
-  const managedAdmission = createManagedPiAdmission({ ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), db, homePath: options.homePath, host, registry, roots: options.executionRoots,
+  const managedAdmission = createManagedPiAdmission({ ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), db, homePath: options.homePath, host, registry, roots: options.executionRoots,
     supervisedBrowser: identity => typeof options.sharedBrowser?.authorizeAction === "function" && options.sharedBrowser.allowsSupervisedRun(identity),
     toolCapabilities: managedCapabilities });
-  const ownerTools = createManagedPiOwnerTools({ githubDeveloper: true, toolOutputKey: options.toolOutputKey, authority: managedAdmission.toolAuthority, signalFor: binding => registry.inferenceSignal(binding),
+  const ownerTools = createManagedPiOwnerTools({ authorizeExternalEgress: googleData.assertToolEgressAllowed, googleCollection: { prepare: googleData.prepareCollection }, githubDeveloper: true, toolOutputKey: options.toolOutputKey, authority: managedAdmission.toolAuthority, signalFor: binding => registry.inferenceSignal(binding),
     ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     ...(integrationClient ? { integrations: integrationClient } : {}),
     ...(options.managedMcp ? { mcp: options.managedMcp.client, approvals: options.managedMcp.approvals } : {}) });
@@ -386,6 +444,8 @@ export async function startBots(options: {
   let forgetRun: (runId: string) => void = () => undefined;
   const inputHistory = createBotInputHistoryReader(options.repository);
   const orchestrator = createBotTaskOrchestrator({
+    routineProposals: routineCli?.proposals,
+    ...(chatgptPlanPeers ? { resolveRoutineProposalRoute: (ownerId: string, model: string) => chatgptPlanPeers.resolveRoutineProposal(ownerId, model) } : {}),
     inputHistory,
     homePath: options.homePath, expectedOwnerId: options.runtimeOwnerId, assertSource: revalidateSource,
     ...(isolatedChat ? { isolatedChat } : {}),
@@ -401,7 +461,7 @@ export async function startBots(options: {
     recipes,
     resolveProcedure,
     resolveRoute: createBotModelRouteResolver({
-      ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}),
+      ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}),
       providers: options.providers,
       ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}),
       ownerId: options.runtimeOwnerId ?? undefined,
@@ -412,7 +472,7 @@ export async function startBots(options: {
       runtimeOwnerId: options.runtimeOwnerId,
       computerId: options.computerId,
       connections: providerConnections,
-      nativeTasks: Boolean(nativeTasks),
+      nativeTasks: Boolean(options.nativeProfileGuard),
     }),
     admission,
     registry,
@@ -422,10 +482,17 @@ export async function startBots(options: {
       forgetRun(runId);
     },
   });
-  const managed = createManagedPiRuntime({ toolOutputKey: options.toolOutputKey, personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId }, inputHistory, homePath: options.homePath, expectedOwnerId: options.runtimeOwnerId, assertSource: revalidateSource, ...(isolatedChat ? { isolatedChat } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), ownerTools, admission: managedAdmission, host, providers: options.providers, lifetime: lifetime.signal,
+  const nativeTasks = options.nativeProfileGuard ? createNativeBotTasks({ homePath: options.homePath, connections: providerConnections,
+    registry, ...(routineCli && options.routineCliTransport ? { routineCli: { runtime: routineCli, ...options.routineCliTransport }, publishRoutineAction: orchestrator.publishRoutineAction } : {}), profileGuard: options.nativeProfileGuard, lifetime: lifetime.signal, callTool: (binding, request, signal) => brokerTool(binding, request, signal) }) : undefined;
+  startupCleanup.push(async () => { await nativeTasks?.close(); });
+  const managed = createManagedPiRuntime({ ...(copyLifecycle ? { quiescence: { onStopped: copyLifecycle.onStopped } } : {}), routineCli: managedRoutineCli, routineSignal: binding => registry.inferenceSignal(binding), toolOutputKey: options.toolOutputKey, personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId }, inputHistory, homePath: options.homePath, expectedOwnerId: options.runtimeOwnerId, assertSource: revalidateSource, ...(isolatedChat ? { isolatedChat } : {}), ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), ownerTools, admission: managedAdmission, host, providers: options.providers, lifetime: lifetime.signal,
     forgetRun: (runId) => forgetRun(runId), cancelInference: (binding) => registry.cancelInference(binding) });
+  startupCleanup.push(() => managed.close());
+  copyLifecycle?.bindManaged(managed);
   const tools = createBotToolDispatcher({
-    homePath: options.homePath, githubDeveloper, routines, ...(jevTools ? { jev: jevTools } : {}), managedTools: ownerTools, managedWorkspace: managedAdmission.workspace, interactions, memory,
+    authorizeExternalEgress: googleData.assertToolEgressAllowed,
+    ...(pilot.enabled ? { artifactWrites: createGooglePilotArtifactAdmission(registry) } : {}),
+    homePath: options.homePath, githubDeveloper, managedRoutine: { execute: managed.executeRoutine }, routines, ...(jevTools ? { jev: jevTools } : {}), managedTools: ownerTools, managedWorkspace: managedAdmission.workspace, interactions, memory,
     assertSource: revalidateSource,
     submittedArtifact: (binding, args) => isManagedPiBinding(binding) ? managed.readSubmittedArtifact(binding, args) : orchestrator.readSubmittedArtifact(binding, args),
     ...(integrationTools ? { integrations: integrationTools } : {}), ...(nativeTasks ? { nativeTask: nativeTasks } : {}),
@@ -450,7 +517,7 @@ export async function startBots(options: {
     db,
     registry,
     sessions: createBotSessionsRepository(db),
-    managedSessions: createManagedPiSessionsRepository(db),
+    managedSessions: createManagedPiSessionsRepository(db, pilot.enabled ? options.googleCopies?.sessions : undefined),
     managedCheckpoints,
     checkpoints,
     runs: {
@@ -459,33 +526,25 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
-    inference: {
-      ...(isolatedChat ? { isolatedChat } : {}),
-      ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}),
-      ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}),
-      homePath: options.homePath,
-      onFundedFailure: (binding, reason) => managed.recordFundedFailure(binding, reason),
-      revalidateBinding: async (binding) => {
-        if (!isManagedPiBinding(binding)) {
-          try { await revalidateSource(binding); return true; }
-          catch (error: unknown) { console.warn("[bots] Custom authority revalidation failed", error instanceof Error ? error.name : "UnknownError"); return false; }
-        }
-        try { await managedAdmission.toolAuthority(binding); return true; }
-        catch (error: unknown) { console.warn("[managed-pi] authority revalidation failed", error instanceof Error ? error.name : "UnknownError"); return false; }
-      },
-      lifetime: lifetime.signal,
-      ...(options.fundedCredentialProvider ? { fundedCredentialProvider: options.fundedCredentialProvider } : {}),
-      ...(options.fundedAdmission ? { fundedAdmission: options.fundedAdmission } : {}),
-    },
+    inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
+      isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
   });
   brokerTool = actions.callTool;
   forgetRun = (runId) => { githubDeveloper.closeRun(runId); actions.forgetRun(runId); };
   const unregister = registerBotBroker(host, actions);
+  startupCleanup.push(unregister);
+  googleData.start();
+  copyLifecycle?.start();
+  purgeDelivery?.start();
   const adapter = createMatrixBotChatProviderAdapter({
-    orchestrator, routines,
+    orchestrator, routines, proposals: routineCli?.proposals,
     stopRuntime: (runtimeHandle) => admission.release(runtimeHandle),
   });
+  startupCleanup.push(async () => { await routineOriginRuntime.routineOrigin?.close(); });
+  routineOriginRuntime.routineOrigin?.start();
   return {
+    ...routineOriginRuntime, routineCli, routineDestination,
+    ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount } : {}),
     recipes,
     routines,
     instantiation,
@@ -501,24 +560,19 @@ export async function startBots(options: {
     tasks,
     adapter,
     managedAdapter: managed.adapter,
+    cancelOpenAiInference: () => registry.cancelOpenAiInference(),
     cancelAnthropicInference: () => registry.cancelAnthropicInference(),
-    async close() {
-      await routines.stop();
-      chatgptPlanPeers?.close();
-      lifetime.abort();
-      await githubDeveloperService.close();
-      unregister();
-      registry.shutdown();
-      await jevTools?.close();
-      if (checkpointTimer) clearInterval(checkpointTimer);
-      clearInterval(saveSweepTimer);
-      await reconciling;
-      await sweepingSaves;
-      await stopConnections();
-      await stopSweep();
-      await reconciler.stop();
-      await nativeTasks?.close();
-      await managed.close();
-    },
+    close: createBotServicesCloser({ lifetime, purgeDelivery, copyLifecycle, chatgptPlanPeers, unregister, registry, jevTools,
+      checkpointTimer, saveSweepTimer, reconciling: () => reconciling, sweepingSaves: () => sweepingSaves,
+      stopConnections, stopSweep, reconciler, nativeTasks, managed, googleData, qualifiedCredentials, chatAnalytics: options.chatAnalytics, additionalServices: [{ close: () => routineOriginRuntime.routineOrigin?.close() }, { close: () => routines.stop() }, { close: () => routineCli?.close() }, githubDeveloperService] }),
   };
+  } catch (error: unknown) {
+    lifetime.abort();
+    // Keep draining even if an individual resource's cleanup fails.
+    for (const cleanup of [...startupDrain.reverse(), ...startupCleanup.reverse()]) {
+      try { await cleanup(); }
+      catch (cleanupError: unknown) { console.warn('[bots] Startup cleanup unavailable', { errorClass: cleanupError instanceof Error ? 'Error' : 'UnknownError' }); }
+    }
+    throw error;
+  }
 }

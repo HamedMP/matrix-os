@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
+import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
 import {
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
@@ -28,6 +29,9 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   'x-matrix-routine-creation-proof',
   'x-matrix-routine-full-access-proof',
   'x-matrix-preview-drive-turn-proof',
+  'x-matrix-google-owner-authorization',
+  GMAIL_HOSTED_REVOCATION_PROOF_HEADER,
+  GMAIL_HOSTED_GRANT_PROOF_HEADER,
 ]);
 
 export function applyCookieRoutedShellAssetCacheHeaders(headers: Headers): void {
@@ -477,6 +481,38 @@ export function buildCodeDomainProxyHeaders(
   headers.set('x-forwarded-host', host);
   headers.set('x-forwarded-proto', 'https');
   headers.set('connection', 'close');
+  return headers;
+}
+
+// RFC 9110 section 7.6.1 hop-by-hop headers. Forwarding a client's
+// `Connection: close` would make the customer VPS close the pooled upstream
+// socket. WebSocket upgrades use the dedicated ws-upgrade path, not fetch.
+const HOP_BY_HOP_PROXY_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'trailer',
+]);
+
+/** Copies forwardable request headers, dropping hop-by-hop and `Connection`-nominated headers. */
+export function buildForwardedProxyHeaders(requestHeaders: Record<string, string | undefined>): Headers {
+  const nominated = new Set<string>();
+  for (const [key, value] of Object.entries(requestHeaders)) {
+    if (key.toLowerCase() !== 'connection' || !value) continue;
+    for (const token of value.split(',')) {
+      const name = token.trim().toLowerCase();
+      if (name) nominated.add(name);
+    }
+  }
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(requestHeaders)) {
+    const lowerKey = key.toLowerCase();
+    if (HOP_BY_HOP_PROXY_HEADERS.has(lowerKey) || nominated.has(lowerKey)) continue;
+    if (shouldForwardProxyHeader(key, value)) headers.set(key, value);
+  }
   return headers;
 }
 

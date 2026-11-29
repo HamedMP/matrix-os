@@ -81,10 +81,13 @@ app/(drawer)/(tabs)/settings.tsx                /settings
 - **Android does not shrink the window for the keyboard.** The app is edge to
   edge, so the keyboard is drawn over the screen on both platforms. A screen
   with a text field near the bottom makes room for it itself: the chat, project
-  and agent chat screens use `KeyboardAvoidingView` with `behavior="padding"`
-  on iOS and Android alike. On Android React Native reports the keyboard on
-  its next layout pass, a moment after it appears, so the composer moves up
-  just after the keyboard rather than with it.
+  and agent chat screens use `react-native-keyboard-controller`'s
+  `KeyboardAvoidingView` with `behavior="padding"` on iOS and Android alike,
+  so the composer moves with the keyboard frame by frame. Its `KeyboardProvider`
+  is mounted in `app/_layout.tsx` on both platforms. React Native's own
+  Android keyboard events arrive on the next layout pass, a moment after the
+  keyboard appears; read the controller's events (as `useKeyboardVisible`
+  does) when something has to change as the keyboard starts to move.
 - **Moving between tabs from code** goes through the hrefs and hooks in
   `lib/shell-routes.ts` and `lib/use-shell-navigation.ts`. Since Expo SDK 58 a
   navigation call takes a complete href: `screen` and `params` no longer build
@@ -437,6 +440,87 @@ Point the app at a stand-in for `/api/account/*` (for example the platform route
 module mounted on an in-memory service) or use a disposable identity, as the
 rollout doc requires.
 
+## Native beta releases
+
+Two manual GitHub Actions workflows build and submit reviewed `main`:
+
+| Workflow | Build profile | Submit profile | Destination |
+| --- | --- | --- | --- |
+| `mobile-ios-testflight.yml` (Mobile iOS TestFlight) | `production` | `testflight` | App Store Connect / TestFlight |
+| `mobile-android-internal.yml` (Mobile Android Internal Testing) | `production` | `play-internal` | Google Play internal testing, completed release |
+
+Open **Actions**, select the workflow, choose **Run workflow**, and select
+`main`. Other branches are refused. Merges, tags and PRs never trigger these
+workflows. Each platform has its own concurrency group; a new request does not
+cancel a running release. GitHub may replace an older pending run with a newer
+request, so do not use repeated dispatches as a release queue.
+
+Both GitHub jobs run on Ubuntu. EAS runs the native iOS compilation on its
+macOS workers and Android compilation on Linux; a GitHub macOS runner is needed
+only if we switch to local iOS compilation (`eas build --local` or Xcode).
+These workflows use EAS build resources under the project's existing plan.
+
+### One-time owner setup
+
+1. Create GitHub environments `mobile-ios-testflight` and
+   `mobile-android-internal`. Restrict deployments to `main`, configure required
+   reviewers as appropriate, and add `EXPO_TOKEN` to each environment for an Expo
+   account/robot with access to the existing `finnaai/matrix-os-mobile` project.
+   This is separate from the OTA workflow environments.
+2. Keep app build variables in EAS's **production** environment, including
+   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, the production PostHog configuration,
+   and Android's `GOOGLE_SERVICES_JSON` file variable. CI does not copy secret
+   files into the repository or build upload.
+3. Complete signing and submission setup privately using
+   `pnpm dlx eas-cli@24.8.0 credentials --platform ios` and the Android equivalent
+   from `apps/mobile`. Reuse the existing signing keys. iOS requires an existing
+   distribution certificate/provisioning profile and an EAS-managed App Store
+   Connect API key for the app/team configured in `eas.json`; Apple ID/password
+   prompts cannot run in CI. Android requires an existing upload keystore and
+   an EAS-managed Google service-account key permitted to release this app to
+   testing tracks. The app must exist in each store console.
+4. Ensure each platform can build with the `production` profile in
+   noninteractive mode. The workflow uses `--freeze-credentials`, so missing or
+   expired signing credentials require owner repair through the official EAS
+   credential flow. Keep keys, certificates and service-account JSON in EAS or
+   approved secret storage, outside source control and upload archives.
+
+The production build profile keeps remote version auto-increment and the
+production OTA channel. A beta submission does not publish an OTA update or
+change the public store release. TestFlight builds still require Apple
+processing, compliance and appropriate tester-group assignment. Google Play's
+`completed` status applies only to the internal track; check console processing
+and tester availability after submission.
+
+### Results and recovery
+
+Mobile Jest checks run before a credentialed build. The shared
+`scripts/ci/mobile-store-release.sh` waits for the build and verifies the
+returned project, platform, successful status and source commit before passing
+its exact ID to `eas submit --wait`. The job summary links the commit, build and
+submission dashboard. A successful workflow proves EAS submission completion;
+verify installation from TestFlight / Play internal testing separately.
+
+Raw EAS JSON/logs remain in a private temporary directory and are removed on
+exit; signed artifact URLs and credential details are never published as
+workflow artifacts. Use the EAS dashboard for worker diagnostics. A failed
+build never reaches submission. If submission alone fails, repair the account
+or configuration and reuse the recorded build from `apps/mobile`:
+
+```sh
+pnpm dlx eas-cli@24.8.0 submit --platform ios --profile testflight --id <verified-build-id> --wait --non-interactive
+pnpm dlx eas-cli@24.8.0 submit --platform android --profile play-internal --id <verified-build-id> --wait --non-interactive
+```
+
+Re-running a workflow creates a new build and increments its build number.
+Cancelling/timing out the GitHub job may leave a remote EAS build/submission
+running; check EAS before retrying. Rotate/revoke Expo tokens through the Expo
+account and update both GitHub environment secrets. Store-key rotation and
+revocation belong to the account owner through Apple/Google and EAS credential
+management; preserve working signing keys and testing-only access. Public
+App Store review and Google Play production promotion remain separate human
+release decisions.
+
 ## Over-the-Air Updates (EAS Update)
 
 OTA landed in v0.2.1. Builds published before it shipped without `expo-updates`
@@ -453,7 +537,7 @@ There are two release channels. `development` exists only for dev clients.
 
 | Channel | Builds on it | How updates arrive |
 | --- | --- | --- |
-| `preview` | Internal builds from `eas build --profile preview` | Automatically, on every push to `main` that touches the mobile app |
+| `preview` | Internal builds from `eas build --profile preview` | Only when someone publishes by hand (`action: publish-preview`); merging to `main` publishes nothing |
 | `production` | Store builds from `eas build --profile production` | Only by promoting a preview update by hand |
 
 Both profiles set `"environment": "production"`. A preview update is promoted to
@@ -486,8 +570,11 @@ update, then fully close and reopen the app and wait for the download.
 `.github/workflows/mobile-ota-update.yml` owns all three. Do not publish from a
 laptop except for break-glass recovery.
 
-1. **Preview**: merge to `main`. The workflow runs the mobile tests, publishes to
-   `preview`, and writes the update group id to the run summary.
+1. **Preview**: run the workflow manually on `main` with `action: publish-preview`
+   (Actions, "Mobile OTA Update", "Run workflow"). It runs the mobile tests and
+   the native guard, publishes the current `main` to `preview`, and writes the
+   update group id to the run summary. Merging to `main` publishes nothing, so
+   several merges can go out together in one update.
 2. **Promote**: once the preview build looks right, run the workflow manually
    with `action: promote-production`. It republishes that exact update group to
    `production`. Leave `group_id` empty to take the latest preview group for the
@@ -511,9 +598,10 @@ app version, or was not published from a commit on `main`.
 `version` in `app.json`, so a release that changes native code (new native
 module, plugin, or SDK bump) **must** bump `version`. Otherwise the update is
 delivered to builds whose native code no longer matches the JS, which crashes at
-runtime. Because pushes to `main` publish automatically, bump `version` in the
-same PR as the native change, then ship new `preview` and store builds; installs
-on the old version stop receiving updates until they take the new build.
+runtime. Because the next preview publish ships whatever is on `main`, bump
+`version` in the same PR as the native change, then ship new `preview` and
+store builds; installs on the old version stop receiving updates until they take
+the new build.
 
 CI enforces this. `scripts/ci/mobile-ota-native-guard.mjs` runs on mobile and
 lockfile pull requests and again before every publish. It finds the commit that

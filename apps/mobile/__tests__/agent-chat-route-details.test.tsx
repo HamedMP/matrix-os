@@ -24,6 +24,7 @@ jest.mock("@/lib/queries/use-active-gateway", () => ({
   useActiveGateway: () => ({ ready: true, isComputerError: false }),
 }));
 jest.mock("@/lib/queries/use-agents", () => mockRoute.agentsModule());
+jest.mock("@/lib/queries/use-mark-chat-read", () => ({ useMarkChatRead: jest.fn() }));
 jest.mock("@/lib/queries/use-agent-statuses", () => mockRoute.agentStatusesModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => mockRoute.chatDetailModule());
 jest.mock("@/lib/queries/use-bot-chat", () => mockRoute.botChatModule());
@@ -49,6 +50,12 @@ const { router, shell, bot, state, sheet, managed, approval, snapshot, customSta
 type AlertButton = { text?: string; style?: string; onPress?: () => void };
 
 describe("agent chat route: details and archiving", () => {
+  it("wires the actual current Chat and Computer into native routine destination details", async () => {
+    mockRoute.reset(); render(<AgentChatRoute/>);
+    fireEvent.press(screen.getByRole("button", { name: "Agent details" }));
+    expect(await screen.findByText("Routine destination")).toBeTruthy();
+    expect(screen.getByText(/does not authorize routine operations/)).toBeTruthy();
+  });
   let alert: jest.SpyInstance;
   let warn: jest.SpyInstance;
 

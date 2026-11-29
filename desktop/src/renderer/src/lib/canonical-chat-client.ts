@@ -1,11 +1,11 @@
 import { createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
-import { CanonicalChatNavigationResponseSchema, type CanonicalChatNavigationResponse } from "@matrix-os/contracts";
+import { AgentThreadChatSchema, AgentThreadIdSchema, type AgentThreadChat, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { postWithProviderCatalogRecovery } from "../features/chat/provider-catalog-admission";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, type ChatAgentClient } from "@matrix-os/ui";
 import { CanonicalSubmitChatInputRequestSchema, CanonicalChatInputSubmissionResponseSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
-import { chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { botRoutineOriginReadAccept, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -38,6 +38,7 @@ import {
   CanonicalSubmitChatApprovalRequestSchema,
   CanonicalRetryChatTurnRequestSchema,
   CanonicalUpdateChatProjectRequestSchema,
+  CanonicalUpdateChatLifecycleRequestSchema,
   CanonicalUpdateChatTitleRequestSchema,
   CanonicalUpdateChatUserStateRequestSchema,
   type CanonicalChatDetailResponse,
@@ -64,6 +65,7 @@ import {
   type CanonicalSubmitChatApprovalRequest,
   type CanonicalRetryChatTurnRequest,
   type CanonicalUpdateChatProjectRequest,
+  type CanonicalUpdateChatLifecycleRequest,
   type CanonicalUpdateChatTitleRequest,
   type CanonicalUpdateChatUserStateRequest,
 } from "@matrix-os/contracts";
@@ -76,6 +78,7 @@ export type {
   CanonicalChatInvalidation,
 } from "@matrix-os/ui";
 import type { ApiClient } from "./api";
+import type { DesktopRequestSession } from "../../../shared/request-session";
 import { AppError } from "../../../shared/app-error";
 import {
   trackDesktopEvent,
@@ -99,6 +102,8 @@ const CanonicalChatListInputSchema = z.object({
 const CanonicalChatSearchInputSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
   projectId: CanonicalCreateChatRequestSchema.shape.projectId.nullable().optional(),
+  lifecycle: z.enum(["active", "archived"]).optional(),
+  cursor: CanonicalChatApiCursorSchema.optional(),
 }).strict();
 
 const CanonicalChatDetailInputSchema = z.object({
@@ -133,6 +138,9 @@ export interface CanonicalChatClient {
   agents?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
   navigation?(): Promise<CanonicalChatNavigationResponse>;
+  /** The canonical Chat that owns a coding-agent thread; null when none does (or the runtime predates the lookup). */
+  chatForAgentThread?(threadId: string): Promise<AgentThreadChat | null>;
+  navigationPage(input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
   list(input?: z.input<typeof CanonicalChatListInputSchema>): Promise<CanonicalChatListResponse>;
   search(
     query: string,
@@ -140,6 +148,11 @@ export interface CanonicalChatClient {
   ): Promise<CanonicalChatListResponse>;
   create(input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   updateProject(chatId: string, input: CanonicalUpdateChatProjectRequest): Promise<CanonicalChatRecord>;
+  updateLifecycle(chatId: string, input: CanonicalUpdateChatLifecycleRequest): Promise<CanonicalChatRecord>;
+  archiveProjectChats(projectId: string): Promise<{ archivedIds: string[]; archived: Array<{ chatId: string; revision: number }>; skippedIds: string[]; archivedCount: number; skippedCount: number }>;
+  getSideChat(chatId: string): Promise<CanonicalSideChatSnapshot>;
+  createSideChat(chatId: string): Promise<CanonicalSideChatSnapshot>;
+  askSideChat(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
   updateTitle(chatId: string, input: CanonicalUpdateChatTitleRequest): Promise<CanonicalChatRecord>;
   updateReadState(chatId: string, input: CanonicalUpdateChatReadStateRequest): Promise<CanonicalChatRecord>;
   updateUserState(chatId: string, input: CanonicalUpdateChatUserStateRequest): Promise<CanonicalChatRecord>;
@@ -217,9 +230,10 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 }
 
 export function createCanonicalChatClient(
-  transport: Pick<ApiClient, "get" | "post" | "patch" | "delete">,
+  transport: Pick<ApiClient, "get" | "post" | "patch" | "delete"> & Partial<Pick<ApiClient, "forSession">>,
   options: {
     trackEvent?: (detail: DesktopAnalyticsDetail) => unknown;
+    sideChatSession?: DesktopRequestSession;
   } = {},
 ): CanonicalChatClient {
   const api: Pick<ApiClient, "get" | "post" | "patch" | "delete"> = {
@@ -229,15 +243,40 @@ export function createCanonicalChatClient(
     delete: (path, ...args) => transport.delete(chatImportSourceVersionUrl(chatReadStateVersionUrl(path)), ...args),
   };
   const trackEvent = options.trackEvent ?? trackDesktopEvent;
+  const sideTransport = options.sideChatSession ? transport.forSession?.(options.sideChatSession) : undefined;
+  const sideRequest = (path: string, body?: unknown, timeoutMs?: number): Promise<unknown> => {
+    if (!sideTransport) throw new AppError("unauthorized");
+    const versioned = chatImportSourceVersionUrl(chatReadStateVersionUrl(path));
+    return body === undefined ? sideTransport.get(versioned) : sideTransport.post(versioned, body, timeoutMs ? { timeoutMs } : undefined);
+  };
   return {
     browserPermissions: createBrowserPermissionClient((path, method, body) => method === "GET" ? transport.get(path) : transport.delete(path, body)),
-    agents: createChatAgentClient((path, method, body, requestOptions) => method === "GET" ? requestOptions ? transport.get(path, requestOptions) : transport.get(path)
-      : method === "POST" ? transport.post(path, body)
-        : method === "DELETE" ? transport.delete(path)
-          : transport.patch(path, body)),
+    agents: createChatAgentClient((path, method, body, requestOptions) => {
+      const accept = botRoutineOriginReadAccept(path, method);
+      if (accept) return transport.get(path, { ...requestOptions, headers: { Accept: accept } });
+      return method === "GET" ? requestOptions ? transport.get(path, requestOptions) : transport.get(path)
+        : method === "POST" ? requestOptions ? transport.post(path, body, requestOptions) : transport.post(path, body)
+          : method === "DELETE" ? transport.delete(path)
+            : transport.patch(path, body);
+    }),
     async navigation() {
       markChatNavigation("request");
-      return CanonicalChatNavigationResponseSchema.parse(await transport.get("/api/chat-navigation?version=1&limit=1000", {maxBytes:2*1024*1024, headers:{"X-Matrix-Chat-Import-Source":"1"}}));
+      return CanonicalChatNavigationResponseSchema.parse(await transport.get("/api/chat-navigation?version=1&limit=100", {maxBytes:2*1024*1024, headers:{"X-Matrix-Chat-Import-Source":"1"}}));
+    },
+    async navigationPage(input) {
+      const query = CanonicalChatNavigationPageQuerySchema.parse(input);
+      return CanonicalChatNavigationPageResponseSchema.parse(await transport.get(withQuery("/api/chat-navigation/page", {
+        group: query.group, projectId: query.projectId, limit: query.limit, cursor: query.cursor,
+      })));
+    },
+    async chatForAgentThread(threadId) {
+      const id = AgentThreadIdSchema.parse(threadId);
+      try {
+        return AgentThreadChatSchema.parse(await transport.get(`/api/chats/by-agent-thread/${encodeURIComponent(id)}`, { cache: "no-store" }));
+      } catch (error: unknown) {
+        if (error instanceof AppError && error.category === "notFound") return null;
+        throw error;
+      }
     },
     async list(input = {}) {
       markChatNavigation("legacy-request");
@@ -261,6 +300,8 @@ export function createCanonicalChatClient(
         limit: parsed.limit,
         projectId: parsed.projectId ?? undefined,
         scope: parsed.projectId === null ? "global" : undefined,
+        lifecycle: parsed.lifecycle,
+        cursor: parsed.cursor,
       }));
       return CanonicalChatListResponseSchema.parse(response);
     },
@@ -277,6 +318,35 @@ export function createCanonicalChatClient(
         `/api/chats/${encodeURIComponent(parsedChatId)}/project`,
         request,
       ));
+    },
+
+    async updateLifecycle(chatId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const body = CanonicalUpdateChatLifecycleRequestSchema.parse(input);
+      return CanonicalChatRecordSchema.parse(await api.patch(`/api/chats/${encodeURIComponent(id)}/lifecycle`, body));
+    },
+
+    async archiveProjectChats(projectId) {
+      const id = CanonicalCreateChatRequestSchema.shape.projectId.unwrap().parse(projectId);
+      return z.object({
+        archivedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archived: z.array(z.object({ chatId: CanonicalChatIdSchema, revision: z.number().int().nonnegative() }).strict()).max(10000),
+        skippedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archivedCount: z.number().int().nonnegative(), skippedCount: z.number().int().nonnegative(),
+      }).strict().parse(await api.post(`/api/projects/${encodeURIComponent(id)}/chats/archive`, {}));
+    },
+    async getSideChat(chatId) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      return CanonicalSideChatSnapshotSchema.parse(await sideRequest(`/api/chats/${encodeURIComponent(id)}/side-chat`));
+    },
+    async createSideChat(chatId) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      return CanonicalSideChatSnapshotSchema.parse(await sideRequest(`/api/chats/${encodeURIComponent(id)}/side-chat`, {}));
+    },
+    async askSideChat(chatId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const body = CanonicalSideChatTurnRequestSchema.parse(input);
+      return CanonicalSideChatSnapshotSchema.parse(await sideRequest(`/api/chats/${encodeURIComponent(id)}/side-chat/turns`, body, 100_000));
     },
 
     async updateTitle(chatId, input) {
@@ -337,7 +407,7 @@ export function createCanonicalChatClient(
       const response = await api.get(chatMessageVersionUrl(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, {
         limit: parsed.limit,
         cursor: parsed.cursor,
-      })));
+      }), true));
       return CanonicalChatDetailResponseSchema.parse(response);
     },
 
@@ -404,7 +474,7 @@ export function createCanonicalChatClient(
         const response = await (async () => {
           try {
             return CanonicalChatTurnAdmissionResponseSchema.parse(await api.post(
-              chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`), request,
+              chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`, true), request,
               // Fresh funded observation has a 14s deadline; allow bounded transport margin.
               { timeoutMs: 30_000 },
             ));
@@ -413,8 +483,8 @@ export function createCanonicalChatClient(
               || (error.category === "server" && error.httpStatus !== undefined && error.httpStatus >= 500));
             if (ambiguous) {
               const recovered = await recoverCanonicalChatAdmission(parsedChatId, request,
-                requestHash => api.get(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turn-admissions/${encodeURIComponent(request.clientRequestId)}?requestHash=${requestHash}`)),
-                () => api.get(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}?limit=200`)));
+                requestHash => api.get(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turn-admissions/${encodeURIComponent(request.clientRequestId)}?requestHash=${requestHash}`, true)),
+                () => api.get(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}?limit=200`, true)));
               if (recovered) return recovered;
             }
             throw error;
@@ -465,7 +535,7 @@ export function createCanonicalChatClient(
       const parsedRunId = CanonicalChatRunIdSchema.parse(runId);
       const request = CanonicalSteerChatRunRequestSchema.parse(input);
       return CanonicalChatRunSteeringResponseSchema.parse(await api.post(
-        chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/runs/${encodeURIComponent(parsedRunId)}/steer`),
+        chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/runs/${encodeURIComponent(parsedRunId)}/steer`, true),
         request,
       ));
     },
@@ -476,7 +546,7 @@ export function createCanonicalChatClient(
       const parsedQueuedTurnId = CanonicalChatQueuedTurnIdSchema.parse(queuedTurnId);
       const request = CanonicalSteerQueuedChatTurnRequestSchema.parse(input);
       return CanonicalChatRunSteeringResponseSchema.parse(await api.post(
-        chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/runs/${encodeURIComponent(parsedRunId)}/queued-turns/${encodeURIComponent(parsedQueuedTurnId)}/steer`),
+        chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/runs/${encodeURIComponent(parsedRunId)}/queued-turns/${encodeURIComponent(parsedQueuedTurnId)}/steer`, true),
         request,
       ));
     },

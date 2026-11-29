@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
 
 const paneGridSpy = vi.fn();
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
@@ -126,6 +128,17 @@ function json(body: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
 }
 
+const HERDR_WORKSPACE_ID = "tws_00000000000000000000006865726472";
+const HERDR_TAB_ID = `tt_${"9".repeat(32)}`;
+
+function herdrList(tabIds: string[]): Response {
+  return new Response(JSON.stringify({
+    available: true,
+    status: "ready",
+    sessions: tabIds.map((tabId, index) => ({ id: `t${index + 1}`, tabId, title: "claude", status: "working" })),
+  }));
+}
+
 async function settle(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -152,8 +165,30 @@ describe("TerminalApp workspace contract", () => {
   });
 
   afterEach(() => {
+    // Unmount while this test's fetch stub and fake timers are still installed,
+    // so unmount work cannot reach the next test's stub.
+    cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("does not show a routine confirmations entry in hosted Web Terminal", async () => {
+    render(<TerminalApp initialSessionId={REF_KEY} />);
+    await settle();
+
+    expect(screen.getByTestId("terminal-pane-grid")).toBeTruthy();
+    expect(screen.queryByText("Routine confirmations")).toBeNull();
+  });
+
+  it("shows a plain reporter tab working in the Canvas sidebar", () => {
+    const shell: ShellSessionSummary = { name: REF_KEY, subtitle: "agent-a", workspaceId: WORKSPACE_ID,
+      tabId: TAB_ID, revision: 1, workspaceRevision: 1, status: "active", agentVisualStatus: "running" };
+    render(<ShellSessionGroup label="Active" shells={[shell]} expanded foreground
+      deletingShellNames={[]} selectedShellName={null}
+      onOpen={vi.fn()} onToggle={vi.fn()} onPin={vi.fn()} onRename={vi.fn(async () => true)}
+      onDelete={vi.fn()} draggingShellName={null} dragOverShellName={null}
+      onDragStart={vi.fn()} onDragOver={vi.fn()} onDrop={vi.fn()} onDragEnd={vi.fn()} />);
+    expect(screen.getByTestId(`terminal-session-status-${REF_KEY}`).getAttribute("title")).toBe("Working");
   });
 
   it("renders whole-project sharing in the web project group", () => {
@@ -301,6 +336,157 @@ describe("TerminalApp workspace contract", () => {
     render(<TerminalApp initialSessionId={REF_KEY} />);
     await settle();
     expect((paneGridSpy.mock.lastCall?.[0] as { allowRemoteResize?: boolean }).allowRemoteResize).toBe(true);
+  });
+
+  it("uses the canonical focused-session name instead of a stale saved pane heading", async () => {
+    let name = "agent-a";
+    let unavailable = false;
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) {
+        return unavailable ? json({}, 503) : json({ workspaces: [workspace([
+          tab(TAB_ID, name), tab(SECOND_TAB_ID, "agent-b"),
+        ])] });
+      }
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "saved-tab", sidebarOpen: true,
+        tabs: [{ id: "saved-tab", label: "azure-drift", paneTree: {
+          type: "pane", id: "saved-pane", cwd: "projects", sessionId: REF_KEY,
+        } }],
+      });
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    await settle();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: { id: string } }).paneTree.id).toBe("saved-pane");
+    expect(screen.getByRole("heading", { level: 2, name: "agent-a" })).toBeTruthy();
+
+    name = "agent-a-renamed";
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByRole("heading", { level: 2, name })).toBeTruthy();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: { sessionId: string } }).paneTree.sessionId).toBe(REF_KEY);
+    fireEvent.click(screen.getByRole("button", { name: `Open ${REF_KEY}` }));
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    await settle();
+    const save = vi.mocked(fetch).mock.calls.find(([input, init]) =>
+      String(input).endsWith("/api/terminal/layout") && init?.method === "PUT");
+    expect(JSON.parse(String(save?.[1]?.body)).tabs[0].label).toBe("azure-drift");
+
+    unavailable = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByRole("heading", { level: 2, name })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Open ${WORKSPACE_ID}:${SECOND_TAB_ID}` }));
+    await settle();
+    expect(screen.getByRole("heading", { level: 2, name: "agent-b" })).toBeTruthy();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: { sessionId: string } }).paneTree.sessionId).toBe(`${WORKSPACE_ID}:${SECOND_TAB_ID}`);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("follows focus between restored split panes without replacing their attachment tree", async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace([
+        tab(TAB_ID, "agent-a"), tab(SECOND_TAB_ID, "agent-b"),
+      ])] });
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "saved-tab", sidebarOpen: true,
+        tabs: [{ id: "saved-tab", label: "azure-drift", paneTree: {
+          type: "split", direction: "horizontal", ratio: 0.5, children: [
+            { type: "pane", id: "left-pane", cwd: "projects", sessionId: REF_KEY },
+            { type: "pane", id: "right-pane", cwd: "projects", sessionId: `${WORKSPACE_ID}:${SECOND_TAB_ID}` },
+          ],
+        } }],
+      });
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    await settle();
+    const paneProps = paneGridSpy.mock.lastCall?.[0] as {
+      paneTree: unknown; onFocusPane: (id: string) => void;
+    };
+    expect(paneProps.paneTree).toMatchObject({ type: "split", children: [{ id: "left-pane" }, { id: "right-pane" }] });
+    expect(screen.getByRole("heading", { level: 2, name: "agent-a" })).toBeTruthy();
+    act(() => paneProps.onFocusPane("right-pane"));
+    await settle();
+    expect(screen.getByRole("heading", { level: 2, name: "agent-b" })).toBeTruthy();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: unknown }).paneTree).toBe(paneProps.paneTree);
+    act(() => paneProps.onFocusPane("left-pane"));
+    await settle();
+    expect(screen.getByRole("heading", { level: 2, name: "agent-a" })).toBeTruthy();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: unknown }).paneTree).toBe(paneProps.paneTree);
+  });
+
+  it("keeps the first created Desktop shell visible before inventory polling catches up", async () => {
+    let listed = false;
+    let createdName = "";
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: listed
+        ? [workspace([tab(SECOND_TAB_ID, createdName)])] : [] });
+      if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace: workspace([]) });
+      if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") {
+        createdName = JSON.parse(String(init.body)).name;
+        return json({ tab: tab(SECOND_TAB_ID, createdName) }, 201);
+      }
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    await settle();
+    expect(screen.getByText("No shell sessions yet")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "New shell session" })[0]!);
+    await settle();
+    expect(screen.queryByText("No shell sessions yet")).toBeNull();
+    const tree = (paneGridSpy.mock.lastCall?.[0] as { paneTree: { sessionId: string } }).paneTree;
+    expect(tree.sessionId).toBe(`${WORKSPACE_ID}:${SECOND_TAB_ID}`);
+    listed = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByRole("heading", { level: 2, name: createdName })).toBeTruthy();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: unknown }).paneTree).toBe(tree);
+  });
+
+  // Fault detected (Greptile on #3299): moving focus to another shell before the next
+  // inventory poll re-reported the sidebar's stale empty count, so Web Desktop replaced the
+  // live panes with "No shell sessions yet" until polling caught up.
+  it("keeps new Desktop shells visible when focus moves before inventory catches up", async () => {
+    const created = [SECOND_TAB_ID, TAB_ID];
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [] });
+      if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace: workspace([]) });
+      if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") {
+        return json({ tab: tab(created.shift()!, JSON.parse(String(init.body)).name) }, 201);
+      }
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    await settle();
+    fireEvent.click(screen.getAllByRole("button", { name: "New shell session" })[0]!);
+    await settle();
+    fireEvent.keyDown(screen.getByRole("application", { name: "Terminal" }), { key: "t", ctrlKey: true, shiftKey: true });
+    await settle();
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: { sessionId: string } }).paneTree.sessionId).toBe(`${WORKSPACE_ID}:${TAB_ID}`);
+    expect(screen.queryByText("No shell sessions yet")).toBeNull();
+  });
+
+  // Fault detected (Greptile on #3530): with no Matrix tabs, Web Desktop hid the whole
+  // sidebar behind its empty view, so existing Herdr sessions could not be opened.
+  it("shows Herdr sessions on Web Desktop when there are no Matrix tabs", async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [] });
+      if (url.endsWith("/api/terminal/herdr")) return herdrList([HERDR_TAB_ID]);
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    await settle();
+    await settle();
+    expect(screen.queryByText("No shell sessions yet")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open claude" })).toBeTruthy();
   });
 
   it("creates a tab under the ensured workspace", async () => {
@@ -705,11 +891,11 @@ describe("TerminalApp workspace contract", () => {
     view.unmount();
     await settle();
 
-    expect(vi.mocked(fetch).mock.calls.some(([input]) => (
-      String(input).includes("/api/terminal/layout")
-      || String(input).includes("/api/terminal/window-layouts")
-      || String(input).includes("/api/terminal/sessions")
-    ))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.map(([input]) => String(input)).filter(url => (
+      url.includes("/api/terminal/layout")
+      || url.includes("/api/terminal/window-layouts")
+      || url.includes("/api/terminal/sessions")
+    ))).toEqual([]);
     expect(vi.mocked(fetch).mock.calls).toContainEqual([
       expect.stringContaining(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${SECOND_TAB_ID}`),
       expect.objectContaining({ method: "DELETE", keepalive: true }),
@@ -775,5 +961,68 @@ describe("TerminalApp workspace contract", () => {
     expect(recoveredProps.paneTree.sessionId).toBe(replacementRef);
     expect(recoveredProps.unavailableSessionIds).toEqual([]);
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/api/terminal/sessions"))).toBe(false);
+  });
+
+  // Fault detected (Greptile on #3530): saved Herdr panes were checked only against the
+  // Matrix workspace list, which never includes them, so every reload showed recovery
+  // and recovery created a Matrix tab inside the Herdr workspace.
+  it("reconnects a saved Herdr pane that the Herdr list still has", async () => {
+    const layoutId = "term-layout_0123456789abcdef0123456789abcdef";
+    const liveHerdrRef = `${HERDR_WORKSPACE_ID}:${HERDR_TAB_ID}`;
+    const goneHerdrRef = `${HERDR_WORKSPACE_ID}:tt_${"8".repeat(32)}`;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace()] });
+      if (url.endsWith("/api/terminal/herdr")) return herdrList([HERDR_TAB_ID]);
+      if (url.includes(`/api/terminal/window-layouts/${layoutId}`)) {
+        return json({
+          layoutId,
+          revision: 4,
+          layout: {
+            activeTabId: "saved-tab",
+            sidebarOpen: true,
+            tabs: [{
+              id: "saved-tab",
+              label: "Shell",
+              paneTree: {
+                type: "split", id: "split", direction: "horizontal", ratio: 0.5,
+                children: [
+                  { type: "pane", id: "live-pane", cwd: "~", sessionId: liveHerdrRef },
+                  { type: "pane", id: "gone-pane", cwd: "~", sessionId: goneHerdrRef },
+                ],
+              },
+            }],
+          },
+        });
+      }
+      if (url.endsWith("/api/terminal/preferences")) return json({ preferences: {} });
+      if (url.endsWith("/api/agents")) return json({ agents: [] });
+      if (url.endsWith("/api/files/tree")) return json([]);
+      return json({});
+    });
+
+    render(<TerminalApp layoutId={layoutId} />);
+    await settle();
+    await settle();
+    const props = paneGridSpy.mock.lastCall?.[0] as {
+      unavailableSessionIds?: string[];
+      onRecoverSession?: (sessionId: string, cwd: string) => Promise<boolean>;
+    };
+    expect(props.unavailableSessionIds).toEqual([goneHerdrRef]);
+
+    await act(async () => {
+      await expect(props.onRecoverSession?.(goneHerdrRef, "~")).resolves.toBe(false);
+    });
+
+    // A live Herdr pane whose terminal later ends shows the same ended state.
+    await act(async () => {
+      (props as { onSessionEnded?: (sessionId: string) => void }).onSessionEnded?.(liveHerdrRef);
+      (props as { onSessionEnded?: (sessionId: string) => void }).onSessionEnded?.(REF_KEY);
+    });
+    const endedProps = paneGridSpy.mock.lastCall?.[0] as { unavailableSessionIds?: string[] };
+    expect(endedProps.unavailableSessionIds).toEqual([goneHerdrRef, liveHerdrRef]);
+    expect(vi.mocked(fetch).mock.calls.some(([input, init]) => (
+      String(input).includes(`/api/terminal/workspaces/${HERDR_WORKSPACE_ID}/tabs`) && init?.method === "POST"
+    ))).toBe(false);
   });
 });

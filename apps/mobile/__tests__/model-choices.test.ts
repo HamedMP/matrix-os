@@ -194,6 +194,21 @@ describe("the engines of the model sheet", () => {
     ]);
   });
 
+  it.each(["@cf/zai-org/glm-5.3-flash", "cloudflare:@cf/zai-org/glm-5.3-flash"])(
+    "keeps %s on the old Chat trigger without offering it again",
+    model => {
+      const saved = { ...GLM, model };
+      const catalog = catalogOf(matrixInstance());
+      expect(modelTrigger(catalog, saved, false)).toEqual({
+        provider: "matrix", label: "Matrix AI · GLM 5.3 Flash · unavailable", canChoose: true,
+      });
+      expect(modelEngines(catalog, saved)[0]!.models.map(choice => choice.name)).toEqual(["Sonnet 5"]);
+      expect(selectionCanRun(catalog, saved)).toBe(false);
+      expect(chosenSelection(catalog, modelKey(saved.instanceId, model))).toBeNull();
+      expect(chosenSelection(catalog, modelKey(SONNET.instanceId, SONNET.model))).toEqual(SONNET);
+    },
+  );
+
   it("leaves a saved model out when its engine is not offered at all", () => {
     const engines = modelEngines(catalogOf(matrixInstance()), { instanceId: "gone_default", model: "gone" });
 
@@ -242,7 +257,7 @@ describe("the model trigger's state", () => {
 describe("the notices under the model trigger", () => {
   it("has none for a selection that can run", () => {
     expect(modelNotices(catalogOf(matrixInstance()), SONNET, false))
-      .toEqual({ reserved: [], unavailable: [], recovery: null });
+      .toEqual({ reserved: [], recovery: null });
   });
 
   it("lists the models whose credit is held", () => {
@@ -250,11 +265,17 @@ describe("the notices under the model trigger", () => {
       .toEqual([{ key: modelKey(SONNET.instanceId, SONNET.model), text: "Sonnet 5 · Matrix AI · Credit reserved" }]);
   });
 
-  it("lists the models of a running engine that cannot run themselves", () => {
+  it("has none for a model that is not chosen and cannot run", () => {
     const catalog = catalogOf(matrixInstance([[SONNET.model, "Sonnet 5"], [GLM.model, "GLM Flash", "unavailable"]]));
 
-    expect(modelNotices(catalog, SONNET, false).unavailable)
-      .toEqual([{ key: modelKey(GLM.instanceId, GLM.model), text: "GLM Flash · Matrix AI · Model unavailable" }]);
+    expect(modelNotices(catalog, SONNET, false)).toEqual({ reserved: [], recovery: null });
+  });
+
+  it("asks for another model when the chosen one cannot run", () => {
+    const catalog = catalogOf(matrixInstance([[SONNET.model, "Sonnet 5"], [GLM.model, "GLM Flash", "unavailable"]]));
+
+    expect(modelNotices(catalog, GLM, false).recovery)
+      .toBe("Saved model unavailable. Choose another model or check Agents & providers.");
   });
 
   it("gives the engine's reason when the saved model's engine cannot run", () => {

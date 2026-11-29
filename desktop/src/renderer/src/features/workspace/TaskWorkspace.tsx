@@ -9,7 +9,7 @@ import {
   Sparkles,
   SquareTerminal,
 } from "@renderer/lib/hugeicons";
-import { desktopShortcutLabel } from "@renderer/lib/platform-labels";
+import { taskPanelShortcutLabel } from "@renderer/lib/platform-labels";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState, IconButton, StatusDot } from "../../design/primitives";
 import { useBoard } from "../../stores/board";
@@ -61,15 +61,15 @@ function describeAgentRun(
   const name = agent ? agent[0]!.toUpperCase() + agent.slice(1) : "Agent";
   switch (runtimeStatus) {
     case "waiting":
-      return { label: `${name} · needs input`, color: "var(--warning)", stoppable: true };
+      return { label: `${name} · needs input`, color: "var(--warning-text)", stoppable: true };
     case "failed":
-      return { label: `${name} · failed`, color: "var(--danger)", stoppable: false };
+      return { label: `${name} · failed`, color: "var(--danger-text)", stoppable: false };
     case "exited":
       return { label: `${name} · done`, color: "var(--text-tertiary)", stoppable: false };
     case "idle":
       return { label: `${name} · idle`, color: "var(--text-secondary)", stoppable: true };
     default:
-      return { label: `${name} · running`, color: "var(--success)", stoppable: true };
+      return { label: `${name} · running`, color: "var(--success-text)", stoppable: true };
   }
 }
 
@@ -144,9 +144,14 @@ export default function TaskWorkspace({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-      const index = Number.parseInt(e.key, 10);
-      if (Number.isInteger(index) && index >= 1 && index <= PANEL_SHORTCUT_ORDER.length) {
+      // Cmd/Ctrl+digit belongs to app switching; panels use Cmd/Ctrl+Alt+digit.
+      // With Alt held, mac reports a symbol in `key` ("¡"), so read the physical key.
+      // Chromium on Windows reports AltGr as Ctrl+Alt; AltGr+digit types a character.
+      if (e.getModifierState?.("AltGraph")) return;
+      if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey) return;
+      const digit = /^Digit([1-7])$/.exec(e.code);
+      const index = digit ? Number(digit[1]) : 0;
+      if (index >= 1 && index <= PANEL_SHORTCUT_ORDER.length) {
         e.preventDefault();
         togglePanel(taskId, PANEL_SHORTCUT_ORDER[index - 1]!);
       }
@@ -189,7 +194,7 @@ export default function TaskWorkspace({
           ? "ok"
           : "unknown";
   const previewColor =
-    previewHealth === "ok" ? "var(--success)" : previewHealth === "failed" ? "var(--danger)" : "var(--text-tertiary)";
+    previewHealth === "ok" ? "var(--success-text)" : previewHealth === "failed" ? "var(--danger-text)" : "var(--text-tertiary)";
 
   const stopAgent = async () => {
     if (!api || !attachName || stopAgentPending) return;
@@ -277,13 +282,13 @@ export default function TaskWorkspace({
                   disabled={!api || stopAgentPending}
                   title={stopAgentPending ? "Stopping agent" : stopAgentError ?? "Stop agent"}
                   className="ml-0.5 flex h-4 w-4 items-center justify-center rounded"
-                  style={{ color: stopAgentPending ? "var(--text-tertiary)" : "var(--danger)" }}
+                  style={{ color: stopAgentPending ? "var(--text-tertiary)" : "var(--danger-text)" }}
                   onClick={() => void stopAgent()}
                 >
                   <CircleStop size={12} />
                 </button>
               ) : null}
-              {stopAgentError ? <span style={{ color: "var(--danger)" }}>{stopAgentError}</span> : null}
+              {stopAgentError ? <span style={{ color: "var(--danger-text)" }}>{stopAgentError}</span> : null}
             </span>
           ) : null}
           {worktree ? (
@@ -326,7 +331,7 @@ export default function TaskWorkspace({
           {PANEL_SHORTCUT_ORDER.map((panel, i) => (
             <IconButton
               key={panel}
-              label={`${PANEL_TITLES[panel]} (${desktopShortcutLabel(String(i + 1))})`}
+              label={`${PANEL_TITLES[panel]} (${taskPanelShortcutLabel(i + 1)})`}
               active={Boolean(layout.visible[panel])}
               onClick={() => togglePanel(taskId, panel)}
             >

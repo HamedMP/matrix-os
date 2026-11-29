@@ -1,3 +1,7 @@
+import { assertRoutineDirectAdmission, ROUTINE_DIRECT_DISPATCH } from "./routine-direct-admission.js";
+import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
+import { admitNativeScheduledPhase, parseNativeScheduledPhaseRequest, type NativeScheduledPhaseRequest } from "./native-scheduled-admission.js";
+import type { RoutineCliActionController } from "../bots/routine-action-controller.js";
 import { registerBrowserApprovalRun } from "./browser-approval-registration.js";
 import { settleSteerCallbackFailure } from "./steering-delivery.js";
 import type { BrowserApprovalControl } from "./browser-approval-control.js";
@@ -5,17 +9,21 @@ import { submitCanonicalApproval, type ApprovalProvenance } from "./approval-sub
 import { QueuedChatRecovery } from "./queue-recovery.js";
 import { BotEntryError } from "../bots/custom-direct-chat.js";
 import type { ExecutionAdmissionFence } from "../execution-admission-fence.js";
-import { contextForChatSession } from "./session-history.js";
+import { contextForChatSession, SESSION_HISTORY_MESSAGE_LIMIT, withChatSessionHistory } from "./session-history.js";
 import { admitCanonicalRetry } from "./retry-admission.js";
 import { createOrderedRunControls } from "./ordered-run-controls.js";
 import { admitCanonicalTurn } from "./turn-admission.js";
-import { contextPrompt, type ChatAgentContext } from "./agent-context.js";
+import { supportsProjectSetupInterviewProvider } from "./project-setup-interview-context.js";
+import { chatContextMessages, chatContextRequestHash, contextPrompt, type ChatAgentContext } from "./agent-context.js";
+import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
+import { assertChatContinuation, type ChatContinuationControl } from './continuation-admission.js';
 import { promptFor } from "./orchestration-input.js";
 import { submitCanonicalInput } from "./input-control.js";
 import { type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
 import { BackgroundProjectionDetached, recoverBackgroundRunControl } from "./background-run-control.js";
 import { activityPersistenceId } from "./activity-persistence.js";
 import { randomUUID } from "node:crypto";
+import { chatSendTimingsEnabled, createChatDispatchTimer } from "./send-timing.js";
 import { assistantMessageId } from "./assistant-credential-crypto.js";
 import { createBoundedAssistantPreview } from "./bounded-assistant-preview.js";
 import { createMatrixAssistantOutput } from "./matrix-assistant-output.js";
@@ -25,6 +33,7 @@ import {
   CanonicalQueueChatTurnRequestSchema,
   CanonicalSteerChatRunRequestSchema,
   CanonicalSteerQueuedChatTurnRequestSchema,
+  CanonicalSubmitChatApprovalRequestSchema,
   type CanonicalChatMessage,
   type CanonicalChatRun,
   type CanonicalChatRunActivity,
@@ -53,9 +62,11 @@ import {
 } from "./provider-catalog.js";
 import {
   CanonicalProviderRunEventSchema,
+  CanonicalProviderRunRecoveryPendingError,
   type CanonicalChatProviderAdapter,
   type CanonicalProviderRunEvent,
   type CanonicalProviderRunInput,
+  type NativeScheduledPhaseIdentity,
   CanonicalChatProviderRegistry,
 } from "./provider-adapter.js";
 import {
@@ -69,7 +80,7 @@ import {
   CanonicalQueueAdmissionError,
   enqueueCanonicalQueuedTurn,
 } from "./queue-admission.js";
-import { recoverOrphanedRun } from "./orphaned-run-recovery.js";
+import { reconcileOwnerChatRuns } from "./active-run-recovery.js";
 import { hasStoppingChatExecution } from "./dispatch-ownership.js";
 import { loadChatResumeState } from "./resume-checkpoint.js";
 import { boundedOperation } from "../bounded-operation.js";
@@ -85,7 +96,6 @@ import {
 } from "./shared-execution-coordinator.js";
 
 const MAX_ACTIVE_RUNS_GLOBAL = 64;
-const MAX_ACTIVE_RUNS_PER_OWNER = 8;
 const STEER_FINALIZE_ATTEMPTS = 2;
 
 export { CanonicalChatOrchestrationError, mapRepositoryError } from "./orchestration-errors.js";
@@ -155,7 +165,13 @@ function mapSteerFinalizationError(error: unknown): never {
 
 export class CanonicalChatOrchestrator {
   private readonly active = new Map<string, ActiveRun>();
+  // A dispatch still owns database work while its finalizer prepares the next queued run,
+  // even after it leaves the active-control registry. Track that entire lifecycle in constant space.
+  private dispatchesInFlight = 0;
+  private dispatchDrain: Promise<void> = Promise.resolve();
+  private resolveDispatchDrain: (() => void) | undefined;
   private readonly pendingDispatch = new Set<string>();
+  private readonly reservedDispatch = new Set<string>();
   private readonly queueDispatches = new Set<string>();
   private readonly reconciliation = new Map<string, Promise<number>>();
   private readonly shutdownDrainMs: number;
@@ -197,12 +213,15 @@ export class CanonicalChatOrchestrator {
       | "getTurnRunContext"
       | "admitRetry"
       | "listActiveRunContexts"
-    >;
+    > & Partial<Pick<ChatRepository, "getNativeScheduledSource" | "admitNativeScheduledTurn">>;
     catalog: Pick<ChatProviderCatalogService, "getCatalog">;
     adapters: CanonicalChatProviderRegistry;
     browserApprovals?: BrowserApprovalControl;
+    routineActions?: Pick<RoutineCliActionController, "submitChat">;
+    beforeRoutineCreationAdmission?: import("./turn-admission.js").TurnAdmissionOptions["beforeRoutineCreationAdmission"];
     executionRoots?: ChatExecutionRootResolver;
     agentContext?: ChatAgentContext;
+    modelHistory?: GoogleModelHistoryReader;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
     };
@@ -210,6 +229,7 @@ export class CanonicalChatOrchestrator {
     onSharedEvent?: (scopeId: string) => Promise<void>;
     beforePreviewDispatch?: (input: { actorId: string; chatId: string; turnId: string; runId: string;
       clientRequestId: string; body: CanonicalCreateChatTurnRequest; proof: string }) => Promise<void | (() => void)>;
+    beforeRoutineFullAccessDispatch?: import("./turn-admission.js").TurnAdmissionOptions["beforeRoutineFullAccessDispatch"];
     sharedExecutionCoordinatorFactory?: (
       options: SharedChatExecutionCoordinatorOptions,
     ) => SharedChatExecutionCoordinator;
@@ -226,7 +246,9 @@ export class CanonicalChatOrchestrator {
     const coordinatorOptions: SharedChatExecutionCoordinatorOptions = {
       repository: options.repository,
       isClosing: () => this.closing,
-      atCapacity: (owner) => this.atCapacity(owner),
+      atCapacity: () => this.atCapacity(),
+      reserveDispatchSlot: runId => this.reserveDispatchSlot(runId),
+      releaseDispatchSlot: runId => { this.reservedDispatch.delete(runId); },
       hasActiveRun: (owner, chatId) => [...this.active.values()].some((entry) => (
         entry.chatId === chatId && entry.owner.type === owner.type
         && entry.owner.ownerId === owner.ownerId
@@ -266,18 +288,19 @@ export class CanonicalChatOrchestrator {
     return this.pendingDispatch.size + this.queueDispatches.size + this.sharedExecution.pendingCount;
   }
 
-  private atCapacity(owner: ChatOwner): boolean {
-    if (this.options.executionAdmissionFence?.blocked) return true;
-    if (this.active.size >= MAX_ACTIVE_RUNS_GLOBAL) return true;
-    let ownerActive = 0;
-    for (const entry of this.active.values()) {
-      if (entry.owner.type === owner.type && entry.owner.ownerId === owner.ownerId) ownerActive += 1;
-    }
-    return ownerActive >= MAX_ACTIVE_RUNS_PER_OWNER;
+  private admissionBlocked(chatId?: string): boolean {
+    const fence = this.options.executionAdmissionFence;
+    return Boolean(fence && (chatId ? fence.isChatBlocked(chatId) : fence.blocked));
   }
 
-  private assertOpen(): void {
-    if (this.options.executionAdmissionFence?.blocked) {
+  private atCapacity(reservedRunId?: string, chatId?: string): boolean {
+    if (this.admissionBlocked(chatId)) return true;
+    const ownReservation = reservedRunId && this.reservedDispatch.has(reservedRunId) ? 1 : 0;
+    return this.active.size + this.reservedDispatch.size - ownReservation >= MAX_ACTIVE_RUNS_GLOBAL;
+  }
+
+  private assertOpen(chatId?: string): void {
+    if (this.admissionBlocked(chatId)) {
       throw new CanonicalChatOrchestrationError(
         safeError("run_unavailable", "Chat execution is temporarily unavailable.", true, ["retry"]),
         503,
@@ -304,32 +327,77 @@ export class CanonicalChatOrchestrator {
     }
   }
 
-  private reservePendingDispatch(runId: string): void {
-    if (!this.pendingDispatch.has(runId) && this.pendingDispatch.size >= MAX_ACTIVE_RUNS_GLOBAL) {
+  private reserveDispatchSlot(runId: string, chatId?: string): void {
+    this.assertOpen(chatId);
+    if (this.atCapacity(runId, chatId)) {
       throw new CanonicalChatOrchestrationError(
         safeError("run_unavailable", "Chat execution is temporarily busy.", true, ["retry"]),
         503,
       );
     }
+    this.reservedDispatch.add(runId);
+  }
+
+  private reservePendingDispatch(runId: string, chatId?: string): void {
+    this.reserveDispatchSlot(runId, chatId);
     this.pendingDispatch.add(runId);
+  }
+
+  private releasePendingDispatch(runId: string): void {
+    this.pendingDispatch.delete(runId);
+    this.reservedDispatch.delete(runId);
   }
 
   async admitTurn(
     principal: RequestPrincipal, owner: ChatOwner, chatId: string,
     inputValue: CanonicalCreateChatTurnRequest,
-    provenance?: { previewTurnProof?: string },
+    provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatTurnAdmissionResponse> {
+    assertRoutineDirectAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[ROUTINE_DIRECT_DISPATCH]);
     return admitCanonicalTurn({
       ...this.options,
-      assertOpen: () => this.assertOpen(),
+      assertOpen: () => this.assertOpen(chatId),
       assertPersonalExecutionAllowed: (scope, id) => this.assertPersonalExecutionAllowed(scope, id),
       reconcileActiveRuns: (scope) => this.reconcileActiveRuns(scope),
-      reservePendingDispatch: (id) => this.reservePendingDispatch(id),
-      releasePendingDispatch: (id) => { this.pendingDispatch.delete(id); },
-      atCapacity: (scope) => this.atCapacity(scope),
+      reservePendingDispatch: (id) => this.reservePendingDispatch(id, chatId),
+      releasePendingDispatch: (id) => this.releasePendingDispatch(id),
+      atCapacity: (_owner, runId) => this.atCapacity(runId, chatId),
       hasStoppingExecution: (scope, id, admissionKey) => hasStoppingChatExecution(this.active.values(), scope, id, admissionKey),
       startDispatch: (...args) => this.startDispatch(...args),
     }, principal, owner, chatId, inputValue, provenance);
+  }
+
+  /** Host callback for one held native occurrence; not a public Chat admission route. */
+  async admitNativeScheduledPhase(requestValue: NativeScheduledPhaseRequest): Promise<void> {
+    const request = parseNativeScheduledPhaseRequest(requestValue);
+    this.assertOpen(request.chatId);
+    const origin = this.active.get(request.sourceRunId);
+    if (origin && origin.owner.type === request.owner.type && origin.owner.ownerId === request.owner.ownerId
+      && origin.chatId === request.chatId && origin.adapter.driverKind === "claude_code") {
+      // A native result can precede its canonical commit. Await that exact dispatch only;
+      // the due prompt is still held, so no inference or database mutation is replayed.
+      await boundedOperation(() => origin.completion, 5_000, origin.controller.signal);
+      this.assertOpen(request.chatId);
+    }
+    const repository = this.options.repository;
+    if (!repository.getNativeScheduledSource || !repository.admitNativeScheduledTurn) {
+      throw new CanonicalChatOrchestrationError(safeError("provider_unavailable", "Native scheduled execution is unavailable."), 503);
+    }
+    return admitNativeScheduledPhase({ ...this.options, repository: {
+      getNativeScheduledSource: repository.getNativeScheduledSource.bind(repository),
+      admitNativeScheduledTurn: repository.admitNativeScheduledTurn.bind(repository),
+      findTurnAdmission: repository.findTurnAdmission.bind(repository), finishRun: repository.finishRun.bind(repository),
+    }, assertOpen: () => this.assertOpen(request.chatId),
+      assertPersonalExecutionAllowed: (owner, chatId) => this.assertPersonalExecutionAllowed(owner, chatId),
+      atCapacity: (_owner, runId) => this.atCapacity(runId, request.chatId),
+      hasStoppingExecution: (owner, chatId) => hasStoppingChatExecution(this.active.values(), owner, chatId),
+      reservePendingDispatch: runId => this.reservePendingDispatch(runId, request.chatId),
+      releasePendingDispatch: runId => this.releasePendingDispatch(runId),
+      registerDispatch: (owner, message, run, adapter, root, state, identity) => {
+        void this.startDispatch(owner, message, run, adapter, root, state, undefined, undefined, undefined, undefined, identity);
+        return { registered: true };
+      },
+    }, request);
   }
 
   async enqueueQueuedTurn(
@@ -337,8 +405,10 @@ export class CanonicalChatOrchestrator {
     owner: ChatOwner,
     chatId: string,
     inputValue: CanonicalQueueChatTurnRequest,
+    provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatQueueAdmissionResponse> {
-    this.assertOpen();
+    assertRoutineDirectAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[ROUTINE_DIRECT_DISPATCH]);
+    this.assertOpen(chatId);
     await this.assertPersonalExecutionAllowed(owner, chatId);
     try {
       return await enqueueCanonicalQueuedTurn({
@@ -348,6 +418,8 @@ export class CanonicalChatOrchestrator {
         input: CanonicalQueueChatTurnRequestSchema.parse(inputValue),
         repository: this.options.repository,
         agentContext: this.options.agentContext,
+        beforeRoutineCreationAdmission: this.options.beforeRoutineCreationAdmission, provenance,
+        modelHistory: this.options.modelHistory,
         catalog: this.options.catalog,
         adapters: this.options.adapters,
         ...(this.options.executionRoots ? { executionRoots: this.options.executionRoots } : {}),
@@ -364,14 +436,15 @@ export class CanonicalChatOrchestrator {
   async retryTurn(principal: RequestPrincipal, owner: ChatOwner, chatId: string,
     turnId: string, inputValue: CanonicalRetryChatTurnRequest,
   ): Promise<CanonicalChatRunAdmissionResponse> {
+    if (isRoutineDirectChatId(chatId)) return mapRepositoryError(new ChatNotFoundError(chatId));
     return admitCanonicalRetry({
       ...this.options,
-      assertOpen: () => this.assertOpen(),
+      assertOpen: () => this.assertOpen(chatId),
       assertPersonalExecutionAllowed: (owner, chatId) => this.assertPersonalExecutionAllowed(owner, chatId),
       reconcileActiveRuns: (owner) => this.reconcileActiveRuns(owner),
-      reservePendingDispatch: (runId) => this.reservePendingDispatch(runId),
-      releasePendingDispatch: (runId) => { this.pendingDispatch.delete(runId); },
-      atCapacity: (owner) => this.atCapacity(owner),
+      reservePendingDispatch: (runId) => this.reservePendingDispatch(runId, chatId),
+      releasePendingDispatch: (runId) => this.releasePendingDispatch(runId),
+      atCapacity: (_owner, runId) => this.atCapacity(runId, chatId),
       hasStoppingExecution: (owner, chatId, admissionKey) => hasStoppingChatExecution(this.active.values(), owner, chatId, admissionKey),
       startDispatch: (...args) => this.startDispatch(...args),
     }, principal, owner, chatId, turnId, inputValue);
@@ -388,26 +461,41 @@ export class CanonicalChatOrchestrator {
     admissionKey?: string,
     sharedScopeId?: string,
     onComplete?: () => Promise<void>,
+    nativeScheduled?: NativeScheduledPhaseIdentity,
   ): Promise<void> {
-    this.assertOpen();
+    this.assertOpen(run.chatId);
+    this.reserveDispatchSlot(run.id, run.chatId);
+    if (this.dispatchesInFlight === 0) {
+      this.dispatchDrain = new Promise<void>(resolve => { this.resolveDispatchDrain = resolve; });
+    }
+    this.dispatchesInFlight += 1;
     const controller = new AbortController();
     const completion = this.dispatch(
-      owner, message, run, adapter, controller, resolvedRoot, resumeState, promptOverride, sharedScopeId,
+      owner, message, run, adapter, controller, resolvedRoot, resumeState, promptOverride, sharedScopeId, nativeScheduled,
     )
       .catch((error: unknown) => {
         console.error("[chat/orchestrator] Run dispatch failed:", error instanceof Error ? error.name : "UnknownError");
       })
       .finally(async () => {
-        this.active.delete(run.id);
-        if (this.closing) return;
         try {
-          if (onComplete) await onComplete();
-          else await this.dispatchNextQueued(owner, run.chatId);
-        } catch (error: unknown) {
-          console.error(
-            "[chat/orchestrator] Queued Run dispatch failed:",
-            error instanceof Error ? error.name : "UnknownError",
-          );
+          this.active.delete(run.id);
+          if (this.closing) return;
+          try {
+            if (onComplete) await onComplete();
+            else await this.dispatchNextQueued(owner, run.chatId);
+          } catch (error: unknown) {
+            console.error(
+              "[chat/orchestrator] Queued Run dispatch failed:",
+              error instanceof Error ? error.name : "UnknownError",
+            );
+          }
+        } finally {
+          this.dispatchesInFlight -= 1;
+          if (this.dispatchesInFlight === 0) {
+            const resolve = this.resolveDispatchDrain;
+            this.resolveDispatchDrain = undefined;
+            resolve?.();
+          }
         }
       });
     this.active.set(run.id, {
@@ -421,6 +509,7 @@ export class CanonicalChatOrchestrator {
       ...(sharedScopeId ? { sharedScopeId } : {}),
       completion,
     });
+    this.reservedDispatch.delete(run.id);
     return completion;
   }
 
@@ -430,12 +519,12 @@ export class CanonicalChatOrchestrator {
     scopeId: string,
     createAdapter: Parameters<SharedChatExecutionCoordinator["dispatchNextQueued"]>[3],
   ): Promise<void> {
-    this.assertOpen();
+    this.assertOpen(chatId);
     await this.sharedExecution.dispatchNextQueued(owner, chatId, scopeId, createAdapter);
   }
 
   private async dispatchNextQueued(owner: ChatOwner, chatId: string): Promise<void> {
-    if (this.closing || this.atCapacity(owner)) return;
+    if (this.closing || this.atCapacity(undefined, chatId)) return;
     try {
       await this.assertPersonalExecutionAllowed(owner, chatId);
     } catch (error: unknown) {
@@ -450,63 +539,71 @@ export class CanonicalChatOrchestrator {
     if (this.queueDispatches.has(key) || this.queueDispatches.size >= MAX_ACTIVE_RUNS_GLOBAL) return;
     this.queueDispatches.add(key);
     try {
-      for (let offset = 0; offset < 20 && !this.closing && !this.atCapacity(owner); offset += 1) {
+      for (let offset = 0; offset < 20 && !this.closing && !this.atCapacity(undefined, chatId); offset += 1) {
+        const runId = id("run_");
+        this.reserveDispatchSlot(runId, chatId);
         try {
-          await this.options.agentContext?.revalidate(owner, chatId);
-        } catch (error: unknown) {
-          // An unsupported thread must not block this owner's unrelated Chats.
-          if (error instanceof BotEntryError && error.code === "unavailable") return;
-          throw error;
-        }
-        const timestamp = (this.options.now ?? (() => new Date()))().toISOString();
-        const claimed = await this.options.repository.claimNextQueuedTurn(owner, {
-          chatId,
-          turnId: id("cturn_"),
-          runId: id("run_"),
-          messageId: id("msg_"),
-          claimedAt: timestamp,
-        });
-        if (!claimed) return;
-        const adapter = this.options.adapters.get(claimed.run.driverKind);
-        let resolvedRoot: ResolvedChatExecutionRoot | undefined;
-        let resumeState: unknown;
-        try {
-          if (!adapter) throw new Error("Queued Provider adapter unavailable");
-          if (claimed.run.executionRoot) {
-            if (!this.options.executionRoots) throw new Error("Queued execution root resolver unavailable");
-            resolvedRoot = await this.options.executionRoots.resolve(owner, claimed.run.executionRoot);
-            if (resolvedRoot.fingerprint !== claimed.run.executionRootFingerprint) {
-              throw new Error("Queued execution root provenance changed");
-            }
+          try {
+            await this.options.agentContext?.revalidate(owner, chatId);
+          } catch (error: unknown) {
+            // An unsupported thread must not block this owner's unrelated Chats.
+            if (error instanceof BotEntryError && error.code === "unavailable") return;
+            throw error;
           }
-          resumeState = claimed.run.context?.agent ? undefined : await loadChatResumeState({
-            repository: this.options.repository, owner, chatId, adapter,
-            instanceId: claimed.run.instanceId,
-            executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
-            mode: "follow_up",
-          });
-          this.startDispatch(
-            owner,
-            claimed.message,
-            { ...claimed.run, context: contextForChatSession(claimed.run.context, resumeState) },
-            adapter,
-            resolvedRoot,
-            resumeState,
-          );
-          return;
-        } catch (error: unknown) {
-          console.warn(
-            "[chat/orchestrator] Queued Run preparation failed:",
-            error instanceof Error ? error.name : "UnknownError",
-          );
-          await this.options.repository.finishRun(owner, {
+          const timestamp = (this.options.now ?? (() => new Date()))().toISOString();
+          const claimed = await this.options.repository.claimNextQueuedTurn(owner, {
             chatId,
-            runId: claimed.run.id,
-            outcome: "failed",
-            completedAt: timestamp,
-            diagnostic: diagnoseChatRunFailure(error, "preparation"),
+            turnId: id("cturn_"),
+            runId,
+            messageId: id("msg_"),
+            claimedAt: timestamp,
           });
-          continue;
+          if (!claimed) return;
+          const adapter = this.options.adapters.get(claimed.run.driverKind);
+          let resolvedRoot: ResolvedChatExecutionRoot | undefined;
+          let resumeState: unknown;
+          try {
+            if (!adapter) throw new Error("Queued Provider adapter unavailable");
+            if (claimed.run.executionRoot) {
+              if (!this.options.executionRoots) throw new Error("Queued execution root resolver unavailable");
+              resolvedRoot = await this.options.executionRoots.resolve(owner, claimed.run.executionRoot);
+              if (resolvedRoot.fingerprint !== claimed.run.executionRootFingerprint) {
+                throw new Error("Queued execution root provenance changed");
+              }
+            }
+            resumeState = claimed.run.context?.agent ? undefined : await loadChatResumeState({
+              ...claimed.run,
+              repository: this.options.repository, owner, chatId, adapter,
+              modelHistory: this.options.modelHistory,
+              instanceId: claimed.run.instanceId,
+              executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
+              mode: "follow_up",
+            });
+            this.startDispatch(
+              owner,
+              claimed.message,
+              { ...claimed.run, context: contextForChatSession(claimed.run.context, resumeState) },
+              adapter,
+              resolvedRoot,
+              resumeState,
+            );
+            return;
+          } catch (error: unknown) {
+            console.warn(
+              "[chat/orchestrator] Queued Run preparation failed:",
+              error instanceof Error ? error.name : "UnknownError",
+            );
+            await this.options.repository.finishRun(owner, {
+              chatId,
+              runId: claimed.run.id,
+              outcome: "failed",
+              completedAt: timestamp,
+              diagnostic: diagnoseChatRunFailure(error, "preparation"),
+            });
+            continue;
+          }
+        } finally {
+          this.reservedDispatch.delete(runId);
         }
       }
     } finally {
@@ -514,7 +611,7 @@ export class CanonicalChatOrchestrator {
     }
   }
 
-  private async dispatch(
+  private dispatch(
     owner: ChatOwner,
     message: CanonicalChatMessage,
     run: CanonicalChatRun,
@@ -524,6 +621,27 @@ export class CanonicalChatOrchestrator {
     resumeState?: unknown,
     promptOverride?: string,
     sharedScopeId?: string,
+    nativeScheduled?: NativeScheduledPhaseIdentity,
+  ): Promise<void> {
+    const sendTiming = chatSendTimingsEnabled() ? createChatDispatchTimer(run.id, run.driverKind) : undefined;
+    const go = () => this.dispatchRun(owner, message, run, adapter, controller, resolvedRoot, resumeState,
+      promptOverride, sharedScopeId, nativeScheduled, sendTiming);
+    // Sub-stages recorded deep in the launch path join this run via the timing context.
+    return sendTiming ? sendTiming.run(go) : go();
+  }
+
+  private async dispatchRun(
+    owner: ChatOwner,
+    message: CanonicalChatMessage,
+    run: CanonicalChatRun,
+    adapter: CanonicalChatProviderAdapter,
+    controller: AbortController,
+    resolvedRoot?: ResolvedChatExecutionRoot,
+    resumeState?: unknown,
+    promptOverride?: string,
+    sharedScopeId?: string,
+    nativeScheduled?: NativeScheduledPhaseIdentity,
+    sendTiming?: ReturnType<typeof createChatDispatchTimer>,
   ): Promise<void> {
     const startedAt = (this.options.now ?? (() => new Date()))().toISOString();
     let cleanupUnconfirmed = false;
@@ -531,6 +649,8 @@ export class CanonicalChatOrchestrator {
     let failureStage: ChatRunFailureDiagnostic["stage"] = "preparation";
     let browserRegistration: ReturnType<BrowserApprovalControl["registerRun"]> | undefined;
     try {
+      if (run.context?.projectSetupDraft?.mode === "interview"
+        && (!promptOverride || !supportsProjectSetupInterviewProvider(run.driverKind))) throw new Error("Project setup interview unavailable");
       if (!sharedScopeId) {
         await this.assertPersonalExecutionAllowed(owner, run.chatId);
         await this.options.agentContext?.revalidate(owner, run.chatId, run.context);
@@ -568,17 +688,38 @@ export class CanonicalChatOrchestrator {
         ...(resolvedRoot?.projectSlug ? { projectSlug: resolvedRoot.projectSlug } : {}),
         ...(resolvedRoot?.ref.kind === "worktree" ? { worktreeId: resolvedRoot.ref.worktreeId } : {}),
         ...(resumeState === undefined ? {} : { resumeState }),
+        ...(nativeScheduled ? { nativeScheduled } : {}),
+        ...(run.driverKind === "claude_code" && owner.type === "personal" && !sharedScopeId ? {
+          prepareSteeringContext: async () => {
+            const detail = await this.options.repository.getDetailPage(owner, run.chatId, { limit: SESSION_HISTORY_MESSAGE_LIMIT });
+            if (!detail || detail.record.chat.lifecycle !== "active" || detail.record.chat.collaboration
+              || detail.record.activeRun?.runId !== run.id || detail.record.activeRun.turnId !== run.turnId) throw new Error("Steering context unavailable");
+            // Include the original admitted input and only committed steering from this Turn.
+            const prior = chatContextMessages(detail.messages, detail.runs);
+            const messages = [message, ...prior.filter(item => item.seq < message.seq
+              || (item.seq > message.seq && item.turnId === run.turnId && item.role === "user" && item.state === "committed"))]
+              .sort((left, right) => left.seq - right.seq);
+            return withChatSessionHistory({ chatId: run.chatId, title: detail.record.chat.title,
+              throughSeq: messages.at(-1)!.seq, messages, truncated: detail.nextBeforeSeq !== undefined,
+              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts }), context: run.context });
+          },
+        } : {}),
         signal: controller.signal,
         onCleanupUnconfirmed: () => { cleanupUnconfirmed = true; },
         onCleanupConfirmed: () => { cleanupUnconfirmed = false; },
       };
-      browserRegistration = registerBrowserApprovalRun(this.options.browserApprovals, input, run.driverKind,
-        async event => { await this.persistActivities(owner, run, [CanonicalProviderRunEventSchema.parse(event)]); });
+      if (input.context?.projectSetupDraft?.mode !== "interview") {
+        browserRegistration = registerBrowserApprovalRun(this.options.browserApprovals, input, run.driverKind,
+          async event => { await this.persistActivities(owner, run, [CanonicalProviderRunEventSchema.parse(event)]); });
+      }
       const preview = run.driverKind === "matrix_pi" || run.driverKind === "matrix_bot"
         ? createMatrixAssistantOutput() : createBoundedAssistantPreview();
       let responseCharacterCount = 0;
       let terminal: Extract<CanonicalProviderRunEvent, { type: "run.completed" }> | undefined;
       failureStage = "provider";
+      if (!sharedScopeId) await this.options.modelHistory?.assertRun({ owner, chatId: run.chatId, adapter, signal: controller.signal });
+      if (run.context?.agent) await this.options.agentContext?.assertAgentHistoryAllowed(owner, run.chatId);
+      sendTiming?.adapterStart();
       const events = resumeState !== undefined && adapter.resume
         ? adapter.resume({ ...input, resumeState })
         : adapter.start(input);
@@ -588,6 +729,7 @@ export class CanonicalChatOrchestrator {
           throw new Error("Provider emitted an event after cancellation");
         }
         const event = CanonicalProviderRunEventSchema.parse(rawEvent);
+        sendTiming?.providerEvent();
         if (terminal) throw new Error("Provider emitted an event after completion");
         if (event.type === "state.updated") {
           const state = adapter.serializeState(adapter.parseState(event.state));
@@ -613,6 +755,7 @@ export class CanonicalChatOrchestrator {
             createdAt: (this.options.now ?? (() => new Date()))().toISOString(),
           });
           await this.sharedExecution.notify(sharedScopeId);
+          sendTiming?.displayableText();
         } else if (event.type === "assistant.attachment") {
           failureStage = "persistence";
           await this.options.repository.appendAssistantAttachment(owner, {
@@ -684,6 +827,10 @@ export class CanonicalChatOrchestrator {
     } catch (error: unknown) {
       if (error instanceof ChatRunNotActiveError) return;
       if (controller.signal.reason instanceof BackgroundProjectionDetached) return;
+      if (error instanceof CanonicalProviderRunRecoveryPendingError) {
+        await this.persistActivities(owner, run, [{ type: "run.error", error: error.safeError }]);
+        return;
+      }
       if (cleanupUnconfirmed) {
         controller.abort();
         console.warn("[chat/orchestrator] Execution cleanup unconfirmed", { runId: run.id });
@@ -845,8 +992,9 @@ export class CanonicalChatOrchestrator {
     runId: string,
     inputValue: CanonicalSteerChatRunRequest,
   ): Promise<CanonicalChatRunSteeringResponse> {
+    owner = structuredClone(owner);
     await this.assertPersonalExecutionAllowed(owner, chatId);
-    this.assertOpen();
+    this.assertOpen(chatId);
     const input = CanonicalSteerChatRunRequestSchema.parse(inputValue);
     const active = this.active.get(runId);
     if (!active || active.chatId !== chatId || active.owner.type !== owner.type
@@ -892,6 +1040,7 @@ export class CanonicalChatOrchestrator {
       instanceId: active.instanceId,
     });
     try {
+      await this.assertContinuation(owner, chatId, runId, active);
       await active.adapter.steer({
         owner,
         chatId,
@@ -941,8 +1090,9 @@ export class CanonicalChatOrchestrator {
     queuedTurnId: string,
     inputValue: CanonicalSteerQueuedChatTurnRequest,
   ): Promise<CanonicalChatRunSteeringResponse> {
+    owner = structuredClone(owner);
     await this.assertPersonalExecutionAllowed(owner, chatId);
-    this.assertOpen();
+    this.assertOpen(chatId);
     const input = CanonicalSteerQueuedChatTurnRequestSchema.parse(inputValue);
     const active = this.active.get(runId);
     if (!active || active.chatId !== chatId || active.owner.type !== owner.type
@@ -989,6 +1139,7 @@ export class CanonicalChatOrchestrator {
       instanceId: active.instanceId,
     });
     try {
+      await this.assertContinuation(owner, chatId, runId, active);
       await active.adapter.steer({
         owner,
         chatId,
@@ -1034,8 +1185,16 @@ export class CanonicalChatOrchestrator {
   }
 
   async submitInput(owner: ChatOwner, chatId: string, runId: string, requestId: string, input: CanonicalSubmitChatInputRequest): Promise<CanonicalChatInputSubmissionResponse> {
+    owner = structuredClone(owner);
     await this.assertPersonalExecutionAllowed(owner, chatId);
-    return submitCanonicalInput({ repository: this.options.repository, active: this.active.get(runId), owner, chatId, runId, requestId, input });
+    const active = this.active.get(runId);
+    return submitCanonicalInput({ repository: this.options.repository, active, owner, chatId, runId, requestId, input,
+      beforeDispatch: active ? () => this.assertContinuation(owner, chatId, runId, active) : undefined });
+  }
+
+  private assertContinuation(owner: ChatOwner, chatId: string, runId: string, active: ChatContinuationControl, recovered = false): Promise<void> {
+    return assertChatContinuation({ reader: this.options.modelHistory, adapters: this.options.adapters,
+      owner, chatId, active, current: () => this.active.get(runId), recovered });
   }
 
   async submitApproval(
@@ -1046,11 +1205,24 @@ export class CanonicalChatOrchestrator {
     inputValue: CanonicalSubmitChatApprovalRequest,
     provenance?: ApprovalProvenance,
   ): Promise<CanonicalChatApprovalSubmissionResponse> {
+    owner = structuredClone(owner);
+    const input = CanonicalSubmitChatApprovalRequestSchema.parse(inputValue);
     await this.assertPersonalExecutionAllowed(owner, chatId);
+    const running = this.active.get(runId);
+    const active = running ?? await recoverBackgroundRunControl({ owner, chatId, runId, repository: this.options.repository, adapters: this.options.adapters });
     return submitCanonicalApproval({ repository: this.options.repository,
-      active: this.active.get(runId) ?? await recoverBackgroundRunControl({ owner, chatId, runId, repository: this.options.repository, adapters: this.options.adapters }),
-      browserApprovals: this.options.browserApprovals,
-    }, owner, chatId, runId, approvalId, inputValue, provenance);
+      active,
+      browserApprovals: this.options.browserApprovals, routineActions: this.options.routineActions,
+      beforeDispatch: active ? async () => {
+        try { await this.assertContinuation(owner, chatId, runId, active, !running); }
+        catch (error: unknown) {
+          if (input.decision === 'decline' || input.decision === 'cancel') {
+            await this.cancelRun(owner, chatId, runId);
+          }
+          throw error;
+        }
+      } : undefined,
+    }, owner, chatId, runId, approvalId, input, provenance);
   }
 
   async reconcileActiveRuns(owner: ChatOwner): Promise<number> {
@@ -1070,67 +1242,14 @@ export class CanonicalChatOrchestrator {
   }
 
   private async reconcileOwnerActiveRuns(owner: ChatOwner): Promise<number> {
-    const contexts = await this.options.repository.listActiveRunContexts(owner, MAX_ACTIVE_RUNS_GLOBAL);
-    let reconciled = 0;
-    for (const context of contexts) {
-      if (this.active.has(context.latestRun.id) || this.pendingDispatch.has(context.latestRun.id)) continue;
-      const completedAt = (this.options.now ?? (() => new Date()))().toISOString();
-      try {
-        await this.assertPersonalExecutionAllowed(owner, context.latestRun.chatId);
-      } catch (error: unknown) {
-        if (!(error instanceof CanonicalChatOrchestrationError)) throw error;
-        const finished = await this.options.repository.finishRun(owner, {
-          chatId: context.latestRun.chatId,
-          runId: context.latestRun.id,
-          outcome: "failed",
-          sharedRequestState: "interrupted",
-          completedAt,
-          diagnostic: diagnoseChatRunFailure(error, "preparation"),
-        });
-        if (finished.transitioned) reconciled += 1;
-        continue;
-      }
-      const error = safeError(
-        "run_unavailable",
-        "The Run was interrupted when Matrix restarted.",
-        true,
-        ["retry"],
-      );
-      try {
-        const recovery = await recoverOrphanedRun({
-          owner,
-          run: context.latestRun,
-          repository: this.options.repository,
-          adapter: this.options.adapters.get(context.latestRun.driverKind),
-          messageId: assistantMessageId,
-          persistActivities: (activities) => this.persistActivities(owner, context.latestRun, activities, completedAt),
-          completedAt,
-        });
-        if (recovery === "pending") continue;
-        if (recovery) {
-          reconciled += 1;
-          continue;
-        }
-        try {
-          await this.persistActivities(owner, context.latestRun, [{ type: "run.error", error }], completedAt);
-        } catch (activityError: unknown) {
-          console.warn(
-            "[chat/orchestrator] Reconciliation activity could not be persisted:",
-            activityError instanceof Error ? activityError.name : "UnknownError",
-          );
-        }
-        const finished = await this.options.repository.finishRun(owner, {
-          chatId: context.latestRun.chatId,
-          runId: context.latestRun.id,
-          outcome: "failed",
-          completedAt,
-          diagnostic: { stage: "recovery", category: "unknown" },
-        });
-        if (finished.transitioned) reconciled += 1;
-      } catch (reconcileError: unknown) {
-        if (!(reconcileError instanceof ChatRunNotActiveError)) throw reconcileError;
-      }
-    }
+    const reconciled = await reconcileOwnerChatRuns({
+      repository: this.options.repository, adapters: this.options.adapters,
+      isActiveOrPreparing: (runId, chatId) => this.active.has(runId) || this.reservedDispatch.has(runId)
+        || this.sharedExecution.isPreparingChat(chatId),
+      assertPersonalExecutionAllowed: (scope, chatId) => this.assertPersonalExecutionAllowed(scope, chatId),
+      persistActivities: (scope, run, events, at) => this.persistActivities(scope, run, events, at),
+      now: this.options.now,
+    }, owner);
     await this.queuedRecovery.recover(owner,
       (scope, limit, cursor) => this.options.repository.listQueuedChatIds(scope, limit, cursor),
       chatId => this.dispatchNextQueued(owner, chatId));
@@ -1138,8 +1257,8 @@ export class CanonicalChatOrchestrator {
   }
 
   async drain(): Promise<void> {
-    while (this.active.size > 0) {
-      await Promise.allSettled([...this.active.values()].map((entry) => entry.completion));
+    while (this.dispatchesInFlight > 0) {
+      await this.dispatchDrain;
     }
   }
 

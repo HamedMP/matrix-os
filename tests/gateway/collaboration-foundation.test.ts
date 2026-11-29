@@ -89,6 +89,7 @@ const ROUTE_BASELINE: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/api/collaboration/scopes/:scopeId/project/git"],
   ["POST", "/api/collaboration/scopes/:scopeId/project/git/actions"],
   ["POST", "/api/collaboration/scopes/:scopeId/project/confirm"],
+  ["POST", "/api/collaboration/scopes/:scopeId/project/unshare"],
   ["POST", "/api/collaboration/scopes/:scopeId/lifecycle"],
   ["GET", "/api/collaboration/scopes/:scopeId/operations/:operationId"],
   ["GET", "/api/collaboration/scopes/:scopeId/exports/:exportId"],
@@ -102,6 +103,7 @@ const ROUTE_BASELINE: ReadonlyArray<readonly [string, string]> = [
   ["POST", "/api/collaboration/scopes/:scopeId/files/actions"],
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId"],
   ["POST", "/api/collaboration/scopes/:scopeId/apps/:appId/view"],
+  ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/data"],
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/assets/:assetPath{.+}"],
   ["POST", "/api/collaboration/scopes/:scopeId/apps/:appId/actions"],
   ["PUT", "/api/collaboration/scopes/:scopeId/drive"],
@@ -219,13 +221,14 @@ describe("gateway collaboration schema bootstrap (S01 foundation)", () => {
 
   it("registers the versioned migrations in order and records every version idempotently", async () => {
     // S12 adds migration 12 (resource catalog); 13 is the S10 project Git migration below it.
-    expect(COLLABORATION_VERSIONED_MIGRATIONS.map((step) => step.version)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    // Migration 17 adds immutable Provider Settings route provenance to shared runs.
+    expect(COLLABORATION_VERSIONED_MIGRATIONS.map((step) => step.version)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
     expect(typeof applyCollaborationBaseSchema).toBe("function");
     await bootstrapCollaborationDatabase(fixture.db);
     await bootstrapCollaborationDatabase(fixture.db);
     const versions = await fixture.db.selectFrom("collaboration_schema_migrations")
       .select("version").orderBy("version").execute();
-    expect(versions.map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(versions.map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
   });
 
   it("rolls back the collaborative-app DDL and migration marker as one transaction", async () => {
@@ -377,10 +380,12 @@ describe("shared Chat queue behavior (S01 foundation)", () => {
     ]);
 
     const claimed = await repository.claimNextQueuedTurn(owner, {
+      collaborationScopeId: collaborationIds.scope,
       chatId: collaborationIds.chat, turnId: "cturn_f_1", runId: "run_f_1", messageId: "msg_f_1", claimedAt: now,
     });
     expect(claimed?.message).toMatchObject({ actorId: collaborationActors.owner, purpose: "ai_request" });
     const blocked = await repository.claimNextQueuedTurn(owner, {
+      collaborationScopeId: collaborationIds.scope,
       chatId: collaborationIds.chat, turnId: "cturn_f_2", runId: "run_f_2", messageId: "msg_f_2", claimedAt: now,
     });
     expect(blocked).toBeNull();

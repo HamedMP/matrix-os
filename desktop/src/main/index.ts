@@ -3,8 +3,9 @@ import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack"
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
 import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
 import { join, dirname } from "node:path";
+import { createHash } from "node:crypto";
 import { createFileDownloadService } from "./files/file-download-service";
 import { createOrganizationDriveTransferService } from "./files/organization-drive-transfer";
 import { readDriveUploadFile, saveDriveDownloadFile } from "./files/organization-drive-file-io";
@@ -20,6 +21,8 @@ import { registerChatgptPlanIpc } from "./ipc/chatgpt-plan";
 import { AuthService } from "./auth/auth-service";
 import { createAnalyticsBeforeQuit } from "./analytics-quit";
 import { readDesktopBuildSource } from "./build-source";
+import { createGitReader, resolveDesktopDevRunSummary } from "./dev-run-label";
+import { desktopDevRunTitle, parseDesktopDevRunLabel } from "../shared/dev-run-label";
 import { createCredentialStore } from "./auth/credential-store";
 import {
   installGatewayCors,
@@ -68,9 +71,16 @@ import {registerAiUsageIpc} from "./ipc/ai-usage";
 import {createUsageSyncService} from "./usage-sync/service";
 import { registerLocalChatImportIpc } from "./ipc/local-chat-import";
 import { registerIpcHandlers } from "./ipc/handlers";
+import { registerChatElectronPreview } from "./chat-electron-preview/register";
+import { createChatElectronPreviewTransport } from "./chat-electron-preview/transport";
+import { registerChatMacTerminal } from "./chat-mac-terminal/register";
+import { createDesktopPairing } from "./desktop-pairing";
+import { createMacActivity } from "./mac-activity/activity";
+import { createMacActivityQuit } from "./mac-activity/quit";
 import { fetchDesktopSupportIdentity } from "./support/support-identity-client";
 import { createLocalStore } from "./persistence/local-store";
-import { installAppMenu } from "./platform/menu";
+import { installShortcuts } from "./shortcuts/install-shortcuts";
+import { installAppMenu, runShortcut } from "./platform/menu";
 import { registerWindowsProtocolClients } from "./platform/protocol-registration";
 import { installMainRendererMediaPermissions } from "./media-permissions";
 import {
@@ -78,7 +88,7 @@ import {
   type FittedWindowBounds,
   type WindowBounds,
 } from "./platform/window-bounds";
-import { windowChromeOptions } from "./platform/window-chrome";
+import { WINDOWS_TITLEBAR_HEIGHT, windowChromeOptions } from "./platform/window-chrome";
 import { createUpdater } from "./updates";
 import { bundledDesktopChannel } from "./update-config";
 import { createUpdateAwareBeforeQuit } from "./update-quit";
@@ -91,6 +101,7 @@ import { installBrowserProductSessionCookie } from "./embeds/browser-product-ses
 import { createNativeAppChatNavigationBroker, registerNativeAppChatCompletionIpc } from "./embeds/native-app-chat-navigation";
 import { configureDesktopIdentity } from "./desktop-identity";
 import { isDesktopDeepLink, resolveDesktopChannelIdentity } from "../shared/channel-identity";
+import { createDesktopDeepLinkHandler, createSharedAppDeepLinks, registerSharedAppDeepLinkIpc } from "./shared-app-deep-link";
 import { createSenderPolicy, senderRole } from "./ipc/sender-policy";
 import { createTerminalWindowController } from "./terminal-window/controller";
 import { createTerminalBrowserWindow } from "./terminal-window/window";
@@ -98,6 +109,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
+import { createLocalTerminalStreams, liveContents, type LocalTerminalStreams } from "./local-terminals/streams";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
 import { connect as connectSocket } from "node:net";
@@ -112,6 +124,8 @@ import {
 
 const DEFAULT_PLATFORM_HOST = "https://app.matrix-os.com";
 const desktopRendererUrl = resolveDesktopRendererUrl(process.env.ELECTRON_RENDERER_URL);
+// Unpacked dev runs only: names this build in the window title and a banner.
+const devRunLabel = parseDesktopDevRunLabel(process.env.MATRIX_DESKTOP_DEV_LABEL, app.isPackaged);
 
 const channelIdentity = resolveDesktopChannelIdentity(bundledDesktopChannel());
 configureDesktopIdentity(app, {
@@ -139,14 +153,21 @@ const bindPreviewStartupAcknowledgement = createPreviewStartupAcknowledgement(pr
 
 let mainWindow: BrowserWindow | null = null;
 let terminalWindows: ReturnType<typeof createTerminalWindowController<BrowserWindow>> | null = null;
+// Swaps in the Terminal window's shortcuts while it has focus (spec 2706).
+let terminalMenu: ReturnType<typeof installAppMenu> | null = null;
 const terminalWindowEvents = new Set<string>(TERMINAL_WINDOW_EVENT_CHANNELS);
 let computerCredentials: { clear(): void } | null = null;
 let localTerminals: LocalTerminalHost | null = null;
+let shortcutWiring: Awaited<ReturnType<typeof installShortcuts>> | null = null;
+let localTerminalStreams: LocalTerminalStreams | null = null;
 let reopenPreviewWindow: (() => Promise<void>) | undefined;
 let navigationCache: ReturnType<typeof createNavigationCache> | null = null;
 let chatgptPlan: ReturnType<typeof createNativeChatgptPlanService> | null = null;
 let navigationCacheDrained = false;
 let drainingNavigationCache = false;
+let cancelDesktopPairing: (() => void) | undefined;
+let disposeDesktopPairing: (() => void) | undefined;
+let macActivityQuit: ReturnType<typeof createMacActivityQuit> | undefined;
 let planDiagnostics: ReturnType<typeof createPlanDiagnosticStore> | null = null;
 let planDiagnosticsDrained = false;
 let drainingPlanDiagnostics = false;
@@ -171,19 +192,44 @@ function isMatrixOsDeepLink(value: string): boolean {
   return isDesktopDeepLink(value, channelIdentity);
 }
 
-function focusMainWindow(): void {
+function focusMainWindow(to?: "settings"): void {
   // Never fall back to "any window": the Terminal window is not the main one.
   const win = mainWindow;
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  // The same route as the application menu's Settings… item (the nav.settings shortcut action).
+  if (to === "settings") sendEvent("shortcut:action", { id: "nav.settings" });
 }
 
-function handleDeepLink(url: string): void {
-  if (!isMatrixOsDeepLink(url)) return;
-  focusMainWindow();
+// Org-link hand-off (spec 2693): `matrixos://shared-app/<scopeId>`; other links only focus.
+const sharedAppDeepLinks = createSharedAppDeepLinks({
+  schemes: channelIdentity.deepLinkSchemes,
+  send: (link) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return false;
+    sendEvent("deeplink:shared-app", link);
+    return true;
+  },
+});
+{
+  // Windows/Linux cold start passes the link in argv; the renderer takes it once it listens.
+  const coldStartLink = process.argv.find(isMatrixOsDeepLink);
+  if (coldStartLink) sharedAppDeepLinks.handle(coldStartLink);
 }
+
+/** Set once the app is ready: reopens the main window through the single-flight path. */
+let restoreMainWindowForDeepLink: (() => void) | null = null;
+
+const handleDeepLink = createDesktopDeepLinkHandler({
+  isDeepLink: isMatrixOsDeepLink,
+  hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
+  focusMainWindow,
+  // Before the app is ready the startup path opens the main window itself.
+  reopenMainWindow: () => restoreMainWindowForDeepLink?.(),
+  links: sharedAppDeepLinks,
+});
 
 function sendEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
   const parsed = EVENT_CHANNELS[channel].safeParse(payload);
@@ -227,6 +273,7 @@ function createWindow(bounds: FittedWindowBounds): BrowserWindow {
     ...windowChromeOptions(process.platform),
     backgroundColor: "#0e0e13",
     show: false,
+    ...(devRunLabel ? { title: desktopDevRunTitle(devRunLabel) } : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
@@ -235,9 +282,14 @@ function createWindow(bounds: FittedWindowBounds): BrowserWindow {
     },
   });
 
+  macActivityQuit?.watchWindow(win);
   installMainRendererMediaPermissions(win.webContents.session, win.webContents, trustedRendererUrl);
 
   win.once("ready-to-show", () => win.show());
+  if (devRunLabel) {
+    // The renderer's <title> would otherwise replace the dev label.
+    win.on("page-title-updated", (event) => { event.preventDefault(); win.setTitle(desktopDevRunTitle(devRunLabel)); });
+  }
   bindPreviewStartupAcknowledgement(win.webContents);
 
   // window.open / target=_blank from the renderer goes to the system browser only.
@@ -326,13 +378,23 @@ if (!gotLock) {
 
       const userData = app.getPath("userData");
       const store = createLocalStore({ dir: userData });
+      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut,
+        mainWindow: () => mainWindow, terminalWindow: () => terminalWindows?.current() ?? null });
+      shortcutWiring = shortcuts;
       const credentialStore = createCredentialStore({ dir: userData, safeStorage });
 
       const platformHost = previewContext?.apiOrigin ?? process.env.OPERATOR_GATEWAY_URL ?? DEFAULT_PLATFORM_HOST;
       const runtimeSelectionOrigin = previewContext?.apiOrigin ?? process.env.MATRIX_API_ORIGIN
         ?? (platformHost === DEFAULT_PLATFORM_HOST ? "https://api.matrix-os.com" : platformHost);
+      const devRunSummary = devRunLabel ? resolveDesktopDevRunSummary({ label: devRunLabel, platformOrigin: platformHost,
+        apiOrigin: runtimeSelectionOrigin, readGit: createGitReader(app.getAppPath()) }).catch((error: unknown) => {
+        logMainError("dev run label unavailable", error); return null;
+      }) : null;
 
       let invalidateAppCapabilities: (() => void) | undefined;
+      let cancelChatElectronPreview: (() => Promise<void>) | undefined;
+      let cancelChatMacTerminal: (() => Promise<void>) | undefined;
+      let refreshMacActivity: (() => void) | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -343,6 +405,10 @@ if (!gotLock) {
         saveProfile: (profile) => store.set("profile", profile),
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
+          void cancelChatElectronPreview?.();
+          void cancelChatMacTerminal?.();
+          refreshMacActivity?.();
+          cancelDesktopPairing?.();
           invalidateAppCapabilities?.();
           nativeAppChatNavigation?.cancelAll();
           navigationCache?.observe(status);
@@ -362,6 +428,11 @@ if (!gotLock) {
         },
       });
       await auth.init();
+      const desktopPairing = process.platform === "darwin"
+        ? createDesktopPairing({ auth, safeStorage, userData, window: () => mainWindow })
+        : null;
+      cancelDesktopPairing = desktopPairing?.cancel;
+      disposeDesktopPairing = desktopPairing?.dispose;
       navigationCache = createNavigationCache({ dir: userData, getStatus: () => auth.getStatus() });
       registerNavigationCacheIpc(ipcMain, navigationCache, rawEvent => {
         const event = rawEvent as IpcMainInvokeEvent;
@@ -405,6 +476,7 @@ if (!gotLock) {
         () => auth.getToken(),
         () => auth.getGatewayOrigin(),
         rendererOrigin,
+        () => { const status = auth.getStatus(); return status.signedIn ? status : null; },
       );
       // The renderer is a different origin than the gateway (file:// in prod,
       // localhost in dev), so allow its cross-origin fetches to the gateway.
@@ -625,11 +697,19 @@ if (!gotLock) {
             trustedUrl: terminalRendererUrl,
             onLoadError: (error) => logMainError("failed to load Terminal window", error),
           });
-          win.on("focus", () => sendTerminalWindowEvent("window:focus-changed", { focused: true }));
-          win.on("blur", () => sendTerminalWindowEvent("window:focus-changed", { focused: false }));
+          macActivityQuit?.watchWindow(win);
+          win.on("focus", () => {
+            terminalMenu?.terminalWindowFocused(true);
+            sendTerminalWindowEvent("window:focus-changed", { focused: true });
+          });
+          win.on("blur", () => {
+            terminalMenu?.terminalWindowFocused(false);
+            sendTerminalWindowEvent("window:focus-changed", { focused: false });
+          });
+          win.on("closed", () => terminalMenu?.terminalWindowFocused(false));
           // A window that closes, reloads or crashes cannot detach for itself;
           // without this its local terminal attachments would stay held.
-          const releaseLocalTerminals = () => localTerminals?.detachAll();
+          const releaseLocalTerminals = () => { localTerminalStreams?.releaseAll(); localTerminals?.detachAll(); localTerminals?.unwatch(); };
           win.on("closed", releaseLocalTerminals);
           win.webContents.on("did-start-loading", releaseLocalTerminals);
           win.webContents.on("render-process-gone", releaseLocalTerminals);
@@ -649,9 +729,51 @@ if (!gotLock) {
         terminalUrl: terminalRendererUrl,
       };
       const authorizeSender = createSenderPolicy(windowSenders);
+      const macVerificationAllowed = process.platform === "darwin" && !previewContext;
+      const macDeveloperBuild = macVerificationAllowed && !app.isPackaged;
+      const previewCheckout = process.env.MATRIX_ELECTRON_PREVIEW_CHECKOUT;
+      const macTerminalChecksAllowed = macDeveloperBuild && process.env.MATRIX_MAC_TERMINAL_CHECK === "1";
+      let macBackgroundChecksActive = false;
+      let showMacActivityMenu: ((backgroundActive: boolean, historyAvailable: boolean) => void) | undefined;
+      const getMacActivityScope = () => {
+        const status = auth.getStatus();
+        return status.signedIn && status.runtimeSlot === "primary"
+          ? createHash("sha256").update(JSON.stringify([status.platformHost, status.userId, status.runtimeSlot])).digest("hex")
+          : null;
+      };
+      const macActivity = macVerificationAllowed ? createMacActivity({
+        userData,
+        window: () => mainWindow ?? terminalWindowController.current(),
+        getScope: getMacActivityScope,
+        async stop() {
+          await Promise.all([chatElectronPreview.cancel("stopped"), macTerminalChecks.stopAll()]);
+        },
+      }) : null;
+      refreshMacActivity = () => {
+        macActivity?.refresh();
+        showMacActivityMenu?.(macBackgroundChecksActive, Boolean(macActivity && getMacActivityScope()));
+      };
+      const chatDeviceTransport = createChatElectronPreviewTransport(auth);
+      const acquireActionPairing = desktopPairing?.acquireActionPairing ?? (async () => null);
+      const chatElectronPreview = registerChatElectronPreview(ipcMain, {
+        allowed: macDeveloperBuild,
+        macVerificationAllowed,
+        checkout: previewCheckout,
+        userData,
+        electronPath: app.getPath("exe"),
+        auth,
+        transport: chatDeviceTransport,
+        acquireActionPairing,
+        acquireFullAccessPairing: desktopPairing?.acquireFullAccessPairing,
+        beginActivity: macActivity?.begin,
+        window: () => mainWindow ?? terminalWindowController.current(),
+        isTrustedSender: (event) => !macActivityQuit?.isFenced() && senderRole(windowSenders, event) === "main",
+      });
+      cancelChatElectronPreview = chatElectronPreview.cancel;
       const localRuntime = resolveLocalTerminalRuntime({
         isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, userData, home: homedir(), env: process.env,
       });
+      const streams = localTerminalStreams = createLocalTerminalStreams({ target: () => liveContents(terminalWindowController.current()), createChannel: () => new MessageChannelMain() });
       const localTerminalHost = createLocalTerminalHost({
         ...localRuntime,
         expectedVersion: LOCAL_TERMINAL_VERSION,
@@ -661,16 +783,46 @@ if (!gotLock) {
         uid: userInfo().uid,
         startCore: startLocalTerminalCore,
         openSocket: (path) => connectSocket(path),
-      }, {
-        output: (attachId, data) => sendTerminalWindowEvent("local-terminal:output", { attachId, data }),
-        closed: (attachId) => sendTerminalWindowEvent("local-terminal:closed", { attachId }),
-      });
+      }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
+      streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender);
+      registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
+      const macTerminalChecks = registerChatMacTerminal(ipcMain, {
+        auth,
+        transport: chatDeviceTransport,
+        acquireActionPairing,
+        beginActivity: macActivity?.begin,
+        tryBackgroundPreview: chatElectronPreview.tryBackgroundPreview,
+        host: localTerminalHost,
+        allowed: macTerminalChecksAllowed,
+        window: () => mainWindow,
+        isTrustedSender: (event) => !macActivityQuit?.isFenced() && senderRole(windowSenders, event) === "main",
+        onBackgroundActiveChange(active) {
+          macBackgroundChecksActive = active;
+          refreshMacActivity?.();
+        },
+      });
+      cancelChatMacTerminal = macTerminalChecks.cancelAll;
+      if (macActivity) macActivityQuit = createMacActivityQuit({
+        async drain() {
+          try {
+            await Promise.all([chatElectronPreview.cancel(), macTerminalChecks.cancelAll()]);
+          } finally {
+            await macActivity.flush();
+          }
+        },
+        close: macActivity.close,
+        quit: () => app.quit(),
+        reportError: (error) => logMainError("Mac activity cleanup failed", error),
+      });
       // Both trusted windows host terminals, so both may read copied files.
       registerTerminalClipboardIpc(ipcMain, {
         clipboard,
         isTrustedSender: (event) => senderRole(windowSenders, event) !== null,
+      });
+      registerSharedAppDeepLinkIpc(ipcMain, {
+        isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
+        take: () => sharedAppDeepLinks.take(),
       });
       registerIpcHandlers(ipcMain, {
         authorizeSender,
@@ -689,6 +841,7 @@ if (!gotLock) {
         cancelOrganizationDriveTransfer: () => { driveTransfers.cancelAll(); return { ok: true }; },
         auth,
         store,
+        shortcuts: shortcuts.service,
         embeds,
         openExternal: openExternalHttpUrl,
         setBadgeCount: (count) => {
@@ -705,6 +858,10 @@ if (!gotLock) {
           notification.show();
         },
         onRuntimeChanged: (slot) => {
+          cancelDesktopPairing?.();
+          void cancelChatElectronPreview?.();
+          void cancelChatMacTerminal?.();
+          refreshMacActivity?.();
           navigationCache?.observe(auth.getStatus());
           chatgptPlan?.cancelAll();
           chatgptPlan?.resume();
@@ -729,6 +886,10 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        setTitlebarOverlay: (colors) => {
+          if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.setTitleBarOverlay({ ...colors, height: WINDOWS_TITLEBAR_HEIGHT });
+        },
         getWhatsNew: async () => {
           const stored = await store.get("desktopUpdateRelease");
           if (!stored || stored.version !== app.getVersion()) {
@@ -743,6 +904,7 @@ if (!gotLock) {
         },
         getPreviewContext: () => previewContext ? { role: previewContext.role, pr: previewContext.pr,
           sourceSha: previewContext.sourceSha, handle: previewContext.handle, organizationId: previewContext.organizationId } : null,
+        getDevRunSummary: () => devRunSummary ?? Promise.resolve(null),
         getAppVersion: () => app.getVersion(),
         desktopChannel: channelIdentity.channel,
         buildSource: readDesktopBuildSource(),
@@ -814,6 +976,16 @@ if (!gotLock) {
           height: requestedBounds.height,
         });
         mainWindow = createWindow(fitWindowBoundsToWorkArea(requestedBounds, display.workArea));
+        // A reloaded or crashed renderer must take held org links again before they are sent.
+        const releaseRenderer = () => {
+          sharedAppDeepLinks.rendererReset();
+          chatElectronPreview.clearFullAccessSelection();
+        };
+        mainWindow.webContents.on("did-start-loading", () => sharedAppDeepLinks.rendererReset());
+        mainWindow.webContents.on("did-start-navigation", (details) => {
+          if (details.isMainFrame && !details.isSameDocument) chatElectronPreview.clearFullAccessSelection();
+        });
+        mainWindow.webContents.on("render-process-gone", releaseRenderer);
         mainWindow.on("resize", persistBounds);
         mainWindow.on("move", persistBounds);
         mainWindow.on("closed", () => {
@@ -822,6 +994,7 @@ if (!gotLock) {
           codingAgentThreadEvents.closeAll();
           nativeAppChatNavigation?.cancelAll();
           mainWindow = null;
+          releaseRenderer();
         });
       };
 
@@ -834,13 +1007,17 @@ if (!gotLock) {
         reopening ??= (reopenPreviewWindow ? reopenPreviewWindow() : openMainWindow()).finally(() => { reopening = null; });
         return reopening;
       };
+      restoreMainWindowForDeepLink = () => {
+        void reopenMainWindow?.().catch((error: unknown) => logMainError("window restore failed", error));
+      };
       if (previewContext) reopenPreviewWindow = createPreviewWindowReopener({
         current: () => mainWindow, open: openMainWindow, focus: focusMainWindow,
       });
-      installAppMenu({
+      terminalMenu = installAppMenu({
+        sendTerminalCommand: (command) => sendTerminalWindowEvent("terminal-window:command", command),
         mainWindow: () => mainWindow,
         terminalWindow: () => terminalWindowController.current(),
-        thirdPartyNoticesPath: localRuntime.noticesPath,
+        thirdPartyNoticesPath: localRuntime.noticesPath, shortcuts: shortcuts.service,
         focusMain: focusMainWindow,
         restoreMain: () => {
           void reopenMainWindow?.().catch((error: unknown) => logMainError("window restore failed", error));
@@ -853,7 +1030,24 @@ if (!gotLock) {
           void terminalWindowController.openOrFocus()
             .catch((error: unknown) => logMainError("failed to open Terminal window", error));
         },
+        ...(macTerminalChecksAllowed ? {
+          stopBackgroundMacChecks: () => { void macTerminalChecks.stopBackground(); },
+        } : {}),
+        ...(desktopPairing ? {
+          openMacPairing: () => {
+            void desktopPairing.open().catch((error: unknown) => logMainError("Mac pairing failed", error));
+          },
+        } : {}),
+        openMacVerification: chatElectronPreview.openVerification
+          ? () => {
+            void chatElectronPreview.openVerification?.().catch((error: unknown) => logMainError("Mac Verification setup failed", error));
+          } : undefined,
+        ...(macActivity ? {
+          openMacActivity: () => { void macActivity.showHistory(); },
+        } : {}),
       });
+      showMacActivityMenu = terminalMenu.updateMacActivity;
+      refreshMacActivity();
 
       void updater.check();
       updateCheckTimer = setInterval(() => {
@@ -874,8 +1068,11 @@ if (!gotLock) {
     });
 
   app.on("before-quit", (event) => {
+    cancelDesktopPairing?.();
     organizationDriveTransfers?.cancelAll();
     nativeAppChatNavigation?.cancelAll();
+    // Fence Mac activity before waiting for the renderer analytics flush.
+    if (macActivityQuit?.beforeQuit(event)) return;
     if (handleAnalyticsBeforeQuit?.(event)) return;
     if (!navigationCacheDrained && navigationCache) {
       event.preventDefault();
@@ -921,6 +1118,13 @@ if (!gotLock) {
       }
       return;
     }
+    handleUpdateBeforeQuit?.(event);
+    macActivityQuit?.allowWindowClose(event);
+  });
+
+  app.on("will-quit", () => {
+    disposeDesktopPairing?.();
+    macActivityQuit?.finish();
     if (updateCheckTimer) {
       clearInterval(updateCheckTimer);
       updateCheckTimer = null;
@@ -929,12 +1133,14 @@ if (!gotLock) {
     closeCodingAgentThreadEvents = null;
     terminalWindows?.dispose();
     terminalWindows = null;
+    shortcutWiring?.dispose();
+    shortcutWiring = null;
     computerCredentials?.clear();
     computerCredentials = null;
     // Detach only: the local core and its terminals outlive the app.
+    localTerminalStreams?.releaseAll(); localTerminalStreams = null;
     localTerminals?.dispose();
     localTerminals = null;
-    handleUpdateBeforeQuit?.(event);
   });
 
   app.on("window-all-closed", () => {

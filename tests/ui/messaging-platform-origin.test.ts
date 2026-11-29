@@ -4,6 +4,7 @@ import { messagingPlatformUrl, resolveMessagingPlatformOrigin } from "../../pack
 describe("operator messaging platform authority", () => {
   it("preserves production only for absent configuration", () => {
     expect(resolveMessagingPlatformOrigin()).toBe("https://app.matrix-os.com");
+    expect(messagingPlatformUrl("/whatsapp/connect")).toBe("https://app.matrix-os.com/whatsapp/connect");
     expect(messagingPlatformUrl("/slack/install")).toBe("https://app.matrix-os.com/slack/install");
     expect(resolveMessagingPlatformOrigin(null)).toBeNull();
   });
@@ -13,6 +14,7 @@ describe("operator messaging platform authority", () => {
     "https://stage.example.com/../", "https://stage.example.com?", "https://stage.example.com#", "https://" + "a".repeat(2049)])(
     "fails closed without a production fallback for %s", (input) => {
       expect(resolveMessagingPlatformOrigin(input)).toBeNull();
+      expect(messagingPlatformUrl("/whatsapp/connect", input)).toBeNull();
       expect(messagingPlatformUrl("/slack/install", input)).toBeNull();
     });
   it.each(["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"])(
@@ -23,6 +25,7 @@ describe("operator messaging platform authority", () => {
   it.each(["http://127.1:3000", "http://2130706433:3000", "http://localhost.attacker.example:3000", "http://127.0.0.2:3000", "http://10.0.0.1:3000", "http://stage.example.com"])(
     "rejects noncanonical/arbitrary HTTP even in development: %s", (origin) => expect(resolveMessagingPlatformOrigin(origin, true)).toBeNull());
   it("uses a canonical isolated HTTPS origin for only the fixed messaging paths", () => {
+    expect(messagingPlatformUrl("/whatsapp/connect", "https://stage.example.com:8443")).toBe("https://stage.example.com:8443/whatsapp/connect");
     expect(messagingPlatformUrl("/slack/install", "https://stage.example.com:8443")).toBe("https://stage.example.com:8443/slack/install");
     expect(resolveMessagingPlatformOrigin("https://localhost:3000")).toBe("https://localhost:3000");
     expect(resolveMessagingPlatformOrigin("https://stage.example.com/")).toBe("https://stage.example.com");

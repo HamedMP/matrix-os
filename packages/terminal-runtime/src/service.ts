@@ -1,3 +1,4 @@
+import { createNativeTerminalHosts } from "./native-host-lifecycle.js";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod/v4";
@@ -6,9 +7,12 @@ import { initializeMatrixZellijConfig } from "./zellij-bootstrap.js";
 import { TerminalRuntime } from "./runtime.js";
 import { TerminalRuntimeSocketClient } from "./socket-client.js";
 import { TerminalRuntimeSocketServer } from "./socket-server.js";
+import { TerminalExitRecorder } from "./exit-recorder.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
+import { createTerminalAgentStatusIndex } from "./agent-status.js";
 import { ZellijCliRuntimeAdapter } from "./zellij-adapter.js";
 import { resolveTerminalRuntimeLimits } from "./runtime-config.js";
+import { startHeldPaneExitSweep } from "./held-pane-exit-sweep.js";
 import { startTerminalOrphanSweepLifecycle } from "./orphan-sweep-lifecycle.js";
 import { runBestEffortTerminalShutdown } from "./service-shutdown.js";
 import {
@@ -95,13 +99,24 @@ async function main(): Promise<void> {
   await migrateTerminalWorkspaces({ homePath, projects: await listProjects(homePath), cutover: zellij });
   if (mode === "--migrate-only") return;
 
+  const store = new TerminalWorkspaceStore({ homePath });
+  // Next to the workspace state, private to the owner (spec 2706).
+  const exits = new TerminalExitRecorder({ directory: join(homePath, "system", "terminal-workspaces", "exits") });
+  // An unusable exit directory must not stop the service: commands then launch without it.
+  await exits.prepareForStartup();
   const runtime = new TerminalRuntime({
-    store: new TerminalWorkspaceStore({ homePath }),
+    store,
+    exits,
+    nativeHosts: createNativeTerminalHosts({ homePath, runtimeRoot: terminalRuntimeRoot }),
     zellij,
     ...resolveTerminalRuntimeLimits(process.env),
   });
   await runtime.restoreAll();
-  const server = new TerminalRuntimeSocketServer({ socketPath, runtime });
+  const server = new TerminalRuntimeSocketServer({
+    socketPath,
+    runtime,
+    agentStatus: createTerminalAgentStatusIndex({ homePath, store }),
+  });
   await server.start();
   const orphanSweep = startTerminalOrphanSweepLifecycle({
     intervalMs: 15 * 60 * 1_000,
@@ -119,11 +134,28 @@ async function main(): Promise<void> {
       );
     },
   });
+  // Zellij keeps a command tab's pane open after its program exits and sends no
+  // pane_closed. New command tabs write an exit file, read every 2 s without a
+  // Zellij call; tabs from older state are still noticed by asking Zellij.
+  const heldPaneExits = startHeldPaneExitSweep({
+    intervalMs: 2_000,
+    sweep: async () => {
+      // An unreadable exit directory must not stop the Zellij sweep for older tabs.
+      await runtime.sweepRecordedExits().catch((error: unknown) => {
+        console.warn("[terminal-runtime] exit file pass failed:", error instanceof Error ? error.name : "UnknownError");
+      });
+      return runtime.sweepHeldPaneExits();
+    },
+    logFailed: (error) => {
+      console.warn("[terminal-runtime] held-pane exit sweep failed:", error instanceof Error ? error.name : "UnknownError");
+    },
+  });
   let closing = false;
   const close = async () => {
     if (closing) return;
     closing = true;
     await server.close();
+    await heldPaneExits.close();
     await orphanSweep.close();
     await runBestEffortTerminalShutdown(() => runtime.shutdown());
   };

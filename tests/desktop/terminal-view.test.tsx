@@ -205,6 +205,8 @@ describe("TerminalView session switching", () => {
       resize: attachmentResize,
       write: attachmentWrite,
       writeBinary: attachmentWriteBinary,
+      focus: vi.fn(),
+      facts: vi.fn(),
     }));
     attachmentResize.mockReset();
     attachmentWrite.mockReset();
@@ -308,13 +310,41 @@ describe("TerminalView session switching", () => {
     const fitCallsBeforeResize = fit.fitCalls;
     attachmentResize.mockClear();
 
+    // A host change that keeps the grid sends nothing.
     act(() => {
+      resizeObserverCallbacks.at(-1)?.([], {} as ResizeObserver);
+    });
+    expect(attachmentResize).not.toHaveBeenCalled();
+
+    const terminal = createdTerminals.at(-1)! as unknown as { cols: number; rows: number };
+    terminal.cols = 100;
+    terminal.rows = 30;
+    act(() => {
+      resizeObserverCallbacks.at(-1)?.([], {} as ResizeObserver);
       resizeObserverCallbacks.at(-1)?.([], {} as ResizeObserver);
     });
 
     expect(fit.fitCalls).toBe(fitCallsBeforeResize);
     expect(attachmentResize).toHaveBeenCalledOnce();
-    expect(attachmentResize).toHaveBeenCalledWith(80, 24);
+    expect(attachmentResize).toHaveBeenCalledWith(100, 30);
+  });
+
+  // Fault detected (Hamed, 2026-11-22): clicking between panes redrew the prompt each time,
+  // because a focus change reached the program as a resize.
+  it("sends no resize and no input when focus moves between live panes", () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 1; });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const { rerender } = render(<TerminalView sessionName="alpha" active focused={false} />);
+    attachmentResize.mockClear();
+    attachmentWrite.mockClear();
+    const attaches = attachMock.mock.calls.length;
+    for (let round = 0; round < 10; round += 1) {
+      rerender(<TerminalView sessionName="alpha" active focused={round % 2 === 0} />);
+      act(() => { resizeObserverCallbacks.at(-1)?.([], {} as ResizeObserver); });
+    }
+    expect(attachmentResize).not.toHaveBeenCalled();
+    expect(attachmentWrite).not.toHaveBeenCalled();
+    expect(attachMock.mock.calls.length).toBe(attaches);
   });
 
   it("keeps xterm mounted and asks the authority for its grid when it becomes active again", () => {
@@ -331,6 +361,26 @@ describe("TerminalView session switching", () => {
     expect(terminal.focus).toHaveBeenCalledTimes(2);
     expect(attachMock).toHaveBeenCalledTimes(2);
     expect(attachmentResize).toHaveBeenCalledTimes(2);
+  });
+
+  // Fault detected: Herdr terminals have the same session name on every computer
+  // (one workspace id, ids derived from herdr's own), so Terminal window panes of
+  // two computers shared one saved screen and showed each other's output.
+  it("saves and restores a pane's screen under its own snapshot key, not the shared session name", async () => {
+    const { AttachManager } = await vi.importActual<typeof import("@desktop/renderer/src/features/terminal/attach-manager")>(
+      "@desktop/renderer/src/features/terminal/attach-manager",
+    );
+    const screens = new Map<string, string>();
+    const socket = () => ({ connect() {}, sendInput() {}, sendBinary() {}, resize() {}, detach() {}, dispose() {} });
+    const manager = (seen: string[]) => new AttachManager({ createSocket: (name) => { seen.push(name); return socket(); }, sharedBuffers: screens });
+    const attached: string[] = [];
+    const first = render(<TerminalView sessionName="tws_shared:tt_shared" snapshotKey="computer:primary|tws_shared:tt_shared" attachManager={manager(attached)} active />);
+    first.unmount();
+    expect([...screens.keys()]).toEqual(["computer:primary|tws_shared:tt_shared"]);
+    render(<TerminalView sessionName="tws_shared:tt_shared" snapshotKey="computer:extra|tws_shared:tt_shared" attachManager={manager(attached)} active />);
+    expect(screens.has("tws_shared:tt_shared")).toBe(false);
+    // The socket still addresses the terminal by its session name.
+    expect(attached).toEqual(["tws_shared:tt_shared", "tws_shared:tt_shared"]);
   });
 
   it("clears the ended banner before the next session emits state", () => {
@@ -416,6 +466,54 @@ describe("TerminalView session switching", () => {
     expect(screen.getByText("Session exited (code 7).")).toBeTruthy();
     expect(screen.queryByText(/Connecting/)).toBeNull();
     expect(attachMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("claims its profile's keys from the main process while focused, so window arrangement keys reach pane focus", async () => {
+    const invoke = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("operator", { invoke, on: vi.fn(() => () => undefined) });
+    const get = vi.fn(async () => ({ preferences: { keyboard: { profile: "standard", overrides: {} } } }));
+    useConnection.setState({ api: { get, put: vi.fn(), post: vi.fn() } as never });
+    const { container, unmount } = render(<TerminalView sessionName="alpha" active />);
+    const events = attachMock.mock.calls.at(-1)![1] as ShellSocketEvents;
+    act(() => events.onState("attached"));
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    const textarea = document.createElement("textarea");
+    container.querySelector<HTMLElement>("[data-terminal-viewport] .xterm")!.append(textarea);
+    const claimCalls = () => invoke.mock.calls.filter(([channel]) => channel === "shortcuts:set-terminal-claims") as unknown as
+      Array<[string, { bindings: string[] }]>;
+
+    act(() => textarea.focus());
+    await waitFor(() => expect(claimCalls().at(-1)?.[1].bindings).toContain("Ctrl+Shift+Left"));
+    expect(claimCalls().at(-1)![1].bindings).toContain("Ctrl+Shift+Enter");
+    act(() => textarea.blur());
+    expect(claimCalls().at(-1)![1].bindings).toEqual([]);
+    act(() => textarea.focus());
+    unmount();
+    expect(claimCalls().at(-1)![1].bindings).toEqual([]);
+  });
+
+  // Spec 2706: every Terminal window pane stays live, and only the focused one takes the keyboard.
+  // Fault detected (Greptile, #3569): clicking a pane's open Find field focused the pane, which pulled
+  // the keyboard back to the terminal, so Find text went to the program.
+  it("leaves the keyboard on its own control when its pane becomes focused", () => {
+    const { container, rerender } = render(<TerminalView sessionName="alpha" active focused={false} />);
+    const terminal = createdTerminals.at(-1)!;
+    const field = document.createElement("input");
+    container.querySelector("[data-terminal-surface]")!.appendChild(field);
+    field.focus();
+    rerender(<TerminalView sessionName="alpha" active focused />);
+    expect(terminal.focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("keeps a live pane unfocused until it becomes the focused pane", () => {
+    const { rerender } = render(<TerminalView sessionName="alpha" active focused={false} />);
+    const terminal = createdTerminals.at(-1)!;
+    expect(attachMock).toHaveBeenCalledOnce();
+    expect(terminal.focus).not.toHaveBeenCalled();
+    rerender(<TerminalView sessionName="alpha" active focused />);
+    expect(terminal.focus).toHaveBeenCalledOnce();
+    expect(attachMock).toHaveBeenCalledOnce();
   });
 
   it("releases keyboard focus when a retained terminal becomes inactive", () => {
@@ -712,6 +810,53 @@ describe("TerminalView session switching", () => {
     expect(attachmentWrite).toHaveBeenCalledOnce();
     expect(attachmentWrite).toHaveBeenCalledWith("printf 'λ 👩🏽‍💻'");
     expect(attachmentWrite.mock.calls[0]?.[0]).not.toMatch(/[\r\n]$/);
+  });
+
+  it("writes a pasted image beside a local terminal without a cloud gateway", async () => {
+    const invoke = vi.fn(async () => ({ ok: true, path: "/Users/neo/.matrix-paste/evidence.png" }));
+    const previous = window.operator;
+    window.operator = { invoke, on: () => () => undefined } as typeof window.operator;
+    try {
+      const { container } = render(<TerminalView sessionName="local:t7" />);
+      fireEvent.paste(container.querySelector("[data-terminal-viewport]")!, {
+        clipboardData: { files: [new File(["image"], "evidence.png", { type: "image/png" })] },
+      });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("local-terminal:put", {
+        id: "t7", name: "evidence.png", dataBase64: "aW1hZ2U=",
+      }));
+      await waitFor(() => expect(attachmentWrite).toHaveBeenCalledWith(
+        "\x1b[200~/Users/neo/.matrix-paste/evidence.png\x1b[201~"));
+    } finally { window.operator = previous; }
+  });
+
+  it("keeps a pending local paste when only the cloud API changes", async () => {
+    const upload = deferred<{ ok: true; path: string }>();
+    const invoke = vi.fn(() => upload.promise);
+    const previous = window.operator;
+    window.operator = { invoke, on: () => () => undefined };
+    try {
+      const { container } = render(<TerminalView sessionName="local:t7" />);
+      fireEvent.paste(container.querySelector("[data-terminal-viewport]")!, { clipboardData: { files: [new File(["image"], "evidence.png", { type: "image/png" })] } });
+      await waitFor(() => expect(invoke).toHaveBeenCalled());
+      act(() => useConnection.setState({ api: { post: vi.fn() } as never }));
+      await act(async () => { upload.resolve({ ok: true, path: "/Users/neo/evidence.png" }); });
+      await waitFor(() => expect(attachmentWrite).toHaveBeenCalledWith("\x1b[200~/Users/neo/evidence.png\x1b[201~"));
+    } finally { window.operator = previous; }
+  });
+
+  it("explains the local 8 MB limit before encoding or invoking file IPC", async () => {
+    const invoke = vi.fn();
+    const previous = window.operator;
+    window.operator = { invoke, on: () => () => undefined };
+    try {
+      const { container } = render(<TerminalView sessionName="local:t7" />);
+      fireEvent.paste(container.querySelector("[data-terminal-viewport]")!, { clipboardData: {
+        files: [new File([new Uint8Array(9 * 1024 * 1024)], "large.png", { type: "image/png" })],
+      } });
+      await screen.findByText("Images are limited to 8 MB.");
+      expect(invoke).not.toHaveBeenCalled();
+      expect(attachmentWrite).not.toHaveBeenCalled();
+    } finally { window.operator = previous; }
   });
 
   it("keeps rich image paste precedence for Command+V", async () => {
@@ -1559,6 +1704,11 @@ describe("TerminalView session switching", () => {
 
     expect(writeText).toHaveBeenCalledTimes(2);
     expect(writeText.mock.calls).toEqual([[selectedScrollback], [selectedScrollback]]);
+  });
+
+  it("quotes local paste paths and rejects control characters", () => {
+    expect(bracketTerminalPaths(["/Users/neo/a b.png", "/Users/neo/quote'file.png", "/Users/neo/$(touch nope).png", "/tmp/bad\nname"], "local"))
+      .toBe("\x1b[200~'/Users/neo/a b.png' '/Users/neo/quote'\\''file.png' '/Users/neo/$(touch nope).png'\x1b[201~");
   });
 
   it("filters terminal files to supported image formats and strips nested paste markers", () => {

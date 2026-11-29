@@ -2,48 +2,57 @@
 // (specs/651-desktop-terminal-window, Local Backend). The core and its holder
 // outlive the app, so terminals survive a restart. Its state, config and
 // sockets live in app-private directories; the user's own herdr is untouched.
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, realpath, stat } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { z } from "zod/v4";
 import {
-  LOCAL_TERMINAL_ID_PATTERN, LOCAL_TERMINAL_LIST_MAX, LOCAL_TERMINAL_MAX_OUTPUT_CHARS, LocalTerminalStatusSchema, type LocalTerminal,
+  LOCAL_TERMINAL_PREVIEW_MAX_CHARS, SshTargetSchema, type LocalMachine, type LocalTerminalAgent, type LocalTerminalFact, type SshOptions,
 } from "../../shared/local-terminals";
+import { installVia, sshLoginArgv, sshVia } from "./ssh-command";
+import { createMachineSshStore, machineSshMatches } from "./machine-ssh-store";
+import { findTailscale, tailscalePeers, type TailscalePeersResult } from "./tailscale";
+import { createMachineCore, type MachineCoreResult, type MachineCoreRunner } from "./machine-core";
+import type { WithUpdateConnection } from "./machine-update-connection";
+import { addMachine, listMachines, type AddMachineResult } from "./hc-machines";
+import type { MacTerminalProbeAction } from "../../shared/mac-terminal-probe";
+import { installLocalStatusReporter } from "./status-reporter";
 import { describeError } from "./describe-error";
-import { connectHc, HcVersionMismatchError, type HcConnection, type HcSocket, type HcStream } from "./hc-client";
+import { connectHc, HcVersionMismatchError, type HcConnection, type HcSocket } from "./hc-client";
+import { createAttachmentSlots, createHcSessions, TERMINAL_TITLE_LABEL, type AttachmentSlots, type HcSessionSink } from "./hc-sessions";
+import {
+  createLocalTerminalEvents, FINISHED_SEEN_LABEL, HERDR_SEEN_LABEL,
+  type LocalTerminalEvents, type LocalTerminalEventsOptions,
+} from "./hc-events";
+import { prepareChatTerminalProbe } from "./chat-terminal-probe";
+import { openExistingTerminalReader } from "./existing-terminal";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
 const LONGEST_SOCKET_NAME = `${SESSION}.holder.00000000.sock`;
 const SOCKET_PATH_LIMIT = 100;
 const START_TIMEOUT_MS = 5_000;
-const MAX_ATTACHMENTS = 8;
-// Checked when an attachment starts, so a core that keeps answering after the
-// attachment was released cannot leave a channel open.
 const RESTART_WINDOW_MS = 5 * 60_000;
 const MAX_STARTS_PER_WINDOW = 3;
-// Terminal creation is rate-limited, never count-capped.
-const CREATE_WINDOW_MS = 10_000;
-const MAX_CREATES_PER_WINDOW = 10;
 const SHELL_ENV_NAMES = new Set(["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR", "SSH_AUTH_SOCK"]);
 // Variables that exist only to isolate the core must not reach the user's shell.
 const CORE_ONLY_ENV = ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "HC_SESSION", "HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"];
 
-const MAX_TITLE_CHARS = 256;
-// Each entry is read on its own: a terminal the core describes in a way this
-// build does not expect is skipped instead of hiding every other terminal.
-const ListedSchema = z.object({ terminals: z.array(z.unknown()).max(LOCAL_TERMINAL_LIST_MAX) });
-const ListedTerminalSchema = z.object({
-  address: z.string().regex(LOCAL_TERMINAL_ID_PATTERN),
-  state: z.string().max(32),
-  // Titles and status come from the program in the terminal: anything goes in,
-  // only a bounded printable title and a known state come out.
-  title: z.string().nullable().optional().catch(null),
-  name: z.string().nullable().optional().catch(null),
-  status: z.object({ state: z.string().max(32) }).nullable().optional().catch(null),
-});
-const RanSchema = z.object({ address: z.string().regex(LOCAL_TERMINAL_ID_PATTERN) });
-// Control characters and bidirectional overrides can disguise a title.
-const UNSAFE_TITLE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// Fixed command lines for the agents the window can start. Codex runs without
+// its shared daemon, which would otherwise run later sessions as the first one.
+const AGENT_COMMANDS: Record<LocalTerminalAgent, string> = {
+  claude: "claude",
+  codex: "codex --no-daemon",
+  opencode: "opencode",
+  pi: "pi",
+};
+// Runs the agent in the user's interactive login shell, so PATH entries from
+// `.zshrc` or `.bashrc` apply as in their own terminal, then leaves that shell
+// open, as Herdr does. `$1` is the shell and `$2` the fixed agent command.
+const AGENT_LAUNCHER = '"$1" -l -i -c "$2"; exec "$1" -l';
+
+export class LocalTerminalFolderError extends Error {
+  constructor() { super("terminal folder is not a folder in your home"); this.name = "LocalTerminalFolderError"; }
+}
 // A dial fails this way only when no core is listening on the socket.
 const NO_CORE_CODES = new Set(["ENOENT", "ECONNREFUSED"]);
 
@@ -51,14 +60,6 @@ export type LocalTerminalHostStatus = "ready" | "not-installed" | "unavailable" 
 
 export class LocalRuntimeMissingError extends Error {
   constructor() { super("local terminal runtime is not installed"); this.name = "LocalRuntimeMissingError"; }
-}
-
-export function safeTerminalTitle(...candidates: Array<string | null | undefined>): string {
-  for (const candidate of candidates) {
-    const title = candidate?.replace(UNSAFE_TITLE_CHARS, "").trim().slice(0, MAX_TITLE_CHARS);
-    if (title) return title;
-  }
-  return "Terminal";
 }
 
 /** Only an allowlist of the app's environment reaches the core and its shells. */
@@ -84,41 +85,57 @@ export interface LocalTerminalHostOptions {
   uid: number;
   startCore(binaryPath: string, env: Record<string, string>, timeoutMs: number): Promise<void>;
   openSocket(path: string): HcSocket;
+  /** Shared with the window's other hosts, so the attachment budget holds across them. */
+  slots?: AttachmentSlots;
   now?: () => number;
+  /** Follows status changes; replaced in tests. */
+  createEvents?: (options: LocalTerminalEventsOptions) => LocalTerminalEvents;
+  /** Runs the bundled core's CLI (machine install and update); replaced in tests. */
+  runCoreCli?: MachineCoreRunner;
+  /** Owns the verified update connection (tests replace it). */
+  withUpdateConnection?: WithUpdateConnection;
 }
 
-interface Attachment {
-  stream: HcStream | null;
-  /**
-   * One entry per output event sent to the window and not yet acknowledged:
-   * the credit to return for it, or null for a part of a larger chunk. The
-   * core stops sending when its window is spent, which bounds this queue.
-   */
-  unacknowledged: Array<(() => void) | null>;
+export class LocalTerminalUnknownError extends Error {
+  constructor() { super("local terminal is not listed"); this.name = "LocalTerminalUnknownError"; }
 }
 
-export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink: {
-  output(attachId: number, data: string): void;
-  closed(attachId: number): void;
-}) {
+export interface LocalTerminalHostSink extends HcSessionSink {
+  /** Status facts changed (spec 2706 layer 4). */
+  facts?(terminals: LocalTerminalFact[]): void;
+}
+
+/**
+ * Whether the machine listed now is the one the person picked. herdr-core's id
+ * for its core decides when either side has one (a re-add, even on the same
+ * address with another port, gets another core). Without one, the target and
+ * every ssh field (port, identity file, jump host, Tailscale SSH) must match.
+ */
+export function sameMachine(
+  current: { target: string; coreId?: string; ssh?: SshOptions },
+  picked: { target: string; coreId?: string; ssh?: SshOptions },
+): boolean {
+  if (current.coreId || picked.coreId) return current.coreId === picked.coreId;
+  const route = (ssh: SshOptions | undefined) => JSON.stringify([ssh?.port ?? null, ssh?.identity ?? null, ssh?.jump ?? null, ssh?.tailscaleSsh === true]);
+  return current.target === picked.target && route(current.ssh) === route(picked.ssh);
+}
+
+/** Machines' add, install and remove wait in a bounded queue (see forMachine). */
+const MACHINE_QUEUE_NAMES = 64;
+const MACHINE_QUEUE_DEPTH = 4;
+
+export class MachineQueueFullError extends Error {
+  constructor() { super("too many machine requests waiting"); }
+}
+
+export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink: LocalTerminalHostSink) {
   const now = options.now ?? Date.now;
   const socketPath = join(options.runtimeDir, "herdr-core", `${SESSION}.sock`);
-  // Bounded by MAX_ATTACHMENTS; cleared on disconnect and dispose.
-  const attachments = new Map<number, Attachment>();
   const starts: number[] = [];
-  // Start times of recent creations: at most MAX_CREATES_PER_WINDOW entries.
-  let creates: number[] = [];
   let connection: HcConnection | null = null;
   let connecting: Promise<HcConnection> | null = null;
   let status: LocalTerminalHostStatus = "unavailable";
-  let nextAttachId = 1;
-  // Changes whenever every attachment is released (the window closed,
-  // reloaded or crashed). An attach that started before that belongs to a
-  // window that is gone and must not complete.
-  let releaseEpoch = 0;
   let disposed = false;
-  // Creations run one at a time, so the rate limit counts them in order.
-  let creation: Promise<unknown> = Promise.resolve();
 
   function coreEnv(): Record<string, string> {
     return {
@@ -151,6 +168,8 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     await privateDir(options.dataDir);
     await privateDir(join(options.dataDir, "state"));
     await privateDir(join(options.dataDir, "config"));
+    await privateDir(join(options.dataDir, "bin"));
+    await installLocalStatusReporter(options.dataDir);
     return binaryPath;
   }
 
@@ -186,9 +205,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         opened.onDisconnect(() => {
           if (connection !== opened) return;
           connection = null;
-          const open = [...attachments.keys()];
-          attachments.clear();
-          for (const attachId of open) sink.closed(attachId);
+          sessions.connectionLost();
         });
         return opened;
       })
@@ -202,144 +219,326 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     return connecting;
   }
 
-  async function live(core: HcConnection): Promise<LocalTerminal[]> {
-    const listed = ListedSchema.parse(await core.call("terminal.list", {}));
-    const terminals: LocalTerminal[] = [];
-    for (const entry of listed.terminals) {
-      const terminal = ListedTerminalSchema.safeParse(entry);
-      if (!terminal.success || terminal.data.state !== "live") continue;
-      const state = LocalTerminalStatusSchema.safeParse(terminal.data.status?.state);
-      terminals.push({
-        id: terminal.data.address,
-        title: safeTerminalTitle(terminal.data.title, terminal.data.name),
-        status: state.success ? state.data : null,
-      });
+  const slots = options.slots ?? createAttachmentSlots();
+  const sessions = createHcSessions({ ensure, slots, now }, sink);
+  const machineSsh = createMachineSshStore(options.dataDir);
+  // The app's own core on added machines, through the bundled core's CLI.
+  const machineCore = createMachineCore({
+    cli: async () => {
+      try {
+        return { binary: await prepare(), env: coreEnv() };
+      } catch (error: unknown) {
+        if (error instanceof LocalRuntimeMissingError) return null;
+        throw error;
+      }
+    },
+    ...(options.runCoreCli ? { run: options.runCoreCli } : {}),
+    ...(options.withUpdateConnection ? { withUpdateConnection: options.withUpdateConnection } : {}),
+  });
+  // Add, install and remove of one machine name run one after another, so a remove and re-add of the
+  // name can never land between an install and the save of its settings. Bounded: an entry lives only
+  // while that name has work queued, at most MACHINE_QUEUE_NAMES names wait, each with at most
+  // MACHINE_QUEUE_DEPTH jobs; past that new work is refused, never an active guard evicted.
+  const machineQueue = new Map<string, { tail: Promise<unknown>; pending: number }>();
+  const forMachine = <T>(name: string, work: () => Promise<T>): Promise<T> => {
+    const entry = machineQueue.get(name);
+    if (entry ? entry.pending >= MACHINE_QUEUE_DEPTH : machineQueue.size >= MACHINE_QUEUE_NAMES) {
+      return Promise.reject(new MachineQueueFullError());
     }
-    return terminals;
+    const queued = entry ?? { tail: Promise.resolve(), pending: 0 };
+    const next = queued.tail.then(work, work);
+    // The caller gets the job's result or error from `next`; the queue only waits for it to settle.
+    const release = () => {
+      queued.pending -= 1;
+      if (queued.pending === 0 && machineQueue.get(name) === queued) machineQueue.delete(name);
+    };
+    const settled = next.then(release, release);
+    queued.tail = settled;
+    queued.pending += 1;
+    machineQueue.set(name, queued);
+    return next;
+  };
+  async function addMachineNow(input: { target: string; name?: string; ssh?: SshOptions }): Promise<AddMachineResult> {
+    const via = sshVia(input.target, input.ssh, input.ssh?.tailscaleSsh ? findTailscale() : null);
+    const result = await addMachine(await ensure(), { target: input.target, ...(input.name ? { name: input.name } : {}), ...(via ? { via } : {}) });
+    if (result.ok) {
+      try {
+        await machineSsh.set(result.machine.name, {
+          target: input.target, ...(input.ssh ? { ssh: input.ssh } : {}), coreTarget: result.machine.target,
+        });
+      } catch (error: unknown) {
+        // Without its settings the machine would be reached the wrong way later: take it back out so a retry starts clean.
+        await (await ensure()).call("machine.rm", { machine: result.machine.name })
+          .catch((rollback: unknown) => console.warn("[local-terminals] add rollback failed:", describeError(rollback)));
+        throw error;
+      }
+      return { ok: true, machine: { ...result.machine, target: input.target, ...(input.ssh ? { ssh: input.ssh } : {}) } };
+    }
+    return result;
   }
 
-  async function run(size: { cols: number; rows: number }): Promise<string | null> {
-    const core = await ensure();
-    const time = now();
-    creates = creates.filter((started) => time - started < CREATE_WINDOW_MS);
-    if (creates.length >= MAX_CREATES_PER_WINDOW) return null;
-    creates.push(time);
-    const ran = RanSchema.parse(await core.call("terminal.run", {
-      argv: ["/usr/bin/env", ...CORE_ONLY_ENV.flatMap((name) => ["-u", name]), options.shell, "-l"],
-      cwd: options.home,
-      env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS" },
-      size,
-      no_parent: true,
-      no_notify: true,
-      wait: false,
-    }));
-    return ran.address;
+  async function installMachineNow(input: { target: string; name: string; ssh?: SshOptions }): Promise<MachineCoreResult> {
+    const via = installVia(input.target, input.ssh, input.ssh?.tailscaleSsh ? findTailscale() : null);
+    const result = await machineCore.install({ name: input.name, target: input.target, ...(via ? { via } : {}) });
+    if (!result.ok) return result;
+    // Kept like an add, so Open in terminal reaches it the same way (port, identity, jump host, Tailscale SSH).
+    try {
+      const current = (await listMachines(await ensure())).find((machine) => machine.name === input.name);
+      await machineSsh.set(input.name, {
+        target: input.target, ...(input.ssh ? { ssh: input.ssh } : {}), ...(current ? { coreTarget: current.target } : {}),
+      });
+    } catch (error: unknown) {
+      console.warn("[local-terminals] installed machine's ssh settings not saved:", describeError(error));
+      // A machine reached through ssh options cannot be reached the same way later without them:
+      // take it back out, as Add does, so a retry starts clean (the core already there is reused).
+      if (via) {
+        await (await ensure()).call("machine.rm", { machine: input.name })
+          .catch((rollback: unknown) => console.warn("[local-terminals] install rollback failed:", describeError(rollback)));
+        return { ok: false, reason: "failed" };
+      }
+    }
+    return result;
   }
 
-  function release(attachId: number): boolean {
-    const attachment = attachments.get(attachId);
-    if (!attachment) return false;
-    attachments.delete(attachId);
-    attachment.stream?.close();
-    return true;
+  /** Machines this core reaches over ssh, with their line state now and how the app added them. */
+  async function shownMachines(): Promise<LocalMachine[]> {
+    const [machines, saved] = await Promise.all([ensure().then(listMachines), machineSsh.all()]);
+    return machines.map((machine) => {
+      const entry = saved[machine.name];
+      if (!entry) return machine;
+      if (!machineSshMatches(entry, machine)) {
+        // The name now belongs to another host: its old settings must not reach it.
+        // Only the entry that was checked: settings saved by a re-add while this listing waited stay.
+        void machineSsh.removeIfUnchanged(machine.name, entry).catch((error: unknown) => console.warn("[local-terminals] stale machine ssh not removed:", describeError(error)));
+        return machine;
+      }
+      return { ...machine, target: entry.target, ...(entry.ssh ? { ssh: entry.ssh } : {}) };
+    });
+  }
+
+  async function removeMachineNow(name: string): Promise<void> {
+    await (await ensure()).call("machine.rm", { machine: name });
+    // The machine is gone, so this is done. Settings left behind are inert: a later add of the
+    // name overwrites them, and they never reach a different host (machineSshMatches).
+    await machineSsh.remove(name).catch((error: unknown) => console.warn("[local-terminals] removed machine's ssh not cleared:", describeError(error)));
+  }
+
+  // Changes on every unwatch: a watch still waiting for the core must not start after its window left.
+  let watchEpoch = 0;
+  const events = (options.createEvents ?? createLocalTerminalEvents)({
+    open: () => options.openSocket(socketPath),
+    expectedVersion: options.expectedVersion,
+    onChange: (terminals) => sink.facts?.(terminals),
+    now,
+  });
+
+  /** A real folder under home, resolved through symlinks; anything else is refused. */
+  async function folderUnderHome(folder: string): Promise<string> {
+    const home = await realpath(options.home);
+    let resolved: string;
+    try {
+      resolved = await realpath(join(home, folder));
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") throw new LocalTerminalFolderError();
+      throw error;
+    }
+    if (!resolved.startsWith(home + sep) || !(await stat(resolved)).isDirectory()) throw new LocalTerminalFolderError();
+    return resolved;
   }
 
   return {
     status: (): LocalTerminalHostStatus => status,
+    list: sessions.list,
 
-    /** Every live terminal the core reports. */
-    async list(): Promise<LocalTerminal[]> {
-      return live(await ensure());
-    },
-
-    /** Starts the user's login shell at home. Returns null when too many were started just now. */
-    create(size: { cols: number; rows: number }): Promise<string | null> {
-      const next = creation.then(() => run(size));
-      // The chain itself never rejects; each caller still sees its own outcome.
-      creation = next.catch(() => undefined);
-      return next;
-    },
-
-    async kill(id: string): Promise<void> {
-      const core = await ensure();
-      await core.call("terminal.kill", { terminal: id });
-    },
-
-    async attach(id: string, size: { cols: number; rows: number }): Promise<number> {
-      const startedIn = releaseEpoch;
-      const core = await ensure();
-      if (releaseEpoch !== startedIn) throw new Error("local terminal attachment ended");
-      if (attachments.size >= MAX_ATTACHMENTS) throw new Error("too many local terminal attachments");
-      const attachId = nextAttachId++;
-      const decoder = new TextDecoder("utf-8");
-      // Registered before the core answers: output and even the end of the
-      // terminal can arrive in the same read as the answer.
-      const attachment: Attachment = { stream: null, unacknowledged: [] };
-      attachments.set(attachId, attachment);
-      try {
-        attachment.stream = await core.attach({ terminal: id, ...size }, {
-          onData: (chunk, consumed) => {
-            const text = decoder.decode(chunk, { stream: true });
-            if (text.length === 0) { consumed(); return; }
-            for (let offset = 0; offset < text.length; offset += LOCAL_TERMINAL_MAX_OUTPUT_CHARS) {
-              const last = offset + LOCAL_TERMINAL_MAX_OUTPUT_CHARS >= text.length;
-              attachment.unacknowledged.push(last ? consumed : null);
-              sink.output(attachId, text.slice(offset, offset + LOCAL_TERMINAL_MAX_OUTPUT_CHARS));
-            }
-          },
-          onClose: () => { if (attachments.delete(attachId)) sink.closed(attachId); },
-        });
-      } catch (error: unknown) {
-        attachments.delete(attachId);
-        throw error;
+    /**
+     * Starts the user's login shell, or one of the known agents in it, at home or
+     * in a folder under home. Returns null when too many were started just now.
+     */
+    async create(
+      size: { cols: number; rows: number },
+      launch: { agent?: LocalTerminalAgent; folder?: string; machine?: string } = {},
+    ): Promise<string | null> {
+      if (launch.machine) {
+        // That machine's own shell, in its home (spec 2706 layer 7). Its address is `machine/t7`.
+        const id = await sessions.run({ on: launch.machine, size, no_parent: true, no_notify: true, wait: false });
+        return id && !id.includes("/") ? `${launch.machine}/${id}` : id;
       }
-      // Released while the core was answering (window closed, or the terminal ended).
-      if (attachments.get(attachId) !== attachment) {
-        attachment.stream.close();
-        throw new Error("local terminal attachment ended");
-      }
-      return attachId;
-    },
-
-    /** The window took `count` output events; their credit goes back to the core. */
-    acknowledge(attachId: number, count: number): boolean {
-      const attachment = attachments.get(attachId);
-      if (!attachment) return false;
-      for (const credit of attachment.unacknowledged.splice(0, count)) credit?.();
-      return true;
-    },
-
-    /** False when the attachment is gone, so the caller can stop typing into nothing. */
-    input(attachId: number, data: string, binary: boolean): boolean {
-      const stream = attachments.get(attachId)?.stream;
-      stream?.write(Buffer.from(data, binary ? "latin1" : "utf8"));
-      return stream != null;
-    },
-
-    resize(attachId: number, size: { cols: number; rows: number }): boolean {
-      const stream = attachments.get(attachId)?.stream;
-      stream?.resize(size.cols, size.rows);
-      return stream != null;
-    },
-
-    detach(attachId: number): void {
-      release(attachId);
+      const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
+      const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
+      return sessions.run({
+        argv: launch.agent
+          ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, AGENT_COMMANDS[launch.agent]]
+          : ["/usr/bin/env", ...unset, options.shell, "-l"],
+        cwd,
+        ...(launch.agent ? { labels: { "matrix.agent": launch.agent } } : {}),
+        env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
+          PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}` },
+        size,
+        no_parent: true,
+        no_notify: true,
+        wait: false,
+      });
     },
 
     /**
-     * Releases every attachment without telling the window: it is closing,
-     * reloading or gone, and can no longer detach for itself.
+     * Follows status (herdr-core `events.subscribe`) once the core is running,
+     * and returns what is known now; changes go to the sink's `facts`.
      */
-    detachAll(): void {
-      releaseEpoch += 1;
-      for (const attachId of [...attachments.keys()]) release(attachId);
+    async watch(): Promise<LocalTerminalFact[]> {
+      const startedIn = watchEpoch;
+      await ensure();
+      if (watchEpoch !== startedIn) throw new Error("local terminal watch ended");
+      events.start();
+      return events.facts();
     },
+
+    /** Stops following status: the Terminal window closed or reloaded. */
+    unwatch(): void {
+      watchEpoch += 1;
+      events.stop();
+    },
+
+    /**
+     * The person opened this terminal. Uses Herdr's own label (the turn they
+     * saw), so every client of this core agrees; a finished terminal gets
+     * its own label, since its turn no longer changes.
+     */
+    /** The terminal's screen as text, for a preview; the end of it when long. */
+    async read(id: string): Promise<string> {
+      const core = await ensure();
+      const result = z.object({ text: z.string() }).parse(await core.call("terminal.read", { terminal: id, lines: 0 }));
+      return result.text.slice(-LOCAL_TERMINAL_PREVIEW_MAX_CHARS);
+    },
+
+    async seen(id: string): Promise<void> {
+      const fact = events.fact(id);
+      if (!fact) throw new LocalTerminalUnknownError();
+      const labels = fact.finished ? { [FINISHED_SEEN_LABEL]: "1" } : { [HERDR_SEEN_LABEL]: String(fact.turn) };
+      const core = await ensure();
+      await core.call("terminal.label", { terminal: id, labels });
+    },
+
+    /**
+     * A terminal on this device running `ssh <target>`: where the person checks
+     * a host key they have not accepted yet, or types a password, themselves.
+     * The target was validated (never an option); `--` ends ssh's options anyway.
+     */
+    sshLogin(target: string, size: { cols: number; rows: number }, ssh?: SshOptions): Promise<string | null> {
+      const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
+      // `user@host:port` is herdr-core's form; OpenSSH takes the port as `-p`. No BatchMode: the person answers here.
+      return sessions.run({
+        argv: ["/usr/bin/env", ...unset, ...sshLoginArgv(target, ssh, ssh?.tailscaleSsh ? findTailscale() : null)],
+        cwd: options.home,
+        env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS" },
+        labels: { [TERMINAL_TITLE_LABEL]: `ssh ${target}`.slice(0, 64) },
+        size, no_parent: true, no_notify: true, wait: false,
+      });
+    },
+
+    /** Machines this core reaches over ssh, with their line state now and how the app added them. */
+    machines: shownMachines,
+
+    /** Open in terminal for an added machine, the way it was added. Null when the core does not know it. */
+    async machineLogin(name: string, size: { cols: number; rows: number }): Promise<string | null> {
+      const [entry, current] = await Promise.all([
+        machineSsh.get(name), ensure().then(listMachines).then((machines) => machines.find((machine) => machine.name === name)),
+      ]);
+      if (!current) return null;
+      const saved = entry && machineSshMatches(entry, current) ? entry : undefined;
+      const target = saved?.target ?? current.target;
+      // A machine added with a command (via) elsewhere has no target to ssh to.
+      if (!target || !SshTargetSchema.safeParse(target).success) return null;
+      return this.sshLogin(target, size, saved?.ssh);
+    },
+
+    addMachine(input: { target: string; name?: string; ssh?: SshOptions }): Promise<AddMachineResult> {
+      // Without a name the core picks one; the queue then keys on the target instead.
+      return forMachine(input.name ?? `target:${input.target}`, () => addMachineNow(input));
+    },
+
+    /** This Mac's tailnet peers, for one-click Add machine. */
+    tailscalePeers(): Promise<TailscalePeersResult> {
+      return tailscalePeers();
+    },
+
+    /** Adds a machine that has no core or an old one, installing the app's own core there. */
+    installMachine(input: { target: string; name: string; ssh?: SshOptions }): Promise<MachineCoreResult> {
+      return forMachine(input.name, () => installMachineNow(input)).catch((error: unknown) => {
+        if (error instanceof MachineQueueFullError) return { ok: false, reason: "busy" } as const;
+        throw error;
+      });
+    },
+
+    /**
+     * Brings an added machine's core to the app's version; its terminals keep running. Bound to the
+     * machine the person picked (its target as listed): if that name now belongs to another host,
+     * it refuses instead of updating that one. Queued with add, install and remove of the name, so
+     * none of those from this app can land between the check and the update.
+     */
+    updateMachine(input: { name: string; target: string; coreId?: string; ssh?: SshOptions }): Promise<MachineCoreResult> {
+      return forMachine(input.name, async (): Promise<MachineCoreResult> => {
+        // Re-read right before running: the machine under the name must still be the one picked.
+        const current = (await shownMachines()).find((machine) => machine.name === input.name);
+        if (!current || !sameMachine(current, input)) return { ok: false, reason: "changed" };
+        // Never update blind, including old registrations without an ID. The
+        // connection owner proves it and pins every installer dial before writing.
+        if (!current.coreId) return { ok: false, reason: "changed" };
+        // Tailscale's CLI cannot join an OpenSSH master. Refuse rather than let
+        // its absolute `via` command escape the pinned transport.
+        if (current.ssh?.tailscaleSsh) return { ok: false, reason: "unsupported" };
+        return machineCore.update(input.name, {
+          coreId: current.coreId, ssh: sshLoginArgv(current.target, current.ssh, null),
+        });
+      }).catch((error: unknown) => {
+        if (error instanceof MachineQueueFullError) return { ok: false, reason: "busy" } as const;
+        throw error;
+      });
+    },
+
+    /** Forgets a machine; its terminals keep running there. */
+    removeMachine(name: string): Promise<void> {
+      return forMachine(name, () => removeMachineNow(name));
+    },
+
+
+    /** Dials a machine now (after a login in a terminal) instead of at its next retry. */
+    async connectMachine(name: string): Promise<void> {
+      await (await ensure()).call("machine.connect", { machine: name }, 30_000);
+    },
+
+    /** Removes a finished terminal from the list; the core refuses a live one. */
+    async remove(id: string): Promise<void> {
+      const core = await ensure();
+      await core.call("terminal.rm", { terminal: id });
+    },
+
+    // Main-process only. Do not expose this method as renderer terminal IPC.
+    prepareChatTerminalProbe: (action: MacTerminalProbeAction = "uname") => prepareChatTerminalProbe({
+      action, cwd: options.home, ensure, isCurrent: (core) => connection === core, run: sessions.run, slots,
+    }),
+
+    async openExistingTerminalReader() {
+      const core = await ensure();
+      return openExistingTerminalReader(core, () => connection === core);
+    },
+
+    kill: sessions.kill,
+    rename: sessions.rename,
+    put: sessions.put,
+    attach: sessions.attach,
+    acknowledge: sessions.acknowledge,
+    input: sessions.input,
+    focus: sessions.focus,
+    facts: sessions.facts,
+    resize: sessions.resize,
+    detach: sessions.detach,
+    detachAll: sessions.detachAll,
 
     /** Detaches from the core. The core and its terminals keep running. */
     dispose(): void {
       disposed = true;
-      releaseEpoch += 1;
-      attachments.clear();
+      events.stop();
+      sessions.drop();
       connection?.close();
       connection = null;
     },

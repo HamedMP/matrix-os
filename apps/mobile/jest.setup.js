@@ -4,6 +4,10 @@
 require("react-native-unistyles/mocks");
 require("./lib/unistyles");
 
+// Native suites run as the production binary unless a target-specific test
+// supplies its own immutable native application identity.
+jest.mock("expo-application", () => ({ applicationId: "com.matrixos.mobile" }));
+
 jest.mock("react-native-reanimated", () => {
   const { FlatList, ScrollView, Text, View } = require("react-native");
   const mockReact = require("react");
@@ -100,6 +104,21 @@ jest.mock("expo-haptics", () => ({
   },
 }));
 
+// The package's own mock, with named stand-ins for the provider and the
+// keyboard-avoiding view, so a test can find them and read what they were told.
+jest.mock("react-native-keyboard-controller", () => {
+  const mock = jest.requireActual("react-native-keyboard-controller/jest");
+  const { View } = require("react-native");
+  const mockReact = require("react");
+  function KeyboardProvider({ children }) {
+    return children;
+  }
+  function KeyboardAvoidingView({ behavior, keyboardVerticalOffset, automaticOffset, contentContainerStyle, ...props }) {
+    return mockReact.createElement(View, props);
+  }
+  return { ...mock, KeyboardProvider, KeyboardAvoidingView };
+});
+
 jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn(() => Promise.resolve()),
   getStringAsync: jest.fn(() => Promise.resolve("")),
@@ -152,6 +171,9 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("expo-notifications", () => ({
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  getLastNotificationResponse: jest.fn(() => null),
+  clearLastNotificationResponse: jest.fn(),
+  DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
   getPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   requestPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   getExpoPushTokenAsync: jest.fn(() => Promise.resolve({ data: "ExponentPushToken[test]" })),

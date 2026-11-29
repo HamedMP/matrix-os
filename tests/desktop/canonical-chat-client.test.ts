@@ -3,6 +3,8 @@ import {
   createCanonicalChatClient,
 } from "@desktop/renderer/src/lib/canonical-chat-client";
 import type { ApiClient } from "@desktop/renderer/src/lib/api";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { installHeaderInjection } from "@desktop/main/auth/header-injection";
 import { AppError } from "@desktop/shared/app-error";
 
 const record = {
@@ -37,6 +39,58 @@ function api(overrides: Partial<ApiClient> = {}): ApiClient {
 }
 
 describe("canonical Chat client", () => {
+  it.each(["same", "account", "runtime"])("keeps a Side chat follow-up on its original session while %s changes during creation", async change => {
+    const original = { authGeneration: 3, runtimeSlot: "computer-a" };
+    let current = { ...original };
+    let listener!: (details: { url: string; requestHeaders: Record<string, string> }, callback: (decision: { requestHeaders: Record<string, string>; cancel?: boolean }) => void) => void;
+    installHeaderInjection({ webRequest: { onBeforeSendHeaders: value => { listener = value; }, onHeadersReceived: () => {} } },
+      () => `fixture-owner-${current.authGeneration}`, () => "https://matrix.test", "null", () => current);
+    const saved = { threadId: `side_${"a".repeat(32)}`, messages: [] };
+    let created!: (value: Response) => void;
+    const creation = new Promise<Response>(resolve => { created = resolve; });
+    const delivered = vi.fn();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      let decision!: { requestHeaders: Record<string, string>; cancel?: boolean };
+      listener({ url, requestHeaders: Object.fromEntries(new Headers(init?.headers)) }, result => { decision = result; });
+      if (decision.cancel) throw new DOMException("Canceled", "AbortError");
+      if (new URL(url).pathname.endsWith("/turns")) { delivered(url, init?.body, decision.requestHeaders); return Response.json(saved); }
+      return creation;
+    });
+    const transport = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => current.runtimeSlot, fetchFn });
+    const client = createCanonicalChatClient(transport, { sideChatSession: original });
+    const pending = client.createSideChat("chat_private");
+    if (change === "account") current = { ...current, authGeneration: 4 };
+    if (change === "runtime") current = { ...current, runtimeSlot: "computer-b" };
+    created(Response.json(saved));
+    await pending;
+    const turn = client.askSideChat("chat_private", { clientRequestId: "req_private", text: "Original owner's private question" });
+    if (change === "same") {
+      await expect(turn).resolves.toEqual(saved);
+      expect(delivered).toHaveBeenCalledWith(expect.stringContaining("runtime=computer-a"), expect.stringContaining("private question"), expect.objectContaining({ Authorization: "Bearer fixture-owner-3" }));
+    } else {
+      await expect(turn).rejects.toBeInstanceOf(Error);
+      expect(delivered).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects an unbound Side chat request before sending any private text", async () => {
+    const post = vi.fn(async () => ({ threadId: null, messages: [] }));
+    const client = createCanonicalChatClient(api({ post }));
+    await expect(client.askSideChat("chat_private", { clientRequestId: "req_unbound", text: "Private question" })).rejects.toBeInstanceOf(Error);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("negotiates Schedule origin metadata on reads without retrying a typed transport error", async () => {
+    const get = vi.fn().mockResolvedValueOnce({ items: [], pending: [], nextCursor: null })
+      .mockRejectedValueOnce(new AppError("unauthorized", { httpStatus: 401 }));
+    const client = createCanonicalChatClient(api({ get }));
+    await expect(client.agents.bots!.routines!.list({ archived: "true" })).resolves.toMatchObject({ items: [] });
+    expect(get).toHaveBeenCalledWith("/api/bot-routines?archived=true",
+      expect.objectContaining({ headers: { Accept: "application/json; matrix-routine-origin=1" } }));
+    get.mockClear();
+    await expect(client.agents.bots!.routines!.list()).rejects.toMatchObject({ status: 401 });
+    expect(get).toHaveBeenCalledOnce();
+  });
   it("allows the bounded funded observation deadline only for turn admission", async () => {
     const input = { clientRequestId: "req_slow_admission", baseRevision: 0,
       selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
@@ -195,6 +249,7 @@ describe("canonical Chat client", () => {
 
     await client.search("release plan", { projectId: "project_1", limit: 10 });
     await client.search("release plan", { projectId: null });
+    await client.search("release plan", { cursor: "chatcur_next" });
 
     expect(get).toHaveBeenNthCalledWith(
       1,
@@ -203,6 +258,10 @@ describe("canonical Chat client", () => {
     expect(get).toHaveBeenNthCalledWith(
       2,
       "/api/chats/search?query=release+plan&scope=global&readStateVersion=1&importSourceVersion=1",
+    );
+    expect(get).toHaveBeenNthCalledWith(
+      3,
+      "/api/chats/search?query=release+plan&cursor=chatcur_next&readStateVersion=1&importSourceVersion=1",
     );
   });
 
@@ -331,7 +390,7 @@ describe("canonical Chat client", () => {
       cursor: "chatcur_current",
     });
     expect(get).toHaveBeenCalledWith(
-      "/api/chats/chat_client_test?limit=100&cursor=chatcur_current&messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&readStateVersion=1&importSourceVersion=1",
+      "/api/chats/chat_client_test?limit=100&cursor=chatcur_current&messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&importSourceVersion=1",
     );
     expect(detail.nextCursor).toBe("chatcur_older");
 
@@ -406,7 +465,7 @@ describe("canonical Chat client", () => {
       decision: "approve_for_session",
     });
 
-    expect(post).toHaveBeenNthCalledWith(1, "/api/chats/chat_client_test/turns?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&readStateVersion=1&importSourceVersion=1", turnInput, { timeoutMs: 30_000 });
+    expect(post).toHaveBeenNthCalledWith(1, "/api/chats/chat_client_test/turns?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&importSourceVersion=1", turnInput, { timeoutMs: 30_000 });
     expect(post).toHaveBeenNthCalledWith(2, "/api/chats/chat_client_test/runs/run_client/cancel?readStateVersion=1&importSourceVersion=1", {
       clientRequestId: "req_client_cancel",
     });
@@ -502,7 +561,7 @@ describe("canonical Chat client", () => {
     });
 
     expect(post).toHaveBeenNthCalledWith(1, "/api/chats/chat_client_test/queued-turns?readStateVersion=1&importSourceVersion=1", queueInput);
-    expect(post).toHaveBeenNthCalledWith(2, "/api/chats/chat_client_test/runs/run_client/steer?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&readStateVersion=1&importSourceVersion=1", {
+    expect(post).toHaveBeenNthCalledWith(2, "/api/chats/chat_client_test/runs/run_client/steer?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&importSourceVersion=1", {
       clientRequestId: "req_client_steer",
       expectedTurnId: "cturn_client",
       parts: steeringMessage.parts,
@@ -527,7 +586,7 @@ describe("canonical Chat client", () => {
     );
     expect(post).toHaveBeenNthCalledWith(
       3,
-      "/api/chats/chat_client_test/runs/run_client/queued-turns/qturn_client/steer?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&readStateVersion=1&importSourceVersion=1",
+      "/api/chats/chat_client_test/runs/run_client/queued-turns/qturn_client/steer?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&importSourceVersion=1",
       {
         clientRequestId: "req_client_steer_queue",
         baseRevision: 5,
@@ -558,7 +617,7 @@ describe("canonical Chat client", () => {
 
     await client.admitTurn(record.chat.id, turnInput);
 
-    expect(post).toHaveBeenCalledWith("/api/chats/chat_client_test/turns?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&readStateVersion=1&importSourceVersion=1", turnInput, { timeoutMs: 30_000 });
+    expect(post).toHaveBeenCalledWith("/api/chats/chat_client_test/turns?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&importSourceVersion=1", turnInput, { timeoutMs: 30_000 });
   });
 });
 
@@ -647,7 +706,7 @@ it("refreshes only the rejected route after live provider admission fails and pr
 it("opts navigation into immutable import source projection", async () => {
   const get = vi.fn(async () => ({ version: 1, items: [], truncated: false }));
   await createCanonicalChatClient(api({ get })).navigation!();
-  expect(get).toHaveBeenCalledWith("/api/chat-navigation?version=1&limit=1000", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1" } }));
+  expect(get).toHaveBeenCalledWith("/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1" } }));
 });
 
 it("forwards navigation provenance opt-in through the actual Electron API transport",async()=>{
