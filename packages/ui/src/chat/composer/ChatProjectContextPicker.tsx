@@ -57,11 +57,11 @@ function listHasChoices(listStatus: ChatProjectListStatus, projects: readonly Ch
 function RemoveProjectContext({ onRemove }: { onRemove: () => void }) {
   return (
     <>
-      <div className="my-1 h-px" style={{ background: "var(--border-subtle)" }} />
+      <div className="my-1 h-px shrink-0" style={{ background: "var(--border-subtle)" }} />
       <button
         type="button"
         aria-label="Remove project context"
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
+        className="flex w-full shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
         style={{ color: "var(--text-secondary)" }}
         onClick={onRemove}
       >
@@ -216,14 +216,23 @@ export function ChatProjectContextPicker({
   onRemove: () => void;
 }) {
   const [open, setOpenState] = useState(false);
+  const [search, setSearch] = useState("");
   const focusFirstOnOpen = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const setOpen = (next: boolean) => {
     setOpenState(next);
+    if (!next) setSearch("");
     onOpenChange?.(next);
   };
 
   const trigger = triggerPresentation({ context, kind, compact, triggerLabel, triggerText });
+  const hasChoices = listHasChoices(listStatus, projects);
+  const query = search.trim().toLowerCase();
+  const visibleProjects = query ? projects.filter((project) =>
+    project.name.toLowerCase().includes(query) || project.repository?.toLowerCase().includes(query),
+  ) : projects;
 
   const choose = (slug: string) => {
     onSelect(slug);
@@ -258,38 +267,64 @@ export function ChatProjectContextPicker({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={contentRef}
           side="top"
           align="start"
           sideOffset={8}
+          collisionPadding={8}
           aria-label="Project context picker"
-          className="matrix-chat-composer-menu z-50 w-72 rounded-xl border p-1.5 shadow-xl"
-          style={{ borderColor: "var(--border-default)", background: "var(--bg-overlay)", ...(menuZIndex === undefined ? {} : { zIndex: menuZIndex }) }}
+          className="matrix-chat-composer-menu z-50 flex w-72 flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
+          style={{
+            borderColor: "var(--border-default)",
+            background: "var(--bg-overlay)",
+            maxHeight: "min(22rem, var(--radix-popover-content-available-height))",
+            maxWidth: "var(--radix-popover-content-available-width)",
+            zIndex: menuZIndex,
+          }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            if (!focusFirstOnOpen.current) return;
+            const target = focusFirstOnOpen.current ? optionRefs.current[0] : null;
             focusFirstOnOpen.current = false;
-            queueMicrotask(() => optionRefs.current[0]?.focus());
+            (target ?? contentRef.current)?.focus({ preventScroll: true });
           }}
         >
-          <div
-            role="listbox"
-            aria-label="Choose project context"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setOpen(false);
-              }
-            }}
-          >
-            {listHasChoices(listStatus, projects) ? (
-              <ProjectOptions projects={projects} context={context} optionRefs={optionRefs} onChoose={choose} />
-            ) : (
-              <ProjectListNotice listStatus={listStatus} onRetry={onRetry} onCreateProject={onCreateProject ? () => {
-                setOpen(false);
-                onCreateProject();
-              } : undefined} />
-            )}
-          </div>
+          {hasChoices ? (
+            <>
+              <input
+                type="search"
+                aria-label="Search projects"
+                placeholder="Search projects…"
+                value={search}
+                className="mb-1 h-8 w-full shrink-0 rounded-lg border border-[var(--border-subtle)] px-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--composer-focus,var(--accent))]"
+                onChange={(event) => {
+                  setSearch(event.currentTarget.value);
+                  if (listRef.current) listRef.current.scrollTop = 0;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowDown" || !optionRefs.current[0]) return;
+                  event.preventDefault();
+                  optionRefs.current[0].focus();
+                }}
+              />
+              {visibleProjects.length > 0 ? (
+                <div
+                  ref={listRef}
+                  role="listbox"
+                  aria-label="Choose project context"
+                  className="min-h-0 overflow-y-auto overscroll-contain"
+                >
+                  <ProjectOptions projects={visibleProjects} context={context} optionRefs={optionRefs} onChoose={choose} />
+                </div>
+              ) : (
+                <p role="status" className="px-2 py-2 text-xs text-[var(--text-tertiary)]">No matching projects.</p>
+              )}
+            </>
+          ) : (
+            <ProjectListNotice listStatus={listStatus} onRetry={onRetry} onCreateProject={onCreateProject ? () => {
+              setOpen(false);
+              onCreateProject();
+            } : undefined} />
+          )}
           {context ? <RemoveProjectContext onRemove={() => {
             onRemove();
             setOpen(false);

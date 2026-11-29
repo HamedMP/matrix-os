@@ -135,6 +135,42 @@ describe("shared Chat composer parts", () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a long project list scrollable and selects a search result by keyboard", async () => {
+    const onSelect = vi.fn();
+    const projects = Array.from({ length: 40 }, (_, i) => ({
+      slug: `project-${i}`, name: `Project ${i}`,
+    }));
+    render(<ChatProjectContextPicker context={null} projects={projects}
+      listStatus="ready" onSelect={onSelect} onRemove={vi.fn()} />);
+
+    const trigger = screen.getByRole("button", { name: "Add to project" });
+    fireEvent.click(trigger);
+    const search = await screen.findByRole("searchbox", { name: "Search projects" });
+    const dialog = screen.getByRole("dialog", { name: "Project context picker" });
+    const list = screen.getByRole("listbox", { name: "Choose project context" });
+    expect(dialog.style.maxHeight).toContain("--radix-popover-content-available-height");
+    expect(list).toHaveClass("overflow-y-auto");
+    expect(list).not.toContainElement(search);
+    expect(screen.getAllByRole("option")).toHaveLength(40);
+
+    fireEvent.change(search, { target: { value: "MISSING" } });
+    expect(screen.getByText("No matching projects.")).toBeInTheDocument();
+    expect(screen.queryByRole("option")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "  pRoJeCt 39 " } });
+    const result = screen.getByRole("option", { name: "Project 39, Scratch" });
+    expect(screen.getAllByRole("option")).toEqual([result]);
+    search.focus();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(result).toHaveFocus();
+    fireEvent.keyDown(result, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("project-39");
+
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("searchbox", { name: "Search projects" })).toHaveValue("");
+    expect(screen.getAllByRole("option")).toHaveLength(40);
+  });
+
   it("explains an empty, failed or disconnected project list", async () => {
     const onRetry = vi.fn();
     const props = { context: null, compact: true, triggerLabel: "Choose project for chat", projects: [], onSelect: vi.fn(), onRemove: vi.fn() };
