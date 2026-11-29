@@ -5,6 +5,7 @@ import { isOfficeError } from "../../errors.js";
 import { formatValue } from "../format/index.js";
 import { columnLabel } from "../workbook/a1.js";
 import type { JournalContext } from "./context.js";
+import { keptPartsMissing } from "./held.js";
 import { copyValue } from "./record.js";
 import { isStale } from "./revert.js";
 import type { AxisEntry, JournalChange, JournalEntry } from "./types.js";
@@ -34,8 +35,9 @@ function axisSummary(entry: AxisEntry): string {
 
 function viewOf(ctx: JournalContext, entry: JournalEntry): JournalChange {
   const proposal = ctx.store.proposals.get(entry.proposalId);
-  // A structural change that lost a cell or feature it rewrote cannot be rejected either.
-  const stale = isStale(ctx, entry) || ("lost" in entry && entry.lost);
+  // A structural change that lost a cell or feature it rewrote cannot be rejected either, nor one whose
+  // cells a later pending deletion holds until that one is rejected.
+  const stale = isStale(ctx, entry) || ("held" in entry && keptPartsMissing(entry));
   const base = {
     id: entry.id,
     proposalId: entry.proposalId,

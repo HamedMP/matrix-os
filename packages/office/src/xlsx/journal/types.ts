@@ -167,10 +167,23 @@ export interface AxisEntry extends EntryBase {
   /** For a deletion: the feature markup of other sheets it rewrote, before and after. Empty for an insertion. */
   linked: LinkedFeatures[];
   /**
-   * True when a cell or feature of another sheet that this change rewrote was deleted since (rows or columns
-   * removed there): what it held cannot be put back, so rejecting the change reports it stale.
+   * True when a cell or feature of another sheet that this change rewrote was deleted since by an edit that
+   * cannot be taken back (a plain edit, or a proposal that was accepted): what it held cannot be put back,
+   * so rejecting the change reports it stale.
    */
   lost: boolean;
+  /**
+   * What later pending deletions took of what this change keeps, as it was just before each of them. While
+   * one is pending this change cannot be rejected; rejecting it gives the parts back, accepting it loses them.
+   */
+  held: HeldParts[];
+}
+
+/** The kept cells and feature markup one pending deletion (`by`) took, in the coordinates before it. */
+export interface HeldParts {
+  by: string;
+  rewrites: RewriteRecord[];
+  linked: LinkedFeatures[];
 }
 
 export interface AddSheetEntry extends EntryBase {

@@ -138,9 +138,9 @@ function moveSheetFeatures(sheet: SheetModel, op: StructuralOp): void {
 /**
  * Moves the ranges of the features under a worksheet element (the sheet's
  * own, or kept markup wrapped in one) as {@link moveSheetFeatures} does.
- * Returns true when a feature lost all its cells and was removed.
+ * Returns true when a feature lost all its cells and was removed; each removed feature goes to `removedOut`.
  */
-export function moveFeatureRanges(root: XmlElement, op: StructuralOp): boolean {
+export function moveFeatureRanges(root: XmlElement, op: StructuralOp, removedOut?: XmlElement[]): boolean {
   let removed = false;
   const adjust = (element: XmlElement, attr: string): boolean => {
     const value = getAttr(element, attr);
@@ -148,6 +148,7 @@ export function moveFeatureRanges(root: XmlElement, op: StructuralOp): boolean {
     const moved = moveRangeList(value, op);
     if (moved === null) {
       removed = true;
+      removedOut?.push(element);
       return false;
     }
     if (moved !== value) setAttr(element, attr, moved);
@@ -177,6 +178,7 @@ export function moveFeatureRanges(root: XmlElement, op: StructuralOp): boolean {
       // The validation or format that owns the ranges has no cell left.
       const owner = ranges.parent;
       if (owner !== null && owner.kind === "element") {
+        removedOut?.push(owner);
         const list = owner.parent;
         remove(owner);
         if (list !== null && list.kind === "element" && getAttr(list, "count") !== null) {

@@ -9,6 +9,7 @@ import type { WorkbookInternals, WorkbookJournal } from "../workbook/internals.j
 import { boolAttr, kid } from "../workbook/xml-util.js";
 import { getAttr } from "../../xml/index.js";
 import type { JournalContext } from "./context.js";
+import { settleHeld } from "./held.js";
 import { parseJournal } from "./parse.js";
 import { writeJournalPart } from "./persist.js";
 import { onMutation } from "./record.js";
@@ -81,6 +82,8 @@ export class ChangeJournal implements WorkbookJournal {
       const cell = entry.kind === "cell";
       ctx.warnings.push({ code: "change_stale", changeId: entry.id, sheet: entry.sheet, row: cell ? entry.row : null, col: cell ? entry.col : null });
     }
+    // What a dropped (or missing) deletion held cannot come back.
+    settleHeld(ctx);
     ctx.store.prune(null);
   }
 

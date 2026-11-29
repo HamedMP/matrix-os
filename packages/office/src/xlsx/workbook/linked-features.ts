@@ -120,18 +120,31 @@ export function rewriteLinkedFeatures(linked: LinkedFeatures, rewrite: (text: st
   return before === linked.before && after === linked.after ? linked : { ...linked, before, after };
 }
 
+/** What {@link moveLinkedFeatures} returns. */
+export interface MovedLinkedFeatures {
+  linked: LinkedFeatures;
+  /** True when a feature lost all its cells. */
+  removed: boolean;
+  /** True when a removed feature is one the deletion changed: what it held cannot be put back. */
+  lost: boolean;
+}
+
 /**
  * Moves the ranges of the kept markup, before and after alike, as inserting or deleting rows or columns of
- * its own sheet moves the sheet's features, so that it still matches the sheet. `lost` is true when a feature
- * lost all its cells: what it held cannot be put back.
+ * its own sheet moves the sheet's features, so that it still matches the sheet. A feature the deletion left
+ * as it was reads the same before and after, so only a removed feature that differs counts as lost.
  */
-export function moveLinkedFeatures(linked: LinkedFeatures, op: StructuralOp): { linked: LinkedFeatures; lost: boolean } {
-  if (!readableLinkedFeatures(linked)) return { linked, lost: false };
-  let lost = false;
-  const apply = (elements: string[]): string[] => {
+export function moveLinkedFeatures(linked: LinkedFeatures, op: StructuralOp): MovedLinkedFeatures {
+  if (!readableLinkedFeatures(linked)) return { linked, removed: false, lost: false };
+  const apply = (elements: string[]): { kept: string[]; gone: string[] } => {
     const wrapper = parseMarkup(linked.ns, elements);
-    if (moveFeatureRanges(wrapper, op)) lost = true;
-    return featureElements(wrapper).map((element) => serializeXml(element));
+    const removed: XmlElement[] = [];
+    moveFeatureRanges(wrapper, op, removed);
+    return { kept: featureElements(wrapper).map((element) => serializeXml(element)), gone: removed.map((element) => serializeXml(element)) };
   };
-  return { linked: { ...linked, before: apply(linked.before), after: apply(linked.after) }, lost };
+  const before = apply(linked.before);
+  const after = apply(linked.after);
+  const removed = before.gone.length > 0 || after.gone.length > 0;
+  const lost = before.gone.length !== after.gone.length || before.gone.some((text, at) => text !== after.gone[at]);
+  return { linked: { ...linked, before: before.kept, after: after.kept }, removed, lost };
 }

@@ -6,13 +6,16 @@
  * that sheet, since those were made on top of it. A stale change (the
  * workbook no longer holds its recorded new content) is left pending and
  * reported instead of being reverted, and so is a structural change that
- * still has later changes on its sheet after the run.
+ * still has later changes on its sheet after the run, or whose kept cells a
+ * later deletion still pending holds: rejecting that one first gives them
+ * back, which the newest-first order of a run does.
  */
 
 import type { SheetCellRef } from "../../api/xlsx.js";
 import { OfficeError, isOfficeError } from "../../errors.js";
 import { bandIsEmpty, rangesMissing, sameRanges } from "./band.js";
 import { type JournalContext, sheetOrNull } from "./context.js";
+import { keptPartsMissing, settleHeld } from "./held.js";
 import { holds } from "./record.js";
 import { applyAxis, applyRemove, applyRename } from "./structure.js";
 import type { AxisEntry, JournalEntry, JournalResolveResult } from "./types.js";
@@ -62,6 +65,7 @@ function recalc(ctx: JournalContext): void {
 export function acceptEntries(ctx: JournalContext, ids: readonly string[] | "all"): JournalResolveResult {
   const targets = resolveTargets(ctx, ids);
   for (const entry of targets) ctx.store.remove(entry);
+  settleHeld(ctx);
   ctx.store.prune(ctx.open);
   recalc(ctx);
   return { resolvedIds: targets.map((entry) => entry.id), restored: [], stale: [] };
@@ -99,8 +103,9 @@ function attempt(ctx: JournalContext, entry: JournalEntry, run: () => void): boo
 
 function revertAxis(ctx: JournalContext, entry: AxisEntry, restored: SheetCellRef[]): boolean {
   const { workbook, internals } = ctx;
-  // A cell or feature it rewrote was deleted since: the change cannot be taken back whole.
-  if (entry.lost) return false;
+  // A cell or feature it rewrote was deleted since: the change cannot be taken back whole, at least not
+  // before the later deletion that holds it is rejected.
+  if (keptPartsMissing(entry)) return false;
   const axis = axisOf(entry);
   const insert = isInsert(entry);
   const toOriginal = (sheet: string, row: number, col: number): { row: number; col: number } => {
@@ -126,7 +131,7 @@ function revertAxis(ctx: JournalContext, entry: AxisEntry, restored: SheetCellRe
   if (!entry.linked.every((linked) => internals.readableLinkedFeatures(linked))) return false;
   // Other sheets' features are put back only where they still hold what the deletion left.
   const linked = entry.linked.filter((record) => internals.holdsLinkedFeatures(record));
-  const ok = attempt(ctx, entry, () => applyAxis(ctx, entry.sheet, axis, entry.index, insert ? -entry.count : entry.count));
+  const ok = attempt(ctx, entry, () => applyAxis(ctx, entry.sheet, axis, entry.index, insert ? -entry.count : entry.count, null, entry.id));
   if (!ok) return false;
   if (merges !== null) {
     const now = workbook.getSheet(entry.sheet).mergedRanges;
@@ -187,6 +192,7 @@ export function rejectEntries(ctx: JournalContext, ids: readonly string[] | "all
   } finally {
     ctx.suppress--;
   }
+  settleHeld(ctx);
   ctx.store.prune(ctx.open);
   recalc(ctx);
   return { resolvedIds, restored, stale };

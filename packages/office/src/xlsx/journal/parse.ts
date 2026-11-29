@@ -10,11 +10,13 @@ import type { FormulaErrorCode } from "../../api/formula.js";
 import type { CellRange, CellValue } from "../../api/xlsx.js";
 import { MAX_COLS, MAX_ROWS } from "../workbook/a1.js";
 import type { RawCell } from "../workbook/internals.js";
+import { type LinkedFeatures, MAX_LINKED_SHEETS } from "../workbook/linked-features.js";
 import { features, linkedFeatures } from "./parse-features.js";
 import { FormatError, fail, int, list, obj, text } from "./parse-util.js";
 import {
   type AxisEntry,
   type BandSnapshot,
+  type HeldParts,
   JOURNAL_FORMAT_VERSION,
   type JournalData,
   type JournalEntry,
@@ -132,7 +134,30 @@ function names(value: unknown): NameRewrite[] {
   });
 }
 
-function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "index" | "count" | "snapshot" | "rewrites" | "names" | "merges" | "features" | "linked" | "lost">, kind: AxisEntry["kind"]): AxisEntry {
+/**
+ * The kept parts later deletions hold, written only when there are some. Their markup shares one budget with
+ * the entry's own `linked` markup, and their cells count toward {@link MAX_REWRITES} with its own rewrites.
+ */
+function heldParts(o: Record<string, unknown>, kept: RewriteRecord[] | null, isDelete: boolean): { linked: LinkedFeatures[]; held: HeldParts[] } {
+  const ownLinked = o.linked === undefined || !isDelete ? [] : list(o.linked, MAX_LINKED_SHEETS);
+  const raw = o.held === undefined ? [] : list(o.held, MAX_LINKED_SHEETS).map(obj);
+  const heldLinked = raw.map((parts) => list(parts.linked, MAX_LINKED_SHEETS));
+  const all = linkedFeatures([...ownLinked, ...heldLinked.flat()], sheetId);
+  let next = ownLinked.length;
+  let cells = kept?.length ?? 0;
+  const held = raw.map((parts, at) => {
+    const records = rewrites(parts.rewrites) ?? fail();
+    cells += records.length;
+    if (cells > MAX_REWRITES) fail();
+    const linked = all.slice(next, next + heldLinked[at]!.length);
+    next += heldLinked[at]!.length;
+    if (records.length === 0 && linked.length === 0) fail();
+    return { by: id(parts.by, "c"), rewrites: records, linked };
+  });
+  return { linked: all.slice(0, ownLinked.length), held };
+}
+
+function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "index" | "count" | "snapshot" | "rewrites" | "names" | "merges" | "features" | "linked" | "lost" | "held">, kind: AxisEntry["kind"]): AxisEntry {
   const limit = kind === "insertRows" || kind === "deleteRows" ? MAX_ROWS : MAX_COLS;
   const index = int(o.index, 0, limit - 1);
   const count = int(o.count, 1, limit - index);
@@ -146,12 +171,13 @@ function axisEntry(o: Record<string, unknown>, base: Omit<AxisEntry, "kind" | "i
   }
   // A journal written before deletions kept the features of the sheet has no such field.
   const kept = o.features === undefined || !isDelete ? null : features(o.features);
-  // Written only when a deletion rewrote other sheets' features.
-  const linked = o.linked === undefined || !isDelete ? [] : linkedFeatures(o.linked, sheetId);
   // Written only when something the change rewrote was deleted since.
   if (o.lost !== undefined && o.lost !== true) fail();
   const lost = o.lost === true;
-  return { ...base, kind, index, count, snapshot: shot, rewrites: rewrites(o.rewrites), names: names(o.names), merges, features: kept, linked, lost };
+  const own = rewrites(o.rewrites);
+  // `linked` is written only when a deletion rewrote other sheets' features.
+  const { linked, held } = heldParts(o, own, isDelete);
+  return { ...base, kind, index, count, snapshot: shot, rewrites: own, names: names(o.names), merges, features: kept, linked, lost, held };
 }
 
 function entry(value: unknown): JournalEntry {

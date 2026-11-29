@@ -12,9 +12,10 @@
 import type { DefinedName, SheetId, SheetInfo, Workbook } from "../../api/xlsx.js";
 import { OfficeError } from "../../errors.js";
 import { MAX_COLS, MAX_ROWS } from "../workbook/a1.js";
-import { type StructuralOp, movePoint, rewriteForRemoval, rewriteForRename, rewriteForStructure } from "../workbook/refs-rewrite.js";
+import { type StructuralOp, rewriteForRemoval, rewriteForRename, rewriteForStructure } from "../workbook/refs-rewrite.js";
 import { type Axis, captureBand, sameRanges } from "./band.js";
 import { type JournalContext, type OriginalMethods, isActive } from "./context.js";
+import { moveKeptPositions, releaseHeld } from "./held.js";
 import { readableEntry } from "./parse.js";
 import { entryJson } from "./persist.js";
 import { rejectEntries } from "./revert.js";
@@ -33,7 +34,7 @@ import {
  * every pending cell change; the formulas and defined names a pending
  * structural change rewrote, both versions, so that they still match the
  * workbook and come back right; and the cells and feature formulas a pending
- * deletion took. `owner` is the sheet whose unqualified references a text
+ * deletion took, also those a later pending deletion holds. `owner` is the sheet whose unqualified references a text
  * resolves on, null for a global name.
  */
 function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, owner: SheetId | null) => string): void {
@@ -56,6 +57,11 @@ function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, owner: 
       const after = rewrite(n.after, n.scope);
       return before === n.before && after === n.after ? n : { ...n, before, after };
     });
+    entry.held = entry.held.map((parts) => ({
+      ...parts,
+      rewrites: parts.rewrites.map((r) => ({ ...r, before: rewrite(r.before, r.sheet), after: rewrite(r.after, r.sheet) })),
+      linked: parts.linked.map((linked) => ctx.internals.rewriteLinkedFeatures(linked, (text) => rewrite(text, linked.sheet))),
+    }));
     if (entry.kind === "deleteRows" || entry.kind === "deleteColumns") {
       for (const cell of entry.snapshot?.cells ?? []) {
         if (cell.raw.formula === null) continue;
@@ -69,46 +75,27 @@ function rewriteOldFormulas(ctx: JournalContext, rewrite: (text: string, owner: 
 }
 
 /**
- * Moves what pending structural changes keep by position on `sheet` (the
- * cells whose formulas they rewrote, the feature markup of the sheet) as the
- * rows or columns of `op` moved the sheet. A position that was deleted marks
- * its change as lost. The sheet's own pending changes cannot exist here: a
- * sheet with pending changes refuses structural edits.
+ * Inserts (`count` above 0) or deletes rows or columns through the workbook's own method. `holder` is the
+ * pending deletion being proposed, which holds the kept positions it deletes; `releasing` is the pending
+ * deletion being rejected, whose held positions come back.
  */
-function moveKeptPositions(ctx: JournalContext, sheet: SheetId, op: StructuralOp): void {
-  for (const entry of ctx.store.entries.values()) {
-    if (entry.kind === "cell" || entry.kind === "addSheet" || entry.kind === "renameSheet") continue;
-    if (entry.rewrites !== null && entry.rewrites.some((r) => r.sheet === sheet)) {
-      const kept = [];
-      for (const r of entry.rewrites) {
-        if (r.sheet !== sheet) {
-          kept.push(r);
-          continue;
-        }
-        const at = movePoint(op.axis === "row" ? r.row : r.col, op);
-        if (at < 0) entry.lost = true;
-        else kept.push(op.axis === "row" ? { ...r, row: at } : { ...r, col: at });
-      }
-      entry.rewrites = kept;
-    }
-    entry.linked = entry.linked.map((record) => {
-      if (record.sheet !== sheet) return record;
-      const moved = ctx.internals.moveLinkedFeatures(record, op.axis, op.index, op.count);
-      if (moved.lost) entry.lost = true;
-      return moved.linked;
-    });
-  }
-}
-
-/** Inserts (`count` above 0) or deletes rows or columns through the workbook's own method. */
-export function applyAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: number, count: number): void {
+export function applyAxis(
+  ctx: JournalContext,
+  sheet: SheetId,
+  axis: Axis,
+  index: number,
+  count: number,
+  holder: string | null = null,
+  releasing: string | null = null,
+): void {
   const key = ctx.workbook.getSheet(sheet).name.toLowerCase();
   const o = ctx.original;
   if (axis === "row") (count > 0 ? o.insertRows : o.deleteRows)(sheet, index, Math.abs(count));
   else (count > 0 ? o.insertColumns : o.deleteColumns)(sheet, index, Math.abs(count));
   const op: StructuralOp = { axis, index, count };
   rewriteOldFormulas(ctx, (text, owner) => rewriteForStructure(text, owner === sheet, key, op));
-  moveKeptPositions(ctx, sheet, op);
+  moveKeptPositions(ctx, sheet, op, holder);
+  if (releasing !== null) releaseHeld(ctx, releasing);
 }
 
 export function applyRename(ctx: JournalContext, sheet: SheetId, name: string): void {
@@ -182,6 +169,7 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
     features,
     linked,
     lost: false,
+    held: [],
   };
   if (info.mergedRanges.length > MAX_KEPT_MERGES || namesBefore.length > MAX_KEPT_NAMES || !readableEntry(entryJson(before))) {
     throw unkeepable();
@@ -192,11 +180,13 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
       details: { maxRewrites: MAX_REWRITES },
     });
   }
+  // Taken before the edit: a deletion holds, under its id, the kept positions of earlier changes it deletes.
+  const ids = ctx.store.nextIds();
   ctx.capture = [];
   ctx.captureOverflow = false;
   let rewrites;
   try {
-    applyAxis(ctx, sheet, axis, index, sign * count);
+    applyAxis(ctx, sheet, axis, index, sign * count, sign < 0 ? ids.id : null);
   } finally {
     rewrites = ctx.captureOverflow ? null : ctx.capture;
     ctx.capture = null;
@@ -205,7 +195,7 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
   const mergesAfter = workbook.getSheet(sheet).mergedRanges;
   const entry: AxisEntry = {
     kind,
-    ...ctx.store.nextIds(),
+    ...ids,
     proposalId: ctx.open as string,
     sheet,
     index,
@@ -217,6 +207,7 @@ function proposeAxis(ctx: JournalContext, sheet: SheetId, axis: Axis, index: num
     features,
     linked,
     lost: false,
+    held: [],
   };
   ctx.store.add(entry);
   // Rewritten formulas and names can come out longer than a journal holds: the edit is then taken back.

@@ -23,7 +23,7 @@ import type {
 import type { XmlDocument } from "../../api/xml.js";
 import { OfficeError } from "../../errors.js";
 import type { SheetFeatureState } from "./features.js";
-import type { LinkedFeatures } from "./linked-features.js";
+import type { LinkedFeatures, MovedLinkedFeatures } from "./linked-features.js";
 
 /** The content of a cell that an edit can change. */
 export interface RawCell {
@@ -162,9 +162,10 @@ export interface WorkbookInternals {
   rewriteLinkedFeatures(linked: LinkedFeatures, rewrite: (text: string) => string): LinkedFeatures;
   /**
    * Moves the ranges of the kept markup as inserting (`count` above 0) or deleting (`count` below 0) rows or
-   * columns of its sheet moves the sheet's features. `lost` is true when a feature lost all its cells.
+   * columns of its sheet moves the sheet's features. `removed` is true when a feature lost all its cells,
+   * `lost` when such a feature is one the deletion changed.
    */
-  moveLinkedFeatures(linked: LinkedFeatures, axis: "row" | "col", index: number, count: number): { linked: LinkedFeatures; lost: boolean };
+  moveLinkedFeatures(linked: LinkedFeatures, axis: "row" | "col", index: number, count: number): MovedLinkedFeatures;
 
   /** Attaches the journal that serves the proposal methods of the workbook. */
   setJournal(journal: WorkbookJournal | null): void;
