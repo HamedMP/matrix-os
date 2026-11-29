@@ -133,7 +133,7 @@ function TaskForm({ action, profiles, current, pending, onSubmit, onCancel }: {
       ? <div className="flex items-center gap-2 text-[13px]">
           <span style={textSecondary}>{copy.label}</span>
           <ChatComposerSelect label="Assign to profile" value={value} menuSide="bottom" menuZIndex={POPOVER_LAYER} onChange={setValue}
-            options={[{ value: POOL, label: "Anyone (pool)" }, ...profiles.map((profile) => ({ value: profile, label: profile }))]} />
+            options={[{ value: POOL, label: "Anyone (pool)" }, ...[...new Set([...profiles, ...(current ? [current] : [])])].map((profile) => ({ value: profile, label: profile }))]} />
         </div>
       : <label className="flex flex-col gap-1 text-xs" style={textSecondary}>
           {copy.label}

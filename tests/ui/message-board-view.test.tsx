@@ -240,3 +240,20 @@ describe("MessageBoard composer mentions", () => {
     expect((text as HTMLTextAreaElement).value).toMatch(/^@\S+ $/);
   });
 });
+
+describe("MessageBoard task assignment", () => {
+  // Fault detected (review): a task assigned to a profile that never posted offered no choice, and
+  // Assign re-sent that profile, so it could not be returned to the pool from the viewer.
+  it("can return a task assigned to an unknown profile to the pool", async () => {
+    const { runtime, as } = live;
+    const task = await runtime.tasks.create(as(OWNER), undefined, { channel: "dev", text: "For a ghost", forProfile: "ghost" });
+    render(<MessageBoard client={live.client} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^For a ghost/ }));
+    const panel = await screen.findByRole("region", { name: "Board task" });
+    fireEvent.click(within(panel).getByRole("button", { name: /^Assign/ }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Assign to profile" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Anyone (pool)" }));
+    fireEvent.click(within(panel).getAllByRole("button", { name: "Assign" }).at(-1)!);
+    await waitFor(async () => expect((await runtime.service.getThread(as(OWNER), undefined, task.root.id)).task?.assignedProfile).toBeNull());
+  });
+});
