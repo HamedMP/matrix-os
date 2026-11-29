@@ -52,7 +52,7 @@ const DEFAULT_MAX_LIVE = 3;
 const EMBED_SNAPSHOT_TIMEOUT_MS = 400;
 const SAFE_SLUG = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 
-/** Persistent per-app session partition, shared by embedded and installed-app views of one app. */
+/** Persistent per-app session partition for embedded app views (installed apps use installed-app partitions). */
 export function appEmbedPartition(slug: string | null): string {
   if (!slug || !SAFE_SLUG.test(slug)) {
     throw new Error("invalid app slug for embed partition");

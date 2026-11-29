@@ -4,10 +4,16 @@ import { INSTALLED_APP_ACTION_URLS } from "@desktop/main/installed-apps/state-pa
 import { NativeAppOpenError } from "@desktop/main/embeds/native-app-open";
 import type { InstalledAppRecord } from "@desktop/main/installed-apps/record";
 import type { AppLaunchResult } from "@desktop/main/embeds/app-launch";
+import { installedAppAccountScope } from "@desktop/main/installed-apps/account-scope";
+
+type Status = { signedIn: boolean; runtimeSlot: string; authGeneration: number; platformHost: string; userId?: string };
+const ALICE = { platformHost: "https://app.matrix-os.com", userId: "user_alice" };
+const signedIn = (overrides: Partial<Status> = {}): Status => ({ signedIn: true, runtimeSlot: "primary", authGeneration: 3, ...ALICE, ...overrides });
+const signedOut = (authGeneration: number): Status => ({ signedIn: false, runtimeSlot: "primary", authGeneration, platformHost: ALICE.platformHost });
 
 const RECORD: InstalledAppRecord = {
   installId: "6f1c2a4e-2b7d-4c1a-9f3e-1a2b3c4d5e6f",
-  appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name: "Notes",
+  appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: installedAppAccountScope(signedIn())!, name: "Notes",
   iconSha256: "a".repeat(64), bundlePath: null, cdHashes: [], createdAt: "2026-11-27T10:00:00.000Z",
 };
 const TARGET = { slug: "notes", name: "Notes", appIdentity: "notes" };
@@ -16,12 +22,12 @@ const LAUNCH_URL = "https://gateway.test/apps/notes/?launch=abc";
 const flush = async () => { for (let index = 0; index < 10; index += 1) await Promise.resolve(); };
 
 function setup(overrides: {
-  status?: { signedIn: boolean; runtimeSlot: string; authGeneration: number };
+  status?: Status;
   resolveApp?: () => Promise<typeof TARGET>;
   launch?: () => Promise<AppLaunchResult>;
   loadUrl?: () => Promise<void>;
 } = {}) {
-  let status = overrides.status ?? { signedIn: true, runtimeSlot: "primary", authGeneration: 3 };
+  let status = overrides.status ?? signedIn();
   const shown: string[] = [];
   const window = {
     setTitle: vi.fn(),
@@ -72,8 +78,10 @@ describe("installed app window host", () => {
   });
 
   it.each([
-    ["signed out", { status: { signedIn: false, runtimeSlot: "primary", authGeneration: 3 } }, "signed-out"],
-    ["installed from another Matrix computer", { status: { signedIn: true, runtimeSlot: "work", authGeneration: 3 } }, "missing"],
+    ["signed out", { status: signedOut(3) }, "signed-out"],
+    ["installed from another Matrix computer", { status: signedIn({ runtimeSlot: "work", authGeneration: 3 }) }, "missing"],
+    ["installed by another account whose catalog has the same app", { status: signedIn({ userId: "user_bob" }) }, "missing"],
+    ["installed by the same account on another Matrix platform", { status: signedIn({ platformHost: "https://staging.matrix-os.com" }) }, "missing"],
     ["deleted from the catalog", { resolveApp: async () => { throw new NativeAppOpenError("not-found", "installed app unavailable"); } }, "missing"],
     ["replaced by a different app under the same slug", { resolveApp: async () => ({ ...TARGET, appIdentity: "projects/notes" }) }, "missing"],
     ["a catalog that rejects the session", { resolveApp: async () => { throw new NativeAppOpenError("auth-required", "x"); } }, "signed-out"],
@@ -91,7 +99,7 @@ describe("installed app window host", () => {
   });
 
   it("does not call the catalog while signed out", async () => {
-    const { host, resolveApp } = setup({ status: { signedIn: false, runtimeSlot: "primary", authGeneration: 1 } });
+    const { host, resolveApp } = setup({ status: signedOut(1) });
     await host.load();
     expect(resolveApp).not.toHaveBeenCalled();
   });
@@ -133,7 +141,7 @@ describe("installed app window host", () => {
   });
 
   it("focuses Matrix from the signed-out state and treats other URLs as not ours", async () => {
-    const { host, focusMain } = setup({ status: { signedIn: false, runtimeSlot: "primary", authGeneration: 1 } });
+    const { host, focusMain } = setup({ status: signedOut(1) });
     await host.load();
     expect(host.handleNavigation(INSTALLED_APP_ACTION_URLS.openMatrix)).toBe(true);
     expect(focusMain).toHaveBeenCalledOnce();
@@ -158,19 +166,40 @@ describe("installed app window host", () => {
   it("closes an open app when the session changes and reloads a signed-out window after sign-in", async () => {
     const open = setup();
     await open.host.load();
-    open.host.authChanged({ signedIn: true, runtimeSlot: "primary", authGeneration: 3 });
+    open.host.authChanged(signedIn({ runtimeSlot: "primary", authGeneration: 3 }));
     expect(open.window.close).not.toHaveBeenCalled();
-    open.host.authChanged({ signedIn: true, runtimeSlot: "work", authGeneration: 4 });
+    open.host.authChanged(signedIn({ runtimeSlot: "work", authGeneration: 4 }));
     expect(open.window.close).toHaveBeenCalledOnce();
 
-    const signedOut = setup({ status: { signedIn: false, runtimeSlot: "primary", authGeneration: 1 } });
-    await signedOut.host.load();
-    signedOut.setStatus({ signedIn: true, runtimeSlot: "primary", authGeneration: 2 });
-    signedOut.host.authChanged({ signedIn: true, runtimeSlot: "primary", authGeneration: 2 });
+    const waiting = setup({ status: signedOut(1) });
+    await waiting.host.load();
+    waiting.setStatus(signedIn({ runtimeSlot: "primary", authGeneration: 2 }));
+    waiting.host.authChanged(signedIn({ runtimeSlot: "primary", authGeneration: 2 }));
     await flush();
     await flush();
-    expect(signedOut.window.close).not.toHaveBeenCalled();
-    expect(signedOut.views).toHaveLength(1);
+    expect(waiting.window.close).not.toHaveBeenCalled();
+    expect(waiting.views).toHaveLength(1);
+  });
+
+  it("never opens the previous account's app after an account switch, even when the new catalog has the same slug", async () => {
+    const { host, window, shown, views, resolveApp, launch, setStatus } = setup();
+    await host.load();
+    views[0]!.onState("ready");
+    const bob = signedIn({ userId: "user_bob", authGeneration: 4 });
+    setStatus(bob);
+    host.authChanged(bob);
+    expect(window.close).toHaveBeenCalledOnce();
+
+    // A shortcut or Dock click after the switch reopens the same install record.
+    const reopened = setup({ status: bob });
+    await reopened.host.load();
+    expect(reopened.shown.at(-1)).toBe("missing");
+    expect(reopened.resolveApp).not.toHaveBeenCalled();
+    expect(reopened.launch).not.toHaveBeenCalled();
+    expect(reopened.views).toHaveLength(0);
+    expect(resolveApp).toHaveBeenCalledOnce();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(shown).toEqual(["loading"]);
   });
 
   it("resizes the app view with the window and tears it down on dispose", async () => {

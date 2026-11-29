@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import { startStubGateway, type StubGateway } from "./fixtures/stub-gateway";
 import { closeElectronApp } from "./fixtures/close-electron";
+import { installedAppAccountScope } from "../../../desktop/src/main/installed-apps/account-scope";
 
 const root = resolve(import.meta.dirname, "../../..");
 const hasDesktopBuild = existsSync(join(root, "desktop/out/main/index.js"));
@@ -17,8 +18,10 @@ const executablePath = createRequire(join(root, "desktop/package.json"))("electr
 
 const NOTES_ID = "6f1c2a4e-2b7d-4c1a-9f3e-1a2b3c4d5e6f";
 const GONE_ID = "0b6f7c8d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
-const record = (installId: string, slug: string, name: string) => ({
+// Installed by the stub gateway's signed-in account on its primary computer.
+const record = (installId: string, slug: string, name: string, platformHost: string) => ({
   installId, appIdentity: slug, slug, runtimeSlot: "primary", name,
+  accountScope: installedAppAccountScope({ signedIn: true, platformHost, userId: "user-1", runtimeSlot: "primary" }),
   iconSha256: "a".repeat(64), bundlePath: null, cdHashes: [], createdAt: "2026-11-27T10:00:00.000Z",
 });
 
@@ -58,7 +61,7 @@ suite("Electron Desktop installed app windows", () => {
     gateway = await startStubGateway({ installedApp: { slug: "notes", title: "Notes" } });
     profile = mkdtempSync(join(tmpdir(), "matrix-installed-app-"));
     writeFileSync(join(profile, "installed-apps.json"), JSON.stringify({
-      version: 1, records: [record(NOTES_ID, "notes", "Notes"), record(GONE_ID, "gone", "Gone")],
+      version: 1, records: [record(NOTES_ID, "notes", "Notes", gateway.url), record(GONE_ID, "gone", "Gone", gateway.url)],
     }));
     // Cold start with the link in argv, as Windows and Linux deliver it, before signing in.
     app = await _electron.launch({

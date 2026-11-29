@@ -13,6 +13,7 @@ const input = (overrides: Record<string, unknown> = {}) => ({
   appIdentity: "notes",
   slug: "notes",
   runtimeSlot: "primary",
+  accountScope: "b".repeat(64),
   name: "Notes",
   iconSha256: ICON,
   bundlePath: null,

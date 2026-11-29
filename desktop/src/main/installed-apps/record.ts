@@ -2,6 +2,7 @@
 // (spec 2711). It lives only on this device and never carries a credential.
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { ACCOUNT_SCOPE_PATTERN } from "./account-scope";
 
 export const MAX_INSTALLED_APPS = 64;
 
@@ -19,6 +20,8 @@ export const InstalledAppRecordSchema = z.strictObject({
   appIdentity: AppIdentitySchema,
   slug: InstalledAppSlugSchema,
   runtimeSlot: z.string().min(1).max(64),
+  /** The account and computer that installed it (see account-scope.ts). */
+  accountScope: z.string().regex(ACCOUNT_SCOPE_PATTERN),
   name: z.string().trim().min(1).max(128),
   iconSha256: Sha256HexSchema,
   /** Absolute bundle or shortcut path, written by the platform installer (later layers). */

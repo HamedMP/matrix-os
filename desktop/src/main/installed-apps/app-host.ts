@@ -7,13 +7,12 @@ import { nativeBrowserProduct } from "../../shared/browser-products";
 import type { AppLaunchResult } from "../embeds/app-launch";
 import { NativeAppOpenError } from "../embeds/native-app-open";
 import type { InstalledAppRecord } from "./record";
+import { installedAppAccountScope, type InstalledAppAccount } from "./account-scope";
 import { installedAppAction, type InstalledAppStateKind } from "./state-page";
 
 export type InstalledAppHostState = InstalledAppStateKind | "open";
 
-export interface InstalledAppAuthSnapshot {
-  signedIn: boolean;
-  runtimeSlot: string;
+export interface InstalledAppAuthSnapshot extends InstalledAppAccount {
   authGeneration: number;
 }
 
@@ -51,8 +50,9 @@ function logFailure(label: string, error: unknown): void {
 async function resolveInstalledApp(options: InstalledAppHostOptions, status: InstalledAppAuthSnapshot): Promise<Resolution> {
   const { record } = options;
   if (!status.signedIn) return { kind: "signed-out" };
-  // Installs belong to one Matrix computer; another runtime's catalog must not be consulted.
-  if (status.runtimeSlot !== record.runtimeSlot) return { kind: "missing" };
+  // Installs belong to one account on one Matrix computer. Another account's or
+  // computer's catalog must not be consulted, even when it lists the same slug.
+  if (installedAppAccountScope(status) !== record.accountScope) return { kind: "missing" };
   let target: NativeAppOpenTarget;
   try {
     target = await options.resolveApp({ name: record.name, path: `matrix-app:${record.slug}` });

@@ -35,7 +35,7 @@ function record(overrides: Partial<InstalledAppRecord> = {}): InstalledAppRecord
   const suffix = counter.toString(16).padStart(12, "0");
   return {
     installId: `6f1c2a4e-2b7d-4c1a-9f3e-${suffix}`,
-    appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name: "Notes",
+    appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name: "Notes",
     iconSha256: "a".repeat(64), bundlePath: null, cdHashes: [], createdAt: "2026-11-27T10:00:00.000Z",
     ...overrides,
   };
