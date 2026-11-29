@@ -688,16 +688,27 @@ jobs:
             echo "$secret_name must have an enabled latest version." >&2
             exit 1
           fi
+          # The runtime identity needs a grant on this secret, or an unconditional
+          # project-level secretAccessor. Read the project policy only without a direct grant.
+          runtime_member="serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}"
           accessor_member="$(
             gcloud secrets get-iam-policy "$secret_name" \
               --project "$GCP_PROJECT_ID" \
               --flatten='bindings[].members' \
-              --filter="bindings.role:roles/secretmanager.secretAccessor AND bindings.members:serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" \
+              --filter="bindings.role:roles/secretmanager.secretAccessor AND bindings.members:${runtime_member}" \
               --format='value(bindings.members)' \
               | head -1
           )"
-          if [ "$accessor_member" != "serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" ]; then
-            echo "$secret_name must grant roles/secretmanager.secretAccessor to ${CLOUD_RUN_SERVICE_ACCOUNT}" >&2
+          project_grants=0
+          if [ "$accessor_member" != "$runtime_member" ]; then
+            project_grants="$(
+              gcloud projects get-iam-policy "$GCP_PROJECT_ID" --format=json \
+                | jq --arg member "$runtime_member" \
+                  '[.bindings[] | select(.role == "roles/secretmanager.secretAccessor" and .condition == null and (.members | index($member)))] | length'
+            )"
+          fi
+          if [ "$accessor_member" != "$runtime_member" ] && [ "$project_grants" = "0" ]; then
+            echo "$secret_name must be readable by the Cloud Run runtime identity (${CLOUD_RUN_SERVICE_ACCOUNT})." >&2
             exit 1
           fi
 

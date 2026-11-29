@@ -227,3 +227,55 @@ describe('Cloud Run wiring', () => {
     expect(workflow).not.toContain('vars.POSTHOG_FEATURE_FLAGS_SECURE_API_KEY');
   });
 });
+
+describe('Cloud Run feature-flags secret preflight', () => {
+  async function runPreflight(projectPolicy: unknown, secretGrant: string) {
+    const { readFile, mkdtemp, writeFile, chmod, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { spawnSync } = await import('node:child_process');
+    const workflow = await readFile(new URL('../../.github/workflows/platform-cloud-run.yml', import.meta.url), 'utf8');
+    const step = workflow.split('- name: Verify opted-in PostHog feature flags secret\n')[1];
+    const body = step.split(/\n\s+- name: /)[0].replace(/^\s+run: \|\n/, '');
+    const script = body.split('\n').map((line) => line.replace(/^ {10}/, '')).join('\n');
+    const dir = await mkdtemp(join(tmpdir(), 'flags-preflight-'));
+    try {
+      await writeFile(join(dir, 'gcloud'), `#!/usr/bin/env bash
+case "$1 $2" in
+  "secrets describe") exit 0 ;;
+  "secrets versions") echo ENABLED ;;
+  "secrets get-iam-policy") printf '%s\\n' "$SECRET_GRANT" ;;
+  "projects get-iam-policy") printf '%s\\n' "$PROJECT_POLICY" ;;
+  *) echo "unexpected gcloud $*" >&2; exit 9 ;;
+esac
+`);
+      await chmod(join(dir, 'gcloud'), 0o755);
+      return spawnSync('bash', ['-c', script], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, POSTHOG_SERVER_FLAGS_ENABLED: 'true',
+          GCP_PROJECT_ID: 'p', CLOUD_RUN_SERVICE_ACCOUNT: 'run@p.iam.gserviceaccount.com',
+          SECRET_GRANT: secretGrant, PROJECT_POLICY: JSON.stringify(projectPolicy) },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const member = 'serviceAccount:run@p.iam.gserviceaccount.com';
+  const accessor = 'roles/secretmanager.secretAccessor';
+
+  it('accepts a runtime identity with an unconditional project-level secretAccessor grant', async () => {
+    const result = await runPreflight({ bindings: [{ role: accessor, members: [member] }] }, '');
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it('accepts a direct grant on the secret', async () => {
+    expect((await runPreflight({ bindings: [] }, member)).status).toBe(0);
+  });
+
+  it('rejects a runtime identity whose only project grant is conditional', async () => {
+    const result = await runPreflight({ bindings: [{ role: accessor, members: [member], condition: { expression: 'x' } }] }, '');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('posthog-feature-flags-secure-api-key');
+  });
+});
