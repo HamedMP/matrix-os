@@ -26,8 +26,11 @@ export function SourceChatRoutines({ client, chat, ordinary, revision, identity,
   identity?: unknown;
 } & Pick<ComponentProps<typeof ConversationTranscript>, "turns" | "callbacks" | "projectSetup">) {
   const eligible = routineOriginChatEligible({ chat, ordinary, fresh: true });
+  // Eligibility invalidates private data, but is not a new owner/Computer
+  // authority and must not reset the source-read rate-limit budget.
+  const authority = useMemo(() => ({ client, chatId: chat.id, identity }), [client, chat.id, identity]);
   const scope = useMemo(() => ({ client, chatId: chat.id, eligible, identity }), [client, chat.id, eligible, identity]);
-  const state = useRoutineOrigin({ client: client?.bots?.routineOrigin, chatId: chat.id, eligible, revision, identity: scope });
+  const state = useRoutineOrigin({ client: client?.bots?.routineOrigin, chatId: chat.id, eligible, revision, identity: authority });
   const lifetime = useRef<{ scope: typeof scope; controller: AbortController } | null>(null);
   useLayoutEffect(() => {
     const controller = new AbortController();

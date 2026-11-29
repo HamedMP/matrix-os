@@ -22,6 +22,17 @@ const view = (pending = true) => ({ sourceChatId: CHAT, pending: pending ? [{ so
   deliveries: [], deliveryPending: false, hasMore: false });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it.each([503, 429, 404])("shows an actionable error when an explicit browser review cannot load (%s)", async status => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({}, { status }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<RoutineOriginCompletion chatId={CHAT} interactionId={INTERACTION} getToken={async () => null} identity="synthetic-owner"/>);
+  expect((await screen.findByRole("alert")).textContent).toContain("Scheduled task status could not be confirmed");
+  expect(screen.getByRole("button", { name: "Refresh scheduled tasks" })).toBeTruthy();
+  expect(screen.queryByText("Loading scheduled task review…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve schedule" })).toBeNull();
+  expect(fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+});
+
 /** Only the network response is controlled. Production creates the real
  * AbortSignal/deadline and the shared strict parser consumes the real Response. */
 function delayed(init: RequestInit | undefined, body: unknown, delayMs?: number): Promise<Response> {

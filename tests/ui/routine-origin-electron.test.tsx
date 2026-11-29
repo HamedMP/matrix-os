@@ -25,6 +25,24 @@ it("keeps ordinary Electron scheduling conversational without a persistent creat
  render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} {...transcript}/>);await waitFor(()=>expect(get).toHaveBeenCalled());
  expect(screen.queryByRole("button",{name:"Persistent task"})).toBeNull();expect(desktopHandoff.destination).not.toHaveBeenCalled();
 });
+it("keeps the Electron source-read cooldown when the same Chat temporarily loses eligibility", async () => {
+ const { SourceChatRoutines } = await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");
+ const { chat, client, get } = fixture();
+ get.mockRejectedValueOnce(Object.assign(new Error("limited"), { httpStatus: 429 }));
+ const identity = { computer: "fixture", owner: "owner" };
+ vi.useFakeTimers();
+ try {
+  const card = render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} identity={identity} {...transcript} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenCalledTimes(1);
+  card.rerender(<SourceChatRoutines client={client} chat={chat} ordinary={false} revision={1} identity={identity} {...transcript} />);
+  card.rerender(<SourceChatRoutines client={client} chat={chat} ordinary revision={2} identity={identity} {...transcript} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(2);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
 it("does not open the old source browser if the Electron approval unmounts during Computer lookup",async()=>{
  const {SourceChatRoutines}=await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");
  let finish!:()=>void;desktopHandoff.destination.mockImplementation(async()=>{await new Promise<void>(r=>{finish=r;});return {connection:{platformHost:"https://app.example.test"},computer:{gatewayPath:"/vm/fixture"},current:()=>true};});

@@ -14,6 +14,143 @@ import { nativeScheduledMessageFixture } from "../helpers/native-scheduled-messa
 afterEach(cleanup);
 const interaction: BotInteraction = {interactionId:"in_abcdefgh",chatId:"chat_executor",agentId:"bot_existing",taskId:"task_real_execution",kind:"approval",blocking:true,status:"pending",expiresAt:"2099-01-01T00:00:00.000Z",revision:7,payload:{kind:"approval",tool:"routine.activate",audience:"direct",policyRevision:3,argsDigest:"a".repeat(64),preview:JSON.stringify({proposal:{name:"Morning brief",prompt:"Write a private brief.",schedule:{kind:"once",at:"2099-01-01T00:00:00.000Z"},selection:{instanceId:"matrix_chatgpt_plan",model:"gpt-6-luna"},authorizedEffects:["read"]},source:{accountId:"account_private",computerId:"computer_fixture",grantRevision:3,definitionRevision:2}})}};
 const view = (): RoutineChatOriginView => ({sourceChatId:"chat_source",pending:[{sourceChatId:"chat_source",anchorMessageId:"msg_source",interaction}],deliveries:[],deliveryPending:false,hasMore:false});
+it("coalesces rapid Chat revisions without restarting the five-second source poll", async () => {
+ vi.useFakeTimers();
+ try {
+  const request = vi.fn(async () => view());
+  const client = createRoutineOriginClient(request);
+  const { rerender } = renderHook(({ revision }) => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, revision }),
+   { initialProps: { revision: 0 } });
+  await act(async () => { await Promise.resolve(); });
+  for (let revision = 1; revision <= 10; revision++) {
+   await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+   rerender({ revision });
+   await act(async () => { await Promise.resolve(); });
+  }
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(request).toHaveBeenCalledTimes(2);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+it("waits out a rate-limit window despite revisions, Refresh and temporary loss of eligibility", async () => {
+ vi.useFakeTimers();
+ try {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(view()))
+   .mockResolvedValueOnce(Response.json({}, { status: 429 }))
+   .mockImplementation(async () => Response.json(view()));
+  const request = createOwnerBrowserJsonRequest("https://fixture.test", async () => null, fetcher);
+  const client = createRoutineOriginClient((path, method, body, options) => request({ path, method, body, ...options }));
+  const { result, rerender } = renderHook(({ revision, eligible }) => useRoutineOrigin({ client, chatId: "chat_source", eligible, revision }),
+   { initialProps: { revision: 0, eligible: true } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(result.current.fresh).toBe(true);
+  await act(async () => { result.current.refresh(); await vi.advanceTimersByTimeAsync(0); });
+  expect(result.current.fresh).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  for (let revision = 1; revision <= 10; revision++) {
+   await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+   rerender({ revision, eligible: true });
+   act(() => result.current.refresh());
+  }
+  rerender({ revision: 11, eligible: false });
+  rerender({ revision: 12, eligible: true });
+  await act(async () => { await vi.advanceTimersByTimeAsync(54_999); });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(result.current.fresh).toBe(true);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+it.each([429, 503, null])("keeps an ordinary Chat quiet when its speculative source read fails (%s)", async status => {
+ const empty = { ...view(), pending: [] };
+ const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(empty)).mockImplementation(async () => {
+  if (status === null) throw new TypeError("offline");
+  return Response.json({}, { status });
+ });
+ const request = createOwnerBrowserJsonRequest("https://fixture.test", async () => null, fetcher);
+ const client = createRoutineOriginClient((path, method, body, options) => request({ path, method, body, ...options }));
+ let state: ReturnType<typeof useRoutineOrigin> | undefined;
+ function Fixture() {
+  state = useRoutineOrigin({ client, chatId: "chat_source", eligible: true });
+  return <RoutineOriginApprovals state={state} />;
+ }
+ render(<Fixture />);
+ await waitFor(() => expect(state?.fresh).toBe(true));
+ await act(async () => { state!.refresh(); });
+ await waitFor(() => expect(state?.fresh).toBe(false));
+ expect(screen.queryByRole("alert")).toBeNull();
+ expect(screen.queryByRole("button", { name: "Refresh scheduled tasks" })).toBeNull();
+ expect(state?.error).toBe("");
+});
+it("keeps an initial unavailable probe quiet, then discovers a real approval on a later poll", async () => {
+ vi.useFakeTimers();
+ try {
+  const client = { get: vi.fn().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(view()), resolve: vi.fn() };
+  function Fixture() {
+   return <RoutineOriginApprovals state={useRoutineOrigin({ client, chatId: "chat_source", eligible: true })} />;
+  }
+  render(<Fixture />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(client.get).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Refresh scheduled tasks" })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByRole("button", { name: "Approve schedule" })).toBeTruthy();
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+it("retains the known approval warning through repeated failed reads and recovers its original card", async () => {
+ const client = { get: vi.fn().mockResolvedValueOnce(view()).mockRejectedValueOnce(new Error("offline"))
+  .mockRejectedValueOnce(new Error("still offline")).mockResolvedValue(view()), resolve: vi.fn() };
+ let state: ReturnType<typeof useRoutineOrigin> | undefined;
+ function Fixture() {
+  state = useRoutineOrigin({ client, chatId: "chat_source", eligible: true });
+  return <RoutineOriginApprovals state={state} />;
+ }
+ render(<Fixture />);
+ await screen.findByRole("button", { name: "Approve schedule" });
+ const retained = state!.resolve;
+ for (let reads = 2; reads <= 3; reads++) {
+  await act(async () => { state!.refresh(); });
+  expect(client.get).toHaveBeenCalledTimes(reads);
+  expect(screen.getByRole("alert").textContent).toContain("Scheduled task status could not be confirmed");
+  expect(screen.queryByRole("button", { name: "Approve schedule" })).toBeNull();
+ }
+ await expect(retained(interaction, { kind: "approval", baseRevision: 7, decision: "approve" })).rejects.toThrow();
+ expect(client.resolve).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button", { name: "Refresh scheduled tasks" }));
+ await screen.findByRole("button", { name: "Approve schedule" });
+ expect(screen.queryByRole("alert")).toBeNull();
+});
+it("does not overlap a slow poll or publish its private result after the Chat changes", async () => {
+ vi.useFakeTimers();
+ try {
+  let finish!: (value: RoutineChatOriginView) => void;
+  let previousSignal: AbortSignal | undefined;
+  const get = vi.fn(async (chatId: string, signal?: AbortSignal) => {
+   if (chatId === "chat_source") {
+    previousSignal = signal;
+    return new Promise<RoutineChatOriginView>(resolve => { finish = resolve; });
+   }
+   return { ...view(), sourceChatId: chatId, pending: [] };
+  });
+  const client = { get, resolve: vi.fn() };
+  const { result, rerender, unmount } = renderHook(({ chatId, revision }) => useRoutineOrigin({ client, chatId, eligible: true, revision }),
+   { initialProps: { chatId: "chat_source", revision: 0 } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  rerender({ chatId: "chat_source", revision: 1 });
+  expect(get).toHaveBeenCalledTimes(1);
+  rerender({ chatId: "chat_other", revision: 2 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(previousSignal?.aborted).toBe(true);
+  await act(async () => { finish(view()); });
+  expect(result.current.view).toMatchObject({ sourceChatId: "chat_other", pending: [] });
+  expect(result.current.error).toBe("");
+  unmount();
+  const reads = get.mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(reads);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
 it.each([ROUTINE_DIRECT_CHAT_DISPLAY_BOT_ID, `bot_routine${"a".repeat(32)}`])(
  "shows the actual Bot and reserves the scheduler name for direct Chat approvals (%s)", async (directId) => {
  const bot = { ...view().pending[0]!, executorName: "Research Bot" };
