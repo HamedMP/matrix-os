@@ -19,6 +19,29 @@ import { createFreeRuntimeProvisioner } from '../../packages/platform/src/free-t
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 
+/** Records, in order, transaction starts, owner locks and billing_subscriptions row locks taken through a PlatformDB. */
+function recordingDb(db: PlatformDB, log: string[]): PlatformDB {
+  const plugin = {
+    transformQuery({ node }: { node: unknown }) {
+      const query = node as {
+        kind?: string; sqlFragments?: readonly string[];
+        from?: { froms?: readonly { table?: { identifier?: { name?: string } } }[] };
+        endModifiers?: readonly { modifier?: string }[];
+      };
+      if (query.kind === 'RawNode' && query.sqlFragments?.join('').includes('pg_advisory_xact_lock')) log.push('owner');
+      if (query.kind === 'SelectQueryNode' && query.endModifiers?.some((modifier) => modifier.modifier === 'ForUpdate')
+        && query.from?.froms?.some((from) => from.table?.identifier?.name === 'billing_subscriptions')) log.push('subscription');
+      return node as never;
+    },
+    async transformResult({ result }: { result: unknown }) { return result as never; },
+  };
+  return {
+    ...db,
+    executor: db.executor.withPlugin(plugin),
+    transaction: (fn) => db.transaction((trx) => { log.push('begin'); return fn(recordingDb(trx, log)); }),
+  };
+}
+
 /**
  * ENG-520 launch guard, review P1 (Nima): a free owner's Checkout session opened
  * before the guard can still be paid. Three layers close it:
@@ -544,6 +567,55 @@ describe('free owner paid checkout compensation', () => {
         await runFreeOwnerBillingSweep({ db, stripe, now: () => NOW });
         expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'free', status: 'active' });
         expect(await slotEntitlement(new Date(NOW.getTime() + 86_400_000))).toMatchObject({ source: 'free' });
+      });
+    });
+
+    it('takes the owner lock before the subscription row lock when retiring a compensated subscription (webhook order)', async () => {
+      await makeFree();
+      await deliver(subscriptionEvent('evt_s1', FREE));
+      await blockedAttempt();
+      await db.executor.updateTable('billing_checkout_attempts').set({ status: 'paid' }).where('id', '=', 'att_blocked').execute();
+      await deliver(subscriptionEvent('evt_s2', FREE, { type: 'customer.subscription.deleted', status: 'canceled' }));
+      compensateFreeOwnerCheckout.mockResolvedValueOnce({ blocked: true, subscriptionId: 'sub_free', settled: true, refund: null });
+      const log: string[] = [];
+      await runFreeOwnerBillingSweep({ db: recordingDb(db, log), stripe, now: () => NOW });
+      const rowLock = log.indexOf('subscription');
+      expect(rowLock).toBeGreaterThan(-1);
+      expect(log.slice(log.lastIndexOf('begin', rowLock), rowLock)).toContain('owner');
+      expect(await getBillingEntitlement(db, FREE)).toMatchObject({ source: 'free' });
+    });
+
+    describe('Stripe whole-second timestamps at free admission (Greptile)', () => {
+      const ADMITTED = new Date(NOW.getTime() + 500);
+
+      async function makeFreeAtHalfSecond() {
+        await upsertBillingEntitlement(db, buildFreeEntitlement(FREE, ADMITTED));
+      }
+
+      it('treats a checkout completed in the same second as free admission as blocked', async () => {
+        await makeFreeAtHalfSecond();
+        await openAttempt(FREE, 'att_same_second', 'primary', new Date(NOW.getTime() + 600));
+        const completed = completedEvent('evt_same_second', FREE, 'cs_att_same_second');
+        completed.created = SECONDS(NOW);
+        await deliver(completed);
+        expect(await compensations()).toMatchObject([{ stripe_checkout_session_id: 'cs_att_same_second', status: 'pending' }]);
+      });
+
+      it('holds a subscription created in the same second as free admission', async () => {
+        await makeFreeAtHalfSecond();
+        await openAttempt(FREE, 'att_same_second', 'primary', new Date(NOW.getTime() + 600));
+        expect(await deliver(subscriptionEvent('evt_s_same', FREE, { subscriptionCreated: NOW, eventCreated: NOW })))
+          .toEqual({ received: true, processed: true });
+        expect(await db.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id').execute()).toEqual([]);
+      });
+
+      it('still treats a checkout completed one second before free admission as legitimate', async () => {
+        await openAttempt(FREE, 'att_second_before', 'primary', new Date(NOW.getTime() - 60_000));
+        await makeFreeAtHalfSecond();
+        const completed = completedEvent('evt_second_before', FREE, 'cs_att_second_before');
+        completed.created = SECONDS(NOW) - 1;
+        await deliver(completed);
+        expect(await compensations()).toEqual([]);
       });
     });
 

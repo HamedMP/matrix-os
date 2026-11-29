@@ -85,8 +85,10 @@ export async function compensateFreeOwnerCheckoutWithStripe(
   if (completedAfter) {
     // Verified completion time: Checkout creates the subscription when the
     // session completes. A session opened after the bound completed after it too.
-    const bound = completedAfter.getTime();
-    const completedInTime = (subscription && subscription.created * 1000 >= bound) || session.created * 1000 >= bound;
+    // Stripe times are whole seconds: the bound's own second counts as after it,
+    // so an ambiguous time never skips a refund.
+    const boundSecond = Math.floor(completedAfter.getTime() / 1000);
+    const completedInTime = (subscription && subscription.created >= boundSecond) || session.created >= boundSecond;
     if (!completedInTime) return { blocked: false, subscriptionId, settled: true, refund: null };
   }
   const blocked = (outcome: Outcome): FreeOwnerCheckoutCompensation => ({ blocked: true, subscriptionId, ...outcome });

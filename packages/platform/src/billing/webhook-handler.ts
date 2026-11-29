@@ -51,6 +51,7 @@ import { retireFreeOwnerCheckoutAttempt } from '../free-tier/free-owner-billing.
 import { isFreeMetalRuntime } from '../free-tier/free-runtime.js';
 import {
   applyCompensationRefundEvent,
+  atOrAfterAdmission,
   blockedCheckoutHoldsSubscription,
   compensatedSubscriptionEnded,
   compensationForSession,
@@ -91,13 +92,13 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
    * a former paid owner's historical subscription, flows through unchanged.
    */
   async function blockedFreeCheckout(trx: Parameters<typeof enqueueCheckoutCompensation>[0], sessionId: string,
-    sessionOwner: string | null, completedAt: number): Promise<{ attemptId: string; owner: string } | null> {
+    sessionOwner: string | null, completedAt: number /* Stripe epoch seconds */): Promise<{ attemptId: string; owner: string } | null> {
     const attempt = await trx.executor.selectFrom('billing_checkout_attempts').select(['id', 'clerk_user_id'])
       .where('stripe_session_id', '=', sessionId).executeTakeFirst();
     if (!attempt || (sessionOwner && sessionOwner !== attempt.clerk_user_id)) return null;
     if (await compensationForSession(trx, sessionId)) return { attemptId: attempt.id, owner: attempt.clerk_user_id };
     const since = await freeOwnerSince(trx, attempt.clerk_user_id);
-    return since && completedAt >= since.getTime() ? { attemptId: attempt.id, owner: attempt.clerk_user_id } : null;
+    return since && atOrAfterAdmission(completedAt, since) ? { attemptId: attempt.id, owner: attempt.clerk_user_id } : null;
   }
 
   /**
@@ -189,7 +190,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
             ? readClerkUserIdFromCheckoutSession(event.data.object)
             : null;
           const blocked = sessionId && event.type === 'checkout.session.completed'
-            ? await blockedFreeCheckout(trx, sessionId, sessionOwner, event.created * 1000)
+            ? await blockedFreeCheckout(trx, sessionId, sessionOwner, event.created)
             : null;
           if (sessionId && blocked) {
             const subscription = (event.data.object as { subscription?: unknown }).subscription;

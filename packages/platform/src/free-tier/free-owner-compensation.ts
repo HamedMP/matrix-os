@@ -4,6 +4,7 @@ import type { FreeOwnerCheckoutRefundStatus, StripeBillingClient } from '../bill
 import { buildFreeEntitlement, FREE_RUNTIME_SLOT } from './free-entitlement.js';
 import type { BillingEntitlement } from '../billing.js';
 import { upsertBillingEntitlement } from '../database/billing-entitlements.js';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 
 /**
  * ENG-520 launch guard, layer 3: compensation for a paid Checkout that a free
@@ -102,6 +103,15 @@ export async function retireFreeOwnerCheckoutAttempt(
   };
   if (transactionAlreadyOpen) return retire(db);
   return db.transaction(retire);
+}
+
+/**
+ * Stripe timestamps are whole seconds. One in the same second as free
+ * admission cannot prove it came before, so it counts as at or after (the
+ * safe side: compensate rather than skip a refund).
+ */
+export function atOrAfterAdmission(stripeEpochSeconds: number, since: Date): boolean {
+  return stripeEpochSeconds >= Math.floor(since.getTime() / 1000);
 }
 
 /** When the owner joined the free plan, or null when they are not on it. */
@@ -237,7 +247,7 @@ export async function blockedCheckoutHoldsSubscription(db: PlatformDB, input: {
   if (recorded) return false;
   if (await compensationHoldsSubscription(db, input.stripeSubscriptionId)) return true;
   const since = await freeOwnerSince(db, input.clerkUserId);
-  if (!since || typeof input.subscriptionCreated !== 'number' || input.subscriptionCreated * 1000 < since.getTime()) return false;
+  if (!since || typeof input.subscriptionCreated !== 'number' || !atOrAfterAdmission(input.subscriptionCreated, since)) return false;
   const attempts = await db.executor.selectFrom('billing_checkout_attempts').select(['status', 'created_at', 'resolved_at'])
     .where('clerk_user_id', '=', input.clerkUserId)
     .where('runtime_slot', '=', input.runtimeSlot)
@@ -268,19 +278,25 @@ export async function compensatedSubscriptionEnded(db: PlatformDB, stripeSubscri
  * Worker side of the same rule, for a cancellation the webhook projected
  * before the compensation existed (for example a subscription already
  * canceled when the sweep queued it): clear the stored grace period and
- * restore the free entitlement, under the subscription row lock the webhook
- * projection also takes.
+ * restore the free entitlement, under the owner lock and then the
+ * subscription row lock, the order the webhook projection takes.
  */
 async function retireCompensatedSubscription(db: PlatformDB, stripeSubscriptionId: string, at: Date): Promise<void> {
-  await db.transaction(async (trx) => {
-    const row = await trx.executor.selectFrom('billing_subscriptions').select(['clerk_user_id', 'status'])
-      .where('stripe_subscription_id', '=', stripeSubscriptionId).forUpdate().executeTakeFirst();
+  const owner = await db.executor.selectFrom('billing_subscriptions').select('clerk_user_id')
+    .where('stripe_subscription_id', '=', stripeSubscriptionId).executeTakeFirst();
+  if (!owner) return;
+  // Owner lock first, then the row lock: the order the webhook projection takes (upsertBillingSubscription).
+  await withAccountDeletionOwnerLock(db, owner.clerk_user_id, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return;
+    const row = await trx.executor.selectFrom('billing_subscriptions').select('status')
+      .where('stripe_subscription_id', '=', stripeSubscriptionId).where('clerk_user_id', '=', owner.clerk_user_id)
+      .forUpdate().executeTakeFirst();
     if (!row || !subscriptionEnded(row.status)) return;
     await trx.executor.updateTable('billing_subscriptions')
       .set({ current_period_end: null, grace_period_ends_at: null, updated_at: at.toISOString() })
       .where('stripe_subscription_id', '=', stripeSubscriptionId).execute();
     const restored = await freeEntitlementToRestoreAfterCompensation(trx, {
-      clerkUserId: row.clerk_user_id, stripeSubscriptionId, at,
+      clerkUserId: owner.clerk_user_id, stripeSubscriptionId, at,
     });
     if (restored) await upsertBillingEntitlement(trx, restored);
   });

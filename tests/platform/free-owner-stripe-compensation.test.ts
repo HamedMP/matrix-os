@@ -174,6 +174,24 @@ describe('compensateFreeOwnerCheckout', () => {
       expect(calls.refundCreate).toHaveBeenCalled();
     });
 
+    it('treats a subscription created in the same whole second as free admission as blocked', async () => {
+      const sameSecond = Math.floor(FREE_SINCE.getTime() / 1000);
+      const { client, calls } = fakeStripe({
+        session: { created: BEFORE_FREE }, subscriptionCreated: sameSecond, invoice: { id: 'in_first', status: 'paid', amount_paid: 2000 },
+      });
+      expect((await compensate(client, { completedAfter: new Date(FREE_SINCE.getTime() + 500) })).blocked).toBe(true);
+      expect(calls.refundCreate).toHaveBeenCalled();
+    });
+
+    it('treats a subscription created one second before free admission as legitimate', async () => {
+      const { client, calls } = fakeStripe({
+        session: { created: BEFORE_FREE }, subscriptionCreated: Math.floor(FREE_SINCE.getTime() / 1000) - 1,
+        invoice: { id: 'in_first', status: 'paid', amount_paid: 2000 },
+      });
+      expect((await compensate(client, { completedAfter: new Date(FREE_SINCE.getTime() + 500) })).blocked).toBe(false);
+      expect(calls.cancel).not.toHaveBeenCalled();
+    });
+
     it('never touches a legitimate purchase that Stripe shows completed before free admission', async () => {
       const link = vi.fn(async () => undefined);
       const { client, calls } = fakeStripe({
