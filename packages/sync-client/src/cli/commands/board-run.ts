@@ -43,6 +43,22 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
 
   // Measured from when the claim was asked for, so a slow reply never extends the deadline past the server's lease.
   let leaseEnds = (held.requestedAt ?? now()) + leaseMs;
+  if (held.waited) {
+    // A waiting claim's lease began when work arrived, somewhere inside the wait: renew once
+    // to start it from a known moment before the command runs.
+    const sentAt = now();
+    try {
+      await taskVerb(ctx, "renew", taskId, () => (held.leaseSeconds ? { leaseSeconds: held.leaseSeconds } : {}), { proof });
+    } catch (error: unknown) {
+      if (!LOST.has(reasonOf(error))) {
+        await taskVerb(ctx, "release", taskId, () => ({}), { proof }).catch((releaseError: unknown) => {
+          ctx.deps.io.stderr(`warning: could not release ${taskId} (${reasonOf(releaseError)}); its lease will lapse.`);
+        });
+      }
+      throw error;
+    }
+    leaseEnds = sentAt + leaseMs;
+  }
   ctx.deps.io.stderr(`Claimed ${taskId}; running ${command[0]}.`);
   const child = spawnImpl(command[0]!, command.slice(1), {
     env: { ...ctx.deps.env, BOARD_TASK: taskId },

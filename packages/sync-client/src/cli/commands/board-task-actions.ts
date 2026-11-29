@@ -7,6 +7,8 @@ export interface HeldClaim {
   taskId: string; epoch: number; token: string; task: Record<string, unknown>; board: string; leaseSeconds?: number;
   /** Local time the winning claim request was sent: the lease cannot have started earlier. */
   requestedAt?: number;
+  /** The claim request may have waited for work, so the lease started at an unknown point during it. */
+  waited?: boolean;
 }
 
 export type ClaimTarget = { id: string } | { ready: string; label?: string; from?: string };
@@ -76,7 +78,7 @@ export async function acquireClaim(
         timeoutMs: (waitSeconds ?? 0) * 1000 + POLL_SLACK_MS,
         ...(options.signal ? { signal: options.signal } : {}),
       });
-      const claim = { ...heldClaim(payload, board, options.leaseSeconds), requestedAt };
+      const claim = { ...heldClaim(payload, board, options.leaseSeconds), requestedAt, waited: (waitSeconds ?? 0) > 0 };
       if (options.remember !== false) await rememberClaim(ctx, claim);
       return claim;
     } catch (error: unknown) {

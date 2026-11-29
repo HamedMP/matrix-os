@@ -201,6 +201,27 @@ describe("matrix board tasks run", () => {
     expect(await running).toBe(1);
   });
 
+  // Fault detected (review): with --wait, time spent waiting for work was charged to the new lease,
+  // so a task that arrived late was started and stopped at once.
+  it("confirms a lease that began inside a wait before running the command", async () => {
+    fakeTimers();
+    const s = await setup(async (call) => {
+      if (call.path.endsWith("/claim")) {
+        await new Promise((resolve) => setTimeout(resolve, 20_000));
+        return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      }
+      return json({ task: { state: "claimed", needs: [] } });
+    });
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--wait", "25s", "--lease", "10s", "--", "sleep", "1000"], s.deps);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await started(s);
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.kill).not.toHaveBeenCalledWith(-PID, "SIGTERM");
+    s.child.exit(0);
+    expect(await running).toBe(0);
+  });
+
   it("stops the process group and exits 1 when the claim is lost during a renew", async () => {
     fakeTimers();
     const s = await setup((call) => call.path.endsWith("/claim")
