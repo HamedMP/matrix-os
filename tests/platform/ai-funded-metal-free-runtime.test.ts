@@ -14,11 +14,12 @@ import { useCustomerVpsFixture } from './customer-vps-service-test-helper.js';
 /**
  * Funded AI for a free metal runtime (spec 2691, ENG-520 Task P7; ported from
  * PR #3437's free container runtime suite). Registration creates a policy
- * limited to the managed GLM model, a balance, and the once-per-owner starter
- * credit, with a month budget that also covers the $5 monthly allowance.
- * Faults detected: a free runtime funded for other models, starter credit
- * granted twice, a stale $5 budget never raised, and a metal free runtime that
- * registers without its starter credit.
+ * limited to the managed GLM model and a balance, with a month budget of the
+ * $20 daily-allowance cap. A free owner's only Matrix AI credit is the daily
+ * allowance: registration issues no starter credit. Paid runtimes keep the
+ * once-per-owner $5 starter credit and $5 budget. Faults detected: a free
+ * runtime funded for other models, a free owner given starter credit, starter
+ * credit granted twice, and a stale earlier-default budget never raised.
  */
 
 const NOW = '2026-11-11T12:00:00.000Z';
@@ -51,46 +52,50 @@ describe('funded AI for a free metal runtime', () => {
   beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
-  it('creates a policy limited to the managed model, a balance, and the once-per-owner starter credit', async () => {
+  it('creates a policy limited to the managed model and a balance, with the $20 allowance budget and no starter credit', async () => {
     await seed(db);
     expect(await initialize(db)).toBe(true);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().executeTakeFirstOrThrow();
     expect(policy).toMatchObject({ machine_id: MACHINE, owner_id: OWNER, runtime_slot: 'primary', enabled: true });
     expect(JSON.parse(policy.allowed_model_ids)).toEqual([GLM_FLASH]);
-    expect(Number(policy.monthly_budget_microusd)).toBe(10_000_000);
-    expect(await db.executor.selectFrom('ai_funded_credit_ledger').select(['entry_id', 'amount_microusd']).execute())
-      .toEqual([{ entry_id: STARTER_ENTRY, amount_microusd: 5_000_000 }]);
+    expect(Number(policy.monthly_budget_microusd)).toBe(20_000_000);
+    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toEqual([]);
     expect(await db.executor.selectFrom('ai_funded_runtime_balances').select('credit_balance_microusd').executeTakeFirst())
-      .toEqual({ credit_balance_microusd: 5_000_000 });
+      .toEqual({ credit_balance_microusd: 0 });
   });
 
-  it('keeps a paid metal runtime on the ordinary models and the $5 budget', async () => {
+  it('keeps a paid metal runtime on the ordinary models, the $5 budget, and the $5 starter credit', async () => {
     await enableGlobalPolicy(db);
     await insertFreeMetalRuntime(db, { machineId: MACHINE, clerkUserId: OWNER, handle: 'freeowner', at: new Date(NOW), freeEntitlement: false });
     expect(await initialize(db)).toBe(true);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().executeTakeFirstOrThrow();
     expect(JSON.parse(policy.allowed_model_ids)).not.toEqual([GLM_FLASH]);
     expect(Number(policy.monthly_budget_microusd)).toBe(5_000_000);
+    expect(await db.executor.selectFrom('ai_funded_credit_ledger').select(['entry_id', 'amount_microusd']).execute())
+      .toEqual([{ entry_id: STARTER_ENTRY, amount_microusd: 5_000_000 }]);
+    expect(await db.executor.selectFrom('ai_funded_runtime_balances').select('credit_balance_microusd').executeTakeFirst())
+      .toEqual({ credit_balance_microusd: 5_000_000 });
   });
 
-  it('raises a free runtime budget left at the old $5 default, and leaves a custom budget alone', async () => {
+  it.each([5_000_000, 10_000_000])('raises a free runtime budget left at an old default (%i), and leaves a custom budget alone', async (oldDefault) => {
     await seed(db);
     await initialize(db);
-    // A runtime registered before the monthly allowance kept the $5 starter budget.
-    await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: 5_000_000 })
+    // Runtimes registered earlier kept the $5 starter budget or the $5-a-month allowance budget.
+    await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: oldDefault })
       .where('machine_id', '=', MACHINE).execute();
     expect(await initialize(db)).toBe(true);
     const raised = await db.executor.selectFrom('ai_funded_runtime_policies').select(['monthly_budget_microusd', 'revision'])
       .where('machine_id', '=', MACHINE).executeTakeFirstOrThrow();
-    expect(Number(raised.monthly_budget_microusd)).toBe(10_000_000);
+    // The $20 monthly cap on daily allowances; a free owner has no starter credit.
+    expect(Number(raised.monthly_budget_microusd)).toBe(20_000_000);
     expect(raised.revision).toBe(2);
 
-    await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: 20_000_000 })
+    await db.executor.updateTable('ai_funded_runtime_policies').set({ monthly_budget_microusd: 30_000_000 })
       .where('machine_id', '=', MACHINE).execute();
     await initialize(db);
     const custom = await db.executor.selectFrom('ai_funded_runtime_policies').select('monthly_budget_microusd')
       .where('machine_id', '=', MACHINE).executeTakeFirstOrThrow();
-    expect(Number(custom.monthly_budget_microusd)).toBe(20_000_000);
+    expect(Number(custom.monthly_budget_microusd)).toBe(30_000_000);
   });
 
   it('issues a runtime credential for the free metal runtime', async () => {
@@ -122,7 +127,7 @@ describe('funded AI for a free metal runtime', () => {
     await seed(db);
     expect(await initialize(db)).toBe(true);
     expect(await initialize(db)).toBe(false);
-    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(1);
+    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(0);
     expect(await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().execute()).toHaveLength(1);
   });
 
@@ -133,14 +138,15 @@ describe('funded AI for a free metal runtime', () => {
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(0);
   });
 
-  it('funds nothing while the global policy is disabled, then grants once it is live', async () => {
+  it('funds nothing while the global policy is disabled, then creates the policy once it is live', async () => {
     await seed(db);
     await db.executor.updateTable('ai_funded_global_policy').set({ enabled: false }).where('policy_id', '=', 'default').execute();
     expect(await initialize(db)).toBe(false);
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(0);
     await enableGlobalPolicy(db);
     expect(await initialize(db)).toBe(true);
-    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(1);
+    expect(await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().execute()).toHaveLength(1);
+    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(0);
   });
 
   it('keeps a free metal runtime on the managed model when the global policy realigns ordinary models', async () => {
@@ -181,7 +187,7 @@ describe('free metal runtime registration', () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it('a metal free runtime receives the starter credit on registration', async () => {
+  it('a metal free runtime registers with the $20 allowance budget and no starter credit', async () => {
     await enableGlobalPolicy(db);
     await insertFreeMetalRuntime(db, {
       machineId: METAL_MACHINE_ID, clerkUserId: OWNER, handle: 'freeowner', at: new Date('2026-04-26T11:59:00.000Z'),
@@ -202,28 +208,27 @@ describe('free metal runtime registration', () => {
       imageVersion: IMAGE_VERSION, bundleSha256: BUNDLE_SHA, healthy: true,
     })).resolves.toEqual({ registered: true, status: 'running' });
 
-    expect(await db.executor.selectFrom('ai_funded_credit_ledger').select(['entry_id', 'amount_microusd', 'machine_id']).execute())
-      .toEqual([{ entry_id: STARTER_ENTRY, amount_microusd: 5_000_000, machine_id: METAL_MACHINE_ID }]);
+    expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toEqual([]);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll()
       .where('machine_id', '=', METAL_MACHINE_ID).executeTakeFirstOrThrow();
     expect(JSON.parse(policy.allowed_model_ids)).toEqual([GLM_FLASH]);
-    expect(Number(policy.monthly_budget_microusd)).toBe(10_000_000);
+    expect(Number(policy.monthly_budget_microusd)).toBe(20_000_000);
   });
 });
 
-describe.skipIf(!freeTierPostgresUrl)('free metal starter credit under concurrent registration', () => {
+describe.skipIf(!freeTierPostgresUrl)('free metal funding under concurrent registration', () => {
   let scoped: ScopedPlatformDbs;
   beforeAll(async () => { scoped = await createScopedPlatformDbs('free_metal_funding', 2); });
   afterAll(async () => { await scoped?.close(); });
 
-  it('grants the starter credit once when many registrations race across pools', async () => {
+  it('creates one policy and no starter credit when many registrations race across pools', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     await seed(a);
     const results = await Promise.all(Array.from({ length: 10 }, (_, index) => initialize(index % 2 === 0 ? a : b)));
     expect(results.filter(Boolean)).toHaveLength(1);
-    expect(await a.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(1);
+    expect(await a.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toHaveLength(0);
     expect(await a.executor.selectFrom('ai_funded_runtime_policies').selectAll().execute()).toHaveLength(1);
     const balance = await a.executor.selectFrom('ai_funded_runtime_balances').select('credit_balance_microusd').executeTakeFirstOrThrow();
-    expect(Number(balance.credit_balance_microusd)).toBe(5_000_000);
+    expect(Number(balance.credit_balance_microusd)).toBe(0);
   });
 });
