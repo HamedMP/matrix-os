@@ -117,6 +117,11 @@ export class BoardWatcherService {
         created_at: ctx.now, updated_at: ctx.now,
       }).onConflict((oc) => oc.columns(["board_id", "name"]).doNothing()).returningAll().executeTakeFirst();
       if (!inserted) boardFail("duplicate_id");
+      // The first watcher saves where replay starts (the board's end now, under its lock), so live
+      // matching can advance it and a restart replays posts that were still queued.
+      await ctx.trx.insertInto("board_watcher_progress")
+        .values({ owner_id: caller.ownerId, board_id: ctx.board.id, cursor: String(ctx.board.last_cursor), updated_at: ctx.now })
+        .onConflict((oc) => oc.column("board_id").doNothing()).execute();
       ctx.emit({ type: "watcher.changed", actor: caller.actor, payload: { watcher: input.name } });
       return inserted;
     });

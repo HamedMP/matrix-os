@@ -294,7 +294,7 @@ describe("watcher durability and schedule edges", () => {
     const started: unknown[] = [];
     runtime.configureAutomation({ actions: { start: async (input) => { started.push(input); } } });
     await runtime.watchers.create(owner, undefined, { name: "one-per-hour", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" }, maxRunsPerHour: 1 });
-    await db.insertInto("board_watcher_progress").values({ owner_id: "owner_1", board_id: (await runtime.service.resolveBoard("owner_1", undefined)).id, cursor: "0", updated_at: new Date() }).execute();
+    await db.updateTable("board_watcher_progress").set({ cursor: "0" }).execute();
     runtime.watchers.start();
     await runtime.service.post(agent, undefined, { channel: "dev", text: "Only post" });
     await runtime.watchers.idle();
@@ -456,6 +456,21 @@ describe("watcher replay after a backlog", () => {
   afterEach(async () => {
     runtime.close();
     await db.destroy();
+  });
+
+  // Fault detected (review): the first watcher on a board saved no progress until a sweep, so a restart
+  // with a post still queued started replay at the board's end and never matched it.
+  it("saves replay progress when the first watcher is created, so live matching can advance it", async () => {
+    runtime.configureAutomation({ actions: { start: async () => undefined } });
+    const watcher = await runtime.watchers.create(owner, undefined, { name: "first", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
+    const progress = () => db.selectFrom("board_watcher_progress").select("cursor").executeTakeFirst();
+    const saved = await progress();
+    expect(saved).toBeTruthy();
+    runtime.watchers.start();
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Live" });
+    await runtime.watchers.idle();
+    expect(BigInt(String((await progress())!.cursor))).toBeGreaterThan(BigInt(String(saved!.cursor)));
+    expect(watcher.name).toBe("first");
   });
 
   // Fault detected (review): a live post moved saved progress past an unread backlog, so replay skipped it for good.
