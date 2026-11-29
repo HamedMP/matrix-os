@@ -28,6 +28,7 @@ function fakePorts() {
     git: true,
     worktrees: new Map<string, { id: string; path: string; branch: string }>(),
     bound: new Map<string, string>(),
+    rootUnavailable: false,
     tabs: new Map<string, { workspaceId: string; tabId: string; name: string; cwd: string; env: Record<string, string> }>(),
     turns: [] as Array<{ chatId: string; clientRequestId: string; text: string; executionRoot: unknown }>,
     statuses: {} as Record<string, TaskAgentStatus>,
@@ -38,7 +39,7 @@ function fakePorts() {
     failLinkOnce: false,
   };
   const ports: TaskSessionPorts = {
-    projectRoot: { resolve: async () => ({ path: "/home/owner/projects/board-demo/repo", git: state.git }) },
+    projectRoot: { resolve: async () => (state.rootUnavailable ? null : { path: "/home/owner/projects/board-demo/repo", git: state.git }) },
     worktrees: {
       async ensure({ branch }) {
         const id = `wt_${Buffer.from(branch).toString("hex").slice(0, 16)}`;
@@ -53,6 +54,7 @@ function fakePorts() {
       async create() { throw new Error("board tasks get their chat from the chat store"); },
       async transaction() { throw new Error("not used"); },
       async bindWorktree(_owner, chatId, input) { state.bound.set(chatId, input.worktreeId); },
+      async clearWorktree(_owner, chatId) { state.bound.delete(chatId); },
       async revision() { return 0; },
       async admitFirstTurn(input) { state.turns.push(input); },
       async statuses(_owner, ids) { return Object.fromEntries(ids.filter((id) => state.statuses[id]).map((id) => [id, state.statuses[id]!])); },
@@ -192,6 +194,30 @@ describe("project task start work, sessions and pull requests", () => {
       chatId: task.chatId, text: "BD-1: With model",
       executionRoot: { kind: "worktree", projectId: PROJECT.id, worktreeId: body.task.worktreeId },
     });
+  });
+
+  // Fault detected: a project-folder start kept the chat's old default worktree, so the first
+  // turn ran in the folder and every later composer message ran in the old checkout.
+  it("clears the chat's saved worktree when work starts in the project folder", async () => {
+    const task = await withChat(await create("Folder now"));
+    await start(task, { kind: "chat", clientRequestId: "req_wt_first" });
+    expect(fake.state.bound.has(task.chatId!)).toBe(true);
+    expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_wt_none" })).status).toBe(201);
+    expect(fake.state.bound.has(task.chatId!)).toBe(false);
+  });
+
+  // Fault detected: with no checkout no lookup ran, but the empty result was stored as "no PR".
+  it("keeps the stored pull request when the checkout is unavailable", async () => {
+    const task = await create("Keep PR", { status: "in_progress" });
+    await start(task, { kind: "terminal", clientRequestId: "req_keep_pr" });
+    fake.state.pr = { status: "ok", pullRequest: { number: 4, url: "https://github.com/o/r/pull/4", state: "open", checks: "passing", review: "none" } };
+    await call("GET", `/tasks/${task.id}/git`);
+    expect((await get(task)).pullRequest?.number).toBe(4);
+    fake.state.worktrees.clear();
+    fake.state.rootUnavailable = true;
+    clock += 61_000;
+    expect((await call("GET", `/tasks/${task.id}/git`)).status).toBe(200);
+    expect((await get(task)).pullRequest?.number).toBe(4);
   });
 
   it("refuses a chat start for a task the backfill has not linked to a chat yet", async () => {
