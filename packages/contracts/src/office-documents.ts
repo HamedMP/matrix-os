@@ -72,6 +72,13 @@ export const OfficeSheetPathSchema = AppFilePathSchema.refine((path) => hasExten
 export const OfficeVersionSchema = AppFileVersionSchema;
 /** Block, story, revision and change ids are opaque engine tokens. */
 export const OfficeIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9:._-]+$/);
+/**
+ * A document story: `body`, `footnote:<id>`, `endnote:<id>`, or a header/footer named by its
+ * part, e.g. `header:/word/header1.xml`. Part names are absolute and may not climb with `..`.
+ */
+export const OfficeStoryIdSchema = z.string().min(1).max(200).regex(
+  /^(?:body|(?:footnote|endnote):-?\d{1,10}|(?:header|footer):(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._-]+)+)$/,
+);
 export const OfficeAuthorSchema = z.string().trim().min(1).max(100).refine((value) => !CONTROL.test(value) && !value.includes("\n"));
 const DocumentText = z.string().max(OFFICE_MAX_STRING).refine((value) => !CONTROL.test(value));
 const NonEmptyDocumentText = DocumentText.refine((value) => value.length > 0);
@@ -116,7 +123,7 @@ export const DocumentDescribeRequestSchema = z.strictObject({
   path: OfficeDocxPathSchema,
   maxChars: z.number().int().min(1).max(OFFICE_DESCRIBE_MAX_CHARS).default(OFFICE_DESCRIBE_DEFAULT_CHARS),
   startBlockId: OfficeIdSchema.optional(),
-  storyId: OfficeIdSchema.optional(),
+  storyId: OfficeStoryIdSchema.optional(),
 });
 export const DocumentReadTextRequestSchema = z.strictObject({
   path: OfficeDocxPathSchema,

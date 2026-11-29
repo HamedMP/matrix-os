@@ -37,6 +37,18 @@ describe("POST /api/office/documents/describe", () => {
     expect(body.version).toMatch(/^v1\./);
   });
 
+  it("describes a header or footer story, whose id holds its part name", async () => {
+    const path = await h.copyFixture("footnotes-headers.docx");
+    for (const storyId of ["header:/word/header1.xml", "footer:/word/footer1.xml"]) {
+      const response = await h.post("/documents/describe", { path, storyId });
+      expect(response.status, storyId).toBe(200);
+      DocumentDescribeReplySchema.parse(await json(response));
+    }
+    for (const storyId of ["header:/word/../x.xml", "header:word/header1.xml", "sidebar:/word/x.xml", `header:/${"a".repeat(300)}.xml`]) {
+      expect((await h.post("/documents/describe", { path, storyId })).status, storyId).toBe(400);
+    }
+  });
+
   it("truncates to maxChars and names the next block", async () => {
     const path = await h.copyFixture("basic.docx");
     const body = DocumentDescribeReplySchema.parse(await json(await h.post("/documents/describe", { path, maxChars: 300 })));
