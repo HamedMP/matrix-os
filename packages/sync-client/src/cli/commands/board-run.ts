@@ -12,6 +12,8 @@ const LOST = new Set(["claim_lost", "claim_not_held", "task_finished"]);
 const STOP_GRACE_MS = 5_000;
 /** Stop this long before the last confirmed lease ends, so the work never outlives it. */
 const LEASE_MARGIN_MS = 5_000;
+const DRAIN_POLL_MS = 100;
+const DRAIN_AFTER_KILL_MS = 2_000;
 
 type Exit = { code: number | null; signal: NodeJS.Signals | null } | { error: Error };
 type Stop = "interrupted" | "lost" | "lease_expired";
@@ -39,7 +41,8 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   const kill = ctx.deps.kill ?? ((pid: number, signal: NodeJS.Signals) => void process.kill(pid, signal));
   const spawnImpl = ctx.deps.spawn ?? ((file: string, args: string[], options: BoardSpawnOptions) => spawn(file, args, options) as BoardChild);
 
-  let leaseEnds = now() + leaseMs;
+  // Measured from when the claim was asked for, so a slow reply never extends the deadline past the server's lease.
+  let leaseEnds = (held.requestedAt ?? now()) + leaseMs;
   ctx.deps.io.stderr(`Claimed ${taskId}; running ${command[0]}.`);
   const child = spawnImpl(command[0]!, command.slice(1), {
     env: { ...ctx.deps.env, BOARD_TASK: taskId },
@@ -55,9 +58,19 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
     return result;
   });
 
+  /** The group can outlive the direct child (a shell exits on SIGTERM while its children run on). */
+  const groupAlive = () => {
+    if (!child.pid) return !hasExited;
+    try {
+      kill(-child.pid, 0 as unknown as NodeJS.Signals);
+      return true;
+    } catch (error: unknown) {
+      return (error as { code?: unknown } | null)?.code !== "ESRCH";
+    }
+  };
   const signalGroup = (signal: NodeJS.Signals) => {
-    if (hasExited) return;
     if (!child.pid) {
+      if (hasExited) return;
       child.kill(signal);
       return;
     }
@@ -74,14 +87,25 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   let lostError: unknown;
   let renewing = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopStartedAt = 0;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const stop = (why: Stop) => {
     if (stopped) return;
     stopped = why;
+    stopStartedAt = now();
     clearInterval(timer);
     clearTimeout(deadline);
     signalGroup("SIGTERM");
     killTimer = setTimeout(() => signalGroup("SIGKILL"), STOP_GRACE_MS);
+  };
+  /** Waits for the group to end: SIGKILL once the grace ends, then a short bounded wait. */
+  const drainGroup = async () => {
+    const killAt = stopStartedAt + STOP_GRACE_MS;
+    while (groupAlive() && now() < killAt + DRAIN_AFTER_KILL_MS) {
+      if (now() >= killAt) signalGroup("SIGKILL");
+      await new Promise((resolve) => setTimeout(resolve, DRAIN_POLL_MS));
+    }
+    if (groupAlive()) ctx.deps.io.stderr("warning: part of the command's process group did not stop after SIGKILL.");
   };
   const armDeadline = () => {
     clearTimeout(deadline);
@@ -118,6 +142,8 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
   let result: Exit | null = null;
   try {
     result = await exited;
+    // A stopped run settles only once the whole group is gone; otherwise its work could outlive the claim.
+    if (stopped) await drainGroup();
   } finally {
     clearInterval(timer);
     clearTimeout(deadline);

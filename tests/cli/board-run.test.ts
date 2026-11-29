@@ -42,9 +42,15 @@ async function setup(respond?: Parameters<typeof harness>[0]) {
     : json({ task: { state: "claimed", needs: [] } })));
   const child = new FakeChild();
   const spawn = vi.fn(() => child);
-  const kill = vi.fn();
+  // Signal 0 probes the group: by default it is gone once the child exits; a test can keep part of it alive.
+  const group = { survivesChild: false, exited: false };
+  child.once("exit", () => { group.exited = true; });
+  const kill = vi.fn((_pid: number, signal: NodeJS.Signals | number) => {
+    if (signal === "SIGKILL") group.survivesChild = false;
+    if (signal === 0 && group.exited && !group.survivesChild) throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+  });
   const { handlers, signals } = fakeSignals();
-  return { ...h, child, spawn, kill, handlers, deps: { ...h.deps, spawn, kill, signals } };
+  return { ...h, child, spawn, kill, group, handlers, deps: { ...h.deps, spawn, kill, signals } };
 }
 
 const started = (s: { spawn: ReturnType<typeof vi.fn> }) => vi.waitFor(() => expect(s.spawn).toHaveBeenCalledTimes(1));
@@ -153,6 +159,46 @@ describe("matrix board tasks run", () => {
     expect(await running).toBe(130);
     expect(settlePaths(s.calls)).toEqual(["claim", "release"]);
     expect(s.calls[1]!.body).toEqual({ epoch: 3, token: TOKEN });
+  });
+
+  // Fault detected (review): a shell exiting on SIGTERM ended the stop, so a child ignoring SIGTERM
+  // kept working after the release and another worker could claim the same task.
+  it("keeps stopping the group after the direct child exits and releases only once the group is gone", async () => {
+    fakeTimers();
+    const s = await setup();
+    s.group.survivesChild = true;
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--", "sh", "-c", "trap '' TERM; sleep 1000 & wait"], s.deps);
+    await started(s);
+    s.handlers.get("SIGINT")!();
+    s.child.exit(143);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(settlePaths(s.calls)).toEqual(["claim"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(s.kill).toHaveBeenCalledWith(-PID, "SIGKILL");
+    expect(await running).toBe(130);
+    expect(settlePaths(s.calls)).toEqual(["claim", "release"]);
+  });
+
+  // Fault detected (review): the deadline counted from the claim reply, so a slow reply let work outlive the lease.
+  it("counts the lease from when the claim was requested, not from a slow reply", async () => {
+    fakeTimers();
+    const s = await setup(async (call) => {
+      if (call.path.endsWith("/claim")) {
+        await new Promise((resolve) => setTimeout(resolve, 30_000));
+        return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      }
+      throw new TypeError("fetch failed");
+    });
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--lease", "1m", "--", "sleep", "1000"], s.deps);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await started(s);
+    // Lease 60 s from the request, minus the 5 s margin: stop at 55 s after the request, 25 s after the reply.
+    await vi.advanceTimersByTimeAsync(24_000);
+    expect(s.kill).not.toHaveBeenCalledWith(-PID, "SIGTERM");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(s.kill).toHaveBeenCalledWith(-PID, "SIGTERM");
+    s.child.exit(null, "SIGTERM");
+    expect(await running).toBe(1);
   });
 
   it("stops the process group and exits 1 when the claim is lost during a renew", async () => {
