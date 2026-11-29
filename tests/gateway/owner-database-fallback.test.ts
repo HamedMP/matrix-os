@@ -28,7 +28,7 @@ describe("owner database fallback teardown (S20 / T099)", () => {
       chatRepository: { release: vi.fn(async () => { order.push("repository"); }) },
       appDb: { destroy: vi.fn(async () => { order.push("pool"); }) },
     })).resolves.toEqual([
-      "collaboration", "backgroundRepairs", "chatEventStream", "chatRepository", "canvasRepository", "appDb",
+      "collaboration", "backgroundRepairs", "chatEventStream", "chatRepository", "canvasRepository", "messageBoard", "appDb",
     ]);
     expect(order).toEqual(["repair stopped", "repository", "pool"]);
   });
