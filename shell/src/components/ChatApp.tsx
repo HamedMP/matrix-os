@@ -39,6 +39,7 @@ import { ChatSharing } from "./chat/ChatSharing";
 import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
 import { WebProjectsNav, type ProjectTitleOverrides } from "./chat/WebProjectsNav";
 import { FocusedWebProject } from "./chat/FocusedWebProject";
+import { WebProjectShareProvider } from "./chat/WebProjectShareProvider";
 import { WebProjectHome } from "./chat/WebProjectHome";
 import { readWebProjectAgentContext } from "./chat/WebProjectAgentContext";
 import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebProject } from "./chat/web-projects";
@@ -598,6 +599,10 @@ function ChatAppContent({
 
   // Reorderable within its lifecycle group, in the main list and in a focused project alike.
   const projectRefreshVersion = JSON.stringify([projectArchiveVersion, navigationUpdatedAt, chatChangeRevision, chatRunStatusChange?.revision, sessionId, activeRunId]);
+  const projectsNavProps = { state: webProjects, gatewayUrl: projectGatewayUrl, chats: visibleConversations, listedChatIds, activeChatId: sessionId,
+    activeChatTitle: activeConversationTitle, activeChatProjectId: chatProjectId, renamedTitles, onSelectChat: onSwitchConversation, onFocusProject: openProjectHome,
+    onLeaveDeletedProject: () => startNewChat(), renderChat: renderConversationRow, mobile, unreadOnly, sourceFilter, searchQuery,
+    onArchiveProject: onArchiveProjectChats ? archiveProject : undefined, loadNavigationPage, refreshVersion: projectRefreshVersion, chatReadStateUpdates };
   const renderRailRow = (conv: ConversationMeta) => <ChatRailOrderItem key={conv.id} id={conv.id} kind="chat" group={webChatLifecycleGroup(conv)}>{renderConversationRow(conv)}</ChatRailOrderItem>;
 
   useWebChatRowShortcuts({ active: active && !mobile && !searchOpen && !archivesOpen, record: conversations.find(conv => conv.id === sessionId),
@@ -738,7 +743,7 @@ function ChatAppContent({
           && webProjects.projects.length === 0 ? <p className="px-3 text-xs text-muted-foreground">No unread chats.</p> : null}
         {/* Conversation list */}
 
-          <div className="px-2 pb-3">
+          <WebProjectShareProvider identity={webProjects.identity} gatewayUrl={projectGatewayUrl} enabled={!mobile}><div className="px-2 pb-3">
             {trimmedSearch && searchConversations ? <section aria-label="Chat search results" className="px-2 py-2 text-sm">
               <h2 className="mb-2 text-xs font-medium text-muted-foreground">Search results</h2>
               {serverSearch.key !== searchKey || serverSearch.loading ? <p role="status">Searching chats…</p> : null}
@@ -758,10 +763,8 @@ function ChatAppContent({
               onSelectChat={onSwitchConversation} renderRow={renderRailRow} renderOlderRow={renderConversationRow} onBack={() => setProjectFocus(null)} onOpenHome={mobile ? undefined : () => openProjectHome(focusedProject)} mobile={mobile}
               unreadOnly={unreadOnly} sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProjectChats ? archiveProject : undefined} loadNavigationPage={loadNavigationPage} refreshVersion={projectRefreshVersion} chatReadStateUpdates={chatReadStateUpdates}/> : <>
             <WebChatLifecycleGroups chatReadStateUpdates={chatReadStateUpdates} conversations={listedConversations} scopeKey={railOrder.scopeKey} navigationUpdatedAt={navigationUpdatedAt} loadPage={loadNavigationPage} excludedChatIds={deletedChatIds} unreadOnly={unreadOnly} sourceFilter={sourceFilter} attentionCount={botSummaries.conversations.filter(bot => bot.pendingApprovalCount > 0).length}
-              projects={<><WebProjectsNav key={authorityKey ?? projectGatewayUrl} state={webProjects} gatewayUrl={projectGatewayUrl}
-                chats={visibleConversations} listedChatIds={listedChatIds} activeChatId={sessionId} activeChatTitle={activeConversationTitle} renamedTitles={renamedTitles}
-                onSelectChat={onSwitchConversation} onFocusProject={openProjectHome} renderChat={renderConversationRow} mobile={mobile} unreadOnly={unreadOnly}
-                sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProjectChats ? archiveProject : undefined} loadNavigationPage={loadNavigationPage} refreshVersion={projectRefreshVersion} chatReadStateUpdates={chatReadStateUpdates}/>
+              pinnedProjects={<WebProjectsNav key={authorityKey ?? projectGatewayUrl} {...projectsNavProps} placement="pinned" />} pinnedProjectCount={mobile ? 0 : webProjects.projects.filter(project => project.pinned).length}
+              projects={<><WebProjectsNav key={authorityKey ?? projectGatewayUrl} {...projectsNavProps} />
                 <OrganizationDrivesNav chats={sourceConversations} client={agentClient} onNewChat={startAgentChat} onSelectChat={onSwitchConversation} activeChatId={sessionId}/></>}
               attention={botSummaries.conversations.some(bot => bot.pendingApprovalCount > 0) ? <WebBotAttention heading={false} conversations={botSummaries.conversations} onOpen={onSwitchConversation}/> : undefined}
               renderRow={renderRailRow}/>
@@ -777,7 +780,7 @@ function ChatAppContent({
                 <p className="text-xs text-muted-foreground/60">No conversations yet</p>
               </div>
             )}</>}
-          </div>
+          </div></WebProjectShareProvider>
         </ScrollArea>
         <DeleteChatDialog {...deleteChat.dialog} />
       </aside></ChatRailOrderContext.Provider>
