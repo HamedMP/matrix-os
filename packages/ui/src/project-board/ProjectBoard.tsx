@@ -72,7 +72,19 @@ export function ProjectBoard({ client, preferencesKey, storage, accessory, onImp
     if (filter.showCanceled || filter.statuses.includes("canceled")) chosen.push("canceled");
     return chosen;
   }, [filter.statuses, filter.showCanceled]);
-  const openTask = openTaskId ? board.tasks.find((task) => task.id === openTaskId) : undefined;
+  const listedOpenTask = openTaskId ? board.tasks.find((task) => task.id === openTaskId) : undefined;
+  // Details asked for a task the list does not hold (an archived chat's ticket with archives hidden): load it alone.
+  const [fetchedTask, setFetchedTask] = useState<ProjectTask | null>(null);
+  const needsFetch = board.status === "ready" && openTaskId !== null && !listedOpenTask;
+  useEffect(() => {
+    if (!needsFetch || !openTaskId) return;
+    let live = true;
+    client.getTask(openTaskId).then((task) => { if (live) setFetchedTask(task); }, (error: unknown) => {
+      console.warn("[project-board] task details could not be loaded", error instanceof Error ? error.name : typeof error);
+    });
+    return () => { live = false; };
+  }, [client, needsFetch, openTaskId]);
+  const openTask = listedOpenTask ?? (fetchedTask?.id === openTaskId ? fetchedTask : undefined);
   const liveCount = board.tasks.filter((task) => task.archivedAt === null).length;
   const hasArchived = liveCount < board.tasks.length;
   const empty = liveCount === 0 && !filter.showArchived;
