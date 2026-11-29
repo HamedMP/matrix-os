@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TaskAgentWorkingError, TaskConflictError, type ProjectBoardClient, type UpdateTaskInput } from "./client.js";
 import type { BoardMember, ProjectTask, TaskSession, TaskStatus } from "./types.js";
 
@@ -31,10 +31,15 @@ export function useChatTicket(client: ProjectBoardClient | null, chatId: string 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Replies are applied only for the chat they were asked for: a late reply after a switch is dropped.
+  const scope = useRef<{ client: ProjectBoardClient | null; chatId: string | null }>({ client, chatId });
+  useEffect(() => { scope.current = { client, chatId }; }, [client, chatId]);
+
   const reload = useCallback(async () => {
     if (!client || !chatId) return;
     try {
       const found = await client.findTaskByChat(chatId);
+      if (scope.current.client !== client || scope.current.chatId !== chatId) return;
       setTask((current) => (found && current && current.id === found.id && current.revision > found.revision ? current : found));
     } catch (error: unknown) {
       console.warn("[project-board] chat ticket could not be loaded", error instanceof Error ? error.name : typeof error);
@@ -55,12 +60,16 @@ export function useChatTicket(client: ProjectBoardClient | null, chatId: string 
 
   // Notices are fixed copy chosen per action; server error text is never shown here.
   const write = async (action: (current: ProjectTask) => Promise<ProjectTask>, failure = FAILED_SAVE) => {
-    if (!client || !task) return;
+    if (!client || !task || !chatId) return;
+    const askedClient = client;
+    const askedChat = chatId;
     setBusy(true);
     setNotice(null);
     try {
-      setTask(await action(task));
+      const saved = await action(task);
+      if (scope.current.client === askedClient && scope.current.chatId === askedChat) setTask(saved);
     } catch (error: unknown) {
+      if (scope.current.client !== askedClient || scope.current.chatId !== askedChat) return;
       if (error instanceof TaskConflictError) {
         setTask(error.current);
         setNotice("Someone else changed this ticket. Showing their version.");

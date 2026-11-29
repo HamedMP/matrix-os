@@ -86,3 +86,29 @@ describe("every task is a chat", () => {
     expect(result.current.task).toBeNull();
   });
 });
+
+describe("chat ticket review fixes", () => {
+  // Fault detected: a slow lookup for the previous chat replaced the current chat's ticket.
+  it("drops a late reply for a chat that is no longer shown", async () => {
+    const a = boardTask("t1", { chatId: "chat_a", title: "Ticket A" });
+    const b = boardTask("t2", { chatId: "chat_b", title: "Ticket B" });
+    const fake = fakeBoardClient(() => [a, b]);
+    let releaseA!: () => void;
+    fake.client.findTaskByChat.mockImplementationOnce(() => new Promise((resolve) => { releaseA = () => resolve(a); }));
+    const { result, rerender } = renderHook(({ chatId }) => useChatTicket(fake.client, chatId), { initialProps: { chatId: "chat_a" } });
+    rerender({ chatId: "chat_b" });
+    await waitFor(() => expect(result.current.task?.id).toBe("t2"));
+    await act(async () => { releaseA(); await Promise.resolve(); });
+    expect(result.current.task?.id).toBe("t2");
+  });
+
+  // Fault detected: Details for an archived chat's ticket opened the board without the task.
+  it("opens details for a task the board list does not hold", async () => {
+    const live = boardTask("t1", { title: "Live work" });
+    const archived = boardTask("t2", { title: "Old work", archivedAt: "2026-11-10T00:00:00.000Z" });
+    const fake = fakeBoardClient(() => [live]);
+    fake.client.getTask.mockImplementation(async (id: string) => (id === "t2" ? archived : live));
+    render(<ProjectBoard client={fake.client} onOpenChat={vi.fn()} detailsTaskId="t2" />);
+    expect(await screen.findByRole("dialog", { name: "MOS-2: Old work" })).toBeTruthy();
+  });
+});
