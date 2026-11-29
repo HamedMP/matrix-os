@@ -888,7 +888,7 @@ function ChatAppContent({
           onModelChanged={() => setBotModelRevision(value => value + 1)} catalog={providerState.catalog} catalogLoading={providerState.loading} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh} refreshKey={(botEventRevision ?? 0) + botModelRevision}>
         {botDraftNavigation.recovery ? <BotDraftRecoveryPanel onReturn={botDraftNavigation.returnToOriginalDraft}/> : null}
         {/* Every task is a chat: a project chat shows its ticket, also before its first message. */}
-        {!mobile && chatProjectId && sessionId ? <ChatTicketBar gatewayUrl={projectGatewayUrl} chatId={sessionId}
+        {!mobile && chatProjectId && sessionId ? <ChatTicketBar key={`${projectGatewayUrl}/${sessionId}`} gatewayUrl={projectGatewayUrl} chatId={sessionId}
           project={webProjects.projects.find((project) => project.id === chatProjectId)}
           onOpenDetails={(project, task) => { setProjectHomeView("board", project.id); setBoardDetails({ projectId: project.id, taskId: task.id }); openProjectHome(project); }} /> : null}
         {/* Empty state or conversation */}
