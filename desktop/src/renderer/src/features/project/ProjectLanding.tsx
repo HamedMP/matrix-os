@@ -73,7 +73,7 @@ export function ProjectLanding({ project, children, showMetadata = true, records
     {/* Metadata owns spare height; the draft uses its content height and may
         shrink for scrollable provider guidance in a short window. It stays
         mounted, hidden, behind the Board so switching back keeps it. */}
-    {chatId && !board ? <DesktopChatTicketBar project={project} chatId={chatId} /> : null}
+    {chatId && !board ? <DesktopChatTicketBar key={`${project.slug}/${chatId}`} project={project} chatId={chatId} /> : null}
     <div hidden={board} className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${showMetadata ? "shrink" : "flex-1"}`}>{children}</div>
     {actions.dialog === "edit" ? <ProjectEditDialog project={project} returnFocusRef={editButtonRef} pending={actions.pending} error={actions.error} onClose={() => actions.setDialog(null)} onSave={actions.update} /> : null}
   </div>;
