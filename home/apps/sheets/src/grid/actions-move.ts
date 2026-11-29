@@ -2,7 +2,7 @@
 
 import type { CellAddress, CellRange } from "../session/engine";
 import type { GridContext } from "./context";
-import { type Direction, jump, lastUsedCell, moveRows, step } from "./navigation";
+import { type Direction, homeCell, jump, lastUsedCell, moveRows, step } from "./navigation";
 import {
   type SelectMode,
   addCell,
@@ -56,7 +56,7 @@ function jumpTo(ctx: GridContext, target: CellAddress, extend: boolean): void {
 /** Home: the first column of the row; with `sheet`, the first cell of the sheet. */
 export function homeMove(ctx: GridContext, extend: boolean, sheet: boolean): void {
   const from = extend ? ctx.selection.focus : ctx.selection.active;
-  jumpTo(ctx, sheet ? { row: 0, col: 0 } : { row: from.row, col: 0 }, extend);
+  jumpTo(ctx, homeCell(from, sheet, ctx.navContext()), extend);
 }
 
 /** Ctrl+End: the last used cell. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_COLS, MAX_ROWS } from "../../../../home/apps/_shared/office-engine/index";
 import { editorKeyCommand, gridKeyCommand, type KeyInput } from "../../../../home/apps/sheets/src/grid/keymap";
-import { type NavContext, jump, lastUsedCell, moveRows, step } from "../../../../home/apps/sheets/src/grid/navigation";
+import { type NavContext, homeCell, jump, lastUsedCell, moveRows, step } from "../../../../home/apps/sheets/src/grid/navigation";
 import {
   activeRange,
   addCell,
@@ -195,6 +195,40 @@ describe("keyboard navigation", () => {
     expect(jump(cell(900, 50), "up", ctx)).toEqual(cell(0, 50));
     expect(jump(cell(0, 0), "down", context([], { used: null }))).toEqual(cell(MAX_ROWS - 1, 0));
     expect(lastUsedCell(ctx)).toEqual(cell(4, 6));
+  });
+
+  // Outcome: Ctrl with an arrow, Home, Ctrl+Home and Ctrl+End only land on cells the owner can see,
+  // as plain arrows do. Fault: the active cell lands in a hidden row or column (a filtered record),
+  // and typing then changes a cell the owner cannot see.
+  it("jumps over hidden rows and columns and never lands on one", () => {
+    const rows = ["xxxxx", "xxxxx", "xxxxx", "xxxxx", "xxxxx"];
+    const ctx = context(rows, { isRowHidden: (row) => row === 2 || row === 4, isColHidden: (col) => col === 3 });
+    // Inside a block that hidden rows interrupt: to the last visible cell of the block.
+    expect(jump(cell(1, 1), "down", ctx)).toEqual(cell(3, 1));
+    expect(jump(cell(3, 1), "up", ctx)).toEqual(cell(0, 1));
+    expect(jump(cell(0, 0), "right", ctx)).toEqual(cell(0, 4));
+    expect(jump(cell(0, 4), "left", ctx)).toEqual(cell(0, 0));
+    // From the end of a block or an empty cell: to the next visible cell with data, past a hidden one.
+    const gap = context(["x.", "..", "..", "xx", "x."], { isRowHidden: (row) => row === 3 });
+    expect(jump(cell(0, 0), "down", gap)).toEqual(cell(4, 0));
+    expect(jump(cell(1, 0), "down", gap)).toEqual(cell(4, 0));
+    expect(jump(cell(1, 1), "down", gap)).toEqual(cell(MAX_ROWS - 1, 1));
+    expect(jump(cell(900, 1), "up", gap)).toEqual(cell(0, 1));
+    // The edge of the sheet is the last visible row or column there.
+    const edge = context(["x"], { isRowHidden: (row) => row >= MAX_ROWS - 3, isColHidden: (col) => col === 0 });
+    expect(jump(cell(0, 1), "down", edge)).toEqual(cell(MAX_ROWS - 4, 1));
+    expect(jump(cell(5, 3), "left", edge)).toEqual(cell(5, 1));
+    // Nothing visible that way: stays put.
+    expect(jump(cell(5, 1), "left", edge)).toEqual(cell(5, 1));
+  });
+
+  it("puts Home, Ctrl+Home and Ctrl+End on visible cells", () => {
+    const ctx = context(["xxx", "xxx", "xxx"], { isRowHidden: (row) => row === 0 || row === 2, isColHidden: (col) => col === 0 || col === 2 });
+    expect(homeCell(cell(1, 2), false, ctx)).toEqual(cell(1, 1));
+    expect(homeCell(cell(1, 2), true, ctx)).toEqual(cell(1, 1));
+    expect(lastUsedCell(ctx)).toEqual(cell(1, 1));
+    expect(homeCell(cell(4, 4), false, context(["x"]))).toEqual(cell(4, 0));
+    expect(homeCell(cell(4, 4), true, context(["x"]))).toEqual(cell(0, 0));
   });
 });
 

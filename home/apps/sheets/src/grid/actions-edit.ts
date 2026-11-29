@@ -72,12 +72,16 @@ function blankEdit(sheet: SheetId, cell: CellAddress, text: string, initial: str
 /**
  * Starts editing the active cell. With `initial` the content is replaced by
  * it (typing over a cell); with null the content is kept and arrows move the
- * caret (F2, double click, the formula bar).
+ * caret (F2, double click, the formula bar). Does nothing when the active
+ * cell is in a hidden row or column (a filter, or the name box, can leave it
+ * there), so typing never changes a cell the owner cannot see.
  */
 export function startEdit(ctx: GridContext, initial: string | null, target: "cell" | "bar" = "cell"): void {
   if (ctx.store.getState().edit !== null) return;
   const sheet = ctx.sheet;
   const active = ctx.selection.active;
+  const nav = ctx.navContext();
+  if (nav.isRowHidden(active.row) || nav.isColHidden(active.col)) return;
   const merge = mergeAt(ctx.info().mergedRanges, active.row, active.col);
   const cell = merge === null ? active : merge.start;
   const current = ctx.cell(sheet, cell.row, cell.col);

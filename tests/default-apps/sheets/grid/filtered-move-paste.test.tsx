@@ -108,6 +108,45 @@ describe("moving through a selected range on a filtered sheet", () => {
   });
 });
 
+// Outcome: Ctrl with an arrow and Ctrl+End stop only on rows the filter shows, and no edit starts on a
+// hidden cell. Fault: the active cell lands on a hidden record and typing then changes it unseen.
+describe("jumping on a filtered sheet", () => {
+  it("Ctrl+Down skips hidden records, and typing lands on the visible one", async () => {
+    const h = await filteredEast();
+    act(() => h.controller.select({ row: 1, col: 1 }));
+    press(h.grid, "ArrowDown", { ctrlKey: true });
+    expect(h.controller.getSelection().active).toEqual({ row: 3, col: 1 });
+    press(h.grid, "ArrowUp", { ctrlKey: true });
+    expect(h.controller.getSelection().active).toEqual({ row: 0, col: 1 });
+    press(h.grid, "ArrowDown", { ctrlKey: true, shiftKey: true });
+    expect(h.controller.getActiveRange()).toEqual({ start: { row: 0, col: 1 }, end: { row: 3, col: 1 } });
+    act(() => h.controller.select({ row: 1, col: 1 }));
+    press(h.grid, "ArrowDown", { ctrlKey: true });
+    act(() => h.controller.startEdit("30"));
+    press(editor(h.container)!, "Enter");
+    expect([value(h, 2, 1), value(h, 3, 1), value(h, 4, 1)]).toEqual([2, 30, 4]);
+    h.unmount();
+  });
+
+  it("Ctrl+End stops on the last visible record", async () => {
+    const h = await filteredEast();
+    press(h.grid, "End", { ctrlKey: true });
+    expect(h.controller.getSelection().active).toEqual({ row: 3, col: 1 });
+    h.unmount();
+  });
+
+  it("does not start editing a hidden active cell", async () => {
+    const h = await filteredEast();
+    act(() => h.controller.select({ row: 2, col: 1 }));
+    act(() => h.controller.startEdit("99"));
+    expect(editor(h.container)).toBeNull();
+    press(h.grid, "9");
+    expect(editor(h.container)).toBeNull();
+    expect(value(h, 2, 1)).toBe(2);
+    h.unmount();
+  });
+});
+
 // Outcome: after a sort the filter still shows exactly the records it matches. Fault: the hidden row
 // numbers stay where they were, so a rejected record shows and a matching one disappears.
 describe("sorting a filtered range", () => {

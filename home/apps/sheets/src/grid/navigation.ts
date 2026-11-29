@@ -63,21 +63,43 @@ export function step(from: CellAddress, direction: Direction, context: NavContex
 }
 
 /**
+ * The first visible row (or column) from `start` going `by`, not past `stop`,
+ * or null when every one of them is hidden.
+ */
+function visibleFrom(start: number, by: 1 | -1, stop: number, hidden: (index: number) => boolean): number | null {
+  let at = start;
+  for (let guard = 0; guard < MAX_HIDDEN_RUN && (by > 0 ? at <= stop : at >= stop); guard++, at += by) {
+    if (!hidden(at)) return at;
+  }
+  return null;
+}
+
+/**
  * The cell Ctrl with an arrow goes to: the last cell of the block of data the
  * cell is in, or the first cell with data after a gap, or the edge of the
- * sheet when there is no more data that way.
+ * sheet when there is no more data that way. Hidden rows and columns are
+ * passed over as if they were not there, so the jump only lands on a cell the
+ * owner can see; it stays put when nothing visible is that way.
  */
 export function jump(from: CellAddress, direction: Direction, context: NavContext): CellAddress {
   const delta = DELTA[direction];
   const vertical = delta.row !== 0;
   const forward = delta.row + delta.col > 0;
-  const edge = vertical ? (forward ? LAST_ROW : 0) : forward ? LAST_COL : 0;
+  const by = forward ? 1 : -1;
+  const hidden = vertical ? context.isRowHidden : context.isColHidden;
+  const start = vertical ? from.row : from.col;
   const result = (position: number): CellAddress => (vertical ? { row: position, col: from.col } : { row: from.row, col: position });
+  // The last visible line at the edge of the sheet, or the start when there is none past it.
+  const toEdge = (): CellAddress => {
+    const sheetEdge = vertical ? (forward ? LAST_ROW : 0) : forward ? LAST_COL : 0;
+    const position = visibleFrom(sheetEdge, forward ? -1 : 1, start + by, hidden);
+    return position === null ? from : result(position);
+  };
   const used = context.used;
-  if (used === null) return result(edge);
+  if (used === null) return toEdge();
   // Outside the used area on the other axis there is no data in this line at all.
   if (vertical ? from.col < used.start.col || from.col > used.end.col : from.row < used.start.row || from.row > used.end.row) {
-    return result(edge);
+    return toEdge();
   }
   const first = vertical ? used.start.row : used.start.col;
   const last = vertical ? used.end.row : used.end.col;
@@ -85,18 +107,25 @@ export function jump(from: CellAddress, direction: Direction, context: NavContex
     if (position < first || position > last) return true;
     return vertical ? context.isBlank(position, from.col) : context.isBlank(from.row, position);
   };
-  const stepBy = forward ? 1 : -1;
   const limit = forward ? last : first;
   const beyond = (position: number): boolean => (forward ? position > limit : position < limit);
-  let position = vertical ? from.row : from.col;
-  if (beyond(position + stepBy)) return result(edge);
-  if (!blank(position) && !blank(position + stepBy)) {
-    while (!beyond(position + stepBy) && !blank(position + stepBy)) position += stepBy;
+  // The next visible line inside the used area, or null past it.
+  const next = (position: number): number | null => {
+    if (beyond(position + by)) return null;
+    return visibleFrom(position + by, by, limit, hidden);
+  };
+  let position = start;
+  let ahead = next(position);
+  if (ahead === null) return toEdge();
+  if (!blank(position) && !blank(ahead)) {
+    while (ahead !== null && !blank(ahead)) {
+      position = ahead;
+      ahead = next(position);
+    }
     return result(position);
   }
-  position += stepBy;
-  while (!beyond(position) && blank(position)) position += stepBy;
-  return result(beyond(position) ? edge : position);
+  while (ahead !== null && blank(ahead)) ahead = next(ahead);
+  return ahead === null ? toEdge() : result(ahead);
 }
 
 /** Moves by a number of rows, staying in the sheet and off hidden rows. */
@@ -107,7 +136,20 @@ export function moveRows(from: CellAddress, rows: number, context: NavContext): 
   return { row, col: from.col };
 }
 
-/** The last cell of the used area (Ctrl+End), or A1 for an empty sheet. */
+/** The visible line nearest to `index`, looking `by` first and then the other way; `index` when none is visible. */
+function nearestVisible(index: number, by: 1 | -1, lastIndex: number, hidden: (index: number) => boolean): number {
+  return visibleFrom(index, by, by > 0 ? lastIndex : 0, hidden) ?? visibleFrom(index, by > 0 ? -1 : 1, by > 0 ? 0 : lastIndex, hidden) ?? index;
+}
+
+/** Home: the first visible column of the row; with `sheet` (Ctrl+Home), the first visible cell of the sheet. */
+export function homeCell(from: CellAddress, sheet: boolean, context: NavContext): CellAddress {
+  const col = nearestVisible(0, 1, LAST_COL, context.isColHidden);
+  return { row: sheet ? nearestVisible(0, 1, LAST_ROW, context.isRowHidden) : from.row, col };
+}
+
+/** The last visible cell of the used area (Ctrl+End), or A1 for an empty sheet. */
 export function lastUsedCell(context: NavContext): CellAddress {
-  return context.used === null ? { row: 0, col: 0 } : { ...context.used.end };
+  if (context.used === null) return { row: 0, col: 0 };
+  const end = context.used.end;
+  return { row: nearestVisible(end.row, -1, LAST_ROW, context.isRowHidden), col: nearestVisible(end.col, -1, LAST_COL, context.isColHidden) };
 }
