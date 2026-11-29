@@ -7,22 +7,39 @@ import { OfficeError } from "../../errors.js";
 import { MAX_COLS, MAX_ROWS } from "../workbook/a1.js";
 
 export interface CsvField {
+  /** Column of the field in its record. */
+  col: number;
   text: string;
   /** True when the field was written in quotes. */
   quoted: boolean;
+}
+
+/**
+ * One line of the text. Only fields that hold text are kept, so a line of
+ * empty fields costs nothing however long it is; `width` counts them all.
+ */
+export interface CsvRecord {
+  width: number;
+  fields: CsvField[];
 }
 
 export interface CsvScanOptions {
   delimiter: string;
   /**
    * Stop after this many records, for a sample of the text. Without it every
-   * record is read, and text with more records than a sheet has rows throws
-   * `limit_exceeded`.
+   * record is read, text longer than `MAX_CSV_TEXT` throws `limit_exceeded`,
+   * and so does text with more records than a sheet has rows.
    */
   maxRecords?: number;
   /** Throw `limit_exceeded` when more non-empty fields than this are read. */
   maxCells?: number;
 }
+
+/**
+ * Characters in the longest text read in full: a 10 MiB file, the largest the
+ * product accepts. UTF-8 never decodes to more characters than it has bytes.
+ */
+export const MAX_CSV_TEXT = 10 * 1024 * 1024;
 
 const CANDIDATES = [",", ";", "\t"];
 /** Records looked at when guessing the delimiter. */
@@ -35,29 +52,39 @@ export function stripBom(text: string): string {
 }
 
 /** Splits text into records of fields. A line break at the very end does not start another record. */
-export function scanCsv(text: string, options: CsvScanOptions): CsvField[][] {
+export function scanCsv(text: string, options: CsvScanOptions): CsvRecord[] {
   const delimiter = options.delimiter;
   const delimiterCode = delimiter.charCodeAt(0);
   const sample = options.maxRecords !== undefined;
+  if (!sample && text.length > MAX_CSV_TEXT) {
+    throw new OfficeError("limit_exceeded", "the text is larger than the file size limit", { details: { maxChars: MAX_CSV_TEXT } });
+  }
   const maxRecords = Math.min(options.maxRecords ?? MAX_ROWS, MAX_ROWS);
   const maxCells = options.maxCells ?? Number.POSITIVE_INFINITY;
-  const records: CsvField[][] = [];
-  let record: CsvField[] = [];
+  const records: CsvRecord[] = [];
+  let fields: CsvField[] = [];
+  // Fields read in the current record, empty ones included.
+  let width = 0;
   let cells = 0;
   const length = text.length;
   let i = 0;
-  const pushField = (field: CsvField): void => {
-    if (record.length >= MAX_COLS) throw new OfficeError("limit_exceeded", "a line has more fields than a sheet has columns");
-    if (field.text !== "" && ++cells > maxCells) {
-      throw new OfficeError("limit_exceeded", "the text has more cells than the limit allows", { details: { maxCells } });
+  /** Counts a field; one with text is kept. An empty field is only counted. */
+  const pushField = (value: string, quoted: boolean): void => {
+    if (width >= MAX_COLS) throw new OfficeError("limit_exceeded", "a line has more fields than a sheet has columns");
+    if (value !== "") {
+      if (++cells > maxCells) {
+        throw new OfficeError("limit_exceeded", "the text has more cells than the limit allows", { details: { maxCells } });
+      }
+      fields.push({ col: width, text: value, quoted });
     }
-    record.push(field);
+    width++;
   };
   const tooManyRows = (): OfficeError => new OfficeError("limit_exceeded", "the text has more lines than a sheet has rows");
   /** Ends the record; true when no more are read. A full read throws when records remain beyond the last row. */
   const endRecord = (): boolean => {
-    records.push(record);
-    record = [];
+    records.push({ width, fields });
+    fields = [];
+    width = 0;
     if (records.length < maxRecords) return false;
     if (!sample && i < length) throw tooManyRows();
     return true;
@@ -65,10 +92,11 @@ export function scanCsv(text: string, options: CsvScanOptions): CsvField[][] {
   // True when a delimiter was just read, so that a field must follow even at the end of the text.
   let pending = false;
   while (i < length) {
-    let field: CsvField;
+    let value: string;
+    let quoted: boolean;
     if (text.charCodeAt(i) === 34) {
       // Quoted field: runs to the closing quote; `""` is a quote.
-      let value = "";
+      value = "";
       let from = i + 1;
       for (;;) {
         const quote = text.indexOf('"', from);
@@ -93,7 +121,8 @@ export function scanCsv(text: string, options: CsvScanOptions): CsvField[][] {
         if (code === delimiterCode || code === 10 || code === 13) break;
         i++;
       }
-      field = { text: value + text.slice(start, i), quoted: true };
+      value += text.slice(start, i);
+      quoted = true;
     } else {
       const start = i;
       while (i < length) {
@@ -101,9 +130,10 @@ export function scanCsv(text: string, options: CsvScanOptions): CsvField[][] {
         if (code === delimiterCode || code === 10 || code === 13) break;
         i++;
       }
-      field = { text: text.slice(start, i), quoted: false };
+      value = i > start ? text.slice(start, i) : "";
+      quoted = false;
     }
-    pushField(field);
+    pushField(value, quoted);
     pending = false;
     if (i >= length) break;
     const code = text.charCodeAt(i);
@@ -118,15 +148,15 @@ export function scanCsv(text: string, options: CsvScanOptions): CsvField[][] {
     // An empty line in the middle is a record with one empty field.
     while (i < length && (text.charCodeAt(i) === 10 || text.charCodeAt(i) === 13)) {
       const lineBreak = text.charCodeAt(i);
-      record.push({ text: "", quoted: false });
+      pushField("", false);
       i += lineBreak === 13 && text.charCodeAt(i + 1) === 10 ? 2 : 1;
       if (endRecord()) return records;
     }
   }
-  if (pending) pushField({ text: "", quoted: false });
-  if (record.length > 0) {
+  if (pending) pushField("", false);
+  if (width > 0) {
     if (records.length >= MAX_ROWS) throw tooManyRows();
-    records.push(record);
+    records.push({ width, fields });
   }
   return records;
 }
@@ -145,7 +175,7 @@ export function sniffDelimiter(text: string): string {
     const records = scanCsv(sample, { delimiter: candidate, maxRecords: SNIFF_RECORDS });
     // Field count to number of records with that count. At most twenty entries.
     const counts = new Map<number, number>();
-    for (const record of records) counts.set(record.length, (counts.get(record.length) ?? 0) + 1);
+    for (const record of records) counts.set(record.width, (counts.get(record.width) ?? 0) + 1);
     let fields = 0;
     let score = 0;
     for (const [count, seen] of counts) {

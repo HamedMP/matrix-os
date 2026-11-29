@@ -13,7 +13,8 @@ import { markCsvWorkbook, noteSourceText } from "./source.js";
 import { rawText } from "./write.js";
 
 export { inferField } from "./infer.js";
-export { scanCsv, sniffDelimiter } from "./parse.js";
+export { MAX_CSV_TEXT, scanCsv, sniffDelimiter } from "./parse.js";
+export type { CsvField, CsvRecord } from "./parse.js";
 export { toCsv } from "./write.js";
 
 const DEFAULT_MAX_CELLS = 2_000_000;
@@ -42,9 +43,8 @@ export function makeParseCsv(createXlsx: CreateXlsx): ParseCsv {
     const formats = new Map<string, number>();
     for (let r = 0; r < records.length; r++) {
       const record = records[r] as (typeof records)[number];
-      for (let c = 0; c < record.length; c++) {
-        const field = record[c] as (typeof record)[number];
-        if (field.text === "") continue;
+      for (const field of record.fields) {
+        const c = field.col;
         let styleId = 0;
         let value: string | number | boolean | null = field.text;
         if (infer) {

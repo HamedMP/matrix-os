@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CellValue, Workbook } from "../../../../packages/office/src/api/xlsx.js";
 import { isOfficeError } from "../../../../packages/office/src/errors.js";
-import { inferField, scanCsv, sniffDelimiter } from "../../../../packages/office/src/xlsx/csv/index.js";
+import { inferField, MAX_CSV_TEXT, scanCsv, sniffDelimiter } from "../../../../packages/office/src/xlsx/csv/index.js";
 import { MAX_ROWS, openXlsx, parseA1, parseA1Range, parseCsv, toCsv } from "../../../../packages/office/src/xlsx/index.js";
 
 const FIXTURES = path.resolve(__dirname, "../../fixtures");
@@ -23,7 +23,13 @@ function codeOf(run: () => unknown): string | null {
   return null;
 }
 
-const fields = (text: string, delimiter = ",") => scanCsv(text, { delimiter }).map((record) => record.map((field) => field.text));
+/** Each record as a full line of field texts, empty fields included. */
+const fields = (text: string, delimiter = ",") =>
+  scanCsv(text, { delimiter }).map((record) => {
+    const line = new Array<string>(record.width).fill("");
+    for (const field of record.fields) line[field.col] = field.text;
+    return line;
+  });
 
 describe("splitting records and fields", () => {
   it.each<[string, string, string[][]]>([
@@ -57,10 +63,34 @@ describe("splitting records and fields", () => {
   });
 
   it("marks quoted fields", () => {
-    expect(scanCsv('"1",1', { delimiter: "," })[0]).toEqual([
-      { text: "1", quoted: true },
-      { text: "1", quoted: false },
+    expect(scanCsv('"1",1', { delimiter: "," })[0]).toEqual({
+      width: 2,
+      fields: [
+        { col: 0, text: "1", quoted: true },
+        { col: 1, text: "1", quoted: false },
+      ],
+    });
+  });
+
+  it("keeps only the fields that hold text, with their column", () => {
+    expect(scanCsv('a,,,"",b\n\n,,c', { delimiter: "," })).toEqual([
+      { width: 5, fields: [{ col: 0, text: "a", quoted: false }, { col: 4, text: "b", quoted: false }] },
+      { width: 1, fields: [] },
+      { width: 3, fields: [{ col: 2, text: "c", quoted: false }] },
     ]);
+  });
+
+  it("reads lines of empty fields without holding one object per field", () => {
+    // 600 lines of 16,001 empty fields: about 9.6 million fields, under the size cap.
+    const text = `${",".repeat(16_000)}\n`.repeat(600);
+    expect(text.length).toBeLessThanOrEqual(MAX_CSV_TEXT);
+    const started = performance.now();
+    const records = scanCsv(text, { delimiter: ",", maxCells: 10 });
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(records).toHaveLength(600);
+    expect(records.every((record) => record.width === 16_001 && record.fields.length === 0)).toBe(true);
+    const workbook = parseCsv(`${text}x`, { maxCells: 1 });
+    expect(workbook.getCell(workbook.listSheets()[0]!.id, parseA1("A601")).value).toBe("x");
   });
 });
 
@@ -175,6 +205,19 @@ describe("parseCsv", () => {
     expect(codeOf(() => parseCsv(5 as never))).toBe("invalid_argument");
   });
 
+  it("refuses text larger than the file size cap before reading it", () => {
+    // 2,000 lines of 16,001 empty fields: 32 million fields, 32 million characters.
+    const text = `${",".repeat(16_000)}\n`.repeat(2_000);
+    const started = performance.now();
+    expect(codeOf(() => parseCsv(text))).toBe("limit_exceeded");
+    expect(codeOf(() => scanCsv(text, { delimiter: "," }))).toBe("limit_exceeded");
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(codeOf(() => scanCsv("x".repeat(MAX_CSV_TEXT + 1), { delimiter: "," }))).toBe("limit_exceeded");
+    expect(scanCsv("x".repeat(MAX_CSV_TEXT), { delimiter: "," })).toHaveLength(1);
+    // A sample reads the start of any text.
+    expect(scanCsv(text, { delimiter: ",", maxRecords: 1 })[0]?.width).toBe(16_001);
+  });
+
   it("refuses text with more lines than a sheet has rows instead of cutting it short", () => {
     expect(codeOf(() => scanCsv(`${"x\n".repeat(MAX_ROWS)}last`, { delimiter: "," }))).toBe("limit_exceeded");
     // The last row that fits is an empty line, and a record follows it.
@@ -182,6 +225,9 @@ describe("parseCsv", () => {
     expect(codeOf(() => parseCsv(`${"\n".repeat(MAX_ROWS)}last`))).toBe("limit_exceeded");
     // A sheet full of rows fits, with or without a final line break.
     expect(scanCsv("x\n".repeat(MAX_ROWS), { delimiter: "," })).toHaveLength(MAX_ROWS);
+    const blank = scanCsv("\n".repeat(MAX_ROWS), { delimiter: "," });
+    expect(blank).toHaveLength(MAX_ROWS);
+    expect(blank.every((record) => record.width === 1 && record.fields.length === 0)).toBe(true);
     expect(scanCsv(`${"x\n".repeat(MAX_ROWS - 1)}x`, { delimiter: "," })).toHaveLength(MAX_ROWS);
     // A sample asks for its first records only.
     expect(fields("a\nb\nc").length).toBe(3);
