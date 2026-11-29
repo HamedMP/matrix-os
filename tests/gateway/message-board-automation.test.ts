@@ -58,6 +58,8 @@ describe("watchers", () => {
       name: "incident-triage", tail: { channel: "incidents/", label: "severity" }, action: { kind: "start", template: "incident-responder", project: "matrix-os" },
     });
     const posted = await runtime.service.post(agent, undefined, { channel: "incidents/api", text: "502s on /api/files", labels: { severity: "sev2" } });
+    // One at a time: PGlite runs every transaction on a single connection, and a dispatch now writes its outcome event.
+    await settle();
     await runtime.service.post(agent, undefined, { channel: "incidents/api", text: "No label" });
     await runtime.service.post(agent, undefined, { channel: "dev", text: "Wrong channel", labels: { severity: "sev1" } });
     await settle();
@@ -117,6 +119,31 @@ describe("watchers", () => {
     await db.updateTable("board_watcher_runs").set({ finished_at: new Date(Date.now() - 31 * 86_400_000) }).where("outcome", "=", "ok").execute();
     expect(await runtime.watchers.pruneRuns()).toBe(1);
     expect(await db.selectFrom("board_watcher_runs").select("outcome").execute()).toEqual([{ outcome: null }]);
+  });
+
+  // Fault detected (review): a paused watcher's failed run was still retried, launching another agent.
+  it("leaves a paused watcher's pending runs alone until it is resumed", async () => {
+    const watcher = await runtime.watchers.create(owner, undefined, { name: "pausable", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
+    fail = true;
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Fails once" });
+    await settle();
+    fail = false;
+    await runtime.watchers.patch(owner, undefined, watcher.id, { enabled: false });
+    await db.updateTable("board_watcher_runs").set({ next_attempt_at: new Date(0) }).execute();
+    expect(await runtime.watchers.retryPending()).toBe(0);
+    expect(started).toHaveLength(0);
+    await runtime.watchers.patch(owner, undefined, watcher.id, { enabled: true });
+    expect(await runtime.watchers.retryPending()).toBe(1);
+    expect(started).toHaveLength(1);
+  });
+
+  // Fault detected (review): run outcomes changed silently, so an open Watchers panel kept stale counts and errors.
+  it("publishes a watcher update when a run settles", async () => {
+    await runtime.watchers.create(owner, undefined, { name: "announcer", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Go" });
+    await settle();
+    const changes = await db.selectFrom("board_events").select("payload").where("type", "=", "watcher.changed").orderBy("cursor", "desc").limit(1).execute();
+    expect(typeof changes[0]!.payload === "string" ? JSON.parse(changes[0]!.payload) : changes[0]!.payload).toMatchObject({ watcher: "announcer", outcome: "ok" });
   });
 
   it("records a failed run when the action kind is not available here", async () => {

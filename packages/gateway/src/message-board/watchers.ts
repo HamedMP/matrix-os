@@ -326,25 +326,31 @@ export class BoardWatcherService {
       console.warn("[message-board] watcher action failed:", error instanceof Error ? error.name : "UnknownError");
       failure = FAILED_COPY;
     }
-    const now = this.board.clock();
-    if (!failure) {
-      await db.updateTable("board_watcher_runs").set({ outcome: "ok", attempts: sql`attempts + 1`, finished_at: now, last_error: null })
-        .where("watcher_id", "=", watcher.id).where("event_cursor", "=", run.cursor as never).execute();
-      return;
-    }
-    // One targeted UPDATE: the count, the give-up decision and the backoff all read the row's own
-    // `attempts` (its value before this update), so overlapping dispatches cannot lose an increment.
-    const final = failure === UNAVAILABLE_COPY || failure === UNDELIVERED_COPY;
-    const giveUp = sql<boolean>`(${final} OR attempts + 1 >= ${MAX_ATTEMPTS})`;
-    const base = this.options.retryBaseMs ?? RETRY_BASE_MS;
-    await db.updateTable("board_watcher_runs").set({
-      attempts: sql`attempts + 1`,
-      last_error: failure,
-      outcome: sql`CASE WHEN ${giveUp} THEN 'failed' ELSE outcome END`,
-      finished_at: sql`CASE WHEN ${giveUp} THEN ${now}::timestamptz ELSE finished_at END`,
-      next_attempt_at: sql`CASE WHEN ${giveUp} THEN next_attempt_at
-        ELSE ${now}::timestamptz + (${base}::double precision * power(2, attempts)) * interval '1 millisecond' END`,
-    }).where("watcher_id", "=", watcher.id).where("event_cursor", "=", run.cursor as never).where("outcome", "is", null).execute();
+    // The outcome and the `watcher.changed` event commit together, so an open Watchers panel
+    // reloads its counts and last error as soon as a launch or a retry settles.
+    const actor: BoardActor = { id: `watcher:${watcher.name}`, kind: "watcher", name: watcher.name };
+    await this.board.write({ ownerId: watcher.owner_id, actor }, { id: watcher.board_id }, async (ctx) => {
+      const now = ctx.now;
+      if (!failure) {
+        await ctx.trx.updateTable("board_watcher_runs").set({ outcome: "ok", attempts: sql`attempts + 1`, finished_at: now, last_error: null })
+          .where("watcher_id", "=", watcher.id).where("event_cursor", "=", run.cursor as never).execute();
+      } else {
+        // One targeted UPDATE: the count, the give-up decision and the backoff all read the row's own
+        // `attempts` (its value before this update), so overlapping dispatches cannot lose an increment.
+        const final = failure === UNAVAILABLE_COPY || failure === UNDELIVERED_COPY;
+        const giveUp = sql<boolean>`(${final} OR attempts + 1 >= ${MAX_ATTEMPTS})`;
+        const base = this.options.retryBaseMs ?? RETRY_BASE_MS;
+        await ctx.trx.updateTable("board_watcher_runs").set({
+          attempts: sql`attempts + 1`,
+          last_error: failure,
+          outcome: sql`CASE WHEN ${giveUp} THEN 'failed' ELSE outcome END`,
+          finished_at: sql`CASE WHEN ${giveUp} THEN ${now}::timestamptz ELSE finished_at END`,
+          next_attempt_at: sql`CASE WHEN ${giveUp} THEN next_attempt_at
+            ELSE ${now}::timestamptz + (${base}::double precision * power(2, attempts)) * interval '1 millisecond' END`,
+        }).where("watcher_id", "=", watcher.id).where("event_cursor", "=", run.cursor as never).where("outcome", "is", null).execute();
+      }
+      ctx.emit({ type: "watcher.changed", actor, payload: { watcher: watcher.name, run: run.cursor, outcome: failure ? "failed" : "ok" } });
+    }, { internal: true });
   }
 
   /** Retries runs without an outcome whose backoff has passed, including runs a restart interrupted. */
@@ -353,7 +359,10 @@ export class BoardWatcherService {
     const due = await db.selectFrom("board_watcher_runs as r").innerJoin("board_watchers as w", "w.id", "r.watcher_id")
       .innerJoin("board_boards as b", "b.id", "w.board_id").innerJoin("board_messages as m", "m.id", "r.message_id")
       .select(["r.event_cursor", "r.message_id", "w.id as watcher_id", "b.name as board_name", "m.channel"])
-      .where("r.outcome", "is", null).where("r.next_attempt_at", "<=", this.board.clock()).orderBy("r.next_attempt_at").limit(RETRY_BATCH).execute();
+      .where("r.outcome", "is", null).where("r.next_attempt_at", "<=", this.board.clock())
+      // A paused watcher's pending runs wait untouched until the owner resumes it.
+      .where("w.enabled", "=", true)
+      .orderBy("r.next_attempt_at").limit(RETRY_BATCH).execute();
     let dispatched = 0;
     for (const run of due) {
       const now = this.board.clock();
@@ -363,6 +372,12 @@ export class BoardWatcherService {
       if (claimed.length === 0) continue;
       const watcher = await db.selectFrom("board_watchers").selectAll().where("id", "=", run.watcher_id).executeTakeFirst();
       if (!watcher) continue;
+      if (!watcher.enabled) {
+        // Paused between the listing and the claim: hand the run back untouched.
+        await db.updateTable("board_watcher_runs").set({ next_attempt_at: now }).where("watcher_id", "=", run.watcher_id)
+          .where("event_cursor", "=", run.event_cursor as never).where("outcome", "is", null).execute();
+        continue;
+      }
       dispatched += 1;
       const depth = Number((await db.selectFrom("board_labels").select("value").where("message_id", "=", run.message_id)
         .where("key", "=", "matrix.depth").executeTakeFirst())?.value ?? 0);
