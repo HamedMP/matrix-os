@@ -75,7 +75,8 @@ describe("add-project sharing handoff", () => {
     const api = { post: vi.fn(async () => ({ project })) } as unknown as ApiClient;
     const selectProject = vi.fn(async () => undefined);
     useBoard.setState({ projects: [project], selectProject, loadProjects: vi.fn(async () => true) });
-    useTabs.setState({ tabs: [], activeTabId: null });
+    const openTab = vi.fn();
+    useTabs.setState({ openTab });
     const onCreatedProject = vi.fn();
     const ctx = createDesktopAddProjectContext({ api, isCurrent: () => true, setError: vi.fn(), close: vi.fn(), onCreatedProject });
 
@@ -87,7 +88,7 @@ describe("add-project sharing handoff", () => {
     });
 
     expect(selectProject).toHaveBeenCalledExactlyOnceWith(api, project.slug);
-    expect(useTabs.getState().tabs).toEqual([expect.objectContaining({ kind: "project", projectSlug: project.slug, title: project.name })]);
+    expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: "project", projectSlug: project.slug, title: project.name });
     expect(onCreatedProject).toHaveBeenCalledExactlyOnceWith(project);
   });
 
