@@ -286,7 +286,7 @@ export function DesktopWindow({
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
         ) : win.path === "__message-board__" ? (
-          <MessageBoardApp />
+          <MessageBoardApp visible={!isHidden && !isMinimizing} />
         ) : (
           <AppViewer path={win.path} active={focusedWindowId === win.id && !win.minimized}
             sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={!isHidden && !isMinimizing} />

@@ -141,6 +141,23 @@ describe("MessageBoard viewer", () => {
     });
   });
 
+  // Fault detected (review): a minimized window kept the viewer mounted and marked new replies read.
+  it("keeps a reply unread while the window is hidden and marks it once the window is back", async () => {
+    const root = await live.runtime.service.post(live.as(OWNER), undefined, { channel: "dev", text: "Watching hidden" });
+    const view = render(<MessageBoard client={live.client} visible />);
+    fireEvent.click(await screen.findByRole("button", { name: /Watching hidden/ }));
+    await screen.findByRole("textbox", { name: "Reply" });
+    view.rerender(<MessageBoard client={live.client} visible={false} />);
+    await live.runtime.service.post(live.as(FIXER), undefined, { channel: "dev", text: "Arrived while hidden", re: root.id });
+    fireEvent.click(screen.getAllByRole("button", { name: "Add reaction" })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "React with 👀" }));
+    await screen.findByText("Arrived while hidden");
+    const unread = async () => (await live.runtime.service.listThreads(live.as(OWNER), undefined, { channel: "dev" }))[0]!.unread;
+    expect(await unread()).toBe(true);
+    view.rerender(<MessageBoard client={live.client} visible />);
+    await waitFor(async () => expect(await unread()).toBe(false));
+  });
+
   it("explains a failed label removal and never navigates for a post that lands after the form closed", async () => {
     const root = await live.runtime.service.post(live.as(OWNER), undefined, { channel: "dev", text: "Labelled", labels: { kind: "bug" } });
     render(<MessageBoard client={live.client} />);

@@ -569,7 +569,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
       ) : win.path === "__activity-monitor__" ? (
         <ActivityMonitorApp />
       ) : win.path === "__message-board__" ? (
-        <MessageBoardApp />
+        <MessageBoardApp visible={!hidden && !win.minimized} />
       ) : deferAppContent ? (
         <div
           className="h-full w-full flex items-center justify-center bg-card"

@@ -15,6 +15,8 @@ export interface MessageBoardProps {
   initialBoard?: string;
   /** Rendered at the right of the app header, e.g. a "Prototype data" pill. */
   headerAccessory?: ReactNode;
+  /** False while the window is minimized or hidden: new replies then stay unread until it is seen again. */
+  visible?: boolean;
 }
 
 type Pane = 0 | 1 | 2;
@@ -49,7 +51,7 @@ function useClock(fast: boolean): number {
   return now;
 }
 
-export function MessageBoard({ client, initialBoard, headerAccessory }: MessageBoardProps) {
+export function MessageBoard({ client, initialBoard, headerAccessory, visible = true }: MessageBoardProps) {
   const board = useMessageBoard(client, initialBoard);
   const { ref, width } = useContainerWidth();
   const capacity = paneCapacity(width);
@@ -98,12 +100,14 @@ export function MessageBoard({ client, initialBoard, headerAccessory }: MessageB
   const lastShown = useRef<string | null>(null);
   const markRead = board.markRead;
   useEffect(() => {
+    // Hidden: leave the last seen reply as it was, so replies that arrive now count once the window is back.
+    if (!visible) return;
     const previous = lastShown.current;
     lastShown.current = shownLatest;
     if (!shownLatest || !previous) return;
     const [rootId] = shownLatest.split(":");
     if (previous !== shownLatest && previous.startsWith(`${rootId}:`)) markRead(rootId!);
-  }, [shownLatest, markRead]);
+  }, [shownLatest, markRead, visible]);
   const backToList = capacity < 3 ? () => setFocus(1) : undefined;
   const backToSidebar = sidebarHidden ? () => setFocus(0) : undefined;
   const defaultChannel = board.scope === "*" || board.scope.endsWith("/") ? (channels?.[0]?.path ?? "dev") : board.scope;
