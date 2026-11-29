@@ -40,7 +40,7 @@ it("renders successful automatic Slack summaries as Agent bubbles without elapse
   const view = render(transcript());
   expect(screen.getByText(slackSummary)).toBeTruthy();
   expect(screen.queryByText("Worked for 8s")).toBeNull();
-  expect(screen.getByText(slackSummary).closest('[data-slot="bubble"][data-variant="secondary"][data-align="start"]')).toBeTruthy();
+  expect(screen.getByText(slackSummary).closest('[data-slot="bubble"][data-variant="outline"][data-align="start"]')).toBeTruthy();
 
   detail.messages[0]!.parts = [{ type: "text", text: ROUTED_REVIEW_INSTRUCTION }];
   view.rerender(transcript());
