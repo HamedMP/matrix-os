@@ -97,7 +97,7 @@ export function precedents(state: WorkbookState, sheet: SheetModel, address: Cel
   const ast = parseCached(state, cell.formula);
   if (ast === null) return [];
   const deps: Dep[] = [];
-  collectDeps(state, ast, sheet, 0, deps);
+  collectDeps(state, ast, sheet, deps);
   return deps.map((dep) => ({ sheet: dep.sheet.id, start: { row: dep.r1, col: dep.c1 }, end: { row: dep.r2, col: dep.c2 } }));
 }
 

@@ -8,7 +8,12 @@
  *
  * Nothing here throws for a calculation problem. The bounds are:
  * - `maxDepth` (default 256): nesting of defined names and function calls;
- *   beyond it the result is `#NUM!`. A name that refers to itself ends there.
+ *   beyond it the result is `#NUM!`.
+ * - A defined name that uses itself, directly or through other names, is
+ *   `#NUM!` where it is used again.
+ * - A name is calculated once per evaluation and sheet, unless its value
+ *   could differ at another use (it drew a random number, or hit a limit).
+ *   At most `MAX_NAME_EVALUATIONS` names are calculated; beyond that `#NUM!`.
  * - `maxCells` (default 2 000 000): cells read from ranges (also those a
  *   function reads itself) plus cells of array results in one call of
  *   {@link evaluate}; beyond it `#NUM!`.
@@ -38,6 +43,10 @@ export const DEFAULT_MAX_DEPTH = 256;
 export const DEFAULT_MAX_CELLS = 2_000_000;
 /** Deepest nesting of syntax nodes the evaluator follows, across names and lazy functions. */
 const MAX_NODE_DEPTH = 1024;
+/** Most defined names one evaluation calculates; a name used again with a value already known costs nothing. */
+export const MAX_NAME_EVALUATIONS = 10_000;
+/** Most name values one evaluation keeps for reuse. */
+const MAX_NAME_VALUES = 10_000;
 
 /** {@link EvalContext} with the bounds and extras of this engine. All are optional. */
 export interface EvaluateOptions extends EvalContext {
@@ -64,6 +73,17 @@ interface State {
   cells: number;
   /** The provider functions read through, which counts their reads; made on first use. */
   charged: CellProvider | null;
+  /** Values of names calculated in this evaluation, by the parsed name and the sheet it was read from. */
+  names: Map<FormulaAst, Map<string, FormulaValue>>;
+  nameValues: number;
+  /** Names being calculated, by the parsed name and the sheet: a use of one of them again is a loop. */
+  activeNames: Map<FormulaAst, Set<string>>;
+  nameEvaluations: number;
+  /**
+   * Counts events after which a value may differ at another use: a volatile call, a nesting limit, a
+   * name loop. A name whose calculation saw one is not kept for reuse.
+   */
+  unsure: number;
 }
 
 /** Where unqualified references point: the formula's sheet, or the sheet of the defined name being evaluated. */
@@ -74,6 +94,14 @@ interface Frame {
 }
 
 const TOO_DEEP = "formula is nested too deeply";
+const NAME_LOOP = "a defined name uses itself";
+const TOO_MANY_NAMES = "formula calculates too many names";
+
+/** The limit error for nesting; what it gives depends on where it is met, so nothing it reached is kept. */
+function tooDeep(state: State): FormulaValue {
+  state.unsure += 1;
+  return makeError("#NUM!", TOO_DEEP);
+}
 const TOO_LARGE = "formula reads too many cells";
 
 function charge(state: State, value: FormulaValue): FormulaValue {
@@ -141,13 +169,44 @@ function evalName(name: string, sheet: string | null, frame: Frame): FormulaValu
   const resolution = state.options.provider.resolveName(name, sheet ?? frame.sheet);
   if (resolution === null) return makeError("#NAME?", "unknown name");
   if (resolution.kind === "value") return charge(state, resolution.value);
-  if (state.depth >= state.maxDepth) return makeError("#NUM!", TOO_DEEP);
+  const { ast } = resolution;
+  const known = state.names.get(ast);
+  if (known !== undefined && known.has(resolution.sheet)) return known.get(resolution.sheet) as FormulaValue;
+  let active = state.activeNames.get(ast);
+  if (active?.has(resolution.sheet) === true) {
+    state.unsure += 1;
+    return makeError("#NUM!", NAME_LOOP);
+  }
+  if (state.nameEvaluations >= MAX_NAME_EVALUATIONS) {
+    state.unsure += 1;
+    return makeError("#NUM!", TOO_MANY_NAMES);
+  }
+  if (state.depth >= state.maxDepth) return tooDeep(state);
+  state.nameEvaluations += 1;
+  const unsure = state.unsure;
+  if (active === undefined) {
+    active = new Set();
+    state.activeNames.set(ast, active);
+  }
+  active.add(resolution.sheet);
   state.depth += 1;
+  let value: FormulaValue;
   try {
-    return evalNode(resolution.ast, { state, sheet: resolution.sheet, context: null });
+    value = evalNode(ast, { state, sheet: resolution.sheet, context: null });
   } finally {
     state.depth -= 1;
+    active.delete(resolution.sheet);
   }
+  if (state.unsure === unsure && state.cells <= state.maxCells && state.nameValues < MAX_NAME_VALUES) {
+    let values = state.names.get(ast);
+    if (values === undefined) {
+      values = new Map();
+      state.names.set(ast, values);
+    }
+    values.set(resolution.sheet, value);
+    state.nameValues += 1;
+  }
+  return value;
 }
 
 /** The bounds of an operand of a reference operator, or the error to return instead. */
@@ -254,7 +313,8 @@ function evalCall(node: ExtendedCallNode, frame: Frame): FormulaValue {
   if (args.length < fn.minArgs || (fn.maxArgs !== null && args.length > fn.maxArgs)) {
     return makeError("#VALUE!", "wrong number of arguments");
   }
-  if (state.depth >= state.maxDepth) return makeError("#NUM!", TOO_DEEP);
+  if (fn.volatile) state.unsure += 1;
+  if (state.depth >= state.maxDepth) return tooDeep(state);
   state.depth += 1;
   try {
     if (fn.lazy) return charge(state, sanitize(fn.impl(args as FormulaAst[], functionContext(frame))));
@@ -287,7 +347,7 @@ function evalBinaryChain(node: ExtendedAst, frame: Frame): FormulaValue {
 
 function evalNode(node: ExtendedAst, frame: Frame): FormulaValue {
   const { state } = frame;
-  if (state.nodes >= MAX_NODE_DEPTH) return makeError("#NUM!", TOO_DEEP);
+  if (state.nodes >= MAX_NODE_DEPTH) return tooDeep(state);
   state.nodes += 1;
   try {
     let current = node;
@@ -355,6 +415,11 @@ export function evaluate(ast: ExtendedAst, context: EvaluateOptions): FormulaVal
     nodes: 0,
     cells: 0,
     charged: null,
+    names: new Map(),
+    nameValues: 0,
+    activeNames: new Map(),
+    nameEvaluations: 0,
+    unsure: 0,
   };
   try {
     return sanitize(evalNode(ast, { state, sheet: context.sheet, context: null }));

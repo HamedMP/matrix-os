@@ -117,6 +117,13 @@ const LAST_COL = 16_383;
  * cells at run time: the cells its calculation reads are recorded then.
  */
 const MAX_NAME_DEPTH = 8;
+/**
+ * Work one graph build spends on defined names, shared by all its formulas:
+ * syntax nodes walked inside names plus name rectangles copied into formulas.
+ * A formula that needs more is treated like one that picks its cells at run
+ * time.
+ */
+export const MAX_NAME_WORK = 1_000_000;
 /** Largest range one array formula fills; a larger one keeps its stored values. */
 export const MAX_ARRAY_FORMULA_CELLS = 100_000;
 
@@ -207,24 +214,113 @@ interface Traits {
   dynamic: boolean;
 }
 
-function addTraits(state: WorkbookState, ast: FormulaAst, sheet: SheetModel, functions: FunctionRegistry, depth: number, traits: Traits): void {
+/** What following one defined name from one sheet gave: its rectangles, deduplicated, and its traits. */
+interface NameExpansion {
+  deps: Dep[];
+  /** Some name inside it was not followed (too deep, a loop, past the budget): its cells are known at run time. */
+  incomplete: boolean;
+  traits: Traits;
+}
+
+/**
+ * Names followed during one graph build, each once per sheet it is read from,
+ * and the work spent on them. Bounded by the names times the sheets of the
+ * workbook; the work by {@link MAX_NAME_WORK}.
+ */
+export interface NameCache {
+  functions: FunctionRegistry | null;
+  done: Map<NameRec, Map<SheetModel, NameExpansion>>;
+  /** The names being followed, outermost first: at most {@link MAX_NAME_DEPTH}. */
+  active: Array<{ name: NameRec; sheet: SheetModel }>;
+  work: number;
+}
+
+export function newNameCache(state: WorkbookState): NameCache {
+  return { functions: functionsOf(state), done: new Map(), active: [], work: 0 };
+}
+
+/** The sheet a name used in a formula on `sheet` is looked up from, or null for a sheet that does not exist. */
+function nameScope(state: WorkbookState, node: Extract<FormulaAst, { type: "name" }>, sheet: SheetModel): SheetModel | null {
+  return node.sheet === null ? sheet : (state.sheetsByKey.get(node.sheet.toLowerCase()) ?? null);
+}
+
+function depKey(dep: Dep): string {
+  return `${dep.sheet.id}\u0000${dep.r1}\u0000${dep.c1}\u0000${dep.r2}\u0000${dep.c2}`;
+}
+
+/**
+ * Follows the name `node` used on `sheet`, once per build. Null when there is
+ * nothing to follow (an unknown name, text that does not parse); `"stop"`
+ * when it is not followed: deeper than {@link MAX_NAME_DEPTH}, a name that
+ * uses itself, or past the budget.
+ */
+function expandName(
+  state: WorkbookState,
+  node: Extract<FormulaAst, { type: "name" }>,
+  sheet: SheetModel,
+  cache: NameCache,
+): NameExpansion | null | "stop" {
+  const name = lookupName(state, node.name, nameScope(state, node, sheet));
+  const inner = name === null ? null : parseCached(state, name.refersTo);
+  if (name === null || inner === null) return null;
+  const from = name.scope ?? sheet;
+  const known = cache.done.get(name)?.get(from);
+  if (known !== undefined) return known;
+  if (cache.active.length >= MAX_NAME_DEPTH || cache.work > MAX_NAME_WORK) return "stop";
+  if (cache.active.some((entry) => entry.name === name && entry.sheet === from)) return "stop";
+  cache.active.push({ name, sheet: from });
+  const raw: Dep[] = [];
+  const traits: Traits = { volatile: false, draws: false, dynamic: false };
+  let incomplete: boolean;
+  try {
+    incomplete = walkDeps(state, inner, from, raw, cache);
+    walkTraits(state, inner, from, cache, traits);
+  } finally {
+    cache.active.pop();
+  }
+  const seen = new Set<string>();
+  const deps: Dep[] = [];
+  for (const dep of raw) {
+    const key = depKey(dep);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deps.push(dep);
+  }
+  if (incomplete) traits.dynamic = true;
+  const expansion: NameExpansion = { deps, incomplete, traits };
+  let bySheet = cache.done.get(name);
+  if (bySheet === undefined) {
+    bySheet = new Map();
+    cache.done.set(name, bySheet);
+  }
+  bySheet.set(from, expansion);
+  return expansion;
+}
+
+function walkTraits(state: WorkbookState, ast: FormulaAst, sheet: SheetModel, cache: NameCache, traits: Traits): void {
+  const functions = cache.functions;
+  // Only the inside of names counts against the budget; a formula's own text is bounded by its length.
+  const counted = cache.active.length > 0;
   const stack: FormulaAst[] = [ast];
   while (stack.length > 0) {
     const node = stack.pop() as FormulaAst;
+    if (counted) cache.work++;
     if (node.type === "call") {
       if (DYNAMIC_FUNCTIONS.has(node.name) || resizedRead(state, node, sheet) === "unknown") traits.dynamic = true;
-      else if (functions.get(node.name)?.volatile === true) {
+      else if (functions?.get(node.name)?.volatile === true) {
         traits.volatile = true;
         if (!needsTime(node.name)) traits.draws = true;
       }
-    } else if (node.type === "name" && depth >= MAX_NAME_DEPTH) {
-      // `collectDeps` stops here too, so the cells of the rest of the chain are recorded while it runs.
-      traits.dynamic = true;
     } else if (node.type === "name") {
-      const scope = node.sheet === null ? sheet : (state.sheetsByKey.get(node.sheet.toLowerCase()) ?? null);
-      const name = lookupName(state, node.name, scope);
-      const inner = name === null ? null : parseCached(state, name.refersTo);
-      if (name !== null && inner !== null) addTraits(state, inner, name.scope ?? sheet, functions, depth + 1, traits);
+      const expansion = expandName(state, node, sheet, cache);
+      if (expansion === "stop") {
+        // `collectDeps` stops here too, so the cells of the rest of the chain are recorded while it runs.
+        traits.dynamic = true;
+      } else if (expansion !== null) {
+        traits.volatile ||= expansion.traits.volatile;
+        traits.draws ||= expansion.traits.draws;
+        traits.dynamic ||= expansion.traits.dynamic;
+      }
     }
     pushChildren(node, stack);
   }
@@ -310,24 +406,47 @@ function isPlainReference(state: WorkbookState, node: FormulaAst, sheet: SheetMo
  * The rectangles whose values a formula reads, following defined names. A
  * reference handed straight to a function that only asks where it points
  * (`ROW(A1)`, `COLUMNS($C$1:C1)`, the start of `OFFSET(A1,0,1)`) is left out.
+ * Each name is followed once per `cache`. Returns true when a name was not
+ * followed (too deep, a loop, past the budget): the formula's cells are then
+ * known only at run time.
  */
-export function collectDeps(state: WorkbookState, ast: FormulaAst, sheet: SheetModel, depth: number, out: Dep[]): void {
-  if (state.formula === null) return;
+export function collectDeps(state: WorkbookState, ast: FormulaAst, sheet: SheetModel, out: Dep[], cache: NameCache = newNameCache(state)): boolean {
+  if (state.formula === null) return false;
+  return walkDeps(state, ast, sheet, out, cache);
+}
+
+function walkDeps(state: WorkbookState, ast: FormulaAst, sheet: SheetModel, out: Dep[], cache: NameCache): boolean {
+  let incomplete = false;
+  // A name used twice in one formula adds its rectangles once.
+  let added: Set<NameExpansion> | null = null;
   // Reversed pushes keep the rectangles in the order the formula names them.
   const stack: FormulaAst[] = [ast];
   const children: FormulaAst[] = [];
   while (stack.length > 0) {
     const node = stack.pop() as FormulaAst;
-    if (node.type === "cell" || node.type === "range" || node.type === "name") {
+    if (node.type === "name") {
+      const expansion = expandName(state, node, sheet, cache);
+      if (expansion === "stop") {
+        incomplete = true;
+      } else if (expansion !== null) {
+        if (expansion.incomplete) incomplete = true;
+        added ??= new Set();
+        if (!added.has(expansion)) {
+          added.add(expansion);
+          if (cache.work + expansion.deps.length > MAX_NAME_WORK) {
+            incomplete = true;
+          } else {
+            cache.work += expansion.deps.length;
+            for (const dep of expansion.deps) out.push(dep);
+          }
+        }
+      }
+      continue;
+    }
+    if (node.type === "cell" || node.type === "range") {
       const target = node.sheet === null ? sheet : state.sheetsByKey.get(node.sheet.toLowerCase());
-      if (node.type === "name") {
-        if (depth >= MAX_NAME_DEPTH) continue;
-        const name = lookupName(state, node.name, target ?? null);
-        const inner = name === null ? null : parseCached(state, name.refersTo);
-        if (name !== null && inner !== null) collectDeps(state, inner, name.scope ?? sheet, depth + 1, out);
-      } else if (target === undefined) {
-        continue;
-      } else if (node.type === "cell") {
+      if (target === undefined) continue;
+      if (node.type === "cell") {
         out.push({ sheet: target, r1: node.row, c1: node.col, r2: node.row, c2: node.col });
       } else {
         out.push({
@@ -346,13 +465,14 @@ export function collectDeps(state: WorkbookState, ast: FormulaAst, sheet: SheetM
     if (node.type === "call" && (POSITION_FUNCTIONS.has(node.name) || START_FUNCTIONS.has(node.name))) {
       const all = POSITION_FUNCTIONS.has(node.name);
       node.args.forEach((arg, i) => {
-        if (!((all || i === 0) && isPlainReference(state, arg, sheet, depth))) children.push(arg);
+        if (!((all || i === 0) && isPlainReference(state, arg, sheet, 0))) children.push(arg);
       });
     } else {
       pushChildren(node, children);
     }
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i] as FormulaAst);
   }
+  return incomplete;
 }
 
 export function buildGraph(state: WorkbookState): CalcGraph {
@@ -362,6 +482,8 @@ export function buildGraph(state: WorkbookState): CalcGraph {
   const columns = new Map<SheetModel, Map<number, CalcNode[]>>();
   const spills: CalcNode[] = [];
   const dynamic: CalcNode[] = [];
+  // Each defined name is followed once for the whole build.
+  const names = newNameCache(state);
   for (const sheet of state.sheets) {
     const byColumn = new Map<number, CalcNode[]>();
     for (const row of sheet.rows.values()) {
@@ -375,9 +497,9 @@ export function buildGraph(state: WorkbookState): CalcGraph {
         // A formula with a function the engine lacks keeps its stored value; a new one shows #NAME? once.
         if (cell.value !== null && callsUnknownFunction(state, ast, sheet)) continue;
         const deps: Dep[] = [];
-        collectDeps(state, ast, sheet, 0, deps);
-        const traits: Traits = { volatile: false, draws: false, dynamic: false };
-        addTraits(state, ast, sheet, functions, 0, traits);
+        const incomplete = collectDeps(state, ast, sheet, deps, names);
+        const traits: Traits = { volatile: false, draws: false, dynamic: incomplete };
+        walkTraits(state, ast, sheet, names, traits);
         const node: CalcNode = {
           sheet,
           row: row.index,
