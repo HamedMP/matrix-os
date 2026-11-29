@@ -8,6 +8,7 @@ import {
 } from "../board-cli-support.js";
 import { formatThreadSummary, list } from "./board-format.js";
 import { acquireClaim, claimTarget, labelFilter, rememberClaim, taskVerb, type HeldClaim } from "./board-task-actions.js";
+import { BOARD_RUN_VERB } from "./board-run.js";
 
 const PLAN_FILE_MAX_BYTES = 256 * 1024;
 
@@ -178,5 +179,6 @@ export const BOARD_TASK_VERBS: Record<string, BoardVerb> = {
     const needs = ids.map((id) => messageId(id, "prerequisite task ID"));
     return () => ({ needs });
   }),
+  run: BOARD_RUN_VERB,
   cancel: verb("cancel", "Canceled", reason("A reason"), { forget: true }),
 };
