@@ -145,6 +145,27 @@ describe("jumping on a filtered sheet", () => {
     expect(value(h, 2, 1)).toBe(2);
     h.unmount();
   });
+
+  // Outcome: a merged value the owner can see stays editable when the merge's first row is hidden.
+  // Fault: the hidden-cell guard checks only the top-left cell, so typing and F2 do nothing.
+  it("edits a visible merged value whose top-left row is hidden", async () => {
+    const h = await renderGrid((workbook: Workbook, sheet: string) => {
+      workbook.setRange(sheet, { row: 0, col: 0 }, [["Region", "Amount"], ["East", 1], ["West", 2], ["East", 3], ["West", 4]]);
+      workbook.setCell(sheet, { row: 2, col: 2 }, "note");
+      workbook.mergeCells(sheet, { start: { row: 2, col: 2 }, end: { row: 3, col: 2 } });
+    });
+    act(() => h.controller.filter({ range: { start: { row: 0, col: 0 }, end: { row: 4, col: 1 } }, criteria: [{ col: 0, values: ["East"] }] }));
+    act(() => h.controller.select({ row: 3, col: 2 }));
+    expect(h.controller.getSelection().active).toEqual({ row: 2, col: 2 });
+    press(h.grid, "F2");
+    expect(editor(h.container)?.value).toBe("note");
+    press(editor(h.container)!, "Escape");
+    press(h.grid, "x");
+    expect(editor(h.container)).not.toBeNull();
+    press(editor(h.container)!, "Enter");
+    expect(value(h, 2, 2)).toBe("x");
+    h.unmount();
+  });
 });
 
 // Outcome: after a sort the filter still shows exactly the records it matches. Fault: the hidden row

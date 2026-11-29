@@ -20,6 +20,7 @@ import {
   matchFunctions,
 } from "./formula-edit";
 import { type FunctionHint, activeHintArg } from "./function-hints";
+import type { Axis } from "./geometry";
 import { type EditorCommand, type KeyInput, editorKeyCommand } from "./keymap";
 import { type Direction, step } from "./navigation";
 import { boundingRange, expandToMerges, mergeAt } from "./selection";
@@ -69,20 +70,29 @@ function blankEdit(sheet: SheetId, cell: CellAddress, text: string, initial: str
   };
 }
 
+/** True when some part of a merged range has a visible row and a visible column, so the grid draws its value. */
+function mergeShows(ctx: GridContext, merge: CellRange): boolean {
+  const { rows, cols } = ctx.layout().axes;
+  // Indexes past the axis count have the default size, so they are visible.
+  const shows = (axis: Axis, start: number, end: number) => start >= axis.count || axis.nextVisible(start) <= end;
+  return shows(rows, merge.start.row, merge.end.row) && shows(cols, merge.start.col, merge.end.col);
+}
+
 /**
  * Starts editing the active cell. With `initial` the content is replaced by
  * it (typing over a cell); with null the content is kept and arrows move the
  * caret (F2, double click, the formula bar). Does nothing when the active
  * cell is in a hidden row or column (a filter, or the name box, can leave it
- * there), so typing never changes a cell the owner cannot see.
+ * there), so typing never changes a cell the owner cannot see; a merged cell
+ * whose value still shows through a visible part of the merge stays editable.
  */
 export function startEdit(ctx: GridContext, initial: string | null, target: "cell" | "bar" = "cell"): void {
   if (ctx.store.getState().edit !== null) return;
   const sheet = ctx.sheet;
   const active = ctx.selection.active;
   const nav = ctx.navContext();
-  if (nav.isRowHidden(active.row) || nav.isColHidden(active.col)) return;
   const merge = mergeAt(ctx.info().mergedRanges, active.row, active.col);
+  if ((nav.isRowHidden(active.row) || nav.isColHidden(active.col)) && (merge === null || !mergeShows(ctx, merge))) return;
   const cell = merge === null ? active : merge.start;
   const current = ctx.cell(sheet, cell.row, cell.col);
   const workbook = ctx.session.workbook;
