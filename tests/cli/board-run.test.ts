@@ -222,6 +222,28 @@ describe("matrix board tasks run", () => {
     expect(await running).toBe(0);
   });
 
+  // Fault detected (review): a renew that failed after the command exited signalled the old group
+  // and left a kill timer running after success was reported.
+  it("ignores a renew that fails after the command has exited", async () => {
+    fakeTimers();
+    let failRenew: (response: Response) => void = () => undefined;
+    const s = await setup((call) => {
+      if (call.path.endsWith("/claim")) return json(claimBody({ task: { state: "claimed", leaseUntil: "x", epoch: 3, needs: [] } }));
+      if (call.path.endsWith("/renew")) return new Promise<Response>((resolve) => { failRenew = resolve; });
+      return json({ task: { state: "completed", needs: [] } });
+    });
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--lease", "3m", "--", "sleep", "1000"], s.deps);
+    await started(s);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await requests(s, 2);
+    s.child.exit(0);
+    expect(await running).toBe(0);
+    failRenew(boardError("claim_lost", 409));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.kill).not.toHaveBeenCalledWith(-PID, "SIGTERM");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stops the process group and exits 1 when the claim is lost during a renew", async () => {
     fakeTimers();
     const s = await setup((call) => call.path.endsWith("/claim")

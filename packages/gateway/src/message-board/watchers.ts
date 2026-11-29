@@ -229,6 +229,8 @@ export class BoardWatcherService {
     if (depth >= BOARD_WATCHER_MAX_DEPTH) return;
     for (const watcher of watchers) {
       if (event.actor.id === `watcher:${watcher.name}` || own["matrix.watcher"] === watcher.name) continue;
+      // Replays after downtime never wake a watcher for posts made before it existed.
+      if (Date.parse(event.createdAt) < new Date(watcher.created_at).getTime()) continue;
       const tail = parseJson<{ channel: string; label?: string; by?: string }>(watcher.tail);
       if (!eventMatches(event, { channel: tail.channel })) continue;
       if (tail.by && message.author !== tail.by) continue;

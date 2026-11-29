@@ -139,6 +139,8 @@ async function runHeld(ctx: BoardContext, held: HeldClaim, command: string[], in
         armDeadline();
       }
     } catch (error: unknown) {
+      // Settling may reach the server before an earlier renew: once the command is done, its failure is moot.
+      if (hasExited) return;
       if (LOST.has(reasonOf(error))) {
         lostError = error;
         stop("lost");

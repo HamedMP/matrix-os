@@ -304,6 +304,19 @@ describe("watcher durability and schedule edges", () => {
     expect((await runtime.watchers.list(owner, undefined))[0]!.enabled).toBe(true);
   });
 
+  // Fault detected (review): a replay after downtime woke a new watcher for posts made before it existed.
+  it("never starts a watcher for posts older than the watcher when replaying", async () => {
+    const started: unknown[] = [];
+    runtime.configureAutomation({ actions: { start: async (input) => { started.push(input); } } });
+    const boardId = (await runtime.service.resolveBoard("owner_1", undefined)).id;
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Before the watcher" });
+    await db.insertInto("board_watcher_progress").values({ owner_id: "owner_1", board_id: boardId, cursor: "0", updated_at: new Date() }).execute();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runtime.watchers.create(owner, undefined, { name: "late-comer", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
+    await runtime.watchers.sweep();
+    expect(started).toHaveLength(0);
+  });
+
   it("keeps runs pending until the gateway supplies its actions, then starts them", async () => {
     runtime.watchers.start();
     await runtime.watchers.create(owner, undefined, { name: "early", tail: { channel: "dev" }, action: { kind: "start", template: "fixer" } });
