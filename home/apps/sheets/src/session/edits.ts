@@ -22,6 +22,12 @@ import {
 } from "./engine";
 import { SheetSessionError } from "./file-io";
 
+/** Merged ranges to remove and to make, in that order. */
+export interface MergeChange {
+  add?: readonly CellRange[];
+  remove?: readonly CellRange[];
+}
+
 /** What an edit may do inside a session transaction. */
 export interface Transaction {
   /** Use any cell method: `setCell`, `setRange`, `setFormula`, `setCellInput`, `clearRange`, `setStyle`. */
@@ -41,7 +47,14 @@ export interface Transaction {
   /** Height in points; null restores the default. */
   setRowHeights(sheet: SheetId, rows: readonly number[], heightPt: number | null): void;
   mergeCells(sheet: SheetId, range: CellRange): void;
+  /** Unmerges every merged range that shares a cell with `range`. */
   unmergeCells(sheet: SheetId, range: CellRange): void;
+  /**
+   * Many merge changes as one step: unmerges every merged range a range of
+   * `remove` touches, then merges each range of `add`. Undo keeps only the
+   * ranges that changed, so a paste that makes thousands of merges stays cheap.
+   */
+  setMerges(sheet: SheetId, change: MergeChange): void;
   setFrozenPanes(sheet: SheetId, frozen: FrozenPanes): void;
   renameSheet(sheet: SheetId, name: string): void;
   /** Changes the text of existing defined names, kept for undo. */

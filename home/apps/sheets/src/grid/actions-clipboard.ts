@@ -21,7 +21,7 @@ import { type CellRange, MAX_COLS, MAX_ROWS, type RawCell, type SheetId } from "
 import { MAX_ACTION_CELLS, createCellWriter, report } from "./actions-data";
 import { type ClipboardCell, type ParsedTable, clipMarkOf, newClipMark, readClipboard, serializeHtmlTable, serializeTsv } from "./clipboard";
 import { cellLook } from "./cell-look";
-import { CUT_PART_OF_MERGE, PASTE_OVER_MERGE, landedMerges, mergesStaying, mergesToMake, mergesWithin } from "./clip-merges";
+import { CUT_PART_OF_MERGE, MAX_PASTE_MERGES, PASTE_OVER_MERGE, TOO_MANY_MERGES, landedMerges, mergesStaying, mergesToMake, mergesWithin } from "./clip-merges";
 import type { GridContext } from "./context";
 import { adjustFormula } from "./fill";
 import { MERGED_CELLS, coveredIn } from "./merge-guard";
@@ -279,6 +279,10 @@ function pasteCopy(ctx: GridContext, clip: InternalClip): boolean {
   if (landsUnderMerge(ctx, placed, width, (r, c) => !blankRaw(source[r]?.[c]))) return false;
   // Merged cells inside the copied block arrive merged at each place it is pasted.
   const { inside } = mergesWithin(session.sheet(clip.sheet).mergedRanges, clip.range);
+  if (inside.length * placed.length > MAX_PASTE_MERGES) {
+    ctx.notice(TOO_MANY_MERGES);
+    return false;
+  }
   const landed = placed.flatMap((tile) => landedMerges(inside, clip.rows, clip.range.start.col, tile.rows, tile.col));
   const merges = mergesToMake(landed, ctx.info().mergedRanges);
   if (merges === null) {
@@ -302,7 +306,7 @@ function pasteCopy(ctx: GridContext, clip: InternalClip): boolean {
           }
         }
       }
-      for (const merge of merges) tx.mergeCells(sheet, merge);
+      tx.setMerges(sheet, { add: merges });
     }),
   );
   if (ok) selectPasted(ctx, placed, width);
@@ -358,6 +362,10 @@ function pasteMove(ctx: GridContext, clip: InternalClip): boolean {
     ctx.notice(CUT_PART_OF_MERGE);
     return false;
   }
+  if (inside.length > MAX_PASTE_MERGES) {
+    ctx.notice(TOO_MANY_MERGES);
+    return false;
+  }
   const leaving = clip.sheet === sheet ? inside : [];
   const cutRows = Array.from({ length: height }, (_, r) => clip.range.start.row + r);
   const merges = mergesToMake(landedMerges(inside, cutRows, clip.range.start.col, rows, target.col), ctx.info().mergedRanges, leaving);
@@ -371,7 +379,7 @@ function pasteMove(ctx: GridContext, clip: InternalClip): boolean {
     ctx,
     session.transact("Cut and paste", (tx) => {
       tx.reserve(changed);
-      for (const merge of inside) tx.unmergeCells(clip.sheet, merge);
+      tx.setMerges(clip.sheet, { remove: inside });
       tx.workbook.clearRange(clip.sheet, clip.range, "all");
       const write = createCellWriter(tx.workbook, sheet, (row, col) => session.raw(sheet, row, col).styleId);
       for (let r = 0; r < height; r++) {
@@ -384,7 +392,7 @@ function pasteMove(ctx: GridContext, clip: InternalClip): boolean {
       // Formulas elsewhere that read the moved cells now point at their new place.
       for (const other of plan.others) tx.workbook.setFormula(other.sheet, { row: other.row, col: other.col }, other.formula);
       tx.setDefinedNames(plan.names);
-      for (const merge of merges) tx.mergeCells(sheet, merge);
+      tx.setMerges(sheet, { add: merges });
     }),
   );
   if (!ok) return false;

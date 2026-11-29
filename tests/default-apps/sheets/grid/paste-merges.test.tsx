@@ -132,3 +132,80 @@ describe("copy and paste carries merged cells", () => {
     h.unmount();
   });
 });
+
+interface MergeStep {
+  kind: string;
+  added?: CellRange[];
+  removed?: CellRange[];
+  before?: CellRange[];
+  after?: CellRange[];
+}
+
+/** The merged ranges the last undo entry keeps, counted over all its merge steps. */
+function keptMergeRanges(h: GridHarness): number {
+  const history = (h.session as unknown as { recorder: { history: { peekUndo(): { steps: MergeStep[] } | null } } }).recorder.history;
+  const entry = history.peekUndo();
+  expect(entry).not.toBeNull();
+  let kept = 0;
+  for (const step of entry!.steps) {
+    if (step.kind !== "merges") continue;
+    kept += (step.added?.length ?? 0) + (step.removed?.length ?? 0) + (step.before?.length ?? 0) + (step.after?.length ?? 0);
+  }
+  return kept;
+}
+
+// Outcome: a merged cell pasted over a tall selection makes every merge in one quick step that undo can take back.
+// Fault: each new merge snapshots the whole growing merge list, so the paste freezes Sheets and its undo entry holds ~100M ranges.
+describe("pasting many merged cells", () => {
+  it("pastes a merged cell into 10,000 places quickly, keeps only the new merges for undo, and undo and redo restore them", async () => {
+    const h = await mergedTitle();
+    const payload = clip(h, span(0, 0, 0, 1), false);
+    act(() => h.controller.select(span(2, 0, 10_001, 1)));
+    let pasted = false;
+    const started = performance.now();
+    act(() => {
+      pasted = h.controller.paste(payload);
+    });
+    const took = performance.now() - started;
+    expect(pasted).toBe(true);
+    expect(took).toBeLessThan(5_000);
+    expect(merges(h)).toHaveLength(10_001);
+    expect(value(h, 10_001, 0)).toBe("title");
+    expect(keptMergeRanges(h)).toBe(10_000);
+    const after = merges(h);
+    act(() => {
+      h.controller.undo();
+    });
+    expect(merges(h)).toEqual(["0,0:0,1"]);
+    expect(value(h, 10_001, 0)).toBeNull();
+    act(() => {
+      h.controller.redo();
+    });
+    expect(merges(h)).toEqual(after);
+    h.unmount();
+  });
+
+  it("refuses a paste that would make more merged cells than one step takes, and changes nothing", async () => {
+    const h = await mergedTitle();
+    const payload = clip(h, span(0, 0, 0, 1), false);
+    act(() => h.controller.select(span(2, 0, 10_002, 1)));
+    let pasted = true;
+    act(() => {
+      pasted = h.controller.paste(payload);
+    });
+    expect(pasted).toBe(false);
+    expect(notice(h)).toContain("merged cells");
+    expect(merges(h)).toEqual(["0,0:0,1"]);
+    expect(value(h, 2, 0)).toBeNull();
+    h.unmount();
+  });
+
+  it("keeps only the moved merge for the undo of a cut and paste, however many other merges the sheet has", async () => {
+    const h = await mergedTitle((workbook, sheet) => {
+      for (let row = 10; row < 510; row++) workbook.mergeCells(sheet, span(row, 0, row, 1));
+    });
+    expect(pasteAt(h, 0, 3, clip(h, span(0, 0, 0, 1), true))).toBe(true);
+    expect(keptMergeRanges(h)).toBe(2);
+    h.unmount();
+  });
+});

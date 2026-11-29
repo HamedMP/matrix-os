@@ -24,8 +24,9 @@ import {
   getWorkbookInternals,
   isOfficeError,
 } from "./engine";
-import { MAX_TRANSACTION_CELLS, type Transaction } from "./edits";
+import { MAX_TRANSACTION_CELLS, type MergeChange, type Transaction } from "./edits";
 import { SheetSessionError } from "./file-io";
+import { MergeIndex, rangeKey } from "./merge-index";
 import { forEachStoredCell } from "./stored-cells";
 import {
   type BandCell,
@@ -302,14 +303,42 @@ export class Recorder {
     open.steps.push({ kind: "size", sheet, axis, changes });
   }
 
-  /** Runs `change`, which merges or unmerges ranges of the sheet, and notes the merged ranges before and after. */
-  merges(sheet: SheetId, change: () => void): void {
+  /**
+   * Unmerges every merged range that a range of `change.remove` touches, then
+   * merges each range of `change.add`. Undo keeps only the ranges that
+   * changed, not the merges of the whole sheet.
+   */
+  mergeChanges(sheet: SheetId, change: MergeChange): void {
     const open = this.requireOpen();
-    const before: CellRange[] = this.workbook.getSheet(sheet).mergedRanges;
-    change();
-    const after: CellRange[] = this.workbook.getSheet(sheet).mergedRanges;
-    this.flushCells(open);
-    if (JSON.stringify(before) !== JSON.stringify(after)) open.steps.push({ kind: "merges", sheet, before, after });
+    const index = new MergeIndex(this.workbook.getSheet(sheet).mergedRanges);
+    const leaving = new Set<string>();
+    const removed: CellRange[] = [];
+    for (const range of change.remove ?? []) {
+      for (const merge of index.touching(range)) {
+        const key = rangeKey(merge);
+        if (leaving.has(key)) continue;
+        leaving.add(key);
+        removed.push(merge);
+      }
+    }
+    const step: Extract<HistoryStep, { kind: "merges" }> = { kind: "merges", sheet, added: [], removed: [] };
+    try {
+      for (const merge of removed) {
+        this.workbook.unmergeCells(sheet, merge);
+        step.removed.push(merge);
+      }
+      for (const range of change.add ?? []) {
+        if (range.start.row === range.end.row && range.start.col === range.end.col) continue;
+        // Already merged at exactly that place, and staying: nothing to do.
+        if (index.has(range) && !leaving.has(rangeKey(range))) continue;
+        this.workbook.mergeCells(sheet, range);
+        step.added.push({ start: { ...range.start }, end: { ...range.end } });
+      }
+    } finally {
+      // The cells a merge cleared go first, so undo unmerges before it puts them back. A failed merge keeps what was done for the rollback.
+      this.flushCells(open);
+      if (step.added.length + step.removed.length > 0) open.steps.push(step);
+    }
   }
 
   frozen(sheet: SheetId, frozen: FrozenPanes): void {
@@ -396,8 +425,9 @@ export function transactionFor(recorder: Recorder, workbook: Workbook): Transact
     deleteColumns: (sheet, index, count) => recorder.axis(sheet, "col", index, count, false),
     setColumnWidths: (sheet, cols, width) => recorder.sizes(sheet, "col", cols, width),
     setRowHeights: (sheet, rows, heightPt) => recorder.sizes(sheet, "row", rows, heightPt),
-    mergeCells: (sheet, range) => recorder.merges(sheet, () => workbook.mergeCells(sheet, range)),
-    unmergeCells: (sheet, range) => recorder.merges(sheet, () => workbook.unmergeCells(sheet, range)),
+    mergeCells: (sheet, range) => recorder.mergeChanges(sheet, { add: [range] }),
+    unmergeCells: (sheet, range) => recorder.mergeChanges(sheet, { remove: [range] }),
+    setMerges: (sheet, change) => recorder.mergeChanges(sheet, change),
     setFrozenPanes: (sheet, frozen) => recorder.frozen(sheet, frozen),
     renameSheet: (sheet, name) => recorder.rename(sheet, name),
     setDefinedNames: (names) => recorder.names(names),

@@ -6,9 +6,14 @@
  */
 
 import type { CellRange } from "../session/engine";
+import { MergeIndex, rangeKey } from "../session/merge-index";
 
 export const CUT_PART_OF_MERGE = "Cut takes whole merged cells only. Select all of the merged cell, or unmerge it first.";
 export const PASTE_OVER_MERGE = "The pasted cells would overlap merged cells already there. Unmerge them first, then try again.";
+export const TOO_MANY_MERGES = "That paste would make too many merged cells at once. Paste into a smaller area, or unmerge the copied cells first.";
+
+/** Most merged cells one paste may make. */
+export const MAX_PASTE_MERGES = 10_000;
 
 function intersects(a: CellRange, b: CellRange): boolean {
   return a.start.row <= b.end.row && b.start.row <= a.end.row && a.start.col <= b.end.col && b.start.col <= a.end.col;
@@ -16,10 +21,6 @@ function intersects(a: CellRange, b: CellRange): boolean {
 
 function within(inner: CellRange, outer: CellRange): boolean {
   return inner.start.row >= outer.start.row && inner.end.row <= outer.end.row && inner.start.col >= outer.start.col && inner.end.col <= outer.end.col;
-}
-
-function same(a: CellRange, b: CellRange): boolean {
-  return a.start.row === b.start.row && a.start.col === b.start.col && a.end.row === b.end.row && a.end.col === b.end.col;
 }
 
 /** The merges wholly inside `range`, and whether another one crosses its border. */
@@ -41,11 +42,15 @@ export function mergesWithin(merges: readonly CellRange[], range: CellRange): { 
  * filter hides some of them), is left out: it cannot keep its shape there.
  */
 export function landedMerges(inside: readonly CellRange[], copiedRows: readonly number[], firstCol: number, rows: readonly number[], col: number): CellRange[] {
+  const position = new Map<number, number>();
+  copiedRows.forEach((row, at) => {
+    if (!position.has(row)) position.set(row, at);
+  });
   const out: CellRange[] = [];
   for (const merge of inside) {
-    const top = copiedRows.indexOf(merge.start.row);
-    const bottom = copiedRows.indexOf(merge.end.row);
-    if (top < 0 || bottom < 0 || bottom - top !== merge.end.row - merge.start.row) continue;
+    const top = position.get(merge.start.row);
+    const bottom = position.get(merge.end.row);
+    if (top === undefined || bottom === undefined || bottom - top !== merge.end.row - merge.start.row) continue;
     const startRow = rows[top];
     const endRow = rows[bottom];
     if (startRow === undefined || endRow === undefined || endRow - startRow !== bottom - top) continue;
@@ -56,7 +61,9 @@ export function landedMerges(inside: readonly CellRange[], copiedRows: readonly 
 
 /** The merges of `existing` that are not in `leaving`. */
 export function mergesStaying(existing: readonly CellRange[], leaving: readonly CellRange[]): CellRange[] {
-  return existing.filter((merge) => !leaving.some((gone) => same(gone, merge)));
+  if (leaving.length === 0) return [...existing];
+  const gone = new Set(leaving.map(rangeKey));
+  return existing.filter((merge) => !gone.has(rangeKey(merge)));
 }
 
 /**
@@ -65,11 +72,11 @@ export function mergesStaying(existing: readonly CellRange[], leaving: readonly 
  * (other than those in `leaving`, which the paste removes first).
  */
 export function mergesToMake(landed: readonly CellRange[], existing: readonly CellRange[], leaving: readonly CellRange[] = []): CellRange[] | null {
-  const staying = mergesStaying(existing, leaving);
+  const staying = new MergeIndex(mergesStaying(existing, leaving));
   const out: CellRange[] = [];
   for (const merge of landed) {
-    if (staying.some((other) => same(other, merge))) continue;
-    if (staying.some((other) => intersects(other, merge))) return null;
+    if (staying.has(merge)) continue;
+    if (staying.touching(merge).length > 0) return null;
     out.push(merge);
   }
   return out;

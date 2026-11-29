@@ -12,6 +12,7 @@ import type { CellChange, CellRange, DefinedName, FrozenPanes, RawCell, SheetId,
 /** What deleting rows or columns takes from a sheet besides cells: rules, links, notes, tables, hidden flags. */
 export type SheetFeatures = NonNullable<ReturnType<WorkbookInternals["captureSheetFeatures"]>>;
 import { acceptAgain, restoreAccepted } from "./implicit-accept";
+import { rangeKey } from "./merge-index";
 
 /** One cell before and after an edit. */
 export interface CellDelta {
@@ -80,7 +81,8 @@ export type HistoryStep =
     }
   | { kind: "axis"; sheet: SheetId; axis: "row" | "col"; index: number; count: number; insert: false; band: DeletedBand }
   | { kind: "size"; sheet: SheetId; axis: "row" | "col"; changes: Array<{ index: number; before: number | null; after: number | null }> }
-  | { kind: "merges"; sheet: SheetId; before: CellRange[]; after: CellRange[] }
+  /** Merged ranges an edit removed and made, in that order: only those, never the sheet's whole list. */
+  | { kind: "merges"; sheet: SheetId; added: CellRange[]; removed: CellRange[] }
   | { kind: "frozen"; sheet: SheetId; before: FrozenPanes; after: FrozenPanes }
   | { kind: "rename"; sheet: SheetId; before: string; after: string }
   /** Defined names an edit changed, as they were before it and after it. */
@@ -108,6 +110,7 @@ function stepWeight(step: HistoryStep): number {
   if (step.kind === "axis") return rewrittenWeight(step.rewritten) + featureWeight(step.features) + 1;
   if (step.kind === "accepted") return step.changes.length;
   if (step.kind === "names") return step.before.length + step.after.length;
+  if (step.kind === "merges") return Math.max(1, step.added.length + step.removed.length);
   return 1;
 }
 
@@ -186,19 +189,15 @@ export class History {
   }
 }
 
-function sameRange(a: CellRange, b: CellRange): boolean {
-  return a.start.row === b.start.row && a.start.col === b.start.col && a.end.row === b.end.row && a.end.col === b.end.col;
-}
-
 /** Makes the merged ranges of a sheet equal to `target`. */
 export function reconcileMerges(workbook: Workbook, sheet: SheetId, target: readonly CellRange[]): void {
-  const current = workbook.getSheet(sheet).mergedRanges;
-  for (const range of current) {
-    if (!target.some((wanted) => sameRange(wanted, range))) workbook.unmergeCells(sheet, range);
+  const wanted = new Set(target.map(rangeKey));
+  for (const range of workbook.getSheet(sheet).mergedRanges) {
+    if (!wanted.has(rangeKey(range))) workbook.unmergeCells(sheet, range);
   }
-  const left = workbook.getSheet(sheet).mergedRanges;
+  const left = new Set(workbook.getSheet(sheet).mergedRanges.map(rangeKey));
   for (const range of target) {
-    if (!left.some((have) => sameRange(have, range))) workbook.mergeCells(sheet, range);
+    if (!left.has(rangeKey(range))) workbook.mergeCells(sheet, range);
   }
 }
 
@@ -292,9 +291,14 @@ export function applyStep(internals: WorkbookInternals, step: HistoryStep, forwa
         else workbook.setColumnWidth(step.sheet, change.index, size);
       }
       return;
-    case "merges":
-      reconcileMerges(workbook, step.sheet, forward ? step.after : step.before);
+    case "merges": {
+      // Forward removes then makes; backward takes the made ones away, then puts the removed ones back.
+      const gone = forward ? step.removed : step.added;
+      const back = forward ? step.added : step.removed;
+      for (const range of gone) workbook.unmergeCells(step.sheet, range);
+      for (const range of back) workbook.mergeCells(step.sheet, range);
       return;
+    }
     case "frozen":
       workbook.setFrozenPanes(step.sheet, forward ? step.after : step.before);
       return;

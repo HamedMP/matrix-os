@@ -304,6 +304,27 @@ describe("sheet session editing", () => {
     expect(value(session, sheet, "A2")).toBe(null);
   });
 
+  // Outcome: unmerging an area with several merged cells, or a batch of merges that fails part way, undoes exactly.
+  // Fault: the merge step loses the ranges it removed, or a failed batch leaves some of its merges behind.
+  it("undoes an unmerge of several merged cells, and rolls back a batch of merges that fails part way", async () => {
+    const { session, sheet } = await open();
+    const span = (row: number, col: number, endRow: number, endCol: number) => ({ start: { row, col }, end: { row: endRow, col: endCol } });
+    const sorted = () => session.sheet(sheet).mergedRanges.map((r) => `${r.start.row},${r.start.col}:${r.end.row},${r.end.col}`).sort();
+    session.transact("Merge", (tx) => tx.setMerges(sheet, { add: [span(10, 0, 10, 1), span(11, 0, 11, 1), span(12, 0, 12, 1)] }));
+    expect(sorted()).toEqual(["10,0:10,1", "11,0:11,1", "12,0:12,1"]);
+    session.unmergeCells(sheet, span(10, 1, 11, 1));
+    expect(sorted()).toEqual(["12,0:12,1"]);
+    session.undo();
+    expect(sorted()).toEqual(["10,0:10,1", "11,0:11,1", "12,0:12,1"]);
+    session.redo();
+    expect(sorted()).toEqual(["12,0:12,1"]);
+
+    // The second merge overlaps the first, so the batch fails and nothing of it stays.
+    const result = session.transact("Merge", (tx) => tx.setMerges(sheet, { remove: [span(12, 0, 12, 0)], add: [span(20, 0, 20, 1), span(20, 1, 20, 2)] }));
+    expect(result.ok).toBe(false);
+    expect(sorted()).toEqual(["12,0:12,1"]);
+  });
+
   it("keeps pasted text that only looks like a formula as text", async () => {
     const { session, sheet } = await open();
     const result = session.setInputs(sheet, { row: 5, col: 0 }, [["=SUM(", "7"], ["=A1+1"]]);
