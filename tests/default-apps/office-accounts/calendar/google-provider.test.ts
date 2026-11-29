@@ -139,6 +139,27 @@ describe("Google calendar adapter: listEvents", () => {
     expect(allDayDate(trip.end)).toBe("2026-11-30");
   });
 
+  it("reads whether an event shows the owner as free, busy or out of office", async () => {
+    const { bridge, provider } = setup();
+    // Google leaves `transparency` out for busy (opaque) events.
+    const { transparency: _shownFree, ...busyTrip } = GOOGLE_ALL_DAY_TRIP;
+    bridge.reply(SERVICE, "list_events", {
+      items: [
+        { ...busyTrip, id: "busytrip" },
+        { ...busyTrip, id: "freeholiday", transparency: "transparent" },
+        { ...busyTrip, id: "birthday", eventType: "birthday" },
+        { ...busyTrip, id: "office", eventType: "workingLocation" },
+        { ...busyTrip, id: "away", eventType: "outOfOffice" },
+        { ...busyTrip, id: "opaque", transparency: "opaque" },
+      ],
+    });
+
+    const events = await provider.listEvents({ calendarIds: [PRIMARY], start: "2026-11-23T00:00:00Z", end: "2026-12-07T00:00:00Z" });
+    const showAs = Object.fromEntries(events.map((event) => [event.id.split("/")[1], event.showAs]));
+
+    expect(showAs).toEqual({ busytrip: undefined, freeholiday: "free", birthday: "free", office: "free", away: "outOfOffice", opaque: undefined });
+  });
+
   it("rejects ranges the contract does not allow without calling the provider", async () => {
     const { bridge, provider } = setup();
     await expect(provider.listEvents({ calendarIds: [PRIMARY], start: "2026-11-23T00:00:00Z", end: "2027-02-23T00:00:00Z" }))

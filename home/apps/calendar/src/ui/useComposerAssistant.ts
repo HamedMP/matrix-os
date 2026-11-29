@@ -8,6 +8,7 @@
 import { useEffect, useMemo } from "react";
 import type { CalendarEvent, EventDraft } from "../../../_shared/office-accounts/types/calendar";
 import type { CalendarState, CalendarStore } from "../model";
+import { blocksOwnerTime } from "../model/owner-busy";
 import { isSlotDuration } from "../model/slots";
 import { normalizeAttendeeAddresses } from "../model/store-schedule";
 
@@ -21,8 +22,8 @@ export interface ComposerSearch {
 /** What makes the owner busy, as one comparable key: the search reruns only when it changes. */
 function ownerBusyKey(events: readonly CalendarEvent[]): string {
   return events
-    .filter((event) => !event.allDay && event.myResponse !== "declined")
-    .map((event) => `${event.id}|${event.start}|${event.end}|${event.myResponse ?? ""}`)
+    .filter(blocksOwnerTime)
+    .map((event) => `${event.id}|${event.start}|${event.end}|${event.allDay}|${event.myResponse ?? ""}|${event.showAs ?? ""}`)
     .join("\n");
 }
 

@@ -110,7 +110,15 @@ export interface CalendarEvent {
   onlineMeeting?: OnlineMeeting;
   /** The owner's own answer, or null when the owner is not an invitee (for example their own event). */
   myResponse: AttendeeResponse | null;
+  /**
+   * How the event shows the owner to others. Absent means busy, the provider
+   * default. `free` events (birthdays, holidays shown as free) never block a
+   * meeting time; `outOfOffice` blocks it like busy time.
+   */
+  showAs?: EventShowAs;
 }
+
+export type EventShowAs = "free" | "busy" | "outOfOffice";
 
 export const RECURRENCE_FREQUENCIES = ["daily", "weekly", "monthly", "yearly"] as const;
 export type RecurrenceFrequency = (typeof RECURRENCE_FREQUENCIES)[number];

@@ -11,6 +11,7 @@ import {
   type CalendarEvent,
 } from "../../../_shared/office-accounts/types/calendar";
 import { MINUTES_PER_DAY, MS_PER_MINUTE, addDays, compareDayKeys, dayKeyAt, weekdayOf, zonedInstant } from "../model/dates";
+import { ownerBusyBlocks } from "../model/owner-busy";
 import { findSlots, unknownAvailability } from "../model/slots";
 import { slotRef } from "./describe";
 import type { PeopleEntry } from "./prompt";
@@ -74,18 +75,6 @@ export function resolvePeople(
   return { ...cappedAddresses(found, owner), unresolved };
 }
 
-/** The owner's timed events as busy time; declined events, all-day events and `excludeEventId` do not block. */
-export function ownerBusyBlocks(events: readonly CalendarEvent[], owner: string | null, excludeEventId?: string): BusyBlock[] {
-  return events
-    .filter((event) => !event.allDay && event.myResponse !== "declined" && event.id !== excludeEventId)
-    .map((event) => ({
-      address: owner ?? "me",
-      start: event.start,
-      end: event.end,
-      status: event.myResponse === "tentative" ? "tentative" as const : "busy" as const,
-    }));
-}
-
 export interface AvailabilityResult {
   slots: SlotRef[];
   events: CalendarEvent[];
@@ -126,7 +115,7 @@ async function readBusy(
     return null;
   }
   const notes: string[] = [];
-  const busy = ownerBusyBlocks(events, context.ownerAddress, excludeEventId);
+  const busy = ownerBusyBlocks(events, context.ownerAddress, context.timeZone, excludeEventId);
   if (addresses.length > 0) {
     let blocks: BusyBlock[];
     try {

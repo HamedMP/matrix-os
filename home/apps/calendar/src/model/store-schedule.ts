@@ -42,6 +42,7 @@ import {
   withDraft,
   type DraftBase,
 } from "./drafts";
+import { ownerBusyBlocks } from "./owner-busy";
 import type { CalendarPersistence } from "./preferences";
 import { mergeProposals, parseProposals, proposalsFromSlots, type Proposal, type ProposalSource } from "./proposals";
 import { MAX_SLOT_RESULTS, busyOverlays, findSlots, isSlotDuration } from "./slots";
@@ -95,13 +96,10 @@ export async function readBusyInBatches(
   return [...kept, ...[...cut].map((address): BusyBlock => ({ address, start, end, status: "unknown" }))];
 }
 
-/** The owner's own timed events in the range as busy blocks (declined and all-day events do not block). */
+/** The owner's own events in the range as busy blocks, all-day ones included (see `ownerBusyBlocks`). */
 export function ownerBusy(state: CalendarState): BusyBlock[] {
   // An empty address means the account's address is unknown; the blocks still count as the owner's.
-  const owner = state.accounts[0]?.address || "me";
-  return state.events
-    .filter((event) => !event.allDay && event.myResponse !== "declined")
-    .map((event) => ({ address: owner, start: event.start, end: event.end, status: event.myResponse === "tentative" ? "tentative" : "busy" }));
+  return ownerBusyBlocks(state.events, state.accounts[0]?.address || null, state.timeZone);
 }
 
 export interface FindSlotsRequest {

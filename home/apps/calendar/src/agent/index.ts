@@ -31,7 +31,8 @@ export {
   todayKey,
 } from "./relative-dates";
 export type { DateContext } from "./relative-dates";
-export { ownerBusyBlocks, resolvePeople, searchAvailability } from "./availability";
+export { resolvePeople, searchAvailability } from "./availability";
+export { ownerBusyBlocks } from "../model/owner-busy";
 export { executeIntent } from "./execute";
 export { dayLabel, eventLabel, rangeLabel, slotLabel, windowLabel } from "./describe";
 
