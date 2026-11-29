@@ -10,6 +10,7 @@ import { BoardButton } from "./controls.js";
 import type { BoardSchedule, BoardWatcher, BoardWatcherAction } from "./types.js";
 import type { MutationResult, Resource } from "./use-message-board.js";
 import type { BoardSidePanel } from "./ChannelSidebar.js";
+import { Switch } from "../switch/Switch.js";
 
 export interface AutomationPanelProps {
   panel: BoardSidePanel;
@@ -85,7 +86,7 @@ function WatcherRow({ watcher, nowMs, onToggle }: { watcher: BoardWatcher; nowMs
   return <div className="rounded-[14px] border px-3 py-2.5" style={subtleBorder}>
     <div className="flex items-center gap-2">
       <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" style={textPrimary}>{watcher.name}</span>
-      <Switch checked={watcher.enabled} label={`${watcher.enabled ? "Pause" : "Resume"} ${watcher.name}`} onChange={onToggle} />
+      <Switch checked={watcher.enabled} aria-label={`${watcher.enabled ? "Pause" : "Resume"} ${watcher.name}`} onCheckedChange={onToggle} />
     </div>
     <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
       <dt style={textTertiary}>Watches</dt><dd className="truncate font-mono" style={textSecondary}>{filter}</dd>
@@ -119,13 +120,4 @@ function ScheduleRow({ schedule, viewerId, nowMs, onCancel, onOpenThread }: {
       <BoardButton look="chip" style={{ color: "var(--danger-text)" }} onClick={onCancel}>Cancel schedule</BoardButton>
     </div>
   </div>;
-}
-
-function Switch({ checked, label, onChange }: { checked: boolean; label: string; onChange(checked: boolean): void }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-    className="relative h-5 w-9 shrink-0 rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--primary,currentColor))] motion-reduce:transition-none"
-    style={{ background: checked ? "var(--success)" : "var(--border-strong, var(--border))" }}>
-    <span aria-hidden className="absolute top-0.5 size-4 rounded-full transition-[left] motion-reduce:transition-none"
-      style={{ left: checked ? 18 : 2, background: "var(--bg-surface, white)" }} />
-  </button>;
 }

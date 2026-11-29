@@ -69,7 +69,10 @@ describe("Message Board viewer against the real board routes", () => {
     await runtime.schedules.create(owner, undefined, { channel: "incidents", text: "Weekly summary", in: "1h", every: "7d" });
     renderLive();
     fireEvent.click(await screen.findByRole("button", { name: "Watchers" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Pause incident-triage" }));
+    const toggle = await screen.findByRole("switch", { name: "Pause incident-triage" });
+    // The shared packages/ui switch, not a board-local copy (review finding).
+    expect(toggle).toHaveAttribute("data-slot", "switch");
+    fireEvent.click(toggle);
     await waitFor(async () => expect((await runtime.watchers.list(owner, undefined))[0]).toMatchObject({ id: watcher.id, enabled: false }));
     fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel schedule" }));
