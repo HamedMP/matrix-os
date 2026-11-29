@@ -50,7 +50,7 @@ import {
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
 import { canonicalTranscriptWithPendingSend, nextPendingCanonicalSend, optimisticCanonicalSendParts, type PendingCanonicalSend } from "./canonical-chat-pending-send";
 import { admitShellChatTurn, advanceChatRecordForRoutineReceipts } from "./canonical-chat-turn-admission";
-import { managedTerminalChatTurn } from "./managed-terminal-chat-turn";
+import { managedTerminalChatTurn, webChatWorktreeRoot } from "./managed-terminal-chat-turn";
 
 const ACTIVE_RUN_FALLBACK_POLL_MS = 2_000;
 const EVENT_INVALIDATION_COALESCE_MS = 200;
@@ -617,7 +617,13 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           if (sourceIsSelected()) setSafeError("Select a terminal in the current Chat again.");
           return false;
         }
-        record = advanceChatRecordForRoutineReceipts(record, detailRef.current);
+        const sourceDetail = detailRef.current;
+        const sameProject = sourceDetail?.record.chat.id === record.chat.id && sourceDetail.record.projectId === record.projectId;
+        const continuingWorktree = sameProject ? webChatWorktreeRoot(sourceDetail) : undefined;
+        const executionRoot = managedTerminal?.executionRoot ?? (projectSkillProjectId
+          ? { kind: "project" as const, projectId: projectSkillProjectId }
+          : continuingWorktree);
+        record = advanceChatRecordForRoutineReceipts(record, sourceDetail);
         admissionAttempted = true;
         const parts: CanonicalChatMessagePart[] = [
           ...(text.trim() ? [{ type: "text" as const, text: options.promptText?.trim() || text.trim() }] : []),
@@ -628,8 +634,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         const input = {
           clientRequestId: draftRequestId ?? options.clientRequestId ?? requestId(), baseRevision: record.chat.revision,
           parts, selection, interactionMode: options.interactionMode!, permissionMode: options.permissionMode!,
-          ...(managedTerminal ? { executionRoot: managedTerminal.executionRoot }
-            : projectSkillProjectId ? { executionRoot: { kind: "project" as const, projectId: projectSkillProjectId } } : {}),
+          ...(executionRoot ? { executionRoot } : {}),
         };
         const requestScope = record.chat.id;
         let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;
@@ -1189,6 +1194,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     chatProjectId: activeChatId ? activeRecord?.projectId : draftProjectId,
     chatFileScope: activeChatId ? canonicalChatFileScope(selectedDetail) : draftProjectId
       ? { kind: "project" as const, projectId: draftProjectId } : { kind: "home" as const },
+    terminalControlWorktreeId: webChatWorktreeRoot(selectedDetail)?.worktreeId,
     projectSkillRootAvailable: activeChatId
       ? checkoutPending ? "pending" : projectSkillRootAvailability(selectedDetail)
       : Boolean(draftProjectId),
