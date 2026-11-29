@@ -265,41 +265,17 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
       return { params, fallbackZone: times && !times.allDay ? times.timeZone : stored?.event.timeZone };
     }
 
-    /**
-     * What of `stored` the change was built from, apart from guests' answers.
-     * A retry after a conflict is safe only while this is unchanged.
-     */
-    function basis(stored: CachedEvent): string {
-      const parts: unknown[] = [];
-      if (changes.attendees !== undefined) {
-        parts.push(stored.attendeesComplete, stored.event.attendees.map((person) => person.address).sort(),
-          stored.resources.map((room) => room.address).sort());
-      }
-      if (changeNeedsStoredTimes(changes) || recurrence !== undefined) {
-        const { start, end, allDay, timeZone, seriesId } = stored.event;
-        parts.push(start, end, allDay, timeZone, seriesId ?? null);
-      }
-      return JSON.stringify(parts);
-    }
-
     async function send(stored: CachedEvent | undefined): Promise<CalendarEvent> {
       const { params, fallbackZone } = build(stored);
       return eventFromReply(await caller.call("update_event_details", params), calendarId, fallbackZone);
     }
 
     if (!needsStored) return send(cache.get(eventId));
-    const fresh = await readEvent(eventId);
+    // A 412 means the event changed between the read and the write. Any field the
+    // write replaces may have been edited by someone else, so it is never retried:
+    // the owner reloads and decides.
     try {
-      return await send(fresh);
-    } catch (error: unknown) {
-      if (!(error instanceof ProviderError && error.code === "conflict")) throw error;
-    }
-    // Changed between the read and the write: retry once on the new copy, but
-    // only when what the owner's change was built from is still the same.
-    const again = await readEvent(eventId);
-    if (basis(again) !== basis(fresh)) throw eventChanged();
-    try {
-      return await send(again);
+      return await send(await readEvent(eventId));
     } catch (error: unknown) {
       if (error instanceof ProviderError && error.code === "conflict") throw eventChanged();
       throw error;

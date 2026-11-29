@@ -213,21 +213,14 @@ describe("Google calendar adapter: changes never send back a stale copy of the e
     ]);
   });
 
-  it("re-reads once and retries when only answers changed before the write landed", async () => {
+  it("reports a conflict instead of retrying, even when only answers changed, since the write replaces fields someone may have edited", async () => {
     const { bridge, provider } = setup();
-    const anaDeclined = { ...BO_ACCEPTED, etag: "\"3401234567890003\"", attendees: BO_ACCEPTED.attendees.map((person) =>
-      person.email === "Ana@Example.com" ? { ...person, responseStatus: "declined" } : person) };
-    bridge.reply(SERVICE, "get_event", BO_ACCEPTED, anaDeclined);
+    bridge.reply(SERVICE, "get_event", BO_ACCEPTED);
     bridge.fail(SERVICE, "update_event_details", statusError(412));
-    bridge.reply(SERVICE, "update_event_details", anaDeclined);
 
-    await provider.updateEvent(ID, ADD_CY, { sendInvites: true });
-
-    expect(bridge.calls.map((call) => call.action)).toEqual(["get_event", "update_event_details", "get_event", "update_event_details"]);
-    const retry = bridge.callsTo("update_event_details")[1].params;
-    expect(retry.etag).toBe(anaDeclined.etag);
-    expect(retry.attendees).toContainEqual({ email: "ana@example.com", responseStatus: "declined" });
-    expect(retry.attendees).toContainEqual({ email: "bo@example.com", optional: true, responseStatus: "accepted" });
+    await expect(provider.updateEvent(ID, { ...ADD_CY, title: "Renamed" }, { sendInvites: true })).rejects.toMatchObject({ code: "conflict" });
+    expect(bridge.callsTo("update_event_details")).toHaveLength(1);
+    expect(bridge.callsTo("get_event")).toHaveLength(1);
   });
 
   it("reports a conflict instead of retrying when someone else changed the guest list", async () => {
@@ -243,17 +236,6 @@ describe("Google calendar adapter: changes never send back a stale copy of the e
     expect((error as Error).message).toMatch(/changed/);
     expect((error as Error).message).not.toMatch(/tenant-42|HTTP|412/);
     expect(bridge.callsTo("update_event_details")).toHaveLength(1);
-  });
-
-  it("reports a conflict after one retry rather than retrying again", async () => {
-    const { bridge, provider } = setup();
-    bridge.reply(SERVICE, "get_event", BO_ACCEPTED, BO_ACCEPTED);
-    bridge.fail(SERVICE, "update_event_details", statusError(412));
-    bridge.fail(SERVICE, "update_event_details", statusError(412));
-
-    await expect(provider.updateEvent(ID, ADD_CY, { sendInvites: true })).rejects.toMatchObject({ code: "conflict" });
-    expect(bridge.callsTo("update_event_details")).toHaveLength(2);
-    expect(bridge.callsTo("get_event")).toHaveLength(2);
   });
 
   it("reports a conflict instead of retrying a partial time change after the event moved", async () => {
