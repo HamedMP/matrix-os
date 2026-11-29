@@ -10,6 +10,7 @@ export const MATRIX_DEFAULT_APP_SLUGS: ReadonlySet<string> = new Set([
   "app-gallery",
   "backgammon",
   "calculator",
+  "calendar",
   "chess",
   "clock",
   "docs",
