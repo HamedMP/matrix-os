@@ -115,7 +115,7 @@ describe("matrix board tasks run", () => {
     s.child.exit(0);
     expect(await running).toBe(0);
     await vi.advanceTimersByTimeAsync(200_000);
-    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "complete"]);
+    expect(settlePaths(s.calls)).toEqual(["claim", "renew", "renew", "complete"]);
   });
 
   // Fault detected (review): a renew reply that landed after the command exited armed a
