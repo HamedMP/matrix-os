@@ -2,10 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { createInstallControl, type InstallControlDeps } from "../../desktop/src/main/installed-apps/install-control";
 import { InstalledAppsUnavailableError, installErrorCode } from "../../desktop/src/main/installed-apps/install-ipc";
 import type { InstalledAppRecord } from "../../desktop/src/main/installed-apps/record";
+import { installedAppAccountScope } from "../../desktop/src/main/installed-apps/account-scope";
+
+const ACCOUNT = { platformHost: "https://app.matrix-os.com", userId: "user_alice" };
+const session = (overrides: Record<string, unknown> = {}) => ({ signedIn: true, runtimeSlot: "primary", authGeneration: 3, ...ACCOUNT, ...overrides });
+const ALICE_SCOPE = installedAppAccountScope(session())!;
 
 const ID = "6f1c2a4e-2b7d-4c1a-9f3e-1a2b3c4d5e6f";
 const RECORD: InstalledAppRecord = {
-  installId: ID, appIdentity: "team-tracker", slug: "team-tracker", runtimeSlot: "primary", name: "Team Tracker",
+  installId: ID, appIdentity: "team-tracker", slug: "team-tracker", runtimeSlot: "primary", accountScope: ALICE_SCOPE, name: "Team Tracker",
   iconSha256: "a".repeat(64), bundlePath: "/apps/Team Tracker.app", cdHashes: [], createdAt: "2026-11-27T10:00:00.000Z",
 };
 const REQUEST = { name: "Team Tracker", path: "matrix-app:team-tracker" };
@@ -17,7 +22,7 @@ function deps(overrides: Partial<InstallControlDeps> = {}): InstallControlDeps {
     launchers: () => null,
     records: { list: async () => [RECORD], get: async () => RECORD },
     resolveApp: async () => TARGET,
-    session: () => ({ signedIn: true, runtimeSlot: "primary", authGeneration: 3 }),
+    session: () => session(),
     closeWindow: vi.fn(),
     launch: vi.fn(async () => undefined),
     reveal: vi.fn(),
@@ -97,23 +102,26 @@ describe("install control", () => {
     const d = deps({ launchers: () => linux(install) });
     const control = await ready(d);
     await expect(control.install(REQUEST)).resolves.toBe(RECORD);
-    expect(install).toHaveBeenCalledWith({ appIdentity: "team-tracker", slug: "team-tracker", runtimeSlot: "primary", name: "Team Tracker" });
+    expect(install).toHaveBeenCalledWith({
+      appIdentity: "team-tracker", slug: "team-tracker", runtimeSlot: "primary", accountScope: ALICE_SCOPE, name: "Team Tracker",
+    });
     expect(d.onChanged).toHaveBeenCalledTimes(2);
     expect(d.launch).toHaveBeenCalledWith(ID);
   });
 
   it("saves nothing when the computer or session changes while the catalog resolves", async () => {
     for (const after of [
-      { signedIn: true, runtimeSlot: "work", authGeneration: 3 },
-      { signedIn: true, runtimeSlot: "primary", authGeneration: 4 },
-      { signedIn: false, runtimeSlot: "primary", authGeneration: 4 },
+      session({ runtimeSlot: "work" }),
+      session({ userId: "user_bob" }),
+      session({ authGeneration: 4 }),
+      session({ signedIn: false, authGeneration: 4 }),
     ]) {
-      let session = { signedIn: true, runtimeSlot: "primary", authGeneration: 3 };
+      let current = session();
       const install = vi.fn(async () => RECORD);
       const control = await ready(deps({
         launchers: () => linux(install),
-        session: () => session,
-        resolveApp: async () => { session = after; return TARGET; },
+        session: () => current,
+        resolveApp: async () => { current = after; return TARGET; },
       }));
       const failure = await control.install(REQUEST).then(() => null, (error: unknown) => error);
       expect(installErrorCode(failure)).toBe(after.signedIn ? "failed" : "auth-required");
@@ -126,7 +134,7 @@ describe("install control", () => {
     const control = await ready(deps({
       launchers: () => linux(),
       resolveApp,
-      session: () => ({ signedIn: false, runtimeSlot: "primary", authGeneration: 0 }),
+      session: () => session({ signedIn: false, authGeneration: 0 }),
     }));
     expect(installErrorCode(await control.install(REQUEST).catch((error: unknown) => error))).toBe("auth-required");
     expect(resolveApp).not.toHaveBeenCalled();
@@ -147,5 +155,30 @@ describe("install control", () => {
     const control = await ready(d);
     await expect(control.show(ID)).resolves.toBe(true);
     expect(d.reveal).toHaveBeenCalledWith("/apps/Team Tracker.app");
+  });
+
+  it("lists and acts only on the signed-in account's installs after an account switch", async () => {
+    const BOB_ID = "0b6f7c8d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+    const bobs: InstalledAppRecord = { ...RECORD, installId: BOB_ID, bundlePath: "/apps/Team Tracker 2.app",
+      accountScope: installedAppAccountScope(session({ userId: "user_bob" }))! };
+    const all = new Map([[ID, RECORD], [BOB_ID, bobs]]);
+    const uninstall = vi.fn(async () => true);
+    const d = deps({
+      launchers: () => linux(undefined, uninstall),
+      records: { list: async () => [...all.values()], get: async (id: string) => all.get(id) ?? null },
+      session: () => session({ userId: "user_bob", authGeneration: 4 }),
+    });
+    const control = await ready(d);
+    expect((await control.list()).map((record) => record.installId)).toEqual([BOB_ID]);
+    await expect(control.show(ID)).resolves.toBe(false);
+    await expect(control.uninstall(ID)).resolves.toBe(false);
+    expect(uninstall).not.toHaveBeenCalled();
+    await expect(control.show(BOB_ID)).resolves.toBe(true);
+    expect(d.reveal).toHaveBeenCalledWith("/apps/Team Tracker 2.app");
+  });
+
+  it("lists nothing while signed out", async () => {
+    const control = await ready(deps({ launchers: () => linux(), session: () => session({ signedIn: false }) }));
+    await expect(control.list()).resolves.toEqual([]);
   });
 });

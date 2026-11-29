@@ -132,8 +132,9 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
     records,
     resolveApp,
     session: () => {
-      const { signedIn, runtimeSlot, authGeneration } = auth.getStatus();
-      return { signedIn, runtimeSlot, authGeneration };
+      const status = auth.getStatus();
+      const { signedIn, runtimeSlot, authGeneration, platformHost } = status;
+      return { signedIn, runtimeSlot, authGeneration, platformHost, ...(status.userId ? { userId: status.userId } : {}) };
     },
     closeWindow: (installId) => service.close(installId),
     launch: (installId) => launch(installId),

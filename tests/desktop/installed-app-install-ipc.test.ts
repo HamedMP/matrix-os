@@ -12,7 +12,7 @@ import { windowMayInvoke } from "../../desktop/src/shared/terminal-window";
 
 const ID = "6f1c2a4e-2b7d-4c1a-9f3e-1a2b3c4d5e6f";
 const RECORD: InstalledAppRecord = {
-  installId: ID, appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name: "Notes",
+  installId: ID, appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name: "Notes",
   iconSha256: "a".repeat(64), bundlePath: "/home/me/.local/share/applications/secret.desktop",
   cdHashes: ["b".repeat(40)], createdAt: "2026-11-27T10:00:00.000Z",
 };

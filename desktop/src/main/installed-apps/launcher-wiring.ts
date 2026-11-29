@@ -40,6 +40,8 @@ export async function createPlatformLaunchers(options: LauncherWiringOptions) {
     execPath: process.execPath,
     appPath: app.getAppPath(),
     appImage: process.env.APPIMAGE,
+    // One link per deep-link scheme, so channels sharing a data folder never run each other.
+    stableLinkPath: join(options.userData, "installed-app-launcher", `${options.scheme}.AppImage`),
   });
   if (!command) {
     console.warn("[installed-apps] no relaunchable Matrix command; installing apps is unavailable");

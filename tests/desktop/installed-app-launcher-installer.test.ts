@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherInstaller, type LauncherPlatform } from "../../desktop/src/main/installed-apps/launcher-installer";
 import { createInstalledAppStore, InstalledAppLimitError, MAX_INSTALLED_APPS } from "../../desktop/src/main/installed-apps/record-store";
 
-const REQUEST = { appIdentity: "notes", slug: "notes", runtimeSlot: "primary", name: "Notes" };
+const REQUEST = { appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name: "Notes" };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
 describe("installed app launcher installer (Windows and Linux)", () => {

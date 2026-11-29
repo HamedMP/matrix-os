@@ -13,15 +13,14 @@ import { NativeAppOpenError } from "../embeds/native-app-open";
 import { InstalledAppSessionChangedError, InstalledAppsUnavailableError, type InstalledAppsControl } from "./install-ipc";
 import type { MacInstallRequest } from "./mac-installer";
 import type { InstalledAppRecord } from "./record";
+import { installedAppAccountScope, type InstalledAppAccount } from "./account-scope";
 
 interface Installer {
   install(request: MacInstallRequest): Promise<InstalledAppRecord>;
   uninstall(installId: string): Promise<boolean>;
 }
 
-export interface InstallSession {
-  signedIn: boolean;
-  runtimeSlot: string;
+export interface InstallSession extends InstalledAppAccount {
   authGeneration: number;
 }
 
@@ -46,7 +45,8 @@ function logFailure(label: string, error: unknown): void {
 }
 
 function sameSession(a: InstallSession, b: InstallSession): boolean {
-  return a.signedIn === b.signedIn && a.runtimeSlot === b.runtimeSlot && a.authGeneration === b.authGeneration;
+  return a.signedIn === b.signedIn && a.authGeneration === b.authGeneration
+    && installedAppAccountScope(a) === installedAppAccountScope(b);
 }
 
 export function createInstallControl() {
@@ -54,6 +54,12 @@ export function createInstallControl() {
   let started = false;
   /** Deps once bound and started; null means "unavailable". */
   const live = () => (started ? deps : null);
+  /** The signed-in account's installs only: another account's install is never listed or acted on. */
+  const ownRecord = async (d: InstallControlDeps, installId: string) => {
+    const scope = installedAppAccountScope(d.session());
+    const record = scope ? await d.records.get(installId) : null;
+    return record?.accountScope === scope ? record : null;
+  };
 
   const control: InstalledAppsControl = {
     platform() {
@@ -62,7 +68,12 @@ export function createInstallControl() {
       return d.mac ? (d.mac.available() ? "mac" : null) : d.launchers()?.platform ?? null;
     },
 
-    list: async () => (await live()?.records.list()) ?? [],
+    async list() {
+      const d = live();
+      const scope = d ? installedAppAccountScope(d.session()) : null;
+      if (!d || !scope) return [];
+      return (await d.records.list()).filter((record) => record.accountScope === scope);
+    },
 
     async install(request) {
       const d = live();
@@ -74,9 +85,10 @@ export function createInstallControl() {
       const target = await d.resolveApp(request);
       const after = d.session();
       if (!after.signedIn) throw new NativeAppOpenError("auth-required", "desktop authentication required");
-      if (!sameSession(before, after)) throw new InstalledAppSessionChangedError();
+      const accountScope = installedAppAccountScope(before);
+      if (!sameSession(before, after) || !accountScope) throw new InstalledAppSessionChangedError();
       const record = await installer.install({
-        appIdentity: target.appIdentity, slug: target.slug, runtimeSlot: before.runtimeSlot, name: target.name,
+        appIdentity: target.appIdentity, slug: target.slug, runtimeSlot: before.runtimeSlot, accountScope, name: target.name,
       });
       d.onChanged();
       void d.launch(record.installId).catch((error: unknown) => logFailure("could not open the new app", error));
@@ -85,6 +97,7 @@ export function createInstallControl() {
 
     async uninstall(installId) {
       const d = live();
+      if (d && !(await ownRecord(d, installId))) return false;
       if (d?.mac) return d.mac.uninstall(installId);
       const launchers = d?.launchers();
       if (!d || !launchers) throw new InstalledAppsUnavailableError();
@@ -100,7 +113,7 @@ export function createInstallControl() {
 
     async show(installId) {
       const d = live();
-      const path = d ? (await d.records.get(installId))?.bundlePath : null;
+      const path = d ? (await ownRecord(d, installId))?.bundlePath : null;
       if (!d || !path) return false;
       d.reveal(path);
       return true;
