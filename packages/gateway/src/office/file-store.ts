@@ -105,7 +105,8 @@ export class OfficeFileStore {
     const absolutePath = await this.resolveExisting(path);
     let handle;
     try {
-      handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      // O_NONBLOCK: a named pipe with no writer must not hold the open; the regular-file check follows on the handle.
+      handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch (error: unknown) {
       if (errnoCode(error) === "ELOOP") throw new OfficeDocumentError("forbidden", "symlink");
       throw error;

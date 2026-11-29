@@ -216,3 +216,32 @@ describe("misconfiguration", () => {
   });
 });
 
+
+describe("named pipes", () => {
+  it("answers a document read of a named pipe promptly instead of waiting for a writer", async (context) => {
+    if (process.platform === "win32") { context.skip(); return; }
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const { open, mkdir } = await import("node:fs/promises");
+    const { constants } = await import("node:fs");
+    await mkdir(join(h.home, "docs"), { recursive: true });
+    const fifo = join(h.home, "docs", "pipe.docx");
+    try { await promisify(execFile)("mkfifo", [fifo]); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") { context.skip(); return; }
+      throw error;
+    }
+    try {
+      const outcome = await Promise.race([
+        h.post("/documents/describe", { path: "docs/pipe.docx" }).then((response) => response.status),
+        new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 2_000)),
+      ]);
+      expect(outcome).not.toBe("timed out");
+      expect(outcome).toBe(400);
+    } finally {
+      // Release a reader stuck in a blocking open so the worker thread can finish.
+      try { await (await open(fifo, constants.O_WRONLY | constants.O_NONBLOCK)).close(); }
+      catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENXIO") throw error; }
+    }
+  });
+});
