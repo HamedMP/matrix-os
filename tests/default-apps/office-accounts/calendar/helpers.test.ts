@@ -106,6 +106,24 @@ describe("connected calendar accounts", () => {
     expect(bridge.calls[0]).toMatchObject({ service: "google_calendar", action: "list_calendars", label: "Work" });
   });
 
+  it("uses only the bridge it is given, never a host bridge from global state", async () => {
+    const given = new AccountsBridge();
+    given.rows = [{ service: "google_calendar", account_label: "Work", account_email: "owner@example.com", status: "active" }];
+    const host = new AccountsBridge();
+    const globals = globalThis as { MatrixOS?: unknown };
+    const before = globals.MatrixOS;
+    globals.MatrixOS = host;
+    try {
+      const accounts = await listCalendarAccounts(given);
+      given.reply("google_calendar", "list_calendars", { items: [] });
+      await createCalendarProvider(accounts[0], given).listCalendars();
+      expect(host.calls).toEqual([]);
+      expect(given.calls).toHaveLength(1);
+    } finally {
+      globals.MatrixOS = before;
+    }
+  });
+
   it("ignores a connected calendar service that has no adapter, so the owner is asked to connect one", async () => {
     const bridge = new AccountsBridge();
     bridge.rows = [

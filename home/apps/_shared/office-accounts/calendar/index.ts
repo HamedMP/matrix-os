@@ -2,11 +2,11 @@
  * Calendar provider adapters. The Calendar app and the agent's calendar tools
  * use `CalendarProvider` from `../types/calendar` and get one from here:
  *
- *   const accounts = await listCalendarAccounts();
- *   const provider = createCalendarProvider(accounts[0]);
+ *   const accounts = await listCalendarAccounts(bridge);
+ *   const provider = createCalendarProvider(accounts[0], bridge);
  */
 export { createGoogleCalendarProvider } from "./google-provider.js";
-export { createCalendarProvider, defaultCalendarBridge, listCalendarAccounts, MAX_CALENDAR_ACCOUNTS } from "./accounts.js";
+export { createCalendarProvider, listCalendarAccounts, MAX_CALENDAR_ACCOUNTS } from "./accounts.js";
 export type { CalendarAccountsBridge, ConnectedCalendarAccount } from "./accounts.js";
 export type { CalendarProviderOptions, CalendarServiceBridge } from "./service.js";
 export { MAX_BUSY_INTERVALS, mergeBusyIntervals } from "./busy.js";

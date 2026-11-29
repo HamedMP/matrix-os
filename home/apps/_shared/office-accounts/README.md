@@ -34,8 +34,8 @@ Tests: `tests/default-apps/office-accounts-types.test.ts`.
 ## `calendar/`
 
 ```ts
-const accounts = await listCalendarAccounts();
-const provider = createCalendarProvider(accounts[0]);
+const accounts = await listCalendarAccounts(bridge);
+const provider = createCalendarProvider(accounts[0], bridge);
 ```
 
 Tests: `tests/default-apps/office-accounts/calendar/`.

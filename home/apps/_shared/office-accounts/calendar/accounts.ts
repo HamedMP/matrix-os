@@ -26,16 +26,6 @@ const PROVIDER_FOR_SERVICE = new Map<string, CalendarProviderId>(
 /** More connected calendar accounts than this are ignored. */
 export const MAX_CALENDAR_ACCOUNTS = 20;
 
-/** `window.MatrixOS`, or `not_supported` when this host has no integrations bridge. */
-export function defaultCalendarBridge(): CalendarAccountsBridge {
-  const host = globalThis as { MatrixOS?: Partial<MatrixOSBridge>; window?: { MatrixOS?: Partial<MatrixOSBridge> } };
-  const candidate = host.window?.MatrixOS ?? host.MatrixOS;
-  if (!candidate || typeof candidate.service !== "function" || typeof candidate.integrations !== "function") {
-    throw new ProviderError("not_supported", "Calendar accounts are not available here.");
-  }
-  return candidate as CalendarAccountsBridge;
-}
-
 interface ConnectedRow {
   provider: CalendarProviderId;
   label: string;
@@ -67,7 +57,7 @@ function toAccount({ provider, label }: ConnectedRow, address: string): Connecte
  * be read the account keeps `address: ""`; its adapter then reads the owner's
  * address per event and refuses to answer an invitation it cannot attribute.
  */
-export async function listCalendarAccounts(bridge: CalendarAccountsBridge = defaultCalendarBridge()): Promise<ConnectedCalendarAccount[]> {
+export async function listCalendarAccounts(bridge: CalendarAccountsBridge): Promise<ConnectedCalendarAccount[]> {
   let rows: MatrixOSConnectedService[];
   try {
     rows = await bridge.integrations();
@@ -103,6 +93,6 @@ export async function listCalendarAccounts(bridge: CalendarAccountsBridge = defa
 }
 
 /** The adapter for one connected account. */
-export function createCalendarProvider(connected: ConnectedCalendarAccount, bridge: CalendarServiceBridge = defaultCalendarBridge()): CalendarProvider {
+export function createCalendarProvider(connected: ConnectedCalendarAccount, bridge: CalendarServiceBridge): CalendarProvider {
   return createGoogleCalendarProvider({ account: connected.account, label: connected.label, bridge });
 }
