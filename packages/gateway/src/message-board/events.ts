@@ -107,7 +107,14 @@ export async function pollBoardEvents(
 const DEFAULTS = {
   maxSubscribers: 256, maxPerBoard: 32, maxPerActor: 8, maxWaiters: 128,
   heartbeatMs: 15_000, staleMs: 60_000, maxBacklogBytes: 1024 * 1024, maxBuffered: 1_000,
+  /** How long a batch waits for an earlier, already committed batch to be published. */
+  orderWaitMs: 2_000,
 };
+/** Boards whose publication order is tracked, and batches held per board. */
+const MAX_ORDERED_BOARDS = 1_024;
+const MAX_HELD_BATCHES = 64;
+
+interface PublishOrder { next: bigint; held: Map<string, readonly BoardEvent[]>; timer: ReturnType<typeof setTimeout> | null }
 
 export interface BoardSubscriberSpec extends EventFilter {
   ownerId: string;
@@ -146,6 +153,7 @@ export class BoardEventHub {
   private readonly options: typeof DEFAULTS;
   private readonly now: () => number;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private readonly order = new Map<string, PublishOrder>();
   private nextId = 1;
   private closed = false;
 
@@ -188,9 +196,62 @@ export class BoardEventHub {
     };
   }
 
+  /**
+   * Publishes in cursor order. Writes commit in cursor order under the board
+   * lock but publish after commit, so a later write can publish first: its
+   * batch is held until the earlier one arrives, or briefly, after which it
+   * goes out and live subscribers that see the gap get `missed` and resync.
+   */
   publish(ownerId: string, events: readonly BoardEvent[]): void {
     if (events.length === 0) return;
     const key = boardKey(ownerId, events[0]!.board);
+    let order = this.order.get(key);
+    if (!order) {
+      if (this.order.size >= MAX_ORDERED_BOARDS) this.forget(this.order.keys().next().value!);
+      order = { next: BigInt(events[0]!.cursor), held: new Map(), timer: null };
+      this.order.set(key, order);
+    }
+    const first = BigInt(events[0]!.cursor);
+    if (first > order.next && !this.closed) {
+      order.held.set(String(first), events);
+      if (order.held.size > MAX_HELD_BATCHES) this.release(ownerId, key);
+      else if (!order.timer) {
+        order.timer = setTimeout(() => this.release(ownerId, key), this.options.orderWaitMs);
+        order.timer.unref?.();
+      }
+      return;
+    }
+    this.fanOut(ownerId, key, events);
+    order.next = maxBig(order.next, BigInt(events.at(-1)!.cursor) + 1n);
+    for (let batch = order.held.get(String(order.next)); batch; batch = order.held.get(String(order.next))) {
+      order.held.delete(String(order.next));
+      this.fanOut(ownerId, key, batch);
+      order.next = BigInt(batch.at(-1)!.cursor) + 1n;
+    }
+    if (order.held.size === 0 && order.timer) { clearTimeout(order.timer); order.timer = null; }
+  }
+
+  /** Sends every held batch in cursor order (the gap did not fill in time). */
+  private release(ownerId: string, key: string): void {
+    const order = this.order.get(key);
+    if (!order) return;
+    if (order.timer) clearTimeout(order.timer);
+    order.timer = null;
+    const batches = [...order.held.values()].sort((a, b) => (BigInt(a[0]!.cursor) < BigInt(b[0]!.cursor) ? -1 : 1));
+    order.held.clear();
+    for (const batch of batches) {
+      this.fanOut(ownerId, key, batch);
+      order.next = maxBig(order.next, BigInt(batch.at(-1)!.cursor) + 1n);
+    }
+  }
+
+  private forget(key: string): void {
+    const order = this.order.get(key);
+    if (order?.timer) clearTimeout(order.timer);
+    this.order.delete(key);
+  }
+
+  private fanOut(ownerId: string, key: string, events: readonly BoardEvent[]): void {
     for (const waiter of this.waiters.filter((item) => item.key === key)) waiter.resolve();
     const failed: Subscriber[] = [];
     for (const subscriber of this.subscribers.values()) {
@@ -239,6 +300,7 @@ export class BoardEventHub {
   /** Shutdown drain: tell every subscriber, close them, and release waiters. */
   shutdown(): void {
     this.closed = true;
+    for (const key of [...this.order.keys()]) this.forget(key);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     for (const subscriber of [...this.subscribers.values()]) {
@@ -258,6 +320,11 @@ export class BoardEventHub {
   private deliver(subscriber: Subscriber, events: readonly BoardEvent[]): boolean {
     for (const event of events) {
       if (BigInt(event.cursor) <= BigInt(subscriber.delivered)) continue;
+      if (BigInt(event.cursor) > BigInt(subscriber.delivered) + 1n) {
+        // An earlier event never reached this subscriber: have it resume from what it has.
+        this.safeSend(subscriber, { type: "missed", cursor: subscriber.delivered });
+        return false;
+      }
       subscriber.delivered = event.cursor;
       if (!eventMatches(event, subscriber)) continue;
       if ((subscriber.backlog?.() ?? 0) > this.options.maxBacklogBytes) {
@@ -319,4 +386,8 @@ function boardKey(ownerId: string, boardName: string): string {
 
 function previousCursor(cursor: string): string {
   return String(BigInt(cursor) - 1n);
+}
+
+function maxBig(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
 }

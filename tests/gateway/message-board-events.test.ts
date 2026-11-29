@@ -37,6 +37,28 @@ describe("BoardEventHub", () => {
     expect(a.frames.map((frame) => frame.type === "event" ? frame.event.cursor : frame.type)).toEqual(["3", "5"]);
   });
 
+  // Fault detected (review): a later write that published before an earlier one advanced subscribers
+  // past the earlier batch, which was then dropped without `missed`.
+  it("publishes batches in cursor order when a later write publishes first", () => {
+    vi.useFakeTimers();
+    try {
+      const hub = new BoardEventHub({ heartbeatMs: 0, orderWaitMs: 2_000 });
+      const a = subscriber();
+      hub.subscribe(a.spec).live("1");
+      hub.publish(OWNER, [event(2)]);
+      hub.publish(OWNER, [event(4)]);
+      expect(a.frames.map((frame) => frame.type === "event" ? frame.event.cursor : frame.type)).toEqual(["2"]);
+      hub.publish(OWNER, [event(3)]);
+      expect(a.frames.map((frame) => frame.type === "event" ? frame.event.cursor : frame.type)).toEqual(["2", "3", "4"]);
+      // An earlier batch that never arrives: after the wait the held one goes out and the gap is reported.
+      hub.publish(OWNER, [event(6)]);
+      vi.advanceTimersByTime(2_000);
+      expect(a.frames.at(-1)).toEqual({ type: "missed", cursor: "4" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("caps subscribers per actor, per board and per gateway", () => {
     const hub = new BoardEventHub({ heartbeatMs: 0, maxPerActor: 2, maxPerBoard: 3, maxSubscribers: 4 });
     hub.subscribe(subscriber().spec);
