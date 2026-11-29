@@ -8,6 +8,7 @@
  * organization sharing (stack 2).
  */
 import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import { z } from "zod/v4";
 import {
   ActorRefSchema, IsoDateTimeSchema, TaskDescriptionSchema, TaskIdSchema, TaskLabelSchema, TaskPrioritySchema, TaskStatusSchema,
@@ -48,12 +49,20 @@ const CHAT_ACTOR: ActorRef = "system:chat";
 
 export interface ProjectChatHookOptions {
   repository: ProjectTaskRepository;
+  /** A chat's task is moving to another project; the old board hears about it after commit. */
+  moved?(ownerId: string, chatId: string, fromProjectId: string): void;
   projects: {
     getProjectById(ownerScope: OwnerScope, projectId: string): Promise<
       | { ok: true; project: ProjectConfig }
       | { ok: false; status: number; error: { code: string; message: string } }
     >;
   };
+}
+
+/** Chat titles may be longer than task titles; the task keeps a bounded copy. */
+function boundedTitle(title: string): string {
+  const trimmed = title.trim() || "Untitled chat";
+  return trimmed.length <= TASK_LIMITS.title ? trimmed : `${trimmed.slice(0, TASK_LIMITS.title - 1)}…`;
 }
 
 function board(trx: ProjectChatExecutor): ProjectTaskTrx {
@@ -77,11 +86,15 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
     const scope: TaskScope = { ownerId, projectId: config.id };
     await repository.ensureBoardInside(trx, scope, defaultTaskKey(config.slug));
     if (seed.linkTaskId) {
-      await repository.linkChatInside(trx, scope, seed.linkTaskId, chat.id);
+      const linked = await repository.linkChatInside(trx, scope, seed.linkTaskId, chat.id);
+      // An archived task's new chat is archived in the same transaction, so the pair can never disagree.
+      if (linked?.archived_at) {
+        await sql`UPDATE chats SET lifecycle = 'archived' WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${ownerId}`.execute(trx);
+      }
       return;
     }
     await repository.insertTaskInside(trx, scope, {
-      id: `task_${randomUUID()}`, chatId: chat.id, title: chat.title, archived: chat.lifecycle === "archived",
+      id: `task_${randomUUID()}`, chatId: chat.id, title: boundedTitle(chat.title), archived: chat.lifecycle === "archived",
       status: seed.status ?? DIRECT_CHAT_STATUS,
       ...(seed.description !== undefined ? { description: seed.description } : {}),
       ...(seed.priority !== undefined ? { priority: seed.priority } : {}),
@@ -128,6 +141,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
         await insert(db, owner.ownerId, after, config, {});
         return;
       }
+      if (row.project_id !== config.id) options.moved?.(owner.ownerId, after.id, row.project_id);
       const placed = row.project_id === config.id ? row : await repository.moveProjectInside(
         db, row, { ownerId: owner.ownerId, projectId: config.id }, defaultTaskKey(config.slug), CHAT_ACTOR,
       );

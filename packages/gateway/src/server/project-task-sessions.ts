@@ -269,6 +269,7 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         };
         return run({
           board: trx as unknown as ProjectTaskTrx,
+          async lock(ownerScope, chatId) { await current(ownerScope, chatId); },
           async rename(ownerScope, chatId, title) {
             const row = await current(ownerScope, chatId);
             if (row.title === title) return;
