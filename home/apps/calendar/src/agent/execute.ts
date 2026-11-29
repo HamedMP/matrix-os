@@ -15,6 +15,7 @@ import {
   type EventDraft,
   type Recurrence,
 } from "../../../_shared/office-accounts/types/calendar";
+import { showsOnDays } from "../model/cache";
 import { MS_PER_MINUTE, addDays, weekdayOf, zonedInstant } from "../model/dates";
 import { parseProposals } from "../model/proposals";
 import { NO_CALENDAR_MESSAGE, defaultCalendar } from "../model/store-schedule";
@@ -100,7 +101,12 @@ async function agenda(intent: AgendaIntent, { context, deps }: ExecuteOptions): 
     deps.log?.("agent: list events", error);
     return blank("error", "Could not read your calendar. Try again.");
   }
-  const sorted = [...events].sort((a, b) => instantToMs(a.start) - instantToMs(b.start));
+  // An all-day event counts on its own dates only, never on a neighbouring day its instants touch.
+  const startMs = instantToMs(window.start);
+  const endMs = instantToMs(window.end);
+  const sorted = events
+    .filter((event) => showsOnDays(event, startMs, endMs, context.timeZone))
+    .sort((a, b) => instantToMs(a.start) - instantToMs(b.start));
   const shown = sorted.slice(0, MAX_AGENDA_EVENTS);
   const label = windowLabel(window, context.timeZone);
   // The count is the whole range; a shortened list says it is one.

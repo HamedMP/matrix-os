@@ -3,7 +3,8 @@
  * records so the store stays serialisable. Size-capped with least-recently-used
  * eviction. Every function returns a new cache and never mutates its input.
  */
-import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
+import { allDayDate, instantToMs, type CalendarEvent, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
+import { addDays, compareDayKeys, dayKeyAt } from "./dates";
 
 /**
  * Room for the protected entries the store keeps (`MAX_VISIBLE_CALENDARS`
@@ -60,6 +61,22 @@ export function eventOverlaps(event: CalendarEvent, startMs: number, endMs: numb
   const eventStart = instantToMs(event.start) - slack;
   const eventEnd = Math.max(instantToMs(event.end), instantToMs(event.start) + 1) + slack;
   return eventStart < endMs && eventEnd > startMs;
+}
+
+/**
+ * True when the event shows on the days of the half-open range in `timeZone`:
+ * an all-day event by its dates (start inclusive, end exclusive), so the day
+ * before's or after's never counts; a timed event by instant overlap.
+ */
+export function showsOnDays(event: CalendarEvent, startMs: number, endMs: number, timeZone: string): boolean {
+  if (!event.allDay) return eventOverlaps(event, startMs, endMs);
+  if (endMs <= startMs) return false;
+  const first = dayKeyAt(startMs, timeZone);
+  const after = addDays(dayKeyAt(endMs - 1, timeZone), 1);
+  const startKey = allDayDate(event.start);
+  const endKey = allDayDate(event.end);
+  const last = compareDayKeys(endKey, startKey) > 0 ? endKey : addDays(startKey, 1);
+  return compareDayKeys(startKey, after) < 0 && compareDayKeys(last, first) > 0;
 }
 
 function sortEvents(events: CalendarEvent[]): CalendarEvent[] {
@@ -214,9 +231,12 @@ export function markStale(cache: EventCache): EventCache {
 
 /**
  * Events of the given calendars that show in the range, from every cached
- * entry, once each, ordered by start.
+ * entry, once each, ordered by start. With `timeZone`, all-day events are kept
+ * by their dates on the range's days there (see `showsOnDays`); pass it
+ * whenever the result is shown as the events of those days. Without it they
+ * keep the widened overlap that holds in every zone.
  */
-export function eventsInRange(cache: EventCache, calendarIds: readonly string[], start: IsoInstant, end: IsoInstant): CalendarEvent[] {
+export function eventsInRange(cache: EventCache, calendarIds: readonly string[], start: IsoInstant, end: IsoInstant, timeZone?: string): CalendarEvent[] {
   const wanted = new Set(calendarIds);
   const startMs = instantToMs(start);
   const endMs = instantToMs(end);
@@ -226,7 +246,10 @@ export function eventsInRange(cache: EventCache, calendarIds: readonly string[],
     if (!entry || !wanted.has(entry.calendarId)) continue;
     if (!(instantToMs(entry.start) < endMs && instantToMs(entry.end) > startMs)) continue;
     // Later (more recently used) entries win for the same id.
-    for (const event of entry.events) if (eventOverlaps(event, startMs, endMs)) byId[event.id] = event;
+    for (const event of entry.events) {
+      const shows = timeZone ? showsOnDays(event, startMs, endMs, timeZone) : eventOverlaps(event, startMs, endMs);
+      if (shows) byId[event.id] = event;
+    }
   }
   return sortEvents(Object.values(byId));
 }

@@ -178,7 +178,7 @@ export function withDerived(state: CalendarState): CalendarState {
   return {
     ...state,
     ...(truncated ? { eventsStatus: "error" as const, eventsError: TOO_MANY_EVENTS_MESSAGE } : {}),
-    events: eventsInRange(state.cache, visibleIds, state.range.start, state.range.end),
+    events: eventsInRange(state.cache, visibleIds, state.range.start, state.range.end, state.timeZone),
     pendingEventIds: [...new Set(state.pending.map((write) => write.eventId))],
   };
 }

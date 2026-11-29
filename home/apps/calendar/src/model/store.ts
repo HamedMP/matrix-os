@@ -350,7 +350,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     if (ids.some((id) => !cache.entries[cacheKey(id, start, end)])) throw new ProviderError("failed");
     // An entry that could not keep every event would hide meetings from the answer.
     if (!rangeComplete(cache, ids, start, end)) throw new ProviderError("not_supported", TOO_MANY_EVENTS_MESSAGE);
-    return eventsInRange(cache, ids, start, end);
+    return eventsInRange(cache, ids, start, end, state.timeZone);
   }
 
   async function loadAccounts(): Promise<void> {
