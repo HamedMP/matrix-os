@@ -250,6 +250,19 @@ describe("board event delivery edge cases", () => {
     expect((await pending).events).toEqual([]);
   });
 
+  // Fault detected (review): `missed` named the end of the replayed page, so a client resuming from it
+  // skipped the retained events that page carried.
+  it("points missed at the spot before the first retained event when history was pruned", async () => {
+    await tasks.board.post(as(owner), undefined, { channel: "dev", text: "Old" });
+    await tasks.board.post(as(owner), undefined, { channel: "dev", text: "New" });
+    // Retention removed everything before cursor 3.
+    await db.deleteFrom("board_events").where("cursor", "<=", "2").execute();
+    const late = socket("/ws/board/events?after=0");
+    await late.open();
+    expect(late.sent[0]).toEqual({ type: "missed", cursor: "2" });
+    expect(late.sent.slice(1).filter((frame) => frame.type === "event").map((frame) => (frame as { event: { cursor: string } }).event.cursor)).toEqual(["3"]);
+  });
+
   it("closes with missed when a replay cannot finish, and never leaks a socket that closed while opening", async () => {
     for (let index = 0; index < 3; index += 1) await tasks.board.post(as(owner), undefined, { channel: "dev", text: `m${index}` });
     const slow = socket("/ws/board/events?after=0");

@@ -58,7 +58,9 @@ export function registerBoardEventsWebSocket(options: {
           for (let page = 0; !caughtUp && page < MAX_REPLAY_PAGES && !closed; page += 1) {
             const latest = await service.resolveBoard(caller.ownerId, board.name);
             const result = await readBoardEvents(service.db, latest, { after: cursor, limit: REPLAY_PAGE, channel: query.channel });
-            if (result.missed) send({ type: "missed", cursor: result.cursor });
+            // The gap is before the retained history: point at the spot just before its first event,
+            // so a client that resumes from `missed` still receives this page.
+            if (result.missed) send({ type: "missed", cursor: result.events.length ? String(BigInt(result.events[0]!.cursor) - 1n) : result.cursor });
             for (const event of result.events) {
               if (hub.overBacklog(backlog())) break;
               send({ type: "event", event });
