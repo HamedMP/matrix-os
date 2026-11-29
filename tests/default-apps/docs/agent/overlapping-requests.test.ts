@@ -92,3 +92,70 @@ describe("an assistant request that extends an earlier request's pending inserti
     expect(store.view(cards[0]!.id)).toMatchObject({ status: "proposed" });
   });
 });
+
+/**
+ * The owner types inside the first request's insertion, which splits it into
+ * the original revision and a trailing piece; the second request then
+ * extends that trailing piece (and edits another paragraph).
+ */
+async function secondExtendsSplitPiece() {
+  const session = await sessionWith(["The cat sat.", "The dog ran."]);
+  const doc = session.document!;
+  const [cat, dog] = doc.getView().body.blocks.map((block) => block.id);
+  const model = scripted(
+    envelope([{ op: "replaceText", blockId: cat, find: "cat sat", replace: "cat quickly sat" }], "Adds an adverb."),
+    envelope(
+      [
+        { op: "replaceText", blockId: cat, find: "ckly sat", replace: "ckly and quietly sat" },
+        { op: "replaceText", blockId: dog, find: "dog ran", replace: "dog slowly ran" },
+      ],
+      "Adds more adverbs.",
+    ),
+  );
+  const store = new AssistantStore({ session, generate: model.generate, getSelection: () => null, log: () => undefined });
+  session.onChange((change) => store.documentChanged(change));
+  await store.submit("Add an adverb to the cat");
+  session.apply([{ type: "insertText", at: { blockId: cat!, offset: "The cat qui".length }, text: "XX" }], { track: true, author: OWNER, origin: "editor" });
+  await store.submit("Add more adverbs");
+  const assistant = () => doc.listRevisions().filter((revision) => revision.author !== OWNER);
+  const edits = () => store.getState().cards.filter((card) => card.type === "edit");
+  return { doc, store, assistant, edits };
+}
+
+describe("an assistant request that extends a piece the owner split off an earlier insertion", () => {
+  it("lists the split insertion as one change, and rejecting it resolves only that change", async () => {
+    const { doc, store, edits, assistant } = await secondExtendsSplitPiece();
+    expect(finalText(doc)).toContain("The cat quiXXckly and quietly sat.");
+    const cards = edits();
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    const changes = store.pendingChanges(card.id);
+    expect(changes).toHaveLength(2);
+    const catChange = changes.find((change) => change.after !== "slowly")!;
+    expect(catChange).toBeDefined();
+    // The split insertion is one unit: every assistant revision of the cat paragraph.
+    const dogIds = changes.find((change) => change.after === "slowly")!.revisionIds;
+    expect(assistant().map((revision) => revision.id).filter((id) => !dogIds.includes(id)).sort()).toEqual([...catChange.revisionIds].sort());
+    store.startReview(card.id);
+    if (store.pendingChanges(card.id)[0] !== catChange) store.moveReview(1);
+    const next = store.resolveCurrent("reject");
+    expect(finalText(doc)).toContain("The cat XXsat.");
+    expect(finalText(doc)).toContain("The dog slowly ran.");
+    expect(next?.after).toBe("slowly");
+    expect(store.pendingChanges(card.id)).toHaveLength(1);
+    expect(store.view(card.id)).toMatchObject({ status: "proposed", rejected: 1, elsewhere: 0 });
+    store.resolveCurrent("accept");
+    expect(assistant()).toEqual([]);
+    expect(store.view(card.id)).toMatchObject({ status: "mixed", accepted: 1, rejected: 1, elsewhere: 0, pending: 0 });
+  });
+
+  it("Reject all on the joined card takes back both requests", async () => {
+    const { doc, store, edits, assistant } = await secondExtendsSplitPiece();
+    const card = edits()[0]!;
+    store.rejectAll(card.id);
+    expect(finalText(doc)).toContain("The cat XXsat.");
+    expect(finalText(doc)).toContain("The dog ran.");
+    expect(assistant()).toEqual([]);
+    expect(store.view(card.id)).toMatchObject({ status: "rejected", pending: 0, elsewhere: 0 });
+  });
+});
