@@ -11,7 +11,7 @@ import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { CanonicalOwnerScope, TerminalWorkspace } from "@matrix-os/contracts";
 import { ProjectIdSchema, TaskIdSchema, type TaskAgentStatus, type TaskPullRequest } from "@matrix-os/contracts/project-tasks";
-import { writeChatExecutionDefault } from "../chat/execution-defaults.js";
+import { clearChatExecutionDefault, writeChatExecutionDefault } from "../chat/execution-defaults.js";
 import type { ChatRepository } from "../chat/repository.js";
 import type { CanonicalChatRouteService } from "../chat/routes.js";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
@@ -227,6 +227,9 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
   const chats: ChatPort = {
     async bindWorktree(ownerScope, chatId, input) {
       await writeChatExecutionDefault(requireChats().repository.kysely, chatOwner(ownerScope), chatId, input);
+    },
+    async clearWorktree(ownerScope, chatId) {
+      await clearChatExecutionDefault(requireChats().repository.kysely, chatOwner(ownerScope), chatId);
     },
     async revision(ownerScope, chatId) {
       const owner = chatOwner(ownerScope);

@@ -44,6 +44,8 @@ export interface GitPort {
 export interface ChatPort {
   /** Make a worktree the chat's default root, so turns without one (the composer) run in it. */
   bindWorktree(ownerScope: OwnerScope, chatId: string, input: { projectId: string; worktreeId: string }): Promise<void>;
+  /** Remove the chat's default worktree, so turns without a root run in the project folder. */
+  clearWorktree(ownerScope: OwnerScope, chatId: string): Promise<void>;
   /** The chat's current revision, or null when the owner has no such chat. */
   revision(ownerScope: OwnerScope, chatId: string): Promise<number | null>;
   /** Admit the chat's first turn; idempotent on `clientRequestId`. */

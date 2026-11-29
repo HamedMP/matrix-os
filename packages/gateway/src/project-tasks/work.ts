@@ -115,10 +115,11 @@ export class ProjectTaskWork {
 
     if (body.kind === "chat") {
       const chatId = row.chat_id!;
-      if (worktree) {
-        const bound = worktree;
-        await this.port(() => this.options.ports.chats.bindWorktree(caller.ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id }));
-      }
+      // The chat's later turns run where this start runs: the worktree, or the project folder (no saved default).
+      const bound = worktree;
+      await this.port(() => bound
+        ? this.options.ports.chats.bindWorktree(caller.ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id })
+        : this.options.ports.chats.clearWorktree(caller.ownerScope, chatId));
       if (body.selection && principal) {
         try {
           const revision = await this.port(() => this.options.ports.chats.revision(caller.ownerScope, chatId));
@@ -202,7 +203,8 @@ export class ProjectTaskWork {
     const row = await this.options.tasks.requireRow(context, taskId);
     const cwd = await this.checkout(context, caller, row);
     const local = cwd ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) })) : null;
-    let lookup: PullRequestLookup = { status: "ok", pullRequest: null };
+    // Without a checkout nothing was looked up, so the stored summary stays; only a lookup can say there is no PR.
+    let lookup: PullRequestLookup = cwd ? { status: "ok", pullRequest: null } : { status: "unavailable" };
     if (cwd && row.branch) {
       const key = this.cacheKey(context, taskId, row.branch);
       const cached = this.cache.get(key);
