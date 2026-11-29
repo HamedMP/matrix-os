@@ -9,7 +9,7 @@ import type { DiffOp } from "../../api/redline.js";
 import type { XmlChildNode, XmlElement } from "../../api/xml.js";
 import { diffWords } from "../../redline/index.js";
 import { appendChild, createElement, insertAfter } from "../../xml/index.js";
-import { atomIndexAt, attr, firstChild } from "../internal.js";
+import { type FieldFrame, atomIndexAt, attr, firstChild, scanParagraph } from "../internal.js";
 import { PARAGRAPH_MARK } from "./extract.js";
 import { applyParagraphFormat, applyRunFormat, canonicalParagraphProperties, canonicalRunProperties } from "./format.js";
 import type { ImportContext, Importer } from "./importer.js";
@@ -205,6 +205,53 @@ function newParagraphLike(revised: ParaNode, split: XmlElement, context: BuildCo
   return paragraph;
 }
 
+/** True when the mark of a paragraph is deleted or moved away: accepting joins it to the next paragraph. */
+function markGoes(paragraph: XmlElement): boolean {
+  const pPr = firstChild(paragraph, "w:pPr");
+  const rPr = pPr === null ? null : firstChild(pPr, "w:rPr");
+  return rPr !== null && rPr.children.some((node) => node.kind === "element" && (node.name === "w:del" || node.name === "w:moveFrom"));
+}
+
+/** The paragraphs of a merge entry in document order, with what each one needs to resolve its formatting. */
+interface Layout {
+  /** Per paragraph of the original, the result paragraphs it became, in document order. */
+  readonly order: XmlElement[][];
+  /** The revised paragraph a result paragraph ends, for the paragraphs whose mark both versions have or that is inserted. */
+  readonly revisedOf: Map<XmlElement, ParaNode>;
+  /** New paragraphs: they already have the revised properties. */
+  readonly fresh: Set<XmlElement>;
+  readonly fieldsOf: Map<XmlElement, readonly FieldFrame[]>;
+}
+
+/**
+ * Gives every paragraph that survives accepting the revised properties of
+ * the paragraph it becomes. Paragraphs joined by deleted marks become one
+ * when accepted, and the survivor is the first of them that keeps text (the
+ * last when none does), as `acceptRevisions` joins them: the revised
+ * properties go on that survivor, with the old ones recorded for rejecting.
+ */
+function applyRevisedProperties(layout: Layout, context: BuildContext, scope: ImportContext): void {
+  const paragraphs = layout.order.flat();
+  let groupStart = 0;
+  for (let at = 0; at < paragraphs.length; at++) {
+    const end = paragraphs[at] as XmlElement;
+    if (at < paragraphs.length - 1 && markGoes(end)) continue;
+    const revised = layout.revisedOf.get(end);
+    let survivor = end;
+    for (let member = groupStart; member < at; member++) {
+      const candidate = paragraphs[member] as XmlElement;
+      const scan = scanParagraph(candidate, layout.fieldsOf.get(candidate) ?? [], -1);
+      if (scan.atoms.some((atom) => !atom.context.deleted)) {
+        survivor = candidate;
+        break;
+      }
+    }
+    groupStart = at + 1;
+    if (revised === undefined || (survivor === end && layout.fresh.has(end))) continue;
+    comparePropertiesOfParagraph(survivor, revised, context, scope);
+  }
+}
+
 /**
  * Paragraphs both versions have: compares their text word by word. Several
  * paragraphs on one side are a split or a merge; the marks between them are
@@ -221,6 +268,12 @@ export function mergeParagraphs(entry: ParagraphEntry, context: BuildContext, sc
   const aStarts = offsetsOf(a);
   const bStarts = offsetsOf(b);
   const targets: Para[] = a.map(paraOf);
+  const layout: Layout = {
+    order: a.map((paragraph) => [paragraph.element]),
+    revisedOf: new Map(),
+    fresh: new Set(),
+    fieldsOf: new Map(a.map((paragraph) => [paragraph.element, paragraph.fieldsIn])),
+  };
   const inlineOf = (piece: Piece): XmlChildNode[] =>
     context.importer.inline(paraOf(b[piece.index] as ParaNode), piece.start, piece.end, "ins", scope);
 
@@ -261,19 +314,30 @@ export function mergeParagraphs(entry: ParagraphEntry, context: BuildContext, sc
       const head = newParagraphLike(b[marks[0] as number] as ParaNode, target.element, context, scope);
       splitParagraphInto(target, where.offset, head, context.stamp);
       insertAtPoint({ parent: head, before: null }, nodesOf(0));
+      const added: XmlElement[] = [head];
+      layout.revisedOf.set(head, b[marks[0] as number] as ParaNode);
       let previous = head;
       for (let at = 1; at < marks.length; at++) {
-        const middle = newParagraphLike(b[marks[at] as number] as ParaNode, target.element, context, scope);
+        const revisedMark = b[marks[at] as number] as ParaNode;
+        const middle = newParagraphLike(revisedMark, target.element, context, scope);
         insertAtPoint({ parent: middle, before: null }, nodesOf(at));
         insertAfter(previous, middle);
         previous = middle;
+        added.push(middle);
+        layout.revisedOf.set(middle, revisedMark);
       }
+      for (const paragraph of added) {
+        layout.fresh.add(paragraph);
+        layout.fieldsOf.set(paragraph, target.fieldsIn);
+      }
+      (layout.order[where.index] as XmlElement[]).unshift(...added);
       insertAtPoint(pointAt(target, 0, context.stamp), nodesOf(marks.length));
       targets[where.index] = { element: head, fieldsIn: target.fieldsIn };
     }
   }
   const lastElement = (a[a.length - 1] as ParaNode).element;
-  comparePropertiesOfParagraph(lastElement, b[b.length - 1] as ParaNode, context, scope);
+  layout.revisedOf.set(lastElement, b[b.length - 1] as ParaNode);
+  applyRevisedProperties(layout, context, scope);
   if (entry.mark !== null) setParagraphMark(lastElement, entry.mark, context.stamp);
 }
 

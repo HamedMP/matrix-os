@@ -320,6 +320,27 @@ describe("a paragraph break deleted in an input", () => {
   }, 30_000);
 });
 
+describe("paragraphs merged in the revised version", () => {
+  const alignments = (document: Awaited<ReturnType<typeof openDocx>>): string[] =>
+    document.getView().body.blocks.flatMap((block) => (block.type === "paragraph" ? [block.style.alignment] : []));
+
+  it("accepting gives the revised formatting and rejecting the original", async () => {
+    const original = await buildDocx({
+      body: p(r("Centered opening"), `<w:jc w:val="center"/>`) + p(r("centered close"), `<w:jc w:val="center"/>`),
+    });
+    const revised = await buildDocx({ body: p(r("Centered opening centered close"), `<w:jc w:val="right"/>`) });
+    const document = await compareDocx(original, revised, OPTIONS);
+    const accepted = await reopen(document);
+    accepted.acceptRevisions("all");
+    expect(accepted.getPlainText()).toBe(await textOf(revised));
+    expect(alignments(accepted)).toEqual(["right"]);
+    const rejected = await reopen(document);
+    rejected.rejectRevisions("all");
+    expect(rejected.getPlainText()).toBe(await textOf(original));
+    expect(alignments(rejected)).toEqual(["center", "center"]);
+  });
+});
+
 describe("a document compared with itself", () => {
   const fixtures = ["basic.docx", "contract.docx", "contract-v2.docx", "tracked.docx", "table.docx", "footnotes-headers.docx", "numbering.docx", "links-fields.docx", "unicode.docx", "comments.docx"];
   it.each(fixtures)("%s has no revisions and accepts to its own accepted text", async (name) => {
