@@ -46,29 +46,15 @@ export function fitThread(parsed: Record<string, unknown>, maxBytes = MAX_RESPON
 
 const SUMMARY_TEXT_MAX = 2_000;
 
-/**
- * Keeps a channel listing under the response bound: long message text in the
- * summaries is cut (read the thread by ID for all of it), then threads past
- * the bound are left out, with counts of both.
- */
+/** Fits a channel page under the bound: long summary texts are cut, then trailing threads are counted out. */
 export function fitThreadList(parsed: Record<string, unknown>, maxBytes = MAX_RESPONSE_BYTES): Record<string, unknown> {
-  const threads = parsed.threads;
-  if (!Array.isArray(threads) || JSON.stringify(parsed).length <= maxBytes) return parsed;
-  let cut = 0;
-  const shorten = (message: unknown) => {
-    const value = message as { text?: unknown } | null;
-    if (!value || typeof value.text !== "string" || value.text.length <= SUMMARY_TEXT_MAX) return message;
-    cut += 1;
-    return { ...value, text: `${value.text.slice(0, SUMMARY_TEXT_MAX)}…`, textTruncated: true };
-  };
-  const shortened = threads.map((thread) => {
-    const item = thread as Record<string, unknown>;
-    return { ...item, root: shorten(item.root), ...(item.latestReply ? { latestReply: shorten(item.latestReply) } : {}) };
-  });
-  let omitted = 0;
-  const shaped = () => ({ ...parsed, threads: shortened, ...(cut ? { truncatedMessages: cut } : {}), ...(omitted ? { omittedThreads: omitted } : {}),
-    note: "Long texts were cut to fit; read a thread by its ID for the whole conversation." });
-  while (shortened.length > 0 && JSON.stringify(shaped()).length > maxBytes) { shortened.pop(); omitted += 1; }
+  if (!Array.isArray(parsed.threads) || JSON.stringify(parsed).length <= maxBytes) return parsed;
+  const cut = (m: unknown) => (m as { text?: unknown } | null)?.text && String((m as { text: string }).text).length > SUMMARY_TEXT_MAX
+    ? { ...(m as object), text: `${(m as { text: string }).text.slice(0, SUMMARY_TEXT_MAX)}…`, textTruncated: true } : m;
+  const threads = (parsed.threads as Array<Record<string, unknown>>).map((t) => ({ ...t, root: cut(t.root), ...(t.latestReply ? { latestReply: cut(t.latestReply) } : {}) }));
+  const total = threads.length;
+  const shaped = () => ({ ...parsed, threads, omittedThreads: total - threads.length, note: "Long texts were cut to fit; read a thread by its ID for all of it." });
+  while (threads.length > 0 && JSON.stringify(shaped()).length > maxBytes) threads.pop();
   return shaped();
 }
 
