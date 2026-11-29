@@ -60,6 +60,8 @@ export type {
 } from "../../../_shared/office-engine/index";
 
 export { getWorkbookInternals } from "../../../_shared/office-engine/xlsx/internal";
+/** How the engine reads typed text (`setCellInput`), for the editor to write text that types back the same. */
+export { parseCellInput } from "../../../_shared/office-engine/xlsx/workbook/input";
 export { boolAttr, kid } from "../../../_shared/office-engine/xlsx/workbook/xml-util";
 export { getAttr } from "../../../_shared/office-engine/xml/index";
 export { scanCsv, sniffDelimiter } from "../../../_shared/office-engine/xlsx/csv/index";

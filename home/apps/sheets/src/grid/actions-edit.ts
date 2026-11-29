@@ -3,7 +3,7 @@
  * formula, completing function names, committing and cancelling.
  */
 
-import { type Cell, type CellAddress, type CellRange, type SheetId, xlsx } from "../session/engine";
+import { type Cell, type CellAddress, type CellRange, type SheetId, parseCellInput, xlsx } from "../session/engine";
 import { usesDate1904 } from "../session/date-system";
 import { advance } from "./actions-move";
 import type { GridContext } from "./context";
@@ -26,7 +26,15 @@ import { type Direction, step } from "./navigation";
 import { boundingRange, expandToMerges, mergeAt } from "./selection";
 import type { EditState } from "./store";
 
-const LOOKS_TYPED = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%?|\d{4}-\d{2}-\d{2}.*|true|false)$/i;
+/**
+ * True when typing `text` back stores it as that same text. The engine's own
+ * reading of typed input decides, so every text it would take as a number,
+ * percentage, date, boolean or formula (or strip a `'` from) is quoted.
+ */
+function typesBackAsText(text: string, date1904: boolean): boolean {
+  const parsed = parseCellInput(text, date1904);
+  return parsed.kind === "value" && parsed.value === text;
+}
 
 /**
  * The text to edit for a cell: the formula with `=`, or the value written so
@@ -42,7 +50,7 @@ export function editTextOf(cell: Pick<Cell, "value" | "formula">, numberFormat: 
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "object") return value.code;
   if (typeof value === "string") {
-    return value.startsWith("=") || value.startsWith("'") || LOOKS_TYPED.test(value.trim()) ? `'${value}` : value;
+    return value === "" || typesBackAsText(value, date1904) ? value : `'${value}`;
   }
   if (numberFormat.includes("%")) return `${Number((value * 100).toPrecision(15))}%`;
   if (xlsx.isDateFormat(numberFormat)) {
