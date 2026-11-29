@@ -116,6 +116,19 @@ describe("setPart and removePart", () => {
     expect([...(await pkg.getPartBytes("/word/styles.xml"))]).toEqual([...utf8("größer")]);
   });
 
+  it("keeps its own copy of part bytes, so a caller reusing its buffer cannot change saved parts", async () => {
+    const pkg = await openPackage(handmadeDocx());
+    const buffer = utf8("<first/>");
+    pkg.setPart("/word/extra.xml", buffer);
+    const first = await pkg.save();
+    buffer.set(utf8("<later/>"));
+    const second = await pkg.save();
+    for (const saved of [first, second]) {
+      expect(await (await openPackage(saved)).getPartText("/word/extra.xml")).toBe("<first/>");
+    }
+    expect(await pkg.getPartText("/word/extra.xml")).toBe("<first/>");
+  });
+
   it("refuses to set or remove the content-type stream and relationships parts directly", async () => {
     const pkg = await openPackage(handmadeDocx());
     expect(codeOf(() => pkg.setPart("/[Content_Types].xml", "<Types/>"))).toBe("invalid_operation");

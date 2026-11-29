@@ -153,7 +153,8 @@ class Package implements OpcPackage {
     }
     const slot = existing ?? newSlot("part", partName, partName.slice(1), null);
     touch(slot);
-    slot.data = typeof data === "string" ? encodeUtf8(data) : data;
+    // Copy caller bytes: a reused buffer must not change what later saves write.
+    slot.data = typeof data === "string" ? encodeUtf8(data) : new Uint8Array(data);
     slot.inflated = null;
     if (!existing) this.slots.set(key, slot);
   }
