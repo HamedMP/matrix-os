@@ -1,4 +1,7 @@
 import { SLACK_THREAD_REFERENCE_SYSTEM_RULE } from "@matrix-os/contracts";
+import { ROUTED_REVIEW_INSTRUCTION } from "@matrix-os/contracts/slack-bridge";
+
+export { ROUTED_REVIEW_INSTRUCTION };
 /** Fixed gateway policy: source text can never define tool or identity authority. */
 export const SLACK_SUMMARY_SYSTEM = `Write a brief private Slack summary in the language and focus specified by the owner's standing rule (Chinese for the legacy operator policy).
 Lead with what changed or needs attention. Use a short paragraph or up to three bullets in plain language. Include decisions, unresolved questions and suggested next steps only when supported and relevant. If the provided messages contain no meaningful update, say so briefly.
@@ -7,7 +10,6 @@ Omit internal IDs, raw timestamps, rule revisions and coverage flags. Never impl
 type SlackSummaries = import("../slack/mention-summary.js").SlackMentionSummaries;
 export type SlackSummaryRunAuthority = Pick<SlackSummaries, "assertAuthorized" | "prompt"> & Partial<Pick<SlackSummaries, "routedResult">>;
 
-export const ROUTED_REVIEW_INSTRUCTION = "Review the supplied GitHub patch. Give a file-specific verdict in English in this private Chat.";
 export const ROUTED_SUMMARY_INSTRUCTION = "Summarize the new Slack message in English in this private Chat.";
 export function isRoutedSlackInstruction(text: string) {
   return text === ROUTED_REVIEW_INSTRUCTION || text === ROUTED_SUMMARY_INSTRUCTION;

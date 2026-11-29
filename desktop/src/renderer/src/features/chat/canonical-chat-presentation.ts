@@ -1,7 +1,7 @@
 import { canonicalChatApprovals, canonicalChatInputs, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId } from "@matrix-os/contracts";
 import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatRunActivity, CanonicalChatTurn } from "@matrix-os/contracts";
 import { chatAgentAttribution, routineReceiptMessage, slackRuleReceiptMessage } from "@matrix-os/ui";
-import { isNativeScheduledInput, isPrivateAutomationInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
+import { isNativeScheduledInput, isPrivateAutomationInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 import type { ConversationTurnPresentation, ConversationWorkPresentation } from "../../components/conversation/presentation";
 import { historicalChatPresentation } from "./historical-chat-presentation";
 import { messagePresentation, messageWork, hasDisplayableMessageContent, promotedAssistantArtifacts, withoutAttachmentReferences } from "./canonical-chat-message-presentation";
@@ -155,6 +155,8 @@ export function canonicalChatPresentation(input: {
       startedAt,
       endedAt,
       active: isActiveRun(run),
+      ...(finalMessage?.state === "committed" && userMessage
+        && isSlackSummaryInput(userMessage, turn, messageContext.chatId) ? { automaticSlackSummary: true } : {}),
       ...(userMessage && !hideUserMessage ? { user: { ...messagePresentation(userMessage, "commentary"), ...(scheduledMessage ? { scheduledMessage } : {}) } } : {}),
       ...(userFollowups.length > 0
         ? { userFollowups: userFollowups.map((message) => messagePresentation(message, "commentary")) }

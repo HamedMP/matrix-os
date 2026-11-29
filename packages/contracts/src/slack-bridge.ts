@@ -2,6 +2,9 @@ import { z } from "zod/v4";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 
+/** Fixed server-authored input saved with an automated Slack review. */
+export const ROUTED_REVIEW_INSTRUCTION = "Review the supplied GitHub patch. Give a file-specific verdict in English in this private Chat.";
+
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
 export const SlackOAuthCallbackQuerySchema = z.object({
   state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
