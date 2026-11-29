@@ -29,13 +29,9 @@ describe("macOS installed-app installer", () => {
   let livePids: Set<number>;
 
   const installer = () => createMacInstaller({
-    isProcessAlive: (pid) => livePids.has(pid),
-    appsDir,
-    records,
+    isProcessAlive: (pid) => livePids.has(pid), appsDir, records,
     host: { appPath: "/Applications/Matrix OS.app", bundleId: "com.matrix-os.operator", serverName: "matrix-stable", hostArguments: [], loaderPath },
-    makeIcon: async () => ICON,
-    codesign: codesign as never,
-    forgetWindowState,
+    makeIcon: async () => ICON, codesign: codesign as never, forgetWindowState,
   });
 
   beforeEach(async () => {

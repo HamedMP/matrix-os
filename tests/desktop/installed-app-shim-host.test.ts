@@ -36,9 +36,7 @@ describe("app shim host", () => {
     openResult?: string; noServerApi?: boolean; startThrows?: boolean; restart?: boolean } = {}) {
     const app = Object.assign(new EventEmitter(), {
       startAppShimServer: options.noServerApi ? undefined : vi.fn(() => { if (options.startThrows) throw new Error("name in use"); }),
-      stopAppShimServer: vi.fn(),
-      relaunch: vi.fn(),
-      quit: vi.fn(),
+      stopAppShimServer: vi.fn(), relaunch: vi.fn(), quit: vi.fn(),
     });
     const windows: FakeWindow[] = [];
     const service = {
@@ -55,14 +53,8 @@ describe("app shim host", () => {
     const openUrl = vi.fn();
     const confirmRestart = vi.fn(async () => options.restart ?? false);
     const host = createAppShimHost({
-      app,
-      platform: options.platform ?? "darwin",
-      serverName: "matrix-stable",
-      records: { list: options.records ?? (async () => [record]) },
-      service,
-      buildMenu,
-      openUrl,
-      confirmRestart,
+      app, platform: options.platform ?? "darwin", serverName: "matrix-stable",
+      records: { list: options.records ?? (async () => [record]) }, service, buildMenu, openUrl, confirmRestart,
     });
     const connect = async (shim: FakeShim) => { app.emit("app-shim-connected", {}, shim); await flush(); };
     return { app, host, service, windows, buildMenu, openUrl, confirmRestart, connect };

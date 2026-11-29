@@ -67,12 +67,9 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   async function confirmUninstall(record: InstalledAppRecord): Promise<void> {
     const parent = service.window(record.installId);
     const prompt = {
-      type: "warning" as const,
-      message: `Uninstall ${record.name}?`,
+      type: "warning" as const, message: `Uninstall ${record.name}?`,
       detail: "This removes the app from Applications. Its files and data stay in Matrix.",
-      buttons: ["Uninstall", "Cancel"],
-      defaultId: 1,
-      cancelId: 1,
+      buttons: ["Uninstall", "Cancel"], defaultId: 1, cancelId: 1,
     };
     const { response } = parent ? await dialog.showMessageBox(parent, prompt) : await dialog.showMessageBox(prompt);
     if (response === 0) await uninstall(record.installId);
@@ -89,12 +86,9 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
 
   async function confirmRestart(): Promise<boolean> {
     const { response } = await dialog.showMessageBox({
-      type: "info",
-      message: "Restart Matrix to finish updating",
+      type: "info", message: "Restart Matrix to finish updating",
       detail: "Installed apps open again after Matrix restarts.",
-      buttons: ["Restart", "Later"],
-      defaultId: 0,
-      cancelId: 1,
+      buttons: ["Restart", "Later"], defaultId: 0, cancelId: 1,
     });
     return response === 0;
   }
@@ -143,14 +137,8 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
       await installer.sweep().catch((error: unknown) => logFailure("bundle sweep failed", error));
       await installer.prune().catch((error: unknown) => logFailure("install prune failed", error));
       shims = createAppShimHost({
-        app,
-        platform: process.platform,
-        serverName,
-        records: options.records,
-        service,
-        buildMenu,
-        openUrl: options.openUrl,
-        confirmRestart,
+        app, platform: process.platform, serverName, records: options.records,
+        service, buildMenu, openUrl: options.openUrl, confirmRestart,
       });
       shims.start();
     },
