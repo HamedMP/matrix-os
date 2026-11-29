@@ -12,7 +12,8 @@
  * and values copied from another Sheets window keep their full value and type.
  *
  * Rows a filter hides are skipped: copy takes the visible rows, and a paste
- * writes into visible rows only.
+ * writes into visible rows only. Merged cells inside the block travel with it
+ * (see `./clip-merges.ts`).
  */
 
 import { applyInputs } from "../session/edits";
@@ -20,6 +21,7 @@ import { type CellRange, MAX_COLS, MAX_ROWS, type RawCell, type SheetId } from "
 import { MAX_ACTION_CELLS, createCellWriter, report } from "./actions-data";
 import { type ClipboardCell, type ParsedTable, clipMarkOf, newClipMark, readClipboard, serializeHtmlTable, serializeTsv } from "./clipboard";
 import { cellLook } from "./cell-look";
+import { CUT_PART_OF_MERGE, PASTE_OVER_MERGE, landedMerges, mergesStaying, mergesToMake, mergesWithin } from "./clip-merges";
 import type { GridContext } from "./context";
 import { adjustFormula } from "./fill";
 import { MERGED_CELLS, coveredIn } from "./merge-guard";
@@ -107,6 +109,11 @@ export function copySelection(ctx: GridContext, cut: boolean): ClipboardPayload 
   }
   // A cut moves the visible run only: hidden rows above or below it in the selection stay where they are.
   if (cut) range = { start: { row: rows[0] as number, col: range.start.col }, end: { row: rows[rows.length - 1] as number, col: range.end.col } };
+  // A cut carries whole merged cells with it; half of one cannot move.
+  if (cut && mergesWithin(ctx.info().mergedRanges, range).partial) {
+    ctx.notice(CUT_PART_OF_MERGE);
+    return null;
+  }
   const texts: string[][] = [];
   const cells: ClipboardCell[][] = [];
   for (const row of rows) {
@@ -221,7 +228,13 @@ function pasteTiles(ctx: GridContext, height: number, width: number): Tile[] | n
  * merged cell, where it would be stored but never shown. Checked before
  * anything is written.
  */
-function landsUnderMerge(ctx: GridContext, tiles: readonly Tile[], width: number, filled: (r: number, c: number) => boolean): boolean {
+function landsUnderMerge(
+  ctx: GridContext,
+  tiles: readonly Tile[],
+  width: number,
+  filled: (r: number, c: number) => boolean,
+  merges: readonly CellRange[] = ctx.info().mergedRanges,
+): boolean {
   const first = tiles[0] as Tile;
   const last = tiles[tiles.length - 1] as Tile;
   let left = first.col;
@@ -234,7 +247,7 @@ function landsUnderMerge(ctx: GridContext, tiles: readonly Tile[], width: number
     start: { row: first.rows[0] as number, col: left },
     end: { row: last.rows[last.rows.length - 1] as number, col: right + width - 1 },
   };
-  const covered = coveredIn(ctx.info().mergedRanges, area);
+  const covered = coveredIn(merges, area);
   for (const tile of tiles) {
     for (let r = 0; r < tile.rows.length; r++) {
       for (let c = 0; c < width; c++) {
@@ -264,6 +277,14 @@ function pasteCopy(ctx: GridContext, clip: InternalClip): boolean {
     return cells;
   });
   if (landsUnderMerge(ctx, placed, width, (r, c) => !blankRaw(source[r]?.[c]))) return false;
+  // Merged cells inside the copied block arrive merged at each place it is pasted.
+  const { inside } = mergesWithin(session.sheet(clip.sheet).mergedRanges, clip.range);
+  const landed = placed.flatMap((tile) => landedMerges(inside, clip.rows, clip.range.start.col, tile.rows, tile.col));
+  const merges = mergesToMake(landed, ctx.info().mergedRanges);
+  if (merges === null) {
+    ctx.notice(PASTE_OVER_MERGE);
+    return false;
+  }
   const ok = report(
     ctx,
     session.transact("Paste", (tx) => {
@@ -281,6 +302,7 @@ function pasteCopy(ctx: GridContext, clip: InternalClip): boolean {
           }
         }
       }
+      for (const merge of merges) tx.mergeCells(sheet, merge);
     }),
   );
   if (ok) selectPasted(ctx, placed, width);
@@ -330,11 +352,26 @@ function pasteMove(ctx: GridContext, clip: InternalClip): boolean {
     for (let c = 0; c < width; c++) cells.push(session.raw(clip.sheet, clip.range.start.row + r, clip.range.start.col + c));
     source.push(cells);
   }
-  if (landsUnderMerge(ctx, [tile], width, (r, c) => !blankRaw(source[r]?.[c]))) return false;
+  // Merged cells inside the cut block move with it: unmerged where they were, merged at the same shape where they land.
+  const { inside, partial } = mergesWithin(session.sheet(clip.sheet).mergedRanges, clip.range);
+  if (partial) {
+    ctx.notice(CUT_PART_OF_MERGE);
+    return false;
+  }
+  const leaving = clip.sheet === sheet ? inside : [];
+  const cutRows = Array.from({ length: height }, (_, r) => clip.range.start.row + r);
+  const merges = mergesToMake(landedMerges(inside, cutRows, clip.range.start.col, rows, target.col), ctx.info().mergedRanges, leaving);
+  if (merges === null) {
+    ctx.notice(PASTE_OVER_MERGE);
+    return false;
+  }
+  const staying = mergesStaying(ctx.info().mergedRanges, leaving);
+  if (landsUnderMerge(ctx, [tile], width, (r, c) => !blankRaw(source[r]?.[c]), staying)) return false;
   const ok = report(
     ctx,
     session.transact("Cut and paste", (tx) => {
       tx.reserve(changed);
+      for (const merge of inside) tx.unmergeCells(clip.sheet, merge);
       tx.workbook.clearRange(clip.sheet, clip.range, "all");
       const write = createCellWriter(tx.workbook, sheet, (row, col) => session.raw(sheet, row, col).styleId);
       for (let r = 0; r < height; r++) {
@@ -347,6 +384,7 @@ function pasteMove(ctx: GridContext, clip: InternalClip): boolean {
       // Formulas elsewhere that read the moved cells now point at their new place.
       for (const other of plan.others) tx.workbook.setFormula(other.sheet, { row: other.row, col: other.col }, other.formula);
       tx.setDefinedNames(plan.names);
+      for (const merge of merges) tx.mergeCells(sheet, merge);
     }),
   );
   if (!ok) return false;
