@@ -3,6 +3,7 @@ import { ProviderError } from "../../../../home/apps/_shared/office-accounts/typ
 import { createMemoryPersistence, parsePreferences } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore, type CalendarStore } from "../../../../home/apps/calendar/src/model/store";
 import { createWriteLog } from "../../../../home/apps/calendar/src/model/store-writes";
+import { issueText } from "../../../../home/apps/calendar/src/ui/composerOptions";
 import { calendarInfo, FakeCalendarProvider } from "./fake-provider";
 import { event } from "./fixtures";
 
@@ -156,6 +157,19 @@ describe("calendar store: optimistic writes", () => {
     store.setDraftTimes("2026-11-24T14:00", "2026-11-24T13:00");
     expect(await store.saveDraft({ sendInvites: false })).toBe(false);
     expect(store.getSnapshot().draft?.issues).toContain("end_not_after_start");
+    expect(provider.callsTo("createEvent")).toHaveLength(0);
+  });
+
+  it("blocks sending a series whose start was moved past its end date", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openDraftForGrid("2026-11-24", 13 * 60);
+    store.setDraftRecurrence({ freq: "daily", interval: 1, until: "2026-11-26T23:59:59-05:00" });
+    expect(store.getSnapshot().draft?.issues).toEqual([]);
+    store.setDraftTimes("2026-11-27T13:00", "2026-11-27T13:30");
+    expect(store.getSnapshot().draft?.issues).toEqual(["recurrence_ends_before_start"]);
+    expect(issueText("recurrence_ends_before_start")).toMatch(/series ends before its first meeting/);
+    expect(await store.saveDraft({ sendInvites: false })).toBe(false);
     expect(provider.callsTo("createEvent")).toHaveLength(0);
   });
 

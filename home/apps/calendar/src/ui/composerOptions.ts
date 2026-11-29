@@ -123,6 +123,7 @@ const ISSUE_TEXT: Record<EventDraftIssue, string> = {
   too_many_attendees: "There are too many guests.",
   invalid_attendee: "Check the guest addresses.",
   invalid_recurrence: "Pick a valid repeat rule.",
+  recurrence_ends_before_start: "The series ends before its first meeting. Move the start earlier or change the repeat.",
   invalid_reminder: "Pick a valid reminder.",
 };
 

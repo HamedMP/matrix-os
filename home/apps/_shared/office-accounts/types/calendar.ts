@@ -355,6 +355,8 @@ export type EventDraftIssue =
   | "too_many_attendees"
   | "invalid_attendee"
   | "invalid_recurrence"
+  /** The series' end date falls before its first meeting. */
+  | "recurrence_ends_before_start"
   | "invalid_reminder";
 
 const MIDNIGHT_UTC = "T00:00:00Z";
@@ -373,6 +375,9 @@ export function eventDraftIssues(draft: EventDraft): EventDraftIssue[] {
   if (draft.attendees.length > MAX_EVENT_ATTENDEES) issues.push("too_many_attendees");
   if (draft.attendees.some((attendee) => !isValidMailAddress(attendee.address))) issues.push("invalid_attendee");
   if (draft.recurrence && !isValidRecurrence(draft.recurrence)) issues.push("invalid_recurrence");
+  else if (draft.recurrence?.until !== undefined && instantToMs(draft.recurrence.until) < instantToMs(draft.start)) {
+    issues.push("recurrence_ends_before_start");
+  }
   const reminders = draft.reminders ?? [];
   if (reminders.length > MAX_EVENT_REMINDERS
     || reminders.some((reminder) => !isWholeNumberIn(reminder.minutesBefore, 0, MAX_REMINDER_MINUTES)
