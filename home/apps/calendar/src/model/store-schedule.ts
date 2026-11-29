@@ -96,10 +96,15 @@ export async function readBusyInBatches(
   return [...kept, ...[...cut].map((address): BusyBlock => ({ address, start, end, status: "unknown" }))];
 }
 
-/** The owner's own events in the range as busy blocks, all-day ones included (see `ownerBusyBlocks`). */
+/**
+ * The owner's own events in the range as busy blocks, all-day ones included
+ * (see `ownerBusyBlocks`). The event an edit draft is moving does not block,
+ * so the times it overlaps now can be offered as its new time.
+ */
 export function ownerBusy(state: CalendarState): BusyBlock[] {
+  const moving = state.draft?.mode === "edit" ? state.draft.eventId ?? undefined : undefined;
   // An empty address means the account's address is unknown; the blocks still count as the owner's.
-  return ownerBusyBlocks(state.events, state.accounts[0]?.address || null, state.timeZone);
+  return ownerBusyBlocks(state.events, state.accounts[0]?.address || null, state.timeZone, moving);
 }
 
 export interface FindSlotsRequest {
