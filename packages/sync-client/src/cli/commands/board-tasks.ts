@@ -7,7 +7,6 @@ import {
   requireText, strings, usage, type BoardContext, type BoardVerb, type ParsedValues,
 } from "../board-cli-support.js";
 import { formatThreadSummary, list } from "./board-format.js";
-import { BOARD_RUN_VERB } from "./board-run.js";
 import { acquireClaim, claimTarget, labelFilter, rememberClaim, taskVerb, type HeldClaim } from "./board-task-actions.js";
 
 const PLAN_FILE_MAX_BYTES = 256 * 1024;
@@ -180,5 +179,4 @@ export const BOARD_TASK_VERBS: Record<string, BoardVerb> = {
     return () => ({ needs });
   }),
   cancel: verb("cancel", "Canceled", reason("A reason"), { forget: true }),
-  run: BOARD_RUN_VERB,
 };
