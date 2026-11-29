@@ -44,11 +44,16 @@ function parseJson<T>(value: unknown): T {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
+/** POSIX single-quoting, so any board name survives a copied command. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 /** The message text a woken session gets, marked so it can tell a board message from its user. */
 export function watcherTaskText(event: { board: string; channel: string; messageId: string }, text: string): string {
   // Terminal launches take at most 8 KiB of task text; a long post is cut with a pointer to the whole message.
   const body = text.length > MAX_TASK_TEXT
-    ? `${text.slice(0, MAX_TASK_TEXT)}\n[cut; read the whole post with: matrix board read ${event.messageId}]`
+    ? `${text.slice(0, MAX_TASK_TEXT)}\n[cut; read the whole post with: matrix board read ${event.messageId} --board ${shellQuote(event.board)}]`
     : text;
   return `<matrix from="board:${event.board}/${event.channel}#${event.messageId}">\n${body}\n</matrix>`;
 }

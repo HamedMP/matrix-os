@@ -333,7 +333,10 @@ describe("watcher durability and schedule edges", () => {
     const { watcherTaskText } = await import("../../packages/gateway/src/message-board/watchers.js");
     const text = watcherTaskText({ board: "General", channel: "dev", messageId: "msg_abcdefgh1234" }, "x".repeat(9_000));
     expect(text.length).toBeLessThan(8_192);
-    expect(text).toContain("matrix board read msg_abcdefgh1234");
+    expect(text).toContain("matrix board read msg_abcdefgh1234 --board 'General'");
+    // Fault detected (review): on another board the copied command looked in General and found nothing.
+    const other = watcherTaskText({ board: "Ops team's", channel: "dev", messageId: "msg_abcdefgh1234" }, "x".repeat(9_000));
+    expect(other).toContain("--board 'Ops team'\\''s'");
   });
 
   it("keeps a watcher session's provenance on its scheduled posts", async () => {
