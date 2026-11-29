@@ -23,7 +23,8 @@ export function windowsAppUserModelId(installId: string): string {
 export function windowsShortcutName(rawName: string, attempt: number): string {
   if (!Number.isInteger(attempt) || attempt < 1) throw new RangeError("invalid shortcut attempt");
   let name = bundleDisplayName(rawName.replace(/[<>:"/\\|?*]/g, " "));
-  if (RESERVED_NAME.test(name)) name = `${name} app`;
+  // Windows reserves a device name whatever follows its first dot, so the word goes before it.
+  if (RESERVED_NAME.test(name)) name = name.replace(/^([^.]*)/, "$1 app");
   return attempt === 1 ? `${name}.lnk` : `${name} ${attempt}.lnk`;
 }
 

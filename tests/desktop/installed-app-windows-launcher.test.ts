@@ -35,7 +35,9 @@ describe("Windows shortcut values", () => {
     expect(windowsShortcutName("Notes", 2)).toBe("Notes 2.lnk");
     expect(windowsShortcutName('a<b>c:"d"/e\\f|g?h*', 1)).toBe("a b c d e f g h.lnk");
     expect(windowsShortcutName("CON", 1)).toBe("CON app.lnk");
-    expect(windowsShortcutName("nul.txt", 1)).toBe("nul.txt app.lnk");
+    // Windows reserves a device name whatever follows its first dot.
+    expect(windowsShortcutName("nul.txt", 1)).toBe("nul app.txt.lnk");
+    expect(windowsShortcutName("COM1.notes", 2)).toBe("COM1 app.notes 2.lnk");
     expect(windowsShortcutName("Notes. . ", 1)).toBe("Notes.lnk");
     expect(windowsShortcutName("Matrix OS", 1)).toBe("Matrix OS (Matrix App).lnk");
   });
