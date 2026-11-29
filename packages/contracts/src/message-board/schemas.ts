@@ -178,7 +178,7 @@ export const MESSAGE_BOARD_ERROR_REASONS = [
   "task_waiting", "task_blocked", "task_finished", "task_not_owned", "invalid_needs",
   "revision_conflict", "label_conflict", "reserved_label", "duplicate_id", "message_deleted",
   "forbidden", "channel_exists", "not_found", "invalid_input", "unavailable", "limit_reached",
-  "thread_full", "rate_limited", "missed",
+  "thread_full", "rate_limited", "missed", "board_unavailable",
 ] as const;
 export type MessageBoardErrorReason = (typeof MESSAGE_BOARD_ERROR_REASONS)[number];
 

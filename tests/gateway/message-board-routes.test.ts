@@ -102,6 +102,6 @@ describe("/api/board routes", () => {
     registerMessageBoardGatewayRoutes({ app: bare, service: null });
     const response = await bare.request("/api/board/threads");
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "The message board is unavailable.", reason: "unavailable" });
+    expect(await response.json()).toEqual({ error: "The message board is not running on this computer.", reason: "board_unavailable" });
   });
 });

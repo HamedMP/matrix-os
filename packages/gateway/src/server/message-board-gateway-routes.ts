@@ -23,8 +23,9 @@ export function ownerBoardCaller(c: Context, ownerName: string): BoardCaller {
 export function registerMessageBoardGatewayRoutes(options: MessageBoardGatewayRouteOptions): void {
   const { app, service } = options;
   if (!service) {
-    // Missing owner database is misconfiguration, not missing data.
-    app.all(`${MESSAGE_BOARD_API_PREFIX}/*`, (c) => c.json(boardErrorBody("unavailable"), 503));
+    // Missing owner database or a failed board startup is misconfiguration, not missing data.
+    console.error("[message-board] routes unavailable: the owner database or the board did not start (see the startup log)");
+    app.all(`${MESSAGE_BOARD_API_PREFIX}/*`, (c) => c.json(boardErrorBody("board_unavailable"), 503));
     return;
   }
   const ownerName = options.ownerName?.trim().slice(0, 64) || "Owner";

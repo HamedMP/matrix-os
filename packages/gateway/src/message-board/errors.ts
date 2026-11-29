@@ -19,7 +19,7 @@ const STATUS: Record<MessageBoardErrorReason, 400 | 403 | 404 | 408 | 409 | 410 
   task_assigned: 409, task_waiting: 409, task_blocked: 409, task_finished: 409, task_not_owned: 403,
   invalid_needs: 400, revision_conflict: 409, label_conflict: 409, reserved_label: 400, duplicate_id: 409,
   message_deleted: 410, forbidden: 403, channel_exists: 409, not_found: 404, invalid_input: 400,
-  unavailable: 503, limit_reached: 409, thread_full: 409, rate_limited: 429, missed: 410,
+  unavailable: 503, limit_reached: 409, thread_full: 409, rate_limited: 429, missed: 410, board_unavailable: 503,
 };
 
 const COPY: Record<MessageBoardErrorReason, string> = {
@@ -48,6 +48,7 @@ const COPY: Record<MessageBoardErrorReason, string> = {
   thread_full: "This thread is closed to new replies.",
   rate_limited: "Too many writes. Try again shortly.",
   missed: "Those events are no longer retained.",
+  board_unavailable: "The message board is not running on this computer.",
 };
 
 const NEXT: Partial<Record<MessageBoardErrorReason, string>> = {
