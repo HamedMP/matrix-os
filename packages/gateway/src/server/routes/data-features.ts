@@ -23,6 +23,8 @@ export interface DataFeatureRouteOptions {
   /** Spec 2692 terminal agents: identifies a calling pane and starts watcher sessions. */
   terminalAgents?: BoardTerminalAgents;
   push?: Parameters<typeof configureMessageBoardAutomation>[1]["push"];
+  /** The owner's notification settings, read before each board alert. */
+  notificationPreferences?: { load(principal: { userId: string; source: "configured-container" }): Promise<{ phone: { mode: string } }> };
   logUnexpectedWsSendFailure(context: string, error: unknown): void;
 }
 
@@ -37,10 +39,18 @@ export function registerDataFeatureRoutes(options: DataFeatureRouteOptions): voi
     runTerminalAgent: options.terminalAgents ? (input) => options.terminalAgents!.kernelTools.run(input) : undefined,
     listTerminals: options.terminalAgents ? () => options.terminalAgents!.kernelTools.list() : undefined,
     push: options.push,
+    pushAllowed: boardPushAllowed(options.notificationPreferences),
     ownerHandles: options.ownerName ? [options.ownerName] : [],
   });
   registerCanvasGatewayRoutes({
     app, upgradeWebSocket, canvasService: options.canvasService, canvasSubscriptionHub: options.canvasSubscriptionHub,
     gatewayCollaboration: options.gatewayCollaboration, logUnexpectedWsSendFailure: options.logUnexpectedWsSendFailure,
   });
+}
+
+/** Board alerts follow the owner's phone setting; a failed settings read counts as a failed push and retries. */
+function boardPushAllowed(preferences: DataFeatureRouteOptions["notificationPreferences"]): (() => Promise<boolean>) | undefined {
+  const userId = process.env.MATRIX_USER_ID?.trim();
+  if (!preferences || !userId) return undefined;
+  return async () => (await preferences.load({ userId, source: "configured-container" })).phone.mode !== "never";
 }

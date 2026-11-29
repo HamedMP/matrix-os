@@ -1789,7 +1789,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerDataFeatureRoutes({
     app, upgradeWebSocket, messagingRepository, canvasService, canvasSubscriptionHub, gatewayCollaboration, logUnexpectedWsSendFailure,
-    messageBoard: ownerDatabaseServices?.messageBoard ?? null, ownerName: process.env.MATRIX_HANDLE, terminalAgents, push: (reply) => pushAdapter.send(reply),
+    messageBoard: ownerDatabaseServices?.messageBoard ?? null, ownerName: process.env.MATRIX_HANDLE, terminalAgents, push: (reply) => pushAdapter.send(reply), notificationPreferences: codingAgentNotificationPreferenceStore.preferences,
   });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({

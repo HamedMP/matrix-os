@@ -410,3 +410,34 @@ describe("watcher start adapter", () => {
     expect(await actions.start!({ ...input, idempotencyKey: "wat_3:7" } as never)).toEqual({ delivered: false });
   });
 });
+
+describe("board push notifications", () => {
+  // Fault detected (review): board alerts bypassed the owner's notification settings and never retried.
+  it("respects a phone set to never and retries a failed push a bounded number of times", async () => {
+    vi.useFakeTimers();
+    try {
+      const { createDedupingNotifier } = await import("../../packages/gateway/src/message-board/notifications.js");
+      const sent: string[] = [];
+      let allowed = false;
+      let failures = 2;
+      const notifier = createDedupingNotifier(async (notification) => {
+        if (failures-- > 0) throw new Error("push down");
+        sent.push(notification.dedupeKey);
+      }, { allowed: async () => allowed, retryDelaysMs: [1_000, 2_000] });
+      const logged = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      notifier.notify({ ownerId: "o", dedupeKey: "k1", title: "t", body: "b" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sent).toEqual([]);
+      expect(failures).toBe(2); // never sent while the phone is set to never
+      allowed = true;
+      notifier.notify({ ownerId: "o", dedupeKey: "k2", title: "t", body: "b" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual([]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sent).toEqual(["k2"]);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

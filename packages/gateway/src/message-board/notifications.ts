@@ -4,10 +4,41 @@ import type { MessageBoardService } from "./service.js";
 import type { BoardNotification, BoardNotifier } from "./watchers.js";
 
 const MAX_REMEMBERED = 1_000;
+const MAX_RETRYING = 50;
+const RETRY_DELAYS_MS = [5_000, 30_000];
 
-/** Drops repeats of a dedupe key; remembers at most 1,000 keys, oldest out. */
-export function createDedupingNotifier(send: (notification: BoardNotification) => void | Promise<void>): BoardNotifier {
+export interface BoardNotifierOptions {
+  /** The owner's notification settings: false (phone set to never) drops the alert. */
+  allowed?: () => Promise<boolean>;
+  /** Waits before each retry of a failed push; at most this many retries. */
+  retryDelaysMs?: readonly number[];
+}
+
+/**
+ * Drops repeats of a dedupe key (at most 1,000 remembered, oldest out), skips
+ * alerts the owner turned off, and retries a failed push a bounded number of
+ * times (at most 50 alerts waiting to retry at once).
+ */
+export function createDedupingNotifier(send: (notification: BoardNotification) => void | Promise<void>, options: BoardNotifierOptions = {}): BoardNotifier {
   const seen = new Set<string>();
+  const delays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
+  let retrying = 0;
+  const attempt = async (notification: BoardNotification, tries: number): Promise<void> => {
+    try {
+      if (options.allowed && !(await options.allowed())) return;
+      await send(notification);
+    } catch (error: unknown) {
+      console.warn("[message-board] notification failed:", error instanceof Error ? error.name : "UnknownError");
+      const delay = delays[tries];
+      if (delay === undefined || retrying >= MAX_RETRYING) return;
+      retrying += 1;
+      const timer = setTimeout(() => {
+        retrying -= 1;
+        void attempt(notification, tries + 1);
+      }, delay);
+      timer.unref?.();
+    }
+  };
   return {
     notify(notification) {
       if (seen.has(notification.dedupeKey)) return;
@@ -17,9 +48,7 @@ export function createDedupingNotifier(send: (notification: BoardNotification) =
         if (oldest === undefined) break;
         seen.delete(oldest);
       }
-      Promise.resolve(send(notification)).catch((error: unknown) => {
-        console.warn("[message-board] notification failed:", error instanceof Error ? error.name : "UnknownError");
-      });
+      void attempt(notification, 0);
     },
   };
 }

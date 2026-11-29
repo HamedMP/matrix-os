@@ -55,6 +55,8 @@ export function configureMessageBoardAutomation(runtime: MessageBoardRuntime | n
   listTerminals?: () => Promise<unknown>;
   /** The owner's push channel. */
   push?: (reply: { channelId: "push"; chatId: string; ownerId: string; text: string }) => Promise<void>;
+  /** The owner's notification settings; a phone set to never gets no board alerts. */
+  pushAllowed?: () => Promise<boolean>;
   ownerHandles?: readonly string[];
 }): void {
   if (!runtime) return;
@@ -77,7 +79,7 @@ export function configureMessageBoardAutomation(runtime: MessageBoardRuntime | n
     } : {},
     ...(push ? { notifier: createDedupingNotifier((notification) => push({
       channelId: "push", chatId: "message-board", ownerId: notification.ownerId, text: `${notification.title}: ${notification.body}`,
-    })) } : {}),
+    }), { allowed: deps.pushAllowed }) } : {}),
     ownerHandles: deps.ownerHandles ?? [],
   });
 }
