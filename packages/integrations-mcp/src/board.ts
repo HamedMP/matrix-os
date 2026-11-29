@@ -44,6 +44,34 @@ export function fitThread(parsed: Record<string, unknown>, maxBytes = MAX_RESPON
   return shaped();
 }
 
+const SUMMARY_TEXT_MAX = 2_000;
+
+/**
+ * Keeps a channel listing under the response bound: long message text in the
+ * summaries is cut (read the thread by ID for all of it), then threads past
+ * the bound are left out, with counts of both.
+ */
+export function fitThreadList(parsed: Record<string, unknown>, maxBytes = MAX_RESPONSE_BYTES): Record<string, unknown> {
+  const threads = parsed.threads;
+  if (!Array.isArray(threads) || JSON.stringify(parsed).length <= maxBytes) return parsed;
+  let cut = 0;
+  const shorten = (message: unknown) => {
+    const value = message as { text?: unknown } | null;
+    if (!value || typeof value.text !== "string" || value.text.length <= SUMMARY_TEXT_MAX) return message;
+    cut += 1;
+    return { ...value, text: `${value.text.slice(0, SUMMARY_TEXT_MAX)}…`, textTruncated: true };
+  };
+  const shortened = threads.map((thread) => {
+    const item = thread as Record<string, unknown>;
+    return { ...item, root: shorten(item.root), ...(item.latestReply ? { latestReply: shorten(item.latestReply) } : {}) };
+  });
+  let omitted = 0;
+  const shaped = () => ({ ...parsed, threads: shortened, ...(cut ? { truncatedMessages: cut } : {}), ...(omitted ? { omittedThreads: omitted } : {}),
+    note: "Long texts were cut to fit; read a thread by its ID for the whole conversation." });
+  while (shortened.length > 0 && JSON.stringify(shaped()).length > maxBytes) { shortened.pop(); omitted += 1; }
+  return shaped();
+}
+
 async function call(fetcher: GatewayFetcher, method: string, path: string, board: string | undefined, body?: unknown, timeoutMs = 15_000, maxBytes = MAX_RESPONSE_BYTES): Promise<ToolResult> {
   const base = process.env.GATEWAY_URL ?? "http://localhost:4000";
   const url = new URL(`/api/board${path}`, base);
@@ -64,7 +92,7 @@ async function call(fetcher: GatewayFetcher, method: string, path: string, board
       const reason = typeof parsed.reason === "string" ? parsed.reason : "unavailable";
       return { isError: true, content: [{ type: "text", text: `Board operation failed: ${reason}.` }] };
     }
-    if (maxBytes > MAX_RESPONSE_BYTES) parsed = fitThread(parsed);
+    if (maxBytes > MAX_RESPONSE_BYTES) parsed = fitThreadList(fitThread(parsed));
     const output = JSON.stringify(parsed);
     if (output.length > MAX_RESPONSE_BYTES) throw new Error("BoardResponseTooLarge");
     return { content: [{ type: "text", text: output }] };
@@ -89,7 +117,7 @@ export function registerBoardTools(server: McpServer, fetcher: GatewayFetcher = 
     annotations: { readOnlyHint: true },
   }, async (input) => MessageId.safeParse(input.target).success
     ? call(fetcher, "GET", `/threads/${input.target}`, input.board, undefined, 15_000, MAX_THREAD_BYTES)
-    : call(fetcher, "GET", `/threads${query({ channel: input.target ?? "*", label: input.label, text: input.text, limit: input.limit ?? 20 })}`, input.board));
+    : call(fetcher, "GET", `/threads${query({ channel: input.target ?? "*", label: input.label, text: input.text, limit: input.limit ?? 20 })}`, input.board, undefined, 15_000, MAX_THREAD_BYTES));
 
   server.registerTool("board_post", {
     description: "Start a thread in a board channel (first line is the title), for example a finding in security/findings.",

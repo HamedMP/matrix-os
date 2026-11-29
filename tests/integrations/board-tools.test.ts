@@ -99,3 +99,22 @@ it("refuses a fail reason longer than the gateway accepts before calling it", as
     await f.close();
   }
 });
+
+// Fault detected (review): a valid channel page above the response bound failed as `unavailable`.
+it("reads a channel page larger than the response bound with long texts cut and the rest counted", async () => {
+  const message = (id: string) => ({ id, text: "z".repeat(10_000) });
+  const threads = Array.from({ length: 40 }, (_, index) => ({ root: message(`msg_root${String(index).padStart(8, "0")}`), latestReply: message(`msg_rply${String(index).padStart(8, "0")}`), replyCount: 1 }));
+  const f = await connect(vi.fn<GatewayFetcher>(async () => Response.json({ threads })));
+  try {
+    const result = await f.client.callTool({ name: "board_read", arguments: { target: "dev" } });
+    expect(result.isError).not.toBe(true);
+    const text = (result.content as Array<{ text: string }>)[0]!.text;
+    expect(text.length).toBeLessThanOrEqual(256 * 1024);
+    const parsed = JSON.parse(text) as { threads: Array<{ root: { text: string; textTruncated?: boolean } }>; omittedThreads?: number };
+    expect(parsed.threads[0]!.root).toMatchObject({ textTruncated: true });
+    expect(parsed.threads[0]!.root.text.length).toBeLessThan(10_000);
+    expect(parsed.threads.length + (parsed.omittedThreads ?? 0)).toBe(40);
+  } finally {
+    await f.close();
+  }
+});

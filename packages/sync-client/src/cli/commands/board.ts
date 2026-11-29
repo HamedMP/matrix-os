@@ -164,7 +164,9 @@ Global flags: --json, --board <name>, --as <profile>.`;
 /** Runs `matrix board …` and returns its exit code (0 ok, 1 failure or timeout, 2 usage, 130 interrupt). */
 export async function runBoardCli(argv: string[], overrides: Partial<BoardDeps> = {}): Promise<number> {
   const deps: BoardDeps = { ...defaultBoardDeps(), ...overrides };
-  const json = argv.includes("--json");
+  // Only the CLI's own flags count: a `--json` after `--` belongs to the command `tasks run` starts.
+  const ownArgs = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
+  const json = ownArgs.includes("--json");
   const [first, second] = argv;
   const isTasks = first === "tasks";
   const verb = isTasks ? (second ? BOARD_TASK_VERBS[second] : undefined) : first ? VERBS[first] : undefined;

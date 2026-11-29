@@ -83,6 +83,16 @@ describe("matrix board tasks run", () => {
     expect(s.calls[1]).toMatchObject({ path: `/api/board/tasks/${TASK_ID}/fail`, body: { epoch: 3, token: TOKEN, reason: "exit 3" } });
   });
 
+  // Fault detected (review): a `--json` meant for the child switched the CLI's own failures to JSON.
+  it("keeps its own output plain when only the child command takes --json", async () => {
+    const s = await setup();
+    const running = runBoardCli(["tasks", "run", "--ready", "build", "--", "tool", "--json"], s.deps);
+    await started(s);
+    s.child.exit(3);
+    expect(await running).toBe(1);
+    expect(s.out.concat(s.err).some((line) => line.trimStart().startsWith("{"))).toBe(false);
+  });
+
   it("renews every third of the lease while the command runs", async () => {
     fakeTimers();
     const s = await setup();
