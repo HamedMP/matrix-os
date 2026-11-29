@@ -45,6 +45,8 @@ export interface BoardMessagesTable {
   reply_count: number;
   last_activity_at: Timestamp;
   last_actor: string;
+  /** On a root: the `seq` of its latest reply, or null while it has none. Unread compares positions, not clocks. */
+  last_seq: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: Timestamp;
   edited_at: NullableTimestamp;
   deleted_at: NullableTimestamp;
@@ -66,7 +68,8 @@ export interface BoardEventsTable {
   created_at: Timestamp;
 }
 
-export interface BoardReadsTable { owner_id: string; board_id: string; actor: string; root_id: string; read_at: Timestamp }
+/** `read_seq`: the thread position (root or latest reply `seq`) committed when the reader marked it read. */
+export interface BoardReadsTable { owner_id: string; board_id: string; actor: string; root_id: string; read_at: Timestamp; read_seq: ColumnType<string, string, string> }
 
 export interface MessageBoardDatabase {
   board_schema_migrations: BoardSchemaMigrationsTable;
@@ -106,7 +109,7 @@ const v1: BoardMigration = {
       channel text NOT NULL, root_id text REFERENCES board_messages(id), reply_to text,
       author text NOT NULL, author_actor jsonb NOT NULL, text text NOT NULL, mentions jsonb NOT NULL DEFAULT '[]'::jsonb,
       revision integer NOT NULL DEFAULT 1, idempotency_key text,
-      reply_count integer NOT NULL DEFAULT 0, last_activity_at timestamptz NOT NULL, last_actor text NOT NULL,
+      reply_count integer NOT NULL DEFAULT 0, last_activity_at timestamptz NOT NULL, last_actor text NOT NULL, last_seq bigint,
       created_at timestamptz NOT NULL, edited_at timestamptz, deleted_at timestamptz,
       FOREIGN KEY (board_id, channel) REFERENCES board_channels(board_id, path)
     )`.execute(trx);
@@ -133,7 +136,7 @@ const v1: BoardMigration = {
     await sql`CREATE TABLE board_reads (
       owner_id text NOT NULL, board_id text NOT NULL REFERENCES board_boards(id) ON DELETE CASCADE,
       actor text NOT NULL, root_id text NOT NULL REFERENCES board_messages(id) ON DELETE CASCADE,
-      read_at timestamptz NOT NULL, PRIMARY KEY (board_id, actor, root_id)
+      read_at timestamptz NOT NULL, read_seq bigint NOT NULL, PRIMARY KEY (board_id, actor, root_id)
     )`.execute(trx);
   },
 };

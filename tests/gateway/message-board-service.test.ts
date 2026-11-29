@@ -177,6 +177,18 @@ describe("MessageBoardService", () => {
     expect((await service.listThreads(as(owner), undefined, { channel: "dev", limit: 50 })).find((thread) => thread.root.id === root.id)!.unread).toBe(true);
   });
 
+  // Fault detected (review): unread compared clock readings, so a reply whose timestamp was taken before
+  // the read mark but that committed after it counted as read and its badge never appeared.
+  it("keeps a reply committed after the read mark unread even when the clocks tie or run backwards", async () => {
+    const root = await service.post(as(agent), undefined, { channel: "dev", text: "Finding" });
+    tick();
+    await service.markRead(as(owner), undefined, root.id);
+    clock -= 30_000; // the reply's timestamp predates the read mark
+    await service.post(as(agent), undefined, { channel: "dev", text: "Late reply", re: root.id });
+    expect((await service.listThreads(as(owner), undefined, { channel: "dev", limit: 50 }))[0]!.unread).toBe(true);
+    expect((await service.listChannels(as(owner)))[0]!.unread).toBe(1);
+  });
+
   it("reads messages by label (message or root), mention, author and cursor", async () => {
     const root = await service.post(as(owner), undefined, { channel: "dev", text: "Bug", labels: { kind: "bug" } });
     const reply = await service.post(as(agent), undefined, { channel: "dev", text: "@reviewer please look", re: root.id });

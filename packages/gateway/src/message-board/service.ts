@@ -119,7 +119,7 @@ export class MessageBoardService {
         "m.channel",
         eb.fn.countAll<string>().as("threads"),
         eb.fn.max("m.last_activity_at").as("last_activity_at"),
-        sql<string>`count(*) FILTER (WHERE m.last_actor <> ${caller.actor.id} AND (r.read_at IS NULL OR m.last_activity_at > r.read_at))`.as("unread"),
+        sql<string>`count(*) FILTER (WHERE m.last_actor <> ${caller.actor.id} AND (r.read_seq IS NULL OR COALESCE(m.last_seq, m.seq) > r.read_seq))`.as("unread"),
       ])
       .where("m.board_id", "=", board.id).where("m.root_id", "is", null)
       // A deleted root stays only as a placeholder for its replies.
@@ -177,24 +177,24 @@ export class MessageBoardService {
     const [latest, reads] = await Promise.all([
       this.db.selectFrom("board_messages").selectAll().distinctOn("root_id")
         .where("root_id", "in", ids).orderBy("root_id").orderBy("seq", "desc").execute(),
-      this.db.selectFrom("board_reads").select(["root_id", "read_at"]).where("actor", "=", caller.actor.id).where("root_id", "in", ids).execute(),
+      this.db.selectFrom("board_reads").select(["root_id", "read_seq"]).where("actor", "=", caller.actor.id).where("root_id", "in", ids).execute(),
     ]);
     const tx = this.db as unknown as BoardTrx;
     const [hydratedRoots, hydratedLatest, tasks] = await Promise.all([
       hydrateMessages(tx, roots), hydrateMessages(tx, latest), loadTasks(this.tasks, tx, ids),
     ]);
     const latestByRoot = new Map(hydratedLatest.map((message) => [message.re!, message]));
-    const readByRoot = new Map(reads.map((read) => [read.root_id, read.read_at]));
+    const readByRoot = new Map(reads.map((read) => [read.root_id, BigInt(String(read.read_seq))]));
     return roots.map((root, index) => {
       const lastActivityAt = root.last_activity_at;
-      const readAt = readByRoot.get(root.id);
+      const readSeq = readByRoot.get(root.id);
       return {
         root: hydratedRoots[index]!,
         replyCount: root.reply_count,
         latestReply: latestByRoot.get(root.id) ?? null,
         lastActivityAt: toIso(lastActivityAt)!,
         task: tasks.get(root.id) ?? null,
-        unread: root.last_actor !== caller.actor.id && (!readAt || new Date(lastActivityAt) > new Date(readAt)),
+        unread: root.last_actor !== caller.actor.id && (readSeq === undefined || BigInt(String(root.last_seq ?? root.seq)) > readSeq),
       };
     });
   }
@@ -250,10 +250,18 @@ export class MessageBoardService {
     const root = await this.db.selectFrom("board_messages").select(["id", "root_id"]).where("id", "=", rootId)
       .where("board_id", "=", board.id).executeTakeFirst();
     if (!root || root.root_id) boardFail("not_found");
-    await this.db.insertInto("board_reads")
-      .values({ owner_id: caller.ownerId, board_id: board.id, actor: caller.actor.id, root_id: rootId, read_at: this.now() })
-      .onConflict((oc) => oc.columns(["board_id", "actor", "root_id"]).doUpdateSet({ read_at: this.now() }))
-      .execute();
+    // Under the board lock, so the position read is exactly what has committed: a reply still being
+    // written lands after it and stays unread.
+    await this.db.transaction().execute(async (trx) => {
+      await lockBoard(trx, board.id);
+      const position = await trx.selectFrom("board_messages").select(sql<string>`COALESCE(last_seq, seq)`.as("position"))
+        .where("id", "=", rootId).executeTakeFirstOrThrow();
+      const now = this.now();
+      await trx.insertInto("board_reads")
+        .values({ owner_id: caller.ownerId, board_id: board.id, actor: caller.actor.id, root_id: rootId, read_at: now, read_seq: String(position.position) })
+        .onConflict((oc) => oc.columns(["board_id", "actor", "root_id"]).doUpdateSet({ read_at: now, read_seq: String(position.position) }))
+        .execute();
+    });
   }
 
   /* ---------------- writes ---------------- */
@@ -333,7 +341,7 @@ export class MessageBoardService {
       }
       if (rootId) {
         await trx.updateTable("board_messages")
-          .set((eb) => ({ reply_count: eb("reply_count", "+", 1), last_activity_at: now, last_actor: caller.actor.id }))
+          .set((eb) => ({ reply_count: eb("reply_count", "+", 1), last_activity_at: now, last_actor: caller.actor.id, last_seq: String(row.seq) }))
           .where("id", "=", rootId).execute();
       }
       ctx.emit({ type: "message.posted", actor: caller.actor, channel: input.channel, messageId: id, threadId: rootId ?? id });
