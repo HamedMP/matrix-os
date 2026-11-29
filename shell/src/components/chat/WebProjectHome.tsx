@@ -20,7 +20,7 @@ const NO_CONVERSATIONS: readonly RenameableConversation[] = [];
  * Web Desktop project home, matching Electron Desktop: slim header, agent configuration, one row per Chat.
  * The Board view shows the project's task board from the gateway's task routes.
  */
-export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthority, conversations = NO_CONVERSATIONS, historyIncomplete = false, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active = true, view = "overview", onViewChange, onProjectChatsChanged, detailsTaskId = null, onTaskChatStarted, onStartSetup, setupPending, setupError }: {
+export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthority, conversations = NO_CONVERSATIONS, historyIncomplete = false, historyRefreshKey, historyRunStatusChange, knownChatIds, botClient, onSelectChat, active = true, view = "overview", onViewChange, onProjectChatsChanged, detailsTaskId = null, onStartSetup, setupPending, setupError }: {
   project: WebProject;
   gatewayUrl: string;
   identity: string;
@@ -44,7 +44,6 @@ export function WebProjectHome({ project, gatewayUrl, identity, isCurrentAuthori
   onStartSetup?: () => void;
   setupPending?: boolean;
   setupError?: string | null;
-  /** The board created a chat in this project; the rail reloads its project chats. */
   /** The board created or opened a task's chat; the rail reloads its project chats. */
   onProjectChatsChanged?: () => void;
   /** A task whose details to open on the board, from a chat's ticket header. */
