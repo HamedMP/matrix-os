@@ -39,6 +39,18 @@ export interface OfficeEngineOptions {
   idleMs?: number;
   /** Heap of one engine thread; an operation that needs more fails with `too_large`. */
   maxHeapMb?: number;
+  /** Starts one engine thread; the default is a worker thread that loads the engine. */
+  createThread?: (limits: { maxHeapMb: number }) => OfficeEngineThread;
+}
+
+/** The part of a worker thread the pool uses. */
+export interface OfficeEngineThread {
+  postMessage(request: EngineWorkerRequest): void;
+  on(event: "message", listener: (reply: EngineWorkerReply) => void): unknown;
+  on(event: "error", listener: (error: unknown) => void): unknown;
+  on(event: "exit", listener: () => void): unknown;
+  removeAllListeners(): unknown;
+  terminate(): Promise<unknown>;
 }
 
 export const OFFICE_ENGINE_MAX_WORKERS = 2;
@@ -60,10 +72,12 @@ interface Job {
 }
 
 interface Slot {
-  worker: Worker;
+  worker: OfficeEngineThread;
   ready: boolean;
   job: Job | null;
   idleTimer: NodeJS.Timeout | null;
+  /** Ends the thread if it has not loaded the engine within the start budget. */
+  startTimer: NodeJS.Timeout | null;
 }
 
 const require = createRequire(import.meta.url);
@@ -80,6 +94,16 @@ function workerEntry(): URL {
   return new URL(`data:text/javascript,${encodeURIComponent(source)}`);
 }
 
+function createWorkerThread(limits: { maxHeapMb: number }): OfficeEngineThread {
+  const worker = new Worker(workerEntry(), {
+    name: "office-engine",
+    resourceLimits: { maxOldGenerationSizeMb: limits.maxHeapMb },
+  });
+  // An engine thread never keeps the gateway process alive.
+  worker.unref();
+  return worker;
+}
+
 export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEngine {
   const maxWorkers = options.maxWorkers ?? OFFICE_ENGINE_MAX_WORKERS;
   const maxQueued = options.maxQueued ?? OFFICE_ENGINE_MAX_QUEUED;
@@ -88,6 +112,7 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
   const startBudgetMs = options.startBudgetMs ?? OFFICE_ENGINE_START_BUDGET_MS;
   const idleMs = options.idleMs ?? OFFICE_ENGINE_IDLE_MS;
   const maxHeapMb = options.maxHeapMb ?? OFFICE_ENGINE_MAX_HEAP_MB;
+  const createThread = options.createThread ?? createWorkerThread;
   // Both lists are capped: `slots` by `maxWorkers`, `queue` by `maxQueued`.
   const slots: Slot[] = [];
   const queue: Job[] = [];
@@ -105,6 +130,7 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
     if (index < 0) return;
     slots.splice(index, 1);
     if (slot.idleTimer) clearTimeout(slot.idleTimer);
+    if (slot.startTimer) clearTimeout(slot.startTimer);
     const job = slot.job;
     slot.job = null;
     if (job) {
@@ -118,9 +144,19 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
     });
   }
 
-  /** Posts the job and starts its run budget. The thread has loaded the engine. */
+  /**
+   * Posts the job and starts its run budget. The thread has loaded the engine.
+   * A job whose caller stopped waiting (deadline passed or caller gone) fails
+   * with `busy` instead and is never sent, and the thread takes the next job.
+   */
   function start(slot: Slot, job: Job): void {
     clearTimer(job);
+    if (job.deadline && job.deadline.remainingMs() <= 0) {
+      slot.job = null;
+      job.reject(new OfficeDocumentError("busy", "deadline passed before the engine run"));
+      release(slot);
+      return;
+    }
     job.timer = setTimeout(() => {
       console.warn("[office-engine] operation exceeded its time budget", { operation: job.request.operation, runBudgetMs });
       retire(slot, new OfficeDocumentError("too_large", "engine run budget exceeded"));
@@ -139,11 +175,17 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
     slot.idleTimer = null;
     slot.job = job;
     if (slot.ready) { start(slot, job); return; }
+    // The thread's own start budget bounds the load; the caller's deadline bounds this job's wait.
     clearTimer(job);
+    if (!job.deadline) return;
     job.timer = setTimeout(() => {
-      retire(slot, new OfficeDocumentError("unavailable", "engine thread did not start"));
+      if (slot.job !== job) return;
+      job.timer = null;
+      slot.job = null;
+      job.reject(new OfficeDocumentError("busy", "deadline passed while the engine thread started"));
+      // The thread keeps loading and serves the next job once ready.
       pump();
-    }, startBudgetMs);
+    }, job.deadline.remainingMs());
   }
 
   /** Fails the queued jobs at the head whose caller stopped waiting, so they never start. */
@@ -172,7 +214,10 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
   function onReply(slot: Slot, reply: EngineWorkerReply): void {
     if ("ready" in reply) {
       slot.ready = true;
+      if (slot.startTimer) clearTimeout(slot.startTimer);
+      slot.startTimer = null;
       if (slot.job) start(slot, slot.job);
+      else release(slot);
       return;
     }
     const job = slot.job;
@@ -188,13 +233,12 @@ export function createOfficeEngine(options: OfficeEngineOptions = {}): OfficeEng
   }
 
   function spawn(): Slot {
-    const worker = new Worker(workerEntry(), {
-      name: "office-engine",
-      resourceLimits: { maxOldGenerationSizeMb: maxHeapMb },
-    });
-    // An engine thread never keeps the gateway process alive.
-    worker.unref();
-    const slot: Slot = { worker, ready: false, job: null, idleTimer: null };
+    const worker = createThread({ maxHeapMb });
+    const slot: Slot = { worker, ready: false, job: null, idleTimer: null, startTimer: null };
+    slot.startTimer = setTimeout(() => {
+      retire(slot, new OfficeDocumentError("unavailable", "engine thread did not start"));
+      pump();
+    }, startBudgetMs);
     worker.on("message", (reply: EngineWorkerReply) => onReply(slot, reply));
     worker.on("error", (error: unknown) => {
       const outOfMemory = (error as { code?: unknown } | null)?.code === "ERR_WORKER_OUT_OF_MEMORY";

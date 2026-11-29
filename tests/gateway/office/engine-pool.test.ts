@@ -1,8 +1,11 @@
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { OfficeDocumentError } from "../../../packages/gateway/src/office/document-error";
+import { OfficeDeadline } from "../../../packages/gateway/src/office/deadline";
 import { createOfficeEngine, type OfficeEngine } from "../../../packages/gateway/src/office/engine-pool";
+import type { EngineWorkerRequest } from "../../../packages/gateway/src/office/engine-protocol";
 import { openDocx } from "../../../packages/office/src/docx/index.js";
 import { FIXTURES } from "./helpers";
 
@@ -141,4 +144,60 @@ describe("document engine threads", () => {
     expect((await failures).map((error) => error.code)).toEqual(["unavailable", "unavailable"]);
     expect((await failure(engine.run("documentCreate", { paragraphs: [], options: { date: "2026-11-23T10:00:00.000Z" } }))).code).toBe("unavailable");
   }, 30_000);
+});
+
+/** An engine thread that loads only when the test says so, and records what it was sent. */
+class SlowStartingThread extends EventEmitter {
+  readonly posted: EngineWorkerRequest[] = [];
+  postMessage(request: EngineWorkerRequest): void {
+    this.posted.push(request);
+    queueMicrotask(() => this.emit("message", { id: request.id, ok: true, output: { ran: request.operation } }));
+  }
+  async terminate(): Promise<number> { return 0; }
+  finishLoading(): void { this.emit("message", { ready: true }); }
+}
+
+const settledWithin = <T>(work: Promise<T>, ms: number) => Promise.race([
+  work.then(() => "settled", () => "settled"),
+  new Promise<string>((resolve) => { setTimeout(() => resolve("pending"), ms); }),
+]);
+
+// Fault detected: an operation handed to a thread that is still loading loses its
+// deadline, so it runs (and may save) after the agent tool already reported failure.
+describe("document engine threads that are still loading", () => {
+  let thread: SlowStartingThread;
+  const slowEngine = () => createOfficeEngine({ maxWorkers: 1, createThread: () => (thread = new SlowStartingThread()) });
+  const describeInput = { bytes: new Uint8Array(), options: { maxChars: 10 } };
+
+  it("fails an operation whose deadline passes during startup and never sends it", async () => {
+    engine = slowEngine();
+    const expired = engine.run("documentDescribe", describeInput, { deadline: OfficeDeadline.after(40) });
+    // The deadline bounds the startup wait: the caller hears back without the thread loading.
+    expect(await settledWithin(expired, 1_000)).toBe("settled");
+    expect((await failure(expired)).code).toBe("busy");
+    thread.finishLoading();
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(thread.posted).toEqual([]);
+    // The loaded thread still serves the next caller.
+    await expect(engine.run("documentDescribe", describeInput, { deadline: OfficeDeadline.after(5_000) })).resolves.toEqual({ ran: "documentDescribe" });
+    expect(thread.posted.map((request) => request.operation)).toEqual(["documentDescribe"]);
+  });
+
+  it("never sends an operation whose caller went away during startup", async () => {
+    engine = slowEngine();
+    const caller = new AbortController();
+    const abandoned = engine.run("documentDescribe", describeInput, { deadline: OfficeDeadline.after(10_000, caller.signal) });
+    caller.abort();
+    thread.finishLoading();
+    expect((await failure(abandoned)).code).toBe("busy");
+    expect(thread.posted).toEqual([]);
+  });
+
+  it("runs an operation whose caller still waits once the thread has loaded", async () => {
+    engine = slowEngine();
+    const waiting = engine.run("documentDescribe", describeInput, { deadline: OfficeDeadline.after(10_000) });
+    thread.finishLoading();
+    await expect(waiting).resolves.toEqual({ ran: "documentDescribe" });
+    expect(thread.posted).toHaveLength(1);
+  });
 });
