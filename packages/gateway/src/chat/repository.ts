@@ -1761,7 +1761,8 @@ export class ChatRepository {
         throw new ChatConflictError(input.chatId, Number(chat.revision));
       }
       if (await activeRunQuery(trx, input.chatId)) throw new ChatBusyError(input.chatId);
-      if (chat.project_id !== null) await this.projectChatHook?.deleted(trx, owner, input.chatId);
+      // A chat taken out of its project still has its (archived) task; the hook finds it by chat id.
+      await this.projectChatHook?.deleted(trx, owner, input.chatId);
       const deletion = await trx.insertInto("chat_deletions").values({
         owner_type: owner.type,
         owner_id: owner.ownerId,
