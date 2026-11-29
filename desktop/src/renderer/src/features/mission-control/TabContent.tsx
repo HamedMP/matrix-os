@@ -95,7 +95,7 @@ export function TabPane({
     case "notes":
       return <NotesWorkspace active={active} />;
     case "message-board":
-      return <MessageBoardWorkspace />;
+      return <MessageBoardWorkspace visible={visible} />;
     case "apps":
       return <AppLauncher />;
     case "projects":

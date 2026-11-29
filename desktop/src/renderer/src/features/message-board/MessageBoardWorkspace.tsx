@@ -7,7 +7,7 @@ import { boardUnauthorizedHandler } from "./board-session";
 import { createDesktopMessageBoardClient } from "./desktop-board-client";
 
 /** Message Board (spec 2700) in Electron Desktop: the same shared viewer and HTTP client as Web Desktop. */
-export default function MessageBoardWorkspace() {
+export default function MessageBoardWorkspace({ visible = true }: { visible?: boolean }) {
   const platformHost = useConnection((state) => state.platformHost);
   const slot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -16,10 +16,10 @@ export default function MessageBoardWorkspace() {
     return <div className="m-auto text-sm text-[var(--text-tertiary)]">Connect to your Matrix computer to open the Message Board.</div>;
   }
   // A runtime switch or new sign-in remounts with a fresh client and socket.
-  return <MessageBoardSession key={`${slot}:${authGeneration}:${captureRuntimeGeneration()}`} platformHost={platformHost} runtimeSlot={slot} authGeneration={authGeneration} />;
+  return <MessageBoardSession key={`${slot}:${authGeneration}:${captureRuntimeGeneration()}`} platformHost={platformHost} runtimeSlot={slot} authGeneration={authGeneration} visible={visible} />;
 }
 
-function MessageBoardSession({ platformHost, runtimeSlot, authGeneration }: { platformHost: string; runtimeSlot: string; authGeneration: number }) {
+function MessageBoardSession({ platformHost, runtimeSlot, authGeneration, visible }: { platformHost: string; runtimeSlot: string; authGeneration: number; visible: boolean }) {
   const [client] = useState(() => createDesktopMessageBoardClient({
     platformHost, runtimeSlot,
     onUnauthorized: boardUnauthorizedHandler(
@@ -28,6 +28,7 @@ function MessageBoardSession({ platformHost, runtimeSlot, authGeneration }: { pl
     ),
   }));
   return <div className="h-full min-h-0 overflow-hidden">
-    <MessageBoard client={client} />
+    {/* A hidden tab leaves new replies unread until it is seen again. */}
+    <MessageBoard client={client} visible={visible} />
   </div>;
 }
