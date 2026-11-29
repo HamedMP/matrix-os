@@ -1,3 +1,8 @@
+import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
+import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
+import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
+import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
+import { createConfiguredPlatformGmail, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -137,6 +142,7 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
+import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 
 interface GatewayPlatformUser {
   id: string;
@@ -229,15 +235,23 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
+  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
+    nativeMobileTarget?: NativeMobileTarget;
     db: GatewayPlatformDb;
     pipedream: unknown;
+    nativeGmail?: unknown;
+    pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
+    nativeGmailCleanup?: unknown;
+    nativeGmailEligible?: (userId: string) => Promise<boolean>;
     webhookSecret: string;
     resolveUserId: (c: Context) => Promise<string | null>;
     authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
     mcpPresetBroker?: unknown;
     verifiedConnectedWebhook?: ReturnType<typeof createAccountDeletionIntegrationWebhookAdmission>;
+    googleCollection?: InternalGoogleCollectionAdmission;
+    resolveManagedRoute?: (selector: ManagedGoogleRouteResolveRequest, signal: AbortSignal) => Promise<GoogleQualifiedFundedRoute>;
   }): Hono;
   executeIntegrationAction(opts: {
     pipedream: unknown; externalUserId: string;
@@ -267,6 +281,7 @@ type CreatePlatformApp = (deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   integrationRoutes?: Hono<any>;
+  gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
   customMcpRoutes?: Hono<any>;
@@ -341,6 +356,7 @@ async function startPlatformServerWithCleanup(
   opts: StartPlatformServerOptions,
   registerCustomMcpStartupCleanup: (cleanup: () => Promise<void>) => void,
 ): Promise<void> {
+  const nativeMobileTarget = loadNativeMobileTarget(process.env);
   const {
     port,
     platformSecret,
@@ -408,6 +424,9 @@ async function startPlatformServerWithCleanup(
   if (cloudflareBinding && (!fundedAiConfig.enabled || !pricingRegistryEnabled)) {
     throw new Error('Cloudflare funded Preview requires the funded control plane and pricing registry');
   }
+  const googleQualifiedRuntime = await createGoogleQualifiedPlatformRuntime({ env: process.env, funded: fundedAiConfig,
+    connectionString: runtimeConfig.platformDatabaseUrl });
+  if (googleQualifiedRuntime) registerCustomMcpStartupCleanup(() => googleQualifiedRuntime.close());
   let internalFundedAiRuntimeRoutes: Hono | undefined;
   let internalFundedAiRelayRoutes: Hono | undefined;
   let internalFundedAiOperatorRoutes: Hono | undefined;
@@ -465,9 +484,11 @@ async function startPlatformServerWithCleanup(
       promotionalGrant: fundedAiConfig.promotionalGrant,
       routeProbes: fundedModelProbes,
       cloudflareBinding,
+      ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
       isolatedChat: parseIsolatedChatEnvelope(process.env.MATRIX_ISOLATED_CHAT_ENVELOPE),
     });
     internalFundedAiRelayRoutes = createAiFundedRelayRoutes({
+      ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
       relayControlToken: fundedAiConfig.relayControlToken,
       repository: fundedAiRepository,
       listPricingReviews: pricingStore.list,
@@ -591,8 +612,11 @@ async function startPlatformServerWithCleanup(
   }
 
   let deletionPipedream: AccountDeletionAdapterOptions['pipedream'];
+  let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
+  let gmailLaunchRoutes: Hono | undefined;
+  let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
   let previewDriveIntegration: PreviewDriveIntegration | undefined;
   let previewDriveSweepInterval: NodeJS.Timeout | undefined;
@@ -621,10 +645,12 @@ async function startPlatformServerWithCleanup(
     },
     disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
   };
+  const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
+  if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
   if (integrationConfig) {
     const [
-      { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels },
+      { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
       { createPipedreamClient },
       { createPlatformDb: createGatewayPlatformDb },
       { getService, getAction },
@@ -635,16 +661,24 @@ async function startPlatformServerWithCleanup(
       importRuntimeModule<GatewayIntegrationRegistryModule>('../../gateway/dist/integrations/registry.js'),
     ]);
 
-    const trustedPlatformDb = createGatewayPlatformDb(integrationConfig.platformDatabaseUrl);
-    await trustedPlatformDb.migrate();
-    const pipedream = await createPipedreamClient({
+    const trustedPlatformDb = await initializeOwnedIntegrationDb({
+      create: () => createGatewayPlatformDb(integrationConfig.platformDatabaseUrl),
+      registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
+    });
+    const legacyPipedream = await createPipedreamClient({
       clientId: integrationConfig.pipedreamClientId,
       clientSecret: integrationConfig.pipedreamClientSecret,
       projectId: integrationConfig.pipedreamProjectId,
       environment: integrationConfig.pipedreamEnvironment,
     });
-    deletionPipedream = pipedream;
-    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream };
+    const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
+      env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
+      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
+    gmailLaunchRoutes = gmail.launchRoutes;
+    const pipedream = gmail.client;
+    deletionPipedream = legacyPipedream;
+    deletionNativeGmail = gmail.cleanup;
+    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
     const verifiedConnectedWebhook=process.env.ACCOUNT_DELETION_SECRET===undefined?undefined:
       createAccountDeletionIntegrationWebhookAdmission({db,pipedream,env:process.env});
     const webhookSecret = integrationConfig.pipedreamWebhookSecret;
@@ -672,8 +706,13 @@ async function startPlatformServerWithCleanup(
     };
 
     integrationRoutes = createIntegrationRoutes({
+      nativeMobileTarget,
       db: trustedPlatformDb,
       pipedream,
+      nativeGmail: gmail.oauth,
+      pipedreamGmailAttempts,
+      nativeGmailCleanup: gmail.cleanup,
+      nativeGmailEligible: gmail.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       resolveUserId: async (c) => {
@@ -684,8 +723,16 @@ async function startPlatformServerWithCleanup(
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
     internalIntegrationRoutes = createIntegrationRoutes({
+      nativeMobileTarget,
+      ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
       db: trustedPlatformDb,
+      googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
+        createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
+      nativeGmail: gmail.oauth,
+      pipedreamGmailAttempts,
+      nativeGmailCleanup: gmail.cleanup,
+      nativeGmailEligible: gmail.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       authorizeJevLabelCall: authorizeInternalJevLabels,
@@ -1210,7 +1257,7 @@ async function startPlatformServerWithCleanup(
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService;
   const accountDeletion = await createConfiguredAccountDeletionRuntime({
-    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, customMcp: deletionCustomMcp,
+    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, nativeGmail: deletionNativeGmail, customMcp: deletionCustomMcp,
   });
   registerCustomMcpStartupCleanup(async () => {
     accountDeletion?.stop();
@@ -1238,6 +1285,7 @@ async function startPlatformServerWithCleanup(
     clerkAuth,
     matrixProvisioner,
     integrationRoutes,
+    gmailLaunchRoutes,
     internalIntegrationRoutes,
     previewDriveIntegration,
     customMcpRoutes,
@@ -1348,8 +1396,9 @@ async function startPlatformServerWithCleanup(
           customMcpShutdown?.(),
           coreRepo.shutdown(),
         ]);
+        await integrationShutdown?.();
         posthogProcessErrors.dispose();
-        await shutdownPlatformApp(app);
+        await shutdownPlatformApp(app, googleQualifiedRuntime);
         await processPosthogErrorTracker.shutdown();
         sitesObjectStore?.destroy();
         await Promise.all([closePrimaryDb(), atsDb?.destroy()]);

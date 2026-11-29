@@ -1,19 +1,28 @@
-import { executeIntegrationAction } from "./action-execution.js";
-import { getErrorStatusCode, integrationActionFailure, integrationActionSuccess } from "./call-outcome.js";
-import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
-import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection, resolveManagedIntegrationCall } from "./connection-selection.js";
+import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import type { GoogleManagedRouteResolver } from '../google-data/runtime/profile-resolution.js';
+import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } from "./pipedream-attempts/routes.js";
+import { registerGoogleDataOwnerRoutes } from "../google-data/register-owner-routes.js";
+import { isNativeGmailAccount } from "./native-gmail/request.js";
+import { createNativeGmailConnectionRoutes } from "./native-gmail/connection-routes.js";
+import { createNativeGmailDisconnectRoutes } from "./native-gmail/disconnect-routes.js";
+import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gmail/routes.js";
+import type { GoogleCollectionAdmission } from "./collection-hook.js";
+import { createIntegrationCallHandler } from "./call-handler.js";
+import { getErrorStatusCode } from "./call-outcome.js";
 import { Hono, type Context } from "hono";
 import type { ServiceDefinition } from "./types.js";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { registerConnectedIntegrationWebhook, type VerifiedConnectedWebhookAdmission } from "./connected-webhook.js";
-import { listServices, getService, getServiceByPipedreamApp, getAction } from "./registry.js";
+import { listServices, getService, getServiceByPipedreamApp } from "./registry.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import type { PlatformDb } from "../platform-db.js";
 import { isScopedReadCatalogRequest, projectIntegrationCatalog } from "./catalog-projection.js";
 import { createIntegrationReadCallRoutes } from "./read-call.js";
 import { createJevLabelCallRoutes } from "./jev-label-call.js";
+import { connectedAccountMethod, projectConnectedAccount } from "./connection-projection.js";
 export { authorizeInternalJevLabels } from "./jev-label-call.js";
+export { createGoogleCollectionAdmissionForPlatform } from "../google-data/register-collection-admission.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas
@@ -27,25 +36,18 @@ export { authorizeInternalJevLabels } from "./jev-label-call.js";
 // label the patch endpoint would later reject. trim() strips whitespace
 // padding so a value of "    " (100 spaces) still counts as empty.
 const LabelField = z.string().trim().min(1).max(100);
-const MOBILE_INTEGRATIONS_REDIRECT_URI = "matrixos://integrations";
 
-const ConnectBodySchema = z.object({
+const connectBodySchema = (target?: NativeMobileTarget) => z.object({
   service: z.string().min(1),
   label: LabelField.optional(),
-  redirectUri: z.literal(MOBILE_INTEGRATIONS_REDIRECT_URI).optional(),
+  redirectUri: z.literal(nativeMobileTargetPolicy(target).integrationRedirectUri).optional(),
 });
 
 const LabelPatchSchema = z.object({
   label: LabelField,
 });
 
-const CallBodySchema = z.object({
-  service: z.string().min(1),
-  action: z.string().min(1),
-  label: LabelField.optional(),
-  connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
-  params: z.record(z.string(), z.unknown()).optional(),
-});
+
 
 // ---------------------------------------------------------------------------
 // Per-action param validation
@@ -129,7 +131,14 @@ export interface IntegrationBroadcast {
 }
 
 export interface IntegrationRoutesOpts {
+  nativeMobileTarget?: NativeMobileTarget;
+  resolveManagedRoute?: GoogleManagedRouteResolver;
+  googleCollection?: GoogleCollectionAdmission;
+  pipedreamGmailAttempts?: PipedreamGmailAttemptConfig;
   db: PlatformDb;
+  nativeGmail?: NativeGmailLifecycle;
+  nativeGmailCleanup?: Pick<NativeGmailLifecycle, "revoke">;
+  nativeGmailEligible?: (userId: string) => Promise<boolean>;
   pipedream: PipedreamConnectClient;
   webhookSecret: string;
   resolveUserId: (c: Context) => Promise<string | null>;
@@ -239,10 +248,18 @@ function createPendingLabelQueue() {
 }
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
+  const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
   const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
   const emit = broadcast ?? (() => {});
   const app = new Hono();
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker }));
+  registerGoogleDataOwnerRoutes(app, db, resolveUserId, { resolveManagedRoute: opts.resolveManagedRoute });
+  if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible }));
+  if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false) }));
+  if (!opts.nativeGmail && opts.nativeGmailCleanup) app.route("/", createNativeGmailDisconnectRoutes({ db, cleanup: opts.nativeGmailCleanup, resolveUserId, broadcast }));
+  if (opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
+    isEligible: opts.nativeGmailEligible ?? (async () => false),
+    config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
   app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
@@ -404,9 +421,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       ...await db.listConnectedServices(uid),
       ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
     ];
-    return c.json(services.map(({ id, service, account_label, account_email, scopes, status, connected_at, last_used_at }) => ({
-      id, service, account_label, account_email, scopes, status, connected_at, last_used_at,
-    })));
+    return c.json(services.map(projectConnectedAccount));
   });
 
   // -----------------------------------------------------------------------
@@ -486,7 +501,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         ...await db.listConnectedServices(uid),
         ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
       ];
-      return c.json({ synced, services });
+      return c.json({ synced, services: services.map(projectConnectedAccount) });
     } catch (err) {
       console.error("[integrations] Sync failed:", err instanceof Error ? err.message : err);
       return c.json({ error: "Failed to sync accounts" }, 502);
@@ -497,7 +512,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /connect -- initiate OAuth flow
   // -----------------------------------------------------------------------
 
-  app.post("/connect", bodyLimit({ maxSize: 4096 }), async (c) => {
+  // Shared connection router applies the body limit before selecting either method.
+  app.post("/connect", async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
@@ -568,183 +584,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /call -- proxy API call through Pipedream
   // -----------------------------------------------------------------------
 
-  app.post("/call", bodyLimit({ maxSize: 65536 }), async (c) => {
-    const uid = await requireUser(c);
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch (err: unknown) {
-      console.warn("[integrations] Invalid call JSON:", err instanceof Error ? err.message : String(err));
-      return c.json({ error: "Invalid JSON" }, 400);
-    }
-
-    const parsed = CallBodySchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request body", details: parsed.error.issues }, 400);
-    }
-
-    const { service, action, label, params, connectionId } = parsed.data;
-
-    const def = getService(service);
-    if (!def) {
-      return c.json({ error: `Unknown service: ${service}` }, 400);
-    }
-
-    const actionDef = getAction(service, action);
-    if (!actionDef) {
-      return c.json({ error: `Unknown action: ${action} for service ${service}` }, 400);
-    }
-
-    // Validate action params against the registry definition
-    const paramValidation = validateActionParams(actionDef, params);
-    if (!paramValidation.valid) {
-      return c.json({
-        error: formatActionParamValidationError(paramValidation),
-        missing: paramValidation.missing.length > 0 ? paramValidation.missing : undefined,
-        type_errors: paramValidation.typeErrors.length > 0 ? paramValidation.typeErrors : undefined,
-        value_errors: paramValidation.valueErrors?.length ? paramValidation.valueErrors : undefined,
-      }, 400);
-    }
-
-    if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
-      if (!mcpPresetBroker) return c.json({ error: "Integration service unavailable" }, 503);
-      try {
-        const selected = await resolveManagedIntegrationCall({ service, label, connectionId,
-          listConnections: () => mcpPresetBroker.listConnections(uid) });
-        if (selected.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
-        if (selected.kind === "denied") return c.json({ error: "Action not permitted" }, 403);
-        const data = await mcpPresetBroker.call({
-          userId: uid,
-          service: def,
-          actionId: action,
-          params,
-          ...(selected.kind === "found" ? { connectionId: selected.connectionId } : {}),
-        });
-        return c.json({ data, service, action });
-      } catch (err) {
-        if (err && typeof err === "object" && "code" in err
-          && err.code === "unsupported_granola_parameter"
-          && "parameter" in err
-          && ["folderId", "timeRange", "limit"].includes(String(err.parameter))) {
-          const parameter = String(err.parameter);
-          return c.json({
-            error: `Parameter ${parameter} is not supported by this connection`,
-            code: "unsupported_parameter",
-            parameter,
-          }, 400);
-        }
-        // The organization blocks this server or action for the member (spec 2691).
-        if (err && typeof err === "object" && "code" in err && err.code === "org_policy_denied") {
-          return c.json({ error: "Action not permitted" }, 403);
-        }
-        console.error("[integrations] MCP preset call failed:", err instanceof Error ? err.message : String(err));
-        return c.json({ error: "Integration call failed" }, 502);
-      }
-    }
-
-    // Find the user's active connection for this service. On cache miss
-    // (no row in local DB), pull the authoritative list from Pipedream and
-    // upsert any new accounts -- this fixes the "just connected via chat, no
-    // webhook available in local dev" flow where the OAuth completes at
-    // Pipedream but the webhook never reaches the gateway. Without this
-    // retry, the agent saw "not connected" forever and looped on new connect
-    // links.
-    const connections = await db.listConnectedServices(uid);
-    let selection = resolveIntegrationConnection(connections, service, label);
-    if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
-    let connection = selection.kind === "found" ? selection.connection : undefined;
-    // A bot's saved grant names a specific row. Never sync/reselect a missing
-    // row, because the same label may now belong to a different account.
-    if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
-
-    if (!connection) {
-      try {
-        const extId = await getOrCreateExternalId(uid);
-        const pdAccounts = await pipedream.listAccounts(extId);
-        const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
-        const newAccounts = pdAccounts.flatMap(acc => {
-          const matchedService = getServiceByPipedreamApp(acc.app);
-          return !existingPdIds.has(acc.id) && matchedService ? [{ ...acc, serviceId: matchedService.id }] : [];
-        });
-        if (newAccounts.length > 0) {
-          await Promise.all(
-            newAccounts.map(async (acc) => {
-              const pendingKey = `${extId}:${acc.app}`;
-              const explicitLabel = consumePendingLabel(pendingKey);
-              const lbl = explicitLabel ?? acc.serviceId;
-              const resolvedEmail = acc.email
-                ?? (await resolveAccountEmail(pipedream, extId, acc.id, acc.serviceId));
-              const row = await db.connectService({
-                userId: uid,
-                service: acc.serviceId,
-                pipedreamAccountId: acc.id,
-                accountLabel: lbl,
-                accountEmail: resolvedEmail,
-                scopes: [],
-              });
-              await applyExplicitReconnectLabel(row, explicitLabel);
-              if (row.inserted) {
-                emit({ type: "integration:connected", service: row.service, accountLabel: lbl });
-              }
-            }),
-          );
-          // Re-read after the upserts and retry the lookup.
-          const refreshed = await db.listConnectedServices(uid);
-          selection = resolveIntegrationConnection(refreshed, service, label);
-          if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
-          connection = selection.kind === "found" ? selection.connection : undefined;
-        }
-      } catch (err) {
-        // Sync-on-miss is best-effort. If Pipedream is down or the listAccounts
-        // call fails, fall through to the normal "not connected" response
-        // instead of 500'ing the request. The error is logged for debugging.
-        console.warn(
-          `[integrations] sync-on-miss failed for ${service}:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-
-    if (!connection) {
-      if (label) {
-        const available = connections
-          .filter((s) => s.service === service)
-          .map((s) => s.account_label);
-        return c.json({
-          error: `No ${service} account with label "${label}"`,
-          available_labels: available.length > 0 ? available : undefined,
-          connect_hint: available.length === 0
-            ? `Use POST /api/integrations/connect with { "service": "${service}" } to connect it first.`
-            : undefined,
-        }, available.length > 0 ? 400 : 404);
-      }
-      return c.json({
-        error: `Service ${service} is not connected`,
-        connect_hint: `Use POST /api/integrations/connect with { "service": "${service}" } to connect it first.`,
-      }, 404);
-    }
-
-    const externalId = await getOrCreateExternalId(uid);
-
-    try {
-      const { data, summary } = await executeIntegrationAction({
-        pipedream,
-        externalUserId: externalId,
-        connection,
-        def,
-        actionDef,
-        serviceId: service,
-        actionId: action,
-        params,
-      });
-
-      return integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, summary });
-    } catch (err: unknown) {
-      return integrationActionFailure(c, err, service, action);
-    }
-  });
+  app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
+    db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
+    applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection,
+  }));
 
   // -----------------------------------------------------------------------
   // GET /:id/status -- check connection health
@@ -760,6 +603,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
 
+    const connectionMethod = connectedAccountMethod(result);
     return c.json({
       id: result.id,
       service: result.service,
@@ -767,6 +611,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       account_label: result.account_label,
       connected_at: result.connected_at,
       last_used_at: result.last_used_at,
+      ...(connectionMethod ? { connection_method: connectionMethod } : {}),
     });
   });
 
@@ -872,6 +717,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
+
+    // Enabled native refresh is handled above; rollback must not report a fake refresh.
+    if (isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);
 
     // Pipedream handles token refresh automatically.
     // We update status to active in case it was marked expired.

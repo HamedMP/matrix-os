@@ -1,4 +1,7 @@
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
+import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
+import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
 import { readAuthShellRequestBody, resolveAuthShellBrowserHost } from "./auth-shell-request.js";
 import { whatsappPrimaryHandoffResponse } from "./whatsapp/primary-handoff.js";
 import {
@@ -7,6 +10,7 @@ import {
 } from "./preview-terminal-access.js";
 import { randomBytes } from 'node:crypto';
 import { authenticatedApprovalProxyProofs } from './owner-approval-proofs.js';
+import { setGmailHostedConsentProof } from './gmail-hosted-revocation-proof.js';
 import type { BrowserApprovalMachineLookup } from './browser-approval-machine-lookup.js';
 import type { BrowserApprovalPolicy } from './browser-dev-approval-policy.js';
 export { authenticatedApprovalProxyProof } from './canonical-owner-approval-proxy.js';
@@ -244,6 +248,7 @@ function platformRuntimeShellUnavailableResponse(
 }
 
 export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlewareOpts): MiddlewareHandler {
+  const pilotCohortPolicy = loadPilotCohortPolicy(opts.appEnv);
   const {
     db,
     docker,
@@ -498,9 +503,11 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       return next();
     }
     const isPublicIntegrationPath =
+      isGmailOAuthCallback(c.req.method, reqPath) || isGmailPipedreamCallback(c.req.method, reqPath) ||
       reqPath === '/api/integrations/available' ||
       reqPath.startsWith('/api/integrations/webhook/');
     const isIntegrationPath =
+      reqPath === '/auth/gmail' ||
       reqPath === '/api/integrations' || reqPath.startsWith('/api/integrations/');
     const isCustomMcpPath =
       reqPath === '/api/mcp-servers' || reqPath.startsWith('/api/mcp-servers/');
@@ -669,6 +676,15 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         };
       }
     }
+    const pilotAppCapability = pilotCohortPolicy.status === 'enabled' && identity?.source === 'mobile-session'
+      && isPilotAppCapabilityRequest(c.req.method, path, c.req.url, cookieHeader);
+    if (pilotCohortPolicy.status !== 'disabled' && identity
+      && !pilotAppCapability
+      && !(explicitVmRoute && explicitVmRouteHasCredentiallessCapability && identity.source === 'static-route')
+      && !isPilotCohortMember(pilotCohortPolicy, identity.userId)) {
+      applyNoStoreHeaders(c);
+      return c.json({ error: 'Access unavailable' }, pilotCohortPolicy.status === 'invalid' ? 503 : 403);
+    }
     const isCookieRoutedShellAsset = Boolean(
       identity &&
       requestedRouteHandle &&
@@ -750,6 +766,11 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         applyNoStoreHeaders(c);
         return c.text('Matrix OS computer unavailable', 404);
       }
+      if (pilotCohortPolicy.status === 'enabled' && !identity.userId
+        && !isPilotCohortMember(pilotCohortPolicy, machine.clerkUserId)) {
+        applyNoStoreHeaders(c);
+        return c.json({ error: 'Access unavailable' }, 403);
+      }
       const entitlement = await getRuntimeEntitlementDecisionForUser(
         db,
         machine.clerkUserId,
@@ -815,6 +836,9 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         method: c.req.method, path: explicitVmRoute.upstreamPath, machine, identity, platformSecret });
       if (turnProof && typeof turnProof === 'object') return c.json({ error: 'Turn request unavailable' }, turnProof.status);
       const headers = buildForwardedProxyHeaders(c.req.header());
+      const consentError = await setGmailHostedConsentProof(headers, { request: c.req.raw, path: explicitVmRoute.upstreamPath,
+        forwardedQuery: qs, target: machine, identity, secret: platformSecret });
+      if (consentError) return c.json({ error: 'Gmail consent request unavailable' }, consentError.status);
       for (const proof of approvalProof) headers.set(browserApprovalProofHeader(proof), proof);
       if (typeof turnProof === 'string') headers.set(PREVIEW_DRIVE_TURN_PROOF_HEADER, turnProof);
       const rawCookie = c.req.header('cookie');
@@ -932,6 +956,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     if (runningMachine) {
       runtimeSlot = runningMachine.runtimeSlot;
     }
+    if (pilotAppCapability && runningMachine && !isPilotCohortMember(pilotCohortPolicy, runningMachine.clerkUserId)) {
+      applyNoStoreHeaders(c);
+      return c.json({ error: 'Access unavailable' }, 403);
+    }
     if ((runningMachine && !canRouteMachineOnPreviewHost(host, runningMachine))
       || (requestedActiveMachine && !canRouteMachineOnPreviewHost(host, requestedActiveMachine))) {
       applyNoStoreHeaders(c);
@@ -1022,7 +1050,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         headers.set('accept-encoding', 'identity');
         // No `connection: close`: the customer VPS pool reuses warm TLS connections.
       }
-      if (platformSecret) {
+      if (platformSecret && !pilotAppCapability) {
         headers.set('authorization', `Bearer ${buildPlatformVerificationToken(runningMachine.handle, platformSecret)}`);
         const platformUserId =
           identity.source === 'static-route' ? runningMachine.clerkUserId : identity.userId;
@@ -1192,6 +1220,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
 
     const record = await getContainer(db, identity.handle);
     if (!record) return c.html(getNoContainerPage());
+    if (pilotAppCapability && !isPilotCohortMember(pilotCohortPolicy, record.clerkUserId)) {
+      applyNoStoreHeaders(c);
+      return c.json({ error: 'Access unavailable' }, 403);
+    }
 
     if (!entitlement.runtimeProxyAllowed) {
       const recovery = await maybeServeBillingRecoveryShell(c, host, identity, path);
@@ -1260,7 +1292,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       headers.set('accept-encoding', 'identity');
       headers.set('connection', 'close');
     }
-    if (platformSecret && isAppDomain) {
+    if (platformSecret && isAppDomain && !pilotAppCapability) {
       headers.set('authorization', `Bearer ${buildPlatformVerificationToken(record.handle, platformSecret)}`);
       const platformUserId =
         identity.source === 'static-route' ? record.clerkUserId : identity.userId;
