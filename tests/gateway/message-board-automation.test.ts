@@ -444,3 +444,39 @@ describe("board push notifications", () => {
     }
   });
 });
+
+describe("watcher replay after a backlog", () => {
+  let db: Kysely<MessageBoardDatabase>;
+  let runtime: MessageBoardRuntime;
+  beforeEach(async () => {
+    const pglite = await createTestPGlite();
+    db = new Kysely<MessageBoardDatabase>({ dialect: pglite.dialect });
+    runtime = await startMessageBoardRuntime(db, { timers: false });
+  });
+  afterEach(async () => {
+    runtime.close();
+    await db.destroy();
+  });
+
+  // Fault detected (review): a live post moved saved progress past an unread backlog, so replay skipped it for good.
+  it("still replays a backlog after a newer post was matched live", async () => {
+    const started: Array<{ task: string }> = [];
+    runtime.configureAutomation({ actions: { start: async (input) => { started.push(input as never); } } });
+    await runtime.watchers.create(owner, undefined, { name: "backlog", tail: { channel: "dev", label: "kind=bug" }, action: { kind: "start", template: "fixer" } });
+    runtime.watchers.start();
+    await runtime.watchers.sweep(); // saves where matching starts
+    runtime.watchers.stop();
+    // A backlog of more than two replay pages, committed while matching was down, ending in a match.
+    for (let index = 0; index < 450; index += 1) {
+      const filler: BoardCaller = { ...agent, actor: { ...agentActor, id: `agent:tws_1.fill${index % 30}` } };
+      await runtime.service.post(filler, undefined, { channel: "dev", text: `filler ${index}` });
+    }
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Missed target", labels: { kind: "bug" } });
+    runtime.watchers.start(); // replays the first page in the background
+    await runtime.service.post(agent, undefined, { channel: "dev", text: "Live target", labels: { kind: "bug" } });
+    await runtime.watchers.idle();
+    for (let pass = 0; pass < 3; pass += 1) await runtime.watchers.sweep();
+    expect(started.map((input) => input.task.split("\n")[1]).sort()).toEqual(["Live target", "Missed target"]);
+  }, 120_000);
+
+});

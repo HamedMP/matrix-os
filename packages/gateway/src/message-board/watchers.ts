@@ -182,7 +182,17 @@ export class BoardWatcherService {
   private async handleEvent(ownerId: string, event: BoardEvent): Promise<void> {
     const board = await this.board.resolveBoard(ownerId, event.board);
     await this.matchEvent(ownerId, board, event);
-    await this.recordProgress(ownerId, board.id, event.cursor);
+    await this.advanceLiveProgress(board.id, event.cursor);
+  }
+
+  /**
+   * Live matching moves saved progress only when it is the very next event:
+   * with a replay backlog pending, progress stays for `catchUp`, which skips
+   * the posts live matching already admitted (runs are keyed by cursor).
+   */
+  private async advanceLiveProgress(boardId: string, cursor: string): Promise<void> {
+    await this.board.db.updateTable("board_watcher_progress").set({ cursor, updated_at: this.board.clock() })
+      .where("board_id", "=", boardId).where("cursor", "=", String(BigInt(cursor) - 1n) as never).execute();
   }
 
   /** Remembers the newest cursor matched, so a restart or a full queue replays from there. */
