@@ -87,10 +87,10 @@ const SCHEMA = `Reply with exactly one JSON object and nothing else. Pick one "i
 
 {"intent":"agenda","window":WINDOW}
   What is on the calendar. Example: "what is on tomorrow".
-{"intent":"find_slots","attendees":[PEOPLE],"attendeesFromEvent":"eN"|null,"durationMinutes":N|null,"window":WINDOW|null,"count":N|null}
-  When people are free. Example: "when are we all free this week", "find a two-hour window before Friday".
-{"intent":"propose_times","title":"...","attendees":[PEOPLE],"attendeesFromEvent":"eN"|null,"durationMinutes":N|null,"window":WINDOW|null,"count":N|null}
-  Suggest several times for a meeting to put on the calendar.
+{"intent":"find_slots","attendees":[PEOPLE],"attendeesFromEvent":"eN"|null,"time":"HH:MM"|null,"durationMinutes":N|null,"window":WINDOW|null,"count":N|null}
+  When people are free. Example: "when are we all free this week", "find a two-hour window before Friday". Give "time" only when the owner names a time of day ("free at 2pm this week" is "14:00").
+{"intent":"propose_times","title":"...","attendees":[PEOPLE],"attendeesFromEvent":"eN"|null,"time":"HH:MM"|null,"durationMinutes":N|null,"window":WINDOW|null,"count":N|null}
+  Suggest several times for a meeting to put on the calendar. Give "time" only when the owner names a time of day.
 {"intent":"draft_event","title":"...","date":DAY|null,"time":"HH:MM"|null,"durationMinutes":N|null,"window":WINDOW|null,"attendees":[PEOPLE],"attendeesFromEvent":"eN"|null,"recurrence":RECURRENCE|null,"location":"","description":"","onlineMeeting":false}
   Set up one new event or series. Example: "set up a weekly closing call with the deal team until the 30th".
 {"intent":"reschedule","event":"eN","date":DAY|null,"time":"HH:MM"|null,"window":WINDOW|null,"count":N|null,"durationMinutes":N|null,"attendees":[PEOPLE]}

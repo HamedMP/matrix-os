@@ -120,7 +120,7 @@ async function agenda(intent: AgendaIntent, { context, deps }: ExecuteOptions): 
 async function slotsFor(
   intent: FindSlotsIntent | ProposeTimesIntent,
   options: ExecuteOptions,
-): Promise<{ window: ResolvedWindow; addresses: string[]; duration: number; count: number; slots: CalendarAgentAnswer["slots"]; notes: string[]; failed: boolean } | null> {
+): Promise<{ window: ResolvedWindow; addresses: string[]; duration: number; count: number; minute: number | null; slots: CalendarAgentAnswer["slots"]; notes: string[]; failed: boolean } | null> {
   const { context, deps } = options;
   const chosen = windowFor(intent.window, DEFAULT_SEARCH, context, true);
   if (!chosen) return null;
@@ -132,9 +132,13 @@ async function slotsFor(
   const addresses = assistant ? assistant.addresses : people.addresses;
   const duration = intent.durationMinutes ?? context.defaultDurationMinutes;
   const count = intent.count ?? DEFAULT_SLOT_COUNT;
-  const result = await searchAvailability({ addresses, window, durationMinutes: duration, count }, context, deps);
+  // A named time of day is kept: every offered time starts then, never at another time.
+  const minute = parseWallTime(intent.time);
+  const result = minute !== null
+    ? await searchAtTime({ addresses, window, minuteOfDay: minute, lengthMs: duration * MS_PER_MINUTE, count }, context, deps)
+    : await searchAvailability({ addresses, window, durationMinutes: duration, count }, context, deps);
   const notes = [...chosen.notes, ...peopleNotes(people, intent), ...leftOutNote(assistant?.leftOut ?? 0), ...result.notes];
-  return { window, addresses, duration, count, slots: result.slots, notes, failed: result.failed };
+  return { window, addresses, duration, count, minute, slots: result.slots, notes, failed: result.failed };
 }
 
 async function findSlotsAnswer(intent: FindSlotsIntent, options: ExecuteOptions): Promise<CalendarAgentAnswer> {
@@ -143,9 +147,10 @@ async function findSlotsAnswer(intent: FindSlotsIntent, options: ExecuteOptions)
   if (found.failed) return blank("error", "Could not read your calendar. Try again.", found.notes);
   const who = found.addresses.length > 0 ? `you and ${plural(found.addresses.length, "other person", "other people")} are` : "you are";
   const label = windowLabel(found.window, options.context.timeZone);
+  const at = found.minute !== null ? ` at ${clockLabel(found.minute)}` : "";
   const text = found.slots.length === 0
-    ? `No ${durationLabel(found.duration)} slot where ${who} free in working hours, ${label}.`
-    : `${firstOf(found.slots.length, found.count, "time")} when ${who} free for ${durationLabel(found.duration)}, ${label}.`;
+    ? `No ${durationLabel(found.duration)} slot where ${who} free${at || " in working hours"}, ${label}.`
+    : `${firstOf(found.slots.length, found.count, "time")} when ${who} free for ${durationLabel(found.duration)}${at}, ${label}.`;
   return { kind: "slots", text, notes: found.notes, events: [], slots: found.slots, window: found.window, attendees: found.addresses };
 }
 
@@ -164,7 +169,7 @@ async function proposeAnswer(intent: ProposeTimesIntent, options: ExecuteOptions
     timeZone: options.context.timeZone,
   })), "agent");
   const text = proposals.length === 0
-    ? `No free ${durationLabel(found.duration)} slot to suggest, ${windowLabel(found.window, options.context.timeZone)}.`
+    ? `No free ${durationLabel(found.duration)} slot to suggest${found.minute !== null ? ` at ${clockLabel(found.minute)}` : ""}, ${windowLabel(found.window, options.context.timeZone)}.`
     : `${plural(proposals.length, "suggested time")} for ${intent.title ? `"${intent.title}"` : "the meeting"} on your calendar. Pick one to open a draft. ${NOTHING_SENT}`;
   return { kind: "proposals", text, notes: found.notes, events: [], slots: found.slots, window: found.window, proposals };
 }

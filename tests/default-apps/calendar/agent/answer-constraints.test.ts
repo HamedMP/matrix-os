@@ -114,3 +114,44 @@ describe("calendar agent: a window cut to the longest search says so", () => {
     expect(answer.notes).toEqual([]);
   });
 });
+
+describe("calendar agent: free times at a time of day the owner named", () => {
+  // Outcome: "when am I free at 14:00 next week" offers only times starting at 14:00, for both a free-time
+  // question and suggested times for a meeting.
+  // Fault: the time was dropped from the reply, so the search ran over all working hours and offered 09:00.
+  const atTwo: Array<[string, Record<string, unknown>]> = [
+    ["find_slots", { intent: "find_slots", attendees: ["ana@example.com"], durationMinutes: 60, time: "14:00", window: NEXT_WEEK_REF }],
+    ["propose_times", { intent: "propose_times", title: "Plan", attendees: ["ana@example.com"], durationMinutes: 60, time: "14:00", window: NEXT_WEEK_REF }],
+  ];
+  for (const [name, reply] of atTwo) {
+    it(`${name} offers only that time of day`, async () => {
+      const { deps, context } = setup(JSON.stringify(reply));
+      const answer = await runCalendarAgent(`${name} at 14:00 next week`, context, deps);
+      expect(answer.kind).toBe(name === "find_slots" ? "slots" : "proposals");
+      expect(answer.slots.length).toBeGreaterThan(0);
+      for (const slot of answer.slots) {
+        expect(slot.start.slice(11, 16)).toBe("14:00");
+        expect(instantToMs(slot.end) - instantToMs(slot.start)).toBe(60 * 60_000);
+        expect(instantToMs(slot.start)).toBeGreaterThanOrEqual(NEXT_WEEK.start);
+        expect(instantToMs(slot.end)).toBeLessThanOrEqual(NEXT_WEEK.end);
+      }
+      if (answer.kind === "proposals") {
+        expect(answer.proposals.map((proposal) => proposal.start.slice(11, 16))).toEqual(answer.slots.map(() => "14:00"));
+      }
+    });
+  }
+
+  // Outcome: a time of day the agent cannot read is asked about; nothing is searched with another time.
+  it("asks about a time it cannot read and searches nothing", async () => {
+    for (const intent of ["find_slots", "propose_times"]) {
+      for (const time of ["25:00", 930]) {
+        const { deps, context, provider } = setup(JSON.stringify({ intent, title: "Plan", time, window: NEXT_WEEK_REF }));
+        const answer = await runCalendarAgent(`${intent} at a bad time`, context, deps);
+        expect(answer.kind, `${intent} ${time}`).toBe("clarify");
+        expect(answer.text).toContain("I could not read the time.");
+        expect(provider.callsTo("listEvents")).toHaveLength(0);
+        expect(provider.callsTo("getFreeBusy")).toHaveLength(0);
+      }
+    }
+  });
+});

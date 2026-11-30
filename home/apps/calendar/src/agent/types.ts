@@ -94,6 +94,8 @@ export interface AgendaIntent extends UnsupportedRef {
 
 export interface FindSlotsIntent extends PeopleRef, UnsupportedRef {
   type: "find_slots";
+  /** Wall-clock `HH:MM` in the owner's zone every offered time starts at, or null for any time in working hours. */
+  time: string | null;
   durationMinutes: number | null;
   window: WindowRef | null;
   count: number | null;
@@ -102,6 +104,8 @@ export interface FindSlotsIntent extends PeopleRef, UnsupportedRef {
 export interface ProposeTimesIntent extends PeopleRef, UnsupportedRef {
   type: "propose_times";
   title: string;
+  /** Wall-clock `HH:MM` in the owner's zone every suggested time starts at, or null for any time in working hours. */
+  time: string | null;
   durationMinutes: number | null;
   window: WindowRef | null;
   count: number | null;

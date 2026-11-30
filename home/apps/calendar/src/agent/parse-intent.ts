@@ -244,6 +244,7 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
       return withUnsupported({
         type: "find_slots",
         ...people(value, aliases, unsupported),
+        time: wallTime(value.time, unsupported),
         durationMinutes: duration(value.durationMinutes, unsupported),
         window: windowRef(value.window, unsupported),
         count: count(value.count, unsupported),
@@ -253,6 +254,7 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
         type: "propose_times",
         title: cleanText(value.title, MAX_TITLE_LENGTH),
         ...people(value, aliases, unsupported),
+        time: wallTime(value.time, unsupported),
         durationMinutes: duration(value.durationMinutes, unsupported),
         window: windowRef(value.window, unsupported),
         count: count(value.count, unsupported),
