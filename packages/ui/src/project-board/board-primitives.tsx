@@ -146,7 +146,7 @@ export function ActorAvatar({ members, actor, size = 20 }: { members: readonly B
       style={{ width: size, height: size, ...tone.border }} />;
   }
   const name = actorName(members, actor);
-  if (actor.startsWith("agent:") || actor.startsWith("system:")) {
+  if (actor.startsWith("agent:") || actor.startsWith("system:") || actor.startsWith("factory:")) {
     return <span role="img" aria-label={name} title={name} className="grid shrink-0 place-items-center rounded-full" style={style}>
       <Bot size={Math.round(size * 0.6)} aria-hidden />
     </span>;
