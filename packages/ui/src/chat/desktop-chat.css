@@ -62,9 +62,6 @@
 .chat-lifecycle-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-lifecycle-toast button { flex-shrink: 0; }
 .chat-lifecycle-toast .matrix-btn, .chat-lifecycle-toast button { color: inherit!important; padding: 0; background: transparent!important; font-size: inherit; font-weight: 400; }
-.chat-archive-nav-footer { flex-shrink: 0; padding: 8px 10px 0; border-top: 1px solid var(--chat-line); }
-.chat-archive-nav-row.matrix-btn { width: 100%; height: 32px; justify-content: flex-start; gap: 10px; padding: 0 10px; border-radius: 8px; font: inherit; font-weight: 400; }
-.chat-archive-nav-row[aria-current="page"] { background: var(--chat-fill); }
 @media (max-width: 800px) { .chat-archive-page { padding: 28px 24px; } .chat-archive-header { align-items: stretch; flex-direction: column; gap: 16px; } .chat-archive-search { width: 100%; } }
 .chat-search-design { border-radius: 12px; overflow: hidden; }
 .chat-search-filters { display: flex; gap: 6px; padding: 10px 16px 2px; }

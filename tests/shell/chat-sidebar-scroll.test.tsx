@@ -30,15 +30,18 @@ it("lets the Web Chat sidebar list shrink below its content so it scrolls", () =
   expect(list.className.split(/\s+/)).toContain("min-h-0");
 });
 
-it("opens archived chats from a permanent row outside the scrolling web sidebar list", async () => {
+it("opens the archive screen from a collapsed category immediately below Done", async () => {
   const archiveClient = { list: vi.fn(async()=>({items:[]})), search: vi.fn(async()=>({items:[]})), updateLifecycle: vi.fn(), delete: vi.fn() };
   render(<ChatApp messages={[]} busy={false} connected conversations={[]} archiveClient={archiveClient}
     onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()} />);
-  const link = screen.getByRole("button",{name:"Archived chats",exact:true});
+  const link = screen.getByRole("button",{name:"Archived",exact:true});
   expect(link.closest("aside")).not.toBeNull();
-  expect(link.closest("[data-slot=scroll-area]")).toBeNull();
+  expect(link.closest("[data-slot=scroll-area]")).not.toBeNull();
+  expect(link.getAttribute("aria-expanded")).toBe("false");
+  expect(link.closest("section")?.previousElementSibling?.querySelector('button')?.getAttribute("aria-label")).toBe("Done");
   fireEvent.click(link);
   expect(await screen.findByRole("heading",{name:"Archived chats"})).toBeTruthy();
   expect(link.getAttribute("aria-current")).toBe("page");
+  expect(link.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("dialog",{name:"Search chats"})).toBeNull();
 });

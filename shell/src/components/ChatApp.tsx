@@ -8,7 +8,7 @@ import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { ArchivedChatsPage, ChatArchiveNavRow, type ChatArchiveClient } from "@matrix-os/ui";
+import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -764,6 +764,10 @@ function ChatAppContent({
                 <OrganizationDrivesNav chats={sourceConversations} client={agentClient} onNewChat={startAgentChat} onSelectChat={onSwitchConversation} activeChatId={sessionId}/></>}
               attention={botSummaries.conversations.some(bot => bot.pendingApprovalCount > 0) ? <WebBotAttention heading={false} conversations={botSummaries.conversations} onOpen={onSwitchConversation}/> : undefined}
               renderRow={renderRailRow}/>
+            {!mobile ? <ChatRailSection label="Archived" count={0} expanded={false} active={archivesOpen} disabled={!archiveClient || !connected} onExpandedChange={() => {
+              if (isCurrentAuthority && !isCurrentAuthority()) return;
+              setSearchOpen(false); agentsNavigation?.close(); setArchivesOpen(true);
+            }}>{null}</ChatRailSection> : null}
             {ordinaryConversations.length === 0 && !botSummaries.loading && (
               <div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
                 <span className="inline-flex size-9 items-center justify-center rounded-full bg-foreground/5 text-muted-foreground/60">
@@ -774,10 +778,6 @@ function ChatAppContent({
             )}</>}
           </div>
         </ScrollArea>
-        {!mobile ? <ChatArchiveNavRow active={archivesOpen} disabled={!archiveClient || !connected} onSelect={() => {
-          if (isCurrentAuthority && !isCurrentAuthority()) return;
-          setSearchOpen(false); agentsNavigation?.close(); setArchivesOpen(true);
-        }}/> : null}
         <DeleteChatDialog {...deleteChat.dialog} />
       </aside></ChatRailOrderContext.Provider>
 

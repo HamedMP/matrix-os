@@ -27,6 +27,7 @@
 .work-rail-section-toggle { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 10px; border-radius: 8px; font-size: 11px; line-height: 14.3px; font-weight: 500; text-transform: uppercase; letter-spacing: .44px; color: var(--matrix-chat-rail-muted); }
 .work-rail-section-heading:hover .work-rail-section-toggle,
 .work-rail-section-heading:focus-within .work-rail-section-toggle { background: var(--matrix-chat-rail-hover); }
+.work-rail-section-toggle[aria-current="page"] { background: var(--matrix-chat-rail-hover); }
 .work-rail-section-disclosure { display: grid; place-items: center; width: 11px; height: 11px; flex: 0 0 11px; opacity: 0; pointer-events: none; }
 .work-rail-section-heading:hover .work-rail-section-disclosure,
 .work-rail-section-heading:focus-within .work-rail-section-disclosure { opacity: 1; }

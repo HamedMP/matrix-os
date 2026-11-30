@@ -1,4 +1,4 @@
-import { Button, ChatArchiveFeedback, ChatArchiveNavRow, archiveRestoreLocation } from "@matrix-os/ui";
+import { Button, ChatArchiveFeedback, archiveRestoreLocation } from "@matrix-os/ui";
 import { ChatSourceFilterMenu } from "@matrix-os/ui";
 import { filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
@@ -47,6 +47,7 @@ import { SharedWithMeRailRow } from "./work-rail/SharedWithMeRailRow";
 import { partitionSharedProjects, useSharedProjects } from "./work-rail/SharedWorkRailProjects";
 export { SharedWithMeRailRow } from "./work-rail/SharedWithMeRailRow";
 import { WorkRailGroups, type WorkRailSectionKey } from "./work-rail/WorkRailGroups";
+import { WorkRailSection } from "./work-rail/WorkRailSection";
 import { WorkRailSearchDialog } from "./WorkRailSearchDialog";
 import { useWorkArchiveNavigation } from "./WorkSurfaceRuntime";
 import type { CanonicalChatTitleProjection } from "./WorkSurfaceRuntime";
@@ -686,6 +687,7 @@ export function WorkRail({
         onOpenBotChat={onOpenBotChat ? (chatId) => { if (!authorityCurrent()) return; invalidateSelection(); agentsNavigation?.close(); onOpenBotChat(chatId); } : undefined}
         revealSharedProjectRequest={sharedProjectRevealRequest}
         organizationDrives={<OrganizationDrivesRail active={active} chats={sourceRecords} client={client?.agents} onNewChat={onStartAgentChat ? (text, resources) => { invalidateSelection(); if (resources) onStartAgentChat(text, resources); else onStartAgentChat(text); } : undefined} onSelectChat={onSelectChat} activeChatId={activeChatId} />} />
+      <WorkRailSection label="Archived" expanded={false} active={Boolean(archiveNavigation?.open)} disabled={!client || !authorityReady} onToggle={openArchivedList}>{null}</WorkRailSection>
       </>}
         {status === "loading" && records.length === 0 ? (
           <p role="status" className="px-2 py-3 text-xs" style={{ color: "var(--text-tertiary)" }}>Loading chats…</p>
@@ -708,7 +710,6 @@ export function WorkRail({
         ) : null}
         {archiveError ? <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{archiveError}</p> : null}
       </WorkRailScrollArea>
-      <ChatArchiveNavRow active={Boolean(archiveNavigation?.open)} disabled={!client || !authorityReady} onSelect={openArchivedList}/>
       <ChatArchiveFeedback notice={archiveUndo} enabled={searchShortcutActive && authorityReady && !searchOpen}
         busy={archiveUndoPending} error={archiveError} onUndo={() => { void undoArchive(); }} onViewArchived={openArchivedList}/>
       <DeleteConversationDialog

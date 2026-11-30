@@ -51,18 +51,21 @@ it("anchors the archive notice inside its Chat window, outside the clipped sideb
   expect(getComputedStyle(notice).position).toBe("absolute");
 });
 
-it("opens archived chats directly from the permanent sidebar footer", async () => {
+it("opens the archive screen from the collapsed category immediately below Done", async () => {
   const client = { list: vi.fn(async()=>({items:[]})) } as unknown as CanonicalChatClient;
   render(<WorkArchiveProvider><div data-chat-notification-host>
     <WorkRail client={client} projects={[]} active {...actions}/>
     <WorkArchiveOutlet client={client} projects={[]}><p>Main chat</p></WorkArchiveOutlet>
   </div></WorkArchiveProvider>);
-  const link = await screen.findByRole("button",{name:"Archived chats",exact:true});
-  expect(link.closest('[data-testid="work-rail-scroll"]')).toBeNull();
+  const link = await screen.findByRole("button",{name:"Archived",exact:true});
+  expect(link.closest('[data-testid="work-rail-scroll"]')).not.toBeNull();
+  expect(link.getAttribute("aria-expanded")).toBe("false");
+  expect(link.closest("section")?.previousElementSibling?.querySelector('button')?.getAttribute("aria-label")).toBe("Done");
   expect(screen.queryByRole("button",{name:"View archived"})).toBeNull();
   fireEvent.click(link);
   expect(await screen.findByRole("heading",{name:"Archived chats"})).toBeTruthy();
   expect(link.getAttribute("aria-current")).toBe("page");
+  expect(link.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("dialog",{name:"Search chats"})).toBeNull();
 });
 
