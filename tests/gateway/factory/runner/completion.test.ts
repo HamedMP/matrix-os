@@ -7,9 +7,7 @@ import {
   IDLE_NUDGE_AFTER_MS, NUDGE_TEXT, readStageResult, startStageMonitor,
 } from "../../../../packages/gateway/src/factory/runner/completion.js";
 import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
-
 const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
-
 function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: string }) {
   let t = 0;
   const sent: string[] = [];
@@ -27,7 +25,6 @@ function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: stri
     time: () => t,
   };
 }
-
 const base = { ref: REF, maxTurns: 2, stallMinutes: 15, maxStageMinutes: 120, pollMs: 1_000 };
 describe("stage monitor", () => {
   it("completes only when done is called", async () => {
