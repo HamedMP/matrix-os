@@ -2,7 +2,8 @@
  * Always listening (spec 2730): board change signals schedule a reconcile soon (debounced), and a tick runs every `listen.reconcileSeconds` (the
  * smallest of the served factories, 10 s to 5 min). Each tick: expire questions, re-probe employees still provisioning, reconcile active runs
  * with their cards and budgets, resend undelivered answers, repair idle runs, resend due dispatch retries, dispatch queued stages, then claim
- * eligible cards. Ship gates are polled every 2 minutes. Ticks never overlap; timers are cleared on stop.
+ * eligible cards. Ship gates are polled every 2 minutes. Ticks never overlap; employee probes run beside them (one batch at a time) so a slow
+ * wake never delays run checks.
  */
 import type { RunRow } from "../store/repository.js";
 import { redeliverAnswers, repostQuestions } from "./answers.js";
@@ -39,6 +40,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
   let signalTimer: ReturnType<typeof setTimeout> | null = null;
   let subscription: { dispose(): void } | null = null;
   let running: Promise<void> | null = null;
+  let probing: Promise<void> | null = null;
   let again = false;
   let stopped = true;
   let ticks = 0;
@@ -73,7 +75,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
 
   async function tickOnce(): Promise<void> {
     await expireQuestions();
-    await deps.probeProvisioning?.().catch((error: unknown) => ctx.log("employee status probes failed", error));
+    probing ??= deps.probeProvisioning?.().catch((error: unknown) => ctx.log("employee status probes failed", error)).finally(() => { probing = null; }) ?? null;
     for (const run of await ctx.store.listActiveRuns()) {
       try {
         await ctx.runLock(run.id, async () => {
@@ -172,7 +174,8 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
       tickTimer = null;
       shipTimer = null;
       signalTimer = null;
-      if (running) await running;
+      await running; // a tick in flight may still start a probe batch, so wait for it first
+      await probing;
     },
   };
 }
