@@ -82,8 +82,6 @@ export async function runHarnessSpike(options: HarnessSpikeOptions): Promise<Har
     observation.idleAfterTypedMessage = await waitFor(ref, isTurnOver);
     return observation;
   } finally {
-    await options.port.stop(ref).catch((error: unknown) => {
-      log(`stop failed: ${error instanceof Error ? error.name : "unknown"}`);
-    });
+    await options.port.stop(ref).catch((error: unknown) => { log(`stop failed: ${error instanceof Error ? error.name : "unknown"}`); });
   }
 }
