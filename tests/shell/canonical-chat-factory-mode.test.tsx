@@ -70,6 +70,26 @@ describe("card chat in factory mode (Web Desktop and Web Canvas Chat)", () => {
     expect(result.current.messages.some((entry) => /busy|active response|could not/i.test(entry.content))).toBe(false);
   });
 
+  // Fault detected: a retry the factory received after a timed-out first send still says
+  // "unconfirmed" and keeps the draft, so the owner sends the message to the factory again.
+  it("reports a retried send the factory received as sent after the first send timed out", async () => {
+    const fetchFn = cardChat({ code: "chat_busy", safeMessage: FACTORY_MODE_NOTICE, retryable: false });
+    const factoryFetch = fetchFn.getMockImplementation()!;
+    let timedOut = false;
+    fetchFn.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!timedOut && url.includes("/api/chats/chat_card/turns")) { timedOut = true; throw new DOMException("timed out", "TimeoutError"); }
+      return factoryFetch(url, init);
+    });
+    const { result } = await openCard();
+    let accepted: boolean | undefined;
+    await act(async () => { accepted = await result.current.submitMessage("use the settings toggle", undefined, SUBMIT); });
+    expect(accepted).toBe(false);
+    expect(result.current.messages.at(-1)?.content).toBe("Message status is unconfirmed. You can retry safely.");
+    await act(async () => { accepted = await result.current.submitMessage("use the settings toggle", undefined, SUBMIT); });
+    expect(accepted).toBe(true);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe("Sent to the factory"));
+  });
+
   it("keeps the draft and says to wait when the factory rate-limits the sender", async () => {
     cardChat({ code: "chat_busy", safeMessage: "Too many messages. Try again in a minute.", retryable: true });
     const { result } = await openCard();
