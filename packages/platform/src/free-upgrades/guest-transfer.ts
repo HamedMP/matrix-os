@@ -155,8 +155,10 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
       }
       if (!source) return false;
       if (phase === 'resume_source') {
-        return await guest(source, upgradeId, 'resume_source', signal)
-          && await guest(source, upgradeId, 'discard', signal);
+        if (!await awake(source)) return false;
+        const runningSource = { ...source, status: 'running' as const };
+        return await guest(runningSource, upgradeId, 'resume_source', signal)
+          && await guest(runningSource, upgradeId, 'discard', signal);
       }
       if (!target) return false;
       switch (phase) {
