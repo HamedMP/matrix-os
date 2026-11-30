@@ -1,5 +1,5 @@
 import {
-  FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS, MANAGED_WORKERS_AI_MODEL_IDS,
+  FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS, MANAGED_WORKERS_AI_MODEL_IDS, FundedBedrockRouteFingerprintSchema,
 } from "@matrix-os/contracts";
 import { randomUUID } from "node:crypto";
 import {
@@ -22,9 +22,19 @@ const MAX_WAITERS_PER_MODEL = 32;
 const MAX_EXPEDITED_PER_DAY = 200;
 const MAX_EXPEDITED_PER_MINUTE = 2;
 const pendingBudgetOperations = new Set<Promise<boolean>>();
-const ReadyEvidenceSchema = z.object({ ready: z.literal(true), priceValidThrough: IsoTimestampSchema }).strict();
+const ReadyEvidenceSchema = z.object({
+  ready: z.literal(true),
+  priceValidThrough: IsoTimestampSchema,
+  bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
+}).strict();
 
-export interface FundedModelProbeResult { ready: boolean; checkedAt: string; staleAfter: string; priceValidThrough?: string }
+export interface FundedModelProbeResult {
+  ready: boolean;
+  checkedAt: string;
+  staleAfter: string;
+  priceValidThrough?: string;
+  bedrockRouteFingerprint?: string;
+}
 export interface FundedModelProbeCall {
   receiptId?: string;
   signal?: AbortSignal;
@@ -129,7 +139,7 @@ export async function reserveFundedModelProbe(input: {
   }
 }
 
-async function readPriceValidThrough(response: Response, signal: AbortSignal): Promise<string | undefined> {
+async function readReadyEvidence(response: Response, signal: AbortSignal): Promise<z.output<typeof ReadyEvidenceSchema> | undefined> {
   const length = response.headers.get("content-length");
   if (!response.ok || !response.body || (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_PROBE_RESPONSE_BYTES))) {
     cancelProbeBody(response.body); return undefined;
@@ -150,7 +160,7 @@ async function readPriceValidThrough(response: Response, signal: AbortSignal): P
   try {
     signal.throwIfAborted();
     const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-    return ReadyEvidenceSchema.safeParse(value).data?.priceValidThrough;
+    return ReadyEvidenceSchema.safeParse(value).data;
   } catch (error) {
     console.warn("[funded-ai] Invalid model probe response:", error instanceof Error ? error.name : typeof error);
     return undefined;
@@ -220,7 +230,7 @@ export function createFundedModelProbeService(input: {
     return {
       expiry,
       version: review?.version,
-      key: fundedProbeCacheKey({ modelId: upstream ? `${upstream}:${modelId}` : modelId,
+      key: fundedProbeCacheKey({ modelId: upstream ? `pinned:${upstream}:${modelId}` : modelId,
         relayOrigin: base!.origin, controlToken: input.relayControlToken!,
         dailyLimit: input.dailyLimit!, minuteLimit: input.minuteLimit!, review: review ?? undefined }),
     };
@@ -334,13 +344,14 @@ export function createFundedModelProbeService(input: {
             return result;
           }
           let priceValidThrough: string | undefined;
+          let bedrockRouteFingerprint: string | undefined;
           const probeId = runtime ? undefined : randomUUID();
           try {
             if (runtime) {
               const signal = AbortSignal.any([entry.controller.signal, AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.jevProbeMs)]);
               priceValidThrough = await probeOwnerFundedJev({ runtime, credentials: input.credentials!, relayBase: base!,
                 relayControlToken: input.relayControlToken!, signal,
-                fetchFn: input.fetchFn ?? fetch, readReady: response => readPriceValidThrough(response, signal) });
+                fetchFn: input.fetchFn ?? fetch, readReady: async response => (await readReadyEvidence(response, signal))?.priceValidThrough });
             } else {
               const signal = AbortSignal.any([entry.controller.signal, AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.relayProbeMs)]);
               if (reviewedExpiry <= now().getTime()) return unavailable();
@@ -353,7 +364,11 @@ export function createFundedModelProbeService(input: {
                 headers: { authorization: `Bearer ${input.relayControlToken}`, "x-matrix-readiness-probe-id": probeId! },
                 redirect: "error", signal,
               });
-              priceValidThrough = await readPriceValidThrough(response, signal);
+              const evidence = await readReadyEvidence(response, signal);
+              bedrockRouteFingerprint = call.upstream === "aws_bedrock" ? evidence?.bedrockRouteFingerprint : undefined;
+              if (call.upstream !== "aws_bedrock" || bedrockRouteFingerprint) {
+                priceValidThrough = evidence?.priceValidThrough;
+              }
               console.info(JSON.stringify({ event: "funded_readiness_receipt", probeId, modelId,
                 ...(call.upstream ? { upstream: call.upstream } : {}),
                 relayStatus: response.status, pricedReady: priceValidThrough !== undefined }));
@@ -371,6 +386,7 @@ export function createFundedModelProbeService(input: {
           const ready = Number.isFinite(priceExpiry) && priceExpiry > checked;
           const healthTtl = runtime ? POSITIVE_TTL_MS : reviewed ? REVIEWED_FUNDED_HEALTH_TTL_MS : SHARED_FUNDED_HEALTH_TTL_MS;
           const result = { ready, ...(ready ? { priceValidThrough: new Date(priceExpiry).toISOString() } : {}),
+            ...(ready && bedrockRouteFingerprint ? { bedrockRouteFingerprint } : {}),
             checkedAt: new Date(checked).toISOString(),
             staleAfter: new Date(ready ? Math.min(checked + healthTtl, priceExpiry)
               : checked + NEGATIVE_TTL_MS).toISOString() };

@@ -16,9 +16,15 @@ owner, choose a funded model, reserve credit, or settle a charge.
 
 The route is absent by default. Merely deploying this code does not advertise
 or enable a Bedrock model. Enablement requires a strict
-`MATRIX_FUNDED_BEDROCK_ROUTE` value, current reviewed prices, a successful
-authenticated readiness probe, and the existing platform global/runtime model
-allowlists.
+`MATRIX_FUNDED_BEDROCK_ROUTE` object or `MATRIX_FUNDED_BEDROCK_ROUTES` list,
+current reviewed prices, a successful authenticated readiness probe, and the
+existing platform global/runtime model allowlists. Configure exactly one form.
+
+The catalog recognizes Nova Pro, GPT-OSS 120B, Qwen3 Next 80B, and Nemotron 3
+Super 120B by exact model ID. Each entry is independently eligible only after
+Platform observes a healthy, priced route. GPT-OSS 120B uses a 118,000-token
+relay input ceiling and a 32,768-token Matrix Pi context window to keep the
+request and ordinary output budget inside its reviewed 128K provider window.
 
 ## Source of truth and invariants
 
@@ -40,10 +46,11 @@ allowlists.
   readiness probes. Only the authenticated readiness route may refresh that
   cache. Account deletion erases the owner's preference and its audit history
   inside the existing platform-data transaction.
-- The relay route JSON is operator configuration. It binds one client model ID
+- The relay route JSON is operator configuration. Each entry binds one client model ID
   to one canonical Matrix model, resolved Bedrock model/inference profile,
   region, context/output ceilings, and a time-bounded reviewed integer price
-  table. Unknown keys, endpoints, and embedded credentials are rejected.
+  table. The relay accepts up to eight entries with distinct route IDs and
+  unambiguous model aliases. Unknown keys, endpoints, and embedded credentials are rejected.
 - The existing $5 starter-credit campaign is unchanged. Authoritative campaign
   total caps, claim limits, and pause/revision controls are tracked separately
   in ENG-275 and are not inferred from this provider route.
@@ -99,8 +106,8 @@ never authority.
    healthy Bedrock model IDs into Provider V3. Shared Chat and Settings
    projections consume that field rather than inferring eligibility. Bedrock
    models are exposed through Matrix Pi's OpenAI-compatible route. The bundled
-   Nova Pro descriptor appears only for the exact qualified
-   `bedrock/amazon.nova-pro-v1:0` model in Platform policy and readiness.
+   descriptors for Nova Pro, Nemotron 3 Super 120B, and Qwen3 Next 80B appear only
+   for their exact qualified model IDs in Platform policy and readiness.
    The Claude SDK instance and standalone Pi and OpenCode Anthropic launchers
    exclude
    those exact routes while Matrix AI still lists the models. Settings clients must
@@ -117,8 +124,11 @@ never authority.
    be inside its reviewed time window.
 4. Platform authorization verifies the selection again and atomically reserves
    only the affordable owner funds while retaining the full liability ceiling.
-   The reservation records that same upstream; `start` then moves the row to
-   `in_flight`.
+   Bedrock readiness supplies a fingerprint of the exact inference profile,
+   region, token limits, and reviewed pricing, including cache rates. Platform
+   signs the fingerprint and persists it in the reservation authorization.
+   The relay must match the signed selection and the reservation receipt to its
+   local route before calling `start`, which moves the row to `in_flight`.
 5. The provider-neutral dispatch seam calls AWS SDK v3 `ConverseStream`. The
    SDK uses the relay workload's default AWS credential provider chain; no AWS
    credential is accepted from a request or route configuration.
@@ -133,9 +143,9 @@ never authority.
 
 - Platform authorization retains the existing owner advisory lock and database
   transaction for balance checks, reservation allocation, and ledger safety.
-- The selected upstream is included in the authorization idempotency hash and
-  reservation row. Exact settlement provenance must match it; a mismatched
-  provider receipt is an idempotency conflict.
+- The authorization idempotency hash and stored receipt bind the upstream and
+  Bedrock route fingerprint. Exact settlement checks both under the existing
+  reservation lock. A mismatch returns an idempotency conflict before charging.
 - Settlement retains the owner advisory lock plus reservation `FOR UPDATE` row
   lock through source reconciliation, debit ledger writes, provenance write,
   hold release, and receipt persistence.
@@ -181,6 +191,15 @@ destination region returned by the profile must satisfy the approved policy.
   messages are logged only as coarse error classes and never returned.
 
 ## Rollout and rollback
+
+Finish the Platform rollout and drain its older revisions before deploying the
+pinned relay. Platform issues Bedrock approvals only
+to relays that negotiate route pinning. Older readiness checks cannot qualify a
+Bedrock route, and pre-rollout holds cannot start without a pin. Already-started
+requests retain their existing settlement path. A relay receiving a fingerprint
+from a differently configured revision rejects the request before dispatch.
+For rollback, roll back the relay first and settle or drain pinned reservations
+before rolling Platform back.
 
 1. Configure the preference feature only with the reviewed immutable owner IDs,
    exact canonical Bedrock model IDs, an expiring validity timestamp, and a

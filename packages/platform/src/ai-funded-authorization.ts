@@ -341,6 +341,8 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
           expiresAt,
           status: "reserved",
           ...(selectedUpstream ? { upstream: selectedUpstream } : {}),
+          ...(request.upstreamSelection?.bedrockRouteFingerprint
+            ? { bedrockRouteFingerprint: request.upstreamSelection.bedrockRouteFingerprint } : {}),
         },
       });
       await trx.executor.insertInto("ai_funded_usage_reservations").values({

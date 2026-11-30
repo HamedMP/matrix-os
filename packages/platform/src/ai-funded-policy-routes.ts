@@ -11,6 +11,7 @@ import {
   FundedAiPolicyCheckRequestSchema,
   FundedAiPricingReviewSnapshotSchema, FundedAiPricingRouteFailureSchema, type FundedAiPricingReview,
   FundedAiPolicyCheckResponseSchema,
+  FUNDED_AI_PINNED_BEDROCK_VERSION,
   FundedAiSafeErrorSchema,
   FundedAiReleaseRequestSchema,
   FundedAiRuntimeFundingSummaryResponseSchema,
@@ -775,8 +776,9 @@ export function createAiFundedRelayRoutes(options: {
     try {
       if (isFundedThirdPartyPreviewModel(request.data.modelId)) return c.json(safeError("model_not_allowed"), 403);
       const checked = await options.repository.checkPolicy(request.data);
-      const supportsUpstreamSelection = request.data.upstreamSelectionVersion === 1;
-      const upstreamSelection = supportsUpstreamSelection && options.upstreamPreferences
+      const { upstreamSelectionVersion } = request.data;
+      const upstreamSelection = upstreamSelectionVersion === FUNDED_AI_PINNED_BEDROCK_VERSION
+        && options.upstreamPreferences
         ? await options.upstreamPreferences.resolveUpstream({
             ownerId: checked.identity.ownerId,
             modelId: request.data.modelId,
@@ -784,7 +786,7 @@ export function createAiFundedRelayRoutes(options: {
         : undefined;
       return c.json(FundedAiPolicyCheckResponseSchema.parse({
         ...checked,
-        ...(supportsUpstreamSelection ? { upstreamSelectionVersion: 1 as const } : {}),
+        ...(upstreamSelectionVersion ? { upstreamSelectionVersion } : {}),
         ...(upstreamSelection ? { upstreamSelection } : {}),
       }), 200);
     } catch (error) {

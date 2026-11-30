@@ -11,7 +11,7 @@ import {
   type ToolChoice,
   type TokenUsage,
 } from "@aws-sdk/client-bedrock-runtime";
-import type { BedrockRouteConfig } from "./funded-bedrock-route.js";
+import { fingerprintBedrockRoute, type BedrockRouteConfig } from "./funded-bedrock-route.js";
 import type { FundedOpenAiRequest } from "./funded-relay-openai-request.js";
 import {
   FundedUpstreamKind,
@@ -56,6 +56,7 @@ export function bedrockRouteProvenance(
     inferenceProfile: route.inferenceProfile,
     region: route.region,
     pricingVersion: route.pricing.version,
+    bedrockRouteFingerprint: fingerprintBedrockRoute(route),
     ...(providerRequestId ? { providerRequestId } : {}),
   };
 }

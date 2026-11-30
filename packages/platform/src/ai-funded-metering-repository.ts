@@ -567,6 +567,11 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         .where("token_id", "=", request.tokenId).forUpdate().executeTakeFirst();
       if (!reservation || isSpeechAuthorization(reservation.authorization_response)) throw new AiFundedPolicyError("unauthorized");
       if (reservation.terminal_outcome !== null || reservation.execution_admission_release !== null || reservation.charge_waiver !== null || reservation.customer_charge_release !== null) throw new AiFundedPolicyError("reservation_closed");
+      if (reservation.selected_upstream === "aws_bedrock"
+        && !FundedAiAuthorizationResponseSchema.parse(JSON.parse(reservation.authorization_response)).reservation.bedrockRouteFingerprint) {
+        // Pre-rollout holds can be released or settled, but cannot start or replay a start without a pin.
+        throw new AiFundedPolicyError("access_disabled");
+      }
       if (reservation.status === "in_flight") {
         if (reservation.start_response === null) throw new Error("In-flight reservation is missing its response");
         const saved = FundedAiStartResponseSchema.parse(JSON.parse(reservation.start_response));
@@ -671,6 +676,13 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       if (reservation.selected_upstream !== null && finalizationMode === "exact"
         && request.upstreamProvenance?.upstream !== reservation.selected_upstream) {
         throw new AiFundedPolicyError("idempotency_conflict");
+      }
+      if (reservation.selected_upstream === "aws_bedrock" && finalizationMode === "exact") {
+        const pinnedRoute = FundedAiAuthorizationResponseSchema.parse(JSON.parse(reservation.authorization_response))
+          .reservation.bedrockRouteFingerprint;
+        if (request.upstreamProvenance?.bedrockRouteFingerprint !== pinnedRoute) {
+          throw new AiFundedPolicyError("idempotency_conflict");
+        }
       }
       if (reservation.model_id === JEV_MODEL_ID) {
         if (request.jevProvenance !== undefined
