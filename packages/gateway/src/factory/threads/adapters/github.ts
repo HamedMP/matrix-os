@@ -180,36 +180,68 @@ export function createGithubThreadIntake(options: GithubIntakeOptions) {
     return Boolean(stage && (stage.kind ?? stage.id) === "ship");
   }
 
-  return {
-    async handle(message: GithubEventMessage): Promise<FactoryRelayResult> {
-      if (!(await store.markTriggerSeen("github", message.deliveryId))) return { status: 200, body: { ok: true } };
-      const prEvent = parseGithubPrEvent(message);
-      if (prEvent) {
-        await options.coordinator()?.onPrEvent?.(prEvent);
-        return { status: 200, body: { ok: true } };
-      }
-      const comment = parseGithubComment(message.event, message.payload);
-      if (!comment || comment.isBot || appLogins.has(comment.login.toLowerCase()) || !comment.body.trim()) return { status: 200, body: { ok: true } };
-      const run = await runForPr(message.repo, comment.prNumber);
-      if (!run) return { status: 200, body: { ok: true } };
-      const author = await options.membership.resolve(run.project_id, { kind: "github", login: comment.login, repoWriter: comment.repoWriter });
-      const rework = author.member && comment.kind !== "conversation" && await atShipGate(run) && !isOnlyQuestion(comment.body);
-      const body = utf8Bytes(comment.body) > FACTORY_LIMITS.messageBytes
-        ? `${truncateBytes(comment.body, FACTORY_LIMITS.messageBytes - 64)}\n\n[Shortened; read the rest on the PR.]` : comment.body;
-      const result = await threads.receiveMessage({
-        runId: run.id, channel: "github", sourceId: comment.sourceId, author: author.author, authorName: author.authorName,
-        member: author.member, body, skipAgentDelivery: rework,
-      });
-      if (!result.ok) {
-        log(`PR comment not stored: ${result.code}`);
-        return { status: result.code === "rate_limited" ? 429 : 200, body: { ok: result.code !== "rate_limited" } };
-      }
-      if (rework && !result.duplicate && result.handling !== "command") {
+  /** Let a redelivery of a PR event that did not finish run again. */
+  async function forgetDelivery(deliveryId: string): Promise<void> {
+    try {
+      await db.deleteFrom("factory_triggers_seen").where("source", "=", "github").where("event_id", "=", deliveryId).execute();
+    } catch (error) {
+      log("could not release a failed GitHub delivery", error);
+    }
+  }
+
+  /** PR changes dedupe on the delivery id, which is released again when handling fails. */
+  async function handlePrEvent(message: GithubEventMessage, prEvent: FactoryPrEvent): Promise<FactoryRelayResult> {
+    if (!(await store.markTriggerSeen("github", message.deliveryId))) return { status: 200, body: { ok: true } };
+    try {
+      await options.coordinator()?.onPrEvent?.(prEvent);
+    } catch (error) {
+      await forgetDelivery(message.deliveryId);
+      throw error;
+    }
+    return { status: 200, body: { ok: true } };
+  }
+
+  /**
+   * Comments dedupe on their GitHub comment id (the thread's source id), not on
+   * the delivery id, so a redelivery after a refused or failed attempt stores
+   * the comment instead of being skipped.
+   */
+  async function handleComment(message: GithubEventMessage): Promise<FactoryRelayResult> {
+    const comment = parseGithubComment(message.event, message.payload);
+    if (!comment || comment.isBot || appLogins.has(comment.login.toLowerCase()) || !comment.body.trim()) return { status: 200, body: { ok: true } };
+    const run = await runForPr(message.repo, comment.prNumber);
+    if (!run) return { status: 200, body: { ok: true } };
+    const author = await options.membership.resolve(run.project_id, { kind: "github", login: comment.login, repoWriter: comment.repoWriter });
+    const rework = author.member && comment.kind !== "conversation" && await atShipGate(run) && !isOnlyQuestion(comment.body);
+    const body = utf8Bytes(comment.body) > FACTORY_LIMITS.messageBytes
+      ? `${truncateBytes(comment.body, FACTORY_LIMITS.messageBytes - 64)}\n\n[Shortened; read the rest on the PR.]` : comment.body;
+    const result = await threads.receiveMessage({
+      runId: run.id, channel: "github", sourceId: comment.sourceId, author: author.author, authorName: author.authorName,
+      member: author.member, body, skipAgentDelivery: rework,
+    });
+    if (!result.ok) {
+      log(`PR comment not stored: ${result.code}`);
+      return { status: result.code === "rate_limited" ? 429 : 200, body: { ok: result.code !== "rate_limited" } };
+    }
+    if (rework && !result.duplicate && result.handling !== "command") {
+      try {
         await options.coordinator()?.requestRework(run.id, {
           reason: "pr_comment", messages: [{ authorName: author.authorName, body, channel: "github" }],
         });
+      } catch (error) {
+        // The comment is stored; hand it to the employee instead, who can still choose rework.
+        log("PR comment rework failed; delivering the comment to the employee", error);
+        await store.setAgentDelivery([result.message.id], ["handled"], "pending");
+        threads.internals.kickDelivery(result.message.thread_id);
       }
-      return { status: 200, body: { ok: true } };
+    }
+    return { status: 200, body: { ok: true } };
+  }
+
+  return {
+    async handle(message: GithubEventMessage): Promise<FactoryRelayResult> {
+      const prEvent = parseGithubPrEvent(message);
+      return prEvent ? handlePrEvent(message, prEvent) : handleComment(message);
     },
   };
 }
