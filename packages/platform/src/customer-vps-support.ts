@@ -1,7 +1,7 @@
 /** Stateless customer VPS helpers: constants, responses, server names, and billing guards. */
 import type { PlatformDB, UserMachineProvisioningClass, UserMachineRecord } from './db.js';
 import { getActiveUserMachineByClerkId } from './db.js';
-import { buildPlatformVerificationToken } from './platform-token.js';
+import { upstreamBearerForMachine } from './factory/isolation.js';
 import {
   CustomerVpsError,
   genericProviderError,
@@ -224,10 +224,11 @@ export async function assertMachineProviderMutationAllowed(
  */
 export async function triggerMachineSystemUpdate(
   deps: Pick<CustomerVpsServiceDeps, 'config' | 'fetchDispatcher'>,
-  machine: Pick<UserMachineRecord, 'handle' | 'publicIPv4'>,
+  machine: Pick<UserMachineRecord, 'handle' | 'publicIPv4' | 'machineId' | 'runtimeSlot' | 'provisioningClass' | 'runtimeTokenEpoch'>,
   body: string,
 ): Promise<Response> {
-  const token = buildPlatformVerificationToken(machine.handle, deps.config.platformSecret);
+  // Factory computers hold a per-machine MATRIX_AUTH_TOKEN, never the handle-wide one (spec 2730).
+  const token = upstreamBearerForMachine(machine, deps.config.platformSecret);
   return fetch(`https://${machine.publicIPv4}:443/api/system/update`, {
     method: 'POST',
     headers: {
