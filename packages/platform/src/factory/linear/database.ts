@@ -32,11 +32,22 @@ export interface FactoryLinearDatabase {
     expires_at: Timestamp;
     consumed_at: Timestamp | null;
   };
-  /** Webhook dedupe by stable event id (24 h). */
+  /**
+   * Webhook dedupe by stable event id (24 h), and the delivery outbox: a row
+   * with `encrypted_event` is acknowledged to Linear but not yet delivered.
+   * The sealed event is cleared once delivered (or answered with the
+   * unreachable activity), so event text stays only while delivery is pending.
+   */
   factory_linear_event_receipts: {
     organization_id: string;
     event_id: string;
     received_at: Timestamp;
+    /** The Linear agent session, for in-order delivery of one session's events. */
+    session_id: ColumnType<string | null, string | null | undefined, string | null>;
+    encrypted_event: ColumnType<string | null, string | null | undefined, string | null>;
+    /** The instance delivering it holds it until then; afterwards any instance recovers it. */
+    delivery_claimed_until: ColumnType<Timestamp | null, Timestamp | null | undefined, Timestamp | null>;
+    delivery_attempts: ColumnType<number, number | undefined, number>;
   };
   /** Activity proxy idempotency on the caller's `clientMessageId` (24 h). */
   factory_linear_activity_intents: {
@@ -84,6 +95,14 @@ export async function bootstrapFactoryLinearDatabase(db: Kysely<FactoryLinearDat
       PRIMARY KEY (organization_id, event_id)
     )`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS factory_linear_event_receipts_age ON factory_linear_event_receipts(received_at)`.execute(trx);
+    await sql`ALTER TABLE factory_linear_event_receipts ADD COLUMN IF NOT EXISTS session_id TEXT
+      CHECK (session_id IS NULL OR char_length(session_id) <= 128)`.execute(trx);
+    await sql`ALTER TABLE factory_linear_event_receipts ADD COLUMN IF NOT EXISTS encrypted_event TEXT
+      CHECK (encrypted_event IS NULL OR char_length(encrypted_event) <= 262144)`.execute(trx);
+    await sql`ALTER TABLE factory_linear_event_receipts ADD COLUMN IF NOT EXISTS delivery_claimed_until TIMESTAMPTZ`.execute(trx);
+    await sql`ALTER TABLE factory_linear_event_receipts ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER NOT NULL DEFAULT 0`.execute(trx);
+    await sql`CREATE INDEX IF NOT EXISTS factory_linear_event_receipts_pending ON factory_linear_event_receipts(delivery_claimed_until)
+      WHERE encrypted_event IS NOT NULL`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS factory_linear_activity_intents (
       organization_id TEXT NOT NULL CHECK (char_length(organization_id) <= 128),
       client_message_id TEXT NOT NULL CHECK (char_length(client_message_id) <= 128),
