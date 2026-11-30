@@ -96,16 +96,35 @@ export interface LocalEmployeePool {
   close(): Promise<void>;
 }
 
-export function createLocalEmployeePool(deps: FactoryRunnerDeps & { memory: InMemoryFactoryRelay }): LocalEmployeePool {
+export function createLocalEmployeePool(deps: FactoryRunnerDeps & {
+  memory: InMemoryFactoryRelay;
+  /** Tests replace the runner; production builds the real one. */
+  buildRunner?: (slot: string, relay: FactoryRelay) => FactoryRunner;
+}): LocalEmployeePool {
   const log = deps.log ?? ((message: string) => console.warn(`[factory-local] ${message}`));
   const runners = new Map<string, { runner: FactoryRunner; routes: Hono; unregister: () => void }>();
+  const build = deps.buildRunner ?? ((slot: string, relay: FactoryRelay) => buildFactoryRunner({ ...deps, localMode: true }, slot, relay));
   let closed = false;
 
-  function ensure(slot: string): FactoryRunner | null {
+  /** At the cap, close runners whose employee was retired (retire is refused while a stage is active, so they are idle). */
+  async function evictRetired(): Promise<void> {
+    for (const [slot, entry] of [...runners]) {
+      if (await deps.store.findEmployeeBySlot(slot)) continue;
+      runners.delete(slot);
+      entry.unregister();
+      await entry.runner.close();
+    }
+  }
+
+  async function ensure(slot: string): Promise<FactoryRunner | null> {
     const existing = runners.get(slot);
     if (existing) return existing.runner;
-    if (closed || !slot.startsWith("local-") || runners.size >= MAX_LOCAL_RUNNERS) return null;
-    const runner = buildFactoryRunner({ ...deps, localMode: true }, slot, localRunnerRelay(deps.memory, deps.store, slot));
+    if (closed || !slot.startsWith("local-")) return null;
+    if (runners.size >= MAX_LOCAL_RUNNERS) await evictRetired();
+    const raced = runners.get(slot);
+    if (raced) return raced.runner;
+    if (closed || runners.size >= MAX_LOCAL_RUNNERS) return null;
+    const runner = build(slot, localRunnerRelay(deps.memory, deps.store, slot));
     const unregister = deps.memory.register(slot, createFactoryDeliverDispatcher({ role: "runner", handlers: runner.handlers(), log }));
     runners.set(slot, { runner, routes: runner.localRoutes(), unregister });
     return runner;
@@ -116,7 +135,7 @@ export function createLocalEmployeePool(deps: FactoryRunnerDeps & { memory: InMe
       const relay = deps.memory.relay(coordinatorSlot);
       return {
         async send(targetSlot, message, options): Promise<FactoryRelayResult> {
-          if (targetSlot.startsWith("local-") && !ensure(targetSlot)) return { status: 503, body: factoryErrorBody("dispatch_unreachable") };
+          if (targetSlot.startsWith("local-") && !(await ensure(targetSlot))) return { status: 503, body: factoryErrorBody("dispatch_unreachable") };
           return relay.send(targetSlot, message, options);
         },
       };
@@ -139,7 +158,7 @@ export function createLocalEmployeePool(deps: FactoryRunnerDeps & { memory: InMe
     },
     async start() {
       const employees = await deps.store.listEmployees();
-      for (const employee of employees) if (employee.local) ensure(employee.runtime_slot);
+      for (const employee of employees) if (employee.local) await ensure(employee.runtime_slot);
       // Runners share one inbox here; one reconcile pass covers every local stage.
       const first = runners.values().next().value;
       if (first) await first.runner.reconcileOnStart();
