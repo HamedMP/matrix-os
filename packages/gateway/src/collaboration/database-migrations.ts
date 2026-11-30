@@ -543,6 +543,11 @@ async function migrateWhiteboardScopesV18(trx: Transaction<OwnerCollaborationDat
     PRIMARY KEY (scope_id, actor_id)
   )`.execute(trx);
   await sql`CREATE INDEX IF NOT EXISTS collaboration_whiteboard_edit_expiry ON collaboration_whiteboard_edit_stages(expires_at)`.execute(trx);
+  await sql`
+    INSERT INTO collaboration_schema_migrations (version)
+    VALUES (18)
+    ON CONFLICT (version) DO NOTHING
+  `.execute(trx);
 }
 
 export const COLLABORATION_VERSIONED_MIGRATIONS: readonly CollaborationVersionedMigration[] = [
