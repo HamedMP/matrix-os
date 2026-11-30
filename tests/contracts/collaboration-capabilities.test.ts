@@ -65,8 +65,8 @@ describe("collaboration capability contracts (S02 T013)", () => {
     expect(CollaborationCapabilityActionSchema.safeParse("management.transfer")).toMatchObject({ success: false });
   });
 
-  it("freezes six standalone-shareable resource kinds", () => {
-    expect(CollaborationResourceKindSchema.options).toEqual(["project", "chat", "terminal", "app_instance", "file", "folder"]);
+  it("allows the supported standalone resource kinds, including board-scoped Whiteboard", () => {
+    expect(CollaborationResourceKindSchema.options).toEqual(["project", "chat", "terminal", "app_instance", "file", "folder", "whiteboard"]);
   });
 
   it("accepts only organization or current-member audiences", () => {

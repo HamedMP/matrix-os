@@ -38,7 +38,7 @@ export interface CatalogEntryRecord {
 
 /** The part of an authorized context the catalog needs to bound a lookup. */
 export interface CatalogScopeRef {
-  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resourceId: string;
   ownerId: string;
 }

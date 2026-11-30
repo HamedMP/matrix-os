@@ -1,9 +1,12 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { COLLABORATION_DIRECT_PROTOCOL_VERSION } from "@matrix-os/contracts";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { CollaborationActorProofVerifier } from "../../packages/gateway/src/collaboration/actor-proof.js";
+import { CollaborationCapabilityEvaluator } from "../../packages/gateway/src/collaboration/capability-evaluator.js";
+import { CollaborationCapabilityRepository } from "../../packages/gateway/src/collaboration/capability-repository.js";
 import { CollaborationAuthority } from "../../packages/gateway/src/collaboration/authority.js";
 import { bootstrapCollaborationDatabase } from "../../packages/gateway/src/collaboration/database.js";
 import { DirectReplayCache, DirectTicketVerifier } from "../../packages/gateway/src/collaboration/direct-auth.js";
@@ -12,6 +15,7 @@ import { DirectSessionService } from "../../packages/gateway/src/collaboration/d
 import { OwnerRuntimeSessionService } from "../../packages/gateway/src/collaboration/owner-runtime-sessions.js";
 import { createOrganizationPrecondition } from "../../packages/gateway/src/collaboration/organization-precondition.js";
 import { CollaborationRepository } from "../../packages/gateway/src/collaboration/repository.js";
+import { digestDeleteConditions } from "../../packages/gateway/src/collaboration/route-support.js";
 import { createCollaborationRoutes, type CollaborationRouteOptions } from "../../packages/gateway/src/collaboration/routes.js";
 import {
   ed25519PrivateKeyFromSeed, ed25519PublicKeyRaw, possessionPayload, proofKeyThumbprint,
@@ -40,6 +44,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
   let app: Hono;
   let sessionId: string;
   let proofSigner: CollaborationProofSigner;
+  let whiteboardSchemaCreated = false;
 
   beforeEach(async () => {
     fixture = await createRealCollaborationTestDatabase();
@@ -67,10 +72,12 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
     const repository = new CollaborationRepository(fixture.db, { now: () => now });
     const precondition = createOrganizationPrecondition({
       source: { async assertMembership({ actorId }) { return actorId === ownerId || actorId === memberId
-        ? { member: true, expiresAt: new Date(now.getTime() + 20_000).toISOString() } : { member: false }; } },
+        ? { member: true, expiresAt: new Date(now.getTime() + 20_000).toISOString(), membershipEpoch: "1" } : { member: false }; } },
       now: () => now,
     });
-    const authority = new CollaborationAuthority(repository, { organizationPrecondition: precondition, now: () => now });
+    const capabilities = new CollaborationCapabilityRepository(fixture.db, { now: () => now, createId: randomUUID });
+    const capabilityEvaluator = new CollaborationCapabilityEvaluator({ db: fixture.db, grants: capabilities, organizationPrecondition: precondition, now: () => now });
+    const authority = new CollaborationAuthority(repository, { organizationPrecondition: precondition, now: () => now, capabilities });
     const ticketVerifier = new DirectTicketVerifier({
       runtimeId, platformKeys: () => [{ keyId: "platform-1", algorithm: "ed25519", publicKey: ed25519PublicKeyRaw(platformKey) }],
       controlFresh: () => true, allowedClientOrigins: ["https://app.matrix-os.com"],
@@ -97,19 +104,21 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
     proofSigner = new CollaborationProofSigner({ activeKeyId: "legacy-1", keys: { "legacy-1": "x".repeat(32) }, now: () => now });
     app = new Hono();
     app.route("/", createCollaborationRoutes({
-      runtimeId, repository, authority, verifier, directSessions, ownerRuntimeSessions,
+      runtimeId, repository, authority, verifier, directSessions, ownerRuntimeSessions, capabilities, capabilityEvaluator, now: () => now,
       executionPolicies: { resolve: async () => null },
       resolveParticipant: async (actorId: string) => ({ actorId, displayName: actorId }),
     } as unknown as CollaborationRouteOptions));
   });
 
-  async function createSession(actorId: string, pendingGrantId?: string): Promise<string> {
+  async function createSession(actorId: string, pendingGrantId?: string,
+    resource: { scopeId: string; kind: "project" | "whiteboard"; generation: number } = { scopeId, kind: "project", generation: 1 },
+  ): Promise<string> {
     const ticket = {
       protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, ticketId: randomUUID(), nonce: randomUUID().replaceAll("-", ""),
       actorId, organizationId,
-      resource: { scopeId, kind: "project", ...(pendingGrantId ? { pendingGrantId } : {}) },
+      resource: { scopeId: resource.scopeId, kind: resource.kind, ...(pendingGrantId ? { pendingGrantId } : {}) },
       purpose: "direct_session",
-      runtime: { runtimeId: logicalRuntimeId, authorityGeneration: 1 }, proofKeyThumbprint: proofKeyThumbprint(proofPublicKey),
+      runtime: { runtimeId: logicalRuntimeId, authorityGeneration: resource.generation }, proofKeyThumbprint: proofKeyThumbprint(proofPublicKey),
       maxActions: 100, issuedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 30_000).toISOString(),
     };
     const session = await directSessions.create({
@@ -123,6 +132,10 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
   afterEach(async () => {
     await directSessions?.shutdown();
     await ownerRuntimeSessions?.shutdown();
+    if (whiteboardSchemaCreated) {
+      await sql`DROP SCHEMA whiteboard CASCADE`.execute(fixture.db);
+      whiteboardSchemaCreated = false;
+    }
     await fixture?.destroy();
   });
 
@@ -131,13 +144,15 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
   }
 
   function signedRequestAs(
-    session: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, tamper = false,
+    session: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, tamper = false,
+    conditions?: { clientRequestId: string; expectedRevision: string; expectedMemberRevision: string },
   ): Promise<Response> {
     const sessionId = session;
+    const url = new URL(path, "https://home.test");
     const bytes = body === undefined ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(body));
     const signature = {
-      protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, sessionId, method, path, query: "",
-      bodyDigest: sha256Hex(bytes), conditionalHeadersDigest: sha256Hex(new Uint8Array()),
+      protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, sessionId, method, path: url.pathname, query: url.search.slice(1),
+      bodyDigest: sha256Hex(bytes), conditionalHeadersDigest: conditions ? digestDeleteConditions(conditions) : sha256Hex(new Uint8Array()),
       nonce: randomUUID().replaceAll("-", ""), issuedAt: now.toISOString(),
     };
     const proof = signEd25519(proofKey.privateKey, requestSigningPayload(signature));
@@ -145,6 +160,11 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
       method, headers: {
         "content-type": "application/json", "x-matrix-collaboration-session": sessionId,
         "x-matrix-collaboration-request": Buffer.from(JSON.stringify({ signature, proof: tamper ? "A".repeat(86) : proof })).toString("base64url"),
+        ...(conditions ? {
+          "x-matrix-client-request-id": conditions.clientRequestId,
+          "x-matrix-expected-revision": conditions.expectedRevision,
+          "x-matrix-expected-member-revision": conditions.expectedMemberRevision,
+        } : {}),
       },
       ...(body === undefined ? {} : { body: new TextDecoder().decode(bytes) }),
     });
@@ -164,6 +184,111 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
         proof: signEd25519(proofKey.privateKey, requestSigningPayload(signature)) })).toString("base64url"),
     }, ...(body === undefined ? {} : { body: new TextDecoder().decode(bytes) }) });
   }
+
+  it("shares only the selected Whiteboard and its referenced assets with an accepted viewer", async () => {
+    const board = randomUUID();
+    const privateBoard = randomUUID();
+    await sql`CREATE SCHEMA whiteboard`.execute(fixture.db);
+    whiteboardSchemaCreated = true;
+    await sql`CREATE TABLE whiteboard.scenes (id uuid PRIMARY KEY, name text, doc jsonb, revision jsonb,
+      updated_at timestamptz DEFAULT now())`.execute(fixture.db);
+    await sql`CREATE TABLE whiteboard.assets (board_id uuid, file_id text, data_url text, asset_key text UNIQUE)`.execute(fixture.db);
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDuYAAAAASUVORK5CYII=";
+    const doc = { version: 2, elements: [{ id: "image", type: "image", fileId: "shared-image" }], background: "#ffffff" };
+    await sql`INSERT INTO whiteboard.scenes VALUES (${board}, 'Planning', ${JSON.stringify(doc)}::jsonb, '{"token":"latest"}'),
+      (${privateBoard}, 'Private', '{}', '{"token":"latest"}')`.execute(fixture.db);
+    await sql`INSERT INTO whiteboard.assets VALUES (${board}, 'shared-image', ${image}),
+      (${privateBoard}, 'private-image', ${image}), (${board}, 'orphan-image', ${image})`.execute(fixture.db);
+    const setup = `/api/collaboration/runtimes/${encodeURIComponent(runtimeId)}/whiteboards`;
+    const create = () => ownerSignedRequest("POST", setup, { organizationId, boardId: board });
+    const created = await create();
+    expect(created.status).toBe(201);
+    const { scopeId: sharedScopeId } = await created.json() as { scopeId: string };
+    expect(await (await create()).json()).toEqual({ scopeId: sharedScopeId });
+    expect((await app.request(setup, { method: "POST", body: JSON.stringify({ organizationId, boardId: board }) })).status).toBe(401);
+
+    const path = `/api/collaboration/scopes/${sharedScopeId}`;
+    const authority = { scopeId: sharedScopeId, kind: "whiteboard", generation: 8 } as const;
+    const ownerSession = await createSession(ownerId, undefined, authority);
+    await expect(createSession(memberId, undefined, authority)).rejects.toThrow();
+    const granted = await signedRequestAs(ownerSession, "POST", `${path}/grants`, {
+      clientRequestId: randomUUID(), expectedRevision: "1", audience: { kind: "member", actorId: memberId }, preset: "viewer",
+    });
+    expect(granted.status).toBe(201);
+    const { id: grantId } = await granted.json() as { id: string };
+    const acceptanceSession = await createSession(memberId, grantId, authority);
+    expect((await signedRequestAs(acceptanceSession, "POST", `${path}/grants/${grantId}/accept`, {})).status).toBe(200);
+    const viewerSession = await createSession(memberId, undefined, authority);
+    const memberRequest = (route: string) => signedRequestAs(viewerSession, "GET", `${path}${route}`);
+    const visible = await memberRequest("/whiteboard");
+    expect(visible.status).toBe(200);
+    expect(await visible.json()).toEqual({ id: board, name: "Planning", doc, revision: "latest", canEdit: false });
+    expect(await (await memberRequest("/whiteboard/assets/shared-image?revision=latest")).json()).toEqual({ dataUrl: image });
+    for (const id of ["private-image", "orphan-image"]) {
+      expect((await memberRequest(`/whiteboard/assets/${id}?revision=latest`)).status).toBe(404);
+    }
+    expect((await memberRequest("/whiteboard/assets/shared-image?revision=older")).status).toBe(409);
+    expect((await signedRequest("GET", `${path}/whiteboard`)).status).toBe(403);
+    const save = { id: board, expectedRevision: "latest", revision: "saved", scene: doc, files: [] };
+    const edit = (session: string, input: unknown) => signedRequestAs(session, "POST", `${path}/whiteboard/edits`, { action: "save", input });
+    expect((await edit(viewerSession, save)).status).toBe(401);
+    expect((await edit(ownerSession, { ...save, id: privateBoard })).status).toBe(404);
+    expect((await edit(ownerSession, save)).status).toBe(200);
+    expect((await edit(ownerSession, save)).status).toBe(200);
+    expect((await edit(ownerSession, { ...save, revision: "stale" })).status).toBe(409);
+    expect(await (await memberRequest("/whiteboard")).json()).toMatchObject({ revision: "saved" });
+    const changes = await fixture.db.selectFrom("collaboration_events").selectAll()
+      .where("scope_id", "=", sharedScopeId).where("event_type", "=", "whiteboard.scene_changed").execute();
+    expect(changes).toHaveLength(1);
+
+    const draft = { ...save, revision: "staged", expectedRevision: "saved",
+      scene: { ...doc, elements: [...doc.elements, { id: "note", type: "text", text: "a".repeat(110_000) }] } };
+    const payload = Buffer.from(JSON.stringify(draft));
+    const stageId = randomUUID();
+    const begin = { action: "begin", stageId, size: payload.length, sha256: sha256Hex(payload) };
+    const stage = (data: unknown) => signedRequestAs(ownerSession, "POST", `${path}/whiteboard/edits`, data);
+    expect((await stage(begin)).status).toBe(200);
+    expect((await stage({ action: "finish", stageId })).status).toBe(409);
+    for (let offset = 0; offset < payload.length; offset += 48 * 1024) {
+      const data = payload.subarray(offset, offset + 48 * 1024).toString("base64");
+      expect((await stage({ action: "part", stageId, offset, data })).status).toBe(200);
+      expect((await stage({ action: "part", stageId, offset, data })).status).toBe(200);
+    }
+    expect(await (await stage({ action: "finish", stageId })).json()).toEqual({ ok: true, revision: "staged" });
+    expect(await (await stage({ action: "finish", stageId })).json()).toEqual({ ok: true, revision: "staged" });
+    expect(await (await memberRequest("/whiteboard")).json()).toMatchObject({ revision: "staged" });
+    expect((await edit(ownerSession, {
+      ...save, expectedRevision: "staged", revision: "bad-image",
+      scene: { ...doc, elements: [{ id: "image", type: "image", fileId: "invalid" }] },
+      files: [{ id: "invalid", dataUrl: "data:image/png;base64,iVBORw0KGgo=" }],
+    })).status).toBe(400);
+    expect(await (await memberRequest("/whiteboard")).json()).toMatchObject({ revision: "staged" });
+
+    const revisions = async () => {
+      const [scope, grant] = await Promise.all([
+        fixture.db.selectFrom("collaboration_scopes").select("revision").where("id", "=", sharedScopeId).executeTakeFirstOrThrow(),
+        fixture.db.selectFrom("collaboration_grants").select("revision").where("id", "=", grantId).executeTakeFirstOrThrow(),
+      ]);
+      return { expectedRevision: String(scope.revision), expectedMemberRevision: String(grant.revision) };
+    };
+    const current = await revisions();
+    expect((await signedRequestAs(ownerSession, "PATCH", `${path}/grants/${grantId}`, {
+      clientRequestId: randomUUID(), expectedRevision: current.expectedRevision,
+      expectedGrantRevision: current.expectedMemberRevision, preset: "contributor",
+    })).status).toBe(200);
+    const contributorSession = await createSession(memberId, undefined, authority);
+    const competing = await Promise.all([
+      edit(ownerSession, { ...save, expectedRevision: "staged", revision: "owner-edit" }),
+      edit(contributorSession, { ...save, expectedRevision: "staged", revision: "member-edit" }),
+    ]);
+    expect(competing.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect((await signedRequestAs(ownerSession, "DELETE", `${path}/grants/${grantId}`, undefined, false, {
+      clientRequestId: randomUUID(), ...await revisions(),
+    })).status).toBe(200);
+    expect((await signedRequestAs(contributorSession, "GET", `${path}/whiteboard`)).status).toBe(401);
+    const winner = competing[0].ok ? "owner-edit" : "member-edit";
+    expect((await signedRequestAs(contributorSession, "GET", `${path}/whiteboard/assets/shared-image?revision=${winner}`)).status).toBe(401);
+  });
 
   it("keeps a private project owner on exact owner-runtime read, inventory and confirm paths", async () => {
     await fixture.db.updateTable("collaboration_scopes").set({ lifecycle: "private" }).where("id", "=", scopeId).execute();

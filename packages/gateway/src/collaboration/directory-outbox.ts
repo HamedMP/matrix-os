@@ -24,7 +24,7 @@ interface ClaimedDirectoryEvent {
   eventId: string;
   scopeId: string;
   ownerId: string;
-  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   authorityGeneration: number;
   metadataRevision: number;
   /** `status` overrides the event's discovery state for one recipient (a pending member grant). */

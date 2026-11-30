@@ -99,6 +99,7 @@ export const CollaborationResourceKindSchema = z.enum([
   "app_instance",
   "file",
   "folder",
+  "whiteboard",
 ]);
 
 export const CollaborationAudienceSchema = z.discriminatedUnion("kind", [

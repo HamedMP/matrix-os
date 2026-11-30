@@ -7,7 +7,7 @@ import type { CollaborativeAppLaunchIdentity } from "./app-launch-sessions.js";
 type Timestamp = ColumnType<Date | string, Date | string | undefined, Date | string>;
 type NullableTimestamp = ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>;
 
-export type CollaborationDirectoryKind = "chat" | "terminal" | "project" | "file" | "folder" | "app";
+export type CollaborationDirectoryKind = "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
 
 export interface CollaborationDirectoryTable {
   scope_id: string;
@@ -146,7 +146,7 @@ async function applyCollaborationSchema(trx: Transaction<CollaborationPlatformDa
       scope_id UUID PRIMARY KEY,
       runtime_id TEXT NOT NULL CHECK (char_length(runtime_id) BETWEEN 1 AND 128),
       owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
-      kind TEXT NOT NULL CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app')),
+      kind TEXT NOT NULL CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app', 'whiteboard')),
       authority_generation BIGINT NOT NULL CHECK (authority_generation > 0),
       metadata_revision BIGINT NOT NULL CHECK (metadata_revision >= 0),
       last_event_id UUID NOT NULL,
@@ -161,11 +161,11 @@ async function applyCollaborationSchema(trx: Transaction<CollaborationPlatformDa
         SELECT 1 FROM pg_constraint
         WHERE conrelid = 'collaboration_directory'::regclass
           AND conname = 'collaboration_directory_kind_check'
-          AND pg_get_constraintdef(oid) NOT LIKE '%file%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%whiteboard%'
       ) THEN
         ALTER TABLE collaboration_directory DROP CONSTRAINT collaboration_directory_kind_check;
         ALTER TABLE collaboration_directory ADD CONSTRAINT collaboration_directory_kind_check
-          CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app'));
+          CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app', 'whiteboard'));
       END IF;
     END
   $migration$`.execute(trx);

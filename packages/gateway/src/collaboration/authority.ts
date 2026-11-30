@@ -30,7 +30,7 @@ export interface AuthorizedCollaborationContext {
   organizationId: string;
   scopeId: string;
   membershipScopeId: string;
-  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resourceId: string;
   role: CollaborationRole;
   authEpoch: number;
