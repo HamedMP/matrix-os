@@ -84,6 +84,30 @@ describe("customer VPS messaging backup and restore helpers", () => {
     ]);
   });
 
+  it("installs the Python messaging runtime with service-readable paths under a private worker umask", () => {
+    const run = spawnSync("python3", ["-B", "-c", [
+      "import json, os, runpy, tempfile",
+      "from pathlib import Path",
+      "install = runpy.run_path('distro/customer-vps/host-bin/matrix-messaging-prepare-upgrade')['install_runtime']",
+      "with tempfile.TemporaryDirectory() as temp:",
+      "    runtime, uv = Path(temp) / 'runtime', Path(temp) / 'uv'",
+      "    uv.write_text('#!/usr/bin/python3\\nimport sys\\nfrom pathlib import Path\\nif \\'venv\\' in sys.argv:\\n    bin_dir = Path(sys.argv[-1]) / \\'bin\\'\\n    bin_dir.mkdir(parents=True, exist_ok=True)\\n    (bin_dir / \\'python\\').touch(mode=0o755)\\n')",
+      "    uv.chmod(0o700)",
+      "    install.__globals__.update(RUNTIME=runtime, UV=str(uv))",
+      "    os.umask(0o077)",
+      "    (runtime / 'bin').mkdir(parents=True)",
+      "    install('mautrix-telegram', True)",
+      "    relative = ['.', 'bin', 'bin/mautrix-telegram', 'mautrix-telegram', 'mautrix-telegram/bin', 'mautrix-telegram/bin/python']",
+      "    print(json.dumps({entry: (runtime / entry).stat().st_mode & 0o777 for entry in relative}))",
+    ].join("\n")], { encoding: "utf8", timeout: 5000 });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual({
+      ".": 0o755, bin: 0o755, "bin/mautrix-telegram": 0o755,
+      "mautrix-telegram": 0o755, "mautrix-telegram/bin": 0o755, "mautrix-telegram/bin/python": 0o755,
+    });
+  });
+
   it("documents the generic data root default and volume override", async () => {
     const docs = await readFile("docs/platform/dev/messaging-bridge.md", "utf8");
 

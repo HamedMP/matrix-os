@@ -86,15 +86,29 @@ def command(args, seconds, **options):
 
 
 def install_runtime(component, legacy):
+    for directory in (RUNTIME, RUNTIME / 'bin'):
+        if directory.is_symlink():
+            raise ValueError('Unsafe messaging runtime path')
+        directory.mkdir(mode=0o755, exist_ok=True)
+        directory.chmod(0o755)
     path = RUNTIME / 'bin' / component
-    if os.access(path, os.X_OK):
+    python_runtime = component == 'synapse' or legacy
+    venv = RUNTIME / component
+    if python_runtime and venv.is_symlink():
+        raise ValueError('Unsafe messaging Python environment')
+    if os.access(path, os.X_OK) and (not python_runtime or all(
+        entry.exists() and entry.stat().st_mode & 0o005 == 0o005
+        for entry in (venv, venv / 'bin', venv / 'bin/python')
+    )):
         return
-    if component == 'synapse' or legacy:
-        venv = RUNTIME / component
-        command([UV, '--no-config', 'venv', '--clear', '--python', '/usr/bin/python3', str(venv)], 45)
+    if python_runtime:
+        # The upgrade worker's private umask applies to credentials, not the
+        # root-owned runtime that the matrix service account must execute.
+        command([UV, '--no-config', 'venv', '--clear', '--python', '/usr/bin/python3', str(venv)], 45, umask=0o022)
+        venv.chmod(0o755)
         packages = ['matrix-synapse==1.166.0', 'psycopg2-binary==2.9.11'] if component == 'synapse' else ['mautrix-telegram==0.15.2']
         command([UV, '--no-config', 'pip', 'install', '--only-binary', ':all:', '--python', str(venv / 'bin/python'),
-                 '--index-url', 'https://pypi.org/simple', *packages], 180)
+                 '--index-url', 'https://pypi.org/simple', *packages], 180, umask=0o022)
         if component == 'synapse':
             entry = venv / 'bin/synapse_homeserver'
             if not os.access(entry, os.X_OK):
@@ -123,7 +137,6 @@ def recreate_database(database, user, password):
 
 
 def prepare(snapshot, user, password):
-    (RUNTIME / 'bin').mkdir(parents=True, exist_ok=True)
     settings = []
     for component, (config_file, dump, database, env) in COMPONENTS.items():
         archive = snapshot / f'{component}.tar.gz'
