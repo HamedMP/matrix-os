@@ -333,8 +333,12 @@ export class FactoryEngine {
   /** A checks command or CI failure: follow `onFailure` up to `maxTimes`, then wait for a person. */
   async checksFailed(run: RunRow, def: FactoryDefinition, stage: FactoryStage, data: Record<string, unknown>): Promise<void> {
     const events = await this.ctx.store.listRunEvents(run.id);
-    const previous = events.filter((event) => event.type === "checks.failed").length;
-    await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data });
+    const failures = events.filter((event) => event.type === "checks.failed");
+    // A replay after a crash (repairIdleRun) finds this checks run's failure already recorded: count it once.
+    const key = typeof data.stageRunId === "string" ? data.stageRunId : null;
+    const recorded = key !== null && failures.some((event) => (event.data as { stageRunId?: unknown } | null)?.stageRunId === key);
+    const previous = failures.length - (recorded ? 1 : 0);
+    if (!recorded) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data });
     const target = stage.onFailure;
     if (target && previous < target.maxTimes) {
       await note(this.ctx, run, "Checks failed; sending the log back for a fix.");
@@ -363,7 +367,11 @@ export class FactoryEngine {
     const resumed = await patchRun(this.ctx, run.id, (current) => (current.status === "waiting_ci" ? { patch: { status: "running" } } : null));
     if (!resumed) return;
     if (passed) await this.goTo(resumed, def, stage.next);
-    else await this.checksFailed(resumed, def, stage, { source: "ci", summary: (summary ?? "").slice(0, 4000) });
+    else {
+      // Key the failure to the checks run that passed before CI, so a replay after a crash is not counted twice.
+      const checksRun = (await orderedStageRuns(this.ctx, run.id)).filter((row) => row.stage_id === stage.id).at(-1);
+      await this.checksFailed(resumed, def, stage, { source: "ci", summary: (summary ?? "").slice(0, 4000), ...(checksRun ? { stageRunId: checksRun.id } : {}) });
+    }
   }
 
   /** The ship gate: card to In review, ask "Ready to merge?", then the poller waits for the merge. */
