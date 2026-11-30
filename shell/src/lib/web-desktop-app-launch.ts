@@ -28,6 +28,8 @@ export function openWebAppBridgeWindow(name: string, path: string, openWindow: (
   openWindow(name, path);
 }
 
+const CONTROL_TOWER_PATH = "__control-tower__";
+
 export type WebDesktopBuiltInLaunch =
   | { kind: "external"; url: string }
   | { kind: "external-code" }
@@ -102,7 +104,14 @@ export function buildWebDesktopLauncherApps(
     path: OS_VIEW_DESTINATION_PATHS[destinationMode],
     iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${destinationMode}.png`),
   };
-  return [viewDestination, ...buildWebDesktopIconApps(apps)];
+  const iconApps = buildWebDesktopIconApps(apps.filter((app) => app.path !== CONTROL_TOWER_PATH));
+  const catalogControlTower = apps.find((app) => app.path === CONTROL_TOWER_PATH);
+  const controlTower: AppEntry = catalogControlTower
+    ? { ...catalogControlTower, name: "Control Tower" }
+    : { name: "Control Tower", path: CONTROL_TOWER_PATH, iconUrl: iconUrlForSlug("control-tower") };
+  // Launcher-only: Control Tower follows the first-party entries without becoming a default desktop icon.
+  const firstClassCount = DEFAULT_OS_VIEW_DESKTOP_APP_PATHS.length;
+  return [viewDestination, ...iconApps.slice(0, firstClassCount), controlTower, ...iconApps.slice(firstClassCount)];
 }
 
 

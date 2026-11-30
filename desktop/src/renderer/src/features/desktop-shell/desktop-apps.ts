@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   BrushIcon,
   Code2,
@@ -16,6 +17,7 @@ import type { TabKind } from "../../stores/tabs";
 import { OS_VIEW_FIXED_APP_APPEARANCES } from "@matrix-os/contracts";
 import { bundledDesktopIconForPath } from "./bundled-app-icons";
 import vscodeIconUrl from "../../../../../../shell/public/vscode.png";
+import controlTowerIconUrl from "../../../../../../home/system/icons/control-tower.svg";
 
 const APPEARANCE = OS_VIEW_FIXED_APP_APPEARANCES;
 
@@ -30,7 +32,8 @@ export type DesktopAppId =
   | "browser"
   | "cloud-desktop"
   | "notes"
-  | "whiteboard";
+  | "whiteboard"
+  | "control-tower";
 
 export interface DesktopAppConfig {
   id: DesktopAppId;
@@ -153,7 +156,21 @@ export const FIXED_DESKTOP_APPS: readonly DesktopAppConfig[] = [
     iconColor: APPEARANCE.whiteboard.foreground,
     slug: "whiteboard",
   },
+  // Control Tower (spec 2730), rendered by `features/control-tower/DesktopControlTower`.
+  // Launcher-only: it is not one of the default desktop icons.
+  {
+    id: "control-tower",
+    path: "__control-tower__",
+    kind: "control-tower",
+    icon: Activity,
+    iconUrl: controlTowerIconUrl,
+    name: "Control Tower",
+    color: APPEARANCE.terminal.background,
+    iconColor: APPEARANCE.terminal.foreground,
+  },
 ];
+
+export const CONTROL_TOWER_DESKTOP_APP = FIXED_DESKTOP_APPS.find((app) => app.id === "control-tower")!;
 
 export function desktopAppAppearance(kind: TabKind): Pick<DesktopAppConfig, "color" | "iconColor"> {
   const app = FIXED_DESKTOP_APPS.find((candidate) => candidate.kind === kind)

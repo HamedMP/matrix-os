@@ -16,8 +16,11 @@ describe("native desktop default apps", () => {
       "cloud-desktop",
       "notes",
       "whiteboard",
+      "control-tower",
     ]);
-    expect(FIXED_DESKTOP_APPS.map((app) => app.path)).toEqual(DEFAULT_OS_VIEW_DESKTOP_APP_PATHS);
+    // Control Tower is launcher-only: the default desktop icons stay the eleven canonical destinations.
+    expect(FIXED_DESKTOP_APPS.slice(0, DEFAULT_OS_VIEW_DESKTOP_APP_PATHS.length).map((app) => app.path)).toEqual(DEFAULT_OS_VIEW_DESKTOP_APP_PATHS);
+    expect(FIXED_DESKTOP_APPS.at(-1)).toMatchObject({ id: "control-tower", path: "__control-tower__", kind: "control-tower", name: "Control Tower" });
   });
 
   it("keeps every desktop destination identity unique even when surfaces are shared", () => {

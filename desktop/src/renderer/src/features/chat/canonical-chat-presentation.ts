@@ -181,6 +181,14 @@ export function canonicalChatPresentation(input: {
   });
   const orphans = input.messages.filter(message => !message.turnId && message.parts.some(part => part.type === "import_provenance"));
   if (orphans.length) views.push(historicalChatPresentation(orphans, `history:${orphans[0]!.id}`));
+  // Turnless committed messages (card chat factory mode threads, collaboration discussion) render on their own, like Web Chat.
+  for (const message of input.messages) {
+    if (message.turnId || (message.role !== "user" && message.role !== "assistant") || !hasDisplayableMessageContent(message)) continue;
+    if (message.parts.some(part => part.type === "import_provenance") || routineReceiptMessage(message, input.record?.chat.id)) continue;
+    const timestamp = Date.parse(message.createdAt);
+    views.push({ id: message.id, startedAt: timestamp, endedAt: timestamp, active: false, work: [],
+      ...(message.role === "user" ? { user: messagePresentation(message, "commentary") } : { final: messagePresentation(message, "final") }) });
+  }
   for(const message of input.messages){
     const receipt=routineReceiptMessage(message,input.record?.chat.id);if(!receipt)continue;
     const timestamp=Date.parse(message.createdAt);

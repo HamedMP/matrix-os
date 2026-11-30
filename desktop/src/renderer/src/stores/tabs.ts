@@ -22,7 +22,8 @@ export type TabKind =
   | "apps"
   | "app"
   | "settings"
-  | "shared";
+  | "shared"
+  | "control-tower";
 
 export type WorkRoute = "chat" | "projects" | "project";
 

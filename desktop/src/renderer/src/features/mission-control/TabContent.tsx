@@ -15,6 +15,16 @@ import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
+import { DesktopControlTower } from "../control-tower/DesktopControlTower";
+import { useConnection } from "../../stores/connection";
+import type { FactoryEmployee } from "@matrix-os/contracts/factory/client";
+
+/** Open computer switches Electron Desktop to the employee's factory computer. */
+function openEmployeeComputer(employee: FactoryEmployee): void {
+  void useConnection.getState().selectRuntime(employee.runtimeSlot).catch((error: unknown) => {
+    console.warn("[control-tower] computer switch failed:", error instanceof Error ? error.name : typeof error);
+  });
+}
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -114,6 +124,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "control-tower":
+      return <DesktopControlTower active={active && visible} onOpenComputer={openEmployeeComputer} />;
     default:
       return null;
   }

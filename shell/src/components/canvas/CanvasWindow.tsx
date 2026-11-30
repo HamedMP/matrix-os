@@ -13,6 +13,7 @@ import { FileBrowser } from "../file-browser/FileBrowser";
 import { PreviewWindow } from "../preview-window/PreviewWindow";
 import { ChatApp } from "../ChatApp";
 import { ActivityMonitorApp } from "../system-activity/ActivityMonitorApp";
+import { ShellControlTower } from "../control-tower/ShellControlTower";
 import { AppSiteButton } from "../app-sites/AppSiteButton";
 import { publishingAppSlugFromPath } from "../app-viewer-helpers";
 import { useChatContext } from "@/stores/chat-context";
@@ -80,6 +81,11 @@ export function openSharedCanvasApp(target: CollaborativeAppDirectoryItem): void
       canvas.containerRect?.height ?? window.innerHeight,
     );
   });
+}
+
+/** Opens a built-in from inside a Canvas window (Control Tower's Open Chat and Open card). */
+function openCanvasWindow(name: string, path: string): void {
+  useWindowManager.getState().openWindow(name, path, 0);
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- cohesive single-window renderer: the bulk is theme-specific title-bar selection plus drag/resize/fullscreen pointer handlers that all share the same window state and refs. Splitting would require threading every handler and ref through props with no readability or reuse gain.
@@ -567,6 +573,9 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
         </div>
       ) : win.path === "__activity-monitor__" ? (
         <ActivityMonitorApp />
+      ) : win.path === "__control-tower__" ? (
+        <ShellControlTower active={isFocused && !win.minimized && !hidden} onOpenWindow={openCanvasWindow}
+          onOpenChat={(prompt) => { chatState?.requestComposerDraft(prompt); openCanvasWindow("Chat", "__chat__"); }} />
       ) : deferAppContent ? (
         <div
           className="h-full w-full flex items-center justify-center bg-card"

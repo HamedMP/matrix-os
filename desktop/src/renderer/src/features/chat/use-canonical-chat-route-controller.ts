@@ -23,7 +23,7 @@ import type {
 } from "../../lib/canonical-chat-client";
 import { diagnosticErrorKind } from "../../lib/errors";
 import { createCanonicalChatRefresh, applyCanonicalChatContent, useCanonicalChatStopRecovery } from "@matrix-os/ui";
-import { canonicalChatSubmitFailureMessage } from "./canonical-chat-submit-error";
+import { canonicalChatSubmitFailureMessage, FACTORY_CHAT_SENT_NOTICE, isCanonicalChatFactorySend } from "./canonical-chat-submit-error";
 import { canonicalChatRequestId } from "./canonical-chat-submission";
 import { completedResponseAnalytics } from "../../lib/canonical-chat-analytics";
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED } from "@matrix-os/ui";
@@ -565,6 +565,11 @@ export function useCanonicalChatRouteController({
     } catch (error: unknown) {
       console.warn("[canonical-chat] submit failed:", diagnosticErrorKind(error instanceof ChatAdmissionUnconfirmed ? error.cause : error));
       if (!isCurrentScope() || admissionSequence.current !== sequence || admissionConfirmed) return null;
+      if (selectedChatId && isCanonicalChatFactorySend(error)) { // Card chat factory mode: the factory mirrors the thread here.
+        onAccepted?.(); await loadDetail(selectedChatId, { background: true });
+        if (isCurrentScope()) setError(FACTORY_CHAT_SENT_NOTICE);
+        return null;
+      }
       if (pendingRequestId && error instanceof ChatAdmissionUnconfirmed) options?.unconfirmed?.();
       setError(error instanceof ChatAdmissionUnconfirmed ? CHAT_ADMISSION_UNCONFIRMED : canonicalChatSubmitFailureMessage(error));
       return null;
@@ -574,7 +579,7 @@ export function useCanonicalChatRouteController({
       // switch, never a newer one.
       clearPendingSend(pendingToken);
     }
-  }, [client, projectId, admissions, admissionIdentity, showPendingSend, clearPendingSend]);
+  }, [client, projectId, admissions, admissionIdentity, showPendingSend, clearPendingSend, loadDetail]);
 
   const cancelActiveRun = useCallback(async () => {
     const activeRun = detail?.record.activeRun;
