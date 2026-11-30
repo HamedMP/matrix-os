@@ -23,12 +23,7 @@ export function attestsSlackAgentRoute(snapshot: SlackAgentRouteSnapshot, channe
 }
 
 export function matchesSlackRouteSender(route: SlackAgentRouteSnapshot, event: RoutedSlackEvent) {
-  return route.kind === "summary" && route.channelSummary === true
-    || route.senderId === event.userId && !event.botId;
-}
-
-export function matchesSlackRouteSender(route: SlackAgentRouteSnapshot, event: RoutedSlackEvent) {
-  return route.kind === "summary" && route.workspace !== undefined
+  return route.kind === "summary" && (route.workspace !== undefined || route.channelSummary === true)
     || route.senderId === event.userId && !event.botId;
 }
 

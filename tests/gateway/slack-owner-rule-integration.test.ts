@@ -20,6 +20,11 @@ import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/me
 import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { summaryRuntime } from "./slack-summary-runtime-support.js";
 import { ownerRuleHarness } from "./slack-rule-tools-support.js";
+import { retireRevokedSlackJobs } from "../../packages/gateway/src/slack/rule-revocation.js";
+import { createSlackWorkspaceRouteResolver } from "../../packages/gateway/src/slack/agent-routes.js";
+import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
+import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
+import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse())
     await close(); });
@@ -212,3 +217,109 @@ it.each([
         await harness.finish();
     }
 }, 30000);
+
+it("saves the inspected workspace subscription and delivers a signed no-mention event only to its original Agent Chat", async () => {
+    const fixture = await createRealBotStateDatabase();
+    cleanup.push(fixture.destroy);
+    await bootstrapChatSharing(fixture.db as unknown as Kysely<ChatDatabase>);
+    const ownerId = "user_workspace", runtimeId = "workspace_preview", appId = "A123", teamId = "T123";
+    const botId = "bot_workspace12345678", chatId = "chat_workspace", otherChatId = "chat_other";
+    const organizationId = "org_workspace", token = "a".repeat(64);
+    const channels = [{ id: "C456", name: "release" }, { id: "C999", name: "social" }];
+    const fixed = new Date(), now = () => fixed;
+    const ts = (offset: number) => `${Math.floor(fixed.getTime() / 1000) + offset}.000001`;
+    const config = { appId, clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32),
+        tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.example" };
+    for (const id of [chatId, otherChatId]) await insertChat(fixture.db, id, ownerId);
+    await fixture.db.insertInto("bot_chat_bindings").values({
+        owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: fixed, removed_at: null,
+    }).execute();
+    const gateway = new Hono();
+    const home = createSlackHomeTransport({ fetchImpl: async (url, init) => gateway.fetch(new Request(url, init)) });
+    let member = true;
+    const api = {
+        listWorkspaceChannels: vi.fn(async () => ({ channels })), hasChannelMember: vi.fn(async () => member),
+        conversationInfo: vi.fn(async (input: {channelId: string}) => ({
+            canAccess: true, isExternalShared: false, workspaceChannel: channels.find(channel => channel.id === input.channelId),
+        })),
+        replies: vi.fn(), history: vi.fn(), postMessage: vi.fn(), addReaction: vi.fn(), exchangeCode: vi.fn(),
+    };
+    const platform = await createSlackApp({ db: fixture.db as unknown as Kysely<SlackDatabase>, config, api, now, startCleanup: false,
+        resolveActor: async () => null, requireOrgAdmin: async () => false, isCurrentMember: async ({ actorId, organizationId: org }) => actorId === ownerId && org === organizationId,
+        authorizeChannelBinding: async () => false, resolveDestination: async () => ({ ownerId, runtimeId }),
+        authenticateRuntime: async c => c.req.header("authorization") === `Bearer ${token}` ? { ownerId, runtimeId } : null,
+        dispatch: vi.fn(), async dispatchWorkspace(event, signal) {
+            expect(event).toMatchObject({ ownerId, runtimeId, appId, teamId });
+            await home({ ownerId, token, origin: "https://gateway.example" }, "workspace-event", event, signal);
+        } });
+    cleanup.push(platform.close);
+    await platform.repository.saveInstallation({ appId, teamId, organizationId, installedBy: "user_installer", botUserId: "UBOT",
+        encryptedBotToken: encryptSlackToken("xoxb-synthetic", config.tokenEncryptionKey, `${appId}:${teamId}`) });
+    await platform.repository.createChallenge({ hash: "f".repeat(64), appId, teamId, slackUserId: "U123" });
+    await platform.repository.completeLink({ hash: "f".repeat(64), actorId: ownerId, organizationId });
+    const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "workspace", token,
+        fetchImpl: async (url, init) => platform.routes.fetch(new Request(url, init)) });
+    const harness = await ownerRuleHarness({ fixture, now, context: { enrollment: async () => undefined },
+        enrollment: { access: { ownerId, runtimeId, botId, chatId, grantId: "a".repeat(64) }, appId, teamId, channel: channels[0]! },
+        workspaceSource: client.discoverWorkspaceSource, registerWorkspaceSource: client.registerWorkspaceSource,
+        afterCommit: id => retireRevokedSlackJobs(fixture.db, ownerId, id, async () => { throw Error("Pending work should have no Run."); }) });
+    const summaries = await createSlackMentionSummaries({ db: fixture.db, ownerId, runtimeId, now,
+        authorize: client.readThreadContextAccess, readThread: client.readSummaryThread,
+        routed: createSlackWorkspaceRouteResolver({ ownerId, runtimeId, transact: createBotStateTransactions(harness.repository),
+            isActiveManagedAgent: async (actorId, agentId) => actorId === ownerId && agentId === botId,
+            verifyChannel: client.verifyWorkspaceChannel }) });
+    cleanup.push(summaries.close);
+    cleanup.push(registerOwnerSlack({ app: gateway, ownerId, token, now, summaries, startDrain: false,
+        authority: { authorize: async () => { throw Error("Fixture has no collaboration"); } } }).close);
+
+    async function push(eventId: string, channelId: string, eventTs: string) {
+        const body = JSON.stringify({ type: "event_callback", api_app_id: appId, team_id: teamId, event_id: eventId,
+            event: { type: "message", channel_type: "channel", channel: channelId, user: "U456", ts: eventTs, text: "The release checklist is incomplete." } });
+        const timestamp = String(Math.floor(fixed.getTime() / 1000));
+        const signature = createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex");
+        const response = await platform.routes.request("/webhooks/slack/events", { method: "POST", body,
+            headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": `v0=${signature}` } });
+        expect(response.status).toBe(200);
+    }
+    const instruction = "Summarize every eligible Slack channel except #social in English, focusing on release risks.";
+    const { draft } = await harness.call(await harness.turn(instruction), { operation: "preview_workspace_scope", ownerInstruction: instruction,
+        selection: { kind: "all_eligible", exclude: ["social"] }, definition: { trigger: "new_message", cadence: { kind: "immediate" }, focus: "release risks", language: "English" } });
+    expect(draft).toMatchObject({ destination: "This private Matrix Chat", saveCommand: expect.stringMatching(/^Save Slack rule /) });
+    await push("EvUnconfirmed", "C456", ts(1));
+    expect((await sql`SELECT id FROM slack_mention_summary_jobs`.execute(fixture.db)).rows).toEqual([]);
+    const saved = await harness.call(await harness.turn(draft.saveCommand), { operation: "confirm", draftId: draft.draftId,
+        ownerInstruction: draft.saveCommand });
+    expect(saved).toMatchObject({ saved: true });
+    await harness.finish();
+    await push("EvExcluded", "C999", ts(2));
+    member = false;
+    await push("EvRevoked", "C456", ts(3));
+    expect((await sql`SELECT id FROM slack_mention_summary_jobs`.execute(fixture.db)).rows).toEqual([]);
+    member = true;
+    await push("EvAllowed", "C456", ts(4));
+    await push("EvAllowed", "C456", ts(4));
+    const runtime = await summaryRuntime(fixture.db, summaries, ownerId, botId, "The incomplete checklist is a release risk.");
+    cleanup.push(runtime.close);
+    await summaries.drain();
+    const reopen = () => harness.repository.getDetailPage(harness.owner, chatId, { limit: 20 });
+    await expect.poll(async () => (await reopen())?.messages.filter(message => message.role === "assistant" && message.state === "committed"), { timeout: 15_000 })
+        .toMatchObject([{ parts: [
+            { type: "text", text: "The incomplete checklist is a release risk." },
+            { type: "text", text: `\n\n[View Slack message](https://app.slack.com/client/${teamId}/C456/${ts(4)})` },
+        ] }]);
+    expect((await sql`SELECT chat_id FROM slack_mention_summary_jobs`.execute(fixture.db)).rows).toEqual([{ chat_id: chatId }]);
+    expect(runtime.modelRequests).toHaveLength(1);
+    expect(runtime.modelRequests[0]!.tools ?? []).toEqual([]);
+    expect(await fixture.db.selectFrom("chat_messages").select("id").where("chat_id", "=", otherChatId).execute()).toEqual([]);
+    await push("EvQueued", "C456", ts(5));
+    const pause = "Please pause my Slack summary rule.";
+    expect(await harness.call(await harness.turn(pause), { operation: "pause", ruleId: saved.receipt.ruleId,
+        baseRevision: saved.receipt.revision, ownerInstruction: pause })).toMatchObject({ saved: true, receipt: { state: "paused" } });
+    await harness.finish();
+    await push("EvAfterPause", "C456", ts(6));
+    await summaries.drain();
+    expect((await sql`SELECT state FROM slack_mention_summary_jobs ORDER BY envelope->>'ts'`.execute(fixture.db)).rows)
+        .toEqual([{ state: "completed" }, { state: "failed" }]);
+    expect(runtime.modelRequests).toHaveLength(1);
+    for (const method of [api.replies, api.history, api.postMessage, api.addReaction]) expect(method).not.toHaveBeenCalled();
+}, 60_000);

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { RoutedSlackEventSchema, type RoutedSlackEvent, SlackBridgeEnvelopeSchema, SlackBridgeAuthorizationSchema, SlackThreadContextEnvelopeSchema, verifySlackBridgeRequest,
+import { RoutedSlackEventSchema, type RoutedSlackEvent, SlackBridgeEnvelopeSchema, SlackBridgeAuthorizationSchema, SlackThreadContextEnvelopeSchema, SlackWorkspaceEventSchema, verifySlackBridgeRequest,
   SLACK_CONTEXT_SOURCE_HEADER, SLACK_CONTEXT_SOURCE_SIGNATURE_HEADER, verifySlackContextSource,
   type SlackBridgeEnvelope, type SlackPublicationIdentity, type SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import type { SlackDevTarget } from "./slack-platform.js";
@@ -30,12 +30,20 @@ export function createSlackBridgeRoutes(options:{ownerId:string;token:string;aut
   app.post("/api/internal/slack/agent-event", async c => {
     if (!devTarget?.agentRoutes) return c.notFound();
     const event = RoutedSlackEventSchema.parse(await c.req.json());
-    if (event.ownerId !== options.ownerId || event.ownerId !== devTarget.ownerId || event.runtimeId !== devTarget.machineId
+    if (event.workspace || event.ownerId !== options.ownerId || event.ownerId !== devTarget.ownerId || event.runtimeId !== devTarget.machineId
       || event.appId !== devTarget.appId || event.teamId === devTarget.teamId && event.channelId === devTarget.channelId) return c.json({error:"Forbidden"},403);
     if (!options.receiveRoutedSlack) return c.json({error:"Slack unavailable"},503);
     // An authenticated ineligible event is consumed without retries or disclosure of the mapped Agent.
     await options.receiveRoutedSlack(event, c.req.raw.signal);
     return c.json({accepted:true},202);
+  });
+  app.post("/api/internal/slack/workspace-event", async c => {
+    if (devTarget || !options.receiveRoutedSlack) return c.notFound();
+    const event = SlackWorkspaceEventSchema.parse(await c.req.json());
+    if (event.ownerId !== options.ownerId) return c.json({ error: "Forbidden" }, 403);
+    // This signed delivery must reach the saved private scope and provider checks before it can enter the job table.
+    await options.receiveRoutedSlack(event, c.req.raw.signal);
+    return c.json({ accepted: true }, 202);
   });
   app.post("/api/internal/slack/events",async c=>{
     if (devTarget) return c.json({ error: "Forbidden" }, 403);
