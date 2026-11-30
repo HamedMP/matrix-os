@@ -24,9 +24,12 @@ export type SlackEventMessage = FactoryRelayMessageOf<"slack.event">;
 export type SlackIntakeThreads = Pick<FactoryThreads, "receiveMessage" | "openEmployeeThread">;
 
 export interface SlackIntakeOptions {
-  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen" | "findMessageBySource">;
+  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen" | "findMessageBySource" | "activeStageRunForEmployee">;
   threads: SlackIntakeThreads;
-  /** Project membership (spec 2689) for the factory's project, or the thread's run. Null actor = not a member. */
+  /**
+   * Project membership (spec 2689) for the factory's project, or the thread's run. Null actor = not a member.
+   * For a direct employee mention it is also asked with the run thread of the employee's current stage.
+   */
   isMember(input: { actorId: string | null; factoryId: string; threadId?: string }): Promise<boolean>;
   /**
    * Create (idempotently, on `retryKey`) a card assigned to the factory and try to claim it. `onCreated` must be
@@ -84,7 +87,10 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
     const direct = await matchEmployee(body);
     if (direct) {
       const { threadId } = await options.threads.openEmployeeThread({ id: direct.employeeId });
-      const member = await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId, threadId });
+      // The employee thread carries no project: its messages reach whatever run the employee is
+      // on now, so a member must also have access to that run, not only to this channel's factory.
+      const member = await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId, threadId })
+        && await mayReachBusyRun(direct.employeeId, payload.actorId, payload.factoryId);
       // The employee thread is shared: only a project member may move where its replies go, and only with a new
       // message. A redelivered older mention must not pull replies back to its thread after a later mention moved them.
       if (member && !await options.store.findMessageBySource("slack", sourceId)) {
@@ -112,6 +118,16 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
     await ack(incoming.channel, payload.ts);
     return ok("card_created", { taskId: card.taskId, runId: card.runId });
   };
+
+  /** Whether the author is a member of the run the employee is working on now (true when it is on none). */
+  async function mayReachBusyRun(employeeId: string, actorId: string | null, factoryId: string): Promise<boolean> {
+    const busy = await options.store.activeStageRunForEmployee(employeeId);
+    if (!busy?.run_id) return true;
+    const runThread = await options.store.threadForRun(busy.run_id);
+    // No thread to scope the check by: never grant instruction rights on an unknown run.
+    if (!runThread) return false;
+    return options.isMember({ actorId, factoryId, threadId: runThread.id });
+  }
 
   /** `Ada please check …` → Ada, longest name first, case-insensitive. */
   async function matchEmployee(body: string): Promise<{ employeeId: string; rest: string } | null> {
