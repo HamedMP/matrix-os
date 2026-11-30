@@ -6,7 +6,9 @@
  * - a run thread without a Slack thread gets a root post first (or adopts the
  *   mention that created its card), then every message is a thread reply
  * - 429 → `pending` with Slack's delay; transient → `pending` (outbox backoff)
- * - `uncertain` (the post may exist) is final and never replayed
+ * - `uncertain` (the post may exist) is final and never replayed; an uncertain
+ *   root is recorded on that message's delivery row, so the next root uses a
+ *   fresh key even after a restart
  * Calls for one thread run one at a time, in call order, so live messages keep
  * their order and two first messages never race to post two roots.
  */
@@ -16,7 +18,7 @@ import type { DeliveryOutcome, ThreadChannelAdapter } from "../../threads/types.
 import type { FactorySlackClient, SlackPostOutcome } from "./client.js";
 import { formatRunRoot, formatSlackMessage } from "./format.js";
 
-export type SlackAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks">;
+export type SlackAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks" | "listMessages" | "getDelivery">;
 
 export interface SlackThreadOrigin { channel: string; ts: string }
 
@@ -40,6 +42,11 @@ const MAX_ORIGINS = 256;
 const ORIGIN_TTL_MS = 60 * 60 * 1000;
 const MAX_UNCERTAIN_ROOTS = 256;
 const MAX_THREAD_QUEUES = 256;
+/** Delivery code of a message whose root post came back uncertain (durable: the next root key derives from it). */
+export const SLACK_ROOT_UNCERTAIN = "slack_root_uncertain";
+const ROOT_SCAN_PAGE = 200;
+const ROOT_SCAN_MAX_PAGES = 25;
+const ROOT_SCAN_CANDIDATES = 20;
 
 function remember<K, V>(map: Map<K, V>, key: K, value: V, cap: number): void {
   map.delete(key);
@@ -60,7 +67,10 @@ function outcomeOf(outcome: SlackPostOutcome): DeliveryOutcome {
 export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): SlackThreadAdapter {
   const now = options.now ?? (() => new Date());
   const origins = new Map<string, SlackThreadOrigin & { at: number }>();
-  /** Threads whose root post came back uncertain; the next root uses a fresh key. */
+  /**
+   * Threads whose root post came back uncertain in this process; the next root uses a fresh key. The thread service
+   * records the outcome after `deliver` returns, so this covers the next queued attempt until that write lands.
+   */
   const uncertainRoots = new Map<string, string>();
   /** Per-thread tail of the delivery chain (serializes attempts for one thread). */
   const queues = new Map<string, Promise<void>>();
@@ -89,15 +99,40 @@ export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): Sl
     }
     const channel = await options.resolveChannel(thread);
     if (!channel) return { state: "skipped" };
-    const rootKey = uncertainRoots.get(thread.id) ?? `root.${thread.id}`;
+    const rootKey = uncertainRoots.get(thread.id) ?? await durableRootKey(thread.id);
     const outcome = await options.client.post({ clientMessageId: rootKey, channel, text: formatRunRoot(run) });
     if (outcome.kind !== "posted") {
-      if (outcome.kind === "uncertain") remember(uncertainRoots, thread.id, `root.${thread.id}.${messageId}`, MAX_UNCERTAIN_ROOTS);
-      return outcomeOf(outcome);
+      if (outcome.kind !== "uncertain") return outcomeOf(outcome);
+      remember(uncertainRoots, thread.id, `root.${thread.id}.${messageId}`, MAX_UNCERTAIN_ROOTS);
+      return { state: "uncertain", code: SLACK_ROOT_UNCERTAIN };
     }
     uncertainRoots.delete(thread.id);
     await options.store.updateThreadLinks(thread.id, { slackChannel: channel, slackThreadTs: outcome.ts });
     return { channel, ts: outcome.ts };
+  }
+
+  /**
+   * The root key after a restart (or once the in-memory entry was evicted): `root.<thread>.<message>` for the latest
+   * message whose root post was uncertain, else `root.<thread>`. Reusing an uncertain key would only replay its
+   * unknown outcome, so every later message would be marked uncertain without ever being posted.
+   */
+  async function durableRootKey(threadId: string): Promise<string> {
+    const candidates: string[] = [];
+    let afterSeq = 0;
+    for (let page = 0; page < ROOT_SCAN_MAX_PAGES; page += 1) {
+      const rows = await options.store.listMessages(threadId, { afterSeq, limit: ROOT_SCAN_PAGE });
+      for (const row of rows) {
+        if ((row.deliveries as Record<string, string> | null)?.slack !== "uncertain") continue;
+        candidates.push(row.id);
+        if (candidates.length > ROOT_SCAN_CANDIDATES) candidates.shift();
+      }
+      if (rows.length < ROOT_SCAN_PAGE) break;
+      afterSeq = rows[rows.length - 1]!.seq;
+    }
+    for (const id of candidates.reverse()) {
+      if ((await options.store.getDelivery(id, "slack"))?.last_code === SLACK_ROOT_UNCERTAIN) return `root.${threadId}.${id}`;
+    }
+    return `root.${threadId}`;
   }
 
   async function attempt(message: MessageRow, threadId: string): Promise<DeliveryOutcome> {
