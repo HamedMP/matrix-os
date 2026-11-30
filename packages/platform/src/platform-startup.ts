@@ -69,7 +69,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags, PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, isFreeUpgradeEnabled } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
@@ -1320,14 +1320,12 @@ async function startPlatformServerWithCleanup(
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
-  const paidBackupStore = coreRepoObjectStore && appEnv.FREE_UPGRADE_ENABLED === 'true'
+  const paidBackupStore = coreRepoObjectStore
     ? createCustomerVpsSystemStore({ r2: coreRepoObjectStore, r2PrefixRoot: appEnv.R2_PREFIX_ROOT ?? 'matrixos-sync' }) : undefined;
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags, env: appEnv,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}),
     ...(paidBackupStore ? { hasPaidBackup: async (owner: string) => {
-      if (!await resolveRuntimeSwitch(serverFlags, {
-        flag: PLATFORM_FEATURE_FLAGS.freeUpgradeEnabled, whenUnknown: false, whenUnconfigured: false,
-      }, { distinctId: owner })) return false;
+      if (!await isFreeUpgradeEnabled(serverFlags, owner)) return false;
       try {
         return await paidBackupStore.hasDbLatest(owner);
       } catch (error: unknown) {
