@@ -13,7 +13,7 @@ import { createAppRegistry } from "../../packages/gateway/src/app-db-registry";
 import { registerBridgeDataRoutes } from "../../packages/gateway/src/server/bridge-routes";
 import { buildAppDomainProxyResponse, verifyAppAssetRouteToken } from "../../packages/platform/src/session-routing-proxy";
 import { prepareAppBridgeFetch } from "../../shell/src/components/app-capability-request";
-import { APP_IFRAME_SANDBOX, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers";
+import { APP_IFRAME_SANDBOX, appIframePermissions, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers";
 
 const origin = "https://whiteboard-fixture.test";
 const prefix = "/vm/fixture/apps/whiteboard/";
@@ -48,7 +48,7 @@ function hostPage(app: string): string {
         port.close();
       }
     });
-  </script><iframe title="Whiteboard" sandbox="${APP_IFRAME_SANDBOX}" srcdoc="${srcDoc}"></iframe>`;
+  </script><iframe title="Whiteboard" sandbox="${APP_IFRAME_SANDBOX}" allow="${appIframePermissions("whiteboard") ?? ""}" srcdoc="${srcDoc}"></iframe>`;
 }
 
 it("recovers an offline screenshot from device storage and round-trips it through the signed Whiteboard", async () => {
@@ -131,7 +131,10 @@ it("recovers an offline screenshot from device storage and round-trips it throug
     });
 
     const page = await context.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(20_000);
+    page.on("console", (message) => {
+      if (message.type() === "warning" && message.text().startsWith("[whiteboard]")) console.warn(message.text());
+    });
     await page.goto(origin + "/host");
     const frame = page.frameLocator('iframe[title="Whiteboard"]');
     const canvas = frame.locator("canvas.interactive");
@@ -216,7 +219,12 @@ it("recovers an offline screenshot from device storage and round-trips it throug
       return pixels.some((red, offset) => offset % 4 === 0 && red === 216 && pixels[offset + 1] === 48 && pixels[offset + 2] === 98);
     }, `data:image/png;base64,${png.toString("base64")}`);
     expect(containsImage).toBe(true);
-    await page.keyboard.press("Escape");
+    const svgDownload = page.waitForEvent("download");
+    await frame.getByRole("button", { name: "Export to SVG" }).click();
+    const svg = await readFile(await (await svgDownload).path(), "utf8");
+    expect(svg).toContain("<svg");
+    expect(svg).toContain("data:image/png;base64,");
+    await frame.getByRole("button", { name: "Export to SVG" }).press("Escape");
 
     await frame.getByTestId("main-menu-trigger").click();
     const downloading = page.waitForEvent("download");
@@ -237,9 +245,17 @@ it("recovers an offline screenshot from device storage and round-trips it throug
     expect(copy.doc).toMatchObject({ elements: [expect.objectContaining({ type: "image", fileId: asset.file_id }), expect.objectContaining({ type: "rectangle" })] });
     await expect(engine.find("whiteboard", "assets", { filter: { board_id: copy.id as string } }))
       .resolves.toEqual([expect.objectContaining({ file_id: asset.file_id, data_url: asset.data_url })]);
+    await page.evaluate(() => navigator.clipboard.writeText("before Whiteboard image export"));
+    await frame.getByTestId("main-menu-trigger").click();
+    await frame.getByText("Export image...", { exact: true }).click();
+    await frame.getByRole("button", { name: "Copy PNG to clipboard" }).click();
+    await expect.poll(() => page.evaluate(async () => {
+      const clipboard = await navigator.clipboard.read();
+      return clipboard.some((item) => item.types.includes("image/png"));
+    })).toBe(true);
   } finally {
     await browser?.close();
     await db.destroy();
     await rm(artifact, { recursive: true, force: true });
   }
-}, 120_000);
+}, 180_000);

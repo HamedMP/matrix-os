@@ -13,6 +13,12 @@ const LEGACY_NESTED_RUNTIME_APP_SLUGS = new Set([
 
 export const APP_IFRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-downloads";
 
+export function appIframePermissions(slug: string | null): string | undefined {
+  // The Whiteboard document has an opaque origin, so the clipboard-write
+  // delegation must match the frame itself even when it has no origin.
+  return slug === "whiteboard" ? "clipboard-write *" : undefined;
+}
+
 const APP_IFRAME_CSP = [
   "default-src 'self'",
   "base-uri 'self'",

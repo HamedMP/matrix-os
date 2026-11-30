@@ -43,6 +43,7 @@ import {
 import { z } from "zod/v4";
 import {
   APP_IFRAME_SANDBOX,
+  appIframePermissions,
   extractSlug,
   appIdentityFromPath,
   appDataChangeMessageForIdentity,
@@ -591,6 +592,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         srcDoc={slug && iframeHtml ? iframeHtml : undefined}
         className="min-h-0 w-full flex-1 border-0"
         sandbox={APP_IFRAME_SANDBOX}
+        allow={iframeHtml ? appIframePermissions(slug) : undefined}
         title={path}
       />
     </div>
