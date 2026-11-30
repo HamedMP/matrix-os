@@ -75,6 +75,9 @@ export interface ProjectTaskServiceOptions {
   };
 }
 
+/** Tasks the first-turn catch-up moves per board read. */
+const STARTED_CATCH_UP_BATCH = 50;
+
 /** Rows the chat backfill handles per board open; the next open continues. */
 export const CHAT_BACKFILL_BATCH = 500;
 
@@ -214,17 +217,24 @@ export class ProjectTaskService {
     const chats = this.options.chats!;
     const repository = this.options.repository;
     const unlinked = await repository.unlinkedChats(scope, CHAT_BACKFILL_BATCH);
-    if (unlinked.length > 0) {
-      await repository.db.transaction().execute(async (trx) => {
-        for (const chat of unlinked) await repository.insertBackfilledInside(trx, scope, chat);
-      });
+    for (const chat of unlinked) {
+      try {
+        await repository.db.transaction().execute((trx) => repository.insertBackfilledInside(trx, scope, chat));
+      } catch (error: unknown) {
+        // A full board stops the backfill; existing tasks stay usable so space can be freed, and a later open continues.
+        if (error instanceof ProjectTaskError && error.code === "task_limit_reached") {
+          console.warn("[project-tasks] chat backfill paused at the task limit");
+          return;
+        }
+        throw error;
+      }
     }
     const chatless = await repository.chatlessTasks(scope, CHAT_BACKFILL_BATCH - unlinked.length);
     for (const row of chatless) {
       try {
         // The chat hook links the task, and archives the new chat when the task is archived, in the create transaction.
         await chats.create(caller.ownerScope, {
-          clientRequestId: `req_link_${row.id.slice(5)}`, title: row.title.slice(0, TASK_LIMITS.title),
+          clientRequestId: `req_link_${row.id.slice(5)}`, title: row.title.slice(0, TASK_LIMITS.chatTitle),
           projectId: scope.projectId, ticket: { linkTaskId: row.id },
         });
       } catch (error: unknown) {
@@ -240,8 +250,31 @@ export class ProjectTaskService {
     return (await this.tasks(context, [row]))[0]!;
   }
 
+  /**
+   * Durable side of the first-turn move: a Backlog or To do task whose chat
+   * already ran moves to In progress when its board is read, in case the
+   * after-commit move was lost (gateway stopped, or the observer failed).
+   */
+  private async catchUpStarted(caller: TaskCaller, context: BoardContext): Promise<void> {
+    const sessions = this.options.sessions;
+    if (!sessions || !this.linksChats(caller)) return;
+    if (!(context.board.automation.startMovesToInProgress ?? DEFAULT_AUTOMATION.startMovesToInProgress)) return;
+    const waiting = await this.options.repository.startedButWaiting(context.scope, STARTED_CATCH_UP_BATCH);
+    if (waiting.length === 0) return;
+    const move = async () => {
+      for (const taskId of waiting) await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+    };
+    try {
+      await (this.options.admit ? this.options.admit(caller, context.project, move) : move());
+    } catch (error: unknown) {
+      // A fenced or failed catch-up never fails the read; the next read retries.
+      console.warn("[project-tasks] first-turn catch-up skipped", error instanceof Error ? error.name : typeof error);
+    }
+  }
+
   async listTasks(caller: TaskCaller, slug: string, query: ListQuery): Promise<{ tasks: ProjectTask[]; nextCursor: string | null }> {
     const context = await this.open(caller, slug);
+    if (!query.cursor) await this.catchUpStarted(caller, context);
     const { rows, nextCursor } = await this.options.repository.listTasks(context.scope, query);
     return { tasks: await this.tasks(context, rows), nextCursor };
   }
@@ -276,21 +309,22 @@ export class ProjectTaskService {
     caller: TaskCaller, context: BoardContext, clientRequestId: string, input: Omit<CreateTaskBody, "clientRequestId">,
   ): Promise<{ row: TaskRow; created: boolean }> {
     const repository = this.options.repository;
-    const reservation = await repository.reserveCreate(context.scope, clientRequestId, payloadHash(input));
-    if (reservation.taskId) {
-      const existing = await repository.getTask(context.scope, reservation.taskId);
+    const hash = payloadHash(input);
+    // The chat, its task and this request's record commit in one transaction (the chat hook), so a retry finds all or nothing.
+    const recorded = await repository.findCreate(context.scope, clientRequestId, hash);
+    if (recorded?.taskId) {
+      const existing = await repository.getTask(context.scope, recorded.taskId);
       if (!existing) throw new ProjectTaskError("task_not_found");
       return { row: existing, created: false };
     }
     const { title, ...fields } = input;
     const chat = await this.options.chats!.create(caller.ownerScope, {
       clientRequestId, title, projectId: context.project.id,
-      ticket: { ...fields, status: fields.status ?? "backlog", actor: caller.actor },
+      ticket: { ...fields, status: fields.status ?? "backlog", actor: caller.actor, operation: { clientRequestId, payloadHash: hash } },
     });
     const row = await repository.findByChat(repository.db, context.scope.ownerId, chat.id);
     if (!row || row.project_id !== context.scope.projectId) throw new ProjectTaskError("board_unavailable");
-    await repository.completeCreate(context.scope, clientRequestId, row.id);
-    return { row, created: reservation.fresh };
+    return { row, created: recorded === null };
   }
 
   /** Board writes that change the chat too run in one transaction with it; others are board-only. */

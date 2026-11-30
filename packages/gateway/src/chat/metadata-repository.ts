@@ -77,7 +77,7 @@ export async function archiveProjectChats(deps: MetadataDependencies, ownerInput
   const owner = validateOwner(ownerInput);
   const projectId = requireSafeRef(projectIdInput);
   return deps.transact(async (trx) => {
-    const rows = await trx.selectFrom("chats").select(["id", "revision"])
+    const rows = await trx.selectFrom("chats").selectAll()
       .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
       .where("project_id", "=", projectId).where("lifecycle", "=", "active")
       .where(publicChatIdPredicate(sql.ref("chats.id")))
@@ -96,8 +96,10 @@ export async function archiveProjectChats(deps: MetadataDependencies, ownerInput
         revision: sql<number>`revision + 1`, updated_at: sql<Date>`now()`,
       }).where("id", "=", row.id).where("owner_type", "=", owner.type)
         .where("owner_id", "=", owner.ownerId).where("revision", "=", row.revision)
-        .where("lifecycle", "=", "active").returning("revision").executeTakeFirst();
+        .where("lifecycle", "=", "active").returningAll().executeTakeFirst();
       if (!updated) throw new ChatConflictError(row.id, Number(row.revision));
+      // Every task is a chat: the board archives each chat's task in this same transaction.
+      await notifyProjectChat(deps, trx, owner, row, updated);
       await deps.appendOutbox(trx, owner, row.id, Number(updated.revision), "chat.updated");
       archivedIds.push(row.id);
       archived.push({ chatId: row.id, revision: Number(updated.revision) });
