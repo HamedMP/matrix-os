@@ -53,6 +53,18 @@ describe("factory file registry", () => {
     expect((await registry.getFactory("matrix-os"))!.version).toBe(2);
   });
 
+  // Fault detected: a failed version write cached the file's stats, so later refreshes skipped the disk edit.
+  it("records a disk edit on the next refresh after saving its version failed", async () => {
+    await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
+    await writeFile(join(home, "agents/factories/matrix-os.yaml"), factoryYaml.replace("maxActiveRuns: 3", "maxActiveRuns: 5"));
+    const append = fx.store.appendFileVersion.bind(fx.store);
+    fx.store.appendFileVersion = async () => { throw new Error("database unavailable"); };
+    await expect(registry.getFactory("matrix-os")).rejects.toThrow("database unavailable");
+    fx.store.appendFileVersion = append;
+    const served = await registry.getFactory("matrix-os");
+    expect([served!.version, served!.definition.concurrency.maxActiveRuns]).toEqual([2, 5]);
+  });
+
   // Fault detected: a save from the editor's base overwrote a disk edit made after the editor opened.
   it("records a newer disk edit before a save so the save from the old base conflicts", async () => {
     await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
