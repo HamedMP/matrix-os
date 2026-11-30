@@ -226,4 +226,17 @@ describe("linked accounts routes", () => {
     const cleared = await call("/linked-accounts/user_member/linear", { method: "PUT", body: { email: null } });
     expect(LinkedPersonResponseSchema.parse(await cleared.json()).person.linear).toEqual({ status: "not_matched", displayName: null });
   });
+
+  // Fault detected: an owner removing a member's link while the platform was down saw an error after the change was saved.
+  it("answers a saved link removal for a member while the platform cannot be asked", async () => {
+    await call("/linked-accounts/user_member/github", { method: "PUT", user: "user_member", body: { login: "nima-gh" } });
+    await call("/linked-accounts/user_member/linear", { method: "PUT", body: { email: "nima@other.example" } });
+    platform.people = null;
+    const github = await call("/linked-accounts/user_member/github", { method: "PUT", body: { login: null } });
+    expect(github.status).toBe(200);
+    expect(LinkedPersonResponseSchema.parse(await github.json()).person).toMatchObject({ userId: "user_member", github: { status: "not_linked", login: null } });
+    const linear = await call("/linked-accounts/user_member/linear", { method: "PUT", body: { email: null } });
+    expect(linear.status).toBe(200);
+    expect(LinkedPersonResponseSchema.parse(await linear.json()).person).toMatchObject({ userId: "user_member", linear: { status: "unknown", displayName: null } });
+  });
 });
