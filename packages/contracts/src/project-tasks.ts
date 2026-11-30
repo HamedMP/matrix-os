@@ -49,10 +49,15 @@ export const TaskCommentIdSchema = z.string().regex(/^tcm_[A-Za-z0-9_-]{1,128}$/
 export const ProjectIdSchema = z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/);
 export const TaskClientRequestIdSchema = z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/);
 
-/** `user:<id>`, `agent:<session ref>` or `system:<source>`. Set by the server from the principal, never from a body. */
-export const ActorRefSchema = z.string().max(200).regex(/^(user|agent|system):[A-Za-z0-9_.:@-]{1,190}$/)
+/**
+ * `user:<id>`, `agent:<session ref>`, `system:<source>`, or the software factory's
+ * `factory:<factory id>` and `employee:<emp_id>` (spec 2730). Set by the server
+ * from the principal, never from a body; assignees may name any kind.
+ */
+export const ACTOR_REF_PATTERN = /^(user|agent|system|factory|employee):[A-Za-z0-9_.:@-]{1,190}$/;
+export const ActorRefSchema = z.string().max(200).regex(ACTOR_REF_PATTERN)
   .transform((value) => value as ActorRef);
-export type ActorRef = `user:${string}` | `agent:${string}` | `system:${string}`;
+export type ActorRef = `user:${string}` | `agent:${string}` | `system:${string}` | `factory:${string}` | `employee:${string}`;
 
 /** A task's chat (`chat_<id>`) or terminal tab (`term.<workspace>.<tab>`), the spec 2697 AgentSessionRef string form. */
 export const TaskSessionRefSchema = z.string().max(300)
