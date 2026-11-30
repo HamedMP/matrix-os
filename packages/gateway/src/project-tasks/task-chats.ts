@@ -35,6 +35,8 @@ export const TicketSeedSchema = z.object({
   actor: ActorRefSchema.optional(),
   /** Backfill: link this existing task, which has no chat yet, instead of inserting one. */
   linkTaskId: TaskIdSchema.optional(),
+  /** Board create: its request id and payload hash, recorded with the new task. */
+  operation: z.object({ clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/), payloadHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().optional(),
 }).strict();
 export type TicketSeed = z.output<typeof TicketSeedSchema>;
 
@@ -87,14 +89,17 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
     await repository.ensureBoardInside(trx, scope, defaultTaskKey(config.slug));
     if (seed.linkTaskId) {
       const linked = await repository.linkChatInside(trx, scope, seed.linkTaskId, chat.id);
+      // The task was deleted or linked since the backfill listed it: no chat without its task.
+      if (!linked) throw new ProjectTaskError("task_not_found");
       // An archived task's new chat is archived in the same transaction, so the pair can never disagree.
       if (linked?.archived_at) {
         await sql`UPDATE chats SET lifecycle = 'archived' WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${ownerId}`.execute(trx);
       }
       return;
     }
+    const taskId = `task_${randomUUID()}`;
     await repository.insertTaskInside(trx, scope, {
-      id: `task_${randomUUID()}`, chatId: chat.id, title: boundedTitle(chat.title), archived: chat.lifecycle === "archived",
+      id: taskId, chatId: chat.id, title: boundedTitle(chat.title), archived: chat.lifecycle === "archived",
       status: seed.status ?? DIRECT_CHAT_STATUS,
       ...(seed.description !== undefined ? { description: seed.description } : {}),
       ...(seed.priority !== undefined ? { priority: seed.priority } : {}),
@@ -104,6 +109,19 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       ...(seed.dueAt !== undefined ? { dueAt: seed.dueAt } : {}),
       ...(seed.afterTaskId !== undefined ? { afterTaskId: seed.afterTaskId } : {}),
     }, seed.actor ?? CHAT_ACTOR);
+    // A board create records its request id with the task, in the same transaction as the chat and task.
+    if (seed.operation) await repository.recordCreateInside(trx, scope, seed.operation, taskId);
+  }
+
+  /**
+   * The chat's live task, locked board first and then task: the order person
+   * moves and automation take, so a chat write never waits on them in reverse.
+   */
+  async function lockedTask(db: ProjectTaskTrx, ownerId: string, chatId: string): Promise<TaskRow | undefined> {
+    const seen = await repository.findByChat(db, ownerId, chatId);
+    if (!seen) return undefined;
+    await repository.lockBoardInside(db, { ownerId, projectId: seen.project_id });
+    return repository.findByChat(db, ownerId, chatId, true);
   }
 
   async function mirror(trx: ProjectTaskTrx, row: TaskRow, chat: ProjectChatSnapshot): Promise<TaskRow> {
@@ -127,7 +145,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
     async updated(trx, owner, _before, after) {
       if (owner.type !== "personal") return;
       const db = board(trx);
-      const row = await repository.findByChat(db, owner.ownerId, after.id, true);
+      const row = await lockedTask(db, owner.ownerId, after.id);
       if (after.projectId === null) {
         // A chat taken out of its project leaves its task archived on the old board.
         if (row && row.archived_at === null) {
@@ -152,7 +170,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
     async deleted(trx, owner, chatId) {
       if (owner.type !== "personal") return;
       const db = board(trx);
-      const row = await repository.findByChat(db, owner.ownerId, chatId, true);
+      const row = await lockedTask(db, owner.ownerId, chatId);
       if (!row) return;
       await repository.deleteTaskInside(db, { ownerId: row.owner_id, projectId: row.project_id }, row.id, CHAT_ACTOR);
     },
