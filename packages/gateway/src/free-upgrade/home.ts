@@ -4,6 +4,7 @@ import { lstat, mkdir, open, opendir, readlink, rename, rm, symlink, type FileHa
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
 import { FREE_UPGRADE_DATA_LIMIT, FREE_UPGRADE_MAX_OBJECTS } from "@matrix-os/contracts/free-upgrade-transfer";
+import { LOCAL_TERMINAL_TOKEN_RELATIVE_PATH } from "../terminal-agent/local-token.js";
 import { resolveWithinPrefix } from "../sync/path-validation.js";
 import { BlobRef, digest, type UpgradeBlobStore } from "./blob-store.js";
 
@@ -23,7 +24,7 @@ const skipNames = [".matrix-home-mirror", ".matrix-version", ".template-manifest
   ".ssh", ".gnupg", ".aws", ".pki"];
 const skipPaths = ["system/matrix.db", "system/matrix.db-shm", "system/matrix.db-wal", "system/logs",
   ".config/gh/hosts.yml", ".claude/.credentials.json", ".codex/auth.json", ".pi/agent/auth.json",
-  ".local/share/opencode/auth.json"];
+  ".local/share/opencode/auth.json", LOCAL_TERMINAL_TOKEN_RELATIVE_PATH];
 function skip(path: string) {
   return skipPaths.includes(path) || path.split("/").some(part => skipNames.includes(part))
     || path.startsWith("system/logs/");
@@ -154,6 +155,22 @@ export async function restoreHome(
 ) {
   const paths = new Set(next.map(entry => entry.path)); // Bounded by HomeEntry array's manifest cap.
   if (paths.size !== next.length) throw new Error("duplicate_upgrade_home_path");
+  // Make warm directories writable in parent-first order before deleting any old files.
+  for (const entry of previous) {
+    if (entry.type !== "directory" || (entry.mode & 0o700) === 0o700) continue;
+    signal.throwIfAborted();
+    await inOwnerDirectory(root, entry.path, false, async (fd, name) => {
+      const directory = await open(access(fd, name), DIR_FLAGS);
+      try {
+        await directory.chmod(entry.mode | 0o700);
+      } finally {
+        await directory.close();
+      }
+    }).catch((error: NodeJS.ErrnoException) => {
+      // A retry can find that this warm directory has already been replaced or removed.
+      if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code ?? "")) throw error;
+    });
+  }
   for (const entry of [...previous].reverse()) {
     if (paths.has(entry.path)) continue;
     await inOwnerDirectory(root, entry.path, false, (fd, name) =>
