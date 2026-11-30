@@ -149,7 +149,7 @@ describe("explicit managed Pi route", () => {
         api: "openai-completions", modelId: SONNET, input: ["text"], contextWindow: 32_768,
       } });
   });
-  it("leaves additional framing headroom when Matrix Pi uses GPT-OSS 120B", () => {
+  it("keeps GPT-OSS 120B within the bounded Bedrock worker budget", () => {
     const model = "bedrock/openai.gpt-oss-120b-1:0";
     const bedrock = snapshot({
       bedrockModels: [model],
@@ -158,7 +158,7 @@ describe("explicit managed Pi route", () => {
     });
     expect(resolveManagedPiRoute(bedrock, { instanceId: "matrix_pi_default", model }, NOW))
       .toMatchObject({ accessSourceId: "matrix_included", route: {
-        api: "openai-completions", modelId: model, contextWindow: 16_384, maxOutputTokens: 8_192,
+        api: "openai-completions", modelId: model, contextWindow: 32_768, maxOutputTokens: 8_192,
       } });
   });
   it("refuses stale, forged, and revoked explicit routes without falling back", () => {
