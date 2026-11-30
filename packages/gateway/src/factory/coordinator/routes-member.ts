@@ -36,6 +36,13 @@ export interface MemberRouteDeps {
 }
 
 const KEEPALIVE_MS = 25_000;
+/** How often an open event stream rechecks the caller's project access. */
+const ACCESS_RECHECK_MS = 5_000;
+
+function sameProjects(a: readonly string[] | "all", b: readonly string[] | "all"): boolean {
+  if (a === "all" || b === "all") return a === b;
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
 
 export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
   const { ctx, access, commands } = deps;
@@ -87,9 +94,12 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
       return c.json({ message: toFactoryThreadMessage(stored), duplicate: received.duplicate });
     }
     const command = parseFactoryCommand(input.body);
+    // An answer or a run command is an action: `control_tower: "pending"` marks it unfinished until it succeeds or is refused.
+    const actionRunId = thread.run_id && (input.questionId || command) ? thread.run_id : null;
     const { message, duplicate } = await ctx.store.appendMessage({
       id: ctx.newId("msg"), threadId: thread.id, author: who.actor, member: true, channel: "control_tower", sourceId, body: input.body,
       command: command?.command ?? null, questionId: input.questionId ?? null, agentDelivery: command || input.questionId ? "handled" : "pending",
+      ...(actionRunId ? { deliveries: { control_tower: "pending" as const } } : {}),
     });
     if (!duplicate) {
       const run = thread.run_id ? await ctx.store.getRun(thread.run_id) : undefined;
@@ -97,9 +107,23 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
         event: { type: "message.created", threadId: thread.id, messageId: message.id, seq: message.seq, at: ctx.now().toISOString() },
         projectId: run?.project_id ?? null,
       });
-      const actor = { actor: who.actor, member: true, channel: "control_tower" as const };
-      if (input.questionId) await commands.answerQuestion(input.questionId, input.body, actor);
-      else if (command && thread.run_id) await commands.applyCommand(thread.run_id, command.command, actor);
+    }
+    if (actionRunId) {
+      // Under the run lock a retry of the same message waits for the first attempt, then acts only if it never finished.
+      await ctx.runLock(actionRunId, async () => {
+        const current = duplicate ? await ctx.store.getMessage(message.id) : message;
+        if (current?.deliveries.control_tower !== "pending") return;
+        const actor = { actor: who.actor, member: true, channel: "control_tower" as const };
+        try {
+          if (input.questionId) await commands.answerQuestion(input.questionId, input.body, actor);
+          else if (command) await commands.applyCommand(actionRunId, command.command, actor);
+        } catch (error) {
+          // A refusal is final; a server failure leaves the action pending so a retry applies it.
+          if (error instanceof FactoryError && error.status < 500) await ctx.store.setChannelDelivery(message.id, "control_tower", "delivered");
+          throw error;
+        }
+        await ctx.store.setChannelDelivery(message.id, "control_tower", "delivered");
+      });
     }
     return c.json({ message: toFactoryThreadMessage(message), duplicate });
   }
@@ -262,10 +286,19 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
       });
       if (!subscription) return;
       stream.onAbort(() => { closed = true; subscription.dispose(); });
-      while (!closed && !stream.aborted) {
-        await stream.writeSSE({ event: "ping", data: "{}" });
-        subscription.touch();
-        await stream.sleep(KEEPALIVE_MS);
+      for (let tick = 0; !closed && !stream.aborted; tick += 1) {
+        if (tick % (KEEPALIVE_MS / ACCESS_RECHECK_MS) === 0) {
+          await stream.writeSSE({ event: "ping", data: "{}" });
+          subscription.touch();
+        }
+        await stream.sleep(ACCESS_RECHECK_MS);
+        // Access is rechecked while the stream is open: a changed project list closes it, and the client reconnects with the new list.
+        try {
+          if (!sameProjects(projects, await access.projectIds(who))) break;
+        } catch (error) {
+          ctx.log("factory events access recheck failed; closing the stream", error);
+          break;
+        }
       }
       subscription.dispose();
     });
