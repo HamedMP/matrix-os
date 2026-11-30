@@ -150,6 +150,22 @@ export class SlackRepository {
     return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id } : null;
   }
 
+  async getLinkedOwnerWorkspace(input: { appId: string; ownerId: string; teamId?: string }) {
+    let query = this.db.selectFrom("slack_installations as install")
+      .innerJoin("slack_employee_links as link", join => join
+        .onRef("install.app_id", "=", "link.app_id")
+        .onRef("install.team_id", "=", "link.team_id")
+        .onRef("install.organization_id", "=", "link.organization_id"))
+      .selectAll("install").select(["link.slack_user_id", "link.created_at as link_created_at"])
+      .where("install.app_id", "=", input.appId).where("install.state", "=", "active")
+      .where("link.actor_id", "=", input.ownerId);
+    if (input.teamId) query = query.where("install.team_id", "=", input.teamId);
+    const rows = await query.limit(2).execute();
+    if (rows.length !== 1) return null;
+    const row = rows[0]!;
+    return { installation: installation(row), slackUserId: row.slack_user_id, linkCreatedAt: new Date(row.link_created_at).toISOString() };
+  }
+
   async hasThreadContextLink(input: { appId: string; teamId: string; ownerSlackId: string; organizationId: string; ownerId: string; linkCreatedAt: string }): Promise<boolean> {
     const row = await this.db.selectFrom("slack_employee_links").select("created_at")
       .where("app_id", "=", input.appId).where("team_id", "=", input.teamId)
