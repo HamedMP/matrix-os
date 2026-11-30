@@ -18,8 +18,12 @@ GATEWAY_PORT="${PORT:-4000}"
 
 export NODE_ENV="${NODE_ENV:-production}"
 export MATRIX_HOME="${MATRIX_HOME:-/home/matrix/home}"
+if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ]; then
+  cd "$APP_DIR"
+  exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/free-upgrade/staged.js"
+fi
 upgrade_home_locked=false
-if [ -e /opt/matrix/free-upgrade-fence ] || { [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ]; }; then
+if [ -e /opt/matrix/free-upgrade-fence ]; then
   upgrade_home_locked=true
 fi
 if declare -F matrix_export_owner_env >/dev/null 2>&1; then

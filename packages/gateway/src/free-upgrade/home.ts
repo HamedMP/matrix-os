@@ -105,7 +105,10 @@ export async function captureHome(root: string, store: UpgradeBlobStore, signal:
             entries.push(prior);
             continue;
           }
-          const parts = await store.capture(source.createReadStream({ autoClose: false, signal }), before.size);
+          const parts = before.size === 0 ? [] : await store.capture(source.createReadStream({
+            autoClose: false, signal,
+            ...(allowChangingFiles ? { start: 0, end: before.size - 1 } : {}),
+          }), before.size);
           const after = await source.stat();
           if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
             if (allowChangingFiles) continue;

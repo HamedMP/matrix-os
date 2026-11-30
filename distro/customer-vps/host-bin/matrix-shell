@@ -12,9 +12,13 @@ SHELL_PORT="${SHELL_PORT:-3000}"
 
 export NODE_ENV="${NODE_ENV:-production}"
 export MATRIX_HOME="${MATRIX_HOME:-/home/matrix/home}"
+upgrade_home_locked=false
+if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ] && [ ! -f /opt/matrix/free-upgrade-promoted ]; then
+  upgrade_home_locked=true
+fi
 if declare -F matrix_export_owner_env >/dev/null 2>&1; then
   matrix_export_owner_env
-  if declare -F matrix_reconcile_owner_home >/dev/null 2>&1; then
+  if [ "$upgrade_home_locked" = false ] && declare -F matrix_reconcile_owner_home >/dev/null 2>&1; then
     matrix_reconcile_owner_home "${MATRIX_RUNTIME_USER:-matrix}" "${MATRIX_RUNTIME_GROUP:-${MATRIX_RUNTIME_USER:-matrix}}"
   fi
 else

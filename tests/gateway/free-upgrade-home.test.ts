@@ -1,9 +1,12 @@
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUpgradeBlobStore } from '../../packages/gateway/src/free-upgrade/blob-store.js';
 import { captureHome, restoreHome, verifyHome, type HomeEntry } from '../../packages/gateway/src/free-upgrade/home.js';
+
+import { FREE_UPGRADE_CONTROL_PATH } from '@matrix-os/contracts/free-upgrade-transfer';
+import { createStagedUpgradeApp } from '../../packages/gateway/src/free-upgrade/staged.js';
 
 const signal = new AbortController().signal;
 const store = createUpgradeBlobStore({
@@ -14,6 +17,8 @@ const store = createUpgradeBlobStore({
 let root: string;
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'free-upgrade-home-')); });
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await chmod(join(root, 'read-only'), 0o700).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
   });
@@ -21,6 +26,13 @@ afterEach(async () => {
 });
 
 describe('Free upgrade owner home transfer', () => {
+  it('exposes health and authenticated upgrade commands while the owner gateway is paused', async () => {
+    const staged = createStagedUpgradeApp();
+    expect((await staged.request('/health')).status).toBe(200);
+    expect((await staged.request('/api/files')).status).toBe(404);
+    expect((await staged.request(FREE_UPGRADE_CONTROL_PATH, { method: 'POST', body: '{}' })).status).toBe(401);
+  });
+
   it('excludes the terminal token generated independently on the destination', async () => {
     await mkdir(join(root, '.cache/matrix'), { recursive: true });
     await writeFile(join(root, '.cache/matrix/terminal-agent.token'), '');
@@ -28,6 +40,19 @@ describe('Free upgrade owner home transfer', () => {
     const manifest = await captureHome(root, store, signal, false);
     expect(manifest.map(entry => entry.path)).toContain('notes.txt');
     expect(manifest.map(entry => entry.path)).not.toContain('.cache/matrix/terminal-agent.token');
+  });
+
+  it('defers a file that grows during the warm copy to the final capture', async () => {
+    const path = join(root, 'building.txt');
+    await writeFile(path, 'before');
+    const capture = store.capture.bind(store);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ exists: true })));
+    vi.spyOn(store, 'capture').mockImplementationOnce(async (stream, limit) => {
+      await appendFile(path, '-after');
+      return capture(stream, limit);
+    });
+    await expect(captureHome(root, store, signal, true)).resolves.toEqual([]);
+    await expect(captureHome(root, store, signal, false)).resolves.toMatchObject([{ path: 'building.txt' }]);
   });
 
   it('removes a warm-only file under a read-only directory and restores the final mode', async () => {
