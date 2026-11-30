@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkRail } from "@desktop/renderer/src/features/work/WorkRail";
+import { WorkArchiveProvider, WorkArchiveOutlet } from "@desktop/renderer/src/features/work/WorkSurfaceRuntime";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import type { CanonicalChatClient } from "@desktop/renderer/src/lib/canonical-chat-client";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
@@ -48,6 +49,21 @@ it("anchors the archive notice inside its Chat window, outside the clipped sideb
   expect(notice.parentElement).toBe(container.querySelector("[data-chat-notification-host]"));
   expect(screen.getByRole("navigation", { name: "Chat navigation" }).contains(notice)).toBe(false);
   expect(getComputedStyle(notice).position).toBe("absolute");
+});
+
+it("opens archived chats directly from the permanent sidebar footer", async () => {
+  const client = { list: vi.fn(async()=>({items:[]})) } as unknown as CanonicalChatClient;
+  render(<WorkArchiveProvider><div data-chat-notification-host>
+    <WorkRail client={client} projects={[]} active {...actions}/>
+    <WorkArchiveOutlet client={client} projects={[]}><p>Main chat</p></WorkArchiveOutlet>
+  </div></WorkArchiveProvider>);
+  const link = await screen.findByRole("button",{name:"Archived chats",exact:true});
+  expect(link.closest('[data-testid="work-rail-scroll"]')).toBeNull();
+  expect(screen.queryByRole("button",{name:"View archived"})).toBeNull();
+  fireEvent.click(link);
+  expect(await screen.findByRole("heading",{name:"Archived chats"})).toBeTruthy();
+  expect(link.getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByRole("dialog",{name:"Search chats"})).toBeNull();
 });
 
 it.each(["Control", "Meta"])("confirms %s-Z before restoring the archived chat", async modifier => {

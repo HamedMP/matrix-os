@@ -1,4 +1,4 @@
-import { Button, ChatArchiveFeedback, archiveRestoreLocation } from "@matrix-os/ui";
+import { Button, ChatArchiveFeedback, ChatArchiveNavRow, archiveRestoreLocation } from "@matrix-os/ui";
 import { ChatSourceFilterMenu } from "@matrix-os/ui";
 import { filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
@@ -708,6 +708,7 @@ export function WorkRail({
         ) : null}
         {archiveError ? <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{archiveError}</p> : null}
       </WorkRailScrollArea>
+      <ChatArchiveNavRow active={Boolean(archiveNavigation?.open)} disabled={!client || !authorityReady} onSelect={openArchivedList}/>
       <ChatArchiveFeedback notice={archiveUndo} enabled={searchShortcutActive && authorityReady && !searchOpen}
         busy={archiveUndoPending} error={archiveError} onUndo={() => { void undoArchive(); }} onViewArchived={openArchivedList}/>
       <DeleteConversationDialog

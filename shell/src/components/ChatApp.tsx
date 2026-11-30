@@ -8,7 +8,7 @@ import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { ArchivedChatsPage, type ChatArchiveClient } from "@matrix-os/ui";
+import { ArchivedChatsPage, ChatArchiveNavRow, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -774,6 +774,10 @@ function ChatAppContent({
             )}</>}
           </div>
         </ScrollArea>
+        {!mobile ? <ChatArchiveNavRow active={archivesOpen} disabled={!archiveClient || !connected} onSelect={() => {
+          if (isCurrentAuthority && !isCurrentAuthority()) return;
+          setSearchOpen(false); agentsNavigation?.close(); setArchivesOpen(true);
+        }}/> : null}
         <DeleteChatDialog {...deleteChat.dialog} />
       </aside></ChatRailOrderContext.Provider>
 
