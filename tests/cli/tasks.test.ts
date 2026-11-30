@@ -60,6 +60,12 @@ async function run(name: string, args: Record<string, unknown>) {
   await command.run({ args: { dev: true, token: "tok", json: false, _: [], ...args }, rawArgs: [] });
 }
 
+/** A command run with no connection flags, as an agent inside a chat runs it. */
+async function runBare(name: string, args: Record<string, unknown>) {
+  const command = tasksCommand.subCommands![name as keyof typeof tasksCommand.subCommands] as unknown as { run: (input: unknown) => Promise<void> };
+  await command.run({ args: { json: false, _: [], ...args }, rawArgs: [] });
+}
+
 function inTaskSession() {
   vi.stubEnv("MATRIX_PROJECT_ID", "proj_alpha");
   vi.stubEnv("MATRIX_TASK_ID", "task_42");
@@ -281,9 +287,20 @@ describe("matrix tasks inside a project chat", () => {
       ? json({ session: { projectId: "proj_alpha", projectSlug: "matrix-os", taskId: "task_42" } })
       : undefined);
     capture();
-    await run("comment", { first: "Finished" });
+    await runBare("comment", { first: "Finished" });
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(expect.arrayContaining([
       "GET /api/project-tasks/session", "POST /api/projects/matrix-os/tasks/task_42/comments",
     ]));
+  });
+
+  // Fault detected: explicit --gateway/--token/--dev flags were ignored inside a chat, so a
+  // command aimed elsewhere changed the current chat's board.
+  it("uses explicit connection flags instead of the chat token", async () => {
+    vi.stubEnv("MATRIX_AGENT_INTEGRATIONS_TOKEN", "chat-token");
+    vi.stubEnv("MATRIX_PROJECT_ID", "proj_alpha");
+    const calls = gateway();
+    capture();
+    await run("comment", { first: "Elsewhere", task: "task_42" });
+    expect(calls.some((call) => call.path === "/api/project-tasks/session")).toBe(false);
   });
 });
