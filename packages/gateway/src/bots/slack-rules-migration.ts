@@ -25,3 +25,13 @@ export async function migrateSlackRulesV19(tx: Transaction<OwnerBotDatabase>) {
     args_digest TEXT NOT NULL, receipt JSONB NOT NULL, PRIMARY KEY(owner_id,message_id)
   )`.execute(tx);
 }
+
+/** Only the latest draft is actionable within a direct Chat. */
+export async function migrateSlackRuleDraftsV21(tx: Transaction<OwnerBotDatabase>) {
+    await sql`CREATE TABLE slack_summary_rule_drafts (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL, bot_id TEXT NOT NULL, runtime_id TEXT NOT NULL,
+        origin_message_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+        draft JSONB NOT NULL CHECK(jsonb_typeof(draft) = 'object' AND octet_length(draft::text) <= 12000)
+    )`.execute(tx);
+}
