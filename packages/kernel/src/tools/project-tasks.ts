@@ -4,7 +4,7 @@ import {
   projectMatchesSession, resolveTaskId, type ProjectTaskClient, type ProjectTaskSession,
 } from "@matrix-os/contracts/project-task-client";
 import {
-  ProjectIdSchema, TASK_LIMITS, TASK_PRIORITIES, TASK_STATUSES, TaskIdSchema, type ProjectTask,
+  ACTOR_REF_PATTERN, ProjectIdSchema, TASK_LIMITS, TASK_PRIORITIES, TASK_STATUSES, TaskIdSchema, type ProjectTask,
 } from "@matrix-os/contracts/project-tasks";
 import { wrapExternalContent } from "../security/external-content.js";
 
@@ -59,7 +59,8 @@ const ProjectArg = z.string().min(1).max(140).optional()
   .describe("Project slug. Defaults to this session's project; a session cannot reach another project.");
 const TaskArg = z.string().min(1).max(140).optional()
   .describe("Task id (task_…) or key such as MOS-42. Defaults to this session's task.");
-const ActorArg = z.string().max(200).regex(/^(user|agent|system):[A-Za-z0-9_.:@-]{1,190}$/);
+/** A board actor, including `factory:<id>` and `employee:<emp_id>` (spec 2730). */
+const ActorArg = z.string().max(200).regex(ACTOR_REF_PATTERN);
 const LabelArg = z.string().trim().min(1).max(TASK_LIMITS.label).regex(/^[^\u0000-\u001f\u007f,]+$/);
 const DateArg = z.iso.datetime({ offset: true });
 
