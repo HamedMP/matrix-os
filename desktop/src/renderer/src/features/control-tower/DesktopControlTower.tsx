@@ -59,11 +59,19 @@ function openChatWithPrompt(prompt: string): void {
   if (!openDesktopTextChatDraft(prompt)) openChatIndex();
 }
 
-/** Open card: the run's card chat (from its thread), opened as its conversation; a run without one opens nothing. */
+/**
+ * Open card: the run's card chat (from its thread), opened as its conversation; a
+ * run without one opens nothing. Card chats live on the main computer, so while
+ * another computer is selected Desktop switches to the main computer first; if
+ * the switch fails nothing opens.
+ */
 async function openCardConversation(client: ControlTowerClient, run: FactoryRun): Promise<void> {
   try {
     const chatId = (await client.getRun(run.id)).thread?.chatId;
-    if (chatId) useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
+    if (!chatId) return;
+    const connection = useConnection.getState();
+    if (connection.runtimeSlot !== "primary") await connection.selectRuntime("primary");
+    useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
   } catch (error: unknown) {
     console.warn("[control-tower] card chat unavailable:", error instanceof Error ? error.name : typeof error);
   }

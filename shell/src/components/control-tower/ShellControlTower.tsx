@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { FactoryEmployee, FactoryRun } from "@matrix-os/contracts/factory/client";
 import { ControlTower, controlTowerSelectionKey, type SelectionStorage } from "@matrix-os/ui/control-tower";
-import { createShellControlTowerClient, openEmployeeComputer, openRunCardChat } from "./shell-control-tower-client";
+import { createShellControlTowerClient, isEmployeeComputerRoute, openEmployeeComputer, openRunCardChat } from "./shell-control-tower-client";
 
 const SELECTION_KEY = controlTowerSelectionKey("web");
 
@@ -36,11 +36,16 @@ export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }:
   active?: boolean;
   /** Opens Chat with a starting draft for the factory designer. */
   onOpenChat?: (prompt: string) => void;
-  /** Selects a run's card chat, then opens Chat; omitted, Open card is disabled. */
+  /**
+   * Selects a run's card chat, then opens Chat; omitted, Open card is disabled.
+   * Card chats live on the main computer, so Open card is also disabled while the
+   * shell shows an employee's computer, whose Chat cannot load them.
+   */
   onOpenCardChat?: (chatId: string) => void;
 }) {
   const [client] = useState(() => createShellControlTowerClient());
-  const onOpenCard = onOpenCardChat ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
+  const [cardChatsReachable] = useState(() => !isEmployeeComputerRoute());
+  const onOpenCard = onOpenCardChat && cardChatsReachable ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
   const [storage] = useState(() => shellSelectionStorage());
   return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
     <ControlTower client={client} storage={storage} selectionKey={SELECTION_KEY} active={active}

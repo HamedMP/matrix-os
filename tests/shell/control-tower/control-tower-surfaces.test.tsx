@@ -98,5 +98,24 @@ describe("Control Tower built-in", () => {
     expect(chat.switchConversation).toHaveBeenCalledWith("chat_fixture41");
     expect(chat.switchConversation.mock.invocationCallOrder[0]!).toBeLessThan(onOpenWindow.mock.invocationCallOrder[0]!);
   });
+  // Fault detected: on an employee's computer, Open card selected the main computer's card
+  // chat in the employee computer's Chat, which cannot load it.
+  it("disables Open card while Web Desktop shows an employee's computer", async () => {
+    window.history.replaceState(null, "", "/vm/hamed?runtime=factory-ada");
+    try {
+      const onOpenWindow = vi.fn();
+      const chat = { switchConversation: vi.fn(), requestComposerDraft: vi.fn() };
+      renderDesktopWindow({ onOpenWindow, chat });
+      fireEvent.click(await screen.findByRole("button", { name: /MOS-41/ }));
+      await screen.findByRole("region", { name: /Run MOS-41/ });
+      const openCard = await screen.findByRole("button", { name: "Open card" });
+      expect((openCard as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(openCard);
+      expect(chat.switchConversation).not.toHaveBeenCalled();
+      expect(onOpenWindow).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });
 

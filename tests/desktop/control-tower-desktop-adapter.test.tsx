@@ -32,6 +32,7 @@ afterEach(() => {
   useConnection.setState(useConnection.getInitialState(), true);
   useTabs.setState(useTabs.getInitialState(), true);
   useDesktopCompanyDriveChatDraft.setState({ request: null });
+  vi.restoreAllMocks();
 });
 
 // Fault detected: Electron Desktop dropped Control Tower's starting request on Open Chat /
@@ -54,5 +55,32 @@ describe("Electron Desktop Control Tower adapter", () => {
     act(() => { captured.props!.onOpenCard!(run); });
     await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "work" && tab.chatId === "chat_fixture41"
       && tab.chatView === "conversation")).toBe(true));
+  });
+  // Fault detected: with an employee's computer selected, Open card opened the main
+  // computer's card chat through the employee computer's Chat, which cannot load it.
+  it("switches to the main computer before opening the card chat", async () => {
+    await signedIn();
+    const selectRuntime = vi.fn(async (slot: string) => { useConnection.setState({ runtimeSlot: slot }); });
+    useConnection.setState({ runtimeSlot: "factory-ada", selectRuntime });
+    render(<DesktopControlTower />);
+    const run = (await createFixtureControlTowerClient().getRun("run_fixture1")).run;
+    const openTab = vi.spyOn(useTabs.getState(), "openTab");
+    act(() => { captured.props!.onOpenCard!(run); });
+    await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "work" && tab.chatId === "chat_fixture41")).toBe(true));
+    expect(selectRuntime).toHaveBeenCalledWith("primary");
+    expect(selectRuntime.mock.invocationCallOrder[0]!).toBeLessThan(openTab.mock.invocationCallOrder[0]!);
+  });
+
+  it("opens nothing when switching to the main computer fails", async () => {
+    await signedIn();
+    const selectRuntime = vi.fn(async () => { throw new Error("switch failed"); });
+    useConnection.setState({ runtimeSlot: "factory-ada", selectRuntime });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<DesktopControlTower />);
+    const run = (await createFixtureControlTowerClient().getRun("run_fixture1")).run;
+    act(() => { captured.props!.onOpenCard!(run); });
+    await waitFor(() => expect(selectRuntime).toHaveBeenCalledWith("primary"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "work" && tab.chatId === "chat_fixture41")).toBe(false);
   });
 });
