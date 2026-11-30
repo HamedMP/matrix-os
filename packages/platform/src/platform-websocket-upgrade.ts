@@ -1,3 +1,4 @@
+import { upstreamBearerForMachine } from './factory/isolation.js';
 import { buildPreviewTerminalAccess } from "./preview-terminal-access.js";
 import { isPilotCohortMember, loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createConnection, type Socket } from 'node:net';
@@ -396,6 +397,7 @@ export function registerPlatformWebSocketUpgradeHandler(
         platformSecret,
         includePlatformProof: includePlatformProof && identity.source !== 'static-route',
         isCodeDomain,
+        ...(runningMachine && platformSecret ? { upstreamToken: upstreamBearerForMachine(runningMachine, platformSecret) } : {}),
         previewTerminalAccess: runningMachine && identity.source !== 'static-route'
           ? buildPreviewTerminalAccess({ machine: runningMachine, actorId: identity.userId,
               path: new URL(webSocketProxyPath, 'https://app.matrix-os.com').pathname, platformSecret })
