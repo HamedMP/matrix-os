@@ -78,7 +78,7 @@ verify_temp_path() {
 case "$action" in
   queue)
     case "$arg" in
-      capture_warm|restore_warm|quiesce|capture_final|restore_final|verify|activate|resume_source|discard) ;;
+      capture_warm|restore_warm|quiesce|capture_final|restore_final|verify|activate|resume_source|discard|capture_rollback|thaw_rollback) ;;
       *) exit 2 ;;
     esac
     unit="matrix-free-upgrade-$id-$arg"
@@ -203,7 +203,7 @@ PY
     MATRIX_MESSAGING_KEEP_STOPPED=true "$bin/matrix-messaging-restore" "$snapshot"
     ;;
   discard)
-    for operation in capture_warm capture_final restore_warm restore_final verify; do
+    for operation in capture_warm capture_final capture_rollback restore_warm restore_final verify; do
       unit="matrix-free-upgrade-$id-$operation"
       if systemctl is-active --quiet "$unit"; then systemctl stop --no-block "$unit"; fi
     done

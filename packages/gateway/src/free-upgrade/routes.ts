@@ -103,7 +103,7 @@ export function createGuestUpgradeControl(options: {
     if (!parsed.success || !authorized(c, parsed.data)) return c.json({ code: "unavailable" }, 401);
     const command = parsed.data;
     const staged = process.env.MATRIX_FREE_UPGRADE_STAGED === "true";
-    if (["capture_warm", "capture_final", "quiesce", "resume_source"].includes(command.operation) && staged) {
+    if (["capture_warm", "capture_final", "quiesce", "resume_source", "capture_rollback", "thaw_rollback"].includes(command.operation) && staged) {
       return c.json({ code: "unavailable" }, 409);
     }
     if (["restore_warm", "restore_final", "verify"].includes(command.operation) && !staged) {
@@ -116,7 +116,7 @@ export function createGuestUpgradeControl(options: {
       }
       const state = await result(command);
       if (state === "complete") {
-        if (command.operation === "resume_source" && operationId === command.id) {
+        if ((command.operation === "resume_source" || command.operation === "thaw_rollback") && operationId === command.id) {
           release?.();
           release = null;
           operationId = null;

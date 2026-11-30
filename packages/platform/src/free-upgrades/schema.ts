@@ -16,7 +16,7 @@ export interface UpgradeInvoicePayment extends UpgradePaymentIdentity {
 export type FreeUpgradeState =
   | 'held' | 'checkout_pending' | 'paid' | 'target_building' | 'warm_synced'
   | 'read_only' | 'final_synced' | 'restored' | 'verified_target' | 'switched'
-  | 'verified' | 'source_retired' | 'aborting' | 'abandoned';
+  | 'verified' | 'source_retired' | 'aborting' | 'reversed' | 'abandoned';
 
 export interface FreeUpgradesTable {
   id: string;
@@ -31,6 +31,13 @@ export interface FreeUpgradesTable {
   lease_until: Generated<string | null>;
   read_only_at: Generated<string | null>;
   verified_at: Generated<string | null>;
+  switched_at: Generated<string | null>;
+  activated_at: Generated<string | null>;
+  rollback_requested_by: Generated<string | null>;
+  rollback_requested_at: Generated<string | null>;
+  rollback_fence_at: Generated<string | null>;
+  rollback_exported_at: Generated<string | null>;
+  rollback_failed_at: Generated<string | null>;
   failed_at: Generated<string | null>;
   next_attempt_at: Generated<string | null>;
   stripe_checkout: ColumnType<UpgradePaymentIdentity | null, string | null | undefined, string | null>;
@@ -74,12 +81,19 @@ export async function migrateFreeUpgrades(db: PlatformMigrationExecutor): Promis
     ADD COLUMN IF NOT EXISTS lease_until TEXT,
     ADD COLUMN IF NOT EXISTS read_only_at TEXT,
     ADD COLUMN IF NOT EXISTS verified_at TEXT,
+    ADD COLUMN IF NOT EXISTS switched_at TEXT,
+    ADD COLUMN IF NOT EXISTS activated_at TEXT,
+    ADD COLUMN IF NOT EXISTS rollback_requested_by TEXT,
+    ADD COLUMN IF NOT EXISTS rollback_requested_at TEXT,
+    ADD COLUMN IF NOT EXISTS rollback_fence_at TEXT,
+    ADD COLUMN IF NOT EXISTS rollback_exported_at TEXT,
+    ADD COLUMN IF NOT EXISTS rollback_failed_at TEXT,
     ADD COLUMN IF NOT EXISTS failed_at TEXT,
     ADD COLUMN IF NOT EXISTS next_attempt_at TEXT,
     DROP CONSTRAINT IF EXISTS free_upgrades_state_check,
     ADD CONSTRAINT free_upgrades_state_check CHECK (state IN (
       'held', 'checkout_pending', 'paid', 'target_building', 'warm_synced', 'read_only', 'final_synced',
-      'restored', 'verified_target', 'switched', 'verified', 'source_retired', 'aborting', 'abandoned'
+      'restored', 'verified_target', 'switched', 'verified', 'source_retired', 'aborting', 'reversed', 'abandoned'
     ))
   `.execute(db);
   await sql`DROP INDEX IF EXISTS idx_free_upgrades_active_owner`.execute(db);

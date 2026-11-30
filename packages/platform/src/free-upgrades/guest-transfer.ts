@@ -35,7 +35,7 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
     id: string,
     operation: FreeUpgradeOperation,
     signal: AbortSignal,
-    role?: 'source' | 'target',
+    role?: 'source' | 'target' | 'rollback',
   ) {
     const route = substrates.resolveUpstream(machine, { path: FREE_UPGRADE_CONTROL_PATH });
     if (route.kind !== 'upstream') return false;
@@ -108,6 +108,14 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
       return guest({ ...source, status: 'running' }, upgradeId, 'probe', AbortSignal.timeout(10_000));
     },
     ensureSourceAwake: awake,
+    async prepareRollbackSource(machine, upgradeId) {
+      if (machine.runtimeSlot !== FINAL_SOURCE_SLOT) return false;
+      const lookup = substrates.get('metal');
+      if (!lookup.ok) return false;
+      const signal = AbortSignal.timeout(25_000);
+      if ((await lookup.substrate.ensureRunning(ref(machine), signal)).state !== 'running') return false;
+      return guest({ ...machine, status: 'running' }, upgradeId, 'probe', signal);
+    },
     retrieveStripeSubscription: options.retrieveStripeSubscription,
     async suspendSource(source) {
       if (source.runtimeSlot !== FINAL_SOURCE_SLOT) return false;
@@ -140,6 +148,11 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         case 'warm':
           return await guest(source, upgradeId, 'capture_warm', signal, 'source')
             && await guest(target, upgradeId, 'restore_warm', signal, 'target');
+        case 'export_rollback':
+          return await guest(target, upgradeId, 'quiesce', signal, 'rollback')
+            && await guest(target, upgradeId, 'capture_rollback', signal, 'rollback')
+            && (await storage.headObject(`matrixos-free-upgrades/${upgradeId}/rollback`, { signal })).exists;
+        case 'thaw_rollback': return guest(target, upgradeId, 'thaw_rollback', signal);
         case 'quiesce': return guest(source, upgradeId, 'quiesce', signal, 'source');
         case 'final': return guest(source, upgradeId, 'capture_final', signal, 'source');
         case 'restore': return guest(target, upgradeId, 'restore_final', signal, 'target');

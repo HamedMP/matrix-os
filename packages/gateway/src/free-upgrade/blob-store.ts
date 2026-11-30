@@ -116,7 +116,7 @@ export function createUpgradeBlobStore(command: FreeUpgradeCommand, origin: stri
         yield bytes;
       }
     },
-    putManifest: (phase: "warm" | "final", bytes: Buffer) => put(phase, bytes),
+    putManifest: (phase: "warm" | "final" | "rollback", bytes: Buffer) => put(phase, bytes),
     getManifest: (phase: "warm" | "final") => get(phase, FREE_UPGRADE_MANIFEST_BYTES),
   };
 }

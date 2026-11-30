@@ -6,17 +6,18 @@ export const FREE_UPGRADE_CHUNK_BYTES = 8 * 1024 * 1024;
 export const FREE_UPGRADE_MANIFEST_BYTES = 32 * 1024 * 1024;
 export const FREE_UPGRADE_DATA_LIMIT = 40 * 1024 ** 3;
 export const FREE_UPGRADE_READ_ONLY_MS = 15 * 60_000;
+export const FREE_UPGRADE_WATCH_MS = 24 * 60 * 60_000;
 export const FREE_UPGRADE_PAID_MS = 2 * 60 * 60_000;
 export const FREE_UPGRADE_CREDENTIAL_BYTES = 256 * 1024 ** 2;
 export const FREE_UPGRADE_MAX_OBJECTS = 150_000;
 export const FreeUpgradeDigest = z.string().regex(/^[0-9a-f]{64}$/);
 export const FreeUpgradeObjectName = z.union([
   FreeUpgradeDigest,
-  z.enum(["warm", "final"]),
+  z.enum(["warm", "final", "rollback"]),
 ]);
 export const FreeUpgradeOperation = z.enum([
   "capture_warm", "restore_warm", "quiesce", "capture_final", "restore_final",
-  "verify", "probe", "activate", "resume_source", "discard",
+  "verify", "probe", "activate", "resume_source", "discard", "capture_rollback", "thaw_rollback",
 ]);
 export type FreeUpgradeOperation = z.infer<typeof FreeUpgradeOperation>;
 

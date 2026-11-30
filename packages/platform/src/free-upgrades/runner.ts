@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FREE_UPGRADE_PAID_MS, FREE_UPGRADE_READ_ONLY_MS } from '@matrix-os/contracts/free-upgrade-transfer';
+import { FREE_UPGRADE_PAID_MS, FREE_UPGRADE_READ_ONLY_MS, FREE_UPGRADE_WATCH_MS } from '@matrix-os/contracts/free-upgrade-transfer';
 import { sql, type Selectable } from 'kysely';
 import { withAccountDeletionOwnerLock, getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
@@ -7,6 +7,7 @@ import { enqueueCheckoutCompensation, retireFreeOwnerCheckoutAttempt } from '../
 import { cleanupExpiredPrebillingCheckout, getPrebillingIntentByCheckoutAttempt } from '../prebilling-provisioning-store.js';
 import { enqueueMetalVmDeletion } from '../substrates/metal-vm-deletions.js';
 import { cutOverFreeUpgrade } from './cutover.js';
+import { reverseFreeUpgrade } from './rollback.js';
 import type { createFreeUpgradePreparation } from './preparation.js';
 import type { FreeUpgradeState, FreeUpgradesTable } from './schema.js';
 import { FREE_UPGRADE_SOURCE_SLOT } from './slots.js';
@@ -18,10 +19,10 @@ const WORKER_INTERVAL_MS = 10_000;
 const MAX_TRACKED = 5;
 const MAX_PER_METAL_HOST = 2;
 const RUNNABLE = ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced',
-  'restored', 'verified_target', 'switched', 'verified', 'aborting'] as const satisfies readonly FreeUpgradeState[];
+  'restored', 'verified_target', 'switched', 'verified', 'aborting', 'reversed'] as const satisfies readonly FreeUpgradeState[];
 
 type Upgrade = Selectable<FreeUpgradesTable>;
-type Phase = 'warm' | 'quiesce' | 'final' | 'restore' | 'verify' | 'activate' | 'resume_source' | 'delete_artifacts';
+type Phase = 'warm' | 'quiesce' | 'final' | 'restore' | 'verify' | 'activate' | 'resume_source' | 'delete_artifacts' | 'export_rollback' | 'thaw_rollback';
 
 export interface UpgradeGuestTransfer {
   canStart?(owner: string, upgradeId: string): Promise<boolean>;
@@ -31,6 +32,7 @@ export interface UpgradeGuestTransfer {
   retrieveStripeSubscription(subscriptionId: string): Promise<unknown>;
   ensureSourceAwake(source: UserMachineRecord): Promise<boolean>;
   suspendSource(source: UserMachineRecord): Promise<boolean>;
+  prepareRollbackSource?(source: UserMachineRecord, upgradeId: string): Promise<boolean>;
 }
 
 async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: number): Promise<Upgrade[]> {
@@ -82,6 +84,10 @@ async function advance(db: PlatformDB, upgrade: Upgrade, target: FreeUpgradeStat
   failed_at?: string;
   read_only_at?: string;
   verified_at?: string;
+  activated_at?: string;
+  rollback_fence_at?: string;
+  rollback_exported_at?: string;
+  rollback_failed_at?: string;
   next_attempt_at?: string;
 } = {}) {
   await claimedUpdate(db, upgrade).set({
@@ -128,7 +134,7 @@ export function startFreeUpgradeRunner(options: {
     const { state, id, clerk_user_id: owner } = upgrade;
     const source = await getUserMachine(db, upgrade.source_machine_id);
     if (!source || source.generation !== upgrade.source_generation) throw new Error('upgrade_source_changed');
-    const shouldAbort = state !== 'aborting' && state !== 'switched' && state !== 'verified' && (
+    const shouldAbort = state !== 'aborting' && state !== 'switched' && state !== 'verified' && state !== 'reversed' && (
       (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + FREE_UPGRADE_PAID_MS)
       || (upgrade.read_only_at && now.getTime() >= Date.parse(upgrade.read_only_at) + FREE_UPGRADE_READ_ONLY_MS)
       || !(await getAccountDeletionAdmission(db, owner, env)).newWorkAllowed
@@ -189,7 +195,7 @@ export function startFreeUpgradeRunner(options: {
       if (await run('warm')) return advance(db, upgrade, 'warm_synced', { target_machine_id: target.machineId });
       return;
     }
-    if (!target && state !== 'verified') throw new Error('upgrade_target_missing');
+    if (!target && state !== 'verified' && state !== 'reversed') throw new Error('upgrade_target_missing');
     switch (state) {
       case 'warm_synced':
         // Persist the quiesce deadline before the first guest-side write fence.
@@ -206,10 +212,39 @@ export function startFreeUpgradeRunner(options: {
       case 'verified_target':
         await cutOverFreeUpgrade(db, upgrade, await transfer.retrieveStripeSubscription(upgrade.stripe_payment.subscriptionId), env);
         return;
-      case 'switched':
-        if (await run('activate') && await transfer.suspendSource(source) && await run('delete_artifacts')) {
-          return advance(db, upgrade, 'verified', { verified_at: new Date().toISOString() });
+      case 'switched': {
+        if (!upgrade.activated_at) {
+          if (await run('activate') && await transfer.suspendSource(source)) {
+            return advance(db, upgrade, 'switched', { activated_at: at });
+          }
+          return;
         }
+        const verifyAt = Date.parse(upgrade.switched_at ?? upgrade.activated_at) + FREE_UPGRADE_WATCH_MS;
+        if (upgrade.rollback_requested_at && !upgrade.rollback_failed_at) {
+          const deadline = Date.parse(upgrade.rollback_fence_at ?? upgrade.rollback_requested_at) + FREE_UPGRADE_READ_ONLY_MS;
+          if (now.getTime() >= deadline) {
+            console.error('[free-upgrade] ALERT rollback export deadline exceeded', id);
+            return advance(db, upgrade, 'switched', { rollback_failed_at: at });
+          }
+          if (!await transfer.prepareRollbackSource?.(source, id)) return;
+          if (!upgrade.rollback_fence_at) return advance(db, upgrade, 'switched', { rollback_fence_at: at });
+          if (!upgrade.rollback_exported_at) {
+            if (await run('export_rollback')) return advance(db, upgrade, 'switched', { rollback_exported_at: at });
+            return;
+          }
+          await reverseFreeUpgrade(db, upgrade, attempt.stripe_session_id, env);
+          return;
+        }
+        if (upgrade.rollback_failed_at && upgrade.rollback_fence_at && !await run('thaw_rollback')) return;
+        if (upgrade.rollback_failed_at && !await transfer.suspendSource(source)) return;
+        if (now.getTime() < verifyAt) {
+          return advance(db, upgrade, 'switched', { next_attempt_at: new Date(verifyAt).toISOString() });
+        }
+        if (await run('delete_artifacts')) return advance(db, upgrade, 'verified', { verified_at: new Date().toISOString() });
+        return;
+      }
+      case 'reversed':
+        if (await run('resume_source')) return advance(db, upgrade, 'abandoned');
         return;
       case 'verified':
         if (!source.metalHostId || source.runtimeSlot !== FREE_UPGRADE_SOURCE_SLOT || source.status !== 'suspended') return;

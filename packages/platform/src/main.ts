@@ -1,3 +1,4 @@
+import { createFreeUpgradeRollbackRoutes } from './free-upgrades/rollback.js';
 import { FREE_UPGRADE_STORAGE_PATH } from '@matrix-os/contracts/free-upgrade-transfer';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
@@ -716,7 +717,10 @@ export function createApp(deps: {
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
   // guard so the route-specific limits remain authoritative.
-  if (deps.freeUpgradeArtifactRoutes) app.route(FREE_UPGRADE_STORAGE_PATH, deps.freeUpgradeArtifactRoutes);
+  if (deps.freeUpgradeArtifactRoutes) {
+    app.route(FREE_UPGRADE_STORAGE_PATH, deps.freeUpgradeArtifactRoutes);
+    app.route('/internal/upgrades', createFreeUpgradeRollbackRoutes({ db, clerkAuth: clerkAuth ?? undefined, platformSecret, env: appEnv }));
+  }
   if (deps.internalSyncRoutes) {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }

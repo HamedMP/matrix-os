@@ -17,7 +17,7 @@ const bridgeFiles = ["synapse.tar.gz", "mautrix-telegram.tar.gz", "mautrix-whats
 const Manifest = z.strictObject({
   version: z.literal(1),
   id: z.uuid(),
-  phase: z.enum(["warm", "final"]),
+  phase: z.enum(["warm", "final", "rollback"]),
   home: z.array(HomeEntry).max(FREE_UPGRADE_MAX_OBJECTS),
   postgres: BlobRef,
   postgresInventory: FreeUpgradeDigest.nullable(),
@@ -95,7 +95,7 @@ async function restoreMessaging(
   await runHostControl("restore_messaging", id, signal, tmp);
 }
 
-function decode(bytes: Buffer, id: string, phase: "warm" | "final") {
+function decode(bytes: Buffer, id: string, phase: "warm" | "final" | "rollback") {
   const parsed = Manifest.parse(JSON.parse(bytes.toString("utf8")));
   if (parsed.id !== id || parsed.phase !== phase) throw new Error("wrong_upgrade_manifest");
   return parsed;
@@ -111,8 +111,8 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
     await runHostControl(operation, id, signal);
     return;
   }
-  if (["resume_source", "activate", "discard"].includes(operation)) {
-    await runHostControl(operation, id, signal);
+  if (["resume_source", "activate", "discard", "thaw_rollback"].includes(operation)) {
+    await runHostControl(operation === "thaw_rollback" ? "resume_source" : operation, id, signal);
     return;
   }
   const key = Buffer.from(command.dataKey ?? "", "base64url");
@@ -120,7 +120,8 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
   const store = createUpgradeBlobStore(command, process.env.PLATFORM_INTERNAL_URL ?? "", signal);
   const warm = join(directory, "warm-manifest.json");
   const final = join(directory, "final-manifest.json");
-  const phase = operation === "capture_warm" || operation === "restore_warm" ? "warm" : "final";
+  const phase = operation === "capture_rollback" ? "rollback"
+    : operation === "capture_warm" || operation === "restore_warm" ? "warm" : "final";
   if (operation === "verify") {
     const bytes = await readFileBounded(final, FREE_UPGRADE_MANIFEST_BYTES);
     if (!bytes) throw new Error("upgrade_final_manifest_missing");
@@ -135,9 +136,9 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
   try {
     const priorBytes = phase === "final" ? await readFileBounded(warm, FREE_UPGRADE_MANIFEST_BYTES) : null;
     const previous = priorBytes ? decode(priorBytes, id, "warm").home : [];
-    if (operation === "capture_warm" || operation === "capture_final") {
-      if (phase === "final") await runHostControl("assert_fenced", id, signal);
-      const checkpointPath = phase === "warm" ? warm : final;
+    if (operation === "capture_warm" || operation === "capture_final" || operation === "capture_rollback") {
+      if (phase !== "warm") await runHostControl("assert_fenced", id, signal);
+      const checkpointPath = phase === "rollback" ? join(directory, "rollback-manifest.json") : phase === "warm" ? warm : final;
       const checkpoint = await readFileBounded(checkpointPath, FREE_UPGRADE_MANIFEST_BYTES);
       if (checkpoint) {
         await store.putManifest(phase, checkpoint);
@@ -147,8 +148,8 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
       const postgres = await capturePostgres(store, signal);
       const kernel = await captureKernel(roots.matrix, temporary, store, signal);
       const messaging = await captureMessaging(id, temporary, store, signal);
-      const credentials = phase === "final" ? await exportCredentials(id, roots, key, store, signal) : [];
-      const inventory = phase === "final" ? await pgInventory(signal) : null;
+      const credentials = phase !== "warm" ? await exportCredentials(id, roots, key, store, signal) : [];
+      const inventory = phase !== "warm" ? await pgInventory(signal) : null;
       const payload = Buffer.from(JSON.stringify({
         version: 1, id, phase, home, postgres, postgresInventory: inventory, kernel, messaging, credentials,
       } satisfies Manifest));
@@ -157,6 +158,7 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
       await store.putManifest(phase, payload);
       return;
     }
+    if (phase === "rollback") throw new Error("upgrade_rollback_is_export_only");
     const payload = await store.getManifest(phase);
     const manifest = decode(payload, id, phase);
     await runHostControl("begin_restore", id, signal);

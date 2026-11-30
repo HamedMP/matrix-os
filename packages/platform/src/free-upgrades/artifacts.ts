@@ -18,7 +18,7 @@ const ORPHAN_MS = 7 * 86400_000;
 const MIN_CLEANUP_AGE_MS = (URL_TTL_SECONDS + 5) * 1000;
 
 type Storage = Pick<R2Client, 'getPresignedGetUrl' | 'getPresignedPutUrl' | 'headObject' | 'deleteObject'>;
-type Role = 'source' | 'target';
+type Role = 'source' | 'target' | 'rollback';
 const machineSchema = z.string().min(1).max(128);
 
 function pathFor(id: string, name: string) {
@@ -37,7 +37,7 @@ export async function getFreeUpgradeDataKey(db: PlatformDB, id: string, secret: 
   const sealed = Buffer.concat([iv, cipher.update(randomBytes(32)), cipher.final(), cipher.getAuthTag()]);
   const row = await db.transaction(async (trx) => {
     const job = await trx.executor.selectFrom('free_upgrades').select('id').where('id', '=', id)
-      .where('state', 'in', ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced', 'restored', 'verified_target'])
+      .where('state', 'in', ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced', 'restored', 'verified_target', 'switched'])
       .forUpdate().executeTakeFirst();
     if (!job) throw new Error('upgrade_key_unavailable');
     await trx.executor.insertInto('free_upgrade_transfer_keys').values({
@@ -70,19 +70,29 @@ export function createFreeUpgradeArtifactRoutes(options: {
     if (!id.success || !machine.success || !auth) return c.json({ code: 'unavailable' }, 401);
     const isSource = timingSafeTokenEquals(auth, freeUpgradeStorageToken(secret, id.data, machine.data, 'source'));
     const isTarget = timingSafeTokenEquals(auth, freeUpgradeStorageToken(secret, id.data, machine.data, 'target'));
-    if (!isSource && !isTarget) return c.json({ code: 'unavailable' }, 401);
+    const isRollback = timingSafeTokenEquals(auth, freeUpgradeStorageToken(secret, id.data, machine.data, 'rollback'));
+    if (!isSource && !isTarget && !isRollback) return c.json({ code: 'unavailable' }, 401);
     try {
       const body = FreeUpgradeStorageRequest.safeParse(await c.req.json());
       if (!body.success) return c.json({ code: 'unavailable' }, 400);
       const request = body.data;
       if (request.action === 'thaw') {
-        if (!isSource) return c.json({ code: 'unavailable' }, 403);
+        if (!isSource && !isRollback) return c.json({ code: 'unavailable' }, 403);
         const decision = await db.transaction(async (trx) => {
           const current = await trx.executor.selectFrom('free_upgrades')
-            .select(['state', 'paid_at', 'read_only_at'])
-            .where('id', '=', id.data).where('source_machine_id', '=', machine.data).forUpdate().executeTakeFirst();
+            .select(['state', 'paid_at', 'read_only_at', 'rollback_fence_at', 'rollback_failed_at', 'rollback_exported_at'])
+            .where('id', '=', id.data).where(isRollback ? 'target_machine_id' : 'source_machine_id', '=', machine.data).forUpdate().executeTakeFirst();
           if (!current) return null;
           const now = Date.now();
+          if (isRollback) {
+            if (current.state !== 'switched' || !current.rollback_fence_at) return false;
+            if (current.rollback_failed_at) return true;
+            if (Date.parse(current.rollback_fence_at) + FREE_UPGRADE_READ_ONLY_MS > now) return false;
+            await trx.executor.updateTable('free_upgrades').set({ rollback_failed_at: new Date(now).toISOString() })
+              .where('id', '=', id.data).where('state', '=', 'switched').execute();
+            return true;
+          }
+          if (current.state === 'reversed') return true;
           const cutover = ['switched', 'verified', 'source_retired'].includes(current.state);
           const overdue = (current.paid_at && Date.parse(current.paid_at) + FREE_UPGRADE_PAID_MS <= now)
             || (current.read_only_at && Date.parse(current.read_only_at) + FREE_UPGRADE_READ_ONLY_MS <= now);
@@ -90,7 +100,7 @@ export function createFreeUpgradeArtifactRoutes(options: {
         });
         return decision === null ? c.json({ code: 'unavailable' }, 404) : c.json({ thaw: decision });
       }
-      if ((request.action === 'write') !== isSource) return c.json({ code: 'unavailable' }, 403);
+      if ((request.action === 'write') !== (isSource || isRollback)) return c.json({ code: 'unavailable' }, 403);
       const ownership = await db.executor.selectFrom('free_upgrades').select('clerk_user_id')
         .where('id', '=', id.data).executeTakeFirst();
       if (!ownership) return c.json({ code: 'unavailable' }, 404);
@@ -100,10 +110,13 @@ export function createFreeUpgradeArtifactRoutes(options: {
           .where('id', '=', id.data).where('clerk_user_id', '=', ownership.clerk_user_id)
           .where('paid_at', 'is not', null).executeTakeFirst();
         if (!upgrade) return false;
-        const phase = upgrade.state === 'target_building' || upgrade.state === 'paid' ? 'warm'
+        const rollback = isRollback && upgrade.state === 'switched' && upgrade.target_machine_id === machine.data
+          && upgrade.rollback_fence_at && !upgrade.rollback_failed_at && !upgrade.rollback_exported_at
+          && Date.parse(upgrade.rollback_fence_at) + FREE_UPGRADE_READ_ONLY_MS > Date.now();
+        const phase = rollback ? 'rollback' : upgrade.state === 'target_building' || upgrade.state === 'paid' ? 'warm'
           : ['read_only', 'final_synced', 'restored', 'verified_target'].includes(upgrade.state) ? 'final' : null;
         if (!phase) return false;
-        if (request.object === 'final' || request.object === 'warm') {
+        if (request.object === 'final' || request.object === 'warm' || request.object === 'rollback') {
           if (request.object !== phase) return false;
         } else if (request.action === 'write' && request.size > FREE_UPGRADE_CHUNK_BYTES) return false;
 
@@ -116,15 +129,16 @@ export function createFreeUpgradeArtifactRoutes(options: {
           return Boolean(receipt);
         }
 
-        if (machine.data !== upgrade.source_machine_id || !['paid', 'target_building', 'read_only'].includes(upgrade.state)) return false;
+        if (!rollback && (!isSource || machine.data !== upgrade.source_machine_id
+          || !['paid', 'target_building', 'read_only'].includes(upgrade.state))) return false;
         const previous = await trx.executor.selectFrom('free_upgrade_transfer_objects').select('size')
           .where('upgrade_id', '=', id.data).where('name', '=', request.object).executeTakeFirst();
         if (previous) return Number(previous.size) === request.size;
         const quota = await trx.executor.updateTable('free_upgrade_transfer_keys')
           .set((eb) => ({ bytes_issued: eb('bytes_issued', '+', request.size),
             objects_issued: eb('objects_issued', '+', 1) }))
-          .where('upgrade_id', '=', id.data).where('objects_issued', '<', FREE_UPGRADE_MAX_OBJECTS)
-          .where('bytes_issued', '<=', 2 * FREE_UPGRADE_DATA_LIMIT - request.size)
+          .where('upgrade_id', '=', id.data).where('objects_issued', '<', (rollback ? 2 : 1) * FREE_UPGRADE_MAX_OBJECTS)
+          .where('bytes_issued', '<=', (rollback ? 4 : 2) * FREE_UPGRADE_DATA_LIMIT - request.size)
           .returning('upgrade_id').executeTakeFirst();
         if (!quota) return false;
         await trx.executor.insertInto('free_upgrade_transfer_objects').values({
@@ -157,8 +171,12 @@ export async function sweepFreeUpgradeArtifacts(db: PlatformDB, storage: Storage
     .where((eb) => eb.or([
       eb('receipt.issued_at', '<=', new Date(now - ORPHAN_MS).toISOString()),
       eb.exists(eb.selectFrom('free_upgrades as upgrade').select('upgrade.id')
-        .whereRef('upgrade.id', '=', 'receipt.upgrade_id').where('upgrade.state', 'in', ['verified', 'source_retired', 'abandoned'])),
+        .whereRef('upgrade.id', '=', 'receipt.upgrade_id').where('upgrade.state', 'in', ['verified', 'source_retired', 'abandoned'])
+        .where('upgrade.rollback_exported_at', 'is', null)),
     ])).orderBy('receipt.issued_at').limit(DELETE_BATCH).execute();
+  await db.executor.deleteFrom('free_upgrade_transfer_keys').where('upgrade_id', 'in',
+    db.executor.selectFrom('free_upgrades').select('id').where('state', '=', 'abandoned')
+      .where('rollback_exported_at', '<=', new Date(now - ORPHAN_MS).toISOString())).execute();
   for (let cursor = 0; cursor < expired.length; cursor += 8) {
     const results = await Promise.allSettled(expired.slice(cursor, cursor + 8).map(async (row) => {
       await storage.deleteObject(pathFor(row.upgrade_id, row.name), { signal: AbortSignal.timeout(10_000) });

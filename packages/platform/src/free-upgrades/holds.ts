@@ -20,11 +20,12 @@ export async function getFreeUpgradeStatus(db: PlatformDB, owner: string, now: D
     .where('free_upgrades.clerk_user_id', '=', owner)
     .orderBy('free_upgrades.created_at', 'desc')
     .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout',
-      'free_upgrades.failed_at', 'upgrade_holds.expires_at'])
+      'free_upgrades.failed_at', 'free_upgrades.activated_at', 'free_upgrades.rollback_requested_at', 'free_upgrades.rollback_failed_at', 'upgrade_holds.expires_at'])
     .executeTakeFirst();
   if (!latest) return { status: 'idle' };
   const { state, quote: { planSlug } } = latest;
-  if (state === 'verified' || state === 'source_retired') return { status: 'complete', planSlug };
+  if (state === 'verified' || state === 'source_retired'
+    || (state === 'switched' && latest.activated_at && (!latest.rollback_requested_at || latest.rollback_failed_at))) return { status: 'complete', planSlug };
   if (state === 'abandoned') return latest.failed_at ? { status: 'failed', planSlug } : { status: 'idle' };
   if (state === 'held' && (!latest.expires_at || latest.expires_at <= now.toISOString())) return { status: 'idle' };
   if (state === 'held' || state === 'checkout_pending') {
@@ -80,6 +81,11 @@ export async function holdFreeUpgrade(
       await releaseQuote(trx, existing);
     }
 
+    const settling = await trx.executor.selectFrom('billing_free_owner_compensations as compensation')
+      .innerJoin('billing_checkout_attempts as attempt', 'attempt.id', 'compensation.checkout_attempt_id')
+      .select('attempt.id').where('attempt.clerk_user_id', '=', input.owner)
+      .where('compensation.status', 'not in', ['done', 'not_blocked']).executeTakeFirst();
+    if (settling) return { outcome: 'checkout_pending' };
     const id = randomUUID();
     const inserted = await trx.executor.insertInto('free_upgrades').values({
       id,

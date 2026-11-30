@@ -7,7 +7,7 @@ import { upsertBillingEntitlement, upsertBillingSubscription, type PlatformDB } 
 import type { FreeUpgradesTable } from './schema.js';
 import { FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT } from './slots.js';
 
-async function transferFunding(db: PlatformDB, owner: string, sourceId: string, targetId: string, now: string) {
+export async function transferFreeUpgradeFunding(db: PlatformDB, owner: string, sourceId: string, targetId: string, now: string) {
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`funded-ai-owner:${owner}`}, 0))`.execute(db.executor);
   const active = await db.executor.selectFrom('ai_funded_usage_reservations').select('reservation_id')
     .where('machine_id', '=', sourceId)
@@ -39,7 +39,7 @@ export async function cutOverFreeUpgrade(
     const at = now.toISOString();
     if (!admission.newWorkAllowed) throw new Error('upgrade_owner_unavailable');
     const claimed = await trx.executor.updateTable('free_upgrades')
-      .set({ state: 'switched', generation: upgrade.generation + 1, lease_until: null, lease_id: null })
+      .set({ state: 'switched', switched_at: at, generation: upgrade.generation + 1, lease_until: null, lease_id: null })
       .where('id', '=', id).where('state', '=', 'verified_target').where('generation', '=', upgrade.generation)
       .where('lease_id', '=', upgrade.lease_id).where('lease_until', '>', at)
       .where('read_only_at', '>', new Date(now.getTime() - FREE_UPGRADE_READ_ONLY_MS).toISOString())
@@ -78,7 +78,7 @@ export async function cutOverFreeUpgrade(
       .where('activation_state', '=', 'awaiting_billing').where('server_type', '=', upgrade.quote.serverType)
       .where('location', '=', upgrade.quote.regionSlug.slice('region_'.length))
       .returning('machine_id').executeTakeFirstOrThrow();
-    await transferFunding(trx, owner, sourceId, targetId, at);
+    await transferFreeUpgradeFunding(trx, owner, sourceId, targetId, at);
     await upsertBillingSubscription(trx, {
       clerkUserId: owner, runtimeSlot: 'primary', planSlug: upgrade.quote.planSlug,
       stripeCustomerId: projection.stripeCustomerId!, stripeSubscriptionId: projection.stripeSubscriptionId!,
