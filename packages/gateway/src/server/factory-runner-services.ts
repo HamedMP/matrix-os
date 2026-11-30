@@ -106,8 +106,11 @@ export function createLocalEmployeePool(deps: FactoryRunnerDeps & {
   const build = deps.buildRunner ?? ((slot: string, relay: FactoryRelay, store: FactoryRepository) => buildFactoryRunner({ ...deps, store, localMode: true }, slot, relay));
   let closed = false;
   let fallbackSlot: string | null = null;
-  /** Runners share one inbox; each restart reconcile sees only its employee's stages (others go to the first runner). */
-  const storeFor = (slot: string): FactoryRepository => new Proxy(deps.store, { get: (target, key) => key === "inboxUnfinished"
+  /** Runners share one inbox and worktree folder: each restart reconcile sees only its employee's stages (others go to the first runner), and no sweep removes a run any runner still works on. */
+  const runOf = (row: { message: unknown }) => (row.message as { message?: { runId?: string } } | null)?.message?.runId;
+  const storeFor = (slot: string): FactoryRepository => new Proxy(deps.store, { get: (target, key) => key === "inboxEndedBefore"
+    ? async (before: Date) => { const live = new Set((await target.inboxUnfinished()).map(runOf)); return (await target.inboxEndedBefore(before)).filter((row) => !live.has(runOf(row))); }
+    : key === "inboxUnfinished"
     ? async () => (await Promise.all((await target.inboxUnfinished()).map(async (row) => {
       const stage = await target.getStageRun(row.stage_run_id);
       const owner = stage?.employee_id ? (await target.getEmployee(stage.employee_id))?.runtime_slot : undefined;
