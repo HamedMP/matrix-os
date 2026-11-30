@@ -118,4 +118,15 @@ describe("token sealing", () => {
     expect(() => loadFactoryLinearConfig({ ...full, MATRIX_FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY: "short" })).toThrow();
     expect(() => loadFactoryLinearConfig({ ...full, MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL: "http://app.matrix-os.com/" })).toThrow();
   });
+
+  // Fault: the deploy must set a non-secret public URL for Linear, or the OAuth redirect points at the API host.
+  it("derives the public origin from the platform's app origin when no override is set", () => {
+    const secrets = {
+      MATRIX_FACTORY_LINEAR_CLIENT_ID: "client12345", MATRIX_FACTORY_LINEAR_CLIENT_SECRET: "s".repeat(32),
+      MATRIX_FACTORY_LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET, MATRIX_FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY: key,
+    };
+    expect(loadFactoryLinearConfig(secrets)?.publicBaseUrl).toBe("https://app.matrix-os.com/");
+    expect(loadFactoryLinearConfig({ ...secrets, NEXT_PUBLIC_MATRIX_APP_URL: "https://app.example.com", PLATFORM_PUBLIC_URL: "https://api.example.com" })?.publicBaseUrl)
+      .toBe("https://app.example.com/");
+  });
 });
