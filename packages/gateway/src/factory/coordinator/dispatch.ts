@@ -118,11 +118,8 @@ export function relayCard(card: FactoryCard | null, run: RunRow): FactoryRelayMe
   };
 }
 
-type StageDispatch = FactoryRelayMessageOf<"stage.dispatch">;
-
-function dispatchBytes(message: StageDispatch): number {
-  return utf8Bytes(JSON.stringify(message));
-}
+/** The context a stage or respond dispatch can give up to fit the relay limit. */
+type FittableDispatch = { threadDigest: string; prior: unknown; card: { description: string } | null };
 
 /** The newest digest lines that fit `maxBytes`. */
 function newestLines(digest: string, maxBytes: number): string {
@@ -144,9 +141,9 @@ function newestLines(digest: string, maxBytes: number): string {
  * thread digest together can pass 64 KiB. The older thread messages go first,
  * then prior results, then the end of the card description.
  */
-export function fitDispatch(message: StageDispatch): StageDispatch {
+export function fitDispatch<T extends FittableDispatch>(message: T, maxBytes = DISPATCH_BYTES): T {
   let fitted = message;
-  const over = () => dispatchBytes(fitted) - DISPATCH_BYTES;
+  const over = () => utf8Bytes(JSON.stringify(fitted)) - maxBytes;
   for (let pass = 0; pass < 4 && over() > 0 && fitted.threadDigest.length > 0; pass += 1) {
     fitted = { ...fitted, threadDigest: newestLines(fitted.threadDigest, Math.max(0, utf8Bytes(fitted.threadDigest) - over())) };
   }
@@ -156,9 +153,10 @@ export function fitDispatch(message: StageDispatch): StageDispatch {
     fitted = { ...fitted, prior: budget > 256 ? bounded(fitted.prior as Record<string, unknown>, budget) : { truncated: true } };
     if (budget <= 256) break;
   }
-  for (let pass = 0; pass < 4 && over() > 0 && fitted.card.description.length > 0; pass += 1) {
-    const budget = Math.max(0, utf8Bytes(fitted.card.description) - over() - 16);
-    fitted = { ...fitted, card: { ...fitted.card, description: budget > 0 ? truncateBytes(fitted.card.description, budget) : "" } };
+  for (let pass = 0; pass < 4 && over() > 0 && fitted.card && fitted.card.description.length > 0; pass += 1) {
+    const card = fitted.card;
+    const budget = Math.max(0, utf8Bytes(card.description) - over() - 16);
+    fitted = { ...fitted, card: { ...card, description: budget > 0 ? truncateBytes(card.description, budget) : "" } };
   }
   return fitted;
 }
@@ -192,7 +190,7 @@ export async function buildStageDispatch(
   const prior = await priorFor(ctx, run, stageRun, def);
   const reviewRound = kind === "review" ? Number((prior as { round?: number }).round ?? 1) : undefined;
   const runUrl = ctx.runUrl(run.id);
-  return fitDispatch({
+  return fitDispatch<FactoryRelayMessageOf<"stage.dispatch">>({
     type: "stage.dispatch", stageRunId: stageRun.id, runId: run.id, threadId: thread.id, employeeId: employee.id,
     factoryId: def.id, factoryVersion: run.factory_version, stageId: stageRun.stage_id, stageKind: kind, attempt: stageRun.attempt,
     role, harness, model, accessSource: employee.access_source as "matrix_ai" | "own_login", repo: def.repo, baseRef: def.baseRef,

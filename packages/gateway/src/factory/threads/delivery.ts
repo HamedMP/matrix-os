@@ -17,6 +17,7 @@ import type { FactoryRelay } from "../relay/types.js";
 import type { FactoryDb } from "../store/schema.js";
 import type { EmployeeRow, FactoryRepository, MessageRow, RunRow, StageRunRow, ThreadRow } from "../store/repository.js";
 import { toRelayMessage, type RespondContextSource } from "./respond-context.js";
+import { fitDispatch } from "../coordinator/dispatch.js";
 
 /** Stage statuses with a live agent session that can take typed input. */
 const LIVE_STAGE: readonly StageRunStatus[] = ["accepted", "running", "waiting_human"];
@@ -134,13 +135,14 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
     const context = await options.respondContext.build({ thread, run, employee });
     if (!context) return { state: "held", reason: "no_context" };
     const stageRunId = newFactoryId("stg");
-    const base = {
+    // Room for at least one full message; older digest lines, prior and the card description give way first.
+    const base = fitDispatch({
       type: "respond.dispatch" as const, stageRunId, runId: run?.id ?? null, threadId: thread.id, employeeId: employee.id,
       role: context.role, harness: context.harness, model: context.model, accessSource: context.accessSource,
       repo: context.repo, branch: context.branch, card: context.card, threadDigest: context.threadDigest, prior: context.prior,
       messages: [],
       budgets: { maxMinutes: FACTORY_LIMITS.respondMinutes, maxCostUsd: FACTORY_LIMITS.respondCostUsd },
-    };
+    }, RELAY_MESSAGE_BUDGET - FACTORY_LIMITS.messageBytes - 1024);
     const candidates = fitRelayBatch(base, pending);
     let batch: MessageRow[];
     try {
