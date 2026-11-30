@@ -145,7 +145,6 @@ describe("owner-funded discovery projection", () => {
     const homePath = await mkdtemp(join(tmpdir(), "provider-upstream-preference-"));
     const service = new AiProviderService({ homePath, now: () => now, driverInventory: async () => [] });
     try {
-      const canonical = await service.getSnapshot();
       const preference = {
         selectedUpstream: "aws_bedrock" as const,
         effectiveUpstream: "cloudflare" as const,
@@ -154,13 +153,15 @@ describe("owner-funded discovery projection", () => {
         updatedAt: "2026-10-02T07:59:00.000Z",
         validThrough: "2026-10-31T00:00:00.000Z",
       };
+      const canonical = { ...await service.getSnapshot(), upstreamPreference: preference };
       const funding = { asOf: now.toISOString(), periodStart: "2026-10-01T00:00:00.000Z", monthlyBudgetMicrousd: 2_000_000,
         settledThisMonthMicrousd: 0, reservedMicrousd: 0, reservedThisMonthMicrousd: 0, promotionalBalanceMicrousd: 1_000_000,
         addonBalanceMicrousd: 0, creditBalanceMicrousd: 1_000_000, remainingBalanceMicrousd: 1_000_000, remainingBudgetMicrousd: 2_000_000 };
       const policy = { enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: [], monthlyBudgetMicrousd: 2_000_000,
         checkedAt: now.toISOString(), staleAfter: "2026-10-02T08:01:00.000Z" };
       const enrichment = await readProviderSettingsEnrichment({ canonical, refresh: false, catalogFailureHarnesses: [],
-        fundingSummary: { getFundingSummary: async () => ({ funding, policy, upstreamPreference: preference }) } });
+        fundingSummary: { getFundingSummary: async () => ({ funding, policy,
+          upstreamPreference: { ...preference, selectedUpstream: "cloudflare", revision: 2 } }) } });
       const settings = await projectProviderSettings({ canonical, config: initialProviderSettingsConfiguration(canonical), now,
         supportedActions: ["set_gateway_upstream"], fundedPolicyAuthoritative: true, ...enrichment });
       expect(settings.upstreamPreference).toEqual(preference);
