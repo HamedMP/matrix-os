@@ -26,14 +26,12 @@ export async function requestEmployeeStatus(ctx: CoordinatorContext, row: Employ
   return (await ctx.store.getEmployee(row.id)) ?? row;
 }
 
-/** Probe every remote employee still provisioning; one failure never stops the others. */
+const PROBE_CONCURRENCY = 4;
+/** Probe every remote employee still provisioning, a few at a time; one failure never stops the others. */
 export async function probeProvisioningEmployees(ctx: CoordinatorContext, apply: ApplyEmployeeStatus): Promise<void> {
-  for (const row of await ctx.store.listEmployees()) {
-    if (row.local || row.status !== "provisioning") continue;
-    try {
-      await requestEmployeeStatus(ctx, row, apply);
-    } catch (error) {
-      ctx.log("employee status probe failed", error);
-    }
-  }
+  const queue = (await ctx.store.listEmployees()).filter((row) => !row.local && !row.retired_at && row.status === "provisioning");
+  const worker = async () => {
+    for (let row = queue.shift(); row; row = queue.shift()) await requestEmployeeStatus(ctx, row, apply).catch((error: unknown) => ctx.log("employee status probe failed", error));
+  };
+  await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, queue.length) }, worker));
 }
