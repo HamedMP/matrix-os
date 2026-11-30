@@ -58,6 +58,7 @@ describe("collaboration owner database", () => {
       "collaboration_transitions",
       "collaboration_upload_parts",
       "collaboration_upload_stages",
+      "collaboration_whiteboard_edit_stages",
     ]);
 
     const indexes = await sql<{ indexname: string }>`
