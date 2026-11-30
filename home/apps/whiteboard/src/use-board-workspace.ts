@@ -39,6 +39,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listGeneration = useRef(0);
   const checkpointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sharedRefreshAfterSave = useRef<(() => void) | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -169,7 +170,10 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
       return !current.deleting && working.current === current;
     };
 
-    current.flight = drain().finally(() => { current.flight = null; });
+    current.flight = drain().finally(() => {
+      current.flight = null;
+      if (working.current === current && !current.draft) sharedRefreshAfterSave.current?.();
+    });
     return current.flight;
   }, [checkpoint, clearTimer, db, draftApi, refreshDeviceDrafts, removeCheckpoint, showError]);
 
@@ -242,8 +246,11 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
       if (!active) return;
       if (updating) { queued = true; return; }
       const current = working.current;
-      if (!current || current.draft || current.flight) return;
-      const unchanged = () => active && working.current === current && !current.draft && !current.flight;
+      if (!current) return;
+      if (current.draft || current.flight) { queued = true; return; }
+      queued = false;
+      const saved = current.saved;
+      const unchanged = () => active && working.current === current && current.saved === saved && !current.draft && !current.flight;
       updating = true;
       try {
         const next = await loadBoard(db, current.saved.id);
@@ -259,11 +266,13 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
         }
       } finally {
         updating = false;
-        if (queued) { queued = false; void reload(); }
+        if (active && working.current === current && !unchanged()) queued = true;
+        if (queued) void reload();
       }
     }
     const unsubscribe = db.onChange("scenes", () => { void reload(); });
-    return () => { active = false; unsubscribe(); };
+    sharedRefreshAfterSave.current = () => { if (queued) void reload(); };
+    return () => { active = false; sharedRefreshAfterSave.current = null; unsubscribe(); };
   }, [activate, db, shared, showError]);
 
   const run = useCallback(async (action: () => Promise<void>, message: string, saveFirst = true) => {

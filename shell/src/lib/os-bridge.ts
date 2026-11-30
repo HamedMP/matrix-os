@@ -7,6 +7,7 @@ import {
   MAX_APP_CAPABILITY_BYTES,
   MAX_APP_DATABASE_REQUEST_BYTES,
   MAX_APP_KV_REQUEST_BYTES,
+  WHITEBOARD_SHARED_SAVE_TIMEOUT_MS,
   type CollaborationParticipant,
 } from "@matrix-os/contracts";
 
@@ -672,7 +673,7 @@ export function buildBridgeScript(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ app: app, action: "saveWhiteboardScene", input: input })
-        }, 10000).then(function(r) { return r.json(); });
+        }, window.MatrixOS.sharedWhiteboard ? ${WHITEBOARD_SHARED_SAVE_TIMEOUT_MS} : 10000).then(function(r) { return r.json(); });
       },
 
       compareAndSwap: function(table, id, expectedPayload, data) {

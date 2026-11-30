@@ -23,3 +23,25 @@ it("lets the shared iframe read one board and never forward owner database actio
     [scopeId, "GET", path], [scopeId, "GET", `${path}/assets/diagram?revision=r1`],
   ]);
 });
+
+it("stops a staged edit when its whole-operation deadline expires", async () => {
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const actions: string[] = [];
+  const direct = { request: vi.fn(async (_scope, method, _path, value, _conditions, signal: AbortSignal) => {
+    if (method === "GET") return { id: boardId, name: "Planning", doc: { version: 2 }, revision: "r1", canEdit: true };
+    actions.push(value.action);
+    if (value.action === "part") deadline.abort();
+    signal.throwIfAborted();
+    return { ok: true, received: 0 };
+  }) };
+  try {
+    const query = createSharedWhiteboardQuery(scopeId, direct);
+    const signal = new AbortController().signal;
+    await query({ action: "findOne", table: "scenes", id: boardId }, signal);
+    await expect(query({ action: "saveWhiteboardScene", input: { id: boardId, revision: otherId, text: "z".repeat(110_000) } }, signal)).rejects.toThrow();
+    expect(actions).toEqual(["begin", "part"]);
+  } finally {
+    timeout.mockRestore();
+  }
+});

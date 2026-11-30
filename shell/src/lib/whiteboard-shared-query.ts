@@ -1,4 +1,4 @@
-import { COLLABORATION_DIRECT_LIMITS, CollaborationIdSchema, MAX_APP_DATABASE_REQUEST_BYTES } from "@matrix-os/contracts";
+import { COLLABORATION_DIRECT_LIMITS, CollaborationIdSchema, MAX_APP_DATABASE_REQUEST_BYTES, WHITEBOARD_SHARED_SAVE_TIMEOUT_MS } from "@matrix-os/contracts";
 import { CollaborationDirectError, type CollaborationDirectClient } from "@matrix-os/ui/collaboration-direct-client";
 import { z } from "zod/v4";
 
@@ -21,7 +21,12 @@ export function createSharedWhiteboardQuery(scope: string, direct: Pick<Collabor
   }
 
   async function stage(input: z.infer<typeof SaveRequest>["input"], signal: AbortSignal): Promise<void> {
-    const post = async (request: unknown) => EditReply.parse(await direct.request(scopeId, "POST", `${path}/edits`, request, undefined, signal));
+    // Match the iframe's whole-save budget while leaving time to report a host timeout.
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(WHITEBOARD_SHARED_SAVE_TIMEOUT_MS - 5000)]);
+    const post = async (request: unknown) => {
+      deadline.throwIfAborted();
+      return EditReply.parse(await direct.request(scopeId, "POST", `${path}/edits`, request, undefined, deadline));
+    };
     const encoder = new TextEncoder();
     const inline = { action: "save", input };
     if (encoder.encode(JSON.stringify(inline)).length <= COLLABORATION_DIRECT_LIMITS.httpJsonBytes) {

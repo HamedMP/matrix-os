@@ -13,6 +13,7 @@ import { isAppGalleryIdentity, isAppGalleryInventoryIdentity } from "@matrix-os/
 import { NATIVE_APP_GALLERY_BRIDGE_ARG, NATIVE_APP_INTEGRATIONS_BRIDGE_ARG, NATIVE_APP_ACTIVITY_BRIDGE_ARG, NATIVE_APP_BROWSER_BRIDGE_ARG, isNativeAppActivityIdentity } from "../../shared/native-app-gateway";
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import { createBrowserProductLifecycle } from "./browser-product-lifecycle";
+import { registerAppPermissions } from "./app-permissions";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 
 const MAX_PUBLIC_BROWSER_ORIGINS = 64;
@@ -221,19 +222,10 @@ export function createWebContentsView(options: {
       return false;
     }
   };
-  if (options.appBridge || options.sharedAppAuth || options.denyPermissions) {
-    function allowsWrite(source: WebContents | null, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }) {
-      if (permission !== "clipboard-sanitized-write" || source?.id !== contents.id || !details?.isMainFrame
-        || options.appBridge?.appIdentity !== "whiteboard" || options.appBridge.routeSlug !== "whiteboard"
-        || !details.requestingUrl || !isNavigationAllowed(details.requestingUrl, options.allowedOrigins)) return false;
-      const path = new URL(details.requestingUrl).pathname;
-      return /^\/(?:vm\/[a-zA-Z0-9_-]{1,64}\/(?:~runtime\/[a-zA-Z0-9_-]{1,32}\/)?)?apps\/whiteboard\/?$/.test(path);
-    }
-    contents.session.setPermissionCheckHandler((source, permission, _origin, details) => allowsWrite(source, permission, details));
-    contents.session.setPermissionRequestHandler((source, permission, callback, details) => {
-      callback(allowsWrite(source, permission, details));
-    });
-  }
+  const clipboardOrigins = options.appBridge?.appIdentity === "whiteboard" && options.appBridge.routeSlug === "whiteboard"
+    ? options.allowedOrigins : null;
+  const releaseAppPermissions = options.appBridge || options.sharedAppAuth || options.denyPermissions
+    ? registerAppPermissions(contents, clipboardOrigins) : null;
   if (options.appBridge) {
     options.appBridge.register(
       contents.id,
@@ -359,6 +351,7 @@ export function createWebContentsView(options: {
     },
     destroy() {
       product?.close();
+      releaseAppPermissions?.();
       revokeViewerTransport?.();
       options.appBridge?.unregister(contents.id);
       if (sharedAppAuth) contents.session.webRequest.onBeforeSendHeaders(null);

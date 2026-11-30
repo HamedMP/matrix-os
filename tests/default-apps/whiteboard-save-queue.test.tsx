@@ -119,3 +119,26 @@ it("reloads a shared board after a remote edit and retains local work when a not
   expect(result.current.board?.revision).toBe("remote");
   expect(result.current.status).toBe("pending");
 });
+
+it("applies a shared revision notice that arrives before the local save reply", async () => {
+  let onChange: () => void = () => undefined;
+  const db = { onChange: (_table: string, callback: () => void) => {
+    onChange = callback;
+    return () => undefined;
+  } } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db, undefined, true));
+  await waitFor(() => expect(result.current.board?.revision).toBe("initial"));
+  const pending = deferred<BoardSession>();
+  database.saveBoard.mockReturnValueOnce(pending.promise);
+  database.loadBoard.mockResolvedValue({ ...board, revision: "remote-after-save" });
+  let saving!: Promise<boolean>;
+  act(() => {
+    result.current.change(board.id, "render", edits);
+    result.current.change(board.id, "save", edits);
+    saving = result.current.retry();
+    onChange();
+  });
+  expect(database.loadBoard).toHaveBeenCalledTimes(1);
+  await act(async () => { pending.resolve({ ...board, revision: "own-save" }); await saving; });
+  await waitFor(() => expect(result.current.board?.revision).toBe("remote-after-save"));
+});
