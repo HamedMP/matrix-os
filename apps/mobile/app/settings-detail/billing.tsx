@@ -28,7 +28,7 @@ export default function BillingSettingsScreen() {
     ? PLAN_NAMES[entitlement.planSlug] ?? entitlement.planSlug
     : isPending ? "Loading…" : isError ? "Unavailable" : "No active plan";
   const freePlan = entitlement?.source === "free";
-  const canStartUpgrade = !upgrade || upgrade.status === "idle" || upgrade.status === "failed";
+  const canStartUpgrade = !upgrade || ["idle", "awaiting_payment", "failed"].includes(upgrade.status);
   const planDetail = entitlement?.billingInterval
     ? `${plan} · ${entitlement.billingInterval}`
     : plan;
