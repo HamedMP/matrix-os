@@ -217,7 +217,8 @@ it("routes one verified Slack installation by channel, freezes the review repo g
   const source = { ownerId: OWNER, runtimeId: "runtime_test", appId: "A123", teamId: "T123",
     installationGeneration: 1, senderId: "U123", sourceId: "e".repeat(64) };
   const channels = ["summary", "reviews"].map((name, i) => ({ ...source, name, channelId: "C00" + i }));
-  const service = createBotResourceGrantService({ transact, providers: { list: async () => [REPO, ...routeCandidates(channels)] },
+  let currentRepo = REPO;
+  const service = createBotResourceGrantService({ transact, providers: { list: async () => [currentRepo, ...routeCandidates(channels)] },
     isActiveManagedAgent: async () => true, now: () => new Date(NOW) });
   const resolver = createSlackAgentRouteResolver({ ownerId: OWNER, runtimeId: source.runtimeId, transact, isActiveManagedAgent: async () => true });
   const first = await service.list(OWNER, BOT);
@@ -230,6 +231,11 @@ it("routes one verified Slack installation by channel, freezes the review repo g
   await grant(BOT, "#summary · Summarize new messages");
   expect((await service.list(OWNER, OTHER_BOT)).candidates.map(c => c.label)).not.toContain("#summary · Summarize new messages");
   const repo = await grant(OTHER_BOT, REPO.label);
+  currentRepo = { ...REPO, connectionId: "github-developer:123" };
+  expect((await service.list(OWNER, OTHER_BOT)).candidates.map(c => c.label)).not.toContain("#reviews · Review pull requests");
+  currentRepo = { ...REPO, connectionId: REPO.connectionId, scope: { ...REPO.scope, repositoryId: "999" } };
+  expect((await service.list(OWNER, OTHER_BOT)).candidates.map(c => c.label)).not.toContain("#reviews · Review pull requests");
+  currentRepo = REPO;
   await grant(OTHER_BOT, "#reviews · Review pull requests");
   const event = { ...source, channelId: "C001", eventId: "Ev100", userId: "U123", ts: "2100000000.000001", threadTs: "2100000000.000001", text: "Review this PR" };
   const lookup = (overrides = {}) => transact(OWNER, tx => resolver.resolve({ ...event, ...overrides }, tx.db));

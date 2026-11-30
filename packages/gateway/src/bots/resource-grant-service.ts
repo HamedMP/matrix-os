@@ -69,7 +69,12 @@ async function availableCandidates(db: BotExecutor, binding: Binding, rows: Gran
       scope.route.appId, scope.teamId, scope.channelId, binding.agentId)) continue;
     if (scope.route.kind === "summary") { available.push(candidate); continue; }
     const repo = rows.find(row => row.kind === "github_repository" && currentGrant(row, binding));
-    if (repo) available.push({ ...candidate, scope: { ...scope, route: { ...scope.route, repoGrantId: repo.grant_id } } });
+    if (!repo) continue;
+    const saved = ResourceProviderCandidateSchema.shape.scope.parse(repo.scope);
+    if (saved.kind !== "github_repository" || !input.some(option => option.scope.kind === "github_repository"
+      && option.connectionId === repo.connection_id && option.scope.repositoryId === saved.repositoryId
+      && option.scope.fullName === saved.fullName)) continue;
+    available.push({ ...candidate, scope: { ...scope, route: { ...scope.route, repoGrantId: repo.grant_id } } });
   }
   return available;
 }

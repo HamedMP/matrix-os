@@ -2,6 +2,10 @@ import { BotConnectionIdSchema, BotResourceGrantCandidateSchema } from "@matrix-
 import { SlackAgentChannelSchema } from "@matrix-os/contracts/slack-bridge";
 import { z } from "zod/v4";
 
+export function isGithubDeveloperReviewConnection(connectionId: string): boolean {
+  return /^github-developer:[1-9][0-9]{0,15}$/.test(connectionId);
+}
+
 export const GithubReviewRepositorySchema = z.strictObject({
   repositoryId: z.string().regex(/^[1-9][0-9]{0,15}$/).refine((id) => Number.isSafeInteger(Number(id))),
   fullName: z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*)\/[A-Za-z0-9._-]+$/)
