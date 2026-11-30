@@ -43,14 +43,12 @@ const clock = () => {
   let t = 0;
   return { now: () => t, sleep: async (ms: number) => { t += ms; } };
 };
-
 describe("harness support", () => {
   it("offers no harness until a live spike recorded a pass", () => {
     expect(Object.values(HARNESS_SPIKE_RESULTS).every((record) => record.verdict !== "supported")).toBe(true);
     expect(SUPPORTED_FACTORY_HARNESSES).toEqual([]);
     expect(isFactoryHarnessSupported("claude")).toBe(false);
   });
-
   it("treats only `supported` records as supported", () => {
     const supported = supportedHarnessesFrom({
       claude: { verdict: "supported", checkedAt: "2026-11-29", note: "ok" },
@@ -64,7 +62,6 @@ describe("harness support", () => {
     expect(isFactoryHarnessSupported("bash", supported)).toBe(false);
   });
 });
-
 describe("harnesses in local test mode", () => {
   // Fault detected: local test mode was blocked on the live spike, or production inherited the local allowance.
   it("adds claude and codex as unverified in local test mode and nothing elsewhere", () => {
@@ -75,7 +72,6 @@ describe("harnesses in local test mode", () => {
     expect(isFactoryHarnessVerified("claude", ["claude"])).toBe(true);
   });
 });
-
 describe("harness spike", () => {
   it("passes a harness that reports working, then idle, and handles a message typed while working", async () => {
     const harness = fakeHarness("queues");
@@ -85,7 +81,6 @@ describe("harness spike", () => {
     expect(harnessSpikeFailure(observation)).toBeNull();
     expect(harness.stopped()).toBe(true);
   });
-
   it("fails a harness that drops input typed while working", async () => {
     const observation = await runHarnessSpike({ port: fakeHarness("drops").port, harness: "codex", ...clock(), pollMs: 10, phaseTimeoutMs: 500 });
     expect(observation.reportedIdle).toBe(true);
@@ -93,14 +88,12 @@ describe("harness spike", () => {
     expect(harnessPassesSpike(observation)).toBe(false);
     expect(harnessSpikeFailure(observation)).toBe("dropped a message typed while working");
   });
-
   it("fails a harness that never goes idle or reports no status", async () => {
     const busy = await runHarnessSpike({ port: fakeHarness("never_idle").port, harness: "pi", ...clock(), pollMs: 10, phaseTimeoutMs: 500 });
     expect(harnessSpikeFailure(busy)).toBe("never reported idle after its turn");
     const silent = await runHarnessSpike({ port: fakeHarness("no_status").port, harness: "opencode", ...clock(), pollMs: 10, phaseTimeoutMs: 500 });
     expect(harnessSpikeFailure(silent)).toBe("never reported working");
   });
-
   it("does not count the typed text itself as handling it", async () => {
     // A screen that echoes the typed task contains the expression, never the computed marker.
     expect("echo $((50+5))spike").not.toContain(SPIKE_TYPED_MARKER);
