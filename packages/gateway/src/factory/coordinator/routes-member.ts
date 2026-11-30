@@ -168,12 +168,22 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
     const { thread, who } = await threadFor(c, await ctx.store.getThread(threadId));
     return postMessage(c, thread, who);
   });
-  app.post("/employees/:employeeId/messages", limit(), async (c) => {
+  /** The owner's view of an employee's direct thread; reading never creates the thread. */
+  async function ownedEmployee(c: Context): Promise<string> {
     const { employeeId } = params(c, EmployeeParamsSchema);
     const employee = await ctx.store.getEmployee(employeeId);
     if (!employee || employee.retired_at) fail("not_found", 404);
     // Check access before creating anything.
     if (!caller(c).owner) fail("not_found", 404);
+    return employeeId;
+  }
+  app.get("/employees/:employeeId/messages", async (c) => {
+    const thread = await ctx.store.threadForEmployee(await ownedEmployee(c));
+    if (!thread) return c.json({ messages: [], nextAfterSeq: null });
+    return listMessages(c, (await threadFor(c, thread)).thread);
+  });
+  app.post("/employees/:employeeId/messages", limit(), async (c) => {
+    const employeeId = await ownedEmployee(c);
     const existing = await ctx.store.threadForEmployee(employeeId)
       ?? await ctx.store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId });
     const { thread, who } = await threadFor(c, existing);
