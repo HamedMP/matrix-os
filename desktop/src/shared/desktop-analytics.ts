@@ -33,6 +33,7 @@ export const DesktopAppKindSchema = z.enum([
   "whiteboard",
   "installed_app",
   "coding_agent",
+  "control_tower",
 ]);
 
 const AppLifecycleDesktopEventSchema = z.object({
