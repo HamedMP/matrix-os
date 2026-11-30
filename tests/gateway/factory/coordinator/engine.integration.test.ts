@@ -84,6 +84,26 @@ describe("stage engine", () => {
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", failure_code: "checks_failed" });
   });
 
+  // Fault detected: a later checks stage spent its own onFailure budget on an earlier stage's failures.
+  it("counts checks failures per checks stage", async () => {
+    await fx.saveFactory(factoryYaml(fx.template, [[
+      "    onFailure: { goto: implement, maxTimes: 2 }\n    next: ship",
+      "    onFailure: { goto: implement, maxTimes: 1 }\n    next: integration\n  - id: integration\n    kind: checks\n    command: \"pnpm test:integration\"\n    requireCi: false\n    onFailure: { goto: implement, maxTimes: 1 }\n    next: ship",
+    ]]));
+    const run = await startCard();
+    await fx.complete(lastDispatch(fx).stageRunId, IMPLEMENT_DONE);
+    await fx.complete(lastDispatch(fx).stageRunId, REVIEW_CLEAN);
+    await fx.complete(lastDispatch(fx).stageRunId, { passed: false, exitCode: 1, outputTail: "FAIL unit" });
+    await fx.complete(lastDispatch(fx).stageRunId, IMPLEMENT_DONE);
+    await fx.complete(lastDispatch(fx).stageRunId, REVIEW_CLEAN);
+    await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
+    const integration = lastDispatch(fx);
+    expect(integration).toMatchObject({ stageKind: "checks", stageId: "integration" });
+    await fx.complete(integration.stageRunId, { passed: false, exitCode: 1, outputTail: "FAIL integration" });
+    expect(lastDispatch(fx)).toMatchObject({ stageKind: "implement", prior: { kind: "checks_failed", result: { outputTail: "FAIL integration" } } });
+    expect((await fx.store.getRun(run.id))?.status).toBe("running");
+  });
+
   it("waits for CI when requireCi is set and follows the CI result", async () => {
     await fx.saveFactory(factoryYaml(fx.template).replace("requireCi: false", "requireCi: true"));
     const run = await startCard();
