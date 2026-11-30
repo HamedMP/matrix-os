@@ -19,14 +19,17 @@ import { stableLinearUuid, type LinearForwarder } from "./forwarder.js";
 import { FactoryLinearRepositoryError, type FactoryLinearRepository } from "./repository.js";
 import { sealSecret } from "./secret-box.js";
 import { linearTokenContext, type LinearTokenSource } from "./tokens.js";
-import { parseLinearWebhook, verifyLinearSignature } from "./webhook.js";
+import { linearTimestampFresh, parseLinearWebhook, verifyLinearSignature } from "./webhook.js";
 
 export const LINEAR_CONNECTED_PATH = "/?factory-linear=connected";
 const SMALL_BODY = 16 * 1024;
 const WEBHOOK_BODY = 1024 * 1024;
 const CallbackQuerySchema = z.strictObject({ code: z.string().min(1).max(1024), state: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const OrganizationOnly = z.object({ organizationId: z.string().min(1).max(128) }).passthrough();
-const OAuthAppEvent = z.object({ type: z.literal("OAuthApp"), action: z.string().max(40), organizationId: z.string().min(1).max(128) }).passthrough();
+const OAuthAppEvent = z.object({
+  type: z.literal("OAuthApp"), action: z.string().max(40), organizationId: z.string().min(1).max(128), webhookTimestamp: z.number(),
+}).passthrough();
+const ACTIVITY_RETRY_AFTER_SECONDS = "5";
 
 export interface FactoryLinearRouteDeps {
   config: FactoryLinearConfig;
@@ -144,7 +147,8 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     if (!installation) return c.json({ ok: true });
     const revoked = OAuthAppEvent.safeParse(body);
     if (revoked.success) {
-      if (revoked.data.action === "revoked") await deps.repository.revokeInstallation(installation.organization_id);
+      if (!linearTimestampFresh(revoked.data.webhookTimestamp, now())) return fail(c, "forbidden", 401);
+      if (revoked.data.action === "revoked") await deps.repository.revokeInstallation(installation.organization_id, new Date(revoked.data.webhookTimestamp));
       return c.json({ ok: true });
     }
     const parsed = parseLinearWebhook(body, { now: now(), appUserId: installation.app_user_id });
@@ -155,7 +159,11 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     }
     if (!deps.forwarder.hasCapacity()) return fail(c, "rate_limited", 503);
     if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId))) return c.json({ ok: true, duplicate: true });
-    if (!deps.forwarder.accept(parsed.event, installation)) return fail(c, "rate_limited", 503);
+    if (!deps.forwarder.accept(parsed.event, installation)) {
+      // Not forwarded: drop the receipt so Linear's retry is not mistaken for a duplicate.
+      await deps.repository.forgetEvent(installation.organization_id, parsed.event.eventId);
+      return fail(c, "rate_limited", 503);
+    }
     return c.json({ ok: true });
   });
 
@@ -176,14 +184,21 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     if (!installation || installation.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
     const { row } = await deps.repository.reserveActivity(input.organizationId, input.clientMessageId, caller.ownerId);
     if (row.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
-    if (row.state === "sent" && row.session_id) return c.json({ sessionId: row.session_id, activityId: row.activity_id });
+    const sent = (intent: typeof row) => c.json({ sessionId: intent.session_id ?? input.sessionId, activityId: intent.activity_id });
+    if (row.state === "sent") return sent(row);
+    // One request at a time owns a prepared intent, so concurrent retries never open two sessions.
+    const claimed = await deps.repository.claimActivity(input.organizationId, input.clientMessageId, caller.ownerId);
+    if (!claimed) {
+      const current = await deps.repository.getActivity(input.organizationId, input.clientMessageId);
+      if (current?.state === "sent") return sent(current);
+      c.header("Retry-After", ACTIVITY_RETRY_AFTER_SECONDS);
+      return fail(c, "rate_limited", 429);
+    }
     try {
       const accessToken = await deps.tokens.accessToken(installation);
-      let sessionId = input.sessionId ?? row.session_id;
-      if (!sessionId) {
-        ({ sessionId } = await deps.api.createSessionOnIssue({ accessToken, issueId: input.issueIdentifier! }));
-        await deps.repository.recordActivitySession(input.organizationId, input.clientMessageId, sessionId);
-      }
+      let sessionId = claimed.session_id ?? input.sessionId;
+      if (!sessionId) ({ sessionId } = await deps.api.createSessionOnIssue({ accessToken, issueId: input.issueIdentifier! }));
+      if (sessionId !== claimed.session_id) await deps.repository.recordActivitySession(input.organizationId, input.clientMessageId, sessionId);
       const { activityId } = await deps.api.createActivity({
         accessToken, sessionId, kind: input.kind, body: input.body,
         activityId: stableLinearUuid(input.organizationId, "activity", input.clientMessageId),
@@ -191,6 +206,7 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
       await deps.repository.completeActivity(input.organizationId, input.clientMessageId, activityId);
       return c.json({ sessionId, activityId });
     } catch (error) {
+      await deps.repository.releaseActivity(input.organizationId, input.clientMessageId);
       if (error instanceof LinearApiError) {
         console.warn("[factory-linear] activity proxy failed", error.code);
         return fail(c, "linear_unavailable", 502);
