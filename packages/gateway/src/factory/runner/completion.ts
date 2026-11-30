@@ -41,17 +41,19 @@ function problemsFrom(error: z.ZodError): string[] {
 /** Validate a stage's `result.json` (≤ 32 KiB, a regular file, schema per output). Problems are fixed strings, never file content. */
 export async function readStageResult(stageDir: string, output: StageOutput): Promise<ResultCheck> {
   const path = join(stageDir, RESULT_FILE);
+  // An implement result gains branch, head, diff and PR fields later: keep room for them under the relay's result limit.
+  const [maxBytes, tooBig] = output === "commits" ? [STAGE_RESULT_MAX_BYTES - 1024, `${RESULT_FILE} is over 31 KiB`] : [STAGE_RESULT_MAX_BYTES, `${RESULT_FILE} is over 32 KiB`];
   let text: string;
   try {
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink()) return { ok: false, problems: [`${RESULT_FILE} must be a regular file`] };
-    if (info.size > STAGE_RESULT_MAX_BYTES) return { ok: false, problems: [`${RESULT_FILE} is over 32 KiB`] };
+    if (info.size > maxBytes) return { ok: false, problems: [tooBig] };
     text = await readFile(path, "utf8");
   } catch (error: unknown) {
     if ((error as { code?: unknown }).code === "ENOENT") return { ok: false, problems: [`${RESULT_FILE} is missing`] };
     throw error;
   }
-  if (utf8Bytes(text) > STAGE_RESULT_MAX_BYTES) return { ok: false, problems: [`${RESULT_FILE} is over 32 KiB`] };
+  if (utf8Bytes(text) > maxBytes) return { ok: false, problems: [tooBig] };
   let value: unknown;
   try {
     value = JSON.parse(text);

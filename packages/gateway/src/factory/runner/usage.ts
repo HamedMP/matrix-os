@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { estimateUsageUsd, type UsageEvent } from "@matrix-os/contracts/ai-usage";
 import { UsageTotalsSchema, type AccessSource, type CostBasis, type FactoryHarness } from "@matrix-os/contracts/factory";
-import { canonicalHistoryEvent, type CanonicalHistoryRow } from "../../ai-usage/history-repository.js";
+import { LOCAL_USAGE_MACHINE, canonicalHistoryEvent, type CanonicalHistoryRow } from "../../ai-usage/history-repository.js";
 import { canonicalHistoryQuery } from "../../ai-usage/history-normalization.js";
 import { writePrivateFile } from "./stage-inputs.js";
 
@@ -25,10 +25,11 @@ const REPORTED_FILE = "usage-reported.json";
 export interface FactoryUsageSource {
   /** Usage events whose timestamp is in [from, to). */
   between(from: Date, to: Date): Promise<UsageEvent[]>;
+  refresh?(): Promise<void>; // index the newest records (bounded) before a stage's final sample
 }
 
 /**
- * The timestamp-window query over the usage history, owner-filtered and deduplicated like the history reports.
+ * The timestamp-window query over this computer's own usage history (not machines imported by configuration), deduplicated like the history reports.
  * Codex cumulative records overlap its response records; whole sessions go through the history's overlap removal
  * (`canonicalHistoryQuery`) so a cumulative record's baseline is its real predecessor, then the window is applied.
  */
@@ -36,14 +37,15 @@ export function createUsageHistoryWindow(options: { db: Kysely<any>; ownerId: st
   return {
     async between(from, to) {
       const [start, end] = [from.toISOString(), to.toISOString()];
+      const local = options.db.selectFrom("ai_usage_sources").select("source_id").where("owner_id", "=", options.ownerId).where("machine", "=", LOCAL_USAGE_MACHINE);
       const sessions = options.db.selectFrom("ai_usage_observations").select(sql<string>`event->>'session'`.as("session"))
-        .where("owner_id", "=", options.ownerId)
+        .where("owner_id", "=", options.ownerId).where("source_id", "in", local)
         .where(sql<string>`event->>'timestamp'`, ">=", start).where(sql<string>`event->>'timestamp'`, "<", end);
       const canonical = options.db
         .selectFrom("ai_usage_observations")
         .select(["event_id", "event"])
         .distinctOn("event_id")
-        .where("owner_id", "=", options.ownerId)
+        .where("owner_id", "=", options.ownerId).where("source_id", "in", local)
         .where(sql<boolean>`((event->>'timestamp' >= ${start} AND event->>'timestamp' < ${end}) OR event->>'session' IN (${sessions}))`)
         .orderBy("event_id")
         .orderBy(sql`(event->>'output')::bigint`, "desc")

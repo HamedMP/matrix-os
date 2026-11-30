@@ -149,7 +149,6 @@ export function createFactoryGit(options: FactoryGitOptions) {
   return {
     clonePath,
     worktreePath,
-
     /** Clone once, then fetch. */
     async ensureClone(repo: string, token?: string): Promise<string> {
       const path = await clonePath(repo);
@@ -162,7 +161,6 @@ export function createFactoryGit(options: FactoryGitOptions) {
       await excludeStageFiles(path);
       return path;
     },
-
     /**
      * The run's worktree on its branch: a new branch from `origin/<baseRef>` on the
      * first implement, else the branch's remote head (stages may run on other computers).
@@ -185,15 +183,12 @@ export function createFactoryGit(options: FactoryGitOptions) {
       const startSha = (await git(path, ["rev-parse", "HEAD"])).stdout.trim();
       return { path, branch, created: !remoteHead, startSha };
     },
-
     async headSha(path: string): Promise<string> {
       return (await git(path, ["rev-parse", "HEAD"])).stdout.trim();
     },
-
     async commitsSince(path: string, sha: string): Promise<number> {
       return Number((await git(path, ["rev-list", "--count", `${sha}..HEAD`])).stdout.trim()) || 0;
     },
-
     /** The branch's change against the base, as the PR will show it. */
     async diffStats(path: string, baseRef: string): Promise<DiffStats> {
       const { stdout } = await git(path, ["diff", "--numstat", "-z", `origin/${GitRefSchema.parse(baseRef)}...HEAD`]);
@@ -214,18 +209,15 @@ export function createFactoryGit(options: FactoryGitOptions) {
       }
       return stats;
     },
-
     /** Push HEAD to the branch, only if the remote is still where this stage started (or absent). */
     async push(input: { path: string; branch: string; expectedRemoteSha: string | null; token?: string }): Promise<void> {
       const branch = GitRefSchema.parse(input.branch);
       const lease = `--force-with-lease=refs/heads/${branch}:${input.expectedRemoteSha ?? ""}`;
       await git(input.path, ["push", lease, "origin", `HEAD:refs/heads/${branch}`], { token: input.token, timeoutMs: LONG_TIMEOUT_MS });
     },
-
     async remoteBranchSha(path: string, branch: string): Promise<string | null> {
       return remoteHasBranch(path, GitRefSchema.parse(branch));
     },
-
     /** Remove a run's worktree (7 days after the run ended). */
     async removeWorktree(repo: string, runId: string): Promise<void> {
       const path = worktreePath(runId);

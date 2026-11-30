@@ -156,8 +156,9 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness, reported });
   // One sample at a time: the baseline moves only after its delta is queued (then saved for a reattach).
   let sampling: Promise<void> = Promise.resolve();
+  let overBudget = false;
   const reportUsage = () => (sampling = sampling.then(() => meter.sample(now(), async (delta, total) => {
-    if (total.costUsd > input.budgets.maxCostUsd) monitor.fail("budget_exceeded");
+    if (total.costUsd > input.budgets.maxCostUsd) { overBudget = true; monitor.fail("budget_exceeded"); }
     await deps.emit({ kind: "usage", ...delta });
     await saveReportedUsage(input.stageDir, total).catch((error: unknown) => { log(`usage baseline save failed: ${error instanceof Error ? error.name : "unknown"}`); });
   })).then(() => undefined, (error: unknown) => { log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`); }));
@@ -165,8 +166,11 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   usageTimer.unref?.();
   try {
     if (!await deps.onStarted(ref)) monitor.fail("cancelled");
-    const outcome = await monitor.outcome;
+    const settled = await monitor.outcome;
+    // The final sample reads freshly indexed records, and a stage it finds over its cost budget does not succeed.
+    await deps.usage?.refresh?.().catch((error: unknown) => { log(`usage refresh failed: ${error instanceof Error ? error.name : "unknown"}`); });
     await reportUsage();
+    const outcome = settled.kind === "done" && overBudget ? failure("budget_exceeded") : settled;
     if (outcome.kind === "failed" && outcome.code === "budget_exceeded") {
       await deps.terminal.interrupt(ref).catch((error: unknown) => { log(`interrupt failed: ${error instanceof Error ? error.name : "unknown"}`); });
     }
