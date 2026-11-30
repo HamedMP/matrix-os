@@ -39,6 +39,11 @@ export interface SaveDraftOptions extends InviteOptions {
    * and nothing is sent, when the provider's guest list now gives others.
    */
   recipients?: readonly string[];
+  /**
+   * The draft the owner confirmed sending for. When given and another draft is
+   * now open, nothing is saved or sent: the confirmation belonged to that draft.
+   */
+  confirmedDraft?: DraftState["draft"];
 }
 
 /** At most this many confirmed writes are kept for reads still out; a read that outlives them fails instead of answering. */
@@ -347,6 +352,12 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
     async saveDraft(options) {
       const draftState = ctx.get().draft;
       if (!draftState) return false;
+      if (options.confirmedDraft !== undefined && options.confirmedDraft !== draftState.draft) return false;
+      if (draftState.mode === "create" && options.sendInvites && options.recipients) {
+        // A new event invites the draft's guests: a confirmed list naming others is not for this draft.
+        const guests = draftState.draft.attendees.map((attendee) => attendee.address);
+        if (!sameRecipients(guests, options.recipients)) return refuseDraft(draftState.draft, GUEST_LIST_CHANGED_MESSAGE);
+      }
       if (draftState.mode === "create") return createFromDraft(options);
       if (!draftState.eventId || !draftState.original || draftState.status === "saving") return false;
       const issues = eventDraftIssues(draftState.draft);

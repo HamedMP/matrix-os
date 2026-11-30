@@ -39,8 +39,13 @@ function primaryAction(draftState: DraftState): { label: string; sendsInvites: b
 }
 
 export function ComposerFooter({ store, draftState, viewZone, attempted, onAttempt }: ComposerFooterProps) {
-  /** The recipients the open confirmation names; null while it is closed. */
-  const [confirming, setConfirming] = useState<string[] | null>(null);
+  /**
+   * The open confirmation: its recipients and the draft it was opened for.
+   * It shows only while that same draft is open, so a lookup that finishes
+   * after the owner moved to another draft never confirms that draft.
+   */
+  const [confirmation, setConfirmation] = useState<{ recipients: string[]; draft: DraftState["draft"] } | null>(null);
+  const confirming = confirmation !== null && confirmation.draft === draftState.draft ? confirmation.recipients : null;
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { draft } = draftState;
@@ -49,29 +54,35 @@ export function ComposerFooter({ store, draftState, viewZone, attempted, onAttem
   const messages = [...(attempted ? draftState.issues.map(issueText) : []), ...(draftState.error ? [draftState.error] : [])];
 
   async function openConfirmation() {
+    const forDraft = draftState.draft;
     // A new event has no guest list elsewhere: its guests are the draft's.
     if (draftState.mode === "create") {
-      setConfirming(inviteRecipients(draftState));
+      setConfirmation({ recipients: inviteRecipients(draftState), draft: forDraft });
       return;
     }
     setChecking(true);
     const recipients = await store.readDraftRecipients();
     setChecking(false);
-    if (recipients) setConfirming(recipients);
+    if (recipients) setConfirmation({ recipients, draft: forDraft });
   }
 
   async function send(recipients: string[]) {
+    const forDraft = confirmation?.draft;
+    if (forDraft === undefined || forDraft !== draftState.draft) {
+      setConfirmation(null);
+      return;
+    }
     setNotice(null);
-    if (await store.saveDraft({ sendInvites: true, recipients })) {
-      setConfirming(null);
+    if (await store.saveDraft({ sendInvites: true, recipients, confirmedDraft: forDraft })) {
+      setConfirmation(null);
       return;
     }
     if (store.getSnapshot().draft?.error !== GUEST_LIST_CHANGED_MESSAGE) {
-      setConfirming(null);
+      setConfirmation(null);
       return;
     }
     const fresh = await store.readDraftRecipients();
-    setConfirming(fresh);
+    setConfirmation(fresh ? { recipients: fresh, draft: forDraft } : null);
     if (fresh) setNotice(GUEST_LIST_CHANGED_MESSAGE);
   }
 
@@ -83,7 +94,7 @@ export function ComposerFooter({ store, draftState, viewZone, attempted, onAttem
   }
 
   function cancelConfirmation() {
-    setConfirming(null);
+    setConfirmation(null);
     setNotice(null);
   }
 

@@ -159,6 +159,33 @@ describe("calendar store: who an update reaches", () => {
     expect(provider.callsTo("updateEvent")[0].args).toEqual(["work/review", { title: "Review v2" }, { sendInvites: true }]);
   });
 
+  // Fault: a confirmation opened for event A, finishing after the owner opened a new draft,
+  // saved that new draft and invited its guests, whom the owner never confirmed.
+  it("sends nothing when the confirmed draft is no longer the open one", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.patchDraft({ title: "Review v2" });
+    const confirmedDraft = store.getSnapshot().draft!.draft;
+    const confirmed = await store.readDraftRecipients();
+    store.closeDraft();
+    store.openDraftForGrid("2026-11-25", 10 * 60);
+    store.addDraftAttendee({ address: "bo@example.com" });
+    expect(await store.saveDraft({ sendInvites: true, recipients: confirmed ?? [], confirmedDraft })).toBe(false);
+    expect(provider.callsTo("createEvent")).toHaveLength(0);
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+  });
+
+  it("refuses a new event's invitation whose confirmed list is not its guests", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openDraftForGrid("2026-11-25", 10 * 60);
+    store.addDraftAttendee({ address: "bo@example.com" });
+    expect(await store.saveDraft({ sendInvites: true, recipients: ["a@example.com", "b@example.com"] })).toBe(false);
+    expect(provider.callsTo("createEvent")).toHaveLength(0);
+    expect(store.getSnapshot().draft?.error).toBe(GUEST_LIST_CHANGED_MESSAGE);
+  });
+
   it("refuses to send an update the owner was not shown recipients for", async () => {
     const { store, provider } = setup();
     await store.init();
