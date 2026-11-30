@@ -46,7 +46,7 @@ export interface FactoryLinearRouteDeps {
   actors?: LinearActorResolver;
   /** The signed-in Matrix owner from the Clerk session; never a runtime token. */
   resolveOwner(c: Context): Promise<string | null>;
-  /** `MATRIX_FACTORY_INTERNAL_OWNERS`. */
+  /** The `software-factory` flag for this owner (factory/access.ts). */
   ownerAllowed(ownerId: string): boolean | Promise<boolean>;
   /**
    * Runs `work` in one transaction holding the owner's account-deletion lock, with a

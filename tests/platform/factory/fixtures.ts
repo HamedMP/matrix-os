@@ -1,4 +1,6 @@
 /** Shared platform factory fixtures: a migrated test platform DB with an owner's main and factory computers. */
+import { createFactoryAccess, type FactoryAccess } from "../../../packages/platform/src/factory/access.js";
+import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from "../../../packages/platform/src/feature-flags/server-flags.js";
 import { insertUserMachine, type UserMachineProvisioningClass } from "../../../packages/platform/src/db.js";
 import { migratePlatformFactorySchema } from "../../../packages/platform/src/factory/database.js";
 import { buildFactoryMachineSecrets } from "../../../packages/platform/src/factory/isolation.js";
@@ -89,3 +91,14 @@ export const STAGE_EVENT = {
   type: "stage.event", stageRunId: "stg_abcdef123456", runId: "run_abcdef123456", employeeId: "emp_abcdef123456", seq: 1, at: AT,
   event: { kind: "progress", summary: "Writing tests" },
 } as const;
+
+/** Factory access through the real flag switch, with a configured flag client that turns `software-factory` on for `allowed`. */
+export function flagAccess(allowed: readonly string[]): FactoryAccess {
+  const flags: ServerFeatureFlags = {
+    configured: true,
+    evaluate: async (flag, subject) => (flag === PLATFORM_FEATURE_FLAGS.softwareFactory ? allowed.includes(subject.distinctId) : undefined),
+    onFlagChange: () => () => undefined,
+    shutdown: async () => undefined,
+  };
+  return createFactoryAccess({ flags, fallbackOwners: new Set() });
+}

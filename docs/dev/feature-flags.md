@@ -7,7 +7,7 @@ Secret Manager keep everything that is not a runtime switch.
 | Layer | Holds | Examples |
 | --- | --- | --- |
 | Env / Secret Manager | Secrets, infrastructure config, capacity numbers, "is this capability installed here" gates | `METAL_HOSTS_ENABLED`, hostd tokens and CA, `METAL_GOLDEN_VERSION`, `MATRIX_FREE_TIER_MAX_RUNTIMES`, `MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD` |
-| PostHog flag | Runtime on/off and rollout (internal first, percentage, everyone) | `free-tier-enabled`, `free-tier-sleep`, `free-tier-invite-required` |
+| PostHog flag | Runtime on/off and rollout (internal first, percentage, everyone) | `free-tier-enabled`, `free-tier-sleep`, `free-tier-invite-required`, `software-factory` |
 
 The effective state is **env capability AND flag**. Never put secrets, numeric
 limits, email addresses or other personal data in a flag.
@@ -103,6 +103,20 @@ Recommended rollout: create all three flags (enabled for nobody, invite
 required for everyone), set the secret and `POSTHOG_SERVER_FLAGS_ENABLED=true`,
 deploy, then target internal Clerk user ids before widening.
 
+## Software factory flag (spec 2730)
+
+| Flag | Gates | Flag known | Cold start / missing | No key configured |
+| --- | --- | --- | --- | --- |
+| `software-factory` | Who may use the software factory, per Clerk user: hiring factory computers, the Linear install, factory Slack channels, connecting GitHub repos, and the access Control Tower's factory status reports | flag | nobody | `MATRIX_FACTORY_INTERNAL_OWNERS` (dev/self-host only) |
+
+`PLATFORM_FEATURE_FLAGS.softwareFactory`, evaluated by
+`packages/platform/src/factory/access.ts` with `whenUnknown: false`. The
+capability layer is `FACTORY_ENABLED` (the deploy binds the factory's Secret
+Manager credentials; without them the factory routes answer
+`factory_unavailable` whatever the flag says). Create the flag released to
+internal Clerk user ids only: anyone it allows can link repos the Matrix
+Factory app reaches on the operator's allowlisted GitHub accounts.
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.
@@ -135,6 +149,8 @@ in env), **config** (deployment, debug, or third-party tool setting).
 | `MATRIX_COLLABORATION_DISABLED` | gateway, platform host config | migrate (kill switch) |
 | `MATRIX_SUPERVISED_BROWSER_APPROVALS_ENABLED` | gateway, platform | migrate (needs a gateway-side flag client) |
 | `MATRIX_DESKTOP_PAIRING_ENABLED` | gateway | migrate (needs a gateway-side flag client) |
+| `MATRIX_FACTORY_INTERNAL_OWNERS` | platform software factory | dev/self-host fallback only; runtime switch is `software-factory` |
+| `FACTORY_ENABLED` | GitHub variable for `platform-cloud-run.yml` | capability (binds the factory's Secret Manager credentials) |
 | `CUSTOMER_VPS_ENABLED` | platform | capability |
 | `METAL_HOSTS_ENABLED` | platform | capability |
 | `MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED` | platform | capability |
