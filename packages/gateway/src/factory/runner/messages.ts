@@ -1,0 +1,130 @@
+/**
+ * Typing thread messages into a running stage (spec 2730 "Talking to
+ * employees" 3, "Failure modes"). Messages are kept in arrival order, batched
+ * into as few sends as fit, and each message id is typed at most once. A send
+ * that definitely did not arrive (the agent refused input) is retried once
+ * after 2 minutes; after that the message waits for the agent's next idle
+ * moment and the thread is told it is queued. A send whose outcome is unknown
+ * is never repeated.
+ */
+import type { TerminalRef } from "@matrix-os/contracts";
+import type { RelayThreadMessage } from "@matrix-os/contracts/factory";
+import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError } from "../../terminal-agent/verbs.js";
+import { messageDeliveries } from "./stage-inputs.js";
+import type { FactoryTerminalPort } from "./terminal-port.js";
+
+export const MESSAGE_RETRY_MS = 2 * 60_000;
+const MAX_SEEN = 1_024;
+const MAX_PENDING = 100;
+
+export interface StageMessageQueue {
+  /** Queue messages in order; ids already seen are dropped. Returns how many were new. */
+  enqueue(messages: readonly RelayThreadMessage[]): number;
+  /** Type what is pending now (called on arrival and whenever the agent goes idle). */
+  drain(): Promise<void>;
+  pending(): number;
+  close(): void;
+}
+
+export function createStageMessageQueue(options: {
+  terminal: Pick<FactoryTerminalPort, "send">;
+  ref: TerminalRef;
+  /** Told once per batch that could not be typed after its retry. */
+  onQueued?: (count: number) => void;
+  /** Told once per batch that was typed (the agent's interventions count). */
+  onTyped?: (messages: readonly RelayThreadMessage[]) => void;
+  setTimer?: (callback: () => void, ms: number) => { cancel(): void };
+  maxChars?: number;
+  log?: (message: string) => void;
+}): StageMessageQueue {
+  const log = options.log ?? ((message: string) => console.warn(`[factory-runner] ${message}`));
+  const maxChars = options.maxChars ?? TERMINAL_SEND_TEXT_MAX_CHARS - 64;
+  const setTimer = options.setTimer ?? ((callback: () => void, ms: number) => {
+    const handle = setTimeout(callback, ms);
+    handle.unref?.();
+    return { cancel: () => clearTimeout(handle) };
+  });
+  const seen = new Set<string>();
+  const queue: RelayThreadMessage[] = [];
+  let draining: Promise<void> | null = null;
+  let retry: { cancel(): void } | null = null;
+  let failedOnce = false;
+  let queuedNotice = false;
+  let closed = false;
+
+  function remember(id: string): void {
+    seen.add(id);
+    while (seen.size > MAX_SEEN) {
+      const oldest = seen.values().next().value;
+      if (oldest === undefined) break;
+      seen.delete(oldest);
+    }
+  }
+
+  async function drainOnce(): Promise<void> {
+    while (queue.length > 0 && !closed) {
+      // One delivery's worth of messages, in order.
+      const [text] = messageDeliveries(queue, maxChars);
+      let count = 0;
+      for (let length = 1; length <= queue.length; length += 1) {
+        if (messageDeliveries(queue.slice(0, length), maxChars).length > 1) break;
+        count = length;
+      }
+      count = Math.max(count, 1);
+      const batch = queue.slice(0, count);
+      try {
+        await options.terminal.send(options.ref, text!);
+      } catch (error: unknown) {
+        if (error instanceof TerminalAgentVerbError && ["blocked", "cancelled", "not_found", "invalid_request"].includes(error.code)) {
+          // Definitely not typed: retry once after 2 minutes, then wait for the next idle moment.
+          if (!failedOnce) {
+            failedOnce = true;
+            retry ??= setTimer(() => { retry = null; void drain(); }, MESSAGE_RETRY_MS);
+          } else if (!queuedNotice) {
+            queuedNotice = true;
+            options.onQueued?.(queue.length);
+          }
+          return;
+        }
+        // It may have arrived: drop it rather than ever typing it twice.
+        log(`message send outcome unknown: ${error instanceof Error ? error.name : "unknown"}`);
+        queue.splice(0, count);
+        continue;
+      }
+      queue.splice(0, count);
+      failedOnce = false;
+      queuedNotice = false;
+      options.onTyped?.(batch);
+    }
+  }
+
+  function drain(): Promise<void> {
+    if (draining) return draining;
+    draining = drainOnce().finally(() => { draining = null; });
+    return draining;
+  }
+
+  return {
+    enqueue(messages) {
+      let added = 0;
+      for (const message of messages) {
+        if (seen.has(message.messageId)) continue;
+        remember(message.messageId);
+        if (queue.length >= MAX_PENDING) {
+          log("stage message queue is full; dropping the oldest");
+          queue.shift();
+        }
+        queue.push(message);
+        added += 1;
+      }
+      return added;
+    },
+    drain,
+    pending: () => queue.length,
+    close() {
+      closed = true;
+      retry?.cancel();
+      retry = null;
+    },
+  };
+}
