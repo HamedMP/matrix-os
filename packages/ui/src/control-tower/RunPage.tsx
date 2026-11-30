@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ExternalLink, X } from "lucide-react";
 import type { FactoryCommandName, FactoryEmployee, FactoryRun, FactoryStageRun } from "@matrix-os/contracts/factory/client";
 import { factoryErrorCopy } from "@matrix-os/contracts/factory/client";
@@ -36,6 +37,8 @@ function activeStage(stages: readonly FactoryStageRun[]): FactoryStageRun | null
 export function RunPage({ client, runId, employees, nowMs, onClose, runAction, onOpenComputer, onOpenCard, onOpenUrl, onOpenLinear }: RunPageProps) {
   const { detail, phase, error } = useRunDetail(client, runId);
   const thread = useThread(client, detail?.thread ? { threadId: detail.thread.id } : null);
+  // A command's reply (/status) is returned, not written to the thread.
+  const [reply, setReply] = useState<string | null>(null);
   if (phase === "loading" && !detail) return <p role="status" className="px-4 py-6 text-[13px]" style={tone.muted}>Loading the run…</p>;
   if (!detail) return <p role="alert" className="px-4 py-6 text-[13px]" style={tone.secondary}>{error ?? factoryErrorCopy("internal_error")}</p>;
 
@@ -45,7 +48,7 @@ export function RunPage({ client, runId, employees, nowMs, onClose, runAction, o
   const openQuestions = questions.filter((question) => question.status === "open");
   const key = run.taskKey ?? run.title.slice(0, 24);
   const stageMinutes = stage ? minutesBetween(stage.startedAt, stage.finishedAt, nowMs) : null;
-  const command = (name: FactoryCommandName) => void runAction(() => client.runCommand(run.id, name));
+  const command = async (name: FactoryCommandName) => setReply((await runAction(() => client.runCommand(run.id, name)))?.reply ?? null);
 
   return <section aria-label={`Run ${key}`} className="mx-4 mb-4 flex flex-col gap-3 rounded-2xl border p-4" style={panelStyle} data-slot="control-tower-run">
     <RunHeader run={run} runKey={key} stage={stage} worker={worker} stageMinutes={stageMinutes} roleVersions={roleVersions} onClose={onClose} />
@@ -58,7 +61,8 @@ export function RunPage({ client, runId, employees, nowMs, onClose, runAction, o
       {openQuestions.map((question) => <QuestionCard key={question.id} question={question}
         onAnswer={async (answer) => { await runAction(() => client.answerQuestion(question.id, answer)); }} />)}
       {detail.thread ? <MessageBox label={`Message ${worker?.name ?? "the factory"}`} sending={thread.sending} error={thread.error}
-        onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => command(name as FactoryCommandName)} /> : null}
+        onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => void command(name as FactoryCommandName)} /> : null}
+      {reply ? <p role="status" className="whitespace-pre-wrap text-[12.5px]" style={tone.secondary}>{reply}</p> : null}
     </div>
 
     <p className="text-[12.5px]" style={tone.secondary}>
