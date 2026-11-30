@@ -7,8 +7,9 @@ import {
   ControlTowerRequestError,
   type ControlTowerClient, type ControlTowerEvent, type FactoryStatus, type MessageTarget,
 } from "./client.js";
+import { fixtureDemoSeed } from "./fixture-demo.js";
 import {
-  FIXTURE_FACTORY_CONTENT, fixtureEmployee, fixtureFile, fixtureMessage, fixtureSeed, fixtureTime, fixtureVersion, type FixtureRunRecord,
+  FIXTURE_FACTORY_CONTENT, fixtureEmployee, fixtureRoleContent, fixtureFile, fixtureMessage, fixtureSeed, fixtureTime, fixtureVersion, type FixtureRunRecord,
 } from "./fixture-data.js";
 
 export interface FixtureControlTowerOptions {
@@ -19,6 +20,10 @@ export interface FixtureControlTowerOptions {
   empty?: boolean;
   /** No employees (factories and runs remain). */
   noEmployees?: boolean;
+  /** First run with shipped roles but no factory file, employees or runs. */
+  firstRun?: boolean;
+  /** A fuller team and a run in every stage, for design review (`?ct-demo=1`). */
+  demo?: boolean;
   localMode?: boolean;
   /** Local test mode: whether a development GitHub token is already saved (default true). */
   devGithubToken?: boolean;
@@ -30,33 +35,38 @@ export interface FixtureControlTowerClient extends ControlTowerClient {
   setFailure(code: FactoryErrorCode | "generic" | null): void;
   /** Simulates a coordinator change signal. */
   emit(event: ControlTowerEvent): void;
+  /** Moves an employee along onboarding (provisioning → needs_login → ready) and signals the change. */
+  setEmployeeStatus(employeeId: string, status: FactoryEmployee["status"]): void;
 }
 
 interface FileRecord { summary: FactoryFileSummary; versions: FileVersionSummary[]; contents: string[] }
 
-function fileRecords(empty: boolean): Map<string, FileRecord> {
+function fileRecords(empty: boolean, noFactory: boolean): Map<string, FileRecord> {
   const map = new Map<string, FileRecord>();
   if (empty) return map;
-  const add = (summary: FactoryFileSummary, messages: string[]) => {
+  const add = (summary: FactoryFileSummary, messages: string[], base: string) => {
     map.set(`${summary.kind}:${summary.id}`, {
       summary: { ...summary, version: messages.length },
       versions: messages.map((message, index) => fixtureVersion(index + 1, message)),
-      contents: messages.map((message, index) => `${FIXTURE_FACTORY_CONTENT}# v${index + 1}: ${message}\n`),
+      contents: messages.map((message, index) => `${base}# v${index + 1}: ${message}\n`),
     });
   };
-  add(fixtureFile({ kind: "factory", id: "matrix-os", name: "Matrix OS" }), ["Initial factory"]);
-  add(fixtureFile({ kind: "role", id: "engineer", name: "Engineer" }), ["Initial engineer"]);
-  add(fixtureFile({ kind: "role", id: "reviewer", name: "Reviewer" }), ["Initial reviewer", "Insist on tests"]);
+  if (!noFactory) add(fixtureFile({ kind: "factory", id: "matrix-os", name: "Matrix OS" }), ["Initial factory"], FIXTURE_FACTORY_CONTENT);
+  add(fixtureFile({ kind: "role", id: "engineer", name: "Engineer", origin: "shipped" }), ["Initial engineer"],
+    fixtureRoleContent("engineer", "Engineer", "Builds a change from a card and its conversation."));
+  add(fixtureFile({ kind: "role", id: "reviewer", name: "Reviewer" }), ["Initial reviewer", "Insist on tests"],
+    fixtureRoleContent("reviewer", "Reviewer", "Reviews a factory pull request and reports findings.", "codex"));
   return map;
 }
 
 /** An in-memory Control Tower backend with the spec journey's data, for tests and design work. */
 export function createFixtureControlTowerClient(options: FixtureControlTowerOptions = {}): FixtureControlTowerClient {
-  const seed = fixtureSeed();
-  let employees: FactoryEmployee[] = options.empty || options.noEmployees ? [] : seed.employees;
-  const runs: FixtureRunRecord[] = options.empty ? [] : seed.runs;
+  const seed = options.demo ? fixtureDemoSeed() : fixtureSeed();
+  const bare = options.empty || options.firstRun;
+  let employees: FactoryEmployee[] = bare || options.noEmployees ? [] : seed.employees;
+  const runs: FixtureRunRecord[] = bare ? [] : seed.runs;
   const employeeThreads = new Map<string, FactoryThreadMessage[]>();
-  const files = fileRecords(options.empty ?? false);
+  const files = fileRecords(options.empty ?? false, options.firstRun ?? false);
   const listeners = new Set<(event: ControlTowerEvent) => void>();
   let failure: FactoryErrorCode | "generic" | null = null;
   let nextId = 100;
@@ -103,6 +113,11 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
     throw new ControlTowerRequestError("invalid_request", 400);
   };
 
+  function setEmployeeStatus(employeeId: string, next: FactoryEmployee["status"]): void {
+    const employee = employees.find((candidate) => candidate.id === employeeId);
+    if (employee) replaceEmployee({ ...employee, status: next, revision: employee.revision + 1 });
+  }
+
   let devGithubToken = options.devGithubToken ?? true;
   const status = (): FactoryStatus => ({
     available: !options.unavailableCode, code: options.unavailableCode ?? null, role: options.role ?? "owner",
@@ -113,6 +128,7 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
   return {
     setFailure(code) { failure = code; },
     emit,
+    setEmployeeStatus,
     getStatus: () => act(status),
     saveDevGithubToken: (token) => act(() => {
       requireOwner();
@@ -165,7 +181,11 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
       throw new ControlTowerRequestError("not_found", 404);
     }),
     createTask: () => act(() => ({ taskId: `task_fixturenew${nextId++}` })),
-    getMetrics: (query = {}) => act(() => ({
+    getMetrics: (query = {}) => act(() => options.demo ? {
+      factoryId: query.factoryId ?? null, windowDays: query.windowDays ?? 7, runs: 23, mergedClean: 14, mergedRework: 5, closedUnmerged: 2,
+      mergedCleanRate: 14 / 21, costPerMergedPr: [{ basis: "api_equivalent" as const, costUsd: 6.4, mergedPrs: 19 }],
+      assignToPrMedianMinutes: 38, cycleTimeMedianMinutes: 41, interventionsPerRun: 0.8,
+    } : ({
       factoryId: query.factoryId ?? null, windowDays: query.windowDays ?? 7, runs: runs.length, mergedClean: 1, mergedRework: 0, closedUnmerged: 0,
       mergedCleanRate: runs.length ? 1 : null, costPerMergedPr: runs.length ? [{ basis: "metered" as const, costUsd: 4.1, mergedPrs: 1 }] : [],
       assignToPrMedianMinutes: null, cycleTimeMedianMinutes: runs.length ? 41 : null, interventionsPerRun: null,
@@ -180,6 +200,11 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
       });
       employees = [...employees, employee];
       emit({ type: "employee.updated", employeeId: employee.id, revision: 1, at: fixtureTime(0) });
+      if (options.demo) {
+        // Design review: walk the new hire through onboarding so the live card can be seen.
+        setTimeout(() => setEmployeeStatus(employee.id, input.local || input.accessSource === "matrix_ai" ? "ready" : "needs_login"), 2500);
+        if (input.accessSource === "own_login" && !input.local) setTimeout(() => setEmployeeStatus(employee.id, "ready"), 9000);
+      }
       return employee;
     }),
     pinRole: (employeeId, input) => act(() => {
