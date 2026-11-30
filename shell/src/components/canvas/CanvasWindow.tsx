@@ -574,7 +574,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
       ) : win.path === "__activity-monitor__" ? (
         <ActivityMonitorApp />
       ) : win.path === "__control-tower__" ? (
-        <ShellControlTower active={isFocused && !win.minimized && !hidden} onOpenWindow={openCanvasWindow}
+        <ShellControlTower active={isFocused && !win.minimized && !hidden}
+          onOpenCardChat={(chatId) => { chatState?.switchConversation(chatId); openCanvasWindow("Chat", "__chat__"); }}
           onOpenChat={(prompt) => { chatState?.requestComposerDraft(prompt); openCanvasWindow("Chat", "__chat__"); }} />
       ) : deferAppContent ? (
         <div
