@@ -45,6 +45,23 @@ let flags: ServerFeatureFlags | undefined;
 let stopWorker: (() => void) | undefined;
 
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-11-28T12:00:00.000Z') }); });
+
+const STEP_MS = 100;
+
+/**
+ * Advances fake time in small steps and lets an in-flight sleep pass finish
+ * after each one. A pass evaluates the flag, and posthog-node hashes rollouts
+ * with `crypto.subtle.digest`, which settles in real time on the libuv
+ * threadpool. Advancing a whole minute at once outran that on a busy runner:
+ * the pass stayed in flight for the rest of the window and swallowed the
+ * interval pass behind it.
+ */
+async function advance(ms: number, worker?: { drain(): Promise<void> }) {
+  for (let elapsed = 0; elapsed < ms; elapsed += STEP_MS) {
+    await vi.advanceTimersByTimeAsync(Math.min(STEP_MS, ms - elapsed));
+    await worker?.drain();
+  }
+}
 afterEach(async () => {
   stopWorker?.();
   stopWorker = undefined;
@@ -65,7 +82,7 @@ async function harness(initial: unknown[]) {
   });
   const worker = connectSleepFlag(flags, startMetalSleeperWorker({ sleeper: { tick }, log: () => {} }));
   stopWorker = () => worker.stop();
-  await vi.advanceTimersByTimeAsync(10);
+  await advance(10, worker);
   return { posthog, passes, tick, worker };
 }
 
@@ -78,14 +95,14 @@ describe('free-tier-sleep latency', () => {
     ['just after a sleeper pass and just after a poll (worst case)', 50],
     ['just after a sleeper pass and just before a poll', FLAG_DEFINITIONS_POLL_INTERVAL_MS - 50],
   ])('a flag turned on %s reaches a sleep pass within 60 s', async (_label, offset) => {
-    const { posthog, passes } = await harness([sleepFlag(false)]);
+    const { posthog, passes, worker } = await harness([sleepFlag(false)]);
     expect(passes).toHaveLength(1);
     expect(passes[0]?.sleepOn).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(offset);
+    await advance(offset, worker);
     const flippedAt = Date.now();
     posthog.set([sleepFlag(true)]);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await advance(60_000, worker);
 
     const reached = firstPassWithSleepOn(passes, flippedAt);
     expect(reached).toBeDefined();
@@ -95,13 +112,13 @@ describe('free-tier-sleep latency', () => {
   });
 
   it('unchanged polls, or changes to other flags, run no extra pass', async () => {
-    const { posthog, tick } = await harness([sleepFlag(true), otherFlag(false)]);
+    const { posthog, tick, worker } = await harness([sleepFlag(true), otherFlag(false)]);
     // The first load is a change from unknown, so it may run one pass beside the startup pass.
-    await vi.advanceTimersByTimeAsync(1_000);
+    await advance(1_000, worker);
     const settled = tick.mock.calls.length;
 
     posthog.set([sleepFlag(true), otherFlag(true)]);
-    await vi.advanceTimersByTimeAsync(METAL_SLEEP_INTERVAL_MS - 2_000);
+    await advance(METAL_SLEEP_INTERVAL_MS - 2_000, worker);
 
     expect(posthog.calls.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(tick.mock.calls.length).toBe(settled);
