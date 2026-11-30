@@ -47,6 +47,7 @@ import { awaitMirrorOperation } from "./home-mirror-abort.js";
 import { streamToBuffer } from "./home-mirror-body.js";
 import { MirrorPublicationChanged, publishMirrorManifest } from "./home-mirror-publication.js";
 import { createMirrorR2 } from "./home-mirror-r2.js";
+import { beginPaidHomeRestore } from "./paid-backup-restore-mode.js";
 
 const RECENT_WRITE_CAP = 50_000;
 const DEFAULT_MAX_PUSH_BYTES = 100 * 1024 * 1024;
@@ -87,6 +88,8 @@ export interface HomeMirrorConfig {
   maxPushBytes?: number;
   /** Disable chokidar local watching while keeping explicit push/delete methods available. Used by tests and one-shot sync flows. */
   watchLocalChanges?: boolean;
+  /** One-time paid backup restoration on a fresh, unrouted host. */
+  paidBackupRestoreMarker?: string;
   /** Interval for recurring orphaned temp-file sweeps. Defaults to 30 minutes. */
   tempCleanupIntervalMs?: number;
   /** Minimum age before a recurring sweep removes a temp file. Defaults to 15 minutes. */
@@ -443,7 +446,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     if (safeRelPath === SYNCIGNORE_PATH) parseOwnerSyncIgnore(body.toString("utf8"));
   }
 
-  async function pullFile(relPath: string, entry: ManifestEntry): Promise<void> {
+  async function pullFile(relPath: string, entry: ManifestEntry, restoringBackup = false): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
     if (entry.size > maxPushBytes) {
@@ -461,11 +464,12 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (localStat.isFile()) {
         const localHash = await hashFileStream(absPath);
         expectedHash = localHash;
-        if (!await reconciliation.shouldPull(safeRelPath, localHash, entry)) return;
+        if ((!restoringBackup || localHash === entry.hash)
+          && !await reconciliation.shouldPull(safeRelPath, localHash, entry)) return;
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-      if (localState.hash(safeRelPath) !== undefined) {
+      if (!restoringBackup && localState.hash(safeRelPath) !== undefined) {
         await reconcileLocalDeletion(safeRelPath);
         return;
       }
@@ -479,7 +483,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     assertRemoteObjectKey(key, safeRelPath, entry.hash);
     const obj = await r2.getObject(key);
-    if (!obj.body) return;
+    if (!obj.body) {
+      if (restoringBackup) throw new Error("backup file content unavailable");
+      return;
+    }
 
     const buf = await awaitMirrorOperation(streamToBuffer(obj.body, maxPushBytes, lifecycle.signal), lifecycle.signal);
     if (buf.length !== entry.size) {
@@ -498,6 +505,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       const current = await readLocalFileForPush(absPath, maxPushBytes);
       const currentHash = current.kind === "file" ? current.hash : null;
       if (currentHash !== expectedHash) {
+        if (restoringBackup) throw new Error("local file changed during backup restore");
         await localState.preserve(safeRelPath, currentHash ?? hashBuffer(Buffer.alloc(0)), entry.hash, buf);
         await unlink(tmpPath);
         return;
@@ -539,15 +547,16 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     log.info(`pulled ${safeRelPath} (${buf.length}B)`);
   }
 
-  async function initialPull(): Promise<void> {
+  async function initialPull(restoringBackup: boolean): Promise<void> {
     const existing = await readManifest(store, scope);
     const files = existing.manifest.files ?? {};
     let pulled = 0;
     let failed = 0;
     const remoteIgnore = files[SYNCIGNORE_PATH];
-    if (remoteIgnore?.hash && !remoteIgnore.deleted) {
+    if (remoteIgnore?.hash && (!remoteIgnore.deleted || restoringBackup)) {
       try {
-        await pullFile(SYNCIGNORE_PATH, remoteIgnore);
+        if (remoteIgnore.deleted) await pullDelete(SYNCIGNORE_PATH, true);
+        else await pullFile(SYNCIGNORE_PATH, remoteIgnore, restoringBackup);
         await reloadUserIgnorePatterns();
         pulled++;
       } catch (err: unknown) {
@@ -557,9 +566,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     for (const [relPath, entry] of Object.entries(files)) {
       if (relPath === SYNCIGNORE_PATH) continue;
-      if (!entry.hash || entry.deleted || ignored(relPath)) continue;
+      if (!entry.hash || (entry.deleted && !restoringBackup) || ignored(relPath)) continue;
       try {
-        await pullFile(relPath, entry);
+        if (entry.deleted) await pullDelete(relPath, true);
+        else await pullFile(relPath, entry, restoringBackup);
         pulled++;
       } catch (err: unknown) {
         failed++;
@@ -711,16 +721,20 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
   }
 
-  async function pullDelete(relPath: string): Promise<void> {
+  async function pullDelete(relPath: string, restoringBackup = false): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
     try {
       const localStat = await lstat(absPath); // throws ENOENT if already gone
+      if (restoringBackup) {
+        if (!localStat.isFile()) throw new Error("unsafe local backup deletion target");
+        assertWithinResolvedHomeRoot(await realpath(absPath));
+      }
       if (localStat.isSymbolicLink()) {
         log.error(`refusing to delete symlink ${safeRelPath}`);
         return;
       }
-      if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
+      if (!restoringBackup && localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
         log.error("mirror reconciliation: delete_conflict_preserved");
         return;
       }
@@ -939,8 +953,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (stopRequested) return;
       await cleanupTempFiles(config.homeRoot, walkFilters, 0);
       if (stopRequested) return;
-      await initialPull();
+      const finishPaidRestore = await beginPaidHomeRestore(config.paidBackupRestoreMarker);
+      await initialPull(finishPaidRestore !== undefined);
       if (stopRequested) return;
+      await finishPaidRestore?.();
 
       // Register with the peer registry BEFORE starting the watcher. Any
       // commits that land while we're catching up will queue through

@@ -52,6 +52,33 @@ describe("home mirror restart preserves local boot state", () => {
     await make().start();
     expect(await readFile(join(root, ".matrix-version"), "utf8")).toBe(version);
   });
+  it("restores backed-up edits over fresh templates once and preserves owner edits on reboot", async () => {
+    const path = "system/soul.md";
+    const { r2, manifestDb } = await fixture(path, "backed-up owner soul");
+    const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-"));
+    roots.push(target);
+    const root = join(target, "home");
+    const marker = join(target, "paid-home-restored");
+    ensureHome(root);
+    expect(await readFile(join(root, path), "utf8")).not.toBe("backed-up owner soul");
+    const make = () => {
+      const mirror = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: marker,
+        userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
+        logger: { info: () => {}, error: () => {} } });
+      mirrors.push(mirror);
+      return mirror;
+    };
+    const restore = make();
+    await restore.start();
+    expect(await readFile(join(root, path), "utf8")).toBe("backed-up owner soul");
+    expect(await readFile(marker, "utf8")).toBe("");
+    await restore.stop();
+
+    await rm(join(root, ".matrix-home-mirror", "state.json"));
+    await writeFile(join(root, path), "owner edit after restore");
+    await make().start();
+    expect(await readFile(join(root, path), "utf8")).toBe("owner edit after restore");
+  });
   it("flushes an immediate owner edit on graceful stop before the watcher debounce", async () => {
     const { root, make } = await fixture("system/soul.md", "original soul");
     const active = make();

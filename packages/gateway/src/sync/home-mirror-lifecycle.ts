@@ -16,6 +16,7 @@ import {
 } from "./runtime-scope.js";
 import type { SyncDatabase } from "./sharing-db.js";
 import type { PeerRegistry } from "./ws-events.js";
+import { PAID_HOME_RESTORE_MARKER } from "./paid-backup-restore-mode.js";
 
 interface HomeMirrorLifecycleLogger {
   info(message: string, ...args: unknown[]): void;
@@ -92,6 +93,8 @@ export function createGatewayHomeMirrorLifecycle(
       homeRoot: options.homeRoot,
       userId: scope.ownerId,
       scope,
+      paidBackupRestoreMarker: env.MATRIX_PAID_FREE_RESTORE === "true" && scope.runtimeSlot === "primary"
+        ? PAID_HOME_RESTORE_MARKER : undefined,
       peerId,
       peerRegistry: options.peerRegistry ?? undefined,
       logger: {
