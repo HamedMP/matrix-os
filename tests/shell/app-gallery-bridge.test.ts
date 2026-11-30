@@ -1,5 +1,7 @@
+import { runInNewContext } from "node:vm";
 import { describe, it, expect, vi } from "vitest";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
+import { buildBridgeScript } from "../../shell/src/lib/os-bridge";
 describe("gallery bridge permission", () => {
   it("grants only exact catalog GET and safe install POST to gallery", () => {
     expect(
@@ -53,6 +55,26 @@ describe("gallery bridge permission", () => {
     expect(
       isAllowedBridgeFetchUrl("app-gallery", "/api/integrations?x=1", "GET"),
     ).toBe(false);
+  });
+  it.each(["analytics", "folio"])("preserves legacy PostHog inventory only for installed Analytics", async app => {
+    const connection = { id: "native", service: "posthog_oauth", account_label: "Work", status: "active" };
+    const archived = { id: "legacy", service: "posthog", account_label: "Legacy", status: "reconnect_required" };
+    class Channel {
+      port1 = { close: vi.fn(), onmessage: undefined as undefined | ((event: unknown) => void) };
+      port2 = { reply: (data: unknown) => this.port1.onmessage?.({ data }) };
+    }
+    const window = { MatrixOS: undefined as undefined | { integrations(): Promise<unknown> }, addEventListener: vi.fn(), parent: {
+      postMessage(message: { payload: { url: string } }, _origin: string, ports: Channel["port2"][]) {
+        expect(message.payload.url).toBe("/api/integrations");
+        ports[0].reply({ ok: true, body: [connection, archived] });
+      },
+    } };
+    runInNewContext(buildBridgeScript(app), {
+      window, document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild: vi.fn() } },
+      MessageChannel: Channel, setTimeout, clearTimeout, console,
+    });
+    const expected = app === "analytics" ? [connection, archived, { ...connection, service: "posthog" }] : [connection, archived];
+    await expect(window.MatrixOS!.integrations()).resolves.toEqual(expected);
   });
 });
 
