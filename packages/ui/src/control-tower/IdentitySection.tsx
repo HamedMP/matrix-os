@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { ImageUp, Pencil, Trash2 } from "lucide-react";
 import { SignatureStyleSchema, type FactoryEmployee, type SignatureStyle } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { controlTowerErrorText, type ControlTowerClient } from "./client.js";
 import {
@@ -119,14 +120,10 @@ function IdentityForm({ client, base: employee, draft, onDraft, onDone }: {
     }
   };
   return <form className="ct-section ct-identity__form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <label htmlFor={`ct-identity-name-${employee.id}`}>Name
-      <input id={`ct-identity-name-${employee.id}`} className="ct-field" value={draft.name} maxLength={IDENTITY_LIMITS.name} autoComplete="off"
-        aria-invalid={nameMissing} onChange={(event) => set({ name: event.target.value })} />
-    </label>
-    <label htmlFor={`ct-identity-title-${employee.id}`}>Title
-      <input id={`ct-identity-title-${employee.id}`} className="ct-field" value={draft.title} maxLength={IDENTITY_LIMITS.title} autoComplete="off"
-        placeholder="For example Senior engineer" onChange={(event) => set({ title: event.target.value })} />
-    </label>
+    <Input id={`ct-identity-name-${employee.id}`} label="Name" value={draft.name} maxLength={IDENTITY_LIMITS.name} autoComplete="off"
+      aria-invalid={nameMissing} onChange={(event) => set({ name: event.target.value })} />
+    <Input id={`ct-identity-title-${employee.id}`} label="Title" value={draft.title} maxLength={IDENTITY_LIMITS.title} autoComplete="off"
+      placeholder="For example Senior engineer" onChange={(event) => set({ title: event.target.value })} />
     <span className="ct-identity__select">
       <label htmlFor={`ct-identity-bio-${employee.id}`}>Bio</label>
       <textarea id={`ct-identity-bio-${employee.id}`} className="ct-field" rows={3} value={draft.bio} maxLength={IDENTITY_LIMITS.bio}
