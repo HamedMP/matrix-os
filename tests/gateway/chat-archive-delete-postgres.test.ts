@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
 import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes.js";
+import { withChatUsageDeletion } from "../../packages/gateway/src/chat-usage-deletion.js";
 import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
 
 const owner = { type: "personal" as const, ownerId: "archive_delete_owner" };
@@ -17,7 +18,7 @@ afterEach(async () => { await fixture?.destroy(); });
 
 function route(userId = owner.ownerId) {
   return createCanonicalChatRoutes({
-    service: createCanonicalChatService(repository),
+    service: withChatUsageDeletion(createCanonicalChatService(repository), { cancelChat() {} }),
     getPrincipal: () => ({ source: "jwt", userId }),
   });
 }

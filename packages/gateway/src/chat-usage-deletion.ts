@@ -5,8 +5,9 @@ import type { ChatUsageRuntime } from "./chat-usage-routes.js";
  * this hook aborts the matching private in-memory work as well. */
 export function withChatUsageDeletion(service: CanonicalChatRouteService,
   classifier: Pick<ChatUsageRuntime["classifier"], "cancelChat">): CanonicalChatRouteService {
-  return { ...service, async delete(owner, chatId, clientRequestId) {
-    const result = await service.delete(owner, chatId, clientRequestId);
+  return { ...service, async delete(...args: Parameters<CanonicalChatRouteService["delete"]>) {
+    const [owner, chatId] = args;
+    const result = await service.delete(...args);
     if (owner.type === "personal") {
       try { classifier.cancelChat(owner.ownerId, chatId); }
       catch (error: unknown) {
