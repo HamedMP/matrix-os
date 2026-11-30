@@ -186,8 +186,11 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
     },
   };
 
-  async function intercept(principal: { userId: string }, chatId: string, input: { clientRequestId: string; parts: unknown }): Promise<boolean> {
+  async function intercept(principal: { userId: string }, owner: CanonicalOwnerScope, chatId: string, input: { clientRequestId: string; parts: unknown }): Promise<boolean> {
     if (!(await bindingForChat(chatId))) return false;
+    // Another owner's chat is left to the original method, which refuses it before anything is written.
+    if (!(await chatDb.selectFrom("chats").select("id").where("id", "=", chatId)
+      .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId).executeTakeFirst())) return false;
     const text = turnText(input.parts);
     // The chat's own agent never starts while the factory owns the card; every path below refuses the turn.
     const refuse = (safeMessage: string, retryable: boolean) =>
@@ -216,7 +219,7 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
           if (property === "admitTurn" || property === "enqueueQueuedTurn") {
             const original = (target[property] as (...args: unknown[]) => Promise<unknown>).bind(target);
             return async (principal: { userId: string }, owner: CanonicalOwnerScope, chatId: string, input: { clientRequestId: string; parts: unknown }, ...rest: unknown[]) => {
-              if (await intercept(principal, chatId, input)) return undefined;
+              if (await intercept(principal, owner, chatId, input)) return undefined;
               return original(principal, owner, chatId, input, ...rest);
             };
           }
