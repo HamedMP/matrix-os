@@ -1,4 +1,4 @@
-import { SlackEnrolledContextResponseSchema, type SlackEnrolledContextRequest, type SlackEnrolledContextResponse, type SlackChannelMetadata } from "@matrix-os/contracts/slack-bridge";
+import { SlackEnrolledContextResponseSchema, slackMessageUrl, type SlackEnrolledContextRequest, type SlackEnrolledContextResponse, type SlackChannelMetadata } from "@matrix-os/contracts/slack-bridge";
 import type { SlackThreadContextGrant } from "./thread-context.js";
 import type { SlackAppRouteOptions } from "./routes.js";
 import type { SlackInstallation, SlackRuntimeIdentity, SlackMessagePage } from "./types.js";
@@ -45,7 +45,7 @@ export function createSlackEnrolledContextReader(options: SlackAppRouteOptions, 
           const root = message.thread_ts ?? message.ts;
           const normalized = { ...(message.user ? { user: message.user } : {}), ts: message.ts, ...(message.thread_ts ? { thread_ts: message.thread_ts } : {}), ...(message.text !== undefined ? { text: message.text } : {}),
             ...(message.reply_count !== undefined ? { reply_count: message.reply_count } : {}), ...(message.latest_reply ? { latest_reply: message.latest_reply } : {}),
-            url: `https://app.slack.com/client/${grant.teamId}/${grant.channelId}?message_ts=${message.ts}&thread_ts=${root}` };
+            url: slackMessageUrl({ teamId: grant.teamId, channelId: grant.channelId, ts: message.ts, threadTs: root }) };
           const parsed = SlackEnrolledContextResponseSchema.safeParse({ ...response(), partial: false, messages: [...messages, normalized] });
           if (!parsed.success)
             throw new Error("Slack read unavailable");
