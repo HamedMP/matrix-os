@@ -56,6 +56,8 @@ export interface FactoryLinearRouteDeps {
   withOwnerAdmission<T>(ownerId: string, work: (repository: FactoryLinearRepository) => Promise<T>): Promise<T>;
   /** The owner of the calling computer when it is that owner's primary (main) computer; else null. */
   authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
+  /** Best-effort work that runs after the response; the owner drains it on shutdown. */
+  background: LinearBackgroundTasks;
   now?: () => Date;
 }
 
@@ -65,6 +67,44 @@ export class FactoryLinearOwnerBlockedError extends Error {
     super("Account deletion is pending");
     this.name = "FactoryLinearOwnerBlockedError";
   }
+}
+
+/** At most this many session-link updates run after their responses at once; more are skipped and logged. */
+export const LINEAR_BACKGROUND_TASKS_MAX = 64;
+
+export interface LinearBackgroundTasks {
+  /** Starts `task` unless one with the same key is running, the set is full, or it is closed. */
+  run(key: string, task: () => Promise<void>): void;
+  /** Settles when every running task has finished. */
+  idle(): Promise<void>;
+  /** Refuses new tasks, then waits for the running ones. */
+  close(): Promise<void>;
+}
+
+export function createLinearBackgroundTasks(max = LINEAR_BACKGROUND_TASKS_MAX): LinearBackgroundTasks {
+  const running = new Map<string, Promise<void>>();
+  let closed = false;
+  const idle = async () => {
+    while (running.size) await Promise.allSettled([...running.values()]);
+  };
+  return {
+    run(key, task) {
+      if (closed || running.has(key)) return;
+      if (running.size >= max) {
+        console.warn("[factory-linear] background task skipped: too many in flight");
+        return;
+      }
+      const promise = task()
+        .catch((error: unknown) => console.warn("[factory-linear] background task failed", error instanceof Error ? error.name : "UnknownError"))
+        .finally(() => { running.delete(key); });
+      running.set(key, promise);
+    },
+    idle,
+    async close() {
+      closed = true;
+      await idle();
+    },
+  };
 }
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -270,7 +310,11 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
         activityId: stableLinearUuid(input.organizationId, "activity", input.clientMessageId),
       });
       await deps.repository.completeActivity(input.organizationId, input.clientMessageId, activityId);
-      if (input.externalUrl) await linkSession(accessToken, sessionId, input.externalUrl);
+      // Optional: never holds the delivery confirmation (the gateway's request has a 10 s budget).
+      const externalUrl = input.externalUrl;
+      if (externalUrl && deps.api.setSessionExternalUrl && !sessionUrls.has(`${sessionId}\n${externalUrl}`)) {
+        deps.background.run(`${sessionId}\n${externalUrl}`, () => linkSession(accessToken, sessionId, externalUrl));
+      }
       return c.json({ sessionId, activityId });
     } catch (error) {
       await deps.repository.releaseActivity(input.organizationId, input.clientMessageId);

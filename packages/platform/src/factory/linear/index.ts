@@ -1,7 +1,8 @@
 /**
  * `registerPlatformFactoryLinear(deps)`: the Linear agent on the platform
  * (spec 2730 Stack B layer 1). The caller owns the database pool; `close()`
- * stops the cleanup timer and drains in-flight forwards, never the pool.
+ * stops the cleanup timer and drains in-flight forwards and session-link
+ * updates, never the pool.
  */
 import type { Context, Hono } from "hono";
 import type { Kysely } from "kysely";
@@ -15,7 +16,7 @@ import { bootstrapFactoryLinearDatabase, type FactoryLinearDatabase } from "./da
 import { createLinearForwarder, type RelayToMain } from "./forwarder.js";
 import { recoverLinearEvents } from "./outbox.js";
 import { FactoryLinearRepository } from "./repository.js";
-import { createFactoryLinearRoutes, FactoryLinearOwnerBlockedError } from "./routes.js";
+import { createFactoryLinearRoutes, createLinearBackgroundTasks, FactoryLinearOwnerBlockedError } from "./routes.js";
 import { createLinearPeople, type LinearPeople } from "./people.js";
 import { createLinearTokenSource } from "./tokens.js";
 
@@ -54,7 +55,7 @@ export interface PlatformFactoryLinear {
   repository: FactoryLinearRepository;
   /** Linear users for Control Tower's linked accounts. */
   people: LinearPeople;
-  /** Settles when every accepted webhook finished its acknowledgement and relay. */
+  /** Settles when every accepted webhook finished its acknowledgement and relay, and every session-link update finished. */
   idle(): Promise<void>;
   /** One outbox recovery sweep (the timer runs it); returns how many events were resumed. */
   recoverPending(): Promise<number>;
@@ -79,8 +80,9 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
   });
   // The platform's own deletion fence on the same pool; this wrapper never closes it.
   const platformDb = wrapPlatformDb(deps.db as unknown as Kysely<PlatformDatabase>, deps.db as unknown as Kysely<PlatformDatabase>, Promise.resolve(), async () => undefined);
+  const background = createLinearBackgroundTasks();
   const routes = createFactoryLinearRoutes({
-    config: deps.config, repository, api, tokens, forwarder, actors, now: deps.now,
+    config: deps.config, repository, api, tokens, forwarder, actors, background, now: deps.now,
     withOwnerAdmission: (ownerId, work) => withAccountDeletionOwnerLock(platformDb, ownerId, async (trx, admission) => {
       if (!admission.newWorkAllowed) throw new FactoryLinearOwnerBlockedError();
       return work(repository.withExecutor(trx.executor as unknown as Kysely<FactoryLinearDatabase>));
@@ -110,13 +112,13 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
   if (recoveryTimer) recover();
   return {
     routes, repository, people,
-    idle: () => forwarder.idle(),
+    idle: async () => { await Promise.all([forwarder.idle(), background.idle()]); },
     recoverPending,
     async close() {
       if (timer) clearInterval(timer);
       if (recoveryTimer) clearInterval(recoveryTimer);
       await recovering;
-      await forwarder.close();
+      await Promise.all([forwarder.close(), background.close()]);
       await sweeping;
     },
   };
