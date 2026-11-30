@@ -72,15 +72,14 @@ export function createRoutedSlackJobs(options: {
       signal.throwIfAborted();
       if (!await routed.current(route, tx)) return false;
       input.checkProof?.();
-      // Keep bursty routed summaries from exhausting the smaller pilot review budget.
-      const pilotReview = input.kind === "pilot-review";
-      const dailyLimit = pilotReview ? 5 : 25;
+      // Regular routes retain their daily quota. The review pilot only shares pending capacity.
       const caps = await sql<{ daily: number; pending: number }>`SELECT
         count(*) FILTER (WHERE created_at>=${new Date(now.toISOString().slice(0, 10))}
-          AND (routed ? 'pilotReview')=${pilotReview})::int AS daily,
+          AND NOT (routed ? 'pilotReview'))::int AS daily,
         count(*) FILTER (WHERE state IN ('pending','processing','accepted'))::int AS pending
         FROM slack_mention_summary_jobs WHERE owner_id=${ownerId} AND routed IS NOT NULL`.execute(tx);
-      if (caps.rows[0]!.daily >= dailyLimit || caps.rows[0]!.pending >= 100) return false;
+      const { daily, pending } = caps.rows[0]!;
+      if (pending >= 100 || (input.kind === "agent-route" && daily >= 25)) return false;
       await sql`INSERT INTO slack_mention_summary_jobs(id,event_key,owner_id,bot_id,chat_id,envelope,routed,request_id,state,next_at,created_at,expires_at)
         VALUES(${id},${key},${ownerId},${route.agentId},${route.chatId},${JSON.stringify(envelope)}::jsonb,
         ${JSON.stringify(route)}::jsonb,${id},'pending',${now},${now},${new Date(Math.max(now.getTime(), eventTime) + 86_400_000)})

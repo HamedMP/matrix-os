@@ -79,18 +79,17 @@ it("deduplicates signed pilot review jobs and denies altered text before queryin
     .toEqual([{ bot_id: reviewer, chat_id: reviewerChat, envelope }]);
 }, 60_000);
 
-it("reserves five UTC daily pilot reviews while retaining the regular daily and shared pending limits", async () => {
+it("admits pilot reviews without a daily ceiling and retains the regular daily and shared pending limits", async () => {
   const now = new Date("2026-11-30T00:10:00Z");
   const { db, worker, envelope, routedEvent } = await pilotReviewFixture(now);
   for (let n = 1; n <= 25; n++)
     expect(await worker.receiveRoutedSlack(routedEvent(n))).toBe(true);
   expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(false);
-  for (let n = 1; n <= 5; n++)
+  for (let n = 1; n <= 26; n++)
     expect(await worker.receivePilotReview(envelope(n))).toBe(true);
-  expect(await worker.receivePilotReview(envelope(6))).toBe(false);
-  expect(await worker.receivePilotReview(envelope(5))).toBe(true);
+  expect(await worker.receivePilotReview(envelope(26))).toBe(true);
 
-  // Move one regular job across UTC midnight without lowering the pilot count.
+  // Move one regular job across UTC midnight while leaving all pilot reviews on the current day.
   await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz
     WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
   expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(true);
@@ -100,12 +99,16 @@ it("reserves five UTC daily pilot reviews while retaining the regular daily and 
   await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz`.execute(db);
   await sql`INSERT INTO slack_mention_summary_jobs(id,event_key,owner_id,bot_id,chat_id,envelope,routed,request_id,state,next_at,created_at,expires_at)
     SELECT 'yesterday-' || n, 'yesterday-' || n, owner_id, bot_id, chat_id, envelope, routed, 'yesterday-' || n,
-      'pending', next_at, created_at, expires_at FROM slack_mention_summary_jobs CROSS JOIN generate_series(1,69) AS n
+      'pending', next_at, created_at, expires_at FROM slack_mention_summary_jobs CROSS JOIN generate_series(1,48) AS n
       WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
   expect((await sql<{ count: number }>`SELECT count(*)::int AS count FROM slack_mention_summary_jobs WHERE state='pending'`.execute(db)).rows[0]?.count)
     .toBe(100);
-  expect(await worker.receivePilotReview(envelope(6))).toBe(false);
+  expect(await worker.receivePilotReview(envelope(27))).toBe(false);
   expect(await worker.receiveRoutedSlack(routedEvent(27))).toBe(false);
+  expect(await worker.receivePilotReview(envelope(26))).toBe(true);
+
+  await sql`UPDATE slack_mention_summary_jobs SET state='completed' WHERE id='yesterday-1'`.execute(db);
+  expect(await worker.receivePilotReview(envelope(27))).toBe(true);
 }, 60_000);
 
 it("checks the saved workspace scope before admission and rechecks channel access before private delivery", async () => {
