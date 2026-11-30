@@ -32,6 +32,7 @@ function HireForm({ roles, localMode, onClose, onHire }: {
   const [access, setAccess] = useState<AccessSource>("own_login");
   const [local, setLocal] = useState(localMode);
   const [busy, setBusy] = useState(false);
+  const [menuHost, setMenuHost] = useState<HTMLFormElement | null>(null); // the modal <dialog> makes <body> inert
   const usable = roles.filter((role) => role.version !== null);
   const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const ready = name.trim().length > 0 && chosen.length > 0 && !busy;
@@ -48,7 +49,7 @@ function HireForm({ roles, localMode, onClose, onHire }: {
     if (hired) onClose();
   };
 
-  return <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="flex flex-col gap-3">
+  return <form ref={setMenuHost} onSubmit={(event) => { event.preventDefault(); void submit(); }} className="flex flex-col gap-3">
     <DialogTitle style={{ fontSize: 16 }}>Hire an employee</DialogTitle>
     <p className="text-[12.5px]" style={tone.secondary}>
       {local ? "A local employee runs on this computer, for development." : "The employee gets its own isolated factory computer. After it starts, log it into its harness from Open computer."}
@@ -67,7 +68,7 @@ function HireForm({ roles, localMode, onClose, onHire }: {
       <span id="hire-access-label">Access source</span>
       <Select value={access} onValueChange={(value) => setAccess(value as AccessSource)}>
         <SelectTrigger size="sm" aria-labelledby="hire-access-label"><SelectValue /></SelectTrigger>
-        <SelectContent>
+        <SelectContent container={menuHost}>
           <SelectItem value="own_login">Own Claude or Codex login on that computer</SelectItem>
           <SelectItem value="matrix_ai">Matrix AI credits</SelectItem>
         </SelectContent>
