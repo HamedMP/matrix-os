@@ -3,6 +3,7 @@ import { FACTORY_LIMITS, newFactoryId, parseFactoryRelayMessage, utf8Bytes } fro
 import { buildStageDispatch } from "../../../../packages/gateway/src/factory/coordinator/dispatch.js";
 import { FactoryRepository } from "../../../../packages/gateway/src/factory/store/repository.js";
 import { repairIdleRun } from "../../../../packages/gateway/src/factory/coordinator/startup.js";
+import { cancelActiveStage } from "../../../../packages/gateway/src/factory/coordinator/run-ops.js";
 import {
   CHECKS_PASSED, IMPLEMENT_DONE, REVIEW_CLEAN, SCOPE, createEngineFixture, engineFactoryYaml, type EngineFixture,
 } from "./engine-fixture.js";
@@ -368,5 +369,57 @@ describe("stage engine recovery (round 3)", () => {
     expect((await fx.store.getRun(run.id))!.status).toBe("running");
     expect((await activeStage(run.id)).stage_kind).toBe("implement");
     expect((await fx.store.listRunEvents(run.id)).filter((event) => event.type === "checks.failed")).toHaveLength(1);
+  });
+
+  async function askedStage() {
+    const run = await startRun();
+    const stage = await activeStage(run.id);
+    await fx.emit(stage.id, { kind: "accepted" });
+    await fx.emit(stage.id, { kind: "started", terminalRef: null });
+    await fx.emit(stage.id, { kind: "ask", questionKind: "answer", prompt: "Which page?", options: [] });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    return { run, stage, question: question! };
+  }
+
+  function failUpdateRunOnce(when: (patch: Record<string, unknown>) => boolean) {
+    const original = FactoryRepository.prototype.updateRun;
+    let failed = false;
+    return vi.spyOn(FactoryRepository.prototype, "updateRun").mockImplementation(function (this: FactoryRepository, ...args) {
+      if (failed || !when(args[2] as Record<string, unknown>)) return original.apply(this, args);
+      failed = true;
+      return Promise.reject(new Error("coordinator stopped"));
+    });
+  }
+
+  // Fault: a crash between resuming the stage and resuming the run left the run waiting with a running stage, never redelivered.
+  it("resumes the stage and the run together when an answer is delivered", async () => {
+    const { run, stage, question } = await askedStage();
+    const spy = failUpdateRunOnce((patch) => patch.status === "running");
+    await expect(fx.commands.answerQuestion(question.id, "The login page", MEMBER)).rejects.toThrow("coordinator stopped");
+    spy.mockRestore();
+    expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
+    await fx.reconciler.tick();
+    expect((await fx.store.getStageRun(stage.id))!.status).toBe("running");
+    expect((await fx.store.getRun(run.id))!.status).toBe("running");
+  });
+
+  // Fault: an answer was saved but its intervention was never counted when the second write failed.
+  it("saves an answer and counts its intervention together", async () => {
+    const { run, question } = await askedStage();
+    const spy = failUpdateRunOnce((patch) => patch.interventionsDelta === 1);
+    await expect(fx.commands.answerQuestion(question.id, "The login page", MEMBER)).rejects.toThrow("coordinator stopped");
+    spy.mockRestore();
+    expect((await fx.store.getQuestion(question.id))!.status).toBe("open");
+    expect(Number((await fx.store.getRun(run.id))!.interventions)).toBe(0);
+  });
+
+  // Fault: a stage was cancelled but a failure before closing its questions left them open for the next stage.
+  it("cancels a stage and closes its questions together", async () => {
+    const { run, stage, question } = await askedStage();
+    const spy = vi.spyOn(FactoryRepository.prototype, "cancelOpenQuestions").mockRejectedValueOnce(new Error("connection reset"));
+    await expect(cancelActiveStage(fx.ctx, (await fx.store.getRun(run.id))!, "cancelled")).rejects.toThrow("connection reset");
+    spy.mockRestore();
+    expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
+    expect((await fx.store.getQuestion(question.id))!.status).toBe("open");
   });
 });
