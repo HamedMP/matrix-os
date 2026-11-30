@@ -15,7 +15,7 @@ import { FACTORY_ERROR_COPY } from "@matrix-os/contracts/factory";
 import type { FactoryRepository, MessageRow, ThreadRow } from "../../store/repository.js";
 import type { DeliveryState, ThreadChannelAdapter } from "../../threads/types.js";
 import type { LinearActivityClient, LinearActivityKind } from "./activity-client.js";
-import type { PendingLinearLinks } from "./links.js";
+import { KeyedSerializer, KeyedSerializerSaturatedError, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
 
 export type LinearAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks">;
 
@@ -44,19 +44,48 @@ export function createLinearThreadAdapter(deps: {
   activities: LinearActivityClient;
   pending: PendingLinearLinks;
 }): ThreadChannelAdapter {
-  /** The thread with its Linear link, binding a link kept at intake for a card claimed later. */
-  async function linked(given: ThreadRow): Promise<ThreadRow> {
-    if (given.linear_organization_id || !given.run_id) return given;
-    // Bound since this row was read (by intake, or by `appliesTo` for this same message).
-    const thread = (await deps.store.getThread(given.id)) ?? given;
-    if (thread.linear_organization_id || !thread.run_id) return thread;
+  /** One delivery per thread at a time, so two messages never both open a Linear session. */
+  const serializer = new KeyedSerializer();
+
+  /** The pending link kept at intake for this thread's card, if any. */
+  async function pendingFor(thread: ThreadRow): Promise<{ taskId: string; link: PendingLinearLink } | null> {
+    if (!thread.run_id || deps.pending.size === 0) return null;
     const run = await deps.store.getRun(thread.run_id);
-    const link = run ? deps.pending.take(run.task_id) : null;
-    if (!link) return thread;
-    return deps.store.updateThreadLinks(thread.id, {
-      linearOrganizationId: link.organizationId, linearIssueId: link.issueIdentifier,
-      ...(link.sessionId ? { linearSessionId: link.sessionId } : {}),
+    const link = run ? deps.pending.peek(run.task_id) : null;
+    return run && link ? { taskId: run.task_id, link } : null;
+  }
+
+  /** The thread as stored now, binding a link kept at intake for a card claimed later. */
+  async function linked(threadId: string, given: ThreadRow): Promise<ThreadRow> {
+    // Re-read: an earlier delivery may have just bound the link or opened the session.
+    const thread = (await deps.store.getThread(threadId)) ?? given;
+    if (thread.linear_organization_id) return thread;
+    const pending = await pendingFor(thread);
+    if (!pending) return thread;
+    const saved = await deps.store.updateThreadLinks(thread.id, {
+      linearOrganizationId: pending.link.organizationId, linearIssueId: pending.link.issueIdentifier,
+      ...(pending.link.sessionId ? { linearSessionId: pending.link.sessionId } : {}),
     });
+    // Dropped only once the thread holds it: a failed write leaves it for the next delivery.
+    deps.pending.delete(pending.taskId);
+    return saved;
+  }
+
+  async function attempt(message: MessageRow, original: ThreadRow): Promise<DeliveryState> {
+    const thread = await linked(original.id, original);
+    const organizationId = thread.linear_organization_id;
+    if (!organizationId || (!thread.linear_session_id && !thread.linear_issue_id)) return "skipped";
+    const kind = linearActivityKindFor(message);
+    const result = await deps.activities.post({
+      clientMessageId: `${message.id}:linear`,
+      organizationId,
+      ...(thread.linear_session_id ? { sessionId: thread.linear_session_id } : { issueIdentifier: thread.linear_issue_id! }),
+      kind,
+      body: bodyFor(message, kind),
+    });
+    if (!result.ok) return result.transient ? { state: "pending", code: "linear_unavailable", retryAfterMs: RETRY_AFTER_MS } : { state: "failed", code: "linear_unavailable" };
+    if (result.sessionId !== thread.linear_session_id) await deps.store.updateThreadLinks(thread.id, { linearSessionId: result.sessionId });
+    return { state: "delivered", externalId: result.activityId };
   }
 
   return {
@@ -64,25 +93,17 @@ export function createLinearThreadAdapter(deps: {
     async appliesTo(message, thread) {
       if (message.channel === "linear" || !FACTORY_AUTHOR.test(message.author)) return false;
       if (thread.linear_organization_id) return true;
-      if (!thread.run_id || deps.pending.size === 0) return false;
-      return Boolean((await linked(thread)).linear_organization_id);
+      // Binding happens in `deliver`, under the thread's lock.
+      return Boolean(await pendingFor(thread));
     },
     async deliver(message, original): Promise<DeliveryState> {
       if (message.channel === "linear" || !FACTORY_AUTHOR.test(message.author) || !message.body.trim()) return "skipped";
-      const thread = await linked(original);
-      const organizationId = thread.linear_organization_id;
-      if (!organizationId || (!thread.linear_session_id && !thread.linear_issue_id)) return "skipped";
-      const kind = linearActivityKindFor(message);
-      const result = await deps.activities.post({
-        clientMessageId: `${message.id}:linear`,
-        organizationId,
-        ...(thread.linear_session_id ? { sessionId: thread.linear_session_id } : { issueIdentifier: thread.linear_issue_id! }),
-        kind,
-        body: bodyFor(message, kind),
-      });
-      if (!result.ok) return result.transient ? { state: "pending", code: "linear_unavailable", retryAfterMs: RETRY_AFTER_MS } : { state: "failed", code: "linear_unavailable" };
-      if (result.sessionId !== thread.linear_session_id) await deps.store.updateThreadLinks(thread.id, { linearSessionId: result.sessionId });
-      return { state: "delivered", externalId: result.activityId };
+      try {
+        return await serializer.run(original.id, () => attempt(message, original));
+      } catch (error) {
+        if (!(error instanceof KeyedSerializerSaturatedError)) throw error;
+        return { state: "pending", code: "linear_unavailable", retryAfterMs: RETRY_AFTER_MS };
+      }
     },
   };
 }
