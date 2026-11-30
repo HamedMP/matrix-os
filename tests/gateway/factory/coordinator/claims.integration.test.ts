@@ -11,7 +11,6 @@ describe("coordinator claims and reconcile", () => {
     await fx.hire("emp_lin000001", "lin", ["engineer"]);
     await fx.hire("emp_rex000001", "rex", ["reviewer"]);
   });
-
   // Fault detected: two reconcile ticks (or a tick racing a board event) claimed the same card twice,
   // starting two runs and two implement stages on one card.
   it("starts exactly one run and one dispatch when two ticks race over a factory card", async () => {
@@ -23,7 +22,6 @@ describe("coordinator claims and reconcile", () => {
     expect(fx.relay.dispatches()[0]).toMatchObject({ stageId: "implement", stageKind: "implement", runId: runs.rows[0]!.id });
     expect((await fx.store.getRun(runs.rows[0]!.id))?.current_stage_kind).toBe("implement");
   });
-
   // Fault detected: assigning a card to one employee was ignored and the engine picked another one.
   it("pins the employee a card is assigned to for the stages its role can run", async () => {
     await fx.card("task_pin1", { assignee: "employee:emp_lin000001" });
@@ -32,7 +30,6 @@ describe("coordinator claims and reconcile", () => {
     expect(run?.pinned_employee_id).toBe("emp_lin000001");
     expect(fx.relay.dispatches()[0]).toMatchObject({ slot: "lin", employeeId: "emp_lin000001" });
   });
-
   // Fault detected: the employee list is capped, so a card assigned to a factory employee hired after 200 others was refused.
   it("claims a card assigned to a factory employee beyond the employee list cap", async () => {
     for (let index = 0; index < 200; index += 1) await fx.hire(`emp_fill${String(index).padStart(4, "0")}`, `fill${index}`, []);
@@ -41,7 +38,6 @@ describe("coordinator claims and reconcile", () => {
     const result = await fx.coordinator.claimCard("task_late", "board");
     expect(result).toMatchObject({ ok: true, run: { pinned_employee_id: "emp_zed000001" } });
   });
-
   // Fault detected: a card a person already started by hand was taken over by the factory.
   it("does not claim a card in progress that has no run, nor cards for other assignees", async () => {
     await fx.card("task_started", { status: "in_progress" });
@@ -52,7 +48,6 @@ describe("coordinator claims and reconcile", () => {
     expect(fx.relay.sent).toHaveLength(0);
     expect(await fx.coordinator.claimCard("task_started", "board")).toEqual({ ok: false, code: "card_not_eligible" });
   });
-
   it("returns the existing run when a card that already runs is claimed again", async () => {
     await fx.card("task_again");
     const first = await fx.coordinator.claimCard("task_again", "linear");
@@ -69,7 +64,6 @@ describe("coordinator capacity", () => {
     await fx.hire("emp_ada000001", "ada", ["engineer"]);
     await fx.hire("emp_lin000001", "lin", ["engineer"]);
   });
-
   // Fault detected: the factory ignored `maxActiveRuns` and started every eligible card at once.
   it("respects maxActiveRuns and claims by priority, then age", async () => {
     await fx.card("task_old_normal");
@@ -84,7 +78,6 @@ describe("coordinator capacity", () => {
     await fx.coordinator.tick();
     expect((await fx.activeRun("task_old_normal"))?.status).toBe("running");
   });
-
   // Fault detected: with no free employee, runs were claimed anyway and piled up.
   it("does not claim while no employee can take the first stage, then dispatches when one frees up", async () => {
     await fx.saveFactory(factoryYaml(fx.template, [["maxActiveRuns: 3", "maxActiveRuns: 5"]]));
@@ -95,7 +88,6 @@ describe("coordinator capacity", () => {
     expect((await fx.store.listRuns({ active: true })).rows).toHaveLength(2);
     expect(fx.relay.dispatches()).toHaveLength(2);
   });
-
   // Fault detected: Linear intake refused at max_active_runs left the card waiting forever on a Linear-only factory.
   it("starts a Linear-only factory's waiting card once a run ends", async () => {
     await fx.saveFactory(factoryYaml(fx.template, [["maxActiveRuns: 3", "maxActiveRuns: 1"], ["  - kind: board", "  # board off"]]));
@@ -107,7 +99,6 @@ describe("coordinator capacity", () => {
     await fx.coordinator.tick();
     expect(await fx.activeRun("task_lin2")).toMatchObject({ source: "linear", status: "running" });
   });
-
   // Fault detected: Slack intake refused at max_active_runs left the card waiting forever on a Slack-only factory.
   it("starts a Slack-only factory's waiting card once a run ends", async () => {
     await fx.saveFactory(factoryYaml(fx.template, [
