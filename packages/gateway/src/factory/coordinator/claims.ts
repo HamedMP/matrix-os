@@ -150,14 +150,14 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
     });
   }
 
-  /** The reconcile tick's claim pass over every factory with a board or Linear trigger. */
+  /** The reconcile tick's claim pass over every factory with a board, Linear or Slack trigger. */
   function claimEligible(): Promise<RunRow[]> {
     return serialized(async () => {
       const started: RunRow[] = [];
       for (const factory of await servedFactories()) {
         const def = factory.definition;
-        // A Linear-only factory still claims its assigned cards here: Linear intake refused at capacity starts once a run ends.
-        const source = (["board", "linear"] as const).find((kind) => def.triggers.some((trigger) => trigger.kind === kind));
+        // A Linear-only or Slack-only factory still claims its assigned cards here: intake refused at capacity starts once a run ends.
+        const source = (["board", "linear", "slack"] as const).find((kind) => def.triggers.some((trigger) => trigger.kind === kind));
         if (!source) continue;
         const project = await ctx.board.resolveProject(def.project);
         if (!project) continue;
