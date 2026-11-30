@@ -44,6 +44,8 @@ let posts: LinearActivityRequest[];
 let received: LinearInboundMessage[];
 let claimRefusal: string | null;
 let failNextReceive: boolean;
+/** Runs while the claim is in progress, as the real coordinator's `engine.startRun` posts startup messages. */
+let duringClaim: ((thread: { id: string; run_id: string | null }) => Promise<void>) | null;
 
 const caller = { ownerScope: OWNER, actor: "user:user_owner" as ActorRef };
 const board = () => createTaskServiceLinearBoard({
@@ -73,7 +75,8 @@ async function claimCard(taskId: string, source: "linear" | "board"): Promise<Cl
     const active = await fx.store.findActiveRunForTask(taskId);
     return active ? { ok: false, code: "run_already_active", run: active } : { ok: false, code: error.code };
   }
-  await fx.store.createThread({ id: newFactoryId("thr"), kind: "run", runId: run.id, chatId: null });
+  const thread = await fx.store.createThread({ id: newFactoryId("thr"), kind: "run", runId: run.id, chatId: null });
+  await duringClaim?.(thread);
   return { ok: true, run };
 }
 const claimedRun = async (taskId: string): Promise<RunRow> => {
@@ -93,7 +96,7 @@ beforeEach(async () => {
     legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
     publish: async () => undefined,
   });
-  posts = []; received = []; claimRefusal = null; failNextReceive = false;
+  posts = []; received = []; claimRefusal = null; failNextReceive = false; duringClaim = null;
   adapter = createLinearFactoryAdapter({
     store: fx.store,
     board: board(),
@@ -219,6 +222,34 @@ describe("Linear intake", () => {
     expect(state).toEqual({ state: "delivered", externalId: "act" });
     expect(posts.at(-1)).toMatchObject({ sessionId: "sess-1", organizationId: ORG, kind: "thought", clientMessageId: "msg_aaaaaaaaaaaa:linear" });
     expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-1");
+  });
+
+  const startup = async (thread: { id: string }, id: string) => (await fx.store.appendMessage({
+    id, threadId: thread.id, author: "factory:matrix-os", member: false, channel: "control_tower", sourceId: `factory:${id}`, body: "Implement could not start.",
+  })).message;
+
+  // Fault detected: a startup warning posted while the claim ran skipped Linear because the session was linked only afterwards.
+  it("mirrors messages posted while the run starts to the delegating session", async () => {
+    duringClaim = async (thread) => {
+      expect(await adapter.threadAdapter.deliver(await startup(thread, "msg_bbbbbbbbbbbb"), thread as never, { replyTo: null })).toMatchObject({ state: "delivered" });
+    };
+    await handle(delegation());
+    expect(posts).toMatchObject([{ sessionId: "sess-1", organizationId: ORG, clientMessageId: "msg_bbbbbbbbbbbb:linear" }]);
+  });
+
+  // Fault detected: prompts and stops for a delegation queued behind maxActiveRuns were dropped as `no_thread`.
+  it("keeps prompts and stops for a queued delegation and hands them to the run's thread once it starts", async () => {
+    claimRefusal = "max_active_runs";
+    await handle(delegation());
+    const prompt = event("session.prompted", "activity:act-8", { sessionId: "sess-1", activityId: "act-8", body: "use the toggle" });
+    expect(await handle(prompt)).toMatchObject({ status: 200, body: { queued: true } });
+    await handle(event("session.stop", "activity:act-stop", { sessionId: "sess-1", activityId: "act-stop", body: "/stop" }));
+    claimRefusal = null;
+    const thread = (await fx.store.threadForRun((await claimedRun((await linearCards())[0]!.id)).id))!;
+    await adapter.threadAdapter.deliver(await startup(thread, "msg_cccccccccccc"), thread, { replyTo: null });
+    expect(received.map((message) => [message.threadId, message.sourceId, message.member])).toEqual([
+      [thread.id, "activity:act-8", true], [thread.id, "stop:act-stop", true],
+    ]);
   });
 
   // Fault detected: a comment whose delivery failed once was dropped as a duplicate on the platform's retry.

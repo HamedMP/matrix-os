@@ -23,7 +23,7 @@ import type { ReceiveMessageInput } from "../../threads/types.js";
 import type { FactoryDeliverHandler, FactoryRelayResult } from "../../relay/types.js";
 import type { LinearActivityClient } from "./activity-client.js";
 import type { LinearBoardPort } from "./board-port.js";
-import { BoundedRecentSet, KeyedSerializer, type PendingLinearLinks } from "./links.js";
+import { BoundedRecentSet, KeyedSerializer, replayQueued, type PendingLinearLinks, type QueuedLinearMessage } from "./links.js";
 import { parseLinearEventPayload, type LinearAuthor, type ParsedLinearEvent } from "./payloads.js";
 
 export type LinearEventMessage = FactoryRelayMessageOf<"linear.event">;
@@ -120,11 +120,13 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     });
   }
 
-  async function message(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<void> {
+  async function inbound(event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<QueuedLinearMessage & { channel: "linear" }> {
     const who = await author(event.payload.author, event.payload.actorId, projectSlug);
-    const input: LinearInboundMessage = {
-      threadId: thread.id, channel: "linear", sourceId, author: who.author, authorName: who.name, member: who.member, body: event.payload.body,
-    };
+    return { channel: "linear", sourceId, author: who.author, authorName: who.name, member: who.member, body: event.payload.body };
+  }
+
+  async function message(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<void> {
+    const input: LinearInboundMessage = { ...(await inbound(event, projectSlug, sourceId)), threadId: thread.id };
     const result = await deps.threads.receiveMessage(input);
     if (!result.ok && result.code !== "dropped_own_event") log(`message not accepted: ${result.code}`);
   }
@@ -164,22 +166,25 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       assignee: factoryActor(factory.factoryId) as ActorRef, knownTaskId: await deps.store.linearIssueTask(event.organizationId, issueId),
     });
     await deps.store.linkLinearIssue(event.organizationId, issueId, card.taskId);
+    // Kept before the claim: the run's startup messages (posted while claiming) bind it, and a run
+    // queued behind maxActiveRuns binds it when the reconcile tick claims the card later.
+    deps.pending.set(card.taskId, {
+      organizationId: event.organizationId, sessionId: event.payload.sessionId, issueIdentifier: event.payload.issue.identifier,
+    });
     const refused = await claim(card.taskId);
     const run = await deps.store.findActiveRunForTask(card.taskId);
     if (!run && refused === "card_not_eligible") {
       // Done, canceled or in progress by a person: say so in Linear instead of waiting silently.
+      deps.pending.delete(card.taskId);
       await reply(event, factoryErrorCopy("card_not_eligible"), "not-eligible");
       return ok({ taskId: card.taskId, ignored: "card_not_eligible" });
     }
-    if (!run) {
-      // Queued behind maxActiveRuns (or waiting for a person): the reconcile tick claims it; bind the session then.
-      deps.pending.set(card.taskId, {
-        organizationId: event.organizationId, sessionId: event.payload.sessionId, issueIdentifier: event.payload.issue.identifier,
-      });
-      return ok({ taskId: card.taskId, queued: true });
-    }
+    if (!run) return ok({ taskId: card.taskId, queued: true });
     const thread = (await deps.store.threadForRun(run.id)) ?? { id: (await deps.threads.openRunThread(run, null)).threadId };
     await link(thread, event);
+    const pending = deps.pending.peek(card.taskId);
+    if (pending) await replayQueued(pending, thread.id, deps.threads.receiveMessage);
+    deps.pending.delete(card.taskId);
     return ok({ taskId: card.taskId, runId: run.id });
   }
 
@@ -193,13 +198,21 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       }
       return intake(event, factory);
     }
-    const thread = await threadFor(event);
-    if (!thread) return ok({ ignored: "no_thread" });
     const projectSlug = factory?.projectSlug ?? "";
-    if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
     const sourceId = event.kind === "comment.created" ? `comment:${event.payload.commentId}`
       : event.kind === "session.stop" ? `stop:${event.payload.activityId ?? event.payload.sessionId}`
         : `activity:${event.payload.activityId}`;
+    const thread = await threadFor(event);
+    if (!thread) {
+      // A delegated card waiting for a run: keep the prompt or stop for the run's thread instead of dropping it.
+      const taskId = await deps.store.linearIssueTask(event.organizationId, event.payload.issue.id);
+      if (!taskId || deps.pending.peek(taskId)?.organizationId !== event.organizationId) return ok({ ignored: "no_thread" });
+      if (!event.payload.body.trim()) return ok({ ignored: "empty" });
+      if (deps.pending.queue(taskId, await inbound(event, projectSlug, sourceId))) return ok({ taskId, queued: true });
+      log("queued Linear messages full");
+      return ok({ ignored: "queue_full" });
+    }
+    if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
     if (!event.payload.body.trim()) return ok({ ignored: "empty" });
     await message(thread, event, projectSlug, sourceId);
     return ok({ threadId: thread.id });

@@ -35,7 +35,7 @@ export function createLinearFactoryAdapter(deps: Omit<LinearIntakeDeps, "pending
   const intake = createLinearIntake({ ...deps, activities, pending });
   return {
     handlers: { "linear.event": intake.handle },
-    threadAdapter: createLinearThreadAdapter({ store: deps.store, activities, pending }),
+    threadAdapter: createLinearThreadAdapter({ store: deps.store, activities, pending, receive: (input) => deps.threads.receiveMessage(input) }),
     close: () => pending.clear(),
   };
 }
