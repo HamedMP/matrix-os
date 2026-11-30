@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
-  DiffQuerySchema, EmployeeParamsSchema, EmployeeStatusMessageSchema, FactoryError, FactoryParamsSchema, HireEmployeeBodySchema, PinEmployeeRoleBodySchema,
+  DiffQuerySchema, EmployeeParamsSchema, FactoryError, FactoryParamsSchema, HireEmployeeBodySchema, PinEmployeeRoleBodySchema,
   RestoreFactoryFileBodySchema, RetireEmployeeBodySchema, RoleParamsSchema, SaveDevGithubTokenBodySchema, SaveFactoryFileBodySchema,
   type FactoryFileKind, type FactoryRelayMessageOf,
 } from "@matrix-os/contracts/factory";
@@ -15,6 +15,7 @@ import type { FactoryRelayResult } from "../relay/types.js";
 import type { EmployeeRow } from "../store/repository.js";
 import { toFactoryEmployee } from "../store/mappers.js";
 import type { CoordinatorContext } from "./context.js";
+import { requestEmployeeStatus } from "./employee-status.js";
 import type { FactoryAccessPort, FactoryDevGithubTokenPort } from "./types.js";
 import { body, caller, fail, limit, params, query, requireOwner } from "./routes-shared.js";
 
@@ -172,21 +173,8 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
   });
 
   /** Ask a remote employee for its status and apply the runner's reply (it answers in the response body). */
-  async function requestStatus(row: EmployeeRow): Promise<EmployeeRow> {
-    if (row.local || row.status !== "provisioning") return row;
-    const result = await ctx.relay.send(row.runtime_slot, { type: "employee.status.request", employeeId: row.id }, { wake: true });
-    if (result.status >= 300) {
-      ctx.log(`new employee not reachable yet (${result.status})`);
-      return row;
-    }
-    const reply = EmployeeStatusMessageSchema.safeParse(result.body);
-    if (!reply.success || reply.data.employeeId !== row.id || reply.data.slot !== row.runtime_slot) {
-      if (result.body !== undefined) ctx.log("new employee sent an unexpected status reply");
-      return row;
-    }
-    const applied = await options.employeeStatus(reply.data, { slot: row.runtime_slot });
-    if (applied.status >= 300) ctx.log(`new employee status not applied (${applied.status})`);
-    return (await ctx.store.getEmployee(row.id)) ?? row;
+  function requestStatus(row: EmployeeRow): Promise<EmployeeRow> {
+    return requestEmployeeStatus(ctx, row, options.employeeStatus);
   }
 
   async function completeHire(row: EmployeeRow): Promise<EmployeeRow> {
