@@ -50,6 +50,7 @@ const board = () => createTaskServiceLinearBoard({
   listTasks: (slug, query) => tasks.listTasks(caller, slug, query as never),
   createTask: (slug, body) => tasks.createTask(caller, slug, body as never),
   updateTask: (slug, taskId, body) => tasks.updateTask(caller, slug, taskId, body as never),
+  getTask: (slug, taskId) => tasks.getTask(caller, slug, taskId),
 });
 
 type ClaimResult = { ok: true; run: RunRow } | { ok: false; code: string; run?: RunRow };
@@ -231,6 +232,20 @@ describe("Linear intake", () => {
   });
 
   // Fault detected: an issue key repeated in a second Linear workspace took over the first workspace's run.
+  // Fault detected: after the card and the issue were both renamed, the next delegation could not find or recreate the card.
+  it("finds the issue's card through the stored link after its title was edited", async () => {
+    await handle(delegation());
+    const [card] = await linearCards();
+    const run = (await fx.store.findActiveRunForTask(card!.id))!;
+    await fx.store.updateRun(run.id, Number(run.revision), { status: "cancelled", finishedAt: new Date() });
+    await tasks.updateTask(caller, "matrix-os", card!.id, { baseRevision: card!.revision, title: "Dark mode" } as never);
+    const again = delegation();
+    expect(await handle({ ...again, eventId: "session:sess-2:created", payload: { ...again.payload, sessionId: "sess-2", commentId: null, issue: { ...ISSUE, title: "Dark mode switch" } } }))
+      .toMatchObject({ status: 200 });
+    expect((await tasks.listTasks(caller, "matrix-os", { limit: 50 } as never)).tasks.map((task) => task.id)).toEqual([card!.id]);
+    expect((await fx.store.findActiveRunForTask(card!.id))?.id).not.toBe(run.id);
+  });
+
   it("keeps issues with the same key in two Linear workspaces on separate cards and runs", async () => {
     await handle(delegation());
     const OTHER_ORG = "9a2b3c4d-2222-4c3b-9a0e-5d6f7a8b9c0d";
