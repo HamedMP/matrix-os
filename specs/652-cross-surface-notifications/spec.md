@@ -286,6 +286,13 @@ A8 implementation notes (ENG-453):
 - The legacy bridge only runs when the kill switch is off.
 - Done when: a standalone Codex thread approval pushes once after 15 s, a Codex run inside a canonical chat still pushes once, and a thread approval the legacy bridge pushed before A9 is not pushed again after it. Evidence: Native Mobile.
 
+A9 implementation notes (ENG-453):
+
+- Owner schema v6 records the thread recovery cutoff and constrains each notification to a single Chat or thread target. The router uses committed thread event identities. One terminal event per turn represents a completion or failure, including when a provider emits an error and a failed completion separately.
+- Long streamed turns use retained thread creation or turn admission times when event trimming removes the start event. If no start can be established, the router cannot satisfy a positive minimum reply duration. Terminal events use the same durable preference deferral and queue pressure reporting as Chat.
+- Standalone requests resolve on decisions, answers and terminal events. The scheduler checks the committed thread before sending. Canonical Chat keeps ownership through the persisted binding or the accepted run identity before the binding is written. Thread targets have no shared Chat read cursor.
+- The legacy bridge only delivers on the configured runtime when the router is off. Reserving the exact request in the journal before the fallback send prevents recovery from alerting twice if the router is re-enabled. A failed fallback can consequently leave that reserved request without a phone alert.
+
 **A10 · Resolve and dismiss events** (gateway): on resolution, send a silent `dismiss` push with the resolved ids, and include a `badge` count in every push. Delete the legacy coding-agent bridge and its kill-switch branch. Evidence: N/A.
 
 **A11 · Clear and badge on the phone** (`apps/mobile/lib/notifications/`): a background task (`Notifications.registerTaskAsync`) handles `dismiss` with `dismissNotificationAsync`. On every foreground, reconcile `getPresentedNotificationsAsync()` against `GET /api/notifications?state=open` and call `setBadgeCountAsync`. Evidence: Native Mobile.
