@@ -43,6 +43,8 @@ function mountBridge(appName: string, gateway: (bound: { url: string; init: Requ
   /** What the parent rejected, as AppViewer does: the app only sees a generic error. */
   const hostErrors: unknown[] = [];
   const kv = new Map<string, string>();
+  /** When set, the next write lands only once this promise settles. */
+  const control = { holdWrite: null as null | Promise<void> };
   const listeners: Array<(event: { data: unknown; source?: unknown }) => void> = [];
   class Channel {
     port1 = { close: vi.fn(), onmessage: undefined as undefined | ((event: { data: unknown }) => void) };
@@ -57,7 +59,13 @@ function mountBridge(appName: string, gateway: (bound: { url: string; init: Requ
         const port = ports?.[0];
         if (!port) return;
         if (message.type === "os:read-data") { port.reply({ ok: true, value: kv.get(message.payload.key!) ?? null }); return; }
-        if (message.type === "os:write-data") { kv.set(message.payload.key!, message.payload.value!); port.reply({ ok: true }); return; }
+        if (message.type === "os:write-data") {
+          const land = () => { kv.set(message.payload.key!, message.payload.value!); port.reply({ ok: true }); };
+          const hold = control.holdWrite;
+          control.holdWrite = null;
+          if (hold) void hold.then(land); else land();
+          return;
+        }
         if (message.type !== "os:bridge-fetch") return;
         void (async () => {
           try {
@@ -81,7 +89,7 @@ function mountBridge(appName: string, gateway: (bound: { url: string; init: Requ
     MessageChannel: Channel, setTimeout, clearTimeout, console, Uint8Array, atob, btoa, Date, Error, Object, JSON, Promise,
   });
   const dataChange = (key: string, app: string) => listeners.forEach((listener) => listener({ data: { type: "os:data-change", payload: { key, app } } }));
-  return { files: window.MatrixOS!.files, frames, sentToGateway, hostErrors, kv, dataChange };
+  return { files: window.MatrixOS!.files, frames, sentToGateway, hostErrors, kv, dataChange, control };
 }
 
 async function rejection(promise: Promise<unknown>): Promise<FileError> {
@@ -253,6 +261,30 @@ describe("open requests in the injected bridge", () => {
     await vi.waitFor(() => expect(bridge.kv.get("open-request-ack")).toBe(encodeBridgeStoredValue("nonce-0007")));
     expect(bridge.frames.filter((frame) => frame.type === "os:write-data").map((frame) => frame.payload.key)).toEqual(["open-request-ack"]);
     await expect(bridge.files.openRequest()).resolves.toEqual(second);
+  });
+
+  it("keeps the newest acknowledgement when an earlier one is slower to write", async () => {
+    const bridge = mountBridge("docs", () => ({ status: 200, body: {} }));
+    const first = request("nonce-0011");
+    const second = { ...request("nonce-0012"), path: "Documents/b.docx" };
+    let releaseFirst!: () => void;
+    bridge.control.holdWrite = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const received: unknown[] = [];
+    bridge.files.onOpenRequest((value) => received.push(value));
+    bridge.kv.set("open-request", encodeBridgeStoredValue(first));
+    await expect(bridge.files.openRequest()).resolves.toEqual(first);
+    bridge.kv.set("open-request", encodeBridgeStoredValue(second));
+    bridge.dataChange("open-request", "docs");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    releaseFirst();
+    await vi.waitFor(() => expect(received).toEqual([second]));
+    await vi.waitFor(() => expect(bridge.kv.get("open-request-ack")).toBe(encodeBridgeStoredValue("nonce-0012")));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bridge.kv.get("open-request-ack")).toBe(encodeBridgeStoredValue("nonce-0012"));
+    // A reload opens neither request again.
+    const reloaded = mountBridge("docs", () => ({ status: 200, body: {} }));
+    for (const [key, value] of bridge.kv) reloaded.kv.set(key, value);
+    await expect(reloaded.files.openRequest()).resolves.toBeNull();
   });
 
   it("drops stale and malformed requests without acknowledging them", async () => {

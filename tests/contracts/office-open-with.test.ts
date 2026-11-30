@@ -320,6 +320,32 @@ describe("open request inbox", () => {
     expect(() => inbox.onOpenRequest(() => undefined)).toThrow();
   });
 
+  it("keeps the newest acknowledgement when an earlier one is slower to write", async () => {
+    const env = createHost();
+    const second = request({ path: "Documents/second.docx", nonce: "second-nonce-0001" });
+    const write = env.host.writeData.getMockImplementation()!;
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    // The first acknowledgement is held back; every later one lands at once.
+    env.host.writeData.mockImplementationOnce(async (key: string, value: unknown) => {
+      await firstHeld;
+      await write(key, value);
+    });
+    const inbox = createOpenRequestInbox(env.host);
+    const received: OpenRequest[] = [];
+    inbox.onOpenRequest((next) => received.push(next));
+    env.values.set(OPEN_REQUEST_KV_KEY, request());
+    expect(await inbox.openRequest()).toEqual(request());
+    await env.handOff(second);
+    releaseFirst();
+    await vi.waitFor(() => expect(received).toEqual([second]));
+    await settle();
+
+    expect(env.values.get(OPEN_REQUEST_ACK_KV_KEY)).toBe("second-nonce-0001");
+    // A reload opens neither request again.
+    expect(await createOpenRequestInbox(env.host).openRequest()).toBeNull();
+  });
+
   it("does not re-deliver a request the load path already returned", async () => {
     const env = createHost();
     env.values.set(OPEN_REQUEST_KV_KEY, request());

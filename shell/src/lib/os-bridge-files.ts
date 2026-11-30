@@ -9,6 +9,7 @@ import {
 } from "@matrix-os/contracts/app-files";
 import {
   OPEN_REQUEST_ACK_KV_KEY,
+  OPEN_REQUEST_ACK_WAIT_MS,
   OPEN_REQUEST_KV_KEY,
   OPEN_REQUEST_MAX_FUTURE_SKEW_MS,
   OPEN_REQUEST_MAX_LISTENERS,
@@ -39,6 +40,7 @@ export function buildFilesBridgeSource(): string {
       var seenOpenRequests = [];
       var openRequestListeners = [];
       var openRequestChange = null;
+      var previousOpenRequest = Promise.resolve();
 
       function hasOwn(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 
@@ -120,12 +122,13 @@ export function buildFilesBridgeSource(): string {
         try { return Promise.resolve(window.MatrixOS.readData(key)); } catch (err) { return Promise.reject(err); }
       }
 
-      function readOpenRequest() {
+      // Each step resolves to { request, acknowledged }.
+      function consumeOpenRequest() {
+        var none = { request: null, acknowledged: Promise.resolve() };
         return readKey(openRequestKey).then(function(value) {
-          if (value === null || value === undefined) return null;
+          if (value === null || value === undefined) return none;
           var parsed = parseOpenRequest(value);
-          if (parsed === null || seenOpenRequests.indexOf(parsed.nonce) >= 0) return null;
-          // Remember the nonce before waiting, so concurrent reads deliver it once.
+          if (parsed === null || seenOpenRequests.indexOf(parsed.nonce) >= 0) return none;
           seenOpenRequests.push(parsed.nonce);
           if (seenOpenRequests.length > ${SEEN_OPEN_REQUESTS}) seenOpenRequests.shift();
           return readKey(openRequestAckKey).then(null, function(err) {
@@ -133,17 +136,32 @@ export function buildFilesBridgeSource(): string {
             warnOpenRequest("acknowledgement unavailable", err);
             return null;
           }).then(function(handled) {
-            if (handled === parsed.nonce) return null;
+            if (handled === parsed.nonce) return none;
             // A failed acknowledgement is safe: the nonce is remembered and the request expires.
-            Promise.resolve().then(function() { return window.MatrixOS.writeData(openRequestAckKey, parsed.nonce); }).catch(function(err) {
+            var acknowledged = Promise.resolve().then(function() { return window.MatrixOS.writeData(openRequestAckKey, parsed.nonce); }).then(null, function(err) {
               warnOpenRequest("acknowledgement failed", err);
             });
-            return parsed;
+            return { request: parsed, acknowledged: acknowledged };
           });
         }, function(err) {
           warnOpenRequest("read unavailable", err);
-          return null;
+          return none;
         });
+      }
+
+      function boundedWait(done) {
+        var timer;
+        var timeout = new Promise(function(resolve) { timer = setTimeout(resolve, ${OPEN_REQUEST_ACK_WAIT_MS}); });
+        return Promise.race([done, timeout]).then(function() { clearTimeout(timer); });
+      }
+
+      // Requests are consumed one at a time, each after the previous
+      // acknowledgement lands, so a slow write for an earlier request cannot
+      // replace a newer one and reopen it on reload.
+      function readOpenRequest() {
+        var result = previousOpenRequest.then(consumeOpenRequest);
+        previousOpenRequest = result.then(function(step) { return boundedWait(step.acknowledged); }, function() { return undefined; });
+        return result.then(function(step) { return step.request; });
       }
 
       function onOpenRequestChange(key, changedApp) {

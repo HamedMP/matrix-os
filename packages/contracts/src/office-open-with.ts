@@ -60,6 +60,12 @@ export const OPEN_REQUEST_TTL_MS = 10 * 60_000;
 /** Tolerated clock difference for a request stamped in the future. */
 export const OPEN_REQUEST_MAX_FUTURE_SKEW_MS = 60_000;
 export const OPEN_REQUEST_MAX_LISTENERS = 32;
+/**
+ * How long one consumption waits for the previous acknowledgement to land
+ * before reading the next request. It only bounds a host write that never
+ * settles; ordinary writes finish well within it.
+ */
+export const OPEN_REQUEST_ACK_WAIT_MS = 10_000;
 const SEEN_NONCES = 32;
 
 export const OpenRequestSchema = z.strictObject({
@@ -114,9 +120,16 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
 
+function boundedWait(done: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, OPEN_REQUEST_ACK_WAIT_MS); });
+  return Promise.race([done, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Reference behaviour of `MatrixOS.files.openRequest` and `onOpenRequest`.
- * A request is delivered at most once per inbox, by nonce. The app never
+ * A request is delivered at most once per inbox, by nonce, and requests are
+ * consumed in order so the stored acknowledgement is always the latest. The app never
  * writes the request key: it consumes a request by storing its nonce under
  * `OPEN_REQUEST_ACK_KV_KEY`, so reopening the app later does not reopen the
  * file, and a newer request Files stores meanwhile stays in place. Stale and
@@ -136,23 +149,36 @@ export function createOpenRequestInbox(host: OpenRequestHost) {
     }
   }
 
-  async function openRequest(): Promise<OpenRequest | null> {
+  async function consume(): Promise<{ request: OpenRequest | null; acknowledged: Promise<void> }> {
+    const none = { request: null, acknowledged: Promise.resolve() };
     let stored: unknown;
     try { stored = await host.readData(OPEN_REQUEST_KV_KEY); }
     catch (error) {
       console.warn("[open-request] read unavailable", errorName(error));
-      return null;
+      return none;
     }
-    if (stored === null || stored === undefined) return null;
+    if (stored === null || stored === undefined) return none;
     const request = parseOpenRequest(stored, host.now ? host.now() : Date.now());
-    if (!request || seen.includes(request.nonce)) return null;
-    // Remember the nonce before awaiting, so concurrent reads deliver it once.
+    if (!request || seen.includes(request.nonce)) return none;
     seen.push(request.nonce);
     if (seen.length > SEEN_NONCES) seen.shift();
-    if (await handledNonce() === request.nonce) return null;
+    if (await handledNonce() === request.nonce) return none;
     // A failed acknowledgement is safe: the nonce is remembered and the request expires.
-    void host.writeData(OPEN_REQUEST_ACK_KV_KEY, request.nonce).catch((error: unknown) => console.warn("[open-request] acknowledgement failed", errorName(error)));
-    return request;
+    const acknowledged = Promise.resolve()
+      .then(() => host.writeData(OPEN_REQUEST_ACK_KV_KEY, request.nonce))
+      .catch((error: unknown) => console.warn("[open-request] acknowledgement failed", errorName(error)));
+    return { request, acknowledged };
+  }
+
+  // Consumptions run one at a time, and each waits for the previous
+  // acknowledgement to land. Otherwise a slow write for an earlier request
+  // could finish after a newer one and replace it, and a reload would open
+  // the newer request again.
+  let previous: Promise<void> = Promise.resolve();
+  function openRequest(): Promise<OpenRequest | null> {
+    const result = previous.then(consume);
+    previous = result.then(({ acknowledged }) => boundedWait(acknowledged), () => undefined);
+    return result.then(({ request }) => request);
   }
 
   function onChange(key: string, app: string): void {
