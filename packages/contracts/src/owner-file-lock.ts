@@ -292,17 +292,24 @@ export async function withOwnerFileLock<T>(
   const { lockDir, lockPath } = await ownerFileLockLocation(lockRoot, targetPath);
   await ensureLockDir(lockDir);
   const mine = newHolderText();
-  let delay = 5;
-  while (!await createExclusive(lockPath, mine)) {
-    const seen = await readSeen(lockPath);
-    if (seen !== null && isLockStale(seen, staleMs) && await removeIfUnchanged(lockPath, seen.text, deadline) !== "busy") continue;
-    if (Date.now() >= deadline) throw new OwnerFileLockBusyError();
-    if (seen === null) continue;
-    await sleep(Math.min(delay, deadline - Date.now()));
-    delay = Math.min(delay * 2, 50);
-  }
+  // Registered before the lock file can exist, so neither this process nor its sweep ever
+  // sees a lock it is taking as abandoned; removed on every way out below.
   const token = (JSON.parse(mine) as Holder).token;
   ACTIVE_TOKENS.add(token);
+  let delay = 5;
+  try {
+    while (!await createExclusive(lockPath, mine)) {
+      const seen = await readSeen(lockPath);
+      if (seen !== null && isLockStale(seen, staleMs) && await removeIfUnchanged(lockPath, seen.text, deadline) !== "busy") continue;
+      if (Date.now() >= deadline) throw new OwnerFileLockBusyError();
+      if (seen === null) continue;
+      await sleep(Math.min(delay, deadline - Date.now()));
+      delay = Math.min(delay * 2, 50);
+    }
+  } catch (error: unknown) {
+    ACTIVE_TOKENS.delete(token);
+    throw error;
+  }
   sweepSoon(lockRoot, staleMs);
   const stillHeld = async () => (await readSeen(lockPath))?.text === mine;
   const handle: OwnerFileLockHandle = {
