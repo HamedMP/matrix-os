@@ -302,26 +302,37 @@ export class ProjectTaskRepository {
     return row;
   }
 
-  /**
-   * Reserve a create's request id. A retry of a finished create gets its task
-   * id; a different payload under the same id is refused.
-   */
-  async reserveCreate(scope: TaskScope, clientRequestId: string, hash: string): Promise<{ taskId: string | null; fresh: boolean }> {
-    const reserved = await this.db.insertInto("project_task_operations").values({
-      owner_id: scope.ownerId, client_request_id: clientRequestId, project_id: scope.projectId,
-      payload_hash: hash, task_id: null, created_at: this.now(),
-    }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing())
-      .returning("client_request_id").executeTakeFirst();
-    if (reserved) return { taskId: null, fresh: true };
+  /** A board create's recorded request: its task once committed, refused when the payload or project differ. */
+  async findCreate(scope: TaskScope, clientRequestId: string, hash: string): Promise<{ taskId: string | null } | null> {
     const existing = await this.db.selectFrom("project_task_operations").selectAll()
-      .where("owner_id", "=", scope.ownerId).where("client_request_id", "=", clientRequestId).executeTakeFirstOrThrow();
+      .where("owner_id", "=", scope.ownerId).where("client_request_id", "=", clientRequestId).executeTakeFirst();
+    if (!existing) return null;
     if (existing.payload_hash !== hash || existing.project_id !== scope.projectId) throw new ProjectTaskError("invalid_request");
-    return { taskId: existing.task_id, fresh: false };
+    return { taskId: existing.task_id };
   }
 
-  async completeCreate(scope: TaskScope, clientRequestId: string, taskId: string): Promise<void> {
-    await this.db.updateTable("project_task_operations").set({ task_id: taskId })
-      .where("owner_id", "=", scope.ownerId).where("client_request_id", "=", clientRequestId).where("task_id", "is", null).execute();
+  /** Record a board create's request id with its task, inside the chat create transaction. */
+  async recordCreateInside(trx: ProjectTaskTrx, scope: TaskScope, operation: { clientRequestId: string; payloadHash: string }, taskId: string): Promise<void> {
+    await trx.insertInto("project_task_operations").values({
+      owner_id: scope.ownerId, client_request_id: operation.clientRequestId, project_id: scope.projectId,
+      payload_hash: operation.payloadHash, task_id: taskId, created_at: this.now(),
+    }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).execute();
+  }
+
+  /** Lock the board row inside the caller's transaction (board before task, everywhere). */
+  async lockBoardInside(trx: ProjectTaskTrx, scope: TaskScope): Promise<void> {
+    await this.lockBoard(trx, scope);
+  }
+
+  /** Backlog and To do tasks whose chat already has a run: their first turn's move did not land. */
+  async startedButWaiting(scope: TaskScope, limit: number): Promise<string[]> {
+    const result = await sql<{ id: string }>`
+      SELECT task.id FROM project_tasks AS task
+      WHERE task.owner_id = ${scope.ownerId} AND task.project_id = ${scope.projectId}
+        AND task.status IN ('backlog', 'todo') AND task.deleted_at IS NULL AND task.chat_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM chat_runs AS run WHERE run.chat_id = task.chat_id)
+      ORDER BY task.number ASC LIMIT ${limit}`.execute(this.db);
+    return result.rows.map((row) => row.id);
   }
 
   /** Link a chat to a task that has none (backfill of tasks created before every task was a chat). */
