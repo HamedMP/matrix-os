@@ -26,4 +26,18 @@ describe("local employee pool", () => {
     expect(closed.sort()).toEqual(["local-0", "local-5"]);
     await pool.close();
   });
+
+  // Fault: after a restart every stage was restored into the first runner, so answers to its own slot got run_not_active.
+  it("restores each unfinished stage into its own employee's runner", async () => {
+    const emps = [{ id: "e_a", runtime_slot: "local-a", local: true }, { id: "e_b", runtime_slot: "local-b", local: true }], stages: Record<string, string> = { s_b: "e_b", s_a: "e_a", s_gone: "e_x" };
+    const store = { listEmployees: async () => emps, getEmployee: async (id: string) => emps.find((e) => e.id === id), getStageRun: async (id: string) => ({ employee_id: stages[id] }),
+      inboxUnfinished: async () => Object.keys(stages).map((stage_run_id) => ({ stage_run_id })) } as unknown as FactoryRepository;
+    const restored: Record<string, string[]> = {};
+    const pool = createLocalEmployeePool({ memory: createInMemoryFactoryRelay(), homePath: "/nonexistent", terminal: {} as never, usage: null, localMode: true, log: () => undefined, store,
+      tokens: { get: async () => { throw new Error("unused"); }, clear: () => undefined },
+      buildRunner: (slot, _relay, own) => ({ handlers: () => ({}), localRoutes: () => new Hono(), sweepWorktrees: async () => 0, idle: async () => undefined, close: async () => undefined,
+        reconcileOnStart: async () => { restored[slot] = (await own.inboxUnfinished()).map((row) => row.stage_run_id); return { reattached: 0, failed: 0 }; } }) satisfies FactoryRunner });
+    await pool.start();
+    expect(restored).toEqual({ "local-a": ["s_a", "s_gone"], "local-b": ["s_b"] }); // an unowned stage still gets one reconcile
+  });
 });
