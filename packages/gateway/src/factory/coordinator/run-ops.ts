@@ -8,7 +8,7 @@ import {
   type FactoryDefinition, type FactoryErrorCode, type RunOutcome, type RunStatus, type StageRunStatus,
 } from "@matrix-os/contracts/factory";
 import type { FactoryMoveRule } from "./types.js";
-import type { RunEventInput, RunPatch, RunRow, StageRunRow } from "../store/repository.js";
+import type { FactoryRepository, RunEventInput, RunPatch, RunRow, StageRunRow } from "../store/repository.js";
 import { factoryActorOf, publishRun, publishStage, type CoordinatorContext } from "./context.js";
 
 const PATCH_ATTEMPTS = 4;
@@ -31,15 +31,27 @@ export async function patchRun(
   runId: string,
   mutate: (run: RunRow) => { patch: RunPatch; event?: RunEventInput } | null,
 ): Promise<RunRow | null> {
+  const updated = await patchRunIn(ctx.store, runId, mutate);
+  if (updated) publishRun(ctx, updated);
+  return updated;
+}
+
+/**
+ * `patchRun` on a given store (one bound to a transaction) without publishing:
+ * the caller publishes after its transaction commits.
+ */
+export async function patchRunIn(
+  store: FactoryRepository,
+  runId: string,
+  mutate: (run: RunRow) => { patch: RunPatch; event?: RunEventInput } | null,
+): Promise<RunRow | null> {
   for (let attempt = 0; attempt < PATCH_ATTEMPTS; attempt += 1) {
-    const run = await ctx.store.getRun(runId);
+    const run = await store.getRun(runId);
     if (!run) return null;
     const change = mutate(run);
     if (!change) return null;
     try {
-      const updated = await ctx.store.updateRun(run.id, Number(run.revision), change.patch, change.event);
-      publishRun(ctx, updated);
-      return updated;
+      return await store.updateRun(run.id, Number(run.revision), change.patch, change.event);
     } catch (error) {
       if (error instanceof FactoryError && error.code === "revision_conflict") continue;
       throw error;
