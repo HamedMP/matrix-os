@@ -8,6 +8,7 @@ import { createSlackThreadContext, type SlackThreadContextOptions } from "./thre
 import { createSlackLinkPage } from "./link-page.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
+import { createSlackWorkspaceSourceRoutes } from "./workspace-source.js";
 import { SLACK_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
@@ -31,6 +32,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   const app = new Hono();
   const now = options.now ?? (() => new Date());
   const threadContext = createSlackThreadContext(options);
+  app.route("/", createSlackWorkspaceSourceRoutes(options));
   const publicUrl = new URL(options.config.publicBaseUrl);
   if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash || publicUrl.pathname !== "/") throw new Error("Slack public origin unavailable");
   const callbackUrl = `${publicUrl.origin}/api/slack/oauth/callback`;
