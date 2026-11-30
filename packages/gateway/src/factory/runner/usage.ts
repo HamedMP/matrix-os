@@ -36,23 +36,23 @@ export interface FactoryUsageSource {
 export function createUsageHistoryWindow(options: { db: Kysely<any>; ownerId: string }): FactoryUsageSource {
   return {
     async between(from, to) {
-      const [start, end] = [from.toISOString(), to.toISOString()];
+      const [start, end, at] = [sql`${from.toISOString()}::timestamptz`, sql`${to.toISOString()}::timestamptz`, sql`(event->>'timestamp')::timestamptz`]; // instants, not text: offsets vary
       const local = options.db.selectFrom("ai_usage_sources").select("source_id").where("owner_id", "=", options.ownerId).where("machine", "=", LOCAL_USAGE_MACHINE);
       const sessions = options.db.selectFrom("ai_usage_observations").select(sql<string>`event->>'session'`.as("session"))
         .where("owner_id", "=", options.ownerId).where("source_id", "in", local)
-        .where(sql<string>`event->>'timestamp'`, ">=", start).where(sql<string>`event->>'timestamp'`, "<", end);
+        .where(at, ">=", start).where(at, "<", end);
       const canonical = options.db
         .selectFrom("ai_usage_observations")
         .select(["event_id", "event"])
         .distinctOn("event_id")
         .where("owner_id", "=", options.ownerId).where("source_id", "in", local)
-        .where(sql<boolean>`((event->>'timestamp' >= ${start} AND event->>'timestamp' < ${end}) OR event->>'session' IN (${sessions}))`)
+        .where(sql<boolean>`((${at} >= ${start} AND ${at} < ${end}) OR event->>'session' IN (${sessions}))`)
         .orderBy("event_id")
         .orderBy(sql`(event->>'output')::bigint`, "desc")
         .orderBy(sql`(event->>'input')::bigint`, "desc")
-        .orderBy(sql`event->>'timestamp'`, "asc");
+        .orderBy(at, "asc");
       const { rows } = await sql<CanonicalHistoryRow>`SELECT * FROM (${canonicalHistoryQuery(canonical)}) AS h
-        WHERE h.event->>'timestamp' >= ${start} AND h.event->>'timestamp' < ${end} LIMIT ${MAX_WINDOW_EVENTS}`.execute(options.db);
+        WHERE (h.event->>'timestamp')::timestamptz >= ${start} AND (h.event->>'timestamp')::timestamptz < ${end} LIMIT ${MAX_WINDOW_EVENTS}`.execute(options.db);
       const events: UsageEvent[] = [];
       for (const row of rows) {
         const event = canonicalHistoryEvent(row);

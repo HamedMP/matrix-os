@@ -49,7 +49,7 @@ export function createStageMessageQueue(options: {
   let draining: Promise<void> | null = null;
   let retry: { cancel(): void } | null = null;
   let failedOnce = false;
-  let typedParts = 0;
+  let typedParts = 0, held = 0; // held: leading messages being (or partly) typed, which overflow never drops
   let queuedNotice = false;
   let closed = false;
 
@@ -67,7 +67,7 @@ export function createStageMessageQueue(options: {
         count = length;
       }
       count = Math.max(count, 1);
-      const batch = queue.slice(0, count);
+      const batch = queue.slice(0, count); held = count;
       const parts = messageDeliveries(batch, maxChars);
       try {
         // A refused part is retried from that part, so earlier parts are never typed twice.
@@ -82,14 +82,14 @@ export function createStageMessageQueue(options: {
             queuedNotice = true;
             options.onQueued?.(queue.length);
           }
-          return;
+          held = typedParts > 0 ? count : 0; return;
         }
         // It may have arrived: drop it rather than ever typing it twice.
         log(`message send outcome unknown: ${error instanceof Error ? error.name : "unknown"}`);
-        queue.splice(0, count); typedParts = 0;
+        queue.splice(0, count); typedParts = 0; held = 0;
         continue;
       }
-      queue.splice(0, count); typedParts = 0;
+      queue.splice(0, count); typedParts = 0; held = 0;
       failedOnce = false;
       queuedNotice = false;
       options.onTyped?.(batch);
@@ -109,8 +109,8 @@ export function createStageMessageQueue(options: {
         if (seen.has(message.messageId)) continue;
         remember(message.messageId);
         if (queue.length >= MAX_PENDING) {
-          log("stage message queue is full; dropping the oldest");
-          queue.shift(); typedParts = 0;
+          log("stage message queue is full; dropping the oldest pending message");
+          if (queue.length > held) queue.splice(held, 1); else continue; // everything queued is being typed: drop the new one
         }
         queue.push(message);
         added += 1;
