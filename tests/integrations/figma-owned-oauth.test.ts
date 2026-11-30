@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createCustomMcpApprovalRoutes } from "../../packages/gateway/src/integrations/custom-mcp/approval-routes.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
@@ -84,8 +85,30 @@ describe("Matrix-owned Figma", () => {
     expect(await (await routes.request("/")).json()).toEqual([]);
   });
 
-  it("exposes the native account to Matrix Core and holds a comment until its owner approves it", async () => {
-    const { oauth, broker, connect } = fixture();
+  it("recognizes the same Figma account after a reconnect that finishes between Settings polls", async () => {
+    const { oauth, connect, routes } = fixture();
+    const authorize = async () => {
+      const consent = new URL((await (await connect()).json()).url);
+      fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+      return oauth.complete(consent.searchParams.get("state")!, "test-code");
+    };
+    const { serverId } = await authorize();
+    const before = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(before).toMatchObject([{ id: serverId, service: "figma", status: "active" }]);
+    expect(await authorize()).toEqual({ serverId });
+    const after = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(hasCompletedIntegrationConnection(before, "figma", after)).toBe(true);
+
+    now = new Date(now.getTime() + 60_000);
+    fetcher.mockResolvedValueOnce(json({ access_token: "renewed-token", expires_in: 600, token_type: "bearer" }));
+    expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
+    const afterRefresh = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(afterRefresh).toEqual(after);
+    expect(hasCompletedIntegrationConnection(after, "figma", afterRefresh)).toBe(false);
+  });
+
+  it("exposes the native account to Matrix Core and preserves pending comment approval across token refresh", async () => {
+    const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
     fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
@@ -117,15 +140,18 @@ describe("Matrix-owned Figma", () => {
       if (pending.status !== "pending_approval") throw new Error("Expected a pending comment");
       expect(fetcher).toHaveBeenCalledTimes(1);
       await expect(core.callTool(client, { ...comment, approvalId: pending.approvalId })).rejects.toThrow();
+      fetcher.mockResolvedValueOnce(json({ access_token: "renewed-token", expires_in: 600, token_type: "bearer" }));
+      expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
       expect(await db.decideExternalCustomMcpToolApproval({
         userId, approvalId: pending.approvalId, decision: "approve",
       })).toEqual({ status: "approved" });
       fetcher.mockResolvedValueOnce(json({ id: "comment-1" }));
       expect(await core.callTool(client, { ...comment, approvalId: pending.approvalId })).toMatchObject({ status: "ok" });
-      expect(fetcher.mock.calls[1][0].toString()).toBe("https://api.figma.com/v1/files/design_1/comments");
-      expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ message: "Can we ship this?" });
+      expect(fetcher.mock.calls[2][0].toString()).toBe("https://api.figma.com/v1/files/design_1/comments");
+      expect(new Headers(fetcher.mock.calls[2][1]?.headers).get("authorization")).toBe("Bearer renewed-token");
+      expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual({ message: "Can we ship this?" });
       await expect(core.callTool(client, { ...comment, approvalId: pending.approvalId })).rejects.toThrow();
-      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher).toHaveBeenCalledTimes(3);
       const cancelledComment = { ...comment, arguments: { ...comment.arguments, message: "Cancel this comment" } };
       const secondApproval = await core.callTool(client, cancelledComment);
       if (secondApproval.status !== "pending_approval") throw new Error("Expected a pending comment");
@@ -140,7 +166,18 @@ describe("Matrix-owned Figma", () => {
       await expect(core.callTool(client, {
         ...cancelledComment, approvalId: secondApproval.approvalId, signal: controller.signal,
       })).rejects.toThrow();
-      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher).toHaveBeenCalledTimes(4);
+      fetcher.mockReset();
+      const revokedComment = await core.callTool(client, comment);
+      if (revokedComment.status !== "pending_approval") throw new Error("Expected a pending comment");
+      fetcher.mockResolvedValueOnce(json({
+        access_token: "read-only-token", expires_in: 600, token_type: "bearer", scope: "file_content:read",
+      }));
+      expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
+      expect(await db.decideExternalCustomMcpToolApproval({
+        userId, approvalId: revokedComment.approvalId, decision: "approve",
+      })).toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(1);
       expect(projection.upsert).not.toHaveBeenCalled();
     } finally {
       await raw.shutdown();

@@ -25,12 +25,19 @@ const ATTEMPT_TTL_MS = 10 * 60 * 1000;
 const LOCK_TTL_MS = 30_000;
 type Credential = z.infer<typeof credentialSchema>;
 type FigmaTool = { name: string; description: string; inputSchema: Record<string, unknown>; enabled: boolean; approval: "allow" | "always_ask" };
-type FigmaRow = BokioCredentialRow & { name: string };
-type UpdateCredential = Parameters<BokioCredentialStore["updateCustomMcpServer"]>[3] & { tools?: FigmaTool[]; name?: string };
+type FigmaRow = BokioCredentialRow & { name: string; discovered_at: Date | string | null };
+type UpdateCredential = Parameters<BokioCredentialStore["updateCustomMcpServer"]>[3] & {
+  tools?: FigmaTool[];
+  name?: string;
+  discoveredAt?: Date;
+  expectedEncryptedCredentials?: string | null;
+};
 export type FigmaCredentialStore = Omit<BokioCredentialStore, "updateCustomMcpServer" | "getCustomMcpServerForBroker" | "getCustomMcpPresetForBroker"> & {
   getCustomMcpServerForBroker(id: string, userId: string): Promise<FigmaRow | null>;
   getCustomMcpPresetForBroker(presetId: string, userId: string): Promise<FigmaRow | null>;
   updateCustomMcpServer(id: string, userId: string, revision: number, update: UpdateCredential): Promise<{ id: string; revision: number } | null>;
+  updateCustomMcpCredentialsIfCurrent(id: string, userId: string, revision: number,
+    expectedEncrypted: string | null, encryptedCredentials: string, status: "ready"): Promise<boolean>;
 };
 
 export function createFigmaOAuthManager(options: {
@@ -67,11 +74,17 @@ export function createFigmaOAuthManager(options: {
     }
     return row;
   }
-  async function persist(row: BokioCredentialRow, credential: Credential, status: "auth_required" | "ready" | "action_required", label?: string) {
+  function encrypt(row: FigmaRow, credential: Credential) {
     const binding = { userId: row.user_id, serverId: row.id };
+    return credentialCrypto.encryptCustomMcpCredential(credential, encryptionKey, binding);
+  }
+  async function persist(row: FigmaRow, credential: Credential, status: "auth_required" | "ready" | "action_required",
+    authorization?: { label?: string; completedAt: Date }) {
+    const encrypted = encrypt(row, credential);
     const updated = await db.updateCustomMcpServer(row.id, row.user_id, row.revision, {
       status,
-      ...(label !== undefined ? { name: label } : {}),
+      ...(authorization?.label !== undefined ? { name: authorization.label } : {}),
+      ...(authorization ? { discoveredAt: authorization.completedAt } : {}),
       enabled: status === "ready" && Boolean(credential.grant?.scopes.length),
       tools: Object.entries(FIGMA_ACTIONS).map(([name, action]) => ({
         name, description: action.description, inputSchema: z.toJSONSchema(action.schema, { io: "input" }),
@@ -79,10 +92,17 @@ export function createFigmaOAuthManager(options: {
         approval: action.risk === "read" ? "allow" : "always_ask",
       })),
       pendingExpiresAt: !credential.grant && credential.pending ? new Date(credential.pending.expiresAt) : null,
-      encryptedCredentials: credentialCrypto.encryptCustomMcpCredential(credential, encryptionKey, binding),
+      expectedEncryptedCredentials: row.encrypted_credentials,
+      encryptedCredentials: encrypted,
     });
     if (!updated) throw new FigmaConnectionError("conflict");
-    return { ...row, revision: updated.revision, status };
+    return { ...row, revision: updated.revision, status, encrypted_credentials: encrypted };
+  }
+  async function persistGrant(row: FigmaRow, credential: Credential) {
+    const encrypted = encrypt(row, credential);
+    if (!await db.updateCustomMcpCredentialsIfCurrent(row.id, row.user_id, row.revision, row.encrypted_credentials,
+      encrypted, "ready")) throw new FigmaConnectionError("conflict");
+    return { ...row, encrypted_credentials: encrypted };
   }
   async function exchange(path: "token" | "refresh", params: Record<string, string>) {
     return providerToken.parse(await requestFigma({
@@ -104,7 +124,7 @@ export function createFigmaOAuthManager(options: {
       scopes: ceiling.filter(scope => reported.includes(scope)),
     });
   }
-  async function recover(row: BokioCredentialRow, error: unknown): Promise<never> {
+  async function recover(row: FigmaRow, error: unknown): Promise<never> {
     await persist(row, { kind: "figma_rest" }, "action_required")
       .catch((failure: unknown) => console.warn("[figma] connection recovery failed", failure instanceof Error ? failure.name : "unknown"));
     throw error instanceof FigmaConnectionError ? error : new FigmaConnectionError("provider");
@@ -158,7 +178,12 @@ export function createFigmaOAuthManager(options: {
       try {
         const value = await exchange("token", { code, redirect_uri: redirect.href,
           grant_type: "authorization_code", code_verifier: pending.verifier });
-        await persist(claimed, { kind: "figma_rest", grant: grantFromProvider(value) }, "ready", pending.label);
+        // Consent publishes the authorized tool catalog. Token refresh never advances this timestamp.
+        const previous = new Date(row.discovered_at ?? row.created_at).getTime();
+        const completedAt = new Date(Math.max(now(), previous + 1));
+        await persist(claimed, { kind: "figma_rest", grant: grantFromProvider(value) }, "ready", {
+          label: pending.label, completedAt,
+        });
         return { serverId: row.id };
       } catch (error: unknown) {
         return recover(claimed, error);
@@ -173,25 +198,31 @@ export function createFigmaOAuthManager(options: {
       if (row.status !== "ready" || !grant) throw new FigmaConnectionError("unavailable");
       if ((credential.lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
       if (!forceRefresh && grant.expiresAt - now() > LOCK_TTL_MS) return { ...grant, revision: row.revision };
-      const claimed = await persist(row, { kind: "figma_rest", grant, lockedUntil: now() + LOCK_TTL_MS }, "ready");
+      const claimed = await persistGrant(row, { kind: "figma_rest", grant, lockedUntil: now() + LOCK_TTL_MS });
+      let refreshed: z.infer<typeof grantSchema>;
       try {
         const value = await exchange("refresh", { refresh_token: grant.refreshToken });
-        const refreshed = grantFromProvider(value, grant);
-        const updated = await persist(claimed, { kind: "figma_rest", grant: refreshed }, "ready");
-        return { ...refreshed, revision: updated.revision };
+        refreshed = grantFromProvider(value, grant);
       } catch (error: unknown) {
         if (error instanceof FigmaConnectionError && (error.code === "rejected" || error.code === "expired")) {
           return recover(claimed, error);
         }
         // Figma refresh tokens can be reused after a transient failure.
-        await persist(claimed, { kind: "figma_rest", grant }, "ready");
+        await persistGrant(claimed, { kind: "figma_rest", grant });
         throw new FigmaConnectionError("provider");
       }
+      const next = { kind: "figma_rest" as const, grant: refreshed };
+      const updated = refreshed.scopes.length === grant.scopes.length
+        ? await persistGrant(claimed, next)
+        : await persist(claimed, next, "ready");
+      return { ...refreshed, revision: updated.revision };
     },
     async rename(userId: string, serverId: string, label: string): Promise<void> {
       const row = await requireRow(userId, serverId);
       if ((decrypt(row).lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
-      if (!await db.updateCustomMcpServer(row.id, userId, row.revision, { name: labelSchema.parse(label) })) {
+      if (!await db.updateCustomMcpServer(row.id, userId, row.revision, {
+        name: labelSchema.parse(label), expectedEncryptedCredentials: row.encrypted_credentials,
+      })) {
         throw new FigmaConnectionError("conflict");
       }
     },

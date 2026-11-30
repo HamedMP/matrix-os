@@ -67,7 +67,7 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
       const scopes = [...oauth.grantedScopes(row)];
       return [{ id: row.id, service: FIGMA_SERVICE_ID, account_label: row.name,
         account_email: null, scopes, status: row.status === "ready" ? scopes.length ? "active" : "action_required" : row.status,
-        connected_at: row.created_at, last_used_at: null }];
+        connected_at: row.discovered_at ?? row.created_at, last_used_at: null }];
     },
     listAvailableActionParams: async () => null,
     listAvailableActions: async (userId, serviceId) => {
