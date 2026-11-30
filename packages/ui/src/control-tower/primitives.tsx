@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Hammer, ScanSearch, Sparkles, X } from "lucide-react";
 import { Button } from "../Button.js";
 import type { FactoryEmployee } from "@matrix-os/contracts/factory/client";
@@ -23,15 +23,18 @@ const DOT_PATTERNS: readonly (readonly (readonly [number, number])[])[] = [
 ];
 
 /**
- * An employee's face: an uploaded image when `src` is given, else deterministic
+ * An employee's face: an uploaded image when `src` is given and loads, else deterministic
  * initials, brand hue and dot field; with an optional live status ring.
  */
 export function EmployeeAvatar({ name, size = 32, presence, src }: { name: string; size?: number; presence?: PresenceState; src?: string | null }) {
   const spec = avatarSpec(name);
   const style = { "--ct-size": `${size}px` } as CSSProperties;
+  // A photo the browser cannot decode falls back to the generated face; a new `src` gets a fresh try.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const shown = src && src !== failedSrc ? src : null;
   return <span className="ct-avatar" data-hue={spec.hue} data-presence={presence} data-ring={presence ? "" : undefined} style={style}
     role="img" aria-label={presence ? `${name}, ${PRESENCE_LABEL[presence]}` : name}>
-    {src ? <img className="ct-avatar__img" src={src} alt="" draggable={false} /> : <>
+    {shown ? <img className="ct-avatar__img" src={shown} alt="" draggable={false} onError={() => setFailedSrc(shown)} /> : <>
       <svg className="ct-avatar__dots" viewBox="0 0 32 32" aria-hidden>
         {DOT_PATTERNS[spec.pattern]!.map(([cx, cy]) => <circle key={`${cx}:${cy}`} cx={cx} cy={cy} r={1.35} fill="currentColor" />)}
       </svg>

@@ -60,6 +60,8 @@ function fileRecords(empty: boolean, noFactory: boolean): Map<string, FileRecord
   return map;
 }
 
+const FIXTURE_AVATAR_MAX = 32;
+
 /** An in-memory Control Tower backend with the spec journey's data, for tests and design work. */
 export function createFixtureControlTowerClient(options: FixtureControlTowerOptions = {}): FixtureControlTowerClient {
   const seed = options.demo ? fixtureDemoSeed() : fixtureSeed();
@@ -71,7 +73,9 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
   const listeners = new Set<(event: ControlTowerEvent) => void>();
   let failure: FactoryErrorCode | "generic" | null = null;
   let nextId = 100;
+  /** Uploaded photos by etag: only the current one per employee is kept, and at most FIXTURE_AVATAR_MAX overall. */
   const avatars = new Map<string, Blob>();
+  const dropAvatar = (employee: FactoryEmployee) => { if (employee.avatar.kind === "uploaded") avatars.delete(employee.avatar.etag); };
   const role = options.role ?? "owner";
   let linked: LinkedAccountsResponse = options.demo ? demoLinkedAccounts(role) : fixtureLinkedAccounts(role);
   const findPerson = (userId: string): LinkedPerson => {
@@ -262,13 +266,16 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
         const employee = findEmployee(employeeId);
         if (image.size > FACTORY_AVATAR_MAX_BYTES) throw new ControlTowerRequestError("payload_too_large", 413);
         if (!sniffAvatarType(bytes)) throw new ControlTowerRequestError("avatar_invalid", 400);
+        dropAvatar(employee);
         avatars.set(etag, image);
+        while (avatars.size > FIXTURE_AVATAR_MAX) avatars.delete(avatars.keys().next().value as string);
         return replaceEmployee({ ...employee, revision: employee.revision + 1, avatar: { kind: "uploaded", etag, slackReady: true } });
       });
     },
     removeEmployeeAvatar: (employeeId) => act(() => {
       requireOwner();
       const employee = findEmployee(employeeId);
+      dropAvatar(employee);
       return replaceEmployee({ ...employee, revision: employee.revision + 1, avatar: { kind: "generated" } });
     }),
     loadEmployeeAvatar: (_employeeId, etag) => act(() => avatars.get(etag) ?? demoAvatarImage(etag)),

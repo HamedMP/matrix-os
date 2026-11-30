@@ -29,6 +29,16 @@ export function LinkedAccountsPanel({ client, owner, onClose }: { client: Contro
     );
     return () => { alive = false; };
   }, [client, attempt]);
+  // Links are often finished elsewhere (a Slack DM, another window): reload quietly when the user comes back.
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") setAttempt((value) => value + 1); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
   const replace = (person: LinkedPerson) => setLoad((current) => current.state === "ready"
     ? { state: "ready", data: { ...current.data, people: current.data.people.map((candidate) => candidate.userId === person.userId ? person : candidate) } }
     : current);

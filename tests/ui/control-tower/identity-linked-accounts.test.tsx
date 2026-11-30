@@ -10,6 +10,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ControlTower } from "../../../packages/ui/src/control-tower/ControlTower";
+import { EmployeeAvatar } from "../../../packages/ui/src/control-tower/primitives";
 import { ControlTowerRequestError } from "../../../packages/ui/src/control-tower/client";
 import { createFixtureControlTowerClient } from "../../../packages/ui/src/control-tower/fixture-client";
 import { fixtureEmployee, fixtureLinkedAccounts } from "../../../packages/ui/src/control-tower/fixture-data";
@@ -105,6 +106,22 @@ describe("Identity section", () => {
     expect((await within(profile).findByRole("alert")).textContent).toBe("This changed since you loaded it. Reload and try again.");
   });
 
+  // Fault detected: a save during another session's edit sent the stale title with the newer revision and silently undid it.
+  it("saves against the revision editing began from, so another session's change is not undone", async () => {
+    const client = createFixtureControlTowerClient();
+    const update = vi.spyOn(client, "updateEmployeeIdentity");
+    render(<ControlTower client={client} />);
+    const profile = await openProfile("Ada");
+    fireEvent.click(within(profile).getByRole("button", { name: "Edit identity" }));
+    await client.updateEmployeeIdentity("emp_fixtureada", 1, { title: "Lead" });
+    expect(await within(screen.getByRole("list", { name: "Employees" })).findByText("Lead")).toBeTruthy();
+    fireEvent.change(within(profile).getByLabelText("Bio"), { target: { value: "Ships small PRs." } });
+    fireEvent.click(within(profile).getByRole("button", { name: "Save" }));
+    expect((await within(profile).findByRole("alert")).textContent).toBe("This changed since you loaded it. Reload and try again.");
+    expect(update).toHaveBeenLastCalledWith("emp_fixtureada", 1, { bio: "Ships small PRs." });
+    expect((await client.listEmployees()).find((candidate) => candidate.id === "emp_fixtureada")?.title).toBe("Lead");
+  });
+
   // Fault detected: a project member could edit an employee's identity or photo.
   it("shows identity read-only to project members", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ role: "member" })} />);
@@ -135,6 +152,37 @@ describe("Identity section", () => {
   });
 });
 
+describe("Employee avatar", () => {
+  // Fault detected: an uploaded photo the browser cannot decode left a broken image instead of the generated face.
+  it("falls back to the generated face when the photo cannot be shown, and retries a new photo", () => {
+    const { container, rerender } = render(<EmployeeAvatar name="Ada Lovelace" src="data:image/png;base64,AAAA" />);
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("AL")).toBeTruthy();
+    rerender(<EmployeeAvatar name="Ada Lovelace" src="data:image/png;base64,BBBB" />);
+    expect(container.querySelector("img")).not.toBeNull();
+  });
+});
+
+describe("fixture avatars", () => {
+  // Fault detected: replaced or removed photos stayed in the fixture's memory.
+  it("drops a photo once it is replaced or removed", async () => {
+    const client = createFixtureControlTowerClient();
+    const png = (tail: number) => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, tail])], { type: "image/png" });
+    const first = png(1);
+    const firstEtag = (await client.uploadEmployeeAvatar("emp_fixtureada", first)).avatar;
+    if (firstEtag.kind !== "uploaded") throw new Error("expected an uploaded avatar");
+    expect(await client.loadEmployeeAvatar("emp_fixtureada", firstEtag.etag)).toBe(first);
+    const second = png(2);
+    const secondEtag = (await client.uploadEmployeeAvatar("emp_fixtureada", second)).avatar;
+    if (secondEtag.kind !== "uploaded") throw new Error("expected an uploaded avatar");
+    expect(await client.loadEmployeeAvatar("emp_fixtureada", firstEtag.etag)).not.toBe(first);
+    expect(await client.loadEmployeeAvatar("emp_fixtureada", secondEtag.etag)).toBe(second);
+    await client.removeEmployeeAvatar("emp_fixtureada");
+    expect(await client.loadEmployeeAvatar("emp_fixtureada", secondEtag.etag)).not.toBe(second);
+  });
+});
+
 describe("Linked accounts panel", () => {
   async function openPanel() {
     fireEvent.click(await screen.findByRole("button", { name: "Linked accounts" }));
@@ -162,6 +210,22 @@ describe("Linked accounts panel", () => {
     const sara = within(people).getByRole("article", { name: "Sara" });
     expect(within(sara).getByText("No write access")).toBeTruthy();
     expect(within(sara).getByText(/sara-k cannot write to HamedMP\/matrix-os/)).toBeTruthy();
+  });
+
+  // Fault detected: after linking Slack in another window, the panel kept showing "Not linked" until it was reopened.
+  it("reloads link statuses when the user comes back to the window", async () => {
+    const client = createFixtureControlTowerClient();
+    render(<ControlTower client={client} />);
+    const people = await openPanel();
+    expect(within(within(people).getByRole("article", { name: "Nima" })).getAllByText("Not linked")).toHaveLength(2);
+    const current = await client.getLinkedAccounts();
+    vi.spyOn(client, "getLinkedAccounts").mockResolvedValue({
+      ...current,
+      people: current.people.map((person) => person.userId === "user_nima" ? { ...person, slack: { ...person.slack, status: "linked" } } : person),
+    });
+    fireEvent.focus(window);
+    await waitFor(() => expect(within(within(people).getByRole("article", { name: "Nima" })).getAllByText("Not linked")).toHaveLength(1));
+    expect(within(within(people).getByRole("article", { name: "Nima" })).getByText("Steers from Control Tower, Chat and Slack")).toBeTruthy();
   });
 
   // Fault detected: a member could change another person's links or pick Linear users.
