@@ -18,7 +18,9 @@ import type { DeliveryOutcome, ThreadChannelAdapter } from "../../threads/types.
 import type { FactorySlackClient, SlackPostOutcome } from "./client.js";
 import { formatRunRoot, formatSlackMessage } from "./format.js";
 
-export type SlackAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks" | "listMessages" | "getDelivery">;
+export type SlackAdapterStore = Pick<FactoryRepository,
+  "getThread" | "getRun" | "updateThreadLinks" | "listMessages" | "getDelivery"
+  | "rememberSlackCardOrigin" | "slackCardOrigin" | "adoptSlackCardOrigin">;
 
 export interface SlackThreadOrigin { channel: string; ts: string }
 
@@ -27,19 +29,16 @@ export interface SlackThreadAdapterOptions {
   client: FactorySlackClient;
   /** The factory channel for a run thread with no Slack thread yet (factory file `thread.slackChannel`); null skips Slack. */
   resolveChannel(thread: ThreadRow): Promise<string | null>;
-  now?: () => Date;
 }
 
 export interface SlackThreadAdapter extends ThreadChannelAdapter {
   readonly channel: "slack";
-  /** A Slack mention created this card: its run's thread lives under that message. */
-  rememberOrigin(taskId: string, origin: SlackThreadOrigin): void;
+  /** A Slack mention created this card: its run's thread lives under that message (stored, so a later or restarted run finds it). */
+  rememberOrigin(taskId: string, origin: SlackThreadOrigin): Promise<void>;
   /** Drop in-memory state (shutdown). */
   close(): void;
 }
 
-const MAX_ORIGINS = 256;
-const ORIGIN_TTL_MS = 60 * 60 * 1000;
 const MAX_UNCERTAIN_ROOTS = 256;
 const MAX_THREAD_QUEUES = 256;
 /** Delivery code of a message whose root post came back uncertain (durable: the next root key derives from it). */
@@ -65,8 +64,6 @@ function outcomeOf(outcome: SlackPostOutcome): DeliveryOutcome {
 }
 
 export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): SlackThreadAdapter {
-  const now = options.now ?? (() => new Date());
-  const origins = new Map<string, SlackThreadOrigin & { at: number }>();
   /**
    * Threads whose root post came back uncertain in this process; the next root uses a fresh key. The thread service
    * records the outcome after `deliver` returns, so this covers the next queued attempt until that write lands.
@@ -91,11 +88,10 @@ export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): Sl
     if (thread.slack_channel && thread.slack_thread_ts) return { channel: thread.slack_channel, ts: thread.slack_thread_ts };
     if (thread.kind !== "run" || !thread.run_id) return { state: "skipped" };
     const run = await options.store.getRun(thread.run_id);
-    const origin = run ? origins.get(run.task_id) : undefined;
-    if (run && origin && now().getTime() - origin.at <= ORIGIN_TTL_MS) {
-      await options.store.updateThreadLinks(thread.id, { slackChannel: origin.channel, slackThreadTs: origin.ts });
-      origins.delete(run.task_id);
-      return { channel: origin.channel, ts: origin.ts };
+    const origin = run ? await options.store.slackCardOrigin(run.task_id) : null;
+    if (run && origin) {
+      await options.store.adoptSlackCardOrigin(thread.id, run.task_id, origin);
+      return origin;
     }
     const channel = await options.resolveChannel(thread);
     if (!channel) return { state: "skipped" };
@@ -157,13 +153,10 @@ export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): Sl
     deliver(message, thread) {
       return serialize(thread.id, () => attempt(message, thread.id));
     },
-    rememberOrigin(taskId, origin) {
-      const at = now().getTime();
-      for (const [key, value] of origins) if (at - value.at > ORIGIN_TTL_MS) origins.delete(key);
-      remember(origins, taskId, { ...origin, at }, MAX_ORIGINS);
+    async rememberOrigin(taskId, origin) {
+      await options.store.rememberSlackCardOrigin(taskId, origin);
     },
     close() {
-      origins.clear();
       uncertainRoots.clear();
       queues.clear();
     },
