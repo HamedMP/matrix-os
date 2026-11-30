@@ -33,6 +33,14 @@ export function factoryRoles(def: FactoryDefinition): Set<string> {
   return roles;
 }
 
+/** Employees (ids) whose roles a factory uses: their actors on the board count as the factory. */
+export async function factoryEmployeeIds(ctx: Pick<CoordinatorContext, "store">, def: FactoryDefinition): Promise<string[]> {
+  const roles = factoryRoles(def);
+  const employees = await ctx.store.listEmployees();
+  const pins = await ctx.store.listEmployeeRoles(employees.map((employee) => employee.id));
+  return employees.filter((employee) => pins.some((pin) => pin.employee_id === employee.id && roles.has(pin.role_id))).map((employee) => employee.id);
+}
+
 export interface ServedFactoryRef {
   id: string;
   version: number;
@@ -50,13 +58,7 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
     return out;
   }
 
-  /** Employees (ids) whose roles a factory uses: their actors on the board count as the factory. */
-  async function employeeIdsFor(def: FactoryDefinition): Promise<string[]> {
-    const roles = factoryRoles(def);
-    const employees = await ctx.store.listEmployees();
-    const pins = await ctx.store.listEmployeeRoles(employees.map((employee) => employee.id));
-    return employees.filter((employee) => pins.some((pin) => pin.employee_id === employee.id && roles.has(pin.role_id))).map((employee) => employee.id);
-  }
+  const employeeIdsFor = (def: FactoryDefinition) => factoryEmployeeIds(ctx, def);
 
   /** Free employees able to take the factory's first stage. */
   async function freeFirstStageEmployees(def: FactoryDefinition): Promise<number> {
