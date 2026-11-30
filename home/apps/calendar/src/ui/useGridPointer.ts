@@ -72,7 +72,7 @@ export function useGridPointer(options: GridPointerOptions) {
       return { kind: "resize", eventId: segment.event.id, dayIndex: current.dayIndex, startMinute: segment.startMinute, endMinute: resizedEnd(segment.startMinute, segment.endMinute, deltaMinutes) };
     }
     if (segment.continuesBefore) return null;
-    return { kind: "move", eventId: segment.event.id, dayIndex: here.dayIndex, startMinute: movedStart(segment.startMinute, duration, deltaMinutes), durationMinutes: duration };
+    return { kind: "move", eventId: segment.event.id, dayIndex: here.dayIndex, startMinute: movedStart(segment.startMinute, deltaMinutes), durationMinutes: duration };
   }
 
   function commit(current: Press, final: GridDrag | null): void {

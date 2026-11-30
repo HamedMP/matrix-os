@@ -87,9 +87,13 @@ export function resizedEnd(startMinute: number, endMinute: number, deltaMinutes:
   return clampMinute(Math.max(startMinute + MIN_EVENT_MINUTES, endMinute + snapDelta(deltaMinutes)));
 }
 
-/** A move: the new start minute, kept inside the day so the event does not vanish off the grid. */
-export function movedStart(startMinute: number, durationMinutes: number, deltaMinutes: number): number {
-  const latest = Math.max(0, MINUTES_PER_DAY - Math.min(durationMinutes, MINUTES_PER_DAY));
+/**
+ * A move: the new start minute. Only the start is kept on the day's grid so
+ * the event does not vanish; the end may run into the next day, so a move
+ * never changes an event's length or (without vertical travel) its start time.
+ */
+export function movedStart(startMinute: number, deltaMinutes: number): number {
+  const latest = Math.max(startMinute, MINUTES_PER_DAY - SNAP_MINUTES);
   return Math.min(latest, Math.max(0, startMinute + snapDelta(deltaMinutes)));
 }
 

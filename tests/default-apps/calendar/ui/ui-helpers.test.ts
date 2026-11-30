@@ -42,8 +42,11 @@ describe("grid geometry", () => {
     expect(createSpan(660, 600, 30)).toEqual({ start: 600, end: 660 });
     expect(resizedEnd(540, 570, -100)).toBe(555);
     expect(resizedEnd(540, 570, 31)).toBe(600);
-    expect(movedStart(1380, 120, 60)).toBe(1320);
-    expect(movedStart(30, 60, -90)).toBe(0);
+    // The start stays on the grid; the end may run into the next day.
+    expect(movedStart(1380, 0)).toBe(1380);
+    expect(movedStart(1350, 60)).toBe(1410);
+    expect(movedStart(1380, 120)).toBe(1425);
+    expect(movedStart(30, -90)).toBe(0);
   });
 });
 

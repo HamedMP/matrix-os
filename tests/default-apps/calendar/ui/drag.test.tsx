@@ -85,6 +85,49 @@ describe("time grid gestures", () => {
     expect(Date.parse(changes.end!)).toBe(Date.parse("2026-11-24T07:00:00Z"));
   });
 
+  function partOn(title: string, day: string): HTMLElement {
+    const part = screen.getAllByRole("button", { name: new RegExp(`^${title},`) })
+      .find((candidate) => candidate.closest("[data-day]")?.getAttribute("data-day") === day);
+    expect(part).toBeTruthy();
+    return part!;
+  }
+
+  it("moves an overnight event to the next day without changing its clock times", async () => {
+    // Monday 23:00 to Tuesday 01:00 in New York.
+    const overnight = event({ id: "work/late", calendarId: "work", title: "Late deploy", start: "2026-11-24T04:00:00Z", end: "2026-11-24T06:00:00Z" });
+    const { provider } = await setup({ events: [...baseEvents(), overnight] });
+    // One column right, no vertical travel.
+    drag(partOn("Late deploy", "2026-11-23"), { x: 50, y: 1110 }, { x: 150, y: 1110 });
+    await settle();
+    const changes = provider.callsTo("updateEvent")[0].args[1] as EventChanges;
+    // Tuesday 23:00 to Wednesday 01:00 in New York.
+    expect(Date.parse(changes.start!)).toBe(Date.parse("2026-11-25T04:00:00Z"));
+    expect(Date.parse(changes.end!)).toBe(Date.parse("2026-11-25T06:00:00Z"));
+  });
+
+  it("keeps an overnight event's length when it is dragged down", async () => {
+    const overnight = event({ id: "work/late", calendarId: "work", title: "Late deploy", start: "2026-11-24T04:00:00Z", end: "2026-11-24T06:00:00Z" });
+    const { provider } = await setup({ events: [...baseEvents(), overnight] });
+    // 30 minutes down on Monday: 23:30 to 01:30.
+    drag(partOn("Late deploy", "2026-11-23"), { x: 50, y: 1110 }, { x: 50, y: 1110 + 30 * 0.8 });
+    await settle();
+    const changes = provider.callsTo("updateEvent")[0].args[1] as EventChanges;
+    expect(Date.parse(changes.start!)).toBe(Date.parse("2026-11-24T04:30:00Z"));
+    expect(Date.parse(changes.end!)).toBe(Date.parse("2026-11-24T06:30:00Z"));
+  });
+
+  it("lets a late event be dragged down past midnight", async () => {
+    // Monday 22:30 to 23:30 in New York.
+    const late = event({ id: "work/late", calendarId: "work", title: "Late call", start: "2026-11-24T03:30:00Z", end: "2026-11-24T04:30:00Z" });
+    const { provider } = await setup({ events: [...baseEvents(), late] });
+    // One hour down: 23:30 Monday to 00:30 Tuesday.
+    drag(partOn("Late call", "2026-11-23"), { x: 50, y: 1085 }, { x: 50, y: 1085 + 60 * 0.8 });
+    await settle();
+    const changes = provider.callsTo("updateEvent")[0].args[1] as EventChanges;
+    expect(Date.parse(changes.start!)).toBe(Date.parse("2026-11-24T04:30:00Z"));
+    expect(Date.parse(changes.end!)).toBe(Date.parse("2026-11-24T05:30:00Z"));
+  });
+
   it("treats a press without movement on an event as a click that opens it", async () => {
     const { provider } = await setup();
     fireEvent.pointerDown(eventButton("Standup"), { pointerId: 1, button: 0, clientX: 50, clientY: 440 });
