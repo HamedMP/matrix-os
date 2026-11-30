@@ -28,10 +28,14 @@ describe("durable Slack authorization metadata", () => {
   it("reports linked actors only in the given organizations on active installations", async () => {
     await repository.createChallenge({ hash: "link-nima", appId: "A123", teamId: "T123", slackUserId: "UNIMA0001" });
     await repository.completeLink({ hash: "link-nima", actorId: "user_nima", organizationId: "org_company" });
-    const query = { appId: "A123", organizationIds: ["org_company"], actorIds: ["user_nima", "user_eve"] };
+    const query = { appId: "A123", memberships: [{ actorId: "user_nima", organizationId: "org_company" }, { actorId: "user_eve", organizationId: "org_company" }] };
     expect([...await repository.linkedActors(query)]).toEqual(["user_nima"]);
-    expect([...await repository.linkedActors({ ...query, organizationIds: ["org_other"] })]).toEqual([]);
-    expect([...await repository.linkedActors({ ...query, actorIds: [] })]).toEqual([]);
+    expect([...await repository.linkedActors({ ...query, memberships: [] })]).toEqual([]);
+    // Fault detected: someone who left the link's organization but stays in another of the owner's organizations
+    // still showed as able to steer from Slack, though incoming messages fail the link organization's membership check.
+    expect([...await repository.linkedActors({ appId: "A123", memberships: [
+      { actorId: "user_nima", organizationId: "org_other" }, { actorId: "user_eve", organizationId: "org_company" },
+    ] })]).toEqual([]);
     await repository.revokeInstallation("A123", "T123");
     expect([...await repository.linkedActors(query)]).toEqual([]);
   });

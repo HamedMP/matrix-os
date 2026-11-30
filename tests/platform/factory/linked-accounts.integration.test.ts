@@ -32,12 +32,12 @@ function build(overrides: Partial<FactoryLinkedAccountsDeps> = {}) {
   return createFactoryLinkedAccountRoutes({
     db, platformSecret: SECRET,
     people: async () => [
-      { actorId: "user_owner", displayName: "Hamed", email: "hamed@example.com" },
-      { actorId: "user_nima", displayName: "Nima", email: "nima@example.com" },
-      { actorId: "user_nima", displayName: "Nima again", email: "nima@example.com" },
-      { actorId: "not a user id", displayName: "Bad", email: null },
+      { actorId: "user_owner", displayName: "Hamed", email: "hamed@example.com", organizationIds: ["org_a"] },
+      { actorId: "user_nima", displayName: "Nima", email: "nima@example.com", organizationIds: ["org_a"] },
+      { actorId: "user_nima", displayName: "Nima again", email: "nima@example.com", organizationIds: ["org_a"] },
+      { actorId: "not a user id", displayName: "Bad", email: null, organizationIds: [] },
     ],
-    slackLinked: async ({ actorIds }) => new Set(actorIds.filter((id) => id === "user_nima")),
+    slackLinked: async ({ people }) => new Set(people.filter((person) => person.actorId === "user_nima" && person.organizationIds.includes("org_a")).map((person) => person.actorId)),
     linear,
     github: { async permission(source, author) { permissionCalls.push({ repo: source.repo, login: author.login }); return author.login === "nima-gh" ? "write" : "read"; } },
     findRepo: async (repo) => (repo.toLowerCase() === "hamedmp/matrix-os"
@@ -130,13 +130,36 @@ describe("organization people directory", () => {
     };
     const directory = createOrganizationPeopleDirectory({
       listOrganizationIds: async () => ["org_a", "org_b"],
+      isCurrentMember: async () => true,
       listMembers: async (org, page) => pages[org]![page.afterActorId ? 1 : 0]!,
       ownerEmail: async () => "owner@x.com",
     });
     expect(await directory("user_owner")).toEqual([
-      { actorId: "user_owner", displayName: "Owner", email: "owner@x.com" },
-      { actorId: "user_a", displayName: "A", email: "a@x.com" },
-      { actorId: "user_b", displayName: "B", email: null },
+      { actorId: "user_owner", displayName: "Owner", email: "owner@x.com", organizationIds: ["org_b"] },
+      { actorId: "user_a", displayName: "A", email: "a@x.com", organizationIds: ["org_a", "org_b"] },
+      { actorId: "user_b", displayName: "B", email: null, organizationIds: ["org_a"] },
     ]);
+  });
+
+  // Fault detected: a removed owner whose removal webhook was late or lost kept reading an organization's roster
+  // (names, Slack and Linear status) from stored memberships that the organization routes already refuse.
+  it("lists only organizations the owner is still a current member of", async () => {
+    const checked: Array<{ organizationId: string; actorId: string }> = [];
+    const listed: string[] = [];
+    const directory = createOrganizationPeopleDirectory({
+      listOrganizationIds: async () => ["org_kept", "org_left"],
+      isCurrentMember: async (input) => { checked.push(input); return input.organizationId === "org_kept"; },
+      listMembers: async (org) => {
+        listed.push(org);
+        return { members: [{ actorId: "user_owner", displayName: "Owner", email: null }, { actorId: `user_${org}`, displayName: org, email: null }] };
+      },
+      ownerEmail: async () => null,
+    });
+    expect(await directory("user_owner")).toEqual([
+      { actorId: "user_owner", displayName: "Owner", email: null, organizationIds: ["org_kept"] },
+      { actorId: "user_org_kept", displayName: "org_kept", email: null, organizationIds: ["org_kept"] },
+    ]);
+    expect(listed).toEqual(["org_kept"]);
+    expect(checked).toEqual([{ organizationId: "org_kept", actorId: "user_owner" }, { organizationId: "org_left", actorId: "user_owner" }]);
   });
 });

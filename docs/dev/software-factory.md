@@ -103,7 +103,7 @@ Self-serve proof that a person controls a GitHub installation is not built, so l
 
 | Route | What it returns |
 | --- | --- |
-| `GET /internal/factory/linked-accounts` | The owner and the active members of the owner's organizations (at most 200): display name, whether they linked Slack (`slack_employee_links` on an active installation in one of the owner's organizations), and whether their email matches exactly one user in the owner's Linear workspace (with Linear's display name). Emails never leave the platform. Linear lookups are cached 10 minutes; one listing makes at most 40 uncached lookups, the rest show `unknown` |
+| `GET /internal/factory/linked-accounts` | The owner and the active members of the organizations the owner is still a current member of (checked like the organization routes; at most 200): display name, whether they linked Slack (`slack_employee_links` on an active installation, in an organization of the owner's that they are an active member of), and whether their email matches exactly one user in the owner's Linear workspace (with Linear's display name). Emails never leave the platform. Linear lookups are cached 10 minutes; one listing makes at most 40 uncached lookups with one access token, the rest show `unknown` |
 | `POST /internal/factory/linear/user-lookup` `{ "email" }` | One Linear user in the owner's workspace (the owner's manual link), `404 link_not_found` otherwise |
 | `POST /internal/factory/github/permission` `{ "repo", "login" }` | The login's permission on one of the owner's linked repos (`404` for any other repo) |
 

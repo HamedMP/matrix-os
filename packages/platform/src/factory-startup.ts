@@ -150,14 +150,16 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
       people: organizations
         ? createOrganizationPeopleDirectory({
             listOrganizationIds: async (ownerId) => (await organizations.repository.listOrganizationsForActor(ownerId)).map((row) => row.organization.organizationId),
+            isCurrentMember: (input) => organizations.projection.isCurrentMember(input),
             listMembers: (organizationId, page) => organizations.repository.listMembers(organizationId, page),
             ownerEmail: (ownerId) => actorDirectory.ownerEmail(ownerId),
           })
-        : async (ownerId) => [{ actorId: ownerId, displayName: null, email: await actorDirectory.ownerEmail(ownerId) }],
+        : async (ownerId) => [{ actorId: ownerId, displayName: null, email: await actorDirectory.ownerEmail(ownerId), organizationIds: [] }],
+      // Each person's organizations are the owner's checked current organizations they were listed in.
       slackLinked: slackConfig && slackRepository && organizations
-        ? async ({ ownerId, actorIds }) => slackRepository.linkedActors({
-            appId: slackConfig.appId, actorIds,
-            organizationIds: (await organizations.repository.listOrganizationsForActor(ownerId)).map((row) => row.organization.organizationId),
+        ? async ({ people }) => slackRepository.linkedActors({
+            appId: slackConfig.appId,
+            memberships: people.flatMap((person) => person.organizationIds.map((organizationId) => ({ actorId: person.actorId, organizationId }))),
           })
         : null,
       linear: linearPeople,
