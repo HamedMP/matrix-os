@@ -218,8 +218,8 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     if (!run) return ok({ taskId: card.taskId, queued: true });
     const thread = (await deps.store.threadForRun(run.id)) ?? { id: (await deps.threads.openRunThread(run, null)).threadId };
     await link(thread, event);
-    await drainQueued(deps.pending, card.taskId, thread.id, deps.threads.receiveMessage);
-    deps.pending.delete(card.taskId);
+    // Messages a busy thread refused stay pending; the thread adapter drains them on its next delivery.
+    if (await drainQueued(deps.pending, card.taskId, thread.id, deps.threads.receiveMessage)) deps.pending.delete(card.taskId);
     return ok({ taskId: card.taskId, runId: run.id });
   }
 
