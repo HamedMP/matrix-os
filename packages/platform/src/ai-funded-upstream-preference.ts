@@ -12,6 +12,7 @@ import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { PlatformDB } from "./db.js";
 import { AiFundedPolicyError } from "./ai-funded-policy-errors.js";
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type ServerFeatureFlags } from "./feature-flags/server-flags.js";
 
 const OwnerIdSchema = z.string().regex(/^user_[A-Za-z0-9]{4,128}$/);
 const CohortSchema = z.array(OwnerIdSchema).length(4)
@@ -20,6 +21,11 @@ const ModelIdsSchema = z.array(ProviderModelReferenceSchema).min(1).max(8)
   .refine((values) => new Set(values).size === values.length, "Model IDs must be unique");
 const MAX_CONFIG_WINDOW_MS = 30 * 24 * 60 * 60_000;
 const SELECTION_TTL_MS = 30_000;
+const BEDROCK_SWITCH: RuntimeSwitch = {
+  flag: PLATFORM_FEATURE_FLAGS.fundedAiBedrockUpstream,
+  whenUnconfigured: false,
+  whenUnknown: false,
+};
 
 export type AiFundedUpstreamPreferenceConfig = { enabled: false } | {
   enabled: true;
@@ -86,6 +92,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   config: AiFundedUpstreamPreferenceConfig;
   selectionSecret: string;
   readCachedBedrock: (modelId: string) => Promise<FundedBedrockProbeResult>;
+  featureFlags?: ServerFeatureFlags;
   now?: () => Date;
 }) {
   if (!options.db?.kysely || options.selectionSecret.length < 32 || !options.config?.enabled
@@ -94,12 +101,13 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   }
   const config = options.config;
   const now = options.now ?? (() => new Date());
-  const entitled = (ownerId: string) => Date.parse(config.validThrough) > now().getTime()
-    && config.ownerIds.includes(ownerId);
+  const entitled = async (ownerId: string) => Date.parse(config.validThrough) > now().getTime()
+    && config.ownerIds.includes(ownerId)
+    && await resolveRuntimeSwitch(options.featureFlags, BEDROCK_SWITCH, { distinctId: ownerId });
 
   async function getPreference(ownerIdInput: string): Promise<FundedAiUpstreamPreference | null> {
     const ownerId = OwnerIdSchema.parse(ownerIdInput);
-    if (!entitled(ownerId)) return null;
+    if (!await entitled(ownerId)) return null;
     await options.db.ready;
     const row = await options.db.executor.selectFrom("ai_funded_upstream_preferences")
       .selectAll().where("owner_id", "=", ownerId).executeTakeFirst();
@@ -118,7 +126,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
 
   async function setPreference(input: z.input<typeof SetPreferenceSchema>): Promise<FundedAiUpstreamPreference> {
     const request = SetPreferenceSchema.parse(input);
-    if (request.actorOwnerId !== request.ownerId || !entitled(request.ownerId)) {
+    if (request.actorOwnerId !== request.ownerId || !await entitled(request.ownerId)) {
       throw new AiFundedPolicyError("not_found");
     }
     const updatedAt = now().toISOString();
@@ -202,6 +210,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     let probe: FundedBedrockProbeResult | undefined;
     if (preference?.selectedUpstream === "aws_bedrock" && config.bedrockModelIds.includes(modelId)) {
       probe = await probeBedrock(modelId);
+      if (!await entitled(ownerId)) probe = undefined;
     }
     const checked = now();
     let upstream: "cloudflare" | "aws_bedrock" = "cloudflare";
@@ -237,9 +246,9 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     return resolveUpstreamWithProbe(input, probeBedrock);
   }
 
-  function getEntitledBedrockModelIds(ownerIdInput: string): readonly string[] {
+  async function getEntitledBedrockModelIds(ownerIdInput: string): Promise<readonly string[]> {
     const ownerId = OwnerIdSchema.parse(ownerIdInput);
-    return entitled(ownerId) ? config.bedrockModelIds : [];
+    return await entitled(ownerId) ? config.bedrockModelIds : [];
   }
 
   async function verifyUpstream(input: {
@@ -258,7 +267,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     const supplied = Buffer.from(parsed.data.proof, "hex");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false;
     if (parsed.data.upstream === "cloudflare") return true;
-    if (!entitled(input.ownerId) || !config.bedrockModelIds.includes(input.modelId)) return false;
+    if (!config.bedrockModelIds.includes(input.modelId)) return false;
     const preference = await getPreference(input.ownerId);
     return preference?.selectedUpstream === "aws_bedrock"
       && preference.revision === parsed.data.preferenceRevision;

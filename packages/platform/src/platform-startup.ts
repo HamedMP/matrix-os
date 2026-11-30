@@ -444,7 +444,10 @@ async function startPlatformServerWithCleanup(
       service: speechService })
     : undefined;
   // Read once at startup: free signup and free funded admission share it.
-  const freeTierConfig = loadConfiguredFreeTier(process.env);
+  const appEnv = process.env;
+  const serverFlags = createServerFeatureFlags({ env: appEnv });
+  registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
+  const freeTierConfig = loadConfiguredFreeTier(appEnv);
   let fundedAiRepository: AiFundedPolicyRepository | undefined;
   let fundedModelProbes: FundedModelProbeService | undefined;
   let fundedUpstreamPreferences: AiFundedUpstreamPreferenceRepository | undefined;
@@ -492,6 +495,7 @@ async function startPlatformServerWithCleanup(
       fundedUpstreamPreferences = createAiFundedUpstreamPreferenceRepository({
         db,
         config: upstreamPreferenceConfig,
+        featureFlags: serverFlags,
         selectionSecret: process.env.AI_FUNDED_UPSTREAM_SELECTION_SECRET ?? "",
         readCachedBedrock: modelId => {
           const deadlineAtMs = Date.now() + 1_500;
@@ -1279,7 +1283,6 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
-  const appEnv = process.env;
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
   const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth });
@@ -1298,10 +1301,6 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(async () => { await atsBackgroundWorker?.shutdown(); });
   // Metal provisioning (spec 2691): free signup's provisioner, the stale-row and teardown maintenance pass,
   // and the idle sleeper (MATRIX_FREE_TIER_SLEEP_ENABLED) that suspends idle free runtimes and wakes them for scheduled work.
-  // Server-side PostHog runtime switches (ENG-608, docs/dev/feature-flags.md). Without
-  // POSTHOG_FEATURE_FLAGS_SECURE_API_KEY every switch keeps its env behavior.
-  const serverFlags = createServerFeatureFlags({ env: appEnv });
-  registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
   const metalRuntime = createConfiguredMetalRuntime({
     db, env: appEnv, backgroundWorkersEnabled: metalWorkersEnabled, substrates: substrateRegistry, platformSecret,
     flags: serverFlags,

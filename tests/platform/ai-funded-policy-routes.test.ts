@@ -98,6 +98,8 @@ describe("funded AI policy routes", () => {
     const upstreamPreferences = options.upstreamPreferences
       ? createAiFundedUpstreamPreferenceRepository({
           db,
+          featureFlags: { configured: true, evaluate: async () => true, onFlagChange: () => vi.fn(),
+            shutdown: async () => undefined },
           config: { enabled: true, ownerIds: ["user_alice", "user_hamed", "user_stefan", "user_yuhan"],
             bedrockModelIds: options.bedrockModelIds ?? [modelId], validThrough: "2026-09-30T20:00:00.000Z" },
           selectionSecret: "upstream-selection-secret-for-tests-123",

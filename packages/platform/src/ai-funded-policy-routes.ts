@@ -455,7 +455,7 @@ export function createAiFundedRuntimeRoutes(options: {
       const bedrockCatalog = expandedCatalog && !options.cloudflareBinding && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockHeader)
         === FUNDED_AI_READINESS_CATALOG.bedrockVersion;
       const aggregateModels = bedrockCatalog ? [...new Set([
-        ...FUNDED_PROBE_MODELS, ...(options.upstreamPreferences?.getEntitledBedrockModelIds(identity.ownerId) ?? []),
+        ...FUNDED_PROBE_MODELS, ...((await options.upstreamPreferences?.getEntitledBedrockModelIds(identity.ownerId)) ?? []),
       ])] : !expandedCatalog ? FUNDED_AI_LEGACY_READINESS_MODEL_IDS
         : options.cloudflareBinding ? FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS : FUNDED_PROBE_MODELS;
       const requestedModels = body.data.modelId === JEV_MODEL_ID ? [JEV_MODEL_ID] : aggregateModels;

@@ -61,6 +61,15 @@ const enabled = await resolveRuntimeSwitch(flags, {
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
 
+### Matrix AI Bedrock rollout (ENG-297)
+
+`funded-ai-bedrock-upstream` gates the owner preference and Bedrock selection.
+Platform first checks `AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED`, the configured
+owner cohort and its expiry. The PostHog flag can narrow that cohort and stop
+new Bedrock requests without a deployment. Missing keys and unknown values
+keep Cloudflare active. Enable the flag for eligible owners in each deployment
+where the Bedrock capability is installed.
+
 ## Free tier flags (ENG-520)
 
 | Flag | Gates | Flag known | Cold start / missing | No key configured |

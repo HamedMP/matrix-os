@@ -1,15 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAiFundedUpstreamPreferenceRepository,
   loadAiFundedUpstreamPreferenceConfig,
 } from "../../packages/platform/src/ai-funded-upstream-preference.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
+import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./native-platform-db-test-helper.js";
 
 const NOW = new Date("2026-10-14T12:00:00.000Z");
 const VALID_THROUGH = "2026-10-21T12:00:00.000Z";
 const OWNER_IDS = ["user_nima", "user_hamed", "user_stefan", "user_yuhan"];
 const MODEL_ID = "anthropic/claude-sonnet-5";
+const ENABLED_FLAGS: ServerFeatureFlags = {
+  configured: true, evaluate: async () => true, onFlagChange: () => vi.fn(), shutdown: async () => undefined,
+};
 
 describe("funded AI upstream preference", () => {
   let db: PlatformDB;
@@ -22,7 +26,7 @@ describe("funded AI upstream preference", () => {
     await destroyTestPlatformDb(db);
   });
 
-  function repository(probeReady = true) {
+  function repository(probeReady = true, featureFlags = ENABLED_FLAGS) {
     const observeBedrock = async () => ({
       ready: probeReady,
       checkedAt: NOW.toISOString(),
@@ -40,6 +44,7 @@ describe("funded AI upstream preference", () => {
         validThrough: VALID_THROUGH,
       },
       readCachedBedrock: observeBedrock,
+      featureFlags,
     });
   }
 
@@ -79,6 +84,27 @@ describe("funded AI upstream preference", () => {
       updatedAt: null,
       validThrough: VALID_THROUGH,
     });
+  });
+
+  it("gates discovery, writes and existing Bedrock selections on the live flag", async () => {
+    let flag: boolean | undefined;
+    const evaluate = vi.fn(async () => flag);
+    const repo = repository(true, { configured: true, evaluate, onFlagChange: () => vi.fn(), shutdown: async () => undefined });
+    const ownerId = "user_nima";
+    const request = { ownerId, actorOwnerId: ownerId, idempotencyKey: "runtime_switch",
+      expectedRevision: 0, selectedUpstream: "aws_bedrock" as const };
+    await expect(repo.getPreference(ownerId)).resolves.toBeNull();
+    await expect(repo.setPreference(request)).rejects.toMatchObject({ code: "not_found" });
+    flag = true;
+    await repo.setPreference(request);
+    const selection = await repo.resolveUpstream({ ownerId, modelId: MODEL_ID });
+    expect(selection.upstream).toBe("aws_bedrock");
+    expect(evaluate).toHaveBeenCalledWith("funded-ai-bedrock-upstream", { distinctId: ownerId });
+    flag = false;
+    await expect(repo.getEntitledBedrockModelIds(ownerId)).resolves.toEqual([]);
+    await expect(repo.getPreferenceView(ownerId)).resolves.toBeNull();
+    await expect(repo.verifyUpstream({ ownerId, modelId: MODEL_ID, selection })).resolves.toBe(false);
+    await expect(repo.resolveUpstream({ ownerId, modelId: MODEL_ID })).resolves.toMatchObject({ upstream: "cloudflare" });
   });
 
   it("atomically updates the preference and its audit with optimistic concurrency", async () => {
@@ -155,6 +181,7 @@ describe("funded AI upstream preference", () => {
     let observedNow = NOW.getTime();
     const repo = createAiFundedUpstreamPreferenceRepository({
       db,
+      featureFlags: ENABLED_FLAGS,
       now: () => new Date(observedNow),
       selectionSecret: "upstream-selection-secret-for-tests-123",
       config: {
