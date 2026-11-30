@@ -2,8 +2,9 @@
  * A fuller sample factory for design review (`?ct-demo=1` in development, the
  * visual harness): a team with every status and a run in every stage.
  */
-import type { FactoryEmployee, FactoryStageRun } from "@matrix-os/contracts/factory/client";
-import { fixtureEmployee, fixtureMessage, fixtureRun, fixtureSeed, fixtureTime, fixtureUsage, type FixtureRunRecord } from "./fixture-data.js";
+import type { FactoryEmployee, FactoryStageRun, LinkedAccountsResponse } from "@matrix-os/contracts/factory/client";
+import { productScales } from "@matrix-os/brand/tokens";
+import { fixtureEmployee, fixtureLinkedAccounts, fixtureLinkedPerson, fixtureMessage, fixtureRun, fixtureSeed, fixtureTime, fixtureUsage, type FixtureRunRecord } from "./fixture-data.js";
 
 function stage(id: string, runId: string, kind: "implement" | "review" | "checks" | "ship", employee: FactoryEmployee | null, overrides: Partial<FactoryStageRun> = {}): FactoryStageRun {
   return {
@@ -24,8 +25,17 @@ function record(run: FixtureRunRecord["run"], stages: FactoryStageRun[], message
 export function fixtureDemoSeed(): { employees: FactoryEmployee[]; runs: FixtureRunRecord[] } {
   const base = fixtureSeed();
   const [ada, lin, rex] = base.employees as [FactoryEmployee, FactoryEmployee, FactoryEmployee];
-  const busyRex = { ...rex, status: "busy" as const, currentStageRunId: "stg_demo39r" };
-  const kai = fixtureEmployee({ id: "emp_fixturekai", name: "Kai", runtimeSlot: "factory-kai", accessSource: "matrix_ai", status: "busy", currentStageRunId: "stg_demo38c" });
+  const busyRex: FactoryEmployee = {
+    ...rex, status: "busy", currentStageRunId: "stg_demo39r", title: "Staff reviewer", signatureStyle: "name_title",
+    bio: "Reads every diff twice. Insists on tests for every bug fix and on small, reviewable pull requests.",
+    avatar: { kind: "uploaded", etag: DEMO_AVATAR_ETAG, slackReady: true },
+  };
+  const titledAda: FactoryEmployee = { ...ada, title: "Senior engineer", bio: "Builds features end to end, from the card to a merged pull request." };
+  const titledLin: FactoryEmployee = { ...lin, signatureStyle: "name" };
+  const kai = fixtureEmployee({
+    id: "emp_fixturekai", name: "Kai", runtimeSlot: "factory-kai", accessSource: "matrix_ai", status: "busy", currentStageRunId: "stg_demo38c",
+    title: "Release engineer", avatar: { kind: "uploaded", etag: DEMO_AVATAR_ETAG_PENDING, slackReady: false },
+  });
   const noor = fixtureEmployee({ id: "emp_fixturenoor", name: "Noor", runtimeSlot: "factory-noor", status: "unreachable", roles: [{ roleId: "reviewer", roleVersion: 2 }] });
   const iris = fixtureEmployee({ id: "emp_fixtureiris", name: "Iris", runtimeSlot: "factory-iris", status: "ready", accessSource: "matrix_ai" });
   const [implementing, atShip, merged] = base.runs as [FixtureRunRecord, FixtureRunRecord, FixtureRunRecord];
@@ -56,5 +66,32 @@ export function fixtureDemoSeed(): { employees: FactoryEmployee[]; runs: Fixture
     record(fixtureRun({ id: "run_demo28", taskId: "task_demo28", taskKey: "MOS-28", title: "Mobile notification grouping", status: "done", currentStage: null, outcome: "merged_rework", prNumber: 3742, prState: "merged", createdAt: fixtureTime(-1400), finishedAt: fixtureTime(-1200), usage: fixtureUsage({ costUsd: 7.3, costBasis: "api_equivalent", inputTokens: 2_100_000 }) }), []),
     record(fixtureRun({ id: "run_demo27", taskId: "task_demo27", taskKey: "MOS-27", title: "Spike: OpenCode idle signal", status: "failed", currentStage: null, outcome: "failed", failureCode: "stalled", createdAt: fixtureTime(-1600), finishedAt: fixtureTime(-1500) }), []),
   ];
-  return { employees: [ada, lin, busyRex, kai, noor, iris], runs };
+  return { employees: [titledAda, titledLin, busyRex, kai, noor, iris], runs };
+}
+
+/** Demo avatars stand in for uploaded images: the first is synced for Slack, the second is not yet. */
+export const DEMO_AVATAR_ETAG = "d3a0a7a2c0ffee00d3a0a7a2c0ffee00";
+export const DEMO_AVATAR_ETAG_PENDING = "0badc0de0badc0de0badc0de0badc0de";
+
+/** A small portrait-like image for the demo's uploaded avatars, in brand hues. */
+export function demoAvatarImage(etag: string): Blob {
+  const [back, front] = etag === DEMO_AVATAR_ETAG
+    ? [productScales.blue[300], productScales.blue[800]]
+    : [productScales.gold[300], productScales.coral[800]];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${back}"/>`
+    + `<circle cx="32" cy="26" r="12" fill="${front}"/><path d="M10 64c2-14 11-21 22-21s20 7 22 21z" fill="${front}"/></svg>`;
+  return new Blob([svg], { type: "image/svg+xml" });
+}
+
+/** Linked accounts for design review: every Slack, Linear and GitHub status appears once. */
+export function demoLinkedAccounts(role: "owner" | "member"): LinkedAccountsResponse {
+  const base = fixtureLinkedAccounts(role);
+  const owner = role === "owner";
+  return {
+    ...base,
+    people: [
+      ...base.people,
+      fixtureLinkedPerson({ userId: "user_omid", name: "Omid", canEdit: owner, slack: { status: "unknown" }, linear: { status: "not_connected", displayName: null }, github: { status: "unknown", login: "omid-dev" } }),
+    ],
+  };
 }
