@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FACTORY_LIMITS, parseFactoryRelayMessage, utf8Bytes } from "@matrix-os/contracts/factory";
+import { FACTORY_LIMITS, newFactoryId, parseFactoryRelayMessage, utf8Bytes } from "@matrix-os/contracts/factory";
 import { buildStageDispatch } from "../../../../packages/gateway/src/factory/coordinator/dispatch.js";
 import { FactoryRepository } from "../../../../packages/gateway/src/factory/store/repository.js";
 import { repairIdleRun } from "../../../../packages/gateway/src/factory/coordinator/startup.js";
@@ -100,6 +100,17 @@ describe("stage engine recovery (default factory)", () => {
     expect(questions).toHaveLength(1);
     expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
     expect((await fx.store.getRun(run.id))!.status).toBe("waiting_human");
+  });
+
+  // Fault: a stage reply dropped its replyTo, so an answer to a GitHub comment never went back to GitHub.
+  it("passes a stage reply's replyTo to the thread port", async () => {
+    const stage = await activeStage((await startRun()).id);
+    await fx.emit(stage.id, { kind: "accepted" });
+    await fx.emit(stage.id, { kind: "started", terminalRef: null });
+    const post = vi.spyOn(fx.ctx.threads, "postFactoryMessage");
+    const replyTo = newFactoryId("msg");
+    await fx.emit(stage.id, { kind: "reply", body: "Fixed the login page.", replyTo });
+    expect(post).toHaveBeenCalledWith(expect.any(String), "Fixed the login page.", expect.objectContaining({ replyToMessageId: replyTo }));
   });
 
   // Fault: an answer sent while the employee computer was unreachable was lost for good.
