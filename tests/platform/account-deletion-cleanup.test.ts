@@ -10,6 +10,7 @@ import { assertDeletionOwnershipSafe, eraseOwnerPlatformData } from '../../packa
 import { bootstrapSlackDatabase, type SlackDatabase } from '../../packages/platform/src/slack/database.js';
 import { SlackRepository } from '../../packages/platform/src/slack/repository.js';
 import { migratePlatformFactorySchema } from '../../packages/platform/src/factory/database.js';
+import { bootstrapFactoryLinearDatabase } from '../../packages/platform/src/factory/linear/database.js';
 
 async function fixture() {
   const instance = await createTestPGlite();
@@ -109,6 +110,19 @@ describe('account deletion Slack identity cleanup', () => {
       }
       await eraseOwnerPlatformData(db, 'user_owner');
       const rows = await sql<{ owner_id: string }>`SELECT owner_id FROM factory_employee_avatars`.execute(db.kysely);
+      expect(rows.rows.map((row) => row.owner_id)).toEqual(['user_other']);
+    } finally { await db.destroy(); }
+  });
+  // Fault detected: account deletion left the owner's Linear installation and sealed tokens behind.
+  it('erases only the deleted owner factory Linear data', async () => {
+    const db = await fixture();
+    try {
+      await bootstrapFactoryLinearDatabase(db.kysely as never);
+      for (const owner of ['user_owner', 'user_other']) {
+        await sql`INSERT INTO factory_linear_oauth_states (hash, owner_id, expires_at) VALUES (${owner.padEnd(64, 'h')}, ${owner}, now())`.execute(db.kysely);
+      }
+      await eraseOwnerPlatformData(db, 'user_owner');
+      const rows = await sql<{ owner_id: string }>`SELECT owner_id FROM factory_linear_oauth_states`.execute(db.kysely);
       expect(rows.rows.map((row) => row.owner_id)).toEqual(['user_other']);
     } finally { await db.destroy(); }
   });
