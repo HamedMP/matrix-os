@@ -47,6 +47,32 @@ describe("Electron Desktop Control Tower adapter", () => {
     expect(tab).toMatchObject({ kind: "work", workRoute: "chat", chatView: "draft" });
   });
 
+  // Fault detected: with an employee's computer selected, Open Chat / Edit in Chat opened the
+  // draft on the employee computer, whose Chat cannot change the main computer's factory.
+  it("switches to the main computer before opening the Chat draft", async () => {
+    await signedIn();
+    const selectRuntime = vi.fn(async (slot: string) => { useConnection.setState({ runtimeSlot: slot }); });
+    useConnection.setState({ runtimeSlot: "factory-ada", selectRuntime });
+    render(<DesktopControlTower />);
+    act(() => { captured.props!.onOpenChat!("Change the engineer role: "); });
+    await waitFor(() => expect(useDesktopCompanyDriveChatDraft.getState().request).toMatchObject({ text: "Change the engineer role: " }));
+    expect(selectRuntime).toHaveBeenCalledWith("primary");
+    expect(JSON.parse(useDesktopCompanyDriveChatDraft.getState().request!.identity)[2]).toBe("primary");
+  });
+
+  it("opens no Chat draft when switching to the main computer fails", async () => {
+    await signedIn();
+    const selectRuntime = vi.fn(async () => { throw new Error("switch failed"); });
+    useConnection.setState({ runtimeSlot: "factory-ada", selectRuntime });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<DesktopControlTower />);
+    act(() => { captured.props!.onOpenChat!("Change the engineer role: "); });
+    await waitFor(() => expect(selectRuntime).toHaveBeenCalledWith("primary"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useDesktopCompanyDriveChatDraft.getState().request).toBeNull();
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "work" && tab.workRoute === "chat")).toBe(false);
+  });
+
   it("Open card opens the run's card chat conversation", async () => {
     await signedIn();
     render(<DesktopControlTower />);
