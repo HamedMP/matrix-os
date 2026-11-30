@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FactoryRun } from "@matrix-os/contracts/factory/client";
+import type { ControlTowerClient, ListRunsQuery } from "../../../packages/ui/src/control-tower/client";
+import { createFixtureControlTowerClient } from "../../../packages/ui/src/control-tower/fixture-client";
+import { fixtureMessage, fixtureRun } from "../../../packages/ui/src/control-tower/fixture-data";
+import { useControlTower } from "../../../packages/ui/src/control-tower/use-control-tower";
+import { useThread } from "../../../packages/ui/src/control-tower/use-thread";
+
+afterEach(cleanup);
+
+const THREAD = "thr_paging01";
+
+describe("useThread paging", () => {
+  // Fault detected: a thread longer than one page opened at its oldest messages and never showed the newest ones.
+  it("follows nextAfterSeq so the newest messages are shown", async () => {
+    const client = createFixtureControlTowerClient();
+    const all = Array.from({ length: 450 }, (_, index) => fixtureMessage(THREAD, index + 1, { id: `msg_paging${index + 1}`, body: `m${index + 1}` }));
+    const listMessages = vi.spyOn(client, "listMessages").mockImplementation(async (_target, afterSeq = 0) => {
+      const page = all.filter((message) => message.seq > afterSeq).slice(0, 200);
+      return { messages: page, nextAfterSeq: page.length === 200 ? page.at(-1)!.seq : null };
+    });
+    const { result } = renderHook(() => useThread(client, { threadId: THREAD }));
+    await waitFor(() => expect(result.current.messages.at(-1)?.seq).toBe(450));
+    expect(listMessages.mock.calls.map((call) => call[1])).toEqual([undefined, 200, 400]);
+    expect(result.current.messages[0]!.seq).toBe(1);
+  });
+});
+
+describe("useControlTower run paging", () => {
+  // Fault detected: an older run waiting for review dropped off the board once 100 newer runs existed.
+  it("loads every active run even when the newest page is full of finished runs", async () => {
+    const client = createFixtureControlTowerClient() as ControlTowerClient;
+    const finished: FactoryRun[] = Array.from({ length: 100 }, (_, index) => fixtureRun({
+      id: `run_done${String(index).padStart(4, "0")}`, status: "done", finishedAt: "2026-11-29T10:00:00.000Z",
+    }));
+    const waiting = fixtureRun({ id: "run_waitingold1", status: "running", currentStage: "review" });
+    const activePages: Record<string, { runs: FactoryRun[]; nextCursor: string | null }> = {
+      first: { runs: [fixtureRun({ id: "run_active0001", status: "running", currentStage: "implement" })], nextCursor: "c1" },
+      c1: { runs: [waiting], nextCursor: null },
+    };
+    const listRuns = vi.spyOn(client, "listRuns").mockImplementation(async (query: ListRunsQuery = {}) => {
+      if (query.active === "true") return activePages[query.cursor ?? "first"]!;
+      return { runs: finished, nextCursor: "older" };
+    });
+    const { result } = renderHook(() => useControlTower(client, null));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const ids = result.current.data!.runs.map((run) => run.id);
+    expect(ids).toContain("run_waitingold1");
+    expect(ids).toContain("run_active0001");
+    expect(ids).toContain("run_done0000");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(listRuns).toHaveBeenCalledWith(expect.objectContaining({ cursor: "c1" }));
+  });
+});
