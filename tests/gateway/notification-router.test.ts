@@ -57,10 +57,10 @@ describe("canonical attention delivery", () => {
   });
   afterEach(async () => { stream?.shutdown(); await router?.close(); await cleanup?.(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-  async function startRun(requestOwner = owner) {
-    const { snapshot } = createCanonicalChatFixture("running");
+  async function startRun(requestOwner = owner, state: "running" | "accepted" = "running") {
+    const { snapshot } = createCanonicalChatFixture(state);
     const chatId = snapshot.chat.id;
-    await repository.create(requestOwner, { id: chatId, clientRequestId: "req_notification", title: "Private chat title" });
+    await repository.create(requestOwner, { id: chatId, clientRequestId: `req_notification_${state}`, title: "Private chat title" });
     const { startedAt: _startedAt, ...run } = snapshot.runs[0]!;
     await repository.admitTurn(requestOwner, { chatId, baseRevision: 0, message: snapshot.messages[0]!,
       turn: { ...snapshot.turns[0]!, status: "accepted" }, run: { ...run, status: "accepted" } });
@@ -123,6 +123,21 @@ describe("canonical attention delivery", () => {
     await router.tick();
     expect(send).not.toHaveBeenCalled();
     expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+  });
+
+  it("persists a queued reply through a temporary preferences failure without spending a push attempt", async () => {
+    preferences.mockRejectedValue(new Error("storage temporarily unavailable"));
+    await expect(completeReply()).resolves.toMatchObject({ runId: expect.any(String) });
+    now += 60_000;
+    await router.tick();
+    expect(await db.selectFrom("notification_events").select(["state", "push_attempts"]).execute())
+      .toEqual([{ state: "open", push_attempts: 0 }]);
+    expect(await db.selectFrom("notification_attempts").select("id").execute()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    preferences.mockResolvedValue(DEFAULT_NOTIFICATION_PREFERENCES);
+    now += 30_000;
+    await router.tick();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("never backfills a terminal reply if the gateway stopped before the event was queued", async () => {
@@ -491,6 +506,11 @@ describe("canonical attention delivery", () => {
   it.runIf(!!process.env.MATRIX_TEST_POSTGRES_URL)("persists the 1,001st approval when the synchronous enqueue burst fills the bounded queue", async () => {
     stream.shutdown();
     const ids = await request();
+    const overflowRun = await startRun(owner, "accepted");
+    await repository.finishRun(owner, { ...overflowRun.ids, outcome: "failed", completedAt: new Date(now).toISOString() });
+    const terminal = toOutbox(await repository.kysely.selectFrom("chat_outbox").selectAll()
+      .where("event_type", "=", "run.failed").executeTakeFirstOrThrow());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     for (let batch = 0; batch < 20; batch++) {
       await repository.appendRunActivities(owner, ids.chatId, ids.runId, Array.from({ length: 50 }, (_, offset) => {
         const index = batch * 50 + offset;
@@ -507,9 +527,12 @@ describe("canonical attention delivery", () => {
     });
     expect(events).toHaveLength(1001);
     for (const event of events) router.onChatEvent({ owner, event });
+    router.onChatEvent({ owner, event: terminal });
+    router.onChatEvent({ owner, event: terminal });
     await router.flush(); await router.reconcile();
     const records = await db.selectFrom("notification_events").select(["id", "dedupe_key"]).execute();
     expect(records).toHaveLength(1001);
+    expect(warn).toHaveBeenCalledExactlyOnceWith("[notifications] Terminal events dropped while queue is full", { dropped: 2 });
     expect(new Set(records.map(row => row.dedupe_key)).size).toBe(1001);
     const last = records.find(row => row.dedupe_key.endsWith(":approval_burst_999"))!;
     // Isolate the overflow request's delivery after proving every source row was retained.

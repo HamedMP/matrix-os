@@ -274,6 +274,8 @@ A7 implementation notes (ENG-453):
 A8 implementation notes (ENG-453):
 
 - Owner notification schema v5 adds terminal kinds and the run's own assistant message sequence. Canonical reply eligibility reads that committed sequence and the owner's shared cursor. A successful run without an assistant reply stays quiet. A failure without an assistant message has no read sequence and remains eligible until expiry, subject to the failure switch, mute and phone policy.
+- A failed assistant message counts as read when a focused surface receives it with its matching failed run. Pending drafts and partial output from a stopped run stay outside the acknowledgement. The shared server and Web/Electron read paths and the Native Mobile hook implement the same check, so the corresponding client builds are required for automatic failure-read suppression on those surfaces.
+- The scheduler journals replies and failures before preference evaluation. A temporary preference failure postpones eligibility without consuming a transport attempt. The bounded queue logs only an aggregate terminal drop count.
 - Completion switches canonical coding-agent reply and failure delivery to the router. Standalone threads retain their A6 path until A9. A committed terminal event also resolves open approvals and questions for that run. Claim fencing preserves a read or answer that arrives during transport.
 - Reply transport uses chat-scoped collapse, default generic copy, opt-in committed assistant text, and the existing phone-capacity deferral. The cross-run reply summary described under Failure modes remains deferred pending a payload and tap contract.
 

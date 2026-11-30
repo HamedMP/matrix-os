@@ -26,8 +26,16 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   let closed = false, storageOpen = true, closing: Promise<void> | undefined;
   let worker: Promise<void> | undefined, ticking: Promise<void> | undefined, reconciling: Promise<void> | undefined;
   let overflow = false;
+  let droppedTerminalEvents = 0, nextDropReportAt = 0;
   const timers: ReturnType<typeof setInterval>[] = []; // Exactly three, cleared on close.
   const warn = (error: unknown) => (options.logger ?? console).warn(`[notifications] Delivery unavailable: ${error instanceof Error ? error.name : "UnknownError"}`);
+
+  function reportTerminalDrops() {
+    if (!droppedTerminalEvents || now() < nextDropReportAt) return;
+    (options.logger ?? console).warn("[notifications] Terminal events dropped while queue is full", { dropped: droppedTerminalEvents });
+    droppedTerminalEvents = 0;
+    nextDropReportAt = now() + 60_000;
+  }
 
   async function ingest(work?: Work) {
     if (work) {
@@ -37,8 +45,8 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         const kind = work.eventType === "run.completed" ? "reply_finished" : "run_failed";
         const run = await runSource(work.chatId, work.runId, kind);
         if (!run || closed) return;
-        const preferences = await options.preferences();
-        await repository.insert(run, runDeliveryTime(run.createdAt, preferences));
+        // The first claim evaluates policy and schedules the actual deadline. A settings read cannot lose the committed alert.
+        await repository.insert(run, run.createdAt.getTime());
         await resolveChatNotifications(options.db, options.ownerId, work.chatId, now());
         return;
       }
@@ -54,7 +62,11 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     worker = (async () => {
       while (queue.length && !closed) await ingest(queue.shift());
       if (overflow && !closed) { overflow = false; await ingest(); }
-    })().finally(() => { worker = undefined; if (queue.length && !closed) void flush().catch(warn); });
+    })().finally(() => {
+      worker = undefined;
+      reportTerminalDrops();
+      if (queue.length && !closed) void flush().catch(warn);
+    });
     return worker;
   }
   const onChatEvent: ChatOutboxSink = ({ owner, event }) => {
@@ -81,6 +93,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       ...(event.eventType === "interaction.resolved" && typeof interactionId === "string" && interactionId.length <= 160 ? { interactionId } : {}) };
     if (queue.length < 1000) queue.push(work);
     else if (event.eventType === "run.completed" || event.eventType === "run.failed") {
+      droppedTerminalEvents = Math.min(droppedTerminalEvents + 1, Number.MAX_SAFE_INTEGER);
       overflow = true;
       return;
     }
@@ -93,7 +106,11 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   async function deliver(event: NotificationEvent) {
     if (!enabled()) return;
     try {
-      const preferences = await options.preferences();
+      const preferences = await options.preferences().catch((error: unknown) => {
+        if (!isTerminalNotification(event.kind)) throw error;
+        warn(error);
+        throw new NotificationDeferredError(now() + 30_000);
+      });
       const enabledKind = event.kind === "reply_finished" ? preferences.events.replyFinished
         : event.kind === "run_failed" ? preferences.events.runFailed : preferences.events[event.kind];
       if (!enabledKind || preferences.phone.mode === "never") {
@@ -123,6 +140,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     }
   }
   function tick(): Promise<void> {
+    reportTerminalDrops();
     if (ticking) return ticking;
     if (!enabled()) return Promise.resolve();
     ticking = (async () => {
