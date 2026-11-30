@@ -5,11 +5,23 @@
  * - The coordinator's GitHub reader: merged vs closed vs open, combined checks,
  *   a deadline on every call, and provider failures mapped to `github_unavailable`.
  */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { Kysely } from "kysely";
 import { describe, expect, it } from "vitest";
 import { FactoryError } from "@matrix-os/contracts/factory";
 import { isLocalTerminalAgentRoute } from "../../../../packages/gateway/src/terminal-agent/local-token.js";
 import { createFactoryGithubReader } from "../../../../packages/gateway/src/server/factory-github-reader.js";
 import type { FactoryGithubTokens } from "../../../../packages/gateway/src/factory/runner/github-api.js";
+import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
+import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../../../../packages/gateway/src/project-tasks/database.js";
+import { ProjectTaskRepository } from "../../../../packages/gateway/src/project-tasks/repository.js";
+import { bootstrapFactoryDatabase, type FactoryDatabase } from "../../../../packages/gateway/src/factory/store/database.js";
+import { FactoryRepository } from "../../../../packages/gateway/src/factory/store/repository.js";
+import { createFactoryWiring } from "../../../../packages/gateway/src/server/factory-services.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../../packages/gateway/src/request-principal.js";
 
 const SHA = "b".repeat(40);
 const tokens: FactoryGithubTokens = {
@@ -139,5 +151,33 @@ describe("coordinator GitHub reader", () => {
     expect(await read(101, [runs(100), [run("e2e", "failure")]])).toMatchObject({ checks: "failure", checksSummary: "Failing checks: e2e" });
     expect(await read(101, [runs(100), [run("e2e")]])).toMatchObject({ checks: "success" });
     expect(await read(600, Array.from({ length: 5 }, () => runs(100)))).toMatchObject({ checks: "pending" });
+  });
+});
+
+describe("coordinator status without platform access", () => {
+  // Fault: a main computer that could not fetch its factory secrets reports the factory as available without asking the platform.
+  it("answers factory_unavailable outside local test mode when platform access is missing", async () => {
+    const db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
+    await bootstrapProjectTaskDatabase(db as unknown as Kysely<ProjectTaskDatabase>);
+    await bootstrapFactoryDatabase(db);
+    const home = await mkdtemp(join(tmpdir(), "factory-no-platform-"));
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "user_owner"); await next(); });
+    const wiring = createFactoryWiring();
+    try {
+      await wiring.start({
+        app, homePath: home, env: { NODE_ENV: "production" }, ownerId: "user_owner", store: new FactoryRepository(db), db,
+        projectTasks: new ProjectTaskRepository(db as unknown as Kysely<ProjectTaskDatabase>),
+        projects: { async getProject(slug) { return { ok: true as const, project: { id: slug, slug } }; } },
+        taskService: null, chatRepository: null, terminalAgents: null,
+        terminalRuntime: { listWorkspaces: async () => [], terminateTab: async () => undefined },
+      });
+      const status = await app.request("/api/factory/status");
+      expect(await status.json()).toMatchObject({ available: false, code: "factory_unavailable", role: "owner" });
+    } finally {
+      await wiring.close();
+      await db.destroy();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
