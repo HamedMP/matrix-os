@@ -38,8 +38,9 @@ SSH. The existing endpoints do not cover it:
    in the internal Clerk org (`MATRIX_INTERNAL_CLERK_ORG_ID`) and a
    platform-stored fleet role. Every external secret stays on the platform.
 2. **Hamed's own app, shared with 2689** (decided by Hamed, 2026-11-30).
-   - The source lives in the repo at `apps/fleet-admin/`. It is not in
-     `home/apps`, so it never ships to customers.
+   - The source lives in its own private repo, proposed
+     `FinnaAI/matrix-fleet-admin` (decided by Hamed, 2026-11-30). It never
+     ships in a host bundle.
    - It is installed onto Hamed's Matrix computer, and Hamed shares it with the
      internal org using collaborative app sharing.
    - The app declares a new 2689 platform capability, `fleet_admin.v1`. An
@@ -153,7 +154,8 @@ no unbounded scroll.
 5. **Audit.** All actions with filters for actor, action, target and status.
    Owners see every actor; other roles see their own actions.
 6. **Team.** Owners only: current grants, plus grant and revoke. It also lists
-   approved app builds, with approve and revoke for a build digest (§8.1).
+   app builds as read-only, with a link to the platform-served approval page
+   (§8.1). Approval never happens inside the app.
 7. **Action form (inside the app).** Collects the action's inputs, a typed
    reason code and a free text reason (1 to 500 characters), then calls
    prepare.
@@ -225,7 +227,7 @@ validated before it is returned.
 | `user.ban` / `user.unban` | `{ clerkUserId }` | owner, step-up, typed handle | Clerk `POST /v1/users/{id}/ban` or `/unban`. |
 | `free.invite_add` / `free.invite_remove` | `{ clerkUserId }` | operator | Reuses `addFreeTierInvite` and `removeFreeTierInvite` (`packages/platform/src/free-tier/invites.ts:50-80`). |
 | `staff.grant` / `staff.revoke` | `{ clerkUserId, role }` | owner, step-up | The target must be a current internal-org member and not a guest. The last active owner cannot be revoked. |
-| `app.approve_build` / `app.revoke_build` | `{ ownerClerkUserId, appId, buildId }` | owner, step-up | Allows or stops one exact build digest of an app declaring `fleet_admin.v1` (§8.1). The app's owner must hold an active `owner` grant. |
+| `app.approve_build` / `app.revoke_build` | `{ ownerClerkUserId, appId, buildId }` | owner, step-up | Allows or stops one exact build digest of an app declaring `fleet_admin.v1` (§8.1). The app's owner must hold an active `owner` grant. Accepted only from the platform-served approval page (app context `platform_page`), never from the app. |
 
 Every action also carries `reasonCode` (an enum: `customer_request`,
 `support_incident`, `billing_error`, `abuse`, `capacity`, `maintenance`,
@@ -269,7 +271,7 @@ fleet_admin_actions (                      -- action state machine
   actor_clerk_user_id TEXT NOT NULL, actor_role TEXT NOT NULL,
   idempotency_key UUID,                    -- set at execute
   type TEXT NOT NULL, target_kind TEXT NOT NULL CHECK (target_kind IN ('machine','user','grant','app_build')),
-  app_context JSONB NOT NULL,              -- {kind:'shared',scopeId,buildId,launchId} | {kind:'owner',appId,buildId}
+  app_context JSONB NOT NULL,              -- {kind:'shared',scopeId,buildId,launchId} | {kind:'owner',appId,buildId} | {kind:'platform_page'}
   target_id TEXT NOT NULL, target_owner_clerk_user_id TEXT,  -- NULL after redaction
   reason_code TEXT NOT NULL, reason TEXT NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
   params JSONB NOT NULL CHECK (octet_length(params::text) <= 4096),
@@ -290,8 +292,10 @@ fleet_admin_action_events (                -- append-only audit
   actor_clerk_user_id TEXT NOT NULL, type TEXT NOT NULL, target_id TEXT NOT NULL,
   target_owner_clerk_user_id TEXT,
   status TEXT NOT NULL, result_code TEXT, external_ref TEXT, at TIMESTAMPTZ NOT NULL)
-  -- BEFORE UPDATE/DELETE trigger raises, except an UPDATE that only sets
-  -- target_owner_clerk_user_id to NULL (account-deletion redaction).
+  redacted_at TIMESTAMPTZ
+  -- BEFORE UPDATE/DELETE trigger raises, except the account-deletion
+  -- redaction UPDATE (see below), which may only set redacted_at and
+  -- overwrite identifying columns with redacted values.
 
 fleet_admin_app_builds (                   -- builds allowed to carry fleet_admin.v1
   owner_clerk_user_id TEXT NOT NULL, app_id TEXT NOT NULL,
@@ -327,9 +331,29 @@ fleet_vm_samples (
 - The audit log is the events table. The trigger makes it append-only at the
   database level.
 - **Account deletion** (`packages/platform/src/account-deletion/cleanup-data.ts:195-205`)
-  gains one step: set `target_owner_clerk_user_id = NULL` on both tables for
-  the deleted owner. Rows are kept, because they record staff actions and
-  money movements. Grants for a deleted staff user are revoked.
+  gains one redaction step, run in the deletion transaction. Customer
+  identifiers can appear in six places, and every one is cleared.
+  - On `fleet_admin_actions` and `fleet_admin_action_events` rows whose
+    `target_owner_clerk_user_id` or user-kind `target_id` is the deleted owner:
+    - `target_owner_clerk_user_id` becomes `NULL`;
+    - `target_id` becomes `redacted:` plus an HMAC of the old id;
+    - `params` and `summary` become `{"redacted":true}`;
+    - `external_ref` is kept, because a Stripe refund or credit id is not a
+      Clerk identity and is needed for reconciliation;
+    - `amount_minor`, `currency`, `type`, `status`, the actor and the times
+      are kept;
+    - `redacted_at` is set.
+  - The trigger allows exactly this UPDATE shape and refuses any other: the
+    old row is not yet redacted, the new row has `redacted_at` set, and the
+    only changed columns are those listed above.
+  - `fleet_admin_detail_views` rows for the owner's machines are deleted.
+  - `fleet_admin_app_builds` and `fleet_admin_grants` rows owned by a deleted
+    staff user are revoked.
+  - Keeping redacted rows keeps the money and staff-action trail without the
+    customer's identity.
+  - Action payloads hold a customer id only in `target_id`,
+    `target_owner_clerk_user_id`, `params` and `summary`. A schema test pins
+    that list, so a new field cannot add an unredacted copy.
 - **No metrics table for Hetzner.** Hetzner keeps per-server metrics; we read
   them on demand.
 
@@ -368,7 +392,13 @@ Hypervisor process's `/proc/<pid>/stat`, or from the VM's cgroup `cpu.stat`.
 PR 2 confirms which one hostd's process model exposes. The platform client
 gains `metrics(signal)`, next to `capacity` in
 `packages/platform/src/substrates/hostd-client.ts:240-242`, with a 10 s timeout
-and a 64 KiB response limit (`packages/platform/src/substrates/hostd-client.ts:38-48`).
+and a 1 MiB response limit, passed as the per-call `responseLimit`
+(`packages/platform/src/substrates/hostd-client.ts:159`, `:181`), as the VM
+inventory call already does with 4 MiB
+(`packages/platform/src/substrates/hostd-client.ts:51`, `:206`). The default
+64 KiB cannot hold 512 VM samples. At most 512 VMs of about 300 bytes each is
+about 150 KiB. A test builds the largest allowed response (512 VMs with
+maximum-length ids) and asserts the client accepts it.
 
 **Decision: sampled table, not live fan-out.** The overview and lists read only
 from Postgres. Live hostd is called only for one VM's `live` panel, with
@@ -380,9 +410,13 @@ sleeper (`packages/platform/src/substrates/metal-runtime.ts:217`):
 
 - It runs every 60 s while holding `pg_try_advisory_lock`, so only one
   instance samples.
-- It calls each `active` or `draining` host from `listActive`
-  (`packages/platform/src/substrates/metal-hosts-repository.ts:158`), with a
-  concurrency of 4 and a 30 s pass budget.
+- It calls each `active` or `draining` host, with a concurrency of 4 and a
+  30 s pass budget. Hosts come from a new repository method,
+  `listSampleable()`, which reads `status IN ('active','draining')`.
+  `listActive` stays placement-only (`status = 'active'`,
+  `packages/platform/src/substrates/metal-hosts-repository.ts:158-164`), so
+  draining hosts keep reporting while their VMs run, without becoming
+  placement targets.
 - It writes host rows every tick and VM rows every 5th tick.
 - A host that fails is recorded as missing. The UI marks a host stale after
   3 minutes without a sample.
@@ -646,37 +680,122 @@ browser session or a device sync JWT
      embed-request authorizer already distinguishes main-frame requests.
    - Electron attaches the device bearer, as it does for collaboration paths.
 
-#### Where the source lives and how updates reach Hamed's computer
+#### Where the source lives: install an app from a git repo (decided by Hamed, 2026-11-30)
 
-Recommended: **in the repo, at `apps/fleet-admin/`.**
+The fleet-admin source lives in a private repo in the FinnaAI GitHub org,
+proposed name **`FinnaAI/matrix-fleet-admin`**. Creating the repo is an
+outward action that **Hamed approves** before PR 6. This is the first use of a
+general path: install a React app into Matrix from a git repo. v1 builds only
+what fleet-admin needs; §18 lists the generic importer as deferred.
 
-- It is a Vite app with `matrix.json` (runtime `vite`, `platformCapabilities`),
-  tests and react-doctor in CI.
-- It is installed onto Hamed's computer, not authored there.
+**What exists to reuse**
 
-Update flow:
+- The gateway already creates a project by cloning a GitHub repo into
+  `~/projects/<slug>`. It uses the owner's Matrix-managed GitHub SSH key with a
+  locked-down git environment (`GIT_ALLOW_PROTOCOL=ssh`, no prompts, no global
+  config), and refuses until GitHub SSH is verified
+  (`packages/gateway/src/project-manager.ts:600-650`,
+  `packages/gateway/src/workspace-routes.ts:439`).
+- App manifests (`matrix.json`) are validated by `AppManifestSchema`, which
+  already accepts the 2689 `collaboration` declaration
+  (`packages/gateway/src/app-runtime/manifest-schema.ts:34-86`).
+- Vite builds run through `BuildOrchestrator`
+  (`packages/gateway/src/app-runtime/build-orchestrator.ts:45`).
+  `installVerifiedApp` with its trust gate exists, but no HTTP route mounts it
+  (`packages/gateway/src/app-runtime/install-flow.ts:1-18`,
+  `packages/gateway/src/app-runtime/install-flow.ts:266`).
 
-1. A PR merges to `main`.
-2. On his computer, Hamed (or his agent) runs
-   `scripts/fleet-admin/install.sh <checkout>`. The script copies
-   `apps/fleet-admin` into `~/apps/fleet-admin` and triggers the gateway's
-   normal Vite build.
-3. The owner readiness check passes, and the share now points at the new
-   `buildId`.
-4. Until an owner approves the new digest in **Team, then Builds** (one
-   step-up click), the panel shows "Waiting for build approval" to everyone,
-   and the old build cannot be used because its launch build no longer
-   matches.
-5. After approval, viewers relaunch automatically.
+**Minimal repo contract (v1)**
 
-Why the repo and not authoring on his computer: the app drives money and
-destroy actions for staff, so its code gets PR review, Greptile and CI. Hamed
-can still prototype on his computer; a local edit is simply a new digest that
-needs his own approval before teammates can use it.
+- `matrix.json` at the repo root, passing `AppManifestSchema`, with:
+  - `runtime: "vite"`;
+  - `build.output: "dist"` and a `build.command`;
+  - a `slug`;
+  - the 2689 `collaboration` declaration, including
+    `platformCapabilities: ["fleet_admin.v1"]`;
+  - an icon file in the repo, referenced by a relative path.
+- A Vite and React single-page app whose built `dist/index.html` uses relative
+  asset paths and talks to Matrix only through `window.MatrixOS`.
+  - No server runtime.
+  - No network calls except bridge calls; the shared-app sandbox and CSP
+    enforce this already.
+- A `pnpm-lock.yaml`, installed with `--frozen-lockfile` and lifecycle scripts
+  off, inside the build sandbox.
+- No Next.js, no `runtime: "node"`, no monorepo layout in v1.
 
-Availability: guests load assets from Hamed's runtime, so the panel is down
-when his computer is offline (2689 FR-012). His computer must be a paid,
-non-sleeping runtime. A free metal runtime would sleep after an idle hour.
+**Install and update flow (owner-only)**
+
+1. **Clone once.** On his computer, Hamed creates a project from
+   `FinnaAI/matrix-fleet-admin` with the existing project-from-GitHub flow.
+   This uses his own GitHub access on that computer through the Matrix SSH
+   key; the platform never holds a GitHub token for it.
+2. **Install.** `matrix app install --project matrix-fleet-admin [--commit <sha>]`
+   calls a new owner-only gateway route,
+   `POST /api/apps/install-from-project`, with body `{ projectSlug, commit? }`
+   validated by Zod and `bodyLimit` 4 KiB. The route:
+   - resolves the project with `resolveWithinHome` and requires the commit to
+     be one already in the local repo (no fetch inside the route);
+   - exports that commit with `git archive <sha>`, so the install takes
+     tracked files at a fixed commit, never the working tree, into a staging
+     directory under `~/system/app-install-staging/` (TTL sweep, symlinks
+     refused);
+   - validates `matrix.json`, builds with `BuildOrchestrator`, and moves the
+     result into `~/apps/<slug>/` with an atomic rename;
+   - writes `~/apps/<slug>/.matrix-source.json` with
+     `{ repo, commit, installedAt }`.
+   - Only one install runs per slug, under the existing build lock.
+3. **Readiness and share.** The 2689 readiness check binds the new `buildId`.
+   The directory projection also carries `app_source_repo` and
+   `app_source_commit` from `.matrix-source.json`. These are informational and
+   come from the owner's computer; they are never authority.
+4. **Approve, outside the app.** Every admin route refuses an unapproved
+   build, including the panel's own Team screen. Approval therefore happens on
+   a **platform-served page**, `https://app.matrix-os.com/fleet-admin/builds`,
+   rendered by the platform the same way as its server-rendered auth pages
+   (`packages/platform/src/auth-pages.ts`). The page is not part of any app,
+   not served by any customer VPS, and does not depend on the old or new
+   build.
+   - It requires a Clerk browser session, non-guest internal-org membership,
+     an `owner` grant, the panel flag and step-up.
+   - It lists pending builds with repo, commit and `buildId`, and approves or
+     revokes through the same `app.approve_build` and `app.revoke_build`
+     action machinery (prepare, then execute, then audit), with the app
+     context `{ kind: 'platform_page' }`.
+   - Only this page may use that context, enforced by an exact route match.
+   - Until approval, admin requests from the app return `forbidden` and the
+     app shows "Waiting for build approval" with a link to the page.
+   - Electron Desktop opens the link in the browser.
+   - The operator bootstrap is for the very first build only; normal updates
+     never need it.
+5. **Update.** Hamed (or his agent) runs `git pull` in the project with his
+   own access, then repeats steps 2 to 4. Manual approval of every build is
+   decided (O2, Hamed, 2026-11-30).
+
+**How the app gets the API contract without sharing code**
+
+Recommended: **a generated, versioned JSON Schema file plus contract tests on
+both sides.** Rejected alternatives: a published npm package needs a release
+pipeline and an approval for each publish; hand-copied types drift.
+
+- This repo generates `packages/contracts/generated/fleet-admin.v1.schema.json`
+  from the Zod schemas with `z.toJSONSchema`. It covers every request,
+  response, action payload, error code and the exact-path table for
+  `fleet_admin.v1`.
+- A contract test here fails when the committed file differs from the
+  generated output, so every schema change is visible in review.
+- A breaking change requires a new capability version (`fleet_admin.v2`), and
+  both versions are served during migration.
+- The app repo vendors that file, pinned to a matrix-os commit and its
+  sha256, and generates its TypeScript types and runtime validators from it.
+- App CI fails when the vendored file's sha256 differs from the pinned
+  upstream file. matrix-os is public, so CI can read the file without
+  credentials.
+- The platform validates every request regardless, so drift fails closed with
+  `invalid_request`.
+
+**Availability.** Viewers load assets from Hamed's runtime, so the panel is
+down when his computer is offline (2689 FR-012). Hamed confirmed his computer
+is always on (O3, 2026-11-30); no sleep change is needed.
 
 ### 8.2 Auth matrix
 
@@ -692,6 +811,7 @@ fleet grant.
 | Internal-org guest, or member without a grant | Their own session | 403 `not_staff`, and the share is not listed | No | No |
 | Unapproved build, other member's app, or any other app | Any | 403 `forbidden` (app context refused) | No | No |
 | Any call where the app owner's identity stands in for the viewer (owner's gateway, machine bearer, runtime token, `PLATFORM_SECRET`) | Not accepted on `/api/admin/fleet/*` | No | No | No |
+| Owner on the platform build-approval page (`/fleet-admin/builds`) | Clerk browser session plus `platform_page` context (exact route match) | Pending and approved builds | No | `app.approve_build` and `app.revoke_build` only |
 | Operator script | `PLATFORM_SECRET` bearer | Bootstrap routes only (§5.3) | No | No |
 
 ### 8.3 Other rules
@@ -739,7 +859,7 @@ returned, logged, sent to a runtime, or placed in the app:
 - The owner's runtime never sees fleet data. Admin responses go straight from
   the platform to the viewer's shell and into the app frame. They never pass
   through Hamed's gateway or the 2689 direct-session relay. The approved app
-  keeps no owner-side tables, and a test in `apps/fleet-admin` fails if any
+  keeps no owner-side tables, and a test in `FinnaAI/matrix-fleet-admin` fails if any
   `MatrixOS.db` or `writeData` write appears. Build approval plus PR review
   keeps fleet data out of Hamed's app database.
 - Every `clerk`, `stripe` or `posthog` panel read is logged to
@@ -823,11 +943,16 @@ is built at startup from the existing collaboration composition
 `createFleetAdminAuth`. When collaboration is not composed, admin routes return
 503 `unavailable`.
 
-**The app.** `apps/fleet-admin/` in the repo: Vite, `matrix.json` with the
-collaborative declaration and `platformCapabilities: ["fleet_admin.v1"]`, and
-its own icon. It is not in `home/apps`, so template sync never installs it on
-customer homes. `scripts/fleet-admin/install.sh` installs it onto the
-operator's computer.
+**The app.** It lives in `FinnaAI/matrix-fleet-admin` (§8.1). In this repo:
+
+- an owner-only gateway route, `POST /api/apps/install-from-project`, wired
+  into `server.ts` with the existing `BuildOrchestrator` and build lock;
+- a `matrix app install --project` CLI command;
+- the staging-directory sweeper, started with the gateway and stopped on
+  shutdown;
+- the generated `fleet-admin.v1.schema.json` with its contract test.
+
+Template sync never installs the app on customer homes.
 
 ## 10. Failure modes
 
@@ -835,7 +960,7 @@ operator's computer.
 |---|---|
 | hostd unreachable or slow | The sampler records a miss and continues. Overview marks the host stale after 3 minutes. Live panel returns `unavailable`. Lifecycle actions fail with `unavailable` and leave state unchanged, because the CAS was not taken or was rolled back by the substrate path. |
 | Stripe, Clerk, PostHog or Hetzner timeout | Each call has a 10 s bound. Only that panel shows unavailable. Prepare that cannot verify a charge returns `unavailable`. |
-| Crash after Stripe succeeded but before `succeeded` was written | The reconciler takes `executing` rows whose `lease_until` has passed, under a lease (`FOR UPDATE SKIP LOCKED`). It re-issues the same idempotent Stripe call (keys hold for 24 h), or lists refunds by `metadata.matrix_admin_action_id` after 24 h, then writes the final state and event. It never issues a second refund. |
+| Crash after Stripe succeeded but before `succeeded` was written | Both money calls carry a durable marker, `metadata.matrix_admin_action_id`: refunds through `refunds.create`, and credits through `customers.createBalanceTransaction`. The reconciler runs every 60 s and takes `executing` rows whose `lease_until` has passed (`FOR UPDATE SKIP LOCKED`). (1) It first looks the action up by its marker. For a refund, it lists the charge's refunds (`refunds.list({ charge })`). For a credit, it reads the customer's balance transactions created at or after the action's `created_at` (`customers.listBalanceTransactions`, at most 5 pages of 100). A match means `succeeded`, with `external_ref` set. (2) With no match, if the action is younger than 23 h, it re-issues the same call with the same idempotency key. Stripe returns the original result if the first call landed. (3) With no match and an action 23 h or older, it never retries. The action becomes `failed` with `outcome_unknown`, an alert fires, and a billing human resolves it in Stripe. Neither path can create a second refund or credit. |
 | Crash mid-lifecycle action | The reconciler reads the machine's current status and generation. A target state that was reached is recorded as `succeeded`. A state that cannot be decided is recorded as `failed` with `outcome_unknown` for a human to review. |
 | Concurrent actions on one machine | Execute takes a per-machine advisory lock for the database claim. The existing CAS on `(status, generation)` refuses stale moves with `conflict`. |
 | Double click or retry | Execute is idempotent on `(actor, idempotencyKey)` and returns the existing action. |
@@ -843,7 +968,7 @@ operator's computer.
 | Flag off mid-session | `/session` reports `features.panel = false`. Every route returns 403 `not_staff`, which deliberately does not reveal the feature. Executing actions still reconcile. |
 | Sampler on two worker instances | The advisory lock means only one samples. |
 | Hamed's computer offline or asleep | The shared viewer shows the existing "Owner computer offline" state (2689 FR-012). Admin data is not cached in the app. Fleet actions already executing still finish and reconcile on the platform. |
-| New build not yet approved | Launch still works, but every admin request returns `forbidden`. The app shows "Waiting for build approval". Owners approve in Team, then Builds. |
+| New build not yet approved | Launch still works, but every admin request from the app returns `forbidden`. The app shows "Waiting for build approval" and links to the platform-served approval page (§8.1, install flow step 4), which works without any approved build. |
 | Launch session expired (4 min TTL) | Admin requests return `expired`. The viewer relaunches through the idempotent launch path and retries once. A confirmation sheet left open past expiry fails `expired` at execute, and the action can be prepared again. |
 | Share stopped, or viewer left the org | Launch admission fails, and so does every following admin request. Grants stay, but are unusable without a share and membership. |
 | Shutdown | Workers stop their timers and abort in-flight hostd calls through a shared `AbortController`. Routes drain with the app. No subscriber registries exist; polling only. |
@@ -886,8 +1011,9 @@ operator's computer.
 - This needs a platform deploy (admin routes and the 2689 platform-side
   pieces) and a host bundle (the shell bridge, `SharedAppViewer` and the
   gateway readiness change). The app itself does not ship in the bundle; it is
-  installed onto Hamed's computer, shared to the internal org, and its build
-  is approved through the operator bootstrap the first time. hostd
+  installed onto Hamed's computer from `FinnaAI/matrix-fleet-admin` (§8.1),
+  shared to the internal org, and its build is approved through the operator
+  bootstrap the first time. hostd
   `/v1/metrics` ships with the next metal host update. The sampler tolerates
   404 from older hostd by recording capacity-only samples.
 
@@ -901,9 +1027,12 @@ operator's computer.
    Running and sleeping counts match a direct `user_machines` count.
 3. The VM list filtered to `sleeping` returns only free metal VMs in
    `suspended`. A billing-suspended paid VM appears under `billing_suspended`.
-4. VM detail shows the Clerk, Stripe, PostHog and usage panels for an operator
-   or billing role. With Stripe forced to time out, only the Stripe panel
-   shows unavailable.
+4. **Panels by role.**
+   - An operator sees the Clerk, PostHog and usage panels, and a Stripe
+     panel request returns 403 `forbidden`.
+   - A billing user also sees the Stripe panel.
+   - With Stripe forced to time out, only the Stripe panel shows
+     unavailable.
 5. An operator wakes a sleeping metal VM. The confirmation is the
    shell-rendered sheet. The VM reaches `running`, and the audit log shows
    `prepared`, then `executing`, then `succeeded`, with actor, reason, target
@@ -942,10 +1071,17 @@ operator's computer.
     - An admin request with an expired launch returns `expired`, and the
       viewer relaunches and retries.
     - A launch id belonging to another actor returns `forbidden`.
-13. A fault injection that kills the platform between the Stripe call and the
+13. **Install from repo.**
+    - `matrix app install --project matrix-fleet-admin --commit <sha>` installs
+      exactly that commit's tracked files.
+    - Uncommitted working-tree edits do not appear in the build.
+    - A failing build leaves the previously installed build serving.
+    - The Builds sheet shows the repo and commit for the new `buildId`.
+14. A fault injection that kills the platform between the Stripe call and the
     final write results in exactly one Stripe refund and a `succeeded` action
     after the reconciler runs.
-14. The same journeys pass on Web Desktop, Web Canvas and Electron Desktop.
+15. The same journeys pass on Web Desktop, Web Canvas and Electron Desktop.
+    Web Mobile and Native Mobile show "Open on desktop".
     On Electron, step-up actions show "Continue in browser".
 
 ## 14. Surface matrix
@@ -960,11 +1096,11 @@ operator's computer.
 
 **Mobile N/A rationale.** This is an internal staff operations tool whose
 destructive and money actions need a wide confirmation surface, and it has no
-customer-facing capability. 2689 does open shared apps on Web Mobile, so in v1
-the platform-request bridge refuses a `fleet_admin.v1` capability call there.
-The app shows "Open on desktop". Native Mobile has no 2689 shared-app viewer
-(2689 assumptions). The API stays surface-agnostic, so a later mobile client
-needs no platform change. Reviewer approval is requested in the PR.
+customer-facing capability. Hamed approved desktop-only for v1 (2026-11-30).
+2689 does open shared apps on Web Mobile, so the platform-request bridge
+refuses a `fleet_admin.v1` call there, and the app shows "Open on desktop".
+Native Mobile shows the same "Open on desktop" state for the share. The API
+stays surface-agnostic, so a later mobile client needs no platform change.
 
 ## 15. Suggested PR stack (GitHub native stack, shared ticket ENG-623)
 
@@ -973,13 +1109,40 @@ needs no platform change. Reviewer approval is requested in the PR.
 | 1 | `feat(platform): fleet admin foundation` | Contracts (`fleet-admin.ts` with route schemas, action union, exact-path table, `fleetPermissions`), `fleet-admin` migration (grants, actions, append-only events trigger, app builds, detail views, samples), staff auth (viewer identity, non-guest internal-org membership, grant, flag), app-context verifier (shared launch and owner), `GET /session`, session-middleware passthrough, both operator bootstrap routes, account-deletion redaction, `fva` spike | Auth matrix per caller kind; guest refused; membership staleness; app-context: expired or foreign launch, unapproved build, owner-context actor mismatch; trigger refuses update/delete; bootstrap only while empty; flag off returns 403 | ~2,300 |
 | 2 | `feat(hostd): expose host and VM metrics` + sampler | hostd `GET /v1/metrics` with the bounded last-sample map, client `metrics()`, `fleet-metrics-sampler` with advisory lock, retention sweeper | hostd route auth, validation and bounds; sampler single-runner and miss recording against a fake hostd; sweeper batch delete | ~1,400 |
 | 3 | `feat(platform): fleet admin read API` | `fleetStateSql` and `deriveFleetState`, overview, hosts, VM list with keyset and filters, VM detail, panel adapters (Clerk, Stripe read, PostHog, Hetzner metrics, hostd live) with timeouts and LRU, detail-view log, `GET /app-builds` | Fleet state parity between SQL and TS; pagination bounds; role-based masking; per-panel timeout isolation; generic errors | ~2,500 |
-| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically | ~2,800 |
+| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), the platform-served build approval page at `/fleet-admin/builds` (session-middleware passthrough, step-up, `platform_page` context), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically; the approval page works while the app's build is unapproved, and the app context cannot approve builds | ~2,900 |
 | 5 | `feat(collaboration): platform capabilities for shared apps` (the 2689 pieces) | Declaration `platformCapabilities` and readiness validation (gateway); directory projection and `app_platform_capabilities` column; internal-org-only share rule and grant-holder listing filter; `MatrixOS.platform.request` in the shared shim and `os-bridge.ts`; `platform-request` handling and the shell confirmation sheet in `SharedAppViewer` and `AppViewer`; Electron embed allowlist (execute main-frame only) | Declaration and readiness binding to build digest; listing filter (grant holder, non-holder, guest); bridge refuses undeclared capability, off-table path, oversize body, execute from app frame; credentials are the viewer's (web cookie, Electron bearer); Web Mobile refusal; react-doctor | ~2,600 |
-| 6 | `feat(apps): fleet admin app, install and runbook` | `apps/fleet-admin/` (overview, VM list and detail, hosts, audit, team and builds, action forms), `scripts/fleet-admin/install.sh`, `docs/dev/fleet-admin.md` (roles, bootstrap, build approval, flags, caps, reconciler), CLAUDE.md pointer | App derivation and store tests; a test that the app makes no owner-db writes; install script into a temp home; react-doctor; live two-account evidence (owner and staff viewer) on Web Desktop, Web Canvas and Electron Desktop | ~2,800 |
+| 6 | `feat(gateway): install Matrix apps from a project repo` | `POST /api/apps/install-from-project` (owner-only: commit export with `git archive`, manifest check, `BuildOrchestrator` build, atomic swap, `.matrix-source.json`), staging sweeper, `matrix app install --project` CLI, source repo and commit in the directory projection and Builds approval sheet, generated `fleet-admin.v1.schema.json` plus its contract test, `docs/dev/fleet-admin.md` (roles, bootstrap, install, build approval, flags, caps, reconciler) | Path and commit validation, working-tree changes ignored, symlink and traversal refusal, failed build leaves the previous app intact, concurrent install on one slug, staging TTL cleanup, schema snapshot test | ~2,000 |
+
+**Outside this stack: the app repo.** Its first PR goes to
+`FinnaAI/matrix-fleet-admin` (repo creation needs Hamed's approval), linked to
+ENG-623 and this stack:
+
+- the app: overview, VM list and detail, hosts, audit, team and builds,
+  action forms;
+- the vendored schema with its sha256 CI check;
+- a test that the app makes no `MatrixOS.db` or `writeData` writes;
+- react-doctor and Greptile.
+
+**Outside this stack: public docs.** A separate PR in `FinnaAI/matrix-os-site`
+under `content/docs/`, as the constitution requires (documentation-driven
+development), linked to ENG-623. It documents the generic, public-safe parts:
+
+- installing an app into Matrix from a git repo (the repo contract and the
+  `matrix app install --project` flow);
+- declaring `platformCapabilities` in a shared app's `matrix.json`;
+- how a shared app's platform requests run with each viewer's own access.
+
+It contains no fleet admin routes, roles, caps, operator bootstrap or other
+private operator detail; those stay in `docs/dev/fleet-admin.md` and the
+private runbook. It merges after layer 6 ships.
+
+Live two-account evidence (owner and staff viewer) on Web Desktop, Web Canvas
+and Electron Desktop is collected after layer 6 lands.
 
 Layers 2 and 3 depend only on 1. Layer 5 depends on 1 (contracts and
-app-context verifier). Layer 6 needs 3 to 5. The stack has six layers, each
-under 3,000 lines.
+app-context verifier). Layer 6 depends on 5. The app repo's first release
+needs layers 1 to 6 deployed. The stack has six layers, each under 3,000
+lines.
 
 ## 16. Risks
 
@@ -988,9 +1151,9 @@ under 3,000 lines.
   logging bound what a compromised staff computer can do. Reads remain
   exposed to such a computer.
 - **Owner availability.** The shared panel depends on Hamed's computer being
-  online (2689 FR-012). His computer must stay a paid, non-sleeping runtime.
+  online (2689 FR-012). Hamed confirmed his computer is always on.
 - **A malicious or buggy app build.** Exact-digest approval by an owner, PR
-  review of `apps/fleet-admin`, the app's lack of access to execute, and the
+  review in `FinnaAI/matrix-fleet-admin`, install from a fixed commit, the app's lack of access to execute, and the
   no-owner-db-writes test limit what an app build can do with a staff
   viewer's session.
 - **2689 contract change.** Adding `platformCapabilities` is the first
@@ -1017,7 +1180,7 @@ under 3,000 lines.
 4. **Q4. Distribution:** an app Hamed owns on his Matrix computer, shared to
    the org through 2689. Decided by Hamed, overriding the first-party
    recommendation. §8.1 designs the viewer-identity path and the missing 2689
-   pieces; the source lives in the repo at `apps/fleet-admin/` (§8.1).
+   pieces.
 5. **Q5. Refund caps:** $500 per action and $1,000 per actor per rolling 24 h.
    Decided as recommended.
 6. **Q6. Destroy:** soft only, using the existing soft delete and teardown.
@@ -1027,14 +1190,35 @@ under 3,000 lines.
 8. **Q8. PostHog key:** a new personal key restricted to `query:read` on
    project 127225 (`POSTHOG_FLEET_QUERY_KEY`). Decided as recommended.
 
-### Still open (recommendations, not blocking PR 1)
+9. **O1. Source:** a separate private repo in the FinnaAI org (proposed
+   `FinnaAI/matrix-fleet-admin`), installed from git onto Hamed's computer. It
+   is the first instance of installing React apps from a repo (§8.1). Decided
+   by Hamed. Creating the repo needs his approval.
+10. **O2. Build approval:** manual owner approval of every build digest.
+    Decided as recommended.
+11. **O3. Hamed's computer:** already always on, so no sleep change is needed.
+    Decided by Hamed.
+12. **Mobile:** desktop only in v1, with "Open on desktop" on Web Mobile and
+    Native Mobile. Approved by Hamed.
 
-- **O1. Source location** (§8.1): repo `apps/fleet-admin/` with the install
-  script, rather than authored only on Hamed's computer. This is the
-  recommendation; confirm.
-- **O2. Build approval cadence:** every new digest needs an owner's step-up
-  approval, Hamed included. The alternative is to auto-approve builds
-  installed by `install.sh` from a `main` commit. Recommended: manual
-  approval, because it is one click per release and keeps a human gate.
-- **O3. Hamed's computer tier:** it must not be a free metal runtime, which
-  sleeps. Confirm it stays on a paid plan.
+### Still open
+
+- Confirm the repo name `FinnaAI/matrix-fleet-admin` when approving its
+  creation.
+
+## 18. Deferred scope
+
+These are not built in v1, and each needs its own spec and ticket:
+
+- A **generic app importer**:
+  - Next.js apps (static export or `runtime: "node"` with `serve`);
+  - other UI frameworks;
+  - monorepos and subdirectory apps;
+  - repos from other hosts;
+  - a desktop "Install from GitHub" UI.
+- **Automatic updates** (webhooks, polling, or tracking a branch), and
+  automatic build approval.
+- Installing a repo app for **someone other than its owner**, and catalog or
+  App Gallery listing.
+- A **mobile fleet admin** client.
+- Additional **platform capabilities** beyond `fleet_admin.v1`.
