@@ -110,8 +110,9 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
     : null;
   // Bound after the coordinator exists: avatar changes publish `employee.updated` on its event hub.
   let publishEmployee: (row: { id: string; revision: number | string }) => void = () => undefined;
+  const avatars = createFactoryAvatarFiles({ homePath: input.homePath, log: (message) => input.log(message) });
   const identity = createEmployeeIdentityService({
-    store, avatars: createFactoryAvatarFiles({ homePath: input.homePath, log: (message) => input.log(message) }), platform: identityPlatform,
+    store, avatars, platform: identityPlatform,
     onChange: (row) => publishEmployee(row), log: (message) => input.log(message),
   });
   /** Channel checks (Slack) fail closed: an unavailable policy logs and treats the author as a non-member. */
@@ -223,8 +224,10 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
       if (input.chatRepository) observer = input.boardSignals.fromChatOutbox((sink) => input.chatRepository!.addOutboxObserver(sink as never));
       await coordinator.start();
       conversation.start();
+      avatars.start();
     },
     async stop() {
+      avatars.stop();
       observer?.dispose();
       observer = null;
       await coordinator.stop();
