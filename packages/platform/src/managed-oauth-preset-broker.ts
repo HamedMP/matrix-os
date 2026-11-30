@@ -4,7 +4,7 @@ import type { ManagedMcpPresetBroker, GranolaPresetRuntime } from "./granola-pre
 
 interface Runtime extends Omit<GranolaPresetRuntime, "callSelectedTool"> {
   getPresetWriteAuthorization?(userId: string, presetId: string): Promise<ManagedWriteAuthorization>;
-  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; projectId?: number; arguments: Record<string, unknown> }): Promise<unknown>;
 }
 export function createManagedOAuthPresetBroker(deps: {
   broker: Runtime;

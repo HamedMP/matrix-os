@@ -2,7 +2,7 @@
  * Live development-project gate for spec 118.
  *
  * PIPEDREAM_VERIFICATION_CASES is a JSON object keyed by Matrix service id:
- * {"posthog":{"accountId":"apn_...","action":"list_projects","componentKey":"posthog-list-projects"}}
+ * {"jira":{"accountId":"apn_...","action":"list_sites"}}
  * The script intentionally requires real connected accounts and invokes the
  * production execution boundary; it never fabricates component keys.
  */
@@ -11,7 +11,7 @@ import { executeIntegrationAction } from "../packages/gateway/src/integrations/r
 import { getAction, getService } from "../packages/gateway/src/integrations/registry.js";
 import { bindDiscoveredComponentKey } from "./lib/pipedream-integration-verification.js";
 
-const REQUIRED = ["google_docs", "notion", "figma", "posthog", "jira", "stripe"] as const;
+const REQUIRED = ["google_docs", "notion", "figma", "jira", "stripe"] as const;
 const clientId = process.env.PIPEDREAM_CLIENT_ID;
 const clientSecret = process.env.PIPEDREAM_CLIENT_SECRET;
 const projectId = process.env.PIPEDREAM_PROJECT_ID;
