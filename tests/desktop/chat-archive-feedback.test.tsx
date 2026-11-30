@@ -86,6 +86,31 @@ it.each(["Control", "Meta"])("confirms %s-Z before restoring the archived chat",
   expect(await screen.findByRole("button", { name: "Archive feedback" })).toBeTruthy();
 });
 
+it("removes a keyboard-restored chat from the already-open archive screen", async () => {
+  let current = record;
+  const client = {
+    list: vi.fn(async (query: { lifecycle?: string }) => ({ items: current.chat.lifecycle === (query.lifecycle ?? "active") ? [current] : [] })),
+    updateLifecycle: vi.fn(async (_id: string, input: { lifecycle: "active" | "archived" }) => {
+      current = { ...current, chat: { ...current.chat, lifecycle: input.lifecycle, revision: current.chat.revision + 1 } };
+      return current;
+    }),
+  } as unknown as CanonicalChatClient;
+  render(<WorkArchiveProvider><div data-chat-notification-host>
+    <WorkRail client={client} projects={[]} active activeChatId={record.chat.id} {...actions}/>
+    <WorkArchiveOutlet client={client} projects={[]}><p>Main chat</p></WorkArchiveOutlet>
+  </div></WorkArchiveProvider>);
+  await screen.findByRole("button", { name: "Archive feedback" });
+  fireEvent.keyDown(window, { key: "a", metaKey: true, shiftKey: true });
+  await screen.findByRole("button", { name: "View archived" });
+  fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+  await screen.findByRole("checkbox", { name: "Select Archive feedback" });
+  fireEvent.keyDown(window, { key: "z", metaKey: true });
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Undo archive?" })).getByRole("button", { name: "Undo archive" }));
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Select Archive feedback" })).toBeNull());
+  expect(screen.getByRole("heading", { name: "Archived chats" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Archive feedback" })).toBeTruthy();
+});
+
 it("allows archive Undo with the real closed app drawer mounted, but leaves an open drawer in control", async () => {
   await setup();
   const props = { tabs: [], surfaces: {}, onClose: vi.fn(), onActivate: vi.fn(), onCloseTab: vi.fn() };

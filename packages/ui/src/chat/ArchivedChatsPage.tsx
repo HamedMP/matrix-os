@@ -35,7 +35,7 @@ function dateLabel(date: Date) {
 interface ArchiveRowsState { rows: Row[]; cursor?: string; status: "loading" | "ready" | "error"; error: string | null }
 interface PendingArchivePage { generation: number; removed: Record<string, true>; removedCount: number }
 const emptyRows: ArchiveRowsState = { rows: [], status: "loading", error: null };
-function useArchivedChatRows(client: ChatArchiveClient, query: string) {
+function useArchivedChatRows(client: ChatArchiveClient, query: string, refreshVersion: number) {
   const [state, setState] = useState<ArchiveRowsState>(emptyRows);
   const [refresh, reload] = useReducer(value => value + 1, 0);
   const generation = useRef(0);
@@ -53,7 +53,7 @@ function useArchivedChatRows(client: ChatArchiveClient, query: string) {
       });
     }, query ? 180 : 0);
     return () => { generation.current++; pendingPage.current = null; window.clearTimeout(timer); };
-  }, [client, query, refresh]);
+  }, [client, query, refresh, refreshVersion]);
   const removeRows = (ids: readonly string[]) => {
     const removed = indexedIds(ids);
     // A pending page may overlap the loaded rows. Keep committed removals out
@@ -234,12 +234,12 @@ function ArchiveUndoNotice({ rows, projectByRef, busy, onUndo }: { rows: readonl
 }
 
 /** One archive view for both desktop renderers. The caller keys it by verified runtime authority. */
-export function ArchivedChatsPage({ client, projects, onChanged }: {
-  client: ChatArchiveClient; projects: readonly Project[]; onChanged?(): void;
+export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion = 0 }: {
+  client: ChatArchiveClient; projects: readonly Project[]; onChanged?(): void; refreshVersion?: number;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const page = useArchivedChatRows(client, query.trim());
+  const page = useArchivedChatRows(client, query.trim(), refreshVersion);
   const actions = useArchivedChatActions(client, page.removeRows, page.reload, onChanged);
   const projectByRef = useMemo(() => indexProjects(projects), [projects]);
   const selectedIds = indexedIds(actions.selected);

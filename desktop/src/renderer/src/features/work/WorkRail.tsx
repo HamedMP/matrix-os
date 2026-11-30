@@ -508,7 +508,10 @@ export function WorkRail({
         });
         archiveUndoLock.current = null;
         setArchiveUndoPending(false);
-        if (completed.length) void navigation.store?.refresh();
+        if (completed.length) {
+          if (archiveNavigation) archiveNavigation.changed();
+          else void navigation.store?.refresh();
+        }
       }
     }
   };

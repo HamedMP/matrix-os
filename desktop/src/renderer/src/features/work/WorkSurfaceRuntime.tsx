@@ -133,7 +133,7 @@ export function WorkArchiveOutlet({ client, projects, children }: { client: Cano
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>
-    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={archive.changed}/> : null}
+    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={archive.changed} refreshVersion={archive.version}/> : null}
   </>;
 }
 
