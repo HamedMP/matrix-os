@@ -33,8 +33,11 @@ export interface FactoryFileChange { kind: FactoryFileKindArg; id: string; conte
 export interface FactoryKernelApi {
   overview(): Promise<unknown>;
   describe(target: { kind: FactoryFileKindArg | "employee"; id: string; version?: number }): Promise<unknown | null>;
-  /** Validate a draft against the current files and diff it with the newest version. Saves nothing. */
-  propose(change: FactoryFileChange): Promise<FactoryDraftCheck>;
+  /**
+   * Validate a draft against the current files and diff it with the newest version. Saves nothing.
+   * `roleDrafts` are the other role files of the same proposal: a factory draft may use them.
+   */
+  propose(change: FactoryFileChange, options?: { roleDrafts?: FactoryFileChange[] }): Promise<FactoryDraftCheck>;
   save(change: FactoryFileChange, options: { message: string; author: FactoryVersionAuthor; baseVersion: number | null }): Promise<FactorySaveOutcome>;
   history(kind: FactoryFileKindArg, id: string): Promise<FileVersionSummary[]>;
   diff(kind: FactoryFileKindArg, id: string, a: number, b: number): Promise<string | null>;
@@ -297,7 +300,12 @@ export function factoryToolDefinitions(context: FactoryToolContext, options: { i
         const keys = new Set(changes.map((change) => `${change.kind}:${change.id}`));
         if (keys.size !== changes.length) return refuse("Each file can appear only once in a proposal.");
         const checked = [];
-        for (const change of changes) checked.push({ change, check: await api.propose(change) });
+        // A factory may use a role drafted in the same proposal; factory_apply saves roles first.
+        const roleDrafts = changes.filter((change) => change.kind === "role");
+        for (const change of changes) {
+          const others = change.kind === "factory" ? roleDrafts : [];
+          checked.push({ change, check: await (others.length > 0 ? api.propose(change, { roleDrafts: others }) : api.propose(change)) });
+        }
         const files = checked.map(({ change, check }) => ({
           kind: change.kind, id: change.id, baseVersion: check.baseVersion, ok: check.ok, issues: check.issues, diff: check.diff,
         }));
