@@ -28,8 +28,17 @@ describe("membership with manual links", () => {
 
   it("maps a GitHub author through a linked login and treats a failing lookup as a non-member", async () => {
     const membership = createFactoryMembership(directory, () => undefined);
-    expect(await membership.resolve("proj_demo", { kind: "github", login: "lin-gh" })).toMatchObject({ author: "user:user_lin", member: true });
+    expect(await membership.resolve("proj_demo", { kind: "github", login: "lin-gh", repoWriter: true })).toMatchObject({ author: "user:user_lin", member: true });
     const failing = createFactoryMembership({ ...directory, userForLinearUser: async () => { throw new Error("StoreDown"); } }, () => undefined);
     expect(await failing.resolve("proj_demo", { kind: "linear", userId: "lin-manual", email: null, name: "Lin" })).toMatchObject({ member: false });
+  });
+
+  // Fault detected: a linked member who lost write access on the repo kept approving and stopping runs from PR comments.
+  it("ignores a linked GitHub login when the webhook reports no current write access", async () => {
+    const membership = createFactoryMembership(directory, () => undefined);
+    for (const repoWriter of [false, undefined]) {
+      expect(await membership.resolve("proj_demo", { kind: "github", login: "lin-gh", repoWriter }))
+        .toMatchObject({ author: "external:github:lin-gh", member: false, userId: null });
+    }
   });
 });
