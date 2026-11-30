@@ -6,12 +6,13 @@
  * reconcile tick redelivers with the same message id (the runner drops a
  * message id it already queued).
  */
-import { FactoryError, type ThreadChannel } from "@matrix-os/contracts/factory";
+import { FACTORY_LIMITS, FactoryError, type ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { prLimitsAnswered } from "./pr-limits.js";
-import { patchRun } from "./run-ops.js";
+import { orderedStageRuns, patchRun } from "./run-ops.js";
+import { truncateBytes } from "./threads-port.js";
 
 /** A stable message id per question, so redeliveries are deduped by the runner. */
 export function answerMessageId(questionId: string): `msg_${string}` {
@@ -40,7 +41,7 @@ export async function deliverAnswer(
     type: "stage.message", stageRunId: stage.id, runId: stage.run_id,
     messages: [{
       messageId: answerMessageId(question.id), authorName: by.authorName.slice(0, 120) || "Project member", channel: by.channel, member: true,
-      body: `Answer to "${question.prompt.slice(0, 200)}": ${answer}`.slice(0, 8000),
+      body: truncateBytes(`Answer to "${question.prompt.slice(0, 200)}": ${answer}`, FACTORY_LIMITS.messageBytes),
       at: new Date(question.answered_at ?? ctx.now()).toISOString(),
     }],
   });
@@ -68,9 +69,12 @@ export async function deliverAnswer(
 /** Reconcile tick: resend answers whose stage is still waiting although its latest question was answered. */
 export async function redeliverAnswers(ctx: CoordinatorContext, engine: FactoryEngine, run: RunRow): Promise<number> {
   if (run.status !== "waiting_human") return 0;
-  const active = await ctx.store.activeStageRunForRun(run.id);
-  if (!active || active.status !== "waiting_human") return 0;
-  const questions = (await ctx.store.listQuestions(run.id)).filter((question) => question.stage_run_id === active.id);
+  const active = await ctx.store.activeStageRunForRun(run.id)
+    // A PR-limits approval saved before a crash: its implement already finished, so act on the latest stage's answer.
+    ?? (run.failure_code === null && run.pr_number === null ? (await orderedStageRuns(ctx, run.id)).at(-1) : undefined);
+  if (!active || (active.status !== "waiting_human" && active.status !== "finished")) return 0;
+  const questions = (await ctx.store.listQuestions(run.id)).filter((question) => question.stage_run_id === active.id
+    && (active.status === "waiting_human" || question.kind === "approve"));
   if (questions.some((question) => question.status === "open")) return 0;
   const latest = questions.filter((question) => question.status === "answered").at(-1);
   if (!latest) return 0;
