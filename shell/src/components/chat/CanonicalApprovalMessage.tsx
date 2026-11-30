@@ -82,7 +82,7 @@ export function CanonicalApprovalMessage({
     const notice = message.slackRuleReceipt;
     return (
       <div className="min-w-0 max-w-full rounded-md bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {notice ? <><p className="font-medium">{notice.title}</p>{notice.detail ? <p>{notice.detail}</p> : null}</> : message.content}
+        {notice ? <><p className="font-medium">{notice.title}</p>{notice.detail ? <p className={notice.plainText ? "whitespace-pre-wrap" : undefined}>{notice.detail}</p> : null}</> : message.content}
       </div>
     );
   }

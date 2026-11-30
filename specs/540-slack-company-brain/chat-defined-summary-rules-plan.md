@@ -69,3 +69,11 @@ Files: contracts/src/slack-bridge.ts; platform Slack source/context/proof module
 - [x] Main reviews exact diff, commits locally with a Conventional Commit and updates existing Draft PR evidence/status without triggering auto-preview pushes. Keep broader task in_progress until separate rollout/real Slack gates are closed.
 
 Local implementation and independent review are qualified in [chat-defined-summary-rules-validation.md](chat-defined-summary-rules-validation.md). The broader task remains in progress: interactive-agent/UI acceptance, exact-version Preview rollout, remote CI/review and the separate site-repository documentation PR are still pending.
+
+## Customer rule review for an enrolled Slack channel
+
+The conversational setup uses the existing `slack_summary_rules` tool. It shows a durable draft in the owner's direct Chat with the exact enrolled channel, trigger, timing, summary focus and language, and private destination. The owner replies with the draft's Save or Cancel command. The review lasts 15 minutes. A newer draft supersedes the previous one. An edit to a paused rule keeps it paused.
+
+The existing authenticated owner HTTP turn and private Agent Chat binding authorize both the proposal and the decision. Saving requires a separate owner turn naming the displayed draft. Slack input, imported results and tool output carry no authority. Postgres stores one pending draft per Chat, and the Chat lock covers the draft, notice, decision receipt and any saved rule revision. The exact enrolled installation, channel, grant and rule revision must still match on Save. The original pilot rule lifecycle stays supported.
+
+This slice consumes the existing verified channel enrollment. Workspace-wide eligibility and selection need the durable, tenant-bound owner subscription from the customer install work. Focus describes the output. Trigger filters beyond all new messages or owner mentions need a separate policy change. Qualify install and customer scope in authorized workspaces before documenting availability in the separate site-repository PR.

@@ -195,7 +195,7 @@ export function canonicalChatPresentation(input: {
     views.push({ id: message.id, startedAt: timestamp, endedAt: timestamp, active: false, work: [],
       ...(receipt ? { routineReceipt: { receipt, text: message.parts.filter(part => part.type === "text").map(part => part.text).join("\n") } } : {}),
       ...(slackReceipt ? { final: { kind: "notice", id: message.id, phase: "final", tone: "neutral", label: slackReceipt.title,
-        markdown: slackReceipt.detail ?? "", timestamp } } : {}),
+        markdown: slackReceipt.detail ?? "", ...(slackReceipt.plainText ? { bodyFormat: "plain" as const } : {}), timestamp } } : {}),
     });
   }
   const seqFor = (view: ConversationTurnPresentation) => {

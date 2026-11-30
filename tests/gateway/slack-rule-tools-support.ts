@@ -53,7 +53,7 @@ export async function ownerRuleHarness(options?: {
     const routes = createCanonicalChatRoutes({ service: service as never, getPrincipal: () => principal });
     let allowed = true, lastRun: string | undefined;
     const enrollment = options?.enrollment ?? { access: { ownerId, botId, chatId, runtimeId, grantId: "a".repeat(64) }, appId: "A123", teamId: "T123", channel: { id: "C123", name: "tech" } };
-    const tools = createSlackRuleTools({ db: f.db, ownerId, runtimeId, context: options?.context ?? { enrollment: async () => allowed ? enrollment : undefined }, now: options?.now });
+    const tools = createSlackRuleTools({ db: f.db, ownerId, runtimeId, context: options?.context ?? { enrollment: async () => allowed ? { ...enrollment, scope: "channel" as const } : undefined }, now: options?.now });
     const sourceId = enrolledSlackSourceId(enrollment);
     async function turn(text: string, http = true) {
         if (lastRun)
