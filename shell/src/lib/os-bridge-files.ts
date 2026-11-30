@@ -41,6 +41,7 @@ export function buildFilesBridgeSource(): string {
       var openRequestListeners = [];
       var openRequestChange = null;
       var previousOpenRequest = Promise.resolve();
+      var previousOpenRequestAck = Promise.resolve();
 
       function hasOwn(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 
@@ -122,30 +123,12 @@ export function buildFilesBridgeSource(): string {
         try { return Promise.resolve(window.MatrixOS.readData(key)); } catch (err) { return Promise.reject(err); }
       }
 
-      // Each step resolves to { request, acknowledged }.
-      function consumeOpenRequest() {
-        var none = { request: null, acknowledged: Promise.resolve() };
+      function readStoredOpenRequest() {
         return readKey(openRequestKey).then(function(value) {
-          if (value === null || value === undefined) return none;
-          var parsed = parseOpenRequest(value);
-          if (parsed === null || seenOpenRequests.indexOf(parsed.nonce) >= 0) return none;
-          seenOpenRequests.push(parsed.nonce);
-          if (seenOpenRequests.length > ${SEEN_OPEN_REQUESTS}) seenOpenRequests.shift();
-          return readKey(openRequestAckKey).then(null, function(err) {
-            // Delivering again after a reload is safer than losing the request.
-            warnOpenRequest("acknowledgement unavailable", err);
-            return null;
-          }).then(function(handled) {
-            if (handled === parsed.nonce) return none;
-            // A failed acknowledgement is safe: the nonce is remembered and the request expires.
-            var acknowledged = Promise.resolve().then(function() { return window.MatrixOS.writeData(openRequestAckKey, parsed.nonce); }).then(null, function(err) {
-              warnOpenRequest("acknowledgement failed", err);
-            });
-            return { request: parsed, acknowledged: acknowledged };
-          });
+          return value === null || value === undefined ? null : parseOpenRequest(value);
         }, function(err) {
           warnOpenRequest("read unavailable", err);
-          return none;
+          return null;
         });
       }
 
@@ -155,13 +138,39 @@ export function buildFilesBridgeSource(): string {
         return Promise.race([done, timeout]).then(function() { clearTimeout(timer); });
       }
 
-      // Requests are consumed one at a time, each after the previous
-      // acknowledgement lands, so a slow write for an earlier request cannot
-      // replace a newer one and reopen it on reload.
+      // Acknowledgement writes run one at a time, so a slow write for an
+      // earlier request cannot replace a newer one and reopen it on reload.
+      // Only the writes wait; reads do not.
+      function acknowledgeOpenRequest(nonce) {
+        previousOpenRequestAck = previousOpenRequestAck.then(function() {
+          // A failed acknowledgement is safe: the nonce is remembered and the request expires.
+          return boundedWait(Promise.resolve().then(function() { return window.MatrixOS.writeData(openRequestAckKey, nonce); }).then(null, function(err) {
+            warnOpenRequest("acknowledgement failed", err);
+          }));
+        });
+      }
+
+      // Each call reads the stored request at once, so a request Files
+      // replaces while an earlier acknowledgement is slow is still captured.
+      // Results are handled in call order, and each nonce is delivered once.
       function readOpenRequest() {
-        var result = previousOpenRequest.then(consumeOpenRequest);
-        previousOpenRequest = result.then(function(step) { return boundedWait(step.acknowledged); }, function() { return undefined; });
-        return result.then(function(step) { return step.request; });
+        var read = readStoredOpenRequest();
+        var result = previousOpenRequest.then(function() { return read; }).then(function(parsed) {
+          if (parsed === null || seenOpenRequests.indexOf(parsed.nonce) >= 0) return null;
+          seenOpenRequests.push(parsed.nonce);
+          if (seenOpenRequests.length > ${SEEN_OPEN_REQUESTS}) seenOpenRequests.shift();
+          return readKey(openRequestAckKey).then(null, function(err) {
+            // Delivering again after a reload is safer than losing the request.
+            warnOpenRequest("acknowledgement unavailable", err);
+            return null;
+          }).then(function(handled) {
+            if (handled === parsed.nonce) return null;
+            acknowledgeOpenRequest(parsed.nonce);
+            return parsed;
+          });
+        });
+        previousOpenRequest = result.then(null, function() { return undefined; });
+        return result;
       }
 
       function onOpenRequestChange(key, changedApp) {

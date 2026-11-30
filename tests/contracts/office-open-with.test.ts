@@ -346,6 +346,35 @@ describe("open request inbox", () => {
     expect(await createOpenRequestInbox(env.host).openRequest()).toBeNull();
   });
 
+  it("delivers every request that arrives while an earlier acknowledgement is slow", async () => {
+    const env = createHost();
+    const second = request({ path: "Documents/second.docx", nonce: "second-nonce-0001" });
+    const third = request({ path: "Documents/third.docx", nonce: "third-nonce-00001" });
+    const write = env.host.writeData.getMockImplementation()!;
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    env.host.writeData.mockImplementationOnce(async (key: string, value: unknown) => {
+      await firstHeld;
+      await write(key, value);
+    });
+    const inbox = createOpenRequestInbox(env.host);
+    const received: OpenRequest[] = [];
+    inbox.onOpenRequest((next) => received.push(next));
+    await env.handOff(request());
+    // Files keeps one request value: the second is replaced by the third while the first acknowledgement is held.
+    await env.handOff(second);
+    await env.handOff(third);
+    await vi.waitFor(() => expect(received).toEqual([request(), second, third]));
+    releaseFirst();
+    await vi.waitFor(() => expect(env.values.get(OPEN_REQUEST_ACK_KV_KEY)).toBe("third-nonce-00001"));
+    await settle();
+
+    expect(received).toEqual([request(), second, third]);
+    expect(env.host.writeData.mock.calls.map(([, value]) => value)).toEqual([NONCE, "second-nonce-0001", "third-nonce-00001"]);
+    // A reload opens none of them again.
+    expect(await createOpenRequestInbox(env.host).openRequest()).toBeNull();
+  });
+
   it("does not re-deliver a request the load path already returned", async () => {
     const env = createHost();
     env.values.set(OPEN_REQUEST_KV_KEY, request());

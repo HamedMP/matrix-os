@@ -287,6 +287,37 @@ describe("open requests in the injected bridge", () => {
     await expect(reloaded.files.openRequest()).resolves.toBeNull();
   });
 
+  it("delivers every request that arrives while an earlier acknowledgement is slow", async () => {
+    const bridge = mountBridge("docs", () => ({ status: 200, body: {} }));
+    const first = request("nonce-0021");
+    const second = { ...request("nonce-0022"), path: "Documents/b.docx" };
+    const third = { ...request("nonce-0023"), path: "Documents/c.docx" };
+    let releaseFirst!: () => void;
+    bridge.control.holdWrite = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const received: unknown[] = [];
+    bridge.files.onOpenRequest((value) => received.push(value));
+    const handOff = async (value: unknown) => {
+      bridge.kv.set("open-request", encodeBridgeStoredValue(value));
+      bridge.dataChange("open-request", "docs");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await handOff(first);
+    // Files keeps one request value: the second is replaced by the third while the first acknowledgement is held.
+    await handOff(second);
+    await handOff(third);
+    await vi.waitFor(() => expect(received).toEqual([first, second, third]));
+    releaseFirst();
+    await vi.waitFor(() => expect(bridge.kv.get("open-request-ack")).toBe(encodeBridgeStoredValue("nonce-0023")));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(received).toEqual([first, second, third]);
+    expect(bridge.frames.filter((frame) => frame.type === "os:write-data").map((frame) => frame.payload.value))
+      .toEqual(["nonce-0021", "nonce-0022", "nonce-0023"].map((nonce) => encodeBridgeStoredValue(nonce)));
+    // A reload opens none of them again.
+    const reloaded = mountBridge("docs", () => ({ status: 200, body: {} }));
+    for (const [key, value] of bridge.kv) reloaded.kv.set(key, value);
+    await expect(reloaded.files.openRequest()).resolves.toBeNull();
+  });
+
   it("drops stale and malformed requests without acknowledging them", async () => {
     const bridge = mountBridge("docs", () => ({ status: 200, body: {} }));
     bridge.kv.set("open-request", encodeBridgeStoredValue(request("nonce-0002", new Date(Date.now() - 11 * 60_000).toISOString())));
