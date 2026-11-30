@@ -65,11 +65,9 @@ describe("factory conversation recovery", () => {
     expect(await fx.store.pendingAgentMessages(fx.threadId)).toHaveLength(0);
     const stranded = await fx.store.activeStageRunForEmployee(fx.employeeId);
     expect(stranded?.kind).toBe("respond");
-
     const delivery = createFactoryAgentDelivery({ store: fx.store, db: fx.db, relay: fx.relay, respondContext: staticRespondContext, now: () => now, log: () => undefined });
     await delivery.sweep();
     expect(fx.relay.sent).toHaveLength(0); // Not yet: the step may still be starting.
-
     now = new Date(now.getTime() + 11 * 60_000);
     expect(await delivery.sweep()).toBe(1);
     expect((await fx.store.getStageRun(stranded!.id))?.status).toBe("failed");
@@ -85,7 +83,6 @@ describe("factory conversation recovery", () => {
     const long = (i: number) => `${i} ${"x".repeat(FACTORY_LIMITS.messageBytes - 16)}`;
     for (let i = 0; i < 9; i += 1) expect((await send(long(i), i)).ok).toBe(true);
     await fx.store.updateStageRun(stageRunId, ["dispatched"], { status: "running" });
-
     for (let i = 0; i < 3 && (await fx.store.pendingAgentMessages(fx.threadId)).length > 0; i += 1) {
       expect((await fx.delivery.deliverPending(fx.threadId)).state).toBe("typed");
     }
@@ -109,7 +106,6 @@ describe("factory conversation recovery", () => {
     };
     vi.spyOn(fx.threads, "postFactoryMessage").mockRejectedValueOnce(new Error("database unavailable"));
     await expect(respond.handle(finished)).rejects.toThrow("database unavailable");
-
     expect(await respond.handle(finished)).toEqual({ status: 200, applied: false });
     const messages = await fx.store.listMessages(fx.threadId);
     expect(messages.filter((message) => message.body === "Will do.")).toHaveLength(1);
