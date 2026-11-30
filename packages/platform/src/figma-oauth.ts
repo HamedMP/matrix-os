@@ -104,6 +104,21 @@ export function createFigmaOAuthManager(options: {
       encrypted, "ready")) throw new FigmaConnectionError("conflict");
     return { ...row, encrypted_credentials: encrypted };
   }
+  function grantForCall(row: FigmaRow, grant: z.infer<typeof grantSchema>) {
+    return {
+      accessToken: grant.accessToken,
+      scopes: grant.scopes,
+      revision: row.revision,
+      async markRejected() {
+        try {
+          await persist(row, { kind: "figma_rest" }, "action_required");
+        } catch (error: unknown) {
+          // A refresh, reauthorization, or disconnect may already own the row.
+          if (!(error instanceof FigmaConnectionError) || error.code !== "conflict") throw error;
+        }
+      },
+    };
+  }
   async function exchange(path: "token" | "refresh", params: Record<string, string>) {
     return providerToken.parse(await requestFigma({
       url: new URL(`${FIGMA_REST_PRESET.url}/oauth/${path}`), method: "POST", fetcher: options.fetcher, maxBytes: 64 * 1024,
@@ -197,7 +212,7 @@ export function createFigmaOAuthManager(options: {
       const grant = credential.grant;
       if (row.status !== "ready" || !grant) throw new FigmaConnectionError("unavailable");
       if ((credential.lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
-      if (!forceRefresh && grant.expiresAt - now() > LOCK_TTL_MS) return { ...grant, revision: row.revision };
+      if (!forceRefresh && grant.expiresAt - now() > LOCK_TTL_MS) return grantForCall(row, grant);
       const claimed = await persistGrant(row, { kind: "figma_rest", grant, lockedUntil: now() + LOCK_TTL_MS });
       let refreshed: z.infer<typeof grantSchema>;
       try {
@@ -215,7 +230,7 @@ export function createFigmaOAuthManager(options: {
       const updated = refreshed.scopes.length === grant.scopes.length
         ? await persistGrant(claimed, next)
         : await persist(claimed, next, "ready");
-      return { ...refreshed, revision: updated.revision };
+      return grantForCall(updated, refreshed);
     },
     async rename(userId: string, serverId: string, label: string): Promise<void> {
       const row = await requireRow(userId, serverId);

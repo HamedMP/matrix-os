@@ -107,6 +107,50 @@ describe("Matrix-owned Figma", () => {
     expect(hasCompletedIntegrationConnection(after, "figma", afterRefresh)).toBe(false);
   });
 
+  it.each([
+    ["get_file", { fileKey: "design_1" }, "GET"],
+    ["post_comment", { fileKey: "design_1", message: "Review please" }, "POST"],
+  ] as const)("requires reconnection after Figma rejects %s without replaying the request", async (actionId, params, method) => {
+    const { oauth, broker, connect, routes } = fixture();
+    const consent = new URL((await (await connect()).json()).url);
+    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const action = { userId, actionId, params, connectionId: serverId };
+    await expect(broker.callApproved(action)).rejects.toMatchObject({ code: "expired" });
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, status: "action_required", scopes: [] }]);
+    await expect(broker.callApproved(action)).rejects.toMatchObject({ code: "unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][1]?.method).toBe(method);
+  });
+
+  it("keeps a newer Figma token when an earlier request returns a late rejection", async () => {
+    const { oauth, broker, connect, routes } = fixture();
+    const consent = new URL((await (await connect()).json()).url);
+    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
+    const dispatched = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<Response>();
+    fetcher.mockImplementationOnce(async () => {
+      dispatched.resolve();
+      return late.promise;
+    });
+    const action = { userId, actionId: "get_file", params: { fileKey: "design_1" }, connectionId: serverId };
+    const rejection = expect(broker.callApproved(action)).rejects.toMatchObject({ code: "expired" });
+    await dispatched.promise;
+    fetcher.mockResolvedValueOnce(json({ access_token: "renewed-token", expires_in: 600, token_type: "bearer" }));
+    try {
+      expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
+    } finally {
+      late.resolve(new Response(null, { status: 401 }));
+      await rejection;
+    }
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, status: "active" }]);
+    fetcher.mockResolvedValueOnce(json({ name: "Design" }));
+    await expect(broker.callApproved(action)).resolves.toEqual({ name: "Design" });
+    expect(new Headers(fetcher.mock.calls[3][1]?.headers).get("authorization")).toBe("Bearer renewed-token");
+  });
+
   it("exposes the native account to Matrix Core and preserves pending comment approval across token refresh", async () => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);

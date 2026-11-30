@@ -56,8 +56,13 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
     // A caller cancellation can settle before admission. After the provider
     // request starts, let the independently bounded write report its result.
     signal?.throwIfAborted();
-    return requestFigma({ ...plan, fetcher, maxBytes: 4 * 1024 * 1024,
-      headers: { Authorization: `Bearer ${grant.accessToken}`, ...(plan.body ? { "Content-Type": "application/json" } : {}) } });
+    try {
+      return await requestFigma({ ...plan, fetcher, maxBytes: 4 * 1024 * 1024,
+        headers: { Authorization: `Bearer ${grant.accessToken}`, ...(plan.body ? { "Content-Type": "application/json" } : {}) } });
+    } catch (error: unknown) {
+      if (error instanceof FigmaConnectionError && error.code === "expired") await grant.markRejected();
+      throw error;
+    }
   }
   return {
     isServiceAvailable: serviceId => serviceId !== FIGMA_SERVICE_ID || oauth.configured,
