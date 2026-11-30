@@ -106,6 +106,21 @@ describe("delivery to agents", () => {
     await fx.delivery.stop();
   });
 
+  // Fault detected: a finished step freed the employee before settling, a new step claimed the next message, and the old step settled it as its own.
+  it("claims no new respond batch until the finished step settled its own", async () => {
+    fx = await createThreadsFixture();
+    await fx.store.updateStageRun(await fx.stage("running"), ["running"], { status: "finished" });
+    await send("first", 1);
+    await fx.delivery.deliverPending(fx.threadId);
+    const first = fx.relay.sent.at(-1)!.message as RespondDispatch;
+    await fx.store.updateStageRun(first.stageRunId, ["dispatched"], { status: "finished" });
+    await send("second", 2);
+    expect(await fx.delivery.deliverPending(fx.threadId)).toEqual({ state: "held", reason: "in_flight" });
+    expect((await fx.store.pendingAgentMessages(fx.threadId)).map((message) => message.body)).toEqual(["second"]);
+    await fx.store.setAgentDelivery(first.messages.map((message) => message.messageId), ["respond_queued"], "handled");
+    expect((await fx.delivery.deliverPending(fx.threadId)).state).toBe("respond");
+  });
+
   it("never applies a respond action for a batch written only by non-members", async () => {
     fx = await createThreadsFixture();
     const done = await fx.stage("running");
