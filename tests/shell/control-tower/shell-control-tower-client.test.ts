@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  controlTowerGatewayUrl, createClerkSessionProvisioner, openEmployeeComputer, resolveEmployeeComputerPath, startControlTowerChat,
+  controlTowerGatewayUrl, createClerkSessionProvisioner, isEmployeeComputerRoute, openEmployeeComputer, resolveEmployeeComputerPath, startControlTowerChat,
 } from "../../../shell/src/components/control-tower/shell-control-tower-client";
 
 function json(body: unknown, status = 200): Response {
@@ -97,6 +97,21 @@ describe("Web Control Tower coordinator route", () => {
   });
   it("keeps the root route, which already reaches the default computer", () => {
     expect(controlTowerGatewayUrl(at("/?runtime=factory-ada"))).toBe("https://app.matrix-os.com");
+  });
+});
+
+// Fault detected: on an employee's computer, Open card opened the main computer's card chat
+// through the employee computer's Chat, which cannot load that conversation.
+describe("Web Control Tower card chats on an employee's computer", () => {
+  const at = (path: string) => new URL(path, "https://app.matrix-os.com");
+  it("recognizes an explicit employee computer route", () => {
+    expect(isEmployeeComputerRoute(at("/vm/hamed?runtime=factory-ada"))).toBe(true);
+    expect(isEmployeeComputerRoute(at("/vm/hamed/?runtime=factory-ada"))).toBe(true);
+  });
+  it("treats the main computer and the root route as the main computer", () => {
+    expect(isEmployeeComputerRoute(at("/vm/hamed"))).toBe(false);
+    expect(isEmployeeComputerRoute(at("/vm/hamed?runtime=primary"))).toBe(false);
+    expect(isEmployeeComputerRoute(at("/?runtime=factory-ada"))).toBe(false);
   });
 });
 
