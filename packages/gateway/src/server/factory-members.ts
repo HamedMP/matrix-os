@@ -13,10 +13,12 @@
  * - Linear: likewise, the platform maps the author (the owner's own Linear
  *   user, or a teammate by email to a member of the owner's organizations)
  *   and forwards the Matrix actor id (or null).
+ *   A Linear user the platform could not match maps through the owner's manual
+ *   link (Control Tower "Linked accounts").
  * - GitHub: the platform forwards the comment author's permission on the
  *   repository; write, maintain or admin counts as a member of the run's
- *   project (thread membership). No GitHub-login link on Matrix profiles exists
- *   yet, so such members have no Matrix user id unless a login port is bound.
+ *   project (thread membership). A login a person linked in Control Tower and
+ *   that was verified for write access maps to that person.
  *
  * Every lookup fails closed: an unavailable policy denies (and routes answer
  * a server error), never grants.
@@ -66,6 +68,8 @@ export interface FactoryMembersInput {
   runs: { getRun(runId: string): Promise<{ project_id: string } | undefined> };
   /** Matrix user whose profile links this GitHub login; omitted means none is known. */
   userForGithubLogin?(login: string): Promise<string | null>;
+  /** Matrix user the owner manually linked to this Linear user; omitted means none is known. */
+  userForLinearUser?(linearUserId: string): Promise<string | null>;
   now?(): number;
   log(message: string, error?: unknown): void;
 }
@@ -151,6 +155,9 @@ export function createFactoryMembers(input: FactoryMembersInput): FactoryMembers
       isProjectMember: (projectId, userId) => isProjectMember(projectId, userId),
       async userForGithubLogin(login) {
         return input.userForGithubLogin ? input.userForGithubLogin(login) : null;
+      },
+      async userForLinearUser(linearUserId) {
+        return input.userForLinearUser ? input.userForLinearUser(linearUserId) : null;
       },
     },
   };
