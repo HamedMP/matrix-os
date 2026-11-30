@@ -108,6 +108,10 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     for(const table of ['google_processing_requests','google_data_profiles','google_data_purge_commands','google_data_purge_runtime_pins']) {
       if(await hasTable(trx,table)) await sql`DELETE FROM ${sql.table(table)} WHERE owner_id=${owner}`.execute(trx.executor);
     }
+    // Repo links are unique across owners, so an erased owner must release its repos (spec 2730).
+    if (await hasTable(trx, 'factory_github_repo_links')) {
+      await sql`DELETE FROM factory_github_repo_links WHERE owner_clerk_user_id = ${owner}`.execute(trx.executor);
+    }
     await trx.executor.deleteFrom('billing_runtime_actions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provisioning_jobs').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provider_deletion_queue').where('machine_id','in',machineIds).execute();

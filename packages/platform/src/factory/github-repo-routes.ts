@@ -11,7 +11,8 @@
  *   GitHub which installation reaches it and accepts only an installation on an
  *   allowlisted account, so a person cannot point the factory at an
  *   installation they merely name.
- * - `DELETE /api/auth/factory/github/repos/:owner/:name`: unlink.
+ * - `DELETE /api/auth/factory/github/repos/:owner/:name`: unlink, then revoke
+ *   the tokens the platform issued for the repo.
  */
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -30,6 +31,8 @@ export interface FactoryGithubRepoRouteDeps {
   access: FactoryAccess;
   github: FactoryGithubApp;
   links: FactoryGithubRepoLinkStore;
+  /** Revokes the repo's issued tokens after an unlink, so computers holding one lose access. Never throws. */
+  revokeRepoTokens?: (repo: string) => Promise<void>;
   /** The app origin (`https://app.matrix-os.com`) that cookie-authenticated mutations must come from. */
   appOrigin: string;
   now?: () => Date;
@@ -137,7 +140,9 @@ export function createFactoryGithubRepoRoutes(deps: FactoryGithubRepoRouteDeps):
     if (!repo.success) return fail(c, "invalid_request", 400);
     const who = await owner(c);
     if ("refusal" in who) return who.refusal;
-    return c.json({ removed: await deps.links.unlink(who.ownerId, repo.data) }, 200);
+    const removed = await deps.links.unlink(who.ownerId, repo.data);
+    if (removed) await deps.revokeRepoTokens?.(repo.data);
+    return c.json({ removed }, 200);
   });
 
   return app;

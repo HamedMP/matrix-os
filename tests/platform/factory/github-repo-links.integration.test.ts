@@ -14,6 +14,7 @@ import {
   LinkFactoryGithubRepoResponseSchema, factoryGithubRepoPath,
 } from "@matrix-os/contracts/factory/client";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
+import { eraseOwnerPlatformData } from "../../../packages/platform/src/account-deletion/cleanup-data.js";
 import { registerPlatformFactory, type PlatformFactory } from "../../../packages/platform/src/factory/register.js";
 import { createSubstrateRegistry } from "../../../packages/platform/src/substrates/registry.js";
 import {
@@ -45,6 +46,7 @@ function fakeGithub(overrides: { appStatus?: number } = {}) {
     if (pathname === "/app/installations") return json([installation(42, "HamedMP"), installation(50, "stranger", "Organization")]);
     const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(pathname);
     if (mint && method === "POST") return json({ token: `ghs_installation_${mint[1]}`, expires_at: "2026-11-29T11:00:00Z" }, 201);
+    if (pathname === "/installation/token" && method === "DELETE") return new Response(null, { status: 204 });
     if (pathname === "/installation/repositories") {
       return json({ total_count: 3, repositories: [{ full_name: "HamedMP/matrix-os", private: false }, { full_name: "HamedMP/secret", private: true }] });
     }
@@ -210,9 +212,35 @@ describe("connecting GitHub repos", () => {
     expect(delivered).toHaveBeenCalledTimes(1);
     const removed = await app.request(factoryGithubRepoPath("HamedMP/matrix-os"), { method: "DELETE", headers: asUser("user_owner") });
     expect(await removed.json()).toEqual({ removed: true });
+    // Tokens an employee already holds stop working too: the platform revokes the ones it issued for the repo.
+    const revoked = github.calls.filter((call) => call.method === "DELETE" && call.path === "/installation/token");
+    expect(revoked.map((call) => call.auth)).toEqual(["Bearer ghs_installation_42"]);
+    expect(revoked.every((call) => call.timed && call.redirect === "error")).toBe(true);
     expect((await token("HamedMP/matrix-os")).status).toBe(403);
     expect((await app.request(factoryGithubRepoPath("HamedMP/matrix-os"), { method: "DELETE", headers: asUser("user_bob") })).status).toBe(200);
     expect((await app.request("/api/auth/factory/github/repos/x/a..b", { method: "DELETE", headers: asUser("user_owner") })).status).toBe(400);
+  });
+
+  // Fault: after the app is reinstalled, reconnecting reports success but tokens still use the removed installation.
+  it("moves an existing link to the installation GitHub reports on reconnect", async () => {
+    await mount();
+    await factory.links.seed([{ ownerClerkUserId: "user_owner", repo: "HamedMP/matrix-os", installationId: 41 }], new Date());
+    const again = await link("HamedMP/matrix-os");
+    expect(again.status).toBe(200);
+    const body = LinkFactoryGithubRepoResponseSchema.parse(await again.json());
+    expect({ installationId: body.link.installationId, duplicate: body.duplicate }).toEqual({ installationId: 42, duplicate: true });
+    expect((await factory.links.findByRepo("HamedMP/matrix-os"))?.installationId).toBe(42);
+  });
+
+  // Fault: a deleted account keeps its repo claims, so nobody can link those repos again.
+  it("releases an owner's repos when the account is erased", async () => {
+    await mount();
+    expect((await link("HamedMP/matrix-os")).status).toBe(201);
+    await db.executor.updateTable("user_machines").set({ status: "deleted", deleted_at: new Date().toISOString() })
+      .where("clerk_user_id", "=", "user_owner").execute();
+    await eraseOwnerPlatformData(db, "user_owner");
+    expect(await factory.links.findByRepo("HamedMP/matrix-os")).toBeUndefined();
+    expect((await link("HamedMP/matrix-os", "user_bob")).status).toBe(201);
   });
 
   // Fault: the env seed is lost on the move to the DB, or it moves a repo an owner already linked elsewhere.

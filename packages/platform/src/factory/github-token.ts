@@ -5,6 +5,9 @@
  * installation token for that one repository with only that purpose's
  * permissions (never `workflows`), at most one hour. Tokens are cached in a
  * bounded map (≤ 64) and reused while they have more than 10 minutes left.
+ * Unlinking a repo revokes its cached tokens at GitHub, so tokens computers
+ * already hold stop working; a token evicted from the cache (or minted by
+ * another platform instance) lives until its expiry, at most one hour.
  */
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -52,6 +55,8 @@ export interface FactoryGithubToken {
 
 export interface FactoryGithubTokenMinter {
   mint(source: FactoryGithubSource, purpose: FactoryGithubTokenPurpose): Promise<FactoryGithubToken>;
+  /** Revokes at GitHub and forgets every cached token for one repo. Best effort: never throws. */
+  revokeRepo(repo: string): Promise<void>;
   readonly cacheSize: number;
   clear(): void;
 }
@@ -124,6 +129,38 @@ export function createFactoryGithubTokenMinter(options: {
       cache.set(key, minted);
       while (cache.size > maxCache) cache.delete(cache.keys().next().value!);
       return { token: minted.token, expiresAt: minted.expiresAt };
+    },
+    async revokeRepo(repo) {
+      const repoKey = repo.toLowerCase();
+      const held: string[] = [];
+      for (const [key, entry] of cache) {
+        // Keys are `installationId:owner/name:purpose`.
+        if (key.slice(key.indexOf(":") + 1, key.lastIndexOf(":")) !== repoKey) continue;
+        cache.delete(key);
+        held.push(entry.token);
+      }
+      await Promise.all(held.map(async (token) => {
+        try {
+          const response = await fetchImpl(`${API}/installation/token`, {
+            method: "DELETE",
+            headers: {
+              accept: "application/vnd.github+json",
+              authorization: `Bearer ${token}`,
+              "x-github-api-version": "2022-11-28",
+              "user-agent": "matrix-os-factory",
+            },
+            redirect: "error",
+            signal: AbortSignal.timeout(FACTORY_LIMITS.providerApiTimeoutMs),
+          });
+          await response.body?.cancel();
+          // 401: the token already expired or was revoked.
+          if (response.status !== 204 && response.status !== 401) {
+            console.warn("[platform-factory] GitHub token revocation answered", response.status);
+          }
+        } catch (error: unknown) {
+          console.warn("[platform-factory] GitHub token revocation failed:", error instanceof Error ? error.name : "unknown");
+        }
+      }));
     },
     get cacheSize() {
       return cache.size;

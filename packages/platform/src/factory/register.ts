@@ -113,7 +113,9 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
     });
     cleanups.push(() => permissions.clear());
     app.route("/", createFactoryGithubWebhookRoutes({ db: deps.db, webhookSecret: config.github.webhookSecret, sources: links, delivery, permissions }));
-    app.route("/", createFactoryGithubRepoRoutes({ authenticate, access, github: githubApp, links, appOrigin: appOrigin(deps.env), log }));
+    app.route("/", createFactoryGithubRepoRoutes({
+      authenticate, access, github: githubApp, links, appOrigin: appOrigin(deps.env), log, revokeRepoTokens: (repo) => minter.revokeRepo(repo),
+    }));
   } else {
     unavailable(app, "github", [
       PLATFORM_FACTORY_PATHS.githubToken, PLATFORM_FACTORY_PATHS.githubWebhook, PLATFORM_FACTORY_PATHS.githubInstallations,
