@@ -1,6 +1,6 @@
 /** AI Employees and their role pins (spec 2730 "Employees"). */
 import type { Selectable } from "kysely";
-import type { AccessSource, EmployeeStatus } from "@matrix-os/contracts/factory";
+import type { AccessSource, EmployeeStatus, FactoryAvatarType, SignatureStyle } from "@matrix-os/contracts/factory";
 import { isUniqueViolation, storeError } from "./base.js";
 import { FactoryFilesStore } from "./files-store.js";
 import type { FactoryDatabase } from "./schema.js";
@@ -16,7 +16,18 @@ export interface CreateEmployeeInput {
   accessSource: AccessSource;
   status: EmployeeStatus;
   roles: ReadonlyArray<{ roleId: string; roleVersion: number }>;
+  title?: string | null;
 }
+
+/** Owner identity edit; an empty or null title or bio clears it. */
+export interface EmployeeIdentityPatch {
+  name?: string;
+  title?: string | null;
+  bio?: string | null;
+  signatureStyle?: SignatureStyle;
+}
+
+const blankToNull = (value: string | null | undefined): string | null => (value?.trim() ? value.trim() : null);
 
 export interface EmployeeStatusPatch {
   status?: EmployeeStatus;
@@ -33,6 +44,7 @@ export class FactoryEmployeesStore extends FactoryFilesStore {
         row = await trx.insertInto("factory_employees").values({
           id: input.id, name: input.name, runtime_slot: input.runtimeSlot, local: input.local, access_source: input.accessSource,
           status: input.status, status_detail: null, last_seen_at: null, created_at: this.now(), retired_at: null,
+          title: blankToNull(input.title),
         }).returningAll().executeTakeFirstOrThrow();
       } catch (error) {
         if (isUniqueViolation(error)) throw storeError("employee_busy");
@@ -133,5 +145,40 @@ export class FactoryEmployeesStore extends FactoryFilesStore {
       }
       return row;
     });
+  }
+
+  /** Owner identity edit, guarded by the employee's revision. */
+  async updateEmployeeIdentity(id: string, baseRevision: number, patch: EmployeeIdentityPatch): Promise<EmployeeRow> {
+    const row = await this.db.updateTable("factory_employees")
+      .set((eb) => ({
+        ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+        ...(patch.title !== undefined ? { title: blankToNull(patch.title) } : {}),
+        ...(patch.bio !== undefined ? { bio: blankToNull(patch.bio) } : {}),
+        ...(patch.signatureStyle !== undefined ? { signature_style: patch.signatureStyle } : {}),
+        revision: eb("revision", "+", 1),
+      }))
+      .where("id", "=", id).where("revision", "=", baseRevision).where("retired_at", "is", null)
+      .returningAll().executeTakeFirst();
+    if (row) return row;
+    const exists = await this.db.selectFrom("factory_employees").select("id").where("id", "=", id).where("retired_at", "is", null).executeTakeFirst();
+    throw storeError(exists ? "revision_conflict" : "not_found", exists ? 409 : 404);
+  }
+
+  /** A new uploaded avatar (or null for the generated one); any public URL belonged to the old image and is dropped. */
+  async setEmployeeAvatar(id: string, avatar: { type: FactoryAvatarType; etag: string } | null): Promise<EmployeeRow> {
+    const row = await this.db.updateTable("factory_employees")
+      .set((eb) => ({ avatar_type: avatar?.type ?? null, avatar_etag: avatar?.etag ?? null, avatar_public_url: null, revision: eb("revision", "+", 1) }))
+      .where("id", "=", id).where("retired_at", "is", null)
+      .returningAll().executeTakeFirst();
+    if (!row) throw storeError("not_found", 404);
+    return row;
+  }
+
+  /** The platform's public URL for the image with `etag`; undefined when the avatar changed since (the URL is dropped). */
+  async setEmployeeAvatarPublicUrl(id: string, etag: string, url: string | null): Promise<EmployeeRow | undefined> {
+    return this.db.updateTable("factory_employees")
+      .set((eb) => ({ avatar_public_url: url, revision: eb("revision", "+", 1) }))
+      .where("id", "=", id).where("avatar_etag", "=", etag).where("retired_at", "is", null)
+      .returningAll().executeTakeFirst();
   }
 }

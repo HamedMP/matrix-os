@@ -45,6 +45,10 @@ export function toFactoryEmployee(row: EmployeeRow, roles: readonly EmployeeRole
     status: row.status as FactoryEmployee["status"], statusDetail: row.status_detail,
     roles: roles.filter((role) => role.employee_id === row.id).map((role) => ({ roleId: role.role_id, roleVersion: role.role_version })),
     currentStageRunId, lastSeenAt: iso(row.last_seen_at), createdAt: iso(row.created_at)!, retiredAt: iso(row.retired_at), revision: num(row.revision),
+    title: row.title, bio: row.bio, signatureStyle: (row.signature_style ?? "name_role") as FactoryEmployee["signatureStyle"],
+    avatar: row.avatar_type && row.avatar_etag
+      ? { kind: "uploaded", etag: row.avatar_etag, slackReady: Boolean(row.avatar_public_url) }
+      : { kind: "generated" },
   };
 }
 

@@ -156,7 +156,7 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
       row = await ctx.store.transaction(async (store) => {
         const created = await store.createEmployee({
           id: ids.id, name: input.name, runtimeSlot: input.local ? ids.localSlot : input.runtimeSlot!, local: input.local,
-          accessSource: input.accessSource, status: input.local ? "ready" : "provisioning", roles,
+          accessSource: input.accessSource, status: input.local ? "ready" : "provisioning", roles, title: input.title ?? null,
         });
         await store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId: created.id });
         return created;

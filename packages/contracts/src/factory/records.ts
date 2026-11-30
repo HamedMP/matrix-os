@@ -4,6 +4,7 @@
  * Database rows map to these in the gateway; nothing here is a row type.
  */
 import { z } from "zod/v4";
+import { FactoryEmployeeAvatarSchema, SignatureStyleSchema } from "./identity.js";
 import { MatrixComputerRuntimeSlotSchema } from "../primitives.js";
 import { FactoryErrorCodeSchema } from "./codes.js";
 import { FactoryHarnessSchema, StageKind } from "./files.js";
@@ -167,6 +168,11 @@ export const FactoryEmployeeSchema = z.strictObject({
   createdAt: IsoTimestampSchema,
   retiredAt: IsoTimestampSchema.nullable(),
   revision: z.number().int().min(1),
+  /** Identity (owner edits, members read): title, bio, Linear signature style and avatar. */
+  title: z.string().max(60).nullable(),
+  bio: z.string().max(280).nullable(),
+  signatureStyle: SignatureStyleSchema,
+  avatar: FactoryEmployeeAvatarSchema,
 });
 export type FactoryEmployee = z.infer<typeof FactoryEmployeeSchema>;
 

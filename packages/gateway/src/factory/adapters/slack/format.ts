@@ -20,10 +20,14 @@ export function truncateBytes(text: string, maxBytes: number): string {
   return cut + ellipsis;
 }
 
-/** `Ada: …` for factory and employee messages; `[Nima via Linear] …` for people writing elsewhere. */
-export function formatSlackMessage(message: Pick<MessageRow, "author" | "author_name" | "channel" | "body">): string {
+/**
+ * `Ada: …` for factory and employee messages; `[Nima via Linear] …` for people writing elsewhere.
+ * An employee posting under its own Slack persona (`persona`) already shows its name, so the body stands alone.
+ */
+export function formatSlackMessage(message: Pick<MessageRow, "author" | "author_name" | "channel" | "body">, options: { persona?: boolean } = {}): string {
   const factoryAuthored = /^(factory|employee|agent|system):/.test(message.author);
   const name = message.author_name?.trim() || (factoryAuthored ? "Factory" : "Someone");
+  if (options.persona && message.author.startsWith("employee:")) return truncateBytes(message.body, SLACK_POST_MAX_BYTES);
   const text = factoryAuthored
     ? `${name}: ${message.body}`
     : `[${name} via ${CHANNEL_LABELS[message.channel] ?? "Matrix"}] ${message.body}`;

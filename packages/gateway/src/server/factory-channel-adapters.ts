@@ -32,6 +32,14 @@ export interface FactoryChannelAdaptersInput {
    * authors arrive as the Matrix actor the platform resolved (or null) and go through this check.
    */
   isMember(userId: string | null, projectSlug: string): Promise<boolean>;
+  /** Employee persona: Slack display name and avatar, Linear signature, and the run link on Linear sessions. */
+  identity?: {
+    persona(employeeId: string): Promise<{ username: string; iconUrl?: string } | null>;
+    signature(employeeId: string): Promise<string | null>;
+    runUrl?(runId: string): string | null;
+  };
+  /** The owner's manual link for a Linear user the platform matched to no one. */
+  userForLinearUser?(organizationId: string, linearUserId: string): Promise<string | null>;
   log(message: string): void;
 }
 
@@ -77,7 +85,11 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
     board: createTaskServiceLinearBoard(taskPort),
     coordinator: { claimCard: (taskId) => input.coordinator.claimCard(taskId, "linear") },
     threads: input.threads,
-    members: { isMember: (userId, projectSlug) => input.isMember(userId, projectSlug) },
+    members: {
+      isMember: (userId, projectSlug) => input.isMember(userId, projectSlug),
+      ...(input.userForLinearUser ? { userForLinearUser: input.userForLinearUser } : {}),
+    },
+    ...(input.identity ? { identity: { signature: input.identity.signature, ...(input.identity.runUrl ? { runUrl: input.identity.runUrl } : {}) } } : {}),
     factories: { linearFactories: async () => (await factoriesWith(input.registry, "linear")).map(({ factoryId, projectSlug }) => ({ factoryId, projectSlug })) },
     platform: input.platform,
     log: input.log,
@@ -89,6 +101,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
   const slackClient = createPlatformFactorySlackClient({ ...input.platform, log: input.log });
   const slackAdapter = createSlackThreadAdapter({
     store: input.store, client: slackClient,
+    ...(input.identity ? { persona: input.identity.persona } : {}),
     async resolveChannel(thread) {
       const run = thread.run_id ? await input.store.getRun(thread.run_id) : undefined;
       if (!run) return null;

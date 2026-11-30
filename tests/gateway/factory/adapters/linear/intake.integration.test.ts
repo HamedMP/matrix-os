@@ -119,7 +119,11 @@ beforeEach(async () => {
       },
       openRunThread: async (run) => ({ threadId: (await fx.store.createThread({ id: newFactoryId("thr"), kind: "run", runId: run.id })).id }),
     },
-    members: { isMember: async (userId, slug) => (slug === "matrix-os" && ["user_nima", "user_owner"].includes(userId!)) || (slug === "other-project" && userId === "user_ada") },
+    members: {
+      isMember: async (userId, slug) => (slug === "matrix-os" && ["user_nima", "user_owner"].includes(userId!)) || (slug === "other-project" && userId === "user_ada"),
+      // The owner's manual links (Control Tower "Linked accounts") in the real store.
+      userForLinearUser: async (organizationId, linearUserId) => (await fx.store.findPersonByLinearUser(organizationId, linearUserId))?.user_id ?? null,
+    },
     factories: { linearFactories: async () => linearFactories },
     activities: {
       post: async (request) => {
@@ -218,6 +222,20 @@ describe("Linear intake", () => {
     const result = await handle(delegation(NIMA, null));
     expect(result).toMatchObject({ status: 200, body: { ignored: "not_a_member" } });
     expect(await linearCards()).toEqual([]);
+  });
+
+  // Fault detected: a member whose Linear email differs from their Matrix email could never steer from Linear.
+  it("uses the owner's manual Linear link when the platform matched no actor, and never overrides a match", async () => {
+    await fx.store.setLinearLink("user_nima", { organizationId: ORG, linearUserId: NIMA.linearUserId, displayName: "Nima", by: "user:user_owner" });
+    const result = await handle(delegation(NIMA, null));
+    expect(result).toMatchObject({ status: 200 });
+    const [card] = await linearCards();
+    expect(await fx.store.findActiveRunForTask(card!.id)).toBeTruthy();
+    // A link in another workspace does not apply.
+    await fx.store.setLinearLink("user_nima", null);
+    await fx.store.setLinearLink("user_nima", { organizationId: "org-other", linearUserId: STRANGER.linearUserId, displayName: "M", by: "user:user_owner" });
+    const stranger = await handle(event("session.created", "session:sess-9:created", { sessionId: "sess-9", author: STRANGER, actorId: null, body: "go", issue: { ...ISSUE, id: "issue-9", identifier: "ENG-609" } }));
+    expect(stranger).toMatchObject({ status: 200, body: { ignored: "not_a_member" } });
   });
 
   it("says so in Linear when the linked card cannot start a run", async () => {

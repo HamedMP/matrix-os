@@ -71,6 +71,10 @@ export const FACTORY_ERROR_COPY = {
   github_repo_taken: "That repository is already connected to another factory.",
   factory_repo_limit: "You have reached the connected repository limit.",
   local_mode_refused: "Local factory employees are only for development.",
+  // Identity and linked accounts
+  avatar_invalid: "Use a PNG, JPEG or WebP image of at most 512 KB.",
+  link_taken: "That account is already linked to another person.",
+  link_not_found: "No matching account was found.",
 } as const;
 
 export type FactoryErrorCode = keyof typeof FACTORY_ERROR_COPY;

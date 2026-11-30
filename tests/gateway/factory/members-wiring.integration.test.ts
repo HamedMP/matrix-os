@@ -7,7 +7,7 @@
  * (members of a shared project get nothing), strangers learning the factory
  * exists, and members reaching owner-only routes.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -39,6 +39,7 @@ describe("factory members through the gateway wiring", () => {
   let app: Hono;
   let store: FactoryRepository;
   let tasks: ProjectTaskRepository;
+  let running: Awaited<ReturnType<FactoryWiring["start"]>>;
 
   beforeEach(async () => {
     db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
@@ -73,7 +74,7 @@ describe("factory members through the gateway wiring", () => {
       await next();
     });
     wiring = createFactoryWiring();
-    await wiring.start({
+    running = await wiring.start({
       app, homePath: home, env: { NODE_ENV: "production" }, ownerId: OWNER, store, db, projectTasks: tasks,
       projects: { async getProject(slug) { return { ok: true as const, project: { id: slug === "shared" ? SHARED : OTHER, slug } }; } },
       taskService: null, chatRepository: null, terminalAgents: null,
@@ -119,5 +120,32 @@ describe("factory members through the gateway wiring", () => {
     });
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: { code: "owner_only" } });
+  });
+
+  // Fault detected: manual links in Control Tower were stored but membership still ignored them, or an
+  // unverified GitHub login spoke for a member.
+  it("resolves members through verified GitHub links and manual Linear links", async () => {
+    const directory = running.coordinator!.members.directory;
+    await store.setGithubLink(MEMBER, { login: "nima-gh", permission: "write", writer: true, by: `user:${MEMBER}` });
+    await store.setGithubLink(STRANGER, { login: "reader-gh", permission: "read", writer: false, by: `user:${OWNER}` });
+    await store.setLinearLink(MEMBER, { organizationId: "org_lin", linearUserId: "lin-nima", displayName: "Nima", by: `user:${OWNER}` });
+    expect(await directory.userForGithubLogin!("NIMA-GH")).toBe(MEMBER);
+    expect(await directory.userForGithubLogin!("reader-gh")).toBeNull();
+    expect(await directory.userForLinearUser!("lin-nima")).toBe(MEMBER);
+    expect(await directory.userForLinearUser!("lin-other")).toBeNull();
+  });
+
+  it("lists linked accounts for members of the factory's project and refuses everyone else", async () => {
+    const template = await readFile(join(import.meta.dirname, "../../../home/agents/factories/_template.yaml"), "utf8");
+    const saved = await running.coordinator!.registry.saveFactory("matrix-os", template.replace("project: matrix-os", "project: shared"), {
+      message: "Create", author: `user:${OWNER}`,
+    });
+    expect(saved.ok).toBe(true);
+    const member = await get("/linked-accounts", MEMBER);
+    expect(member.status).toBe(200);
+    const body = await member.json() as { people: Array<{ userId: string; self: boolean; canEdit: boolean }>; platformReachable: boolean };
+    expect(body.platformReachable).toBe(false);
+    expect(body.people.map((person) => [person.userId, person.self, person.canEdit])).toEqual([[OWNER, false, false], [MEMBER, true, true]]);
+    expect((await get("/linked-accounts", STRANGER)).status).toBe(403);
   });
 });

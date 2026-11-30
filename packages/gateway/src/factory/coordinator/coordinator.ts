@@ -13,6 +13,8 @@ import {
   type FactoryCommandName, type FactoryRelayMessageOf, type RunSource,
 } from "@matrix-os/contracts/factory";
 import type { FactoryRegistry } from "../files/registry.js";
+import type { EmployeeIdentityService } from "../identity/service.js";
+import type { LinkedAccountsService } from "../identity/linked-accounts.js";
 import type { FactoryDeliverHandlers, FactoryRelay, FactoryRelayResult } from "../relay/types.js";
 import type { FactoryRepository, QuestionRow, RunRow } from "../store/repository.js";
 import { createCardAutomation } from "./automation.js";
@@ -55,6 +57,10 @@ export interface FactoryCoordinatorOptions {
   /** Whether the owner may use the factory (the platform's software-factory flag); null when unknown. Omitted, always yes. */
   platformAccess?: () => Promise<boolean | null>;
   runUrl?(runId: string): string | null;
+  /** Employee avatars and persona (Slack, Linear); omitted leaves the avatar routes unavailable. */
+  identity?: EmployeeIdentityService | null;
+  /** Control Tower "Linked accounts"; omitted leaves those routes unavailable. */
+  linkedAccounts?: LinkedAccountsService | null;
   now?(): Date;
   log?(message: string, error?: unknown): void;
 }
@@ -159,6 +165,7 @@ export function createFactoryCoordinator(options: FactoryCoordinatorOptions): Fa
         },
         claims, isPrimary: options.isPrimary ?? true, localMode: options.localMode ?? false, devGithubToken,
         employeeStatus: (message, origin) => coordinator.onEmployeeStatus(message, origin),
+        identity: options.identity ?? null, linkedAccounts: options.linkedAccounts ?? null,
         ...(options.platformAccess ? { platformAccess: options.platformAccess } : {}),
         status: () => {
           const integrations = options.integrations ?? { github: Boolean(options.github), linear: false, slack: false };

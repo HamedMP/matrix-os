@@ -8,8 +8,8 @@
  * The lookups are a port the integrator binds to the real directories
  * (`server/factory-members.ts`). GitHub authors also count as members of the
  * factory's project when the platform found write, maintain or admin
- * permission on its repo (`repoWriter`); no GitHub-login link on Matrix
- * profiles exists yet, so they stay external authors with member rights.
+ * permission on its repo (`repoWriter`). A GitHub login or Linear user that a
+ * person linked in Control Tower ("Linked accounts") maps to that person.
  */
 import type { ThreadChannel } from "@matrix-os/contracts/factory";
 
@@ -27,6 +27,8 @@ export interface FactoryMemberDirectory {
   userForSlack?(slackUserId: string, teamId: string | null): Promise<string | null>;
   /** The Matrix user id of an organization member with this email, or null. */
   userForEmail?(email: string): Promise<string | null>;
+  /** The owner's manual link for a Linear user whose email matched no one (Control Tower "Linked accounts"), or null. */
+  userForLinearUser?(linearUserId: string): Promise<string | null>;
   /** The Matrix user id whose profile links this GitHub login, or null. */
   userForGithubLogin?(login: string): Promise<string | null>;
   /** A display name for a Matrix user. */
@@ -64,7 +66,10 @@ export function createFactoryMembership(directory: FactoryMemberDirectory, log: 
     switch (identity.kind) {
       case "matrix": return identity.userId;
       case "slack": return directory.userForSlack ? directory.userForSlack(identity.userId, identity.teamId ?? null) : null;
-      case "linear": return identity.email && directory.userForEmail ? directory.userForEmail(identity.email.trim().toLowerCase()) : null;
+      case "linear": {
+        const byEmail = identity.email && directory.userForEmail ? await directory.userForEmail(identity.email.trim().toLowerCase()) : null;
+        return byEmail ?? (directory.userForLinearUser ? directory.userForLinearUser(identity.userId) : null);
+      }
       case "github": return directory.userForGithubLogin ? directory.userForGithubLogin(identity.login) : null;
     }
   }

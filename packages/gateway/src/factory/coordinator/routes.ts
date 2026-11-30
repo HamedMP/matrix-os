@@ -7,7 +7,10 @@ import { Hono } from "hono";
 import { FACTORY_API_BASE, factoryErrorBody } from "@matrix-os/contracts/factory";
 import type { CoordinatorContext } from "./context.js";
 import { registerMemberRoutes, type MemberRouteDeps } from "./routes-member.js";
+import { registerIdentityRoutes } from "./routes-identity.js";
 import { registerOwnerRoutes, type OwnerRouteOptions } from "./routes-owner.js";
+import type { EmployeeIdentityService } from "../identity/service.js";
+import type { LinkedAccountsService } from "../identity/linked-accounts.js";
 import { CALLER_KEY, mapRouteError } from "./routes-shared.js";
 import type { FactoryAccessPort, FactoryDevGithubTokenPort } from "./types.js";
 
@@ -19,6 +22,9 @@ export interface FactoryRouteOptions extends Omit<MemberRouteDeps, "ctx" | "acce
   localMode: boolean;
   devGithubToken?: FactoryDevGithubTokenPort | null;
   employeeStatus: OwnerRouteOptions["employeeStatus"];
+  /** Avatars and Slack/Linear persona; null answers the avatar routes factory_unavailable. */
+  identity?: EmployeeIdentityService | null;
+  linkedAccounts?: LinkedAccountsService | null;
 }
 
 export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
@@ -35,6 +41,7 @@ export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
   registerOwnerRoutes(api, options.ctx, {
     localMode: options.localMode, devGithubToken: options.devGithubToken ?? null, access: options.access, employeeStatus: options.employeeStatus,
   });
+  registerIdentityRoutes(api, { ctx: options.ctx, identity: options.identity ?? null, linkedAccounts: options.linkedAccounts ?? null });
   registerMemberRoutes(api, {
     ctx: options.ctx, access: options.access, commands: options.commands, claims: options.claims, status: options.status,
     ...(options.platformAccess ? { platformAccess: options.platformAccess } : {}),

@@ -6,6 +6,7 @@ export * from "./ids.js";
 export * from "./codes.js";
 export * from "./files.js";
 export * from "./records.js";
+export * from "./identity.js";
 export * from "./messages.js";
 export * from "./commands.js";
 export * from "./routes.js";
