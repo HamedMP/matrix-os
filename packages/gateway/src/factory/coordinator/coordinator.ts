@@ -152,6 +152,7 @@ export function createFactoryCoordinator(options: FactoryCoordinatorOptions): Fa
           answerQuestion: (questionId, answer, actor) => coordinator.answerQuestion(questionId, answer, actor),
         },
         claims, isPrimary: options.isPrimary ?? true, localMode: options.localMode ?? false, devGithubToken,
+        employeeStatus: (message, origin) => coordinator.onEmployeeStatus(message, origin),
         status: () => {
           const integrations = options.integrations ?? { github: Boolean(options.github), linear: false, slack: false };
           if (!devGithubToken) return { localMode: options.localMode ?? false, integrations, localSetup: null };
