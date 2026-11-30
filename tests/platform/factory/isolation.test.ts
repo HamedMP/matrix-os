@@ -2,7 +2,8 @@
  * Factory computer isolation (spec 2730 D1): per-machine secrets, and a
  * factory computer's host env never carries the owner's handle-wide token.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { assertMachineProviderMutationAllowed } from "../../../packages/platform/src/customer-vps-support.js";
 import { renderCloudInitTemplate, loadCustomerVpsCloudInitTemplate } from "../../../packages/platform/src/customer-vps-cloud-init.js";
 import { loadCustomerVpsConfig } from "../../../packages/platform/src/customer-vps-config.js";
 import { DEFAULT_CLOUD_INIT_TEMPLATE, buildHostConfig } from "../../../packages/platform/src/customer-vps-host-config.js";
@@ -112,6 +113,13 @@ describe("factory host env", () => {
 });
 
 describe("factory scope", () => {
+  // Fault: with Stripe billing on, the f-* slot has no subscription, so every accepted hire fails before its server exists.
+  it("authorizes provider creation by the hire allowlist and cap, not a billing entitlement", async () => {
+    const resolveBillingEntitlement = vi.fn(async () => null);
+    const machine = { clerkUserId: "user_a", runtimeSlot: "f-ada-abc123", provisioningClass: FACTORY_PROVISIONING_CLASS, activationState: "authorized", prebillingIntentId: null };
+    await expect(assertMachineProviderMutationAllowed({ resolveBillingEntitlement } as never, machine as never, "cpx42", new Date())).resolves.toBeUndefined();
+    expect(resolveBillingEntitlement).not.toHaveBeenCalled();
+  });
   const factory = { provisioningClass: FACTORY_PROVISIONING_CLASS, runtimeSlot: "f-ada" };
   const main = { provisioningClass: "customer", runtimeSlot: "primary" };
   const extra = { provisioningClass: "customer", runtimeSlot: "extra" };

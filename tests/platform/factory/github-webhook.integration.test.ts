@@ -161,7 +161,6 @@ describe("factory GitHub webhook", () => {
       const payload = call.message.type === "github.event" ? call.message.payload : {};
       return [payload.authorPermission, payload.authorMember];
     };
-
     // Fault: a collaborator's review comment was never treated as a project member's, so rework at the ship gate was refused.
     it("marks authors who can write to the repo as members and readers, strangers and bots as not", async () => {
       const { delivery, calls } = recorder();
@@ -186,7 +185,6 @@ describe("factory GitHub webhook", () => {
       expect(new Set(minted)).toEqual(new Set(["read"]));
       expect(calls[0]!.message.type === "github.event" && calls[0]!.message.payload.review).toMatchObject({ author: "nima", authorType: "User" });
     });
-
     it("forwards a non-member when the lookup fails, and does not cache the failure", async () => {
       const { delivery, calls } = recorder();
       let fail = true;

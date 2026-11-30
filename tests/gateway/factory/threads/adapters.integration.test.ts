@@ -181,7 +181,6 @@ describe("Control Tower messages", () => {
     expect(posted.status).toBe(201);
     if (posted.status === 201) expect(posted.body.message).toMatchObject({ author: "user:user_nima", channel: "control_tower", command: "status" });
     expect(fx.coordinator.applyCommand).toHaveBeenCalledWith(fx.run.id, "status", expect.objectContaining({ member: true }), undefined);
-
     expect((await messages.post({ caller, target: { runId: fx.run.id }, clientMessageId: "req_ct000001", body: "/status" })).status).toBe(200);
     expect(await messages.post({ caller: { ...caller, projectIds: ["proj_other"] }, target: { runId: fx.run.id }, clientMessageId: "req_ct000002", body: "hi" }))
       .toEqual({ status: 404, body: { error: { code: "not_found" } } });

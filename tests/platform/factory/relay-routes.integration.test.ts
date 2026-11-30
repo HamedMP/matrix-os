@@ -170,14 +170,12 @@ describe("signed delivery", () => {
     expect(await delivery.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary" })).toMatchObject({ status: 503 });
     expect(await delivery.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary", wake: true })).toEqual({ status: 202 });
     expect(fetchUpstream).toHaveBeenCalledWith("https://203.0.113.20:443/api/internal/factory/deliver", expect.anything(), expect.objectContaining({ url: "https://203.0.113.20:443/api/internal/factory/deliver" }));
-
     const failing = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, loadMachine: (id) => getFactoryMachineById(db, id), fetchUpstream,
       substrates: substrates({ ensureRunning: async () => ({ state: "failed", code: "needs_recovery" }) }),
     });
     expect(await failing.deliver({ ...target, status: "stopped" }, STAGE_DISPATCH as never, { originSlot: "primary", wake: true }))
       .toEqual({ status: 503, body: { error: { code: "dispatch_unreachable" } } });
-
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const slow = createFactoryMachineDelivery({ db,

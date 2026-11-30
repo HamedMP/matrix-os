@@ -209,7 +209,7 @@ export async function assertMachineProviderMutationAllowed(
   // Preview and Private Preview authorization is platform scoped and
   // deliberately does not consume or depend on the owner's customer billing
   // entitlement; their own quotas bound them (spec 537 P4).
-  if (machine.provisioningClass === 'preview' || machine.provisioningClass === 'private-preview') return;
+  if (['preview', 'private-preview', 'factory'].includes(machine.provisioningClass)) return; // Factory: hire allowlist and cap (spec 2730).
   // The provisioning worker validates the exact intent, selection, machine
   // binding, and unexpired lease before reaching either provider-create path.
   if (authorizationBasis === 'prebilling_intent'
