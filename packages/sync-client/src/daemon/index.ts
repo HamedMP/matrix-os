@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, link, mkdir, readFile, writeFile, unlink, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -22,7 +21,7 @@ import {
 } from "../auth/token-store.js";
 import { loadProfiles } from "../lib/profiles.js";
 import { loadSyncIgnore } from "../lib/syncignore.js";
-import { cleanupStaleMatrixosTempFiles } from "../lib/temp-files.js";
+import { cleanupStaleMatrixosTempFiles, stagingPathIn } from "../lib/temp-files.js";
 import { hashFile } from "../lib/hash.js";
 import { loadSyncState, saveSyncState } from "./manifest-cache.js";
 import { FileWatcher, type WatcherEvent } from "./watcher.js";
@@ -468,7 +467,7 @@ async function createConflictDownloadTempPath(syncRoot: string): Promise<string>
     join(".cache", "matrixos-sync-conflicts"),
   );
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
-  return join(tempDir, `download.matrixos-${randomUUID()}.tmp`);
+  return stagingPathIn(tempDir);
 }
 
 async function linkOrCopyExclusive(sourcePath: string, targetPath: string): Promise<void> {
@@ -541,6 +540,7 @@ interface RemoteFileReconcileInput {
   remoteHash: string;
   remoteSize: number;
   remotePeerId: string;
+  /** Writes the remote copy to `targetPath`, a fresh staging path that does not exist yet. */
   downloadRemote: (targetPath: string) => Promise<void>;
   toRemotePath?: (localRel: string) => string;
   date?: Date;
@@ -720,7 +720,7 @@ export async function reconcileRemoteFileChange(
       }
       if (!staged) {
         await mkdir(dirname(localPath), { recursive: true, mode: 0o700 });
-        staged = `${localPath}.matrixos-${randomUUID()}.tmp`;
+        staged = stagingPathIn(dirname(localPath));
         await input.downloadRemote(staged);
       }
       if (await replaceIfUnchanged(lockRoot, localPath, staged, local)) {
@@ -1083,6 +1083,7 @@ export async function runInitialPull(
             {
               expectedSize: entry.size,
               maxBytes: entry.size,
+              freshTarget: true,
             },
           ),
         });
@@ -1476,6 +1477,7 @@ export async function startDaemon(): Promise<void> {
                 urls[0]!.url,
                 targetPath,
                 file.hash,
+                { freshTarget: true },
               ),
             });
             if (result.status === "conflict-created") {

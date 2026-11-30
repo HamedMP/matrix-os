@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { z } from "zod/v4";
@@ -493,7 +493,9 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     validateRemoteBody(safeRelPath, buf);
     await ensureWritableParent(absPath);
-    const tmpPath = `${absPath}.matrixos-${randomUUID()}.tmp`;
+    // The staging name does not grow with the target's, so a long but valid
+    // filename still fits in its directory.
+    const tmpPath = join(dirname(absPath), `.mx-${randomBytes(8).toString("hex")}.tmp`);
     try {
       await writeFile(tmpPath, buf, { flag: "wx" });
       assertWithinResolvedHomeRoot(await realpath(tmpPath));
