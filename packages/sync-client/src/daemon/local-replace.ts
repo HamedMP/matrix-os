@@ -80,7 +80,8 @@ async function assertNotSymlink(path: string): Promise<string | null> {
 /**
  * Moves `stagedPath` over `localPath` if the local file is still `expected`
  * (null: still missing). Returns false, leaving the staged file in place,
- * when it changed.
+ * when it changed. Throws `OwnerFileLockBusyError` (retry on the next pass)
+ * when the lock stays busy or another writer took it over before the rename.
  */
 export function replaceIfUnchanged(
   lockRoot: string,
@@ -88,8 +89,10 @@ export function replaceIfUnchanged(
   stagedPath: string,
   expected: LocalObservation | null,
 ): Promise<boolean> {
-  return withOwnerFileLock(lockRoot, localPath, async () => {
+  return withOwnerFileLock(lockRoot, localPath, async lock => {
     if (await assertNotSymlink(localPath) !== (expected?.identity ?? null)) return false;
+    // A writer that took the lock over may have saved since the check above.
+    await lock.assertHeld();
     await rename(stagedPath, localPath);
     return true;
   }, { timeoutMs: SYNC_FILE_LOCK_TIMEOUT_MS });
@@ -97,10 +100,11 @@ export function replaceIfUnchanged(
 
 /** Deletes `localPath` if it is still `expected`. Returns false when it changed. */
 export function unlinkIfUnchanged(lockRoot: string, localPath: string, expected: LocalObservation): Promise<boolean> {
-  return withOwnerFileLock(lockRoot, localPath, async () => {
+  return withOwnerFileLock(lockRoot, localPath, async lock => {
     const identity = await identityOf(localPath);
     if (identity === null) return true;
     if (identity !== expected.identity) return false;
+    await lock.assertHeld();
     try { await unlink(localPath); }
     catch (err: unknown) {
       if (!isENOENT(err)) throw err;

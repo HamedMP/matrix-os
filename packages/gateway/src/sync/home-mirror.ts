@@ -56,6 +56,8 @@ const DEFAULT_TEMP_CLEANUP_INTERVAL_MS = 30 * 60 * 1000;
 const DEFAULT_TEMP_FILE_MAX_AGE_MS = 15 * 60 * 1000;
 /** The mirror is a background writer, so it waits longer for an app save than a save waits for it. */
 const MIRROR_FILE_LOCK_TIMEOUT_MS = 15_000;
+/** A read made while holding the owner file lock stops waiting after this, so a stalled disk cannot hold the lock. */
+const MIRROR_LOCKED_READ_TIMEOUT_MS = 10_000;
 
 const RemoteChangeFileSchema = z.object({
   path: z.string().min(1).max(1024),
@@ -140,6 +142,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   let stopping: Promise<void> | undefined;
   let shutdownDrained = true;
   const r2 = createMirrorR2(config.r2, () => lifecycle.signal);
+  const lockedRead = <T>(read: Promise<T>): Promise<T> =>
+    awaitMirrorOperation(read, AbortSignal.any([lifecycle.signal, AbortSignal.timeout(MIRROR_LOCKED_READ_TIMEOUT_MS)]));
   let userIgnorePatterns = emptyOwnerSyncIgnore();
   // Incremented by start()/stop() so queued policy refreshes from an older
   // lifecycle can never start watchers or pushes after a stop or restart.
@@ -502,11 +506,13 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await ensureWritableParent(absPath);
       // App and office saves take the same owner file lock around their own
       // check and replace, so the hash compared here stays true until the rename.
-      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async () => {
-        const current = await readLocalFileForPush(absPath, maxPushBytes);
+      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+        const current = await lockedRead(readLocalFileForPush(absPath, maxPushBytes));
         const currentHash = current.kind === "file" ? current.hash : null;
         if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
         lifecycle.signal.throwIfAborted();
+        // A writer that took the lock over may have saved since the check above.
+        await lock.assertHeld();
         markWritten(safeRelPath);
         await rename(tmpPath, absPath);
         return null;
@@ -725,14 +731,14 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
-    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async () => {
+    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
       try {
         const localStat = await lstat(absPath); // throws ENOENT if already gone
         if (localStat.isSymbolicLink()) {
           log.error(`refusing to delete symlink ${safeRelPath}`);
           return false;
         }
-        if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
+        if (localStat.isFile() && await lockedRead(hashFileStream(absPath)) !== localState.hash(safeRelPath)) {
           log.error("mirror reconciliation: delete_conflict_preserved");
           return false;
         }
@@ -740,6 +746,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
         throw err;
       }
+      await lock.assertHeld();
       await unlink(absPath);
       return true;
     }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
