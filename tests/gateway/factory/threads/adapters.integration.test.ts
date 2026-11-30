@@ -26,8 +26,9 @@ let delivery = 0;
 const github = (event: FactoryRelayMessageOf<"github.event">["event"], payload: Record<string, unknown>, deliveryId = `d-${++delivery}`): FactoryRelayMessageOf<"github.event"> => ({
   type: "github.event", deliveryId, event, repo: REPO, receivedAt: "2026-11-29T10:00:00.000Z", payload,
 });
+// `authorMember`: the platform found current write access on the repo; a linked login only maps to its person then.
 const review = (id: number, body: string, login = "nima-gh", type = "User") => github("pull_request_review", {
-  action: "submitted", pull_request: { number: 42 }, review: { id, body, state: "changes_requested", user: { login, type } },
+  action: "submitted", pull_request: { number: 42 }, review: { id, body, state: "changes_requested", user: { login, type } }, authorMember: type === "User",
 });
 
 describe("GitHub thread adapter", () => {
@@ -99,7 +100,7 @@ describe("GitHub thread adapter", () => {
 
   it("sends a question-only comment to the agent instead of forcing rework", async () => {
     const { intake } = await setup();
-    await intake.handle(github("pull_request_review_comment", { action: "created", pull_request: { number: 42 }, comment: { id: 81, body: "Why is this async?", user: { login: "nima-gh" } } }));
+    await intake.handle(github("pull_request_review_comment", { action: "created", pull_request: { number: 42 }, comment: { id: 81, body: "Why is this async?", user: { login: "nima-gh" } }, authorMember: true }));
     expect(fx.coordinator.requestRework).not.toHaveBeenCalled();
     expect((await fx.store.listMessages(fx.threadId))[0]?.agent_delivery).not.toBe("handled");
     expect(isOnlyQuestion("Should this use the toggle?")).toBe(false);
