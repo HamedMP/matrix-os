@@ -106,7 +106,21 @@ it.each([
     }
     const discovered = await harness.call(binding, { operation: "list" });
     expect(discovered).toEqual({ rules: [], enrolledSource: { sourceId: harness.sourceId, label: "#tech" } });
-    const receipt = await harness.call(binding, { operation: "create", sourceId: discovered.enrolledSource.sourceId, ownerInstruction: instruction, definition: { trigger, cadence: { kind: "immediate" }, focus: "release risks", language: "English" } });
+    const definition = { trigger, cadence: { kind: "immediate" as const }, focus: "release risks", language: "English" };
+    const receipt = await (async () => {
+        if (trigger !== "new_message" || dev)
+            return harness.call(binding, { operation: "create", sourceId: discovered.enrolledSource.sourceId,
+                ownerInstruction: instruction, definition });
+        const natural = "Keep me posted on every new #tech message in English. Include release risks.";
+        const { draft } = await harness.call(await harness.turn(natural), { operation: "preview",
+            sourceId: discovered.enrolledSource.sourceId, ownerInstruction: natural, definition });
+        expect(draft).toMatchObject({ definition, source: "#tech", destination: "This private Matrix Chat" });
+        const earlierTs = `${Math.floor(date.getTime() / 1000)}.000001`;
+        expect((await push("EvBeforeSave", earlierTs, "Release update before saving")).status).toBe(200);
+        await summaries.drain();
+        expect((await sql`SELECT id FROM slack_mention_summary_jobs`.execute(fixture.db)).rows).toEqual([]);
+        return harness.call(await harness.turn(draft.saveCommand), { operation: "confirm", draftId: draft.draftId, ownerInstruction: draft.saveCommand });
+    })();
     expect(receipt).toMatchObject({ saved: true, receipt: { language: "English", state: "active" } });
     await harness.finish();
     const reply = "Summary: The deployment checklist is incomplete.\nSuggested to-dos:\n- [ ] Review the deployment checklist.\nSource: #tech; current thread only.";
