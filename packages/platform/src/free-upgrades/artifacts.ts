@@ -166,17 +166,24 @@ export async function revokeFreeUpgradeDataKey(db: PlatformDB, id: string): Prom
 
 export async function sweepFreeUpgradeArtifacts(db: PlatformDB, storage: Storage): Promise<void> {
   const now = Date.now();
+  const archiveCutoff = new Date(now - ORPHAN_MS).toISOString();
   const expired = await db.executor.selectFrom('free_upgrade_transfer_objects as receipt')
     .select(['receipt.upgrade_id', 'receipt.name']).where('receipt.issued_at', '<=', new Date(now - MIN_CLEANUP_AGE_MS).toISOString())
+    // A rollback manifest can reference chunks first issued for the forward move.
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('free_upgrades as archive').select('archive.id')
+      .whereRef('archive.id', '=', 'receipt.upgrade_id').where('archive.rollback_exported_at', 'is not', null)
+      .where((archive) => archive.or([
+        archive('archive.state', '=', 'reversed'),
+        archive.and([archive('archive.state', '=', 'abandoned'), archive('archive.rollback_exported_at', '>', archiveCutoff)]),
+      ])))))
     .where((eb) => eb.or([
-      eb('receipt.issued_at', '<=', new Date(now - ORPHAN_MS).toISOString()),
+      eb('receipt.issued_at', '<=', archiveCutoff),
       eb.exists(eb.selectFrom('free_upgrades as upgrade').select('upgrade.id')
-        .whereRef('upgrade.id', '=', 'receipt.upgrade_id').where('upgrade.state', 'in', ['verified', 'source_retired', 'abandoned'])
-        .where('upgrade.rollback_exported_at', 'is', null)),
+        .whereRef('upgrade.id', '=', 'receipt.upgrade_id').where('upgrade.state', 'in', ['verified', 'source_retired', 'abandoned'])),
     ])).orderBy('receipt.issued_at').limit(DELETE_BATCH).execute();
   await db.executor.deleteFrom('free_upgrade_transfer_keys').where('upgrade_id', 'in',
     db.executor.selectFrom('free_upgrades').select('id').where('state', '=', 'abandoned')
-      .where('rollback_exported_at', '<=', new Date(now - ORPHAN_MS).toISOString())).execute();
+      .where('rollback_exported_at', '<=', archiveCutoff)).execute();
   for (let cursor = 0; cursor < expired.length; cursor += 8) {
     const results = await Promise.allSettled(expired.slice(cursor, cursor + 8).map(async (row) => {
       await storage.deleteObject(pathFor(row.upgrade_id, row.name), { signal: AbortSignal.timeout(10_000) });
