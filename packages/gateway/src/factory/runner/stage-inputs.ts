@@ -47,11 +47,7 @@ export async function ensureStageDir(root: string, stageRunId: string): Promise<
 export async function writePrivateFile(path: string, content: string): Promise<void> {
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
   const handle = await open(path, flags, 0o600);
-  try {
-    await handle.writeFile(content);
-  } finally {
-    await handle.close();
-  }
+  try { await handle.writeFile(content); } finally { await handle.close(); }
 }
 
 type Dispatch = FactoryRelayMessageOf<"stage.dispatch">;
@@ -156,13 +152,15 @@ export function messageDeliveries(messages: readonly RelayThreadMessage[], maxCh
   const deliveries: string[] = [];
   let current = "";
   for (const message of messages) {
-    let line = `${messageLabel(message)} ${safeMessageBody(message.body)}`.replace(/\r/g, "");
-    if (line.length > maxChars) line = `${line.slice(0, maxChars - 40)} … (cut; see thread.md)`;
-    if (current && current.length + 2 + line.length > maxChars) {
-      deliveries.push(current);
-      current = "";
+    const line = `${messageLabel(message)} ${safeMessageBody(message.body)}`.replace(/\r/g, "");
+    // A message longer than one send goes out as consecutive parts, never cut (a surrogate pair stays whole).
+    for (let start = 0, end = 0; start < line.length; start = end) {
+      end = Math.min(line.length, start + maxChars);
+      if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1]!)) end -= 1;
+      const part = line.slice(start, end);
+      if (current && current.length + 2 + part.length > maxChars) { deliveries.push(current); current = ""; }
+      current = current ? `${current}\n\n${part}` : part;
     }
-    current = current ? `${current}\n\n${line}` : line;
   }
   if (current) deliveries.push(current);
   return deliveries;

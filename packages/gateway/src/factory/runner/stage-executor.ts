@@ -161,7 +161,8 @@ export function createStageExecutor(deps: StageExecutorDeps) {
     const outcome = approvedOpen ? { kind: "done" as const, result: approvedOpen } : await agent(message, state, reattach);
     if (outcome.kind === "failed") return outcome;
     if (approvedOpen) {
-      await deps.inbox.transition(message.stageRunId, ["received"], { status: "running" });
+      // A cancel may have closed the row while the worktree was being prepared.
+      if (!await deps.inbox.transition(message.stageRunId, ["received"], { status: "running" })) return failure("cancelled");
       await deps.inbox.emit(message.stageRunId, { kind: "started", terminalRef: null });
     }
     const result = await finishImplement({
