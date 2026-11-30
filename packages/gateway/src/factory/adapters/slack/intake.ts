@@ -24,7 +24,7 @@ export type SlackEventMessage = FactoryRelayMessageOf<"slack.event">;
 export type SlackIntakeThreads = Pick<FactoryThreads, "receiveMessage" | "openEmployeeThread">;
 
 export interface SlackIntakeOptions {
-  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen">;
+  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen" | "findMessageBySource">;
   threads: SlackIntakeThreads;
   /** Project membership (spec 2689) for the factory's project, or the thread's run. Null actor = not a member. */
   isMember(input: { actorId: string | null; factoryId: string; threadId?: string }): Promise<boolean>;
@@ -85,8 +85,11 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
     if (direct) {
       const { threadId } = await options.threads.openEmployeeThread({ id: direct.employeeId });
       const member = await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId, threadId });
-      // The employee thread is shared: only a project member may move where its replies go.
-      if (member) await options.store.updateThreadLinks(threadId, { slackChannel: incoming.channel, slackThreadTs: payload.threadTs ?? payload.ts });
+      // The employee thread is shared: only a project member may move where its replies go, and only with a new
+      // message. A redelivered older mention must not pull replies back to its thread after a later mention moved them.
+      if (member && !await options.store.findMessageBySource("slack", sourceId)) {
+        await options.store.updateThreadLinks(threadId, { slackChannel: incoming.channel, slackThreadTs: payload.threadTs ?? payload.ts });
+      }
       const received = await options.threads.receiveMessage({ threadId, employeeId: direct.employeeId, channel: "slack", sourceId, author, member, body: direct.rest });
       if (!received.ok) return refused(received.code);
       await ack(incoming.channel, payload.ts);
