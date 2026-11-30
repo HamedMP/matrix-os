@@ -70,11 +70,11 @@ function SelectContent({
   position = "item-aligned",
   align = "center",
   style,
-  onEscapeKeyDown,
+  onEscapeKeyDown, container,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
+}: React.ComponentProps<typeof SelectPrimitive.Content> & { /** Render the menu inside this element, e.g. a modal <dialog>, whose outside is inert. */ container?: HTMLElement | null }) {
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(
