@@ -75,15 +75,12 @@ export interface FactoryMachineRow {
   publicIPv4: string | null;
   recoveryOldServerId: number | null;
   recoveryOldPublicIPv4: string | null;
-  /** Metal placement: required to route a metal-hosted machine. */
-  metalHostId: string | null;
-  metalVmId: string | null;
+  metalHostId: string | null; metalVmId: string | null; // metal placement, needed to route a metal-hosted machine
 }
 
 const MACHINE_COLUMNS = [
   "machine_id", "clerk_user_id", "handle", "runtime_slot", "runtime_token_epoch", "provisioning_class", "status",
-  "activation_state", "substrate", "generation", "public_ipv4", "recovery_old_server_id", "recovery_old_public_ipv4",
-  "metal_host_id", "metal_vm_id",
+  "activation_state", "substrate", "generation", "public_ipv4", "recovery_old_server_id", "recovery_old_public_ipv4", "metal_host_id", "metal_vm_id",
 ] as const;
 
 function mapRow(row: Record<(typeof MACHINE_COLUMNS)[number], unknown>): FactoryMachineRow {
@@ -101,8 +98,7 @@ function mapRow(row: Record<(typeof MACHINE_COLUMNS)[number], unknown>): Factory
     publicIPv4: (row.public_ipv4 as string | null) ?? null,
     recoveryOldServerId: row.recovery_old_server_id === null || row.recovery_old_server_id === undefined ? null : Number(row.recovery_old_server_id),
     recoveryOldPublicIPv4: (row.recovery_old_public_ipv4 as string | null) ?? null,
-    metalHostId: (row.metal_host_id as string | null) ?? null,
-    metalVmId: (row.metal_vm_id as string | null) ?? null,
+    metalHostId: (row.metal_host_id as string | null) ?? null, metalVmId: (row.metal_vm_id as string | null) ?? null,
   };
 }
 
