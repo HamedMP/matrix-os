@@ -23,13 +23,12 @@ beforeAll(async () => {
   profile = mkdtempSync(join(tmpdir(), "matrix-archive-profile-"));
   mkdirSync(evidence, { recursive: true });
   const options = { executablePath: requireDesktop("electron") as string, timeout: 20_000,
-    args: [join(root, "desktop/out/main/index.js")],
+    args: [join(root, "tests/e2e/desktop/fixtures/canonical-input-electron.mjs")],
     env: { ...process.env, OPERATOR_GATEWAY_URL: gateway.url, OPERATOR_USER_DATA_DIR: profile, MATRIX_DESKTOP_QA_IDENTITY: "isolated" } };
   app = await _electron.launch(options);
   console.info("Archive journey: credential-seeding app launched");
   const encrypted = await app.evaluate(async ({ app, safeStorage }) => {
     await app.whenReady();
-    if (process.platform === "linux") safeStorage.setUsePlainTextEncryption(true);
     return Array.from(safeStorage.encryptString(JSON.stringify({ accessToken: "stub-token-1", expiresAt: Date.now() + 3_600_000, userId: "user-1", handle: "neo" })));
   });
   writeFileSync(join(profile, "credential.bin"), Buffer.from(encrypted));
