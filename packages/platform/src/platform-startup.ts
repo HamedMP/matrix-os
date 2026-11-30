@@ -94,8 +94,8 @@ import {
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
 import { createManagedPresetRouter } from './managed-preset-router.js';
-import { BokioOAuthManager, type BokioCredentialStore, type BokioCredentialCrypto } from './bokio-oauth.js';
-import { createFigmaOAuthManager } from './figma-oauth.js';
+import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
 import { createFigmaPresetBroker } from './figma-preset-broker.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
@@ -171,7 +171,7 @@ export function parseGoldenSnapshotReconciliationInterval(raw: string | undefine
   return value;
 }
 
-interface GatewayPlatformDb extends BokioCredentialStore {
+interface GatewayPlatformDb extends FigmaCredentialStore {
   migrate(): Promise<void>;
   destroy(): Promise<void>;
   sweepCustomMcpApprovals(now: Date): Promise<number>;

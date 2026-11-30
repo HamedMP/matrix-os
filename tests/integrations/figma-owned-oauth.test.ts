@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import { createCustomMcpApprovalRoutes } from "../../packages/gateway/src/integrations/custom-mcp/approval-routes.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import * as crypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
@@ -94,6 +95,21 @@ describe("Matrix-owned Figma", () => {
     const core = new CoreToolService({ broker: raw, approvals: db });
     try {
       const service = (await core.serviceSlugs(userId)).get(serverId)!;
+      const chat = createCustomMcpApprovalRoutes({ db, broker: raw,
+        resolvePrincipal: async () => ({ userId, actorId: "clerk_figma", handle: "figma" }),
+        verifyDecisionProof: () => false });
+      const post = (path: string, body: Record<string, unknown>) => chat.request(path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const lease = await (await post("/runs", { runId: "chat-figma" })).json();
+      const readPreparation = await post("/runs/chat-figma/prepare", {
+        generation: lease.generation, nativeRequestId: "read-1", service, tool: "get_file", arguments: { fileKey: "design_1" },
+      });
+      expect(await readPreparation.json()).toEqual({ kind: "allow" });
+      const commentPreparation = await post("/runs/chat-figma/prepare", {
+        generation: lease.generation, nativeRequestId: "comment-1", service, tool: "post_comment", arguments: { fileKey: "design_1", message: "Review please" },
+      });
+      expect(await commentPreparation.json()).toMatchObject({ kind: "pending" });
       const client = { userId, actorId: "clerk_figma", entryPoint: "external_mcp" as const, externalClientId: "test-client" };
       const comment = { service, tool: "post_comment", arguments: { fileKey: "design_1", message: "Can we ship this?" } };
       const pending = await core.callTool(client, comment);
