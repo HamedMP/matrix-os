@@ -78,3 +78,19 @@ it("allows confirmed deletion of an unsaveable draft and keeps it visible if del
   expect(database.saveBoard).toHaveBeenCalledTimes(1);
   expect(result.current.board).toBeNull();
 });
+
+it("resumes a queued autosave when the server rejects the board deletion", async () => {
+  const db = { delete: vi.fn().mockRejectedValue(new Error("database unavailable")) } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db));
+  await waitFor(() => expect(result.current.board?.id).toBe(board.id));
+  database.saveBoard.mockResolvedValue({ ...board, revision: "saved-after-delete" });
+
+  await act(async () => {
+    result.current.change(board.id, "initial", edits);
+    result.current.change(board.id, "pending", edits);
+    await expect(result.current.remove(board.id)).resolves.toBe(false);
+  });
+
+  await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 2000 });
+  expect(database.saveBoard).toHaveBeenCalledTimes(1);
+});

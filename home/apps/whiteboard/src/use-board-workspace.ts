@@ -98,6 +98,11 @@ export function useBoardWorkspace(db: Database) {
     return current.flight;
   }, [clearTimer, db, showError]);
 
+  const scheduleSave = useCallback(() => {
+    clearTimer();
+    timer.current = setTimeout(() => { void flush(); }, AUTOSAVE_MS);
+  }, [clearTimer, flush]);
+
   const change = useCallback((id: string, fingerprint: string, draft: BoardDraft) => {
     const current = working.current;
     if (!current || current.saved.id !== id || current.fingerprint === fingerprint) return;
@@ -108,9 +113,8 @@ export function useBoardWorkspace(db: Database) {
     current.fingerprint = fingerprint;
     current.draft = { data: draft, revision: crypto.randomUUID() };
     setStatus("pending");
-    clearTimer();
-    timer.current = setTimeout(() => { void flush(); }, AUTOSAVE_MS);
-  }, [clearTimer, flush]);
+    scheduleSave();
+  }, [scheduleSave]);
 
   useEffect(() => {
     mounted.current = true;
@@ -215,6 +219,7 @@ export function useBoardWorkspace(db: Database) {
   function remove(id: string) {
     return run(async () => {
       const current = working.current?.saved.id === id ? working.current : null;
+      const interrupted = current && (timer.current !== null || current.flight !== null);
       if (current) {
         clearTimer();
         current.deleting = true;
@@ -227,7 +232,10 @@ export function useBoardWorkspace(db: Database) {
         if (!result?.ok) throw new Error("Board was not deleted");
         if (current && working.current === current) activate(null);
       } finally {
-        if (current) current.deleting = false;
+        if (current) {
+          current.deleting = false;
+          if (interrupted && current.draft && working.current === current) scheduleSave();
+        }
       }
       try {
         const remaining = await refresh();
