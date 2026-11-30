@@ -1,14 +1,21 @@
 "use client";
 
 import { Check, Factory, Plus, X } from "lucide-react";
-import type { FactoryMetrics } from "@matrix-os/contracts/factory/client";
+import type { FactoryFileSummary, FactoryMetrics } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { FactoryStatus } from "./client.js";
 import { kpiTiles } from "./team-model.js";
 
-/** Title, the factory, New task and Hire (owner), and Connect for missing integrations (owner). */
-export function ControlTowerHeader({ factoryName, owner, integrations, onConnect, onNewTask, onHire, onChangeGithubToken }: {
+const ALL_FACTORIES = "__all__";
+
+/** Title, the factory (a picker when there are several), New task and Hire (owner), and Connect for missing integrations (owner). */
+export function ControlTowerHeader({ factoryName, factories, factoryId, onSelectFactory, owner, integrations, onConnect, onNewTask, onHire, onChangeGithubToken }: {
   factoryName: string | null;
+  factories: readonly FactoryFileSummary[];
+  /** The picked factory, or null for all of them. */
+  factoryId: string | null;
+  onSelectFactory(factoryId: string | null): void;
   owner: boolean;
   integrations: FactoryStatus["integrations"];
   onConnect?(integration: "linear" | "slack"): void;
@@ -21,7 +28,13 @@ export function ControlTowerHeader({ factoryName, owner, integrations, onConnect
   const missing = owner && onConnect ? (["linear", "slack"] as const).filter((name) => !integrations[name]) : [];
   return <header className="ct-header">
     <h1 className="ct-header__title">Control Tower</h1>
-    {factoryName ? <span className="ct-header__factory"><Factory size={13} aria-hidden />{factoryName}</span> : null}
+    {factories.length > 1 ? <Select value={factoryId ?? ALL_FACTORIES} onValueChange={(value) => onSelectFactory(value === ALL_FACTORIES ? null : value)}>
+      <SelectTrigger size="sm" aria-label="Factory"><Factory size={13} aria-hidden /><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL_FACTORIES}>All factories</SelectItem>
+        {factories.map((factory) => <SelectItem key={factory.id} value={factory.id}>{factory.name}</SelectItem>)}
+      </SelectContent>
+    </Select> : factoryName ? <span className="ct-header__factory"><Factory size={13} aria-hidden />{factoryName}</span> : null}
     <span className="ct-header__actions">
       {onChangeGithubToken ? <span className="ct-chip" style={{ height: 32, borderRadius: 10, paddingRight: 2 }}>
         <Check size={13} aria-hidden style={{ color: "var(--ct-success-text)" }} />GitHub connected
