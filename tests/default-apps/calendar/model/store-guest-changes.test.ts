@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CalendarAttendee, EventChanges } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
+import { GUEST_LIST_CHANGED_MESSAGE } from "../../../../home/apps/calendar/src/model/store-writes";
 import { calendarInfo, FakeCalendarProvider } from "./fake-provider";
 import { event } from "./fixtures";
 
@@ -45,7 +46,8 @@ describe("calendar store: guest changes on an edit", () => {
     await store.init();
     expect(store.openEditDraft("work/review")).toBe(true);
     store.addDraftAttendee({ address: "C@example.com" });
-    expect(await store.saveDraft({ sendInvites: true })).toBe(true);
+    const recipients = await store.readDraftRecipients();
+    expect(await store.saveDraft({ sendInvites: true, recipients: recipients ?? [] })).toBe(true);
     const changes = sentChanges(provider);
     expect(changes).toEqual({ attendeeChanges: { add: [{ address: "c@example.com" }], remove: [] } });
     expect("attendees" in changes).toBe(false);
@@ -101,5 +103,83 @@ describe("calendar store: guest changes on an edit", () => {
     ]);
     provider.release();
     expect(await saving).toBe(true);
+  });
+});
+
+// An update with `sendUpdates: "all"` reaches everyone on the guest list the
+// provider holds when it writes, not the list the draft opened with. The owner
+// must see that list before confirming, and a list that changes after they
+// confirmed must stop the send.
+describe("calendar store: who an update reaches", () => {
+  function addRemoteGuest(provider: FakeCalendarProvider, address: string): void {
+    provider.events = provider.events.map((item) => (item.id === "work/review" ? { ...item, attendees: [...item.attendees, guest(address)] } : item));
+  }
+
+  it("lists a guest added elsewhere after the draft opened", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.removeDraftAttendee("a@example.com");
+    store.addDraftAttendee({ address: "c@example.com" });
+    addRemoteGuest(provider, "bo@example.com");
+    const recipients = await store.readDraftRecipients();
+    // The removed guest is told too; the organizer is not a recipient.
+    expect([...(recipients ?? [])].sort()).toEqual(["a@example.com", "b@example.com", "bo@example.com", "c@example.com"]);
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+  });
+
+  it("refuses the send when a guest is added after the owner confirmed, and sends nothing", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.patchDraft({ title: "Review v2" });
+    const confirmed = await store.readDraftRecipients();
+    expect(confirmed).not.toBeNull();
+    addRemoteGuest(provider, "bo@example.com");
+    expect(await store.saveDraft({ sendInvites: true, recipients: confirmed ?? [] })).toBe(false);
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+    const draft = store.getSnapshot().draft;
+    expect(draft?.status).toBe("editing");
+    expect(draft?.error).toBe(GUEST_LIST_CHANGED_MESSAGE);
+    // The owner reviews the new list and confirms again: now it sends.
+    const again = await store.readDraftRecipients();
+    expect(again).toContain("bo@example.com");
+    expect(await store.saveDraft({ sendInvites: true, recipients: again ?? [] })).toBe(true);
+    expect(provider.callsTo("updateEvent")[0].args[2]).toEqual({ sendInvites: true });
+  });
+
+  it("sends as before when the guest list did not change", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.patchDraft({ title: "Review v2" });
+    const confirmed = await store.readDraftRecipients();
+    expect([...(confirmed ?? [])].sort()).toEqual(["a@example.com", "b@example.com"]);
+    expect(await store.saveDraft({ sendInvites: true, recipients: [...(confirmed ?? [])].reverse() })).toBe(true);
+    expect(provider.callsTo("updateEvent")[0].args).toEqual(["work/review", { title: "Review v2" }, { sendInvites: true }]);
+  });
+
+  it("refuses to send an update the owner was not shown recipients for", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.patchDraft({ title: "Review v2" });
+    expect(await store.saveDraft({ sendInvites: true })).toBe(false);
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+    expect(store.getSnapshot().draft?.error).toBe(GUEST_LIST_CHANGED_MESSAGE);
+  });
+
+  it("refuses the send when the event cannot be read again", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    store.openEditDraft("work/review");
+    store.patchDraft({ title: "Review v2" });
+    const confirmed = await store.readDraftRecipients();
+    provider.listEvents = async () => {
+      throw new Error("upstream detail");
+    };
+    expect(await store.saveDraft({ sendInvites: true, recipients: confirmed ?? [] })).toBe(false);
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+    expect(store.getSnapshot().draft?.error).not.toMatch(/upstream/);
   });
 });

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EventChanges, EventDraft, InviteOptions } from "../../../../home/apps/_shared/office-accounts/types/calendar";
+import { GUEST_LIST_CHANGED_MESSAGE } from "../../../../home/apps/calendar/src/model/store-writes";
 import { REPEAT_FIXED_HINT, SLOT_LENGTH_HINT } from "../../../../home/apps/calendar/src/ui/composerOptions";
 import { event } from "../model/fixtures";
 import { baseEvents, dayColumn, settle, setup } from "./helpers";
@@ -92,6 +93,46 @@ describe("event composer", () => {
     const [draft, options] = provider.callsTo("createEvent")[0].args as [EventDraft, InviteOptions];
     expect(draft.attendees.map((attendee) => attendee.address)).toEqual(["ana@example.com", "ben@example.com"]);
     expect(options).toEqual({ sendInvites: true });
+  });
+
+  // Outcome: an update reaches only guests the owner saw in the confirmation.
+  // Fault: the confirmation lists the draft's guests, so a guest added in Google
+  // meanwhile is emailed unseen, or one added after confirming is emailed anyway.
+  it("confirms an update against the guest list the provider holds and stops a send whose list changed", async () => {
+    const review = event({
+      id: "work/review", calendarId: "work", title: "Review", start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z",
+      attendees: [{ address: "ana@example.com", name: "Ana", response: "accepted", organizer: false }],
+    });
+    const { store, provider } = await setup({ events: [...baseEvents(), review] });
+    const addRemoteGuest = (address: string) => {
+      provider.events = provider.events.map((item) => (item.id === "work/review"
+        ? { ...item, attendees: [...item.attendees, { address, name: "", response: "needsAction" as const, organizer: false }] }
+        : item));
+    };
+    act(() => {
+      store.openEditDraft("work/review");
+    });
+    type("Title", "Review v2");
+    addRemoteGuest("bo@example.com");
+    fireEvent.click(within(composer()).getByRole("button", { name: "Send update" }));
+    await settle();
+    let dialog = screen.getByRole("alertdialog", { name: "Send the updated invitation?" });
+    expect(within(dialog).getByText("ana@example.com")).toBeTruthy();
+    expect(within(dialog).getByText("bo@example.com")).toBeTruthy();
+
+    addRemoteGuest("cy@example.com");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send update" }));
+    await settle();
+    expect(provider.callsTo("updateEvent")).toHaveLength(0);
+    dialog = screen.getByRole("alertdialog", { name: "Send the updated invitation?" });
+    expect(within(dialog).getByRole("alert").textContent).toBe(GUEST_LIST_CHANGED_MESSAGE);
+    expect(within(dialog).getByText("cy@example.com")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send update" }));
+    await settle();
+    expect(provider.callsTo("updateEvent")).toHaveLength(1);
+    expect(provider.callsTo("updateEvent")[0].args).toEqual(["work/review", { title: "Review v2" }, { sendInvites: true }]);
+    expect(screen.queryByRole("form", { name: "Edit event" })).toBeNull();
   });
 
   it("overlays guests' busy time on the grid and offers free slots that set the draft time", async () => {

@@ -41,7 +41,9 @@
  * `setDraftRecurrence`, `setDraftReminders`, `closeDraft`.
  * Writes (optimistic, rolled back on failure): `saveDraft({ sendInvites })`,
  * `updateEvent`, `moveEvent`, `deleteEvent`, `respond`. Call them only from an
- * explicit click; `sendInvites` must be what the owner confirmed.
+ * explicit click; `sendInvites` must be what the owner confirmed. An edit sent
+ * with invites also carries the `recipients` the owner confirmed, as
+ * `readDraftRecipients` read them from the provider; a changed list refuses it.
  * Assistant: `setAssistantAttendees`, `setAssistantDuration`, `loadBusy`,
  * `findSlots` (adds "assistant" proposals). Read-only lookups for any window,
  * without moving the grid: `readEvents`, `readFreeBusy`. Agent proposals: `receiveProposals`,

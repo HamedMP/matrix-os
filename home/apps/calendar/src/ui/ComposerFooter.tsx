@@ -3,10 +3,16 @@
  * With guests the primary action is Send invite (or Send update), which only
  * opens a confirmation naming every recipient; the store is called from that
  * confirmation. Without guests it saves and notifies no one.
+ *
+ * An update reaches the guests the provider lists when it writes, so the
+ * confirmation names the list read from the provider just before it opens,
+ * and the store refuses the send when that list changed after the owner
+ * confirmed. The confirmation then stays open with the new list.
  */
 import { useState } from "react";
 import { ConfirmSend } from "../../../_shared/office-ui";
 import type { CalendarStore } from "../model";
+import { GUEST_LIST_CHANGED_MESSAGE } from "../model/store-writes";
 import type { DraftState } from "../model/drafts";
 import { inviteRecipients } from "./composer-helpers";
 import { issueText } from "./composerOptions";
@@ -33,17 +39,52 @@ function primaryAction(draftState: DraftState): { label: string; sendsInvites: b
 }
 
 export function ComposerFooter({ store, draftState, viewZone, attempted, onAttempt }: ComposerFooterProps) {
-  const [confirming, setConfirming] = useState(false);
+  /** The recipients the open confirmation names; null while it is closed. */
+  const [confirming, setConfirming] = useState<string[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const { draft } = draftState;
   const saving = draftState.status === "saving";
   const action = primaryAction(draftState);
   const messages = [...(attempted ? draftState.issues.map(issueText) : []), ...(draftState.error ? [draftState.error] : [])];
 
+  async function openConfirmation() {
+    // A new event has no guest list elsewhere: its guests are the draft's.
+    if (draftState.mode === "create") {
+      setConfirming(inviteRecipients(draftState));
+      return;
+    }
+    setChecking(true);
+    const recipients = await store.readDraftRecipients();
+    setChecking(false);
+    if (recipients) setConfirming(recipients);
+  }
+
+  async function send(recipients: string[]) {
+    setNotice(null);
+    if (await store.saveDraft({ sendInvites: true, recipients })) {
+      setConfirming(null);
+      return;
+    }
+    if (store.getSnapshot().draft?.error !== GUEST_LIST_CHANGED_MESSAGE) {
+      setConfirming(null);
+      return;
+    }
+    const fresh = await store.readDraftRecipients();
+    setConfirming(fresh);
+    if (fresh) setNotice(GUEST_LIST_CHANGED_MESSAGE);
+  }
+
   function onPrimary() {
     onAttempt();
-    if (action.blocked || saving) return;
-    if (action.sendsInvites) setConfirming(true);
+    if (action.blocked || saving || checking) return;
+    if (action.sendsInvites) void openConfirmation();
     else void store.saveDraft({ sendInvites: false });
+  }
+
+  function cancelConfirmation() {
+    setConfirming(null);
+    setNotice(null);
   }
 
   return (
@@ -55,23 +96,21 @@ export function ComposerFooter({ store, draftState, viewZone, attempted, onAttem
       )}
       <div className="cal-composer__actions">
         <button type="button" className="oui-button" onClick={() => store.closeDraft()} disabled={saving}>Cancel</button>
-        <button type="button" className="oui-button oui-button--primary" onClick={onPrimary} disabled={saving} aria-busy={saving || undefined}>
+        <button type="button" className="oui-button oui-button--primary" onClick={onPrimary} disabled={saving || checking} aria-busy={saving || checking || undefined}>
           {saving ? "Saving…" : action.label}
         </button>
       </div>
       <ConfirmSend
-        open={confirming}
+        open={confirming !== null}
         kind="invite"
         title={draftState.mode === "edit" ? "Send the updated invitation?" : "Send this invitation?"}
         confirmLabel={action.label}
-        recipients={inviteRecipients(draftState)}
+        recipients={confirming ?? []}
         summary={`${draft.title.trim()} · ${formatEventWhen(draft, draft.allDay ? viewZone : draft.timeZone)}`}
         busy={saving}
-        onCancel={() => setConfirming(false)}
-        onConfirm={async () => {
-          await store.saveDraft({ sendInvites: true });
-          setConfirming(false);
-        }}
+        error={notice}
+        onCancel={cancelConfirmation}
+        onConfirm={() => send(confirming ?? [])}
       />
     </div>
   );

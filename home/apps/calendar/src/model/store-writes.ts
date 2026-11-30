@@ -6,6 +6,7 @@
  * the owner confirmed in the app; the store never decides it.
  */
 import {
+  MAX_EVENT_RANGE_DAYS,
   eventDraftIssues,
   instantToMs,
   type CalendarEvent,
@@ -15,7 +16,7 @@ import {
   type RespondOptions,
 } from "../../../_shared/office-accounts/types/calendar";
 import { MAX_EVENTS_PER_ENTRY, certainlyOverlaps, eventOverlaps, findCachedEvent, replaceEvent, type EventCache } from "./cache";
-import { applyEventChanges, eventFromDraft, draftChanges } from "./drafts";
+import { applyEventChanges, eventFromDraft, draftChanges, sameRecipients, updateRecipients, type DraftState } from "./drafts";
 import type { CalendarConnection, CalendarState, PendingWrite, StoreContext } from "./store-state";
 import { zonedInstant } from "./dates";
 
@@ -23,6 +24,22 @@ export const READ_ONLY_MESSAGE = "This calendar is read-only.";
 export const NOT_FOUND_MESSAGE = "This event is no longer available.";
 /** Shown when a write is asked for an event whose earlier write the provider has not confirmed yet. */
 export const EVENT_SAVING_MESSAGE = "This event is still being saved. Try again when it is done.";
+
+/** Shown when the guests an update would reach are not the ones the owner confirmed. */
+export const GUEST_LIST_CHANGED_MESSAGE = "The guest list changed. Review who will get this update.";
+/** Shown when the event could not be read to name who an update would reach. */
+export const RECIPIENTS_UNREAD_MESSAGE = "Could not check who will get this update. Try again.";
+
+const MS_PER_DAY = 86_400_000;
+
+export interface SaveDraftOptions extends InviteOptions {
+  /**
+   * Edit drafts that send updates: the recipients the owner confirmed, as
+   * `readDraftRecipients` named them. Required there; the save is refused,
+   * and nothing is sent, when the provider's guest list now gives others.
+   */
+  recipients?: readonly string[];
+}
 
 /** At most this many confirmed writes are kept for reads still out; a read that outlives them fails instead of answering. */
 export const MAX_CONFIRMED_WRITES = 200;
@@ -195,8 +212,14 @@ function settle(ctx: StoreContext, log: WriteLog, write: PendingWrite, outcome: 
  * with `EVENT_SAVING_MESSAGE`, while that event has an unconfirmed write.
  */
 export interface WriteActions {
+  /**
+   * Everyone saving the open draft with invites would notify. For an edit the
+   * event is read from the provider now, so guests added elsewhere since the
+   * draft opened are named. Null, with the draft's error set, when it cannot be read.
+   */
+  readDraftRecipients(): Promise<string[] | null>;
   /** Creates the open draft, or saves the open edit draft. Returns true once the provider confirms. */
-  saveDraft(options: InviteOptions): Promise<boolean>;
+  saveDraft(options: SaveDraftOptions): Promise<boolean>;
   updateEvent(eventId: string, changes: EventChanges, options: InviteOptions): Promise<boolean>;
   /** Moves an event to a new start (drag on the grid), keeping its length. */
   moveEvent(eventId: string, startMs: number, options: InviteOptions): Promise<boolean>;
@@ -207,6 +230,39 @@ export interface WriteActions {
 }
 
 export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void }): WriteActions {
+  /**
+   * Who saving `draftState` with invites reaches now, or a fixed sentence when
+   * that cannot be known. An edit reads the event from the provider (a day
+   * either side of where it was), never from the cache, which can be stale.
+   */
+  async function recipientsNow(draftState: DraftState): Promise<string[] | string> {
+    if (draftState.mode === "create" || !draftState.eventId || !draftState.original) {
+      return [...new Set(draftState.draft.attendees.map((attendee) => attendee.address.toLowerCase()))];
+    }
+    const state = ctx.get();
+    const cached = findCachedEvent(state.cache, draftState.eventId);
+    if (!cached) return NOT_FOUND_MESSAGE;
+    const connection = connectionForCalendar(ctx, state, cached.calendarId, true);
+    if (typeof connection === "string") return connection;
+    const startMs = instantToMs(cached.start) - MS_PER_DAY;
+    const endMs = Math.min(instantToMs(cached.end) + MS_PER_DAY, startMs + MAX_EVENT_RANGE_DAYS * MS_PER_DAY);
+    let stored: CalendarEvent | undefined;
+    try {
+      const events = await connection.provider.listEvents({
+        calendarIds: [cached.calendarId],
+        start: new Date(startMs).toISOString(),
+        end: new Date(endMs).toISOString(),
+      });
+      stored = events.find((item) => item.id === draftState.eventId);
+    } catch (error: unknown) {
+      ctx.report("read event guests", error);
+      return RECIPIENTS_UNREAD_MESSAGE;
+    }
+    // Moved out of reach or deleted elsewhere: who it reaches cannot be named.
+    if (!stored) return GUEST_LIST_CHANGED_MESSAGE;
+    return updateRecipients(stored, draftState.original, draftState.draft);
+  }
+
   async function createFromDraft(options: InviteOptions): Promise<boolean> {
     const state = ctx.get();
     const draftState = state.draft;
@@ -272,7 +328,22 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
     }
   }
 
+  /** Puts the open draft back to editing with `message`, unless it was replaced meanwhile. */
+  function refuseDraft(draft: DraftState["draft"], message: string): false {
+    ctx.set((current) => (current.draft?.draft === draft ? { ...current, draft: { ...current.draft, status: "editing", error: message } } : current));
+    return false;
+  }
+
   return {
+    async readDraftRecipients() {
+      const draftState = ctx.get().draft;
+      if (!draftState) return null;
+      const recipients = await recipientsNow(draftState);
+      if (typeof recipients !== "string") return recipients;
+      ctx.set((current) => (current.draft?.draft === draftState.draft ? { ...current, draft: { ...current.draft, error: recipients } } : current));
+      return null;
+    },
+
     async saveDraft(options) {
       const draftState = ctx.get().draft;
       if (!draftState) return false;
@@ -285,7 +356,17 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
       }
       const draft = draftState.draft;
       ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, status: "saving", error: null } } : current));
-      const ok = await updateExisting(draftState.eventId, draftChanges(draftState.original, draft), options);
+      if (options.sendInvites) {
+        // The update reaches whoever the provider lists when it writes. Read
+        // that list again now and send only if it is still the one the owner
+        // confirmed; otherwise the owner reviews the new list first.
+        if (!options.recipients) return refuseDraft(draft, GUEST_LIST_CHANGED_MESSAGE);
+        const now = await recipientsNow(draftState);
+        if (typeof now === "string") return refuseDraft(draft, now);
+        if (!sameRecipients(now, options.recipients)) return refuseDraft(draft, GUEST_LIST_CHANGED_MESSAGE);
+        if (ctx.get().draft?.draft !== draft) return false;
+      }
+      const ok = await updateExisting(draftState.eventId, draftChanges(draftState.original, draft), { sendInvites: options.sendInvites });
       ctx.set((current) => {
         if (current.draft?.draft !== draft) return current;
         if (ok) return { ...current, draft: null };

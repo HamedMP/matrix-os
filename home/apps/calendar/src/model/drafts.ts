@@ -359,6 +359,29 @@ export function draftChanges(original: EventDraft, next: EventDraft): EventChang
   return changes as EventChanges;
 }
 
+/**
+ * Everyone an update sent now would reach: the guests of `stored` (the event
+ * as the provider holds it) after the draft's guest changes, plus guests the
+ * change removes. Organizers are not recipients. Lowercase, without repeats.
+ */
+export function updateRecipients(stored: CalendarEvent, original: EventDraft, next: EventDraft): string[] {
+  const guests = attendeeChanges(original.attendees, next.attendees);
+  const after = guests ? applyAttendeeChanges(stored.attendees, guests) : stored.attendees;
+  const removed = new Set((guests?.remove ?? []).map(guestKey));
+  const told = [
+    ...after.filter((attendee) => !attendee.organizer),
+    ...stored.attendees.filter((attendee) => !attendee.organizer && removed.has(guestKey(attendee.address))),
+  ];
+  return [...new Set(told.map((attendee) => guestKey(attendee.address)))];
+}
+
+/** True when two recipient lists name the same people, in any order or case. */
+export function sameRecipients(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a.map(guestKey));
+  const right = new Set(b.map(guestKey));
+  return left.size === right.size && [...left].every((address) => right.has(address));
+}
+
 function attendeesFromDraft(attendees: readonly EventDraftAttendee[], previous: readonly CalendarAttendee[] = []): CalendarAttendee[] {
   return attendees.map((attendee) => {
     const known = previous.find((item) => item.address.toLowerCase() === attendee.address.toLowerCase());
