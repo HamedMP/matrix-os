@@ -459,6 +459,7 @@ export async function startBots(options: {
       slackRules = createSlackRuleTools({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, context: slackThreadContext,
         workspaceSource: slackClient.discoverWorkspaceSource,
+        registerWorkspaceSource: slackClient.registerWorkspaceSource,
         afterCommit: chatId => retireRevokedSlackJobs(db, options.runtimeOwnerId!, chatId, runId => orchestrator.cancel(runId)),
       });
       enrolledSlack = createEnrolledSlackReadSource({ context: slackThreadContext, read: slackClient.readEnrolledContext });

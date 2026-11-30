@@ -1,5 +1,5 @@
 import { migrateBotResourceGrantsV20 } from "./resource-grants-migration.js";
-import { migrateSlackRuleDraftsV21, migrateSlackRulesV19 } from "./slack-rules-migration.js";
+import { migrateSlackRuleDraftsV21, migrateSlackRulesV19, migrateSlackWorkspaceRulesV22 } from "./slack-rules-migration.js";
 import { migrateRoutineChatOriginV16 } from "./routine-chat-origin-migration.js";
 import { migrateRoutineCliProposalsV15 } from "./routine-cli-proposal-migration.js";
 /**
@@ -386,4 +386,5 @@ export const BOT_MIGRATIONS: readonly BotMigration[] = [
   { version: 19, name: "slack_summary_rules", up: migrateSlackRulesV19 },
   { version: 20, name: "bot_resource_grants", up: migrateBotResourceGrantsV20 },
   { version: 21, name: "slack_summary_rule_drafts", up: migrateSlackRuleDraftsV21 },
+  { version: 22, name: "slack_workspace_summary_rules", up: migrateSlackWorkspaceRulesV22 },
 ];

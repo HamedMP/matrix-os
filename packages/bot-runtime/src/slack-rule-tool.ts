@@ -1,5 +1,5 @@
 import { Type } from "@earendil-works/pi-ai";
-import { SlackRuleOperationSchema } from "@matrix-os/contracts";
+import { SlackRuleDefinitionSchema, SlackRuleOperationSchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 
 // Anthropic's non-strict conversion retains only root properties/required. A root
@@ -14,11 +14,11 @@ const fields = Object.assign({}, ...variants.map(schema => schema.properties ?? 
 fields.operation = {
   type: "string",
   enum: interactiveOperations.map(schema => schema.shape.operation.value),
-  description: "list returns rules and enrolledSource. preview requires sourceId, definition, and ownerInstruction. For edits, also supply ruleId and baseRevision. preview_workspace_scope checks channel eligibility and needs selection and ownerInstruction. confirm and cancel_draft require draftId and ownerInstruction. get requires ruleId; pause, resume, and delete require ruleId, baseRevision, and ownerInstruction. Omit fields belonging to other operations.",
+  description: "list returns rules, workspaceRules and enrolledSource when available. preview requires sourceId, definition, and ownerInstruction. preview_workspace_scope requires selection and ownerInstruction. Include an immediate definition to draft a standing workspace rule. For edits, also supply ruleId and baseRevision. confirm and cancel_draft require draftId and ownerInstruction. get requires ruleId; pause, resume, and delete require ruleId, baseRevision, and ownerInstruction. Omit fields belonging to other operations.",
 };
 fields.definition = {
-  ...fields.definition,
-  description: "A nested JSON object, never a JSON string. Required: trigger, cadence, focus, language. cadence is {kind:'immediate'} or {kind:'coalesce',seconds:10..3600}. Example: {trigger:'new_message',cadence:{kind:'coalesce',seconds:60},focus:'decisions and action items',language:'English'}.",
+  ...z.toJSONSchema(SlackRuleDefinitionSchema),
+  description: "A nested JSON object, never a JSON string. Required: trigger, cadence, focus, language. Workspace rules require cadence {kind:'immediate'}. Enrolled channel rules allow {kind:'immediate'} or {kind:'coalesce',seconds:10..3600}.",
 };
 fields.sourceId = {
   ...fields.sourceId,
