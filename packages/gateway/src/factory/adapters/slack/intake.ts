@@ -51,12 +51,12 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
   const log = options.log ?? ((message: string) => console.warn(`[factory-slack] ${message}`));
 
   async function ack(channel: string, ts: string) {
-    if (!options.client) return;
-    const reacted = await options.client.react({ channel, ts, emoji: SLACK_ACK_EMOJI });
-    if (!reacted) log("acknowledgement reaction was not added");
+    if (options.client && !await options.client.react({ channel, ts, emoji: SLACK_ACK_EMOJI })) log("acknowledgement reaction was not added");
   }
 
   const ok = (action: SlackIntakeAction, extra: Record<string, unknown> = {}) => ({ status: 200, body: { ok: true, action, ...extra } });
+  // A busy thread did not store the message: a non-2xx answer makes Slack redeliver it (receiveMessage dedupes on the ts).
+  const refused = (code: string) => code === "rate_limited" ? { status: 503, body: factoryErrorBody("rate_limited") } : ok("dropped", { code });
 
   return async (incoming) => {
     const message = FactoryRelayMessageSchema.safeParse(incoming);
@@ -74,7 +74,7 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
       if (thread) {
         const member = await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId, threadId: thread.id });
         const received = await options.threads.receiveMessage({ threadId: thread.id, channel: "slack", sourceId, author, member, body });
-        if (!received.ok) return ok("dropped", { code: received.code });
+        if (!received.ok) return refused(received.code);
         await ack(incoming.channel, payload.ts);
         return ok("thread_message", { threadId: thread.id });
       }
@@ -88,7 +88,7 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
       // The employee thread is shared: only a project member may move where its replies go.
       if (member) await options.store.updateThreadLinks(threadId, { slackChannel: incoming.channel, slackThreadTs: payload.threadTs ?? payload.ts });
       const received = await options.threads.receiveMessage({ threadId, employeeId: direct.employeeId, channel: "slack", sourceId, author, member, body: direct.rest });
-      if (!received.ok) return ok("dropped", { code: received.code });
+      if (!received.ok) return refused(received.code);
       await ack(incoming.channel, payload.ts);
       return ok("employee_message", { threadId, employeeId: direct.employeeId });
     }
@@ -103,11 +103,8 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
       onCreated: (taskId) => options.adapter?.rememberOrigin(taskId, origin),
     });
     const runThread = card.runId ? await options.store.threadForRun(card.runId) : undefined;
-    if (runThread && !runThread.slack_thread_ts) {
-      await options.store.updateThreadLinks(runThread.id, { slackChannel: origin.channel, slackThreadTs: origin.ts });
-    } else if (!runThread) {
-      options.adapter?.rememberOrigin(card.taskId, origin);
-    }
+    if (runThread && !runThread.slack_thread_ts) await options.store.updateThreadLinks(runThread.id, { slackChannel: origin.channel, slackThreadTs: origin.ts });
+    else if (!runThread) options.adapter?.rememberOrigin(card.taskId, origin);
     await options.store.markTriggerSeen("slack", incoming.eventId);
     await ack(incoming.channel, payload.ts);
     return ok("card_created", { taskId: card.taskId, runId: card.runId });
