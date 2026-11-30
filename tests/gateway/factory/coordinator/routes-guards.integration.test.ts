@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACTORY_API_BASE } from "@matrix-os/contracts/factory";
 import { FactoryRepository } from "../../../../packages/gateway/src/factory/store/repository.js";
-import { OWNER_ID, createCoordinatorFixture, type CoordinatorFixture } from "./helpers.js";
+import { createPrincipalAccess } from "../../../../packages/gateway/src/factory/coordinator/index.js";
+import { OWNER_ID, PROJECT_ID, createCoordinatorFixture, factoryYaml, type CoordinatorFixture } from "./helpers.js";
 
 const OTHER_PROJECT = "proj_other";
 
@@ -131,5 +132,55 @@ describe("factory route guards", () => {
     // Another caller's identical request id is its own request.
     const owner = await call(`/runs/${run.id}/commands`, { body: { clientRequestId: "cr-replay001", command: "pause" } });
     expect(await owner.json()).toMatchObject({ run: { status: "paused" } });
+  });
+
+  // Fault detected: a restore replaced a version saved after the owner opened the restore dialog.
+  it("refuses a restore whose base version is no longer the latest", async () => {
+    await fx.saveFactory(factoryYaml(fx.template, [["requireCi: false", "requireCi: true"]]));
+    const stale = await call("/factories/matrix-os/restore", { body: { version: 1, baseVersion: 1 } });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: { code: "revision_conflict" } });
+    const current = await call("/factories/matrix-os/restore", { body: { version: 1, baseVersion: 2 } });
+    expect(await current.json()).toMatchObject({ version: 3 });
+  });
+
+  // Fault detected: an answer that failed after its message was stored was skipped forever as a duplicate.
+  it("retries a message's answer after a failure instead of treating the retry as done", async () => {
+    const run = await startRun();
+    const question = await fx.store.createQuestion({ id: "q_retry00001", runId: run.id, kind: "approve", prompt: "Ship it?" });
+    const post = () => call(`/runs/${run.id}/messages`, {
+      user: "user_member", body: { clientMessageId: "cm-retry0001", body: "approved", questionId: question.id },
+    });
+    vi.spyOn(FactoryRepository.prototype, "answerQuestion").mockRejectedValueOnce(new Error("connection reset"));
+    expect((await post()).status).toBe(500);
+    expect(await fx.store.getQuestion(question.id)).toMatchObject({ status: "open" });
+    const retried = await post();
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ duplicate: true });
+    expect(await fx.store.getQuestion(question.id)).toMatchObject({ status: "answered", answer: "approved" });
+    // Once applied, a further retry is a plain duplicate.
+    expect(await (await post()).json()).toMatchObject({ duplicate: true });
+  });
+
+  // Fault detected: a member removed from a project kept receiving its live events on an open stream.
+  it("closes a live event stream when the caller's project access changes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      let projects: string[] = [PROJECT_ID];
+      const coordinator = fx.restart({
+        access: createPrincipalAccess({
+          ownerId: OWNER_ID, principal: (c) => ({ userId: c.req.header("x-test-user")! }), memberProjects: async () => projects,
+        }),
+      });
+      const response = await coordinator.routes().request(`${FACTORY_API_BASE}/events`, { headers: { "x-test-user": "user_member" } });
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: ping");
+      projects = [];
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await reader.read()).done).toBe(true);
+      expect(coordinator.events.size()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
