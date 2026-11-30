@@ -222,11 +222,16 @@ export function createWebContentsView(options: {
     }
   };
   if (options.appBridge || options.sharedAppAuth || options.denyPermissions) {
-    // App views receive only the explicit typed bridge. Browser capabilities
-    // that could escape that permission model are denied by default.
-    contents.session.setPermissionCheckHandler(() => false);
-    contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false);
+    function allowsWrite(source: WebContents | null, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }) {
+      if (permission !== "clipboard-sanitized-write" || source?.id !== contents.id || !details?.isMainFrame
+        || options.appBridge?.appIdentity !== "whiteboard" || options.appBridge.routeSlug !== "whiteboard"
+        || !details.requestingUrl || !isNavigationAllowed(details.requestingUrl, options.allowedOrigins)) return false;
+      const path = new URL(details.requestingUrl).pathname;
+      return /^\/(?:vm\/[a-zA-Z0-9_-]{1,64}\/(?:~runtime\/[a-zA-Z0-9_-]{1,32}\/)?)?apps\/whiteboard\/?$/.test(path);
+    }
+    contents.session.setPermissionCheckHandler((source, permission, _origin, details) => allowsWrite(source, permission, details));
+    contents.session.setPermissionRequestHandler((source, permission, callback, details) => {
+      callback(allowsWrite(source, permission, details));
     });
   }
   if (options.appBridge) {

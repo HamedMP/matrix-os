@@ -22,7 +22,7 @@ type WorkingBoard = {
 const AUTOSAVE_MS = 650;
 const DRAFT_CHECKPOINT_MS = 120;
 
-export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
+export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, shared = false) {
   const [boards, setBoards] = useState<BoardMeta[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [board, setBoard] = useState<(BoardSession & { editorId: string }) | null>(null);
@@ -180,7 +180,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
 
   const change = useCallback((id: string, fingerprint: string, draft: BoardDraft) => {
     const current = working.current;
-    if (!current || current.saved.id !== id || current.fingerprint === fingerprint) return;
+    if (!current || current.saved.id !== id || current.saved.canEdit === false || current.fingerprint === fingerprint) return;
     if (current.fingerprint === null) {
       current.fingerprint = fingerprint;
       return;
@@ -232,6 +232,40 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
     };
   }, [activate, db, flush, refresh, refreshDeviceDrafts, showError]);
 
+  useEffect(() => {
+    if (!shared) return;
+    let active = true;
+    let updating = false;
+    let queued = false;
+    let unavailable = false;
+    async function reload() {
+      if (!active) return;
+      if (updating) { queued = true; return; }
+      const current = working.current;
+      if (!current || current.draft || current.flight) return;
+      const unchanged = () => active && working.current === current && !current.draft && !current.flight;
+      updating = true;
+      try {
+        const next = await loadBoard(db, current.saved.id);
+        if (unchanged() && (unavailable || next.revision !== current.saved.revision || next.canEdit !== current.saved.canEdit)) {
+          unavailable = false;
+          activate(next, current.name);
+        }
+      } catch (cause: unknown) {
+        if (unchanged()) {
+          unavailable = true;
+          setBoard(null);
+          showError(cause, "Shared Whiteboard access is unavailable.");
+        }
+      } finally {
+        updating = false;
+        if (queued) { queued = false; void reload(); }
+      }
+    }
+    const unsubscribe = db.onChange("scenes", () => { void reload(); });
+    return () => { active = false; unsubscribe(); };
+  }, [activate, db, shared, showError]);
+
   const run = useCallback(async (action: () => Promise<void>, message: string, saveFirst = true) => {
     if (operation.current) return false;
     operation.current = true;
@@ -252,6 +286,17 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
   function open(id: string) {
     if (working.current?.saved.id === id) return;
     void run(async () => activate(await loadBoard(db, id), boards.find((item) => item.id === id)?.name), "Could not open that board.");
+  }
+
+  function reloadShared() {
+    const current = working.current;
+    if (!shared || !current) return Promise.resolve(false);
+    return run(async () => {
+      clearTimer();
+      await current.flight;
+      const latest = await loadBoard(db, current.saved.id);
+      activate(latest, current.name);
+    }, "Could not reload the shared board. Your edits are still here.", false);
   }
 
   async function addBoard(name: string, draft?: BoardDraft) {
@@ -372,6 +417,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
   }
 
   return {
+    reloadShared,
     board, boards, busy, error, status, conflict, hasMore, open, create, rename, remove,
     loadMore, recoverCopy, importBoard, change, retry: flush, reportError: setError,
     boardName, deviceDrafts, restoreDeviceDraft, discardDeviceDraft,

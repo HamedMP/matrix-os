@@ -66,6 +66,23 @@ beforeEach(() => {
 });
 
 describe("createWebContentsView", () => {
+  it("permits sanitized clipboard writes only from the trusted Whiteboard main frame", () => {
+    createWebContentsView({
+      window: { contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } } as never,
+      partition: "persist:app-whiteboard", allowedOrigins: ["https://gateway.test"], onState: vi.fn(),
+      appBridge: { appIdentity: "whiteboard", routeSlug: "whiteboard", preloadPath: "/app/preload/index.cjs", register: vi.fn(), unregister: vi.fn() },
+    });
+    const check = electronMock.webContents.session.setPermissionCheckHandler.mock.calls[0]?.[0];
+    const request = electronMock.webContents.session.setPermissionRequestHandler.mock.calls[0]?.[0];
+    const whiteboard = { requestingUrl: "https://gateway.test/vm/current/apps/whiteboard/", isMainFrame: true };
+    expect(check(electronMock.webContents, "clipboard-sanitized-write", "https://gateway.test", whiteboard)).toBe(true);
+    expect(check(electronMock.webContents, "clipboard-read", "https://gateway.test", whiteboard)).toBe(false);
+    expect(check(electronMock.webContents, "clipboard-sanitized-write", "https://gateway.test", { ...whiteboard, isMainFrame: false })).toBe(false);
+    expect(check(electronMock.webContents, "clipboard-sanitized-write", "https://gateway.test", { ...whiteboard, requestingUrl: "https://gateway.test/apps/notes/" })).toBe(false);
+    const callback = vi.fn();
+    request(electronMock.webContents, "clipboard-sanitized-write", callback, whiteboard);
+    expect(callback).toHaveBeenCalledWith(true);
+  });
   it("registers a supplied viewer transport and revokes it before closing the native view", () => {
     const revoke = vi.fn(() => expect(electronMock.webContents.close).not.toHaveBeenCalled());
     const registerViewerTransport = vi.fn(() => revoke);

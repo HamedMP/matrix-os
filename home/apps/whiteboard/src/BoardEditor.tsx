@@ -16,6 +16,7 @@ type BoardEditorProps = {
   board: BoardSession;
   name: string;
   busy: boolean;
+  shared?: boolean;
   onChange: (id: string, fingerprint: string, draft: BoardDraft) => void;
   onImport: (name: string, draft: BoardDraft) => void;
   onError: (message: string | null) => void;
@@ -25,7 +26,7 @@ function editableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && !!target.closest("input, textarea, [contenteditable=true]");
 }
 
-export function BoardEditor({ ref, board, name, busy, onChange, onImport, onError }: BoardEditorProps) {
+export function BoardEditor({ ref, board, name, busy, shared, onChange, onImport, onError }: BoardEditorProps) {
   const editor = useRef<ExcalidrawImperativeAPI | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => ({
@@ -122,22 +123,25 @@ export function BoardEditor({ ref, board, name, busy, onChange, onImport, onErro
       excalidrawAPI={(api: ExcalidrawImperativeAPI) => { editor.current = api; }}
       initialData={board.initialData}
       name={name}
+      viewModeEnabled={board.canEdit === false}
       onChange={captureChange}
       validateEmbeddable={false}
-      UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
+      UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, ...(shared ? { export: false, saveAsImage: false } : {}) } }}
     >
       <MainMenu>
-        <MainMenu.Item onSelect={() => importInput.current?.click()}>Import as new board</MainMenu.Item>
-        <MainMenu.Item onSelect={downloadEditable}>Download editable board</MainMenu.Item>
-        <MainMenu.DefaultItems.SaveAsImage />
-        <MainMenu.DefaultItems.Export />
-        <MainMenu.Item onSelect={addNote}>Add sticky note</MainMenu.Item>
+        {!shared && <>
+          <MainMenu.Item onSelect={() => importInput.current?.click()}>Import as new board</MainMenu.Item>
+          <MainMenu.Item onSelect={downloadEditable}>Download editable board</MainMenu.Item>
+          <MainMenu.DefaultItems.SaveAsImage />
+          <MainMenu.DefaultItems.Export />
+        </>}
+        {board.canEdit !== false && <MainMenu.Item onSelect={addNote}>Add sticky note</MainMenu.Item>}
         <MainMenu.DefaultItems.SearchMenu />
         <MainMenu.DefaultItems.CommandPalette />
         <MainMenu.DefaultItems.Help />
-        <MainMenu.DefaultItems.ChangeCanvasBackground />
+        {board.canEdit !== false && <MainMenu.DefaultItems.ChangeCanvasBackground />}
         <MainMenu.DefaultItems.ToggleTheme />
-        <MainMenu.DefaultItems.ClearCanvas />
+        {board.canEdit !== false && <MainMenu.DefaultItems.ClearCanvas />}
       </MainMenu>
     </Excalidraw>
   </section>;

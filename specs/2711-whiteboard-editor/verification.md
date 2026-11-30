@@ -20,8 +20,12 @@ The signed browser fixture rejects writes to the owner database, then confirms t
 
 The signed Chromium fixture downloads an SVG containing the pasted image and confirms that **Copy PNG to clipboard** replaces a text clipboard entry with an image. The clipboard assertion failed with the default opaque-frame policy and passed with a write-only permission on the Whiteboard `srcdoc`. Selection-only export and native clipboard behavior still need qualification.
 
+A local Electron fixture uses the real Matrix `WebContentsView`, a test user gesture, and the native clipboard to verify an 8×8 PNG export. The permission test denies requests from subframes and other app paths. The actual Matrix Electron application on a reviewed preview and native mobile clipboard behavior still need qualification.
+
 ## Shared board gateway
 
-The direct-owner route suite uses PostgreSQL 16 and signed proof-of-possession sessions. The Whiteboard case creates a scope for one board, accepts a viewer grant, reads a referenced image, and denies access to another board's image and an unreferenced image. It rejects stale image revisions, viewer writes, and invalid rasters. The case also sends and retries a 110 KB staged edit, races two signed contributors against one scene revision, and confirms revoked sessions lose scene and image access.
+The direct-owner route suite uses PostgreSQL 16 and signed proof-of-possession sessions. The Whiteboard case creates a scope for one board, reruns gateway startup migrations with the share present, accepts a viewer grant, reads a referenced image, and denies access to another board's image and an unreferenced image. It rejects stale image revisions, viewer writes, and invalid rasters. The case also sends and retries a 110 KB staged edit, races two signed contributors against one scene revision, and confirms revoked sessions lose scene and image access.
 
-Shared board launch, event updates in the editor, integration with owner deletion, and live per-surface qualification remain open in the project plan.
+The signed Chromium fixture opens the browser shared editor with the real scoped browser adapter and fixture directory transport. It verifies view-only controls and the rendered image. An editor state test proves a revision notification reloads a clean board and preserves local edits if they begin while the refresh is in flight. Test the signed platform launch and live updates with two actual accounts before review readiness.
+
+Native sharing launch, automatic reconciliation of simultaneous edits, integration with owner deletion, and live per-surface qualification remain open in the project plan.

@@ -94,3 +94,28 @@ it("resumes a queued autosave when the server rejects the board deletion", async
   await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 2000 });
   expect(database.saveBoard).toHaveBeenCalledTimes(1);
 });
+
+it("reloads a shared board after a remote edit and retains local work when a notification races with input", async () => {
+  let onChange: () => void = () => undefined;
+  const onChangeSubscription = vi.fn((_table: string, listener: () => void) => {
+    onChange = listener;
+    return vi.fn();
+  });
+  const db = { onChange: onChangeSubscription } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db, undefined, true));
+  await waitFor(() => expect(result.current.board?.revision).toBe("initial"));
+  database.loadBoard.mockResolvedValue({ ...board, revision: "remote" });
+  act(() => onChange());
+  await waitFor(() => expect(result.current.board?.revision).toBe("remote"));
+
+  const read = deferred<BoardSession>();
+  database.loadBoard.mockReturnValueOnce(read.promise);
+  await act(async () => {
+    onChange();
+    result.current.change(board.id, "render", edits);
+    result.current.change(board.id, "local-input", edits);
+    read.resolve({ ...board, revision: "raced" });
+  });
+  expect(result.current.board?.revision).toBe("remote");
+  expect(result.current.status).toBe("pending");
+});
