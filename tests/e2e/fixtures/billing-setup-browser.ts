@@ -13,7 +13,7 @@ const { chromium } = require("playwright") as typeof import("playwright");
 
 export async function billingBrowser(): Promise<{ browser: Browser; script: string; css: string }> {
   const result = await build({
-    absWorkingDir: root, entryPoints: [fixture], bundle: true, write: false,
+    absWorkingDir: root, entryPoints: [fixture], outfile: "billing-setup.js", bundle: true, write: false,
     format: "iife", platform: "browser", jsx: "automatic",
     alias: {
       "@": join(root, "shell/src"),
@@ -52,6 +52,9 @@ export async function billingBrowser(): Promise<{ browser: Browser; script: stri
       },
     }],
   });
+  const script = result.outputFiles.find((file) => file.path.endsWith(".js"));
+  if (!script) throw new Error("Billing browser fixture did not produce JavaScript");
+  const importedCss = result.outputFiles.filter((file) => file.path.endsWith(".css")).map((file) => file.text).join("\n");
   const tailwind = await compile('@import "./shell/src/app/globals.css";', { base: root, onDependency() {} });
   const css = tailwind.build(new Scanner({ sources: [
     { base: join(root, "shell/src"), pattern: "**/*.{ts,tsx}", negated: false },
@@ -59,7 +62,7 @@ export async function billingBrowser(): Promise<{ browser: Browser; script: stri
   ] }).scan());
   const fonts = await readFile(join(root, "shell/src/app/fonts.css"), "utf8");
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, headless: true });
-  return { browser, script: result.outputFiles[0]!.text, css: fonts + css };
+  return { browser, script: script.text, css: [fonts, css, importedCss].join("\n") };
 }
 
 export async function openBilling(
