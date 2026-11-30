@@ -22,7 +22,7 @@ export function toFactoryRun(row: RunRow): FactoryRun {
   return {
     id: row.id, taskId: row.task_id, taskKey: row.task_key, title: row.title, factoryId: row.factory_id,
     factoryVersion: row.factory_version, source: row.source as FactoryRun["source"], status: row.status as FactoryRun["status"],
-    currentStage: row.current_stage, failureCode: row.failure_code as FactoryErrorCode | null, branch: row.branch,
+    currentStage: row.current_stage, currentStageKind: row.current_stage_kind as FactoryRun["currentStageKind"], failureCode: row.failure_code as FactoryErrorCode | null, branch: row.branch,
     prNumber: row.pr_number, prUrl: row.pr_url, prState: row.pr_state as FactoryRun["prState"], outcome: row.outcome as FactoryRun["outcome"],
     usage: usageOf(row), interventions: num(row.interventions), createdAt: iso(row.created_at)!, startedAt: iso(row.started_at),
     prOpenedAt: iso(row.pr_opened_at), finishedAt: iso(row.finished_at), mergedAt: iso(row.merged_at), revision: num(row.revision),

@@ -65,7 +65,8 @@ export interface FactoryRegistry {
   saveFactory(id: string, content: string, options: SaveOptions): Promise<FactorySaveResult>;
   saveRole(id: string, content: string, options: SaveOptions): Promise<FactorySaveResult>;
   /** Save an old version's content as the newest version; history is never rewritten. */
-  restore(kind: FactoryFileKind, id: string, version: number, author: FileVersionAuthor, message?: string): Promise<FactorySaveResult>;
+  /** `baseVersion` makes the restore fail `revision_conflict`, under the file lock, when a newer version was saved since. */
+  restore(kind: FactoryFileKind, id: string, version: number, author: FileVersionAuthor, message?: string, options?: { baseVersion?: number | null }): Promise<FactorySaveResult>;
   history(kind: FactoryFileKind, id: string): Promise<FileVersionSummary[]>;
   diff(kind: FactoryFileKind, id: string, a: number, b: number): Promise<string | null>;
   /** Pick up direct edits on disk (also done lazily by get and list). */
@@ -327,10 +328,11 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
     check: validate,
     saveFactory: (id, content, opts) => save("factory", id, content, opts),
     saveRole: (id, content, opts) => save("role", id, content, opts),
-    async restore(kind, id, version, author, message) {
+    async restore(kind, id, version, author, message, options) {
       const row = FactorySlugSchema.safeParse(id).success ? await store.getFileVersion(kind, id, version) : undefined;
       if (!row) return { ok: false, issues: [], code: "version_not_found" };
-      return save(kind, id, row.content, { message: message ?? `Restore v${version}`, author }, version);
+      const base = options?.baseVersion !== undefined ? { baseVersion: options.baseVersion } : {};
+      return save(kind, id, row.content, { message: message ?? `Restore v${version}`, author, ...base }, version);
     },
     async history(kind, id) {
       if (!FactorySlugSchema.safeParse(id).success) return [];

@@ -52,6 +52,7 @@ export interface FactoryDatabase {
   };
   factory_employee_roles: { employee_id: string; role_id: string; role_version: number };
   factory_triggers_seen: { source: string; event_id: string; received_at: Timestamp };
+  factory_linear_issue_cards: { linear_organization_id: string; linear_issue_id: string; task_id: string };
   factory_runs: {
     id: string;
     task_id: string;
@@ -63,6 +64,7 @@ export interface FactoryDatabase {
     source: string;
     status: string;
     current_stage: string | null;
+    current_stage_kind: string | null;
     failure_code: string | null;
     pinned_employee_id: string | null;
     card_revision: number;

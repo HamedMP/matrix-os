@@ -243,10 +243,12 @@ export class FactoryThreadsStore extends FactoryStagesStore {
       .where("status", "=", "open").where("expires_at", "<=", this.now()).returningAll().execute();
   }
 
-  async cancelOpenQuestions(runId: string): Promise<number> {
-    const rows = await this.db.updateTable("factory_questions").set((eb) => ({ status: "cancelled", revision: eb("revision", "+", 1) }))
-      .where("run_id", "=", runId).where("status", "=", "open").returning("id").execute();
-    return rows.length;
+  /** Cancels a run's open questions, or only one stage's when `stageRunId` is given. */
+  async cancelOpenQuestions(runId: string, options: { stageRunId?: string } = {}): Promise<number> {
+    let query = this.db.updateTable("factory_questions").set((eb) => ({ status: "cancelled", revision: eb("revision", "+", 1) }))
+      .where("run_id", "=", runId).where("status", "=", "open");
+    if (options.stageRunId) query = query.where("stage_run_id", "=", options.stageRunId);
+    return (await query.returning("id").execute()).length;
   }
 
   // Trigger dedupe ----------------------------------------------------------------
@@ -256,6 +258,19 @@ export class FactoryThreadsStore extends FactoryStagesStore {
     const row = await this.db.insertInto("factory_triggers_seen").values({ source, event_id: eventId, received_at: this.now() })
       .onConflict((conflict) => conflict.columns(["source", "event_id"]).doNothing()).returning("event_id").executeTakeFirst();
     return Boolean(row);
+  }
+
+  /** The card a Linear issue maps to; the first mapping wins. */
+  async linkLinearIssue(organizationId: string, issueId: string, taskId: string): Promise<string> {
+    await this.db.insertInto("factory_linear_issue_cards").values({ linear_organization_id: organizationId, linear_issue_id: issueId, task_id: taskId })
+      .onConflict((conflict) => conflict.columns(["linear_organization_id", "linear_issue_id"]).doNothing()).execute();
+    return (await this.linearIssueTask(organizationId, issueId)) ?? taskId;
+  }
+
+  async linearIssueTask(organizationId: string, issueId: string): Promise<string | null> {
+    const row = await this.db.selectFrom("factory_linear_issue_cards").select("task_id")
+      .where("linear_organization_id", "=", organizationId).where("linear_issue_id", "=", issueId).executeTakeFirst();
+    return row?.task_id ?? null;
   }
 
   /** Drop dedupe rows older than 7 days. */
