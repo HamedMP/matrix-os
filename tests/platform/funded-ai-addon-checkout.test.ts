@@ -459,6 +459,11 @@ describe("funded AI add-on checkout", () => {
     if (!paidBeforeMove) expect((await deliver(completedEvent())).status).toBe(200);
     const balance = () => repository.getFundingSummary({ ...identity, machineId: newMachineId });
     await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 5_000_000 });
+    const paidAgain = {
+      ...completedEvent(), id: "evt_moved_payment_again", type: "checkout.session.async_payment_succeeded",
+    };
+    expect((await deliver(paidAgain)).status).toBe(200);
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 5_000_000 });
     const dispute = disputeEvent("charge.dispute.created", "under_review", "evt_moved_dispute");
     expect((await deliver({ ...dispute, data: { object: { ...dispute.data.object as object, metadata: completedMetadata() } } })).status).toBe(200);
     await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 0 });
@@ -466,6 +471,8 @@ describe("funded AI add-on checkout", () => {
     await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 5_000_000 });
     const refund = refundedEvent();
     expect((await deliver({ ...refund, data: { object: { ...refund.data.object as object, metadata: completedMetadata() } } })).status).toBe(200);
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 0 });
+    expect((await deliver({ ...paidAgain, id: "evt_moved_payment_after_refund" })).status).toBe(200);
     await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 0 });
   });
 
