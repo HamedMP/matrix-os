@@ -6,7 +6,8 @@
  * permissions (never `workflows`), at most one hour. Tokens are cached in a
  * bounded map (≤ 64) and reused while they have more than 10 minutes left.
  * Unlinking a repo revokes its cached tokens at GitHub, so tokens computers
- * already hold stop working; a token evicted from the cache (or minted by
+ * already hold stop working, and a token minted while an unlink lands is
+ * revoked before it is returned; a token evicted from the cache (or minted by
  * another platform instance) lives until its expiry, at most one hour.
  */
 import { Hono } from "hono";
@@ -204,6 +205,13 @@ export function createFactoryGithubTokenRoutes(deps: {
       }
       try {
         const minted = await deps.minter.mint(source, parsed.data.purpose);
+        // An unlink can land while GitHub mints: it deletes the link, then sweeps a cache
+        // this token was not in yet. Re-check the link and revoke the fresh token if it is gone.
+        const still = await deps.sources.findByRepo(parsed.data.repo);
+        if (!still || still.ownerClerkUserId !== auth.machine.clerkUserId) {
+          await deps.minter.revokeRepo(parsed.data.repo);
+          return c.json(factoryErrorBody("forbidden"), 403);
+        }
         return c.json({ token: minted.token, expiresAt: minted.expiresAt, botLogin: await deps.botLogin() }, 200);
       } catch (error: unknown) {
         if (!(error instanceof FactoryGithubUnavailableError)) throw error;

@@ -100,6 +100,33 @@ describe("GitHub token route", () => {
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: { code: "github_unavailable" } });
   });
+
+  // Fault: a token request in flight while the owner unlinks the repo returns a fresh token
+  // that the unlink's revocation sweep never saw, so the computer keeps repo access for an hour.
+  it("revokes and refuses a token minted while the repo was being unlinked", async () => {
+    const revoked: string[] = [];
+    const minter = createFactoryGithubTokenMinter({
+      config: github, now: clock,
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") {
+          revoked.push(String((init.headers as Record<string, string>).authorization));
+          return new Response(null, { status: 204 });
+        }
+        // The unlink lands while GitHub is minting: the link is deleted, then the sweep runs on an empty cache.
+        await links.unlink("user_owner", "HamedMP/matrix-os");
+        await minter.revokeRepo("HamedMP/matrix-os");
+        return new Response(JSON.stringify({ token: "ghs_raced", expires_at: "2026-11-29T11:00:00Z" }), { status: 201 });
+      }) as unknown as typeof fetch,
+    });
+    const app = createFactoryGithubTokenRoutes({ db, platformSecret: SECRET, sources: links, botLogin, minter });
+    const response = await app.request("/internal/factory/github-token", {
+      method: "POST", headers: runtimeHeaders(ADA, runtimeTokenFor(ADA)), body: JSON.stringify({ repo: "HamedMP/matrix-os", purpose: "push" }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: { code: "forbidden" } });
+    expect(revoked).toEqual(["Bearer ghs_raced"]);
+    expect(minter.cacheSize).toBe(0);
+  });
 });
 
 describe("token cache", () => {
