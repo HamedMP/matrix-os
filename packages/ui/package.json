@@ -51,6 +51,7 @@
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",
+    "./control-tower": "./src/control-tower/index.ts",
     "./date-picker": "./src/date-picker/index.ts"
   },
   "dependencies": {
