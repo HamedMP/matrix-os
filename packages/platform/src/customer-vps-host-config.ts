@@ -13,6 +13,7 @@ import {
   buildPlatformVerificationToken,
 } from './platform-token.js';
 import { DEFAULT_DEVELOPER_TOOLS, developerToolsShellList } from './developer-tools.js';
+import { FACTORY_PROVISIONING_CLASS, buildFactoryMachineSecrets, factoryHostEnv } from './factory/isolation.js';
 
 export const DEFAULT_CLOUD_INIT_TEMPLATE = [
   '#cloud-config',
@@ -38,6 +39,7 @@ export const DEFAULT_CLOUD_INIT_TEMPLATE = [
   '      {{collaborationDisabledEnv}}',
   '      {{previewRuntimeEnv}}',
   '      {{collaborationPairEnv}}',
+  '      {{factoryEnv}}',
   '      UPGRADE_TOKEN={{platformVerificationToken}}',
   '      MATRIX_AUTH_TOKEN={{platformVerificationToken}}',
   '      MATRIX_SYNC_RUNTIME_TOKEN={{syncRuntimeToken}}',
@@ -71,9 +73,19 @@ export const DEFAULT_CLOUD_INIT_TEMPLATE = [
 ].join('\n');
 
 
+/** Spec 2730: written in place of the funded-AI runtime token on own-login factory computers. */
+export const FACTORY_FUNDED_AI_TOKEN_WITHHELD = 'withheld';
+
+/** Spec 2730: whole host.env lines for factory computers and the coordinator; empty otherwise. */
+export type HostConfigWithFactoryEnv = CustomerHostConfig & { factoryEnv: string };
+
 export function buildHostConfig(
   config: CustomerVpsConfig,
-  input: ProvisionRequest & { provisioningClass?: UserMachineProvisioningClass },
+  input: ProvisionRequest & {
+    provisioningClass?: UserMachineProvisioningClass | typeof FACTORY_PROVISIONING_CLASS;
+    /** Spec 2730: a factory computer's access source (`factoryHostConfigInput`); only `matrix_ai` gets the funded-AI token. */
+    factoryAccessSource?: 'matrix_ai' | 'own_login';
+  },
   machineId: string,
   registrationToken: string,
   registrationTokenExpiresAt: string,
@@ -81,12 +93,14 @@ export function buildHostConfig(
   bundleRef: HostBundleRef,
   runtimeTokenEpoch = 1,
   pairBinding?: {browserOrigin:string},
-): CustomerHostConfig {
+): HostConfigWithFactoryEnv {
   const platformInternalUrl = new URL(config.platformRegisterUrl).origin;
   // Spec 537: a Private Preview's updater may fetch only its owner-confirmed
   // release, and its gateway never joins collaboration. Other classes get no
   // line at all, since an empty assignment would override the updater fallback.
   const privatePreview = input.provisioningClass === 'private-preview';
+  // Spec 2730: a factory computer never receives the handle-wide token.
+  const factory = input.provisioningClass === FACTORY_PROVISIONING_CLASS;
   const pair = input.provisioningClass === 'preview' && PAIR_PREVIEW_HANDLE_PATTERN.test(input.handle)
     ? previewPairHostBinding(input.handle,input.runtimeSlot??'primary',platformInternalUrl,pairBinding?.browserOrigin) : undefined;
   const runtimeIdentity = {
@@ -94,6 +108,11 @@ export function buildHostConfig(
     machineId,
     runtimeSlot: input.runtimeSlot,
   };
+  const platformVerificationToken = factory
+    ? buildFactoryMachineSecrets(runtimeIdentity, config.platformSecret, runtimeTokenEpoch).runtimeToken
+    : buildPlatformVerificationToken(input.handle, config.platformSecret);
+  // Spec 2730: an own-login employee computer never holds a credential that can spend Matrix AI credits.
+  const fundedAiWithheld = factory && input.factoryAccessSource !== 'matrix_ai';
   return {
     supportPublicKey: validateSupportPublicKey(config.supportPublicKey ?? ''),
     machineId,
@@ -107,9 +126,10 @@ export function buildHostConfig(
     hostBundleUrl: bundleRef.hostBundleUrl,
     platformRegisterUrl: config.platformRegisterUrl,
     platformInternalUrl,
-    platformVerificationToken: buildPlatformVerificationToken(input.handle, config.platformSecret),
+    platformVerificationToken,
     syncRuntimeToken: buildPlatformSyncVerificationToken(runtimeIdentity, config.platformSecret, runtimeTokenEpoch),
-    fundedAiRuntimeToken: buildPlatformRuntimeVerificationToken(runtimeIdentity, config.platformSecret, runtimeTokenEpoch),
+    // A fixed non-credential marker: the renderer requires a value and redaction must never see ''.
+    fundedAiRuntimeToken: fundedAiWithheld ? FACTORY_FUNDED_AI_TOKEN_WITHHELD : buildPlatformRuntimeVerificationToken(runtimeIdentity, config.platformSecret, runtimeTokenEpoch),
     platformSpeechEnabled: String(config.platformSpeechEnabled),
     platformSpeechOrigin: platformInternalUrl,
     platformSpeechRuntimeToken: buildPlatformSpeechRuntimeVerificationToken(runtimeIdentity, config.platformSecret, runtimeTokenEpoch),
@@ -121,16 +141,17 @@ export function buildHostConfig(
     posthogHost: config.posthogHost,
     posthogPublicHost: config.posthogPublicHost,
     posthogApiHost: config.posthogApiHost,
-    fundedAiEnabled: config.fundedAiEnabled ? 'true' : 'false',
+    fundedAiEnabled: config.fundedAiEnabled && !fundedAiWithheld ? 'true' : 'false',
     fundedAiRelayUrl: config.fundedAiRelayUrl,
     getStartedEnabled: config.getStartedEnabled ? 'true' : 'false',
     updateManifestBaseUrlEnv: pair?.updateManifestBaseUrlEnv ?? (privatePreview
       ? `MATRIX_UPDATE_MANIFEST_BASE_URL=${platformInternalUrl}/private-preview-updates/${input.handle}`
       : ''),
     collaborationPairEnv: pair?.collaborationPairEnv ?? '',
-    collaborationDisabledEnv: privatePreview ? 'MATRIX_COLLABORATION_DISABLED=1' : '',
+    collaborationDisabledEnv: privatePreview || factory ? 'MATRIX_COLLABORATION_DISABLED=1' : '',
     previewRuntimeEnv: input.provisioningClass === 'preview' || input.provisioningClass === 'private-preview'
       ? 'MATRIX_PREVIEW_RUNTIME=true'
       : '',
+    factoryEnv: factoryHostEnv(input.provisioningClass, runtimeIdentity, config.platformSecret, runtimeTokenEpoch),
   };
 }
