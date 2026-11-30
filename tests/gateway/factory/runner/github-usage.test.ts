@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { UsageEvent } from "@matrix-os/contracts/ai-usage";
@@ -5,7 +8,7 @@ import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { UsageHistoryRepository } from "../../../../packages/gateway/src/ai-usage/history-repository.js";
 import { createFactoryGithubApi, createFactoryGithubTokens } from "../../../../packages/gateway/src/factory/runner/github-api.js";
 import {
-  costBasisFor, createStageUsageMeter, createUsageHistoryWindow, summarizeUsage,
+  costBasisFor, createStageUsageMeter, createUsageHistoryWindow, readReportedUsage, saveReportedUsage, summarizeUsage,
 } from "../../../../packages/gateway/src/factory/runner/usage.js";
 describe("factory GitHub tokens", () => {
   it("mints one-repo tokens through the platform with the runtime headers and a 10 s timeout, and caches them", async () => {
@@ -131,6 +134,35 @@ describe("factory usage", () => {
       // 11:02+01:00 (10:02Z) and 10:04:59.5Z are inside; 10:03-02:00 is 12:03Z, outside though inside as text.
       for (const row of [event("offset", "2026-11-29T11:02:00+01:00"), event("frac", "2026-11-29T10:04:59.5Z"), event("late", "2026-11-29T10:03:00-02:00")]) await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "src", event_id: row.id, event: JSON.stringify(row) }).execute();
       expect((await createUsageHistoryWindow({ db, ownerId: "owner" }).between(new Date("2026-11-29T10:00:00Z"), new Date("2026-11-29T10:05:00Z"))).map((row) => row.id).sort()).toEqual(["frac", "in1", "in2", "offset"]);
+    });
+  });
+  describe("stage meter baseline", () => {
+    const fixed = { between: async () => [event("a", "2026-11-29T10:00:30Z"), event("b", "2026-11-29T10:01:30Z")] };
+    const opts = { source: fixed, startedAt: new Date("2026-11-29T10:00:00Z"), accessSource: "own_login" as const, harness: "claude" as const };
+
+    it("keeps the baseline when the usage event could not be queued, so the delta is sent again", async () => {
+      const meter = createStageUsageMeter(opts);
+      await expect(meter.sample(new Date("2026-11-29T10:05:00Z"), async () => { throw new Error("db down"); })).rejects.toThrow("db down");
+      const sent: number[] = [];
+      await meter.sample(new Date("2026-11-29T10:06:00Z"), async (delta) => { sent.push(delta.inputTokens); });
+      expect(sent).toEqual([2000]);
+      expect((await meter.sample(new Date("2026-11-29T10:07:00Z"), async (delta) => { sent.push(delta.inputTokens); })).delta).toBeNull();
+      expect(sent).toEqual([2000]);
+    });
+
+    it("a reattached stage starts from the saved baseline and does not report earlier usage again", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "factory-usage-"));
+      try {
+        expect(await readReportedUsage(dir)).toBeNull();
+        const first = createStageUsageMeter(opts);
+        await first.sample(new Date("2026-11-29T10:05:00Z"), async (_delta, total) => { await saveReportedUsage(dir, total); });
+        const reattached = createStageUsageMeter({ ...opts, reported: await readReportedUsage(dir) });
+        expect((await reattached.sample(new Date("2026-11-29T10:06:00Z"))).delta).toBeNull();
+        await writeFile(join(dir, "usage-reported.json"), "{not json");
+        expect(await readReportedUsage(dir)).toBeNull();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
   });
 });

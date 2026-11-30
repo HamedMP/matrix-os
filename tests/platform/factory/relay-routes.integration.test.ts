@@ -130,7 +130,7 @@ describe("signed delivery", () => {
   it("signs with the target's relay secret, sends its bearer and a deadline, and logs no body", async () => {
     const requests: Array<{ url: string; init: RequestInit }> = [];
     const log = vi.fn();
-    const delivery = createFactoryMachineDelivery({
+    const delivery = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, substrates: substrates(), loadMachine: (id) => getFactoryMachineById(db, id), log,
       fetchUpstream: async (url, init) => {
         requests.push({ url, init });
@@ -163,7 +163,7 @@ describe("signed delivery", () => {
       return { state: "running" as const };
     });
     const fetchUpstream = vi.fn(async () => new Response(null, { status: 202 }));
-    const delivery = createFactoryMachineDelivery({
+    const delivery = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, substrates: substrates({ ensureRunning }), loadMachine: (id) => getFactoryMachineById(db, id), fetchUpstream,
     });
     const target = (await getFactoryMachineById(db, ADA.machineId))!;
@@ -171,7 +171,7 @@ describe("signed delivery", () => {
     expect(await delivery.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary", wake: true })).toEqual({ status: 202 });
     expect(fetchUpstream).toHaveBeenCalledWith("https://203.0.113.20:443/api/internal/factory/deliver", expect.anything(), expect.objectContaining({ url: "https://203.0.113.20:443/api/internal/factory/deliver" }));
 
-    const failing = createFactoryMachineDelivery({
+    const failing = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, loadMachine: (id) => getFactoryMachineById(db, id), fetchUpstream,
       substrates: substrates({ ensureRunning: async () => ({ state: "failed", code: "needs_recovery" }) }),
     });
@@ -180,7 +180,7 @@ describe("signed delivery", () => {
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const slow = createFactoryMachineDelivery({
+    const slow = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, loadMachine: (id) => getFactoryMachineById(db, id), fetchUpstream,
       substrates: substrates({ ensureRunning: async () => { await gate; return { state: "failed", code: "start_timeout" }; } }),
     });
@@ -196,13 +196,13 @@ describe("signed delivery", () => {
   // Fault: an unreachable gateway throws through the relay instead of a stable code.
   it("maps network failures and oversize answers to stable codes", async () => {
     const target = (await getFactoryMachineById(db, ADA.machineId))!;
-    const throwing = createFactoryMachineDelivery({
+    const throwing = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, substrates: substrates(), loadMachine: async () => undefined, log: () => {},
       fetchUpstream: async () => { throw new DOMException("timed out", "TimeoutError"); },
     });
     expect(await throwing.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary" }))
       .toEqual({ status: 503, body: { error: { code: "dispatch_unreachable" } } });
-    const huge = createFactoryMachineDelivery({
+    const huge = createFactoryMachineDelivery({ db,
       platformSecret: SECRET, substrates: substrates(), loadMachine: async () => undefined,
       fetchUpstream: async () => new Response("x".repeat(70 * 1024), { status: 200 }),
     });
