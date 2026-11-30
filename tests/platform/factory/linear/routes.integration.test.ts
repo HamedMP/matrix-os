@@ -24,7 +24,7 @@ const LINEAR_EMAILS: Record<string, string> = { [OWNER_LINEAR]: "hamed@example.c
 
 interface Call { op: string; [key: string]: unknown }
 
-function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?: Promise<void>; failExternalUrl?: boolean } = {}): LinearAgentApi {
+function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?: Promise<void>; failExternalUrl?: boolean; holdExternalUrl?: Promise<void> } = {}): LinearAgentApi {
   let sessions = 0;
   return {
     async exchangeCode({ code }) { calls.push({ op: "exchange", code }); return { accessToken: `tok-${code}`, refreshToken: "refresh-1", expiresAt: null }; },
@@ -51,6 +51,7 @@ function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?:
     },
     async setSessionExternalUrl({ sessionId, url }) {
       calls.push({ op: "externalUrl", sessionId, url });
+      await options.holdExternalUrl;
       if (options.failExternalUrl) throw new LinearApiError("unavailable");
     },
   };
@@ -424,14 +425,42 @@ describe("Linear activity proxy", () => {
     const url = "https://app.matrix-os.com/control-tower/runs/run_aaaaaaaa";
     const body = { clientMessageId: "msg_dddddddd:linear", organizationId: ORG, sessionId: "sess-0001", kind: "thought", body: "Working", externalUrl: url };
     expect((await activity(body)).status).toBe(200);
+    await linear.idle();
     expect((await activity({ ...body, clientMessageId: "msg_eeeeeeee:linear" })).status).toBe(200);
+    await linear.idle();
     expect(calls.filter((call) => call.op === "externalUrl")).toEqual([{ op: "externalUrl", sessionId: "sess-0001", url }]);
     expect((await activity({ ...body, clientMessageId: "msg_ffffffff:linear", externalUrl: "http://insecure.example.com/x" })).status).toBe(400);
     await linear.close();
     calls.length = 0;
     await setup(fakeApi(calls, { failExternalUrl: true }));
     expect((await activity({ ...body, clientMessageId: "msg_gggggggg:linear", sessionId: "sess-0002" })).status).toBe(200);
+    await linear.idle();
     expect(calls.map((call) => call.op)).toEqual(["activity", "externalUrl"]);
+  });
+
+  // Fault detected: a slow optional session-link update held a delivered activity past the gateway timeout, or shutdown dropped it.
+  it("confirms delivery without waiting for the session link and drains the link on close", async () => {
+    await linear.close();
+    calls.length = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await setup(fakeApi(calls, { holdExternalUrl: hold }));
+    const url = "https://app.matrix-os.com/control-tower/runs/run_bbbbbbbb";
+    const body = { clientMessageId: "msg_hhhhhhhh:linear", organizationId: ORG, sessionId: "sess-0003", kind: "thought", body: "Working", externalUrl: url };
+    const response = await activity(body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ sessionId: "sess-0003" });
+    expect(calls.map((call) => call.op)).toEqual(["activity", "externalUrl"]);
+    // A second activity while the first link is still running does not start a duplicate update.
+    expect((await activity({ ...body, clientMessageId: "msg_iiiiiiii:linear" })).status).toBe(200);
+    let closed = false;
+    const closing = linear.close().then(() => { closed = true; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+    expect(calls.filter((call) => call.op === "externalUrl")).toHaveLength(1);
+    await setup();
   });
 });
 

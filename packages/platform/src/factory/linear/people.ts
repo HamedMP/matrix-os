@@ -8,7 +8,9 @@
  * Lookups are cached per workspace and email (bounded LRU, 10 min TTL; Linear
  * failures are not cached), run at most four at a time, and one listing makes
  * at most `LINEAR_PEOPLE_LOOKUPS_PER_LISTING` uncached calls: the rest answer
- * `unknown` until a later load fills the cache.
+ * `unknown` until a later load fills the cache. A listing answers within
+ * `LINEAR_PEOPLE_LISTING_DEADLINE_MS` (under the gateway's 10 s request
+ * timeout): lookups still running then answer `unknown` and only fill the cache.
  */
 import type { LinearAgentApi } from "./api.js";
 import type { FactoryLinearRepository, LinearInstallationRow } from "./repository.js";
@@ -17,6 +19,7 @@ import type { LinearTokenSource } from "./tokens.js";
 export const LINEAR_PEOPLE_CACHE_MAX = 512;
 export const LINEAR_PEOPLE_CACHE_TTL_MS = 10 * 60 * 1000;
 export const LINEAR_PEOPLE_LOOKUPS_PER_LISTING = 40;
+export const LINEAR_PEOPLE_LISTING_DEADLINE_MS = 5_000;
 const CONCURRENCY = 4;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
@@ -42,7 +45,10 @@ export function createLinearPeople(options: {
   repository: Pick<FactoryLinearRepository, "listOwnerInstallations">;
   now?: () => number;
   log?: (message: string) => void;
+  /** Shared deadline for one `statusFor` listing (tests shorten it). */
+  listingDeadlineMs?: number;
 }): LinearPeople {
+  const listingDeadlineMs = options.listingDeadlineMs ?? LINEAR_PEOPLE_LISTING_DEADLINE_MS;
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string) => console.warn(`[factory-linear] ${message}`));
   const cache = new Map<string, { user: Found; expiresAt: number }>();
@@ -91,20 +97,34 @@ export function createLinearPeople(options: {
         else if (pending.length < LINEAR_PEOPLE_LOOKUPS_PER_LISTING) pending.push({ actorId: person.actorId, email });
         else result.set(person.actorId, { status: "unknown", displayName: null });
       }
+      if (pending.length === 0) return result;
+      // Past the deadline workers take no new lookups and leave the returned map alone;
+      // a lookup already running still finishes and fills the cache.
+      let expired = false;
       let next = 0;
       const worker = async () => {
-        while (next < pending.length) {
+        while (!expired && next < pending.length) {
           const item = pending[next++]!;
+          let status: LinearPersonStatus;
           try {
             const user = await find(installation, item.email);
-            result.set(item.actorId, user ? { status: "matched", displayName: user.name } : { status: "not_matched", displayName: null });
+            status = user ? { status: "matched", displayName: user.name } : { status: "not_matched", displayName: null };
           } catch (error) {
             log(`linked account lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
-            result.set(item.actorId, { status: "unknown", displayName: null });
+            status = { status: "unknown", displayName: null };
           }
+          if (!expired) result.set(item.actorId, status);
         }
       };
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, worker));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, listingDeadlineMs); });
+      try {
+        await Promise.race([Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, worker)), deadline]);
+      } finally {
+        expired = true;
+        clearTimeout(timer);
+      }
+      for (const item of pending) if (!result.has(item.actorId)) result.set(item.actorId, { status: "unknown", displayName: null });
       return result;
     },
 
