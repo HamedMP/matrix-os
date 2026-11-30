@@ -84,11 +84,12 @@ export function useComputerIntegrations() {
     },
   });
   const syncMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (serviceId: string | undefined) => {
       if (!computer) throw new Error("Could not sync connections. Try again.");
       await syncIntegrationConnections(
         getToken,
         `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`,
+        serviceId,
       );
     },
     onSuccess: () => {
@@ -118,7 +119,7 @@ export function useComputerIntegrations() {
       return fetchIntegrationConnectionAttempt(token, `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`, attemptId);
     },
     startConnection: (serviceId: string, options?: IntegrationConnectOptions) => startConnectionMutation.mutateAsync({ serviceId, options }),
-    syncConnections: () => syncMutation.mutateAsync(),
+    syncConnections: (serviceId?: string) => syncMutation.mutateAsync(serviceId),
     isMutating: refreshMutation.isPending || deleteMutation.isPending,
     refreshingConnectionId: refreshMutation.isPending ? refreshMutation.variables : null,
     deletingConnectionId: deleteMutation.isPending ? deleteMutation.variables : null,

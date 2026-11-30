@@ -18,6 +18,13 @@ export const PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE = "preview_integrations_unava
 export const PREVIEW_INTEGRATIONS_UNAVAILABLE = "App connections are unavailable on this preview computer.";
 export const POSTHOG_OAUTH_SERVICE_ID = "posthog_oauth";
 
+/** Use the owned account inventory during consent for apps backed by the direct broker. */
+export function directIntegrationSyncService(serviceId?: string | null): string | undefined {
+  return serviceId && [POSTHOG_OAUTH_SERVICE_ID, "granola", "loops", "lemlist", "bokio"].includes(serviceId)
+    ? serviceId : undefined;
+}
+
+
 export interface IntegrationCatalogItem {
   id: string;
   name: string;
