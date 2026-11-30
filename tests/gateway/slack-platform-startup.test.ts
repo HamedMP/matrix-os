@@ -127,6 +127,14 @@ it.each([
 ])("rejects invalid Dev opt-in without using core transport: %j", patch => {
   expect(resolveSlackPlatform({ ...dev, ...patch })).toEqual({ connection: undefined, botConnection: null });
 });
+it("keeps workspace scope lookup off the isolated Dev pilot transport", async () => {
+  const selected = resolveSlackPlatform(dev);
+  expect(selected.connection?.devTarget).toBeDefined();
+  const fetchImpl = vi.fn<typeof fetch>();
+  const client = createSlackOwnerClient({ ...selected.connection!, fetchImpl });
+  expect(await client.discoverWorkspaceSource({}, AbortSignal.timeout(5_000))).toEqual({ available: false });
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
 it("blocks signed Slack ingress outside the exact private Dev Chat and accepts the existing signed read-only context", async () => {
   const selected = resolveSlackPlatform(dev);
   const app = new Hono(), receive = vi.fn(async () => true);

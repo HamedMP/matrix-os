@@ -673,6 +673,15 @@ describe("Slack Dev read-only callbacks", () => {
     expect((await mutation('/api/slack/oauth/complete')).status).toBe(404);
   });
 
+  it("does not expose workspace scope preview in the isolated Dev Slack app", async () => {
+    app = makeApp({ readOnlyDev: dev });
+    const response = await app.request("/internal/slack/workspace-source", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ teamId: dev.teamId, channelNames: ["tech"] }),
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("binds OAuth to the pinned Matrix owner, team and Slack installer without sending a DM", async () => {
     app = makeApp({ readOnlyDev: dev });
     actor = "user_other";
