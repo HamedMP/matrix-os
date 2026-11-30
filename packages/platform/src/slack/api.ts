@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { escapeSlackText } from "./security.js";
 import { SlackAppIdSchema, SlackTeamIdSchema, SlackUserIdSchema, SlackTimestampSchema, SlackChannelIdSchema, type SlackApi, type SlackMessagePage } from "./types.js";
 
-export const SLACK_BOT_SCOPES = ["app_mentions:read", "channels:history", "groups:history", "im:history", "im:read", "channels:read", "groups:read", "chat:write", "reactions:write"] as const;
+export const SLACK_BOT_SCOPES = ["app_mentions:read", "channels:history", "groups:history", "im:history", "im:read", "channels:read", "groups:read", "chat:write", "chat:write.customize", "reactions:write"] as const;
 const MessagePageSchema = z.object({ messages: z.array(z.object({ user: SlackUserIdSchema.optional(), text: z.string().max(65_536).optional(), ts: SlackTimestampSchema, thread_ts: SlackTimestampSchema.optional() }).passthrough()).max(100),
   has_more: z.boolean().optional(), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).optional() }).passthrough();
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -76,6 +76,8 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
       const result = z.object({ ts: SlackTimestampSchema }).passthrough().parse(await call("chat.postMessage", {
         channel: SlackChannelIdSchema.parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
         unfurl_links: false, unfurl_media: false, ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}),
+        ...(input.username ? { username: z.string().min(1).max(80).regex(/^[^\r\n\t<>]+$/).parse(input.username) } : {}),
+        ...(input.iconUrl ? { icon_url: z.url({ protocol: /^https$/ }).max(500).parse(input.iconUrl) } : {}),
       }, input.token, input.signal));
       return { ts: result.ts };
     },
