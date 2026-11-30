@@ -79,6 +79,13 @@ export async function resolveRuntimeSwitch(
   return value ?? runtimeSwitch.whenUnknown;
 }
 
+/** Admits new Free upgrade and paid-backup requests for the opted-in owner cohort. */
+export function isFreeUpgradeEnabled(flags: ServerFeatureFlags, owner: string): Promise<boolean> {
+  return resolveRuntimeSwitch(flags, {
+    flag: PLATFORM_FEATURE_FLAGS.freeUpgradeEnabled, whenUnknown: false, whenUnconfigured: false,
+  }, { distinctId: owner });
+}
+
 /** 15 s keeps poll-to-effect under a minute for workers that react to changes (see onFlagChange). */
 export const FLAG_DEFINITIONS_POLL_INTERVAL_MS = 15_000;
 /** Bound on change listeners per client; a listener beyond it is refused and logged. */

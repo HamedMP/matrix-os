@@ -1,6 +1,6 @@
 import type { CustomerVpsService } from '../customer-vps.js';
 import type { PlatformDB } from '../db.js';
-import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { isFreeUpgradeEnabled, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { loadPrebillingProvisioningConfig } from '../prebilling-provisioning-config.js';
 import type { FreeUpgradePrebilling } from './checkout.js';
 import { createFreeUpgradePreparation } from './preparation.js';
@@ -16,7 +16,7 @@ export function createFreeUpgradeRuntime(input: {
   db: PlatformDB;
   env: NodeJS.ProcessEnv;
   flags: ServerFeatureFlags;
-  provisioner?: CustomerVpsService;
+  provisioner?: Pick<CustomerVpsService, 'provisionForCheckout'>;
   transfer?: UpgradeGuestTransfer;
   backgroundWorkersEnabled: boolean;
 }): FreeUpgradeRuntime | undefined {
@@ -27,9 +27,7 @@ export function createFreeUpgradeRuntime(input: {
   });
   const stop = input.backgroundWorkersEnabled ? startFreeUpgradeRunner({ db, env, transfer, preparation }) : undefined;
   return {
-    admission: async (owner) => env.FREE_UPGRADE_ENABLED === 'true' && await resolveRuntimeSwitch(flags, {
-      flag: PLATFORM_FEATURE_FLAGS.freeUpgradeEnabled, whenUnknown: false, whenUnconfigured: false,
-    }, { distinctId: owner }),
+    admission: (owner) => isFreeUpgradeEnabled(flags, owner),
     preparation,
     shutdown: async () => { await stop?.(); },
   };

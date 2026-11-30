@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBillingRoutes, type StripeBillingClient } from '../../packages/platform/src/billing-routes.js';
 import { insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
+import { createFreeUpgradeRuntime } from '../../packages/platform/src/free-upgrades/runtime.js';
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import { createPrebillingIntent } from '../../packages/platform/src/prebilling-provisioning-store.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
@@ -83,6 +84,27 @@ describe('Free upgrade quote and hold', () => {
     expect(createCheckoutSession).not.toHaveBeenCalled();
     expect(await db.executor.selectFrom('user_machines').select(['machine_id', 'status']).execute())
       .toEqual([{ machine_id: 'free-source', status: 'running' }]);
+  });
+
+  it('lets PostHog control admission without an environment toggle', async () => {
+    await makeFreeOwner();
+    const evaluate = vi.fn<() => Promise<boolean | undefined>>();
+    let configured = false;
+    const runtime = createFreeUpgradeRuntime({
+      db, env, backgroundWorkersEnabled: false,
+      flags: { get configured() { return configured; }, evaluate, onFlagChange: () => () => undefined, shutdown: vi.fn() },
+      provisioner: { provisionForCheckout: vi.fn() },
+      transfer: { run: vi.fn(), retrieveStripeSubscription: vi.fn(), ensureSourceAwake: vi.fn(), suspendSource: vi.fn() },
+    });
+    const routes = createBillingRoutes({ db, stripe, env, now: () => now, resolveClerkUserId: async () => owner,
+      freeUpgradeAdmission: runtime?.admission });
+    expect((await post(holdPath, selection, routes)).status).toBe(503);
+    configured = true;
+    evaluate.mockResolvedValueOnce(undefined).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    expect((await post(holdPath, selection, routes)).status).toBe(503);
+    expect((await post(holdPath, selection, routes)).status).toBe(503);
+    expect((await post(holdPath, selection, routes)).status).toBe(201);
+    expect(evaluate).toHaveBeenLastCalledWith('free-upgrade-enabled', { distinctId: owner });
   });
 
   it('returns the same quote for concurrent requests and lets the owner revise it before checkout', async () => {

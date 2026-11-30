@@ -6,10 +6,6 @@ if [ -f /opt/matrix/env/postgres.env ]; then
   source /opt/matrix/env/postgres.env
 fi
 
-if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ ! -f /opt/matrix/free-upgrade-promoted ]; then
-  exit 0
-fi
-
 snapshot_dir="/var/lib/matrix/db/snapshots"
 mkdir -p "$snapshot_dir"
 
