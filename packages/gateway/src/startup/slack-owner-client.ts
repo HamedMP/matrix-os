@@ -2,7 +2,10 @@ import type { BotResourceGrantProviders } from "../bots/resource-grant-scope.js"
 import type { SlackBotPlatform, SlackPlatformConnection } from "./slack-platform.js";
 import type { SummaryAccess } from "../slack/mention-summary.js";
 import { z } from "zod/v4";
-import { SlackWorkspaceSourceRequestSchema, SlackWorkspaceSourceResponseSchema, type SlackWorkspaceSourceRequest } from "@matrix-os/contracts/slack-bridge";
+import {
+  SlackWorkspaceChannelAccessRequestSchema, SlackWorkspaceSourceRequestSchema, SlackWorkspaceSourceResponseSchema, SlackWorkspaceSubscriptionRequestSchema,
+  type SlackWorkspaceChannelAccessRequest, type SlackWorkspaceSourceRequest, type SlackWorkspaceSubscriptionRequest,
+} from "@matrix-os/contracts/slack-bridge";
 import { SlackAgentChannelSchema, type SlackAgentChannel, SlackThreadContextEnrollmentRequestSchema, SlackThreadContextEnrollmentResponseSchema, type SlackThreadContextEnrollmentRequest, SlackEnrolledContextRequestSchema, SlackEnrolledContextResponseSchema, type SlackEnrolledContextRequest, SlackPrivateThreadContextResponseSchema, SlackThreadContextAccessResponseSchema, type SlackBridgeEnvelope, type SlackThreadContextAccess } from "@matrix-os/contracts/slack-bridge";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
@@ -32,7 +35,20 @@ export function createSlackOwnerClient(options: SlackPlatformConnection & { fetc
     const body:unknown=JSON.parse(Buffer.concat(chunks,size).toString("utf8"));
     return{status:response.status,body,retryAfterMs:undefined};
   }
+  async function workspaceAuthority(path: string, input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) {
+    if (options.devTarget) return false;
+    const response = await rpc(path, input, signal, 10_000);
+    const parsed = z.strictObject({ available: z.boolean() }).safeParse(response.body);
+    if (response.status !== 200 || !parsed.success) throw new Error("Slack workspace authority unavailable");
+    return parsed.data.available;
+  }
   return{
+    registerWorkspaceSource(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) {
+      return workspaceAuthority("/internal/slack/workspace-subscription", SlackWorkspaceSubscriptionRequestSchema.parse(input), signal);
+    },
+    verifyWorkspaceChannel(input: SlackWorkspaceChannelAccessRequest, signal: AbortSignal) {
+      return workspaceAuthority("/internal/slack/workspace-channel-access", SlackWorkspaceChannelAccessRequestSchema.parse(input), signal);
+    },
     async discoverWorkspaceSource(input: SlackWorkspaceSourceRequest, signal: AbortSignal) {
       if (options.devTarget) return { available: false as const };
       const request = SlackWorkspaceSourceRequestSchema.parse(input);

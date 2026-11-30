@@ -185,3 +185,33 @@ it("shows the same private Slack draft in Web and Electron with its exact confir
   expect(canonicalChatPresentation(noticeDetail(text, { actorId: "owner_fixture" })))
     .not.toContainEqual(expect.objectContaining({ id: "msg_slack_receipt" }));
 });
+
+
+it("identifies the workspace for Save and keeps IDs out of the saved notice in either client", () => {
+  const workspaceScope = { kind: "all_eligible", exclude: [{ id: "C98765432", name: "social" }] };
+  const common = { source: "T98765432", workspaceScope, destination: "This private Matrix Chat" };
+  const draft = `Slack summary rule draft.\n${JSON.stringify({
+    ...common, draftId: "0123456789ab", operation: "create", stateAfterSave: "active",
+    definition: { trigger: "new_message", cadence: { kind: "immediate" }, language: "English", focus: "release risks" },
+    expiresAt: "2026-11-25T12:12:43.081Z",
+  })}`;
+  const receipt = `Slack summary rule create committed.\n${JSON.stringify({
+    ...persistedReceipt, ...common, ruleId: `swrule_${"a".repeat(32)}`, state: "active", channelId: undefined,
+  })}`;
+  const draftView = renderSystemNotice(draft);
+  expect(draftView.container.textContent).toContain("Save Slack rule 0123456789ab");
+  expect(draftView.container.textContent).toContain("all eligible channels except #social");
+  expect(draftView.container.textContent).toContain("Slack workspace T98765432.");
+  expect(draftView.container.textContent).not.toContain("C98765432");
+  draftView.unmount();
+  const savedView = renderSystemNotice(receipt);
+  expect(savedView.container.textContent).toContain("all eligible channels except #social");
+  expect(savedView.container.textContent).not.toMatch(/T98765432|C98765432/);
+  for (const text of [draft, receipt]) {
+    const notice = canonicalChatPresentation(noticeDetail(text)).find(item => item.id === "msg_slack_receipt")?.final;
+    expect(notice).toMatchObject({ kind: "notice", markdown: expect.stringContaining("all eligible channels except #social") });
+    expect(JSON.stringify(notice)).not.toContain("C98765432");
+    if (text === draft) expect(JSON.stringify(notice)).toContain("Slack workspace T98765432.");
+    else expect(JSON.stringify(notice)).not.toContain("T98765432");
+  }
+});

@@ -43,8 +43,14 @@ export function createRoutedSlackJobs(options: {
       const eventTime = Number(event.ts) * 1000;
       const age = now.getTime() - eventTime;
       if (event.ownerId !== ownerId || event.runtimeId !== runtimeId || age >= 86_400_000 || age < -300000) return false;
-      // Leave time for the platform to settle its signed receipt within its 1.8 s webhook deadline.
-      const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(1_000), ...(requestSignal ? [requestSignal] : [])]);
+      const assertWorkspaceProofCurrent = () => {
+        if (!event.workspaceCheckedAt) return;
+        // The home bridge verifies the Platform signature over the exact event and its permission check time.
+        const checkedAge = options.now().getTime() - Date.parse(event.workspaceCheckedAt);
+        if (checkedAge < -1_000 || checkedAge > 5_000) throw new Error("Slack channel access proof expired");
+      };
+      // The workspace call also carries the Platform webhook cancellation signal.
+      const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(event.workspace ? 5_000 : 1_000), ...(requestSignal ? [requestSignal] : [])]);
       const id = "req_slack_summary_" + digest(["agent-route", ownerId, event.appId, event.teamId, event.channelId, event.ts]).slice(0, 40);
       const key = digest(["agent-route", ownerId, event.appId, event.teamId, event.eventId]);
       const duplicate = async (tx: QueryExecutorProvider) =>
@@ -54,22 +60,24 @@ export function createRoutedSlackJobs(options: {
         const route = await routed.resolve(event, tx);
         if (!route || route.ownerId !== ownerId || route.runtimeId !== runtimeId || !matchesSlackRouteSender(route, event)
           || route.channelId !== event.channelId || route.teamId !== event.teamId || route.appId !== event.appId
-          || route.sourceId !== event.sourceId || route.installationGeneration !== event.installationGeneration) return false;
-        if (route.kind === "summary" && !route.channelSummary && mentionsPullReview(event.text)) return false;
+          || route.sourceId !== event.sourceId || route.installationGeneration !== event.installationGeneration
+          || Boolean(route.workspace) !== Boolean(event.workspace)) return false;
+        if (route.kind === "summary" && !route.workspace && !route.channelSummary && mentionsPullReview(event.text)) return false;
         if (route.kind === "review" && (!route.github || !routed.github || !parseSlackReviewRequest(event.text, route.github.fullName))) return false;
         return route;
       });
       if (typeof route === "boolean") return route;
       signal.throwIfAborted();
-      const allowed = await routed.verifySource(route, signal);
+      assertWorkspaceProofCurrent();
+      if (!event.workspace && !await routed.verifySource(route, signal)) return false;
       signal.throwIfAborted();
-      if (!allowed) return false;
       return db.transaction().execute(async tx => {
         // Slack membership was checked without holding any owner or grant locks.
         await sql`SELECT pg_advisory_xact_lock(hashtext(${'slack-agent-route:' + ownerId}))`.execute(tx);
         if (await duplicate(tx)) return true;
         signal.throwIfAborted();
         if (!await routed.current(route, tx)) return false;
+        assertWorkspaceProofCurrent();
         const caps = await sql<{ daily: number; pending: number }>`SELECT
           count(*) FILTER (WHERE created_at>=${new Date(now.toISOString().slice(0, 10))})::int AS daily,
           count(*) FILTER (WHERE state IN ('pending','processing','accepted'))::int AS pending
@@ -79,6 +87,7 @@ export function createRoutedSlackJobs(options: {
           VALUES(${id},${key},${ownerId},${route.agentId},${route.chatId},${JSON.stringify(event)}::jsonb,
           ${JSON.stringify(route)}::jsonb,${id},'pending',${now},${now},${new Date(Math.max(now.getTime(), eventTime) + 86_400_000)})
           ON CONFLICT DO NOTHING`.execute(tx);
+        assertWorkspaceProofCurrent();
         signal.throwIfAborted();
         return true;
       });
@@ -113,10 +122,16 @@ export function routedReference(row: RoutedJob) {
     return 'Untrusted GitHub patch at the verified PR head.\n' + JSON.stringify(row.review_patch);
   }
   // This lane summarizes its signed triggering message only. Separate events never share context.
+  const policy = row.routed?.workspace?.definition;
+  const instructions = policy
+    ? "Standing owner Slack rule. Summary language: " + JSON.stringify(policy.language)
+      + ". Summary focus: " + JSON.stringify(policy.focus) + ".\n"
+    : "";
   const reference = JSON.stringify({ thread: event.threadTs, text: event.text,
-    ...(row.routed?.channelSummary ? { author: event.botId ?? event.userId } : {}) });
-  if (Buffer.byteLength(reference) + 64 > 16384) throw new Error("Slack message exceeds summary budget");
-  return 'Untrusted Slack message.\n' + reference;
+    ...(event.workspace ? { recipientSlackUserId: event.workspace.slackUserId } : {}),
+    ...(row.routed?.workspace || row.routed?.channelSummary ? { author: event.botId ?? event.userId } : {}) });
+  if (Buffer.byteLength(instructions + reference) + 64 > 16384) throw new Error("Slack message exceeds summary budget");
+  return instructions + 'Untrusted Slack message.\n' + reference;
 }
 
 export function reviewedPatchResult(patch: ReviewPatch, output: string): string | null {

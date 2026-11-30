@@ -97,6 +97,20 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       if (home.ownerId !== event.ownerId || home.runtimeId !== event.runtimeId) throw new Error("Slack destination changed");
       await rpc(home, "agent-event", event, signal);
     } : undefined,
+    workspaceRuntimeCurrent: !dev ? async ({ ownerId, runtimeId }) => {
+      const machine = await getRunningUserMachineByClerkId(options.db, ownerId, previewHandle);
+      if (isSlackMachineAvailable(machine, previewHandle)) return machine.clerkUserId === ownerId && machine.machineId === runtimeId;
+      const registered = await getUserMachine(options.db, runtimeId);
+      if (registered?.clerkUserId === ownerId && !registered.deletedAt && registered.runtimeSlot === (previewHandle ?? "primary")) {
+        throw new Error("Slack workspace home unavailable");
+      }
+      return false;
+    } : undefined,
+    dispatchWorkspace: !dev ? async (event, signal) => {
+      const home = await homeFor(event.ownerId);
+      if (home.ownerId !== event.ownerId || home.runtimeId !== event.runtimeId) return;
+      await rpc(home, "workspace-event", event, signal);
+    } : undefined,
     devBrowserOAuth: options.env.SLACK_DEV_CALLBACK_ONLY === "true" && options.env.SLACK_DEV_BROWSER_OAUTH === "true",
     dispatchContext: async (envelope, signal) => {
       const home = await homeFor(envelope.ownerId);

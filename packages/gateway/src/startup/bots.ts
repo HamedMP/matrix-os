@@ -1,6 +1,7 @@
 import { canProposeBotSettings } from "../chat/bot-settings-authority.js";
 import { createBotSelectedChatReader } from "../chat/bot-selected-chat.js";
 import { createSlackAgentRouteLane } from "./slack-agent-route-lane.js";
+import { createSlackWorkspaceRouteResolver } from "../slack/agent-routes.js";
 import type { SlackBotPlatform } from "./slack-platform.js";
 import { retireRevokedSlackJobs } from "../slack/rule-revocation.js";
 import { createSlackRuleTools, type SlackRuleTools } from "../slack/rule-tools.js";
@@ -463,7 +464,16 @@ export async function startBots(options: {
         const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
         return Boolean(bot?.recipeRef && !bot.archived);
       };
-      slackMentionSummaries = await createSlackMentionSummaries({ db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess, readThread: slackClient.readSummaryThread, botAvailable, routed: slackAgentRoutes?.worker });
+      const routed = devTarget ? slackAgentRoutes?.worker : createSlackWorkspaceRouteResolver({
+        ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, transact,
+        verifyChannel: slackClient.verifyWorkspaceChannel,
+        async isActiveManagedAgent(ownerId, agentId) {
+          const agent = await options.agents.get({ type: "personal", ownerId }, agentId);
+          return Boolean(agent?.recipeRef && !agent.archived);
+        },
+      });
+      slackMentionSummaries = await createSlackMentionSummaries({ db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId,
+        authorize: slackClient.readThreadContextAccess, readThread: slackClient.readSummaryThread, botAvailable, routed });
       slackThreadContext = await createPrivateSlackThreadContext({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess,
         discoverEnrollment: slackClient.discoverThreadEnrollment,
@@ -473,6 +483,7 @@ export async function startBots(options: {
       slackRules = createSlackRuleTools({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, context: slackThreadContext,
         workspaceSource: devTarget ? undefined : slackClient.discoverWorkspaceSource,
+        registerWorkspaceSource: devTarget ? undefined : slackClient.registerWorkspaceSource,
         afterCommit: chatId => retireRevokedSlackJobs(db, options.runtimeOwnerId!, chatId, runId => orchestrator.cancel(runId)),
       });
       enrolledSlack = createEnrolledSlackReadSource({ context: slackThreadContext, read: slackClient.readEnrolledContext });

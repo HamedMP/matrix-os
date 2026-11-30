@@ -3,20 +3,20 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { SLACK_DEV_OAUTH_BROWSER_ORIGIN, SLACK_DEV_OAUTH_FINISH_PATH, SLACK_OAUTH_COMPLETION_PATH,
-  SlackDevOAuthTicketSchema, SlackOAuthCallbackQuerySchema, slackDevOAuthCompletionPath } from '@matrix-os/contracts/slack-bridge';
+  SlackDevOAuthTicketSchema, SlackOAuthCallbackQuerySchema, slackDevOAuthCompletionPath, type SlackWorkspaceEvent } from '@matrix-os/contracts/slack-bridge';
 import { createSlackAgentChannels, type SlackAgentChannelsOptions } from "./agent-channels.js";
 import { createSlackContextRoutes } from "./context-routes.js";
 import { createSlackThreadContext, type SlackThreadContextOptions } from "./thread-context.js";
 import { createSlackLinkPage } from "./link-page.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
-import { createSlackWorkspaceSourceRoutes } from "./workspace-source.js";
+import { createSlackWorkspaceSource } from "./workspace-source.js";
 import { SLACK_BOT_SCOPES, SLACK_DEV_BOT_SCOPES } from "./api.js";
 import type { SlackDevAcceptance } from "./home-resolver.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
-  SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent } from "./types.js";
+  SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent, type SlackRuntimeIdentity } from "./types.js";
 
 const EventSchema = z.object({ type: z.string().max(80), user: SlackUserIdSchema.optional(), channel: SlackChannelIdSchema.optional(),
   channel_type: z.string().max(32).optional(), text: z.string().max(40_000).optional(), ts: SlackTimestampSchema.optional(),
@@ -31,6 +31,8 @@ const newMessageSubtypes = ["bot_message", "file_share", "me_message", "reply_br
 export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadContextOptions & SlackAgentChannelsOptions & {
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date; readOnlyDev?: SlackDevAcceptance;
   devBrowserOAuth?: boolean;
+  dispatchWorkspace?(event: SlackWorkspaceEvent, signal: AbortSignal): Promise<void>;
+  workspaceRuntimeCurrent?(runtime: SlackRuntimeIdentity): Promise<boolean>;
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void> } {
@@ -40,7 +42,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   const threadContext = createSlackThreadContext(options);
   const agentLane = createSlackAgentChannels(options);
   if (agentLane) app.route("/", agentLane.routes);
-  if (!dev) app.route("/", createSlackWorkspaceSourceRoutes(options));
+  const workspace = dev ? undefined : createSlackWorkspaceSource(options);
+  if (workspace) app.route("/", workspace.routes);
   const publicUrl = new URL(options.config.publicBaseUrl);
   if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash || publicUrl.pathname !== "/") throw new Error("Slack public origin unavailable");
   const callbackUrl = `${publicUrl.origin}/api/slack/oauth/callback`;
@@ -233,6 +236,14 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const installed = await options.repository.getInstallation(appId, teamId);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
     if (envelope.data.is_ext_shared_channel || event.is_ext_shared || (event.user_team && event.user_team !== teamId)) return c.json({ received: true });
+    if (workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())) {
+      const status = await workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
+        ts: event.ts, threadTs: event.thread_ts ?? event.ts, text: event.text,
+        userAuthored: Boolean(event.user && !event.bot_id && event.app_id === undefined && event.bot_profile === undefined
+          && event.subtype !== "bot_message"),
+        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, installed, body, signal);
+      if (status !== 200) return fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
+    }
     const routedChannel = routeWorkspace && options.agentChannels?.channels.find(ch => ch.channelId === event.channel);
     const routedPublicMessage = event.channel_type === "channel"
       || (routedChannel && routedChannel.channelSummary && event.channel_type === undefined && event.channel?.startsWith("C"));
@@ -352,6 +363,21 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));
   app.route("/", threadContext.routes);
   return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
+}
+
+function isWorkspaceMessage(event: z.infer<typeof EventSchema>, app: { appId: string; botUserId: string }, now: Date): event is z.infer<typeof EventSchema> & {
+  channel: string; text: string; ts: string;
+} {
+  const profile = event.bot_profile;
+  const profileAppId = profile && typeof profile === "object" && "app_id" in profile ? profile.app_id : undefined;
+  if (event.type !== "message" || !event.user && !event.bot_id
+    || event.bot_id !== undefined && !/^B[A-Z0-9]{2,63}$/.test(event.bot_id)
+    || event.subtype && event.subtype !== "bot_message" && event.subtype !== "file_share"
+    || event.app_id === app.appId || profileAppId === app.appId || event.user === app.botUserId
+    || !event.channel || !/^[CG]/.test(event.channel) || (event.channel_type !== "channel" && event.channel_type !== "group")
+    || !event.ts || !event.text?.trim() || event.text.length > 12_000) return false;
+  const age = now.getTime() - Number(event.ts) * 1000;
+  return age >= -300_000 && age < 86_400_000;
 }
 
 async function deadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
