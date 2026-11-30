@@ -12,6 +12,7 @@ import {
   type TokenUsage,
 } from "@aws-sdk/client-bedrock-runtime";
 import { fingerprintBedrockRoute, type BedrockRouteConfig } from "./funded-bedrock-route.js";
+import type { BedrockGoogleCredentials } from "./funded-bedrock-identity.js";
 import type { FundedOpenAiRequest } from "./funded-relay-openai-request.js";
 import {
   FundedUpstreamKind,
@@ -61,9 +62,10 @@ export function bedrockRouteProvenance(
   };
 }
 
-export function bedrockRuntimeClientConfig(route: BedrockRouteConfig) {
+export function bedrockRuntimeClientConfig(route: BedrockRouteConfig, credentials?: BedrockGoogleCredentials) {
   return {
     region: route.region,
+    ...(credentials ? { credentials } : {}),
     // A later throttle cannot prove zero usage if the SDK retried an earlier
     // paid attempt whose outcome was lost before response headers arrived.
     maxAttempts: 1,
@@ -436,11 +438,12 @@ export function createBedrockFundedUpstream(
   route: BedrockRouteConfig,
   options: {
     client?: BedrockRuntimeClientLike;
+    credentials?: BedrockGoogleCredentials;
     now?: () => Date;
     maxResponseBytes?: number;
   } = {},
 ): FundedGenerationUpstream {
-  const client = options.client ?? new BedrockRuntimeClient(bedrockRuntimeClientConfig(route));
+  const client = options.client ?? new BedrockRuntimeClient(bedrockRuntimeClientConfig(route, options.credentials));
   const now = options.now ?? (() => new Date());
   const maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
   return {
