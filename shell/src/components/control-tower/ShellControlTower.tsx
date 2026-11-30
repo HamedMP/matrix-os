@@ -34,7 +34,11 @@ function openComputer(employee: FactoryEmployee): void {
  */
 export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }: {
   active?: boolean;
-  /** Opens Chat with a starting draft for the factory designer. */
+  /**
+   * Opens Chat with a starting draft for the factory designer. The factory files
+   * live on the main computer, so Open Chat and Edit in Chat are disabled while
+   * the shell shows an employee's computer, whose Chat cannot change them.
+   */
   onOpenChat?: (prompt: string) => void;
   /**
    * Selects a run's card chat, then opens Chat; omitted, Open card is disabled.
@@ -44,12 +48,13 @@ export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }:
   onOpenCardChat?: (chatId: string) => void;
 }) {
   const [client] = useState(() => createShellControlTowerClient());
-  const [cardChatsReachable] = useState(() => !isEmployeeComputerRoute());
-  const onOpenCard = onOpenCardChat && cardChatsReachable ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
+  const [onMainComputer] = useState(() => !isEmployeeComputerRoute());
+  const openChat = onMainComputer ? onOpenChat : undefined;
+  const onOpenCard = onOpenCardChat && onMainComputer ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
   const [storage] = useState(() => shellSelectionStorage());
   return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
     <ControlTower client={client} storage={storage} selectionKey={SELECTION_KEY} active={active}
-      onOpenChat={onOpenChat} onOpenComputer={openComputer} onOpenUrl={openExternal}
+      onOpenChat={openChat} onOpenComputer={openComputer} onOpenUrl={openExternal}
       onOpenCard={onOpenCard} />
   </div>;
 }

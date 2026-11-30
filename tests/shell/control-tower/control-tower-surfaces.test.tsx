@@ -117,5 +117,24 @@ describe("Control Tower built-in", () => {
       window.history.replaceState(null, "", "/");
     }
   });
+  // Fault detected: on an employee's computer, Open Chat / Edit in Chat started a draft in the
+  // employee computer's Chat, which cannot change the main computer's factory files.
+  it("disables Edit in Chat while Web Desktop shows an employee's computer", async () => {
+    window.history.replaceState(null, "", "/vm/hamed?runtime=factory-ada");
+    try {
+      const onOpenWindow = vi.fn();
+      const chat = { switchConversation: vi.fn(), requestComposerDraft: vi.fn(), newChat: vi.fn() };
+      renderDesktopWindow({ onOpenWindow, chat });
+      const rolesTab = await screen.findByRole("tab", { name: "Roles" });
+      fireEvent.mouseDown(rolesTab);
+      fireEvent.click(rolesTab);
+      const edit = await screen.findByRole("button", { name: "Edit in Chat" });
+      expect((edit as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(edit);
+      expect(chat.requestComposerDraft).not.toHaveBeenCalled();
+      expect(onOpenWindow).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });
-

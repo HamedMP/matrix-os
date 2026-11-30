@@ -292,6 +292,26 @@ describe("ControlTower", () => {
     expect(within(detail).queryByText("v3")).toBeNull();
   });
 
+  // Fault detected: after a refused restore the history reloaded, but a retry still sent the
+  // stale base version from the overview, so every retry failed until the overview refreshed.
+  it("retries a refused restore from the newest version the reloaded history shows", async () => {
+    const client = createFixtureControlTowerClient();
+    const listFiles = client.listFiles;
+    vi.spyOn(client, "listFiles").mockImplementation(async (kind) => (await listFiles(kind)).map((file) => file.id === "reviewer" ? { ...file, version: 1 } : file));
+    const restore = vi.spyOn(client, "restore");
+    render(<ControlTower client={client} />);
+    await screen.findByRole("tab", { name: "Roles" });
+    openTab("Roles");
+    fireEvent.click(await screen.findByRole("button", { name: /Reviewer/ }));
+    const detail = await screen.findByRole("region", { name: /Role reviewer/ });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Restore v2" }));
+    await screen.findByText("This changed since you loaded it. Reload and try again.");
+    await waitFor(() => expect(within(detail).queryByRole("button", { name: "Restore v2" })).toBeNull());
+    fireEvent.click(within(detail).getByRole("button", { name: "Restore v1" }));
+    await waitFor(() => expect(restore).toHaveBeenLastCalledWith("role", "reviewer", 1, 2));
+    expect(await within(detail).findByText("v3")).toBeTruthy();
+  });
+
   it("shows no token notice to members or outside local test mode", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ role: "member", localMode: true, devGithubToken: false })} />);
     await screen.findByRole("region", { name: /^Implement/ });

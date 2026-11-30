@@ -54,9 +54,20 @@ export function createDesktopControlTowerClient(api: ApiClient, selected: { hand
   });
 }
 
-/** Open Chat and Edit in Chat: a new Chat draft with Control Tower's starting request in the composer. */
-function openChatWithPrompt(prompt: string): void {
-  if (!openDesktopTextChatDraft(prompt)) openChatIndex();
+/**
+ * Open Chat and Edit in Chat: a new Chat draft with Control Tower's starting
+ * request in the composer. The factory files live on the main computer and the
+ * draft binds to the selected computer, so while another computer is selected
+ * Desktop switches to the main computer first; if the switch fails nothing opens.
+ */
+async function openChatWithPrompt(prompt: string): Promise<void> {
+  try {
+    const connection = useConnection.getState();
+    if (connection.runtimeSlot !== "primary") await connection.selectRuntime("primary");
+    if (!openDesktopTextChatDraft(prompt)) openChatIndex();
+  } catch (error: unknown) {
+    console.warn("[control-tower] chat draft unavailable:", error instanceof Error ? error.name : typeof error);
+  }
 }
 
 /**
@@ -95,7 +106,7 @@ export function DesktopControlTower({ active = true, onOpenComputer }: {
   }
   return <div className="flex h-full min-h-0 flex-col overflow-hidden" data-slot="desktop-control-tower">
     <ControlTower client={client} storage={storage} selectionKey={SELECTION_KEY} active={active}
-      onOpenChat={openChatWithPrompt} onOpenComputer={onOpenComputer} onOpenUrl={openExternal}
+      onOpenChat={(prompt: string) => { void openChatWithPrompt(prompt); }} onOpenComputer={onOpenComputer} onOpenUrl={openExternal}
       onOpenCard={(run: FactoryRun) => { void openCardConversation(client, run); }} />
   </div>;
 }
