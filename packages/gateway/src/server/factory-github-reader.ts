@@ -39,16 +39,17 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
   const apiBase = (options.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
   const log = options.log ?? ((message: string) => console.warn(`[factory-github-reader] ${message}`));
   const logins = new Set((options.appLogins ?? []).map((login) => login.toLowerCase()));
-  let tokenLoginResolved = !options.resolveTokenLogin;
+  // Local test mode: the login of the current development token; re-read when the owner saves a new token.
+  let resolvedToken: string | null = null, tokenLogin: string | null = null;
 
   async function get(repo: string, path: string): Promise<unknown> {
     GithubRepoSchema.parse(repo);
     const token = await options.tokens.get(repo, "read");
     if (token.botLogin && token.botLogin !== "dev" && logins.size < 8) logins.add(token.botLogin.toLowerCase());
-    if (!tokenLoginResolved) {
-      tokenLoginResolved = true;
+    if (options.resolveTokenLogin && token.token !== resolvedToken) {
+      resolvedToken = token.token;
       const user = UserSchema.safeParse(await call(token.token, "/user"));
-      if (user.success && logins.size < 8) logins.add(user.data.login.toLowerCase());
+      tokenLogin = user.success ? user.data.login.toLowerCase() : null;
     }
     return call(token.token, `/repos/${repo}${path}`);
   }
@@ -94,7 +95,7 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
 
   return {
     get appLogins() {
-      return [...logins];
+      return tokenLogin && !logins.has(tokenLogin) ? [...logins, tokenLogin] : [...logins];
     },
     async pullRequest(repo, prNumber): Promise<FactoryPullRequestState | null> {
       const raw = await get(repo, `/pulls/${prNumber}`);
