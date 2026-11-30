@@ -57,6 +57,7 @@ import {
 } from "./store-state";
 
 export const NO_CALENDAR_MESSAGE = "Connect a calendar you can write to first.";
+export const PROPOSAL_USED_MESSAGE = "This time is already on your calendar.";
 
 /** The calendar new events go on: a writable primary calendar, else any writable one. */
 export function defaultCalendar(calendars: readonly CalendarInfo[], preferredId?: string): CalendarInfo | null {
@@ -177,11 +178,19 @@ export interface ScheduleActions {
   wasProposalUsed(proposalId: string): boolean;
 }
 
-/** How many used proposal ids are remembered; older ones are forgotten first. */
+/** How many used, and how many dismissed or used, proposal ids are remembered; older ones are forgotten first. */
 export const MAX_USED_PROPOSALS = 200;
+
+/** Adds `id` to a list capped at `MAX_USED_PROPOSALS`, dropping the oldest. */
+function remember(list: string[], id: string): void {
+  if (list.includes(id)) return;
+  list.push(id);
+  if (list.length > MAX_USED_PROPOSALS) list.splice(0, list.length - MAX_USED_PROPOSALS);
+}
 
 export function createScheduleActions(ctx: StoreContext, persistence: CalendarPersistence): ScheduleActions {
   let busyToken = 0;
+  let proposalsToken = 0;
 
   function base(calendarId?: string): DraftBase | null {
     const state = ctx.get();
@@ -275,8 +284,11 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
 
   // Ids of proposals whose draft became an event, oldest first, capped at MAX_USED_PROPOSALS.
   const usedProposals: string[] = [];
+  // Ids of proposals dismissed or used, so a table read that was out when its row was deleted cannot put it back.
+  const removedProposals: string[] = [];
 
   function removeProposal(proposalId: string): void {
+    remember(removedProposals, proposalId);
     const proposal = ctx.get().proposals.find((item) => item.id === proposalId);
     ctx.set((state) => ({ ...state, proposals: state.proposals.filter((item) => item.id !== proposalId) }));
     if (proposal?.source === "agent" && proposal.rowId) {
@@ -320,6 +332,10 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     openDraftFromProposal(ref) {
       const proposal = typeof ref === "string" ? ctx.get().proposals.find((item) => item.id === ref) : ref;
       if (!proposal) return false;
+      if (usedProposals.includes(proposal.id)) {
+        ctx.set((state) => ({ ...state, mutationError: PROPOSAL_USED_MESSAGE }));
+        return false;
+      }
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
       return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id });
@@ -428,9 +444,13 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     },
 
     async loadAgentProposals() {
+      // Each read supersedes the one before: a replaced read's reply, or failure, is dropped.
+      const token = ++proposalsToken;
       try {
         const rows = await persistence.loadProposals();
-        const proposals = parseProposals(rows, "agent");
+        if (token !== proposalsToken) return;
+        const removed = new Set(removedProposals);
+        const proposals = parseProposals(rows, "agent").filter((proposal) => !removed.has(proposal.id));
         ctx.set((state) => ({ ...state, proposals: mergeProposals(state.proposals, proposals, "agent") }));
       } catch (error: unknown) {
         ctx.report("load proposals", error);
@@ -440,8 +460,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     dismissProposal: removeProposal,
     proposalUsed(proposalId) {
       removeProposal(proposalId);
-      usedProposals.push(proposalId);
-      if (usedProposals.length > MAX_USED_PROPOSALS) usedProposals.splice(0, usedProposals.length - MAX_USED_PROPOSALS);
+      remember(usedProposals, proposalId);
     },
     wasProposalUsed(proposalId) {
       return usedProposals.includes(proposalId);

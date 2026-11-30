@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentPanel, type AgentResult, type AgentStatusLine } from "../../../../_shared/office-ui";
 import { runCalendarAgent, type CalendarAgentAnswer, type CalendarAgentDeps, type SlotRef } from "../../agent";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
-import { dayKeyAt, type CalendarStore, type Proposal } from "../../model";
+import { PROPOSAL_USED_MESSAGE, dayKeyAt, type CalendarStore, type Proposal } from "../../model";
 import { AnswerBody, type CalendarHighlight } from "./AnswerBody";
 import {
   agentContext,
@@ -62,7 +62,6 @@ const TITLES: Record<CalendarAgentAnswer["kind"], string> = {
 };
 
 const OPEN_FAILED = "Could not open the draft. Try again.";
-const PROPOSAL_USED = "This time is already on your calendar.";
 
 /** The chip the owner last clicked, in the answer it belongs to: two answers can name the same time. */
 interface ActiveChip {
@@ -144,7 +143,7 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
               : openSlotDraft(store, slot, answer.kind === "slots" ? answer.attendees : [])),
             openProposal: (proposal: Proposal) => {
               const result = openProposalDraft(store, proposal);
-              if (result === "used") setNotice(PROPOSAL_USED);
+              if (result === "used") setNotice(PROPOSAL_USED_MESSAGE);
               else opened(result === "opened");
             },
           }}

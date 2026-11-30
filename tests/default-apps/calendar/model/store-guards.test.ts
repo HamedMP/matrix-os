@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_FREE_BUSY_ADDRESSES, ProviderError, type EventChanges } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { resolvePeople } from "../../../../home/apps/calendar/src/agent/availability";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
+import { PROPOSAL_USED_MESSAGE } from "../../../../home/apps/calendar/src/model/store-schedule";
 import { DEFAULT_WORKING_HOURS } from "../../../../home/apps/calendar/src/model/slots";
 import { calendarInfo, FakeCalendarProvider } from "./fake-provider";
 import { event } from "./fixtures";
@@ -117,5 +118,70 @@ describe("calendar store: event loads", () => {
     provider.releaseReads(new ProviderError("failed"));
     await pending;
     expect(store.getSnapshot()).toMatchObject({ eventsStatus: "ready", eventsError: null });
+  });
+});
+
+const ROW = { id: "6f1c1d1e-0000-4000-8000-000000000001", start_at: "2026-11-24T15:00:00Z", end_at: "2026-11-24T15:30:00Z", title: "1:1", attendees: [{ address: "bo@example.com" }] };
+
+/** Proposal-table reads answer with the rows stored when they were asked, after `answer(index)`. */
+function heldProposals() {
+  const provider = new FakeCalendarProvider([calendarInfo("work", { primary: true })]);
+  const memory = createMemoryPersistence({ preferences: { timeZone: "America/New_York" }, proposals: [ROW] });
+  let holding = false;
+  const reads: Array<() => void> = [];
+  const persistence = {
+    ...memory,
+    async loadProposals() {
+      const rows = await memory.loadProposals();
+      if (holding) await new Promise<void>((resolve) => reads.push(resolve));
+      return rows;
+    },
+  };
+  const store = createCalendarStore({ connect: async () => [{ account: ACCOUNT, provider }], persistence, now: () => NOW, log: () => undefined });
+  return { store, provider, memory, reads, hold: () => { holding = true; } };
+}
+
+describe("calendar store: a late proposal-table read", () => {
+  // Outcome: a dismissed agent proposal stays gone even when an older read of the table answers last.
+  // Fault: the older read, which still listed the row, puts it back on the grid.
+  it("does not put back a proposal dismissed while the read was out", async () => {
+    const { store, reads, hold } = heldProposals();
+    await store.init();
+    const [proposal] = store.getSnapshot().proposals;
+    expect(proposal?.rowId).toBe(ROW.id);
+    hold();
+    const older = store.loadAgentProposals();
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    store.dismissProposal(proposal.id);
+    const newer = store.loadAgentProposals();
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1]();
+    await newer;
+    reads[0]();
+    await older;
+    expect(store.getSnapshot().proposals).toEqual([]);
+  });
+
+  // Outcome: an agent proposal saved as a meeting cannot be booked a second time from the grid.
+  // Fault: a late read restores the used proposal and the grid opens it without checking it was used.
+  it("keeps a used proposal off the grid and refuses to open it again", async () => {
+    const { store, provider, reads, hold } = heldProposals();
+    await store.init();
+    const [proposal] = store.getSnapshot().proposals;
+    hold();
+    const late = store.loadAgentProposals();
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    expect(store.openDraftFromProposal(proposal.id)).toBe(true);
+    expect(await store.saveDraft({ sendInvites: false })).toBe(true);
+    expect(store.wasProposalUsed(proposal.id)).toBe(true);
+    reads[0]();
+    await late;
+
+    expect(store.getSnapshot().proposals).toEqual([]);
+    // Opening the proposal again, by id or from a kept copy, is refused with the existing message.
+    expect(store.openDraftFromProposal(proposal)).toBe(false);
+    expect(store.getSnapshot().draft).toBeNull();
+    expect(store.getSnapshot().mutationError).toBe(PROPOSAL_USED_MESSAGE);
+    expect(provider.callsTo("createEvent")).toHaveLength(1);
   });
 });
