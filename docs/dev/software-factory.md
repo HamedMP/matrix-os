@@ -90,7 +90,7 @@ Which owner a repo belongs to lives in the platform DB table `factory_github_rep
 | `GET /api/auth/factory/github/installations` | Installations of the app on allowlisted accounts, with the first 100 repos of each and which are linked |
 | `GET /api/auth/factory/github/repos` | The owner's links (at most 64) |
 | `POST /api/auth/factory/github/repos` `{ "repo": "owner/name" }` | Links a repo. The platform asks GitHub which installation reaches it and accepts only an installation on an allowlisted account (`github_repo_unavailable` otherwise, `github_repo_taken` when another owner linked it) |
-| `DELETE /api/auth/factory/github/repos/:owner/:name` | Unlinks a repo; its tokens and webhooks stop at once |
+| `DELETE /api/auth/factory/github/repos/:owner/:name` | Unlinks a repo; webhooks stop at once and the tokens the platform cached for it are revoked (a token evicted from that cache lives until expiry, at most one hour) |
 
 Self-serve proof that a person controls a GitHub installation is not built, so linking is limited to installations on the operator's own accounts (the allowlist above). Anyone the flag allows can link any repo the app reaches on those accounts; keep the flag internal until ownership proof exists. `MATRIX_FACTORY_GITHUB_SOURCES` (JSON `{ "<clerk user id>": [{ "repo": "owner/name", "installationId": 123 }] }`) is now only a startup seed: links it names are written when absent and never move an existing link.
 
