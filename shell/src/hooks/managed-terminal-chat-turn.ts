@@ -8,7 +8,11 @@ import { herdrControlParts } from "@matrix-os/ui/herdr-sessions";
 import type { ChatSubmitOptions } from "./useChatState";
 
 export type ManagedTerminalChatScope = { chatId: string; projectId: string; worktreeId: string };
-export type ManagedTerminalChatSelection = ManagedTerminalChatScope & { target: CanonicalChatResourceReference };
+export type ManagedTerminalChatSelection = ManagedTerminalChatScope & {
+  target: CanonicalChatResourceReference;
+  /** Keep unchanged attachments on their original upload keys when reselecting after rejection. */
+  attachmentRequestId?: string;
+};
 
 type WorktreeRoot = Extract<CanonicalChatExecutionRootRef, { kind: "worktree" }>;
 
