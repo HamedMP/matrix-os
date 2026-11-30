@@ -1,0 +1,106 @@
+/**
+ * Integrator seams (spec 2730 I1/I2) that the end-to-end loop does not reach:
+ * - `matrix factory done|ask|reply|evidence` inside a terminal must pass gateway
+ *   auth with the local terminal token, and nothing else under /api/factory may.
+ * - The coordinator's GitHub reader: merged vs closed vs open, combined checks,
+ *   a deadline on every call, and provider failures mapped to `github_unavailable`.
+ */
+import { describe, expect, it } from "vitest";
+import { FactoryError } from "@matrix-os/contracts/factory";
+import { isLocalTerminalAgentRoute } from "../../../../packages/gateway/src/terminal-agent/local-token.js";
+import { createFactoryGithubReader } from "../../../../packages/gateway/src/server/factory-github-reader.js";
+import type { FactoryGithubTokens } from "../../../../packages/gateway/src/factory/runner/github-api.js";
+
+const SHA = "b".repeat(40);
+const tokens: FactoryGithubTokens = {
+  get: async () => ({ token: "ghs_read", expiresAt: Date.now() + 3_600_000, botLogin: "matrix-factory[bot]" }),
+  clear: () => undefined,
+};
+
+function github(routes: Record<string, unknown>, calls: Array<{ url: string; signal: boolean }> = []) {
+  return (async (url: string | URL, init?: RequestInit) => {
+    const href = String(url);
+    calls.push({ url: href, signal: init?.signal instanceof AbortSignal });
+    for (const [suffix, body] of Object.entries(routes)) {
+      if (href.includes(suffix)) return body instanceof Response ? body : Response.json(body);
+    }
+    return new Response("missing", { status: 404 });
+  }) as typeof fetch;
+}
+
+describe("factory local CLI routes and the local terminal token", () => {
+  // Fault: the agent's `matrix factory done` is refused by gateway auth, so no stage can finish.
+  it("admits only the four factory CLI verbs", () => {
+    for (const verb of ["done", "ask", "reply", "evidence"]) {
+      expect(isLocalTerminalAgentRoute("POST", `/api/factory/local/${verb}`)).toBe(true);
+    }
+    expect(isLocalTerminalAgentRoute("GET", "/api/factory/local/done")).toBe(false);
+    expect(isLocalTerminalAgentRoute("POST", "/api/factory/local/../employees")).toBe(false);
+    expect(isLocalTerminalAgentRoute("POST", "/api/factory/employees")).toBe(false);
+    expect(isLocalTerminalAgentRoute("POST", "/api/factory/runs/run_abc/commands")).toBe(false);
+  });
+});
+
+describe("coordinator GitHub reader", () => {
+  // Fault: a closed-unmerged PR read as merged (or the reverse) records the wrong outcome.
+  it("reads merged, closed and open state and combines the head checks", async () => {
+    const calls: Array<{ url: string; signal: boolean }> = [];
+    const reader = createFactoryGithubReader({
+      tokens, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({
+        "/pulls/1": { state: "closed", merged_at: "2026-11-29T12:00:00Z", head: { sha: SHA } },
+        "/pulls/2": { state: "closed", merged_at: null, head: { sha: SHA } },
+        "/pulls/3": { state: "open", draft: false, merged_at: null, head: { sha: SHA } },
+        "/check-runs": { check_runs: [{ name: "unit", status: "completed", conclusion: "success" }, { name: "lint", status: "completed", conclusion: "failure" }] },
+      }, calls),
+    });
+    expect(await reader.pullRequest("acme/demo", 1)).toMatchObject({ state: "merged", mergedAt: "2026-11-29T12:00:00Z" });
+    expect(await reader.pullRequest("acme/demo", 2)).toMatchObject({ state: "closed", mergedAt: null });
+    expect(await reader.pullRequest("acme/demo", 3)).toMatchObject({ state: "open", checks: "failure", checksSummary: "Failing checks: lint" });
+    expect(await reader.pullRequest("acme/demo", 9)).toBeNull();
+    expect(calls.every((call) => call.signal)).toBe(true);
+    expect(reader.appLogins).toEqual(["matrix-factory[bot]"]);
+  });
+
+  it("reports pending until every check completes, and none without checks", async () => {
+    const pending = createFactoryGithubReader({
+      tokens, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({
+        "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } },
+        "/check-runs": { check_runs: [{ name: "unit", status: "in_progress", conclusion: null }] },
+      }),
+    });
+    expect(await pending.pullRequest("acme/demo", 3)).toMatchObject({ checks: "pending" });
+    const none = createFactoryGithubReader({
+      tokens, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({ "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } }, "/check-runs": { check_runs: [] } }),
+    });
+    expect(await none.pullRequest("acme/demo", 3)).toMatchObject({ checks: "none" });
+  });
+
+  // Fault: a provider 5xx or an invalid repo leaks out as a raw error instead of the stable code.
+  it("maps provider failures to github_unavailable and refuses invalid repos", async () => {
+    const reader = createFactoryGithubReader({
+      tokens, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({ "/pulls/4": new Response("boom", { status: 502 }) }),
+    });
+    await expect(reader.pullRequest("acme/demo", 4)).rejects.toMatchObject({ code: "github_unavailable" });
+    await expect(reader.pullRequest("../etc", 4)).rejects.toThrow();
+    const error = await reader.pullRequest("acme/demo", 4).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(FactoryError);
+  });
+
+  // Fault: in local test mode the dev token's commits count as rework, so every run reads `merged_rework`.
+  it("counts the development token's own login as the factory in local test mode", async () => {
+    const reader = createFactoryGithubReader({
+      tokens: { get: async () => ({ token: "ghp_dev", expiresAt: Date.now() + 3_600_000, botLogin: "dev" }), clear: () => undefined },
+      resolveTokenLogin: true, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({
+        "/user": { login: "Hamed-Dev" },
+        "/pulls/5/commits": [{ author: { login: "hamed-dev" }, commit: { committer: { date: "2026-11-29T10:00:00Z" } } }],
+      }),
+    });
+    expect(await reader.commits("acme/demo", 5)).toEqual([{ authorLogin: "hamed-dev", committedAt: "2026-11-29T10:00:00Z" }]);
+    expect(reader.appLogins).toEqual(["hamed-dev"]);
+  });
+});
