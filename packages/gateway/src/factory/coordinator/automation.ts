@@ -17,7 +17,8 @@ import type { TaskAutomationRule, TaskAutomationRules } from "../../project-task
 import type { RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { cancelActiveStage, finishRun, isActiveRun } from "./run-ops.js";
+import { factoryEmployeeIds } from "./claims.js";
+import { cancelActiveStage, finishRun, isActiveRun, loadDefinition } from "./run-ops.js";
 import type { FactoryCard, FactoryMoveRule } from "./types.js";
 
 /** The factory's card moves; none moves a card out of `done` or `canceled` (a person's move wins). */
@@ -40,12 +41,19 @@ export type CardDecision =
   | { action: "closed_by_person" }
   | { action: "rework" };
 
-/** What a card's current state means for its active run (pure; `atShipGate` from the engine). */
-export function decideCardChange(run: Pick<RunRow, "factory_id" | "status">, card: FactoryCard | null, atShipGate: boolean): CardDecision {
+/**
+ * What a card's current state means for its active run (pure; `atShipGate` from the engine).
+ * `factoryEmployees` are the employees holding a role the run's factory uses (as in claims);
+ * an employee assignee outside that set means the card was handed to someone else.
+ */
+export function decideCardChange(
+  run: Pick<RunRow, "factory_id" | "status">, card: FactoryCard | null, atShipGate: boolean, factoryEmployees?: ReadonlySet<string>,
+): CardDecision {
   if (!card || card.archived) return { action: "cancel", reason: "card_removed" };
   if (card.status === "canceled") return { action: "cancel", reason: "card_canceled" };
   const assignee = parseFactoryAssignee(card.assignee);
-  const ours = assignee?.kind === "employee" || (assignee?.kind === "factory" && assignee.factoryId === run.factory_id);
+  const ours = (assignee?.kind === "employee" && (!factoryEmployees || factoryEmployees.has(assignee.employeeId)))
+    || (assignee?.kind === "factory" && assignee.factoryId === run.factory_id);
   if (!ours) return { action: "cancel", reason: "unassigned" };
   if (card.status === "done") return { action: "closed_by_person" };
   if (card.status === "in_progress" && atShipGate) return { action: "rework" };
@@ -53,11 +61,18 @@ export function decideCardChange(run: Pick<RunRow, "factory_id" | "status">, car
 }
 
 export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEngine, ship?: { pollRun(run: RunRow): Promise<void> }) {
+  /** The factory's employees, loaded only for an employee assignee; unknown when the definition is unavailable. */
+  async function employeesOf(run: RunRow, card: FactoryCard | null): Promise<ReadonlySet<string> | undefined> {
+    if (!card || parseFactoryAssignee(card.assignee)?.kind !== "employee") return undefined;
+    const def = await loadDefinition(ctx, run);
+    return def ? new Set(await factoryEmployeeIds(ctx, def)) : undefined;
+  }
+
   /** Apply the rules to one active run; returns the decision taken. */
   async function reconcileRun(run: RunRow): Promise<CardDecision> {
     if (!isActiveRun(run)) return { action: "none" };
     const card = await ctx.board.getCard(run.task_id);
-    const decision = decideCardChange(run, card, await engine.atShipGate(run));
+    const decision = decideCardChange(run, card, await engine.atShipGate(run), await employeesOf(run, card));
     switch (decision.action) {
       case "cancel":
         await cancelActiveStage(ctx, run, "cancelled");
