@@ -75,7 +75,7 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
   };
   // The base is the version the owner sees; after a refusal (a newer save) the history reloads to show it.
   const restore = async (version: number) => {
-    await runAction(() => client.restore(file.kind, file.id, version, file.version));
+    await runAction(() => client.restore(file.kind, file.id, version, file.version ?? undefined));
     void load();
   };
 
