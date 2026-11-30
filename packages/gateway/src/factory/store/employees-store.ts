@@ -111,6 +111,8 @@ export class FactoryEmployeesStore extends FactoryFilesStore {
   /** Retire (owner action); refused while the employee holds an active stage. */
   async retireEmployee(id: string, baseRevision: number): Promise<EmployeeRow> {
     return this.tx(async (trx) => {
+      // Same row lock stage assignment takes, so no stage is given to an employee mid-retirement.
+      await trx.selectFrom("factory_employees").select("id").where("id", "=", id).forUpdate().executeTakeFirst();
       const active = await trx.selectFrom("factory_stage_runs").select("id").where("employee_id", "=", id)
         .where("status", "in", ["dispatched", "accepted", "running", "waiting_human"]).executeTakeFirst();
       if (active) throw storeError("employee_busy");

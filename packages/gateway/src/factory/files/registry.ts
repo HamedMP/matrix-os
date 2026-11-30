@@ -178,11 +178,13 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
       invalid.delete(key);
       return;
     }
-    if (invalid.get(key)?.sha === sha) return;
+    const known = invalid.get(key)?.sha === sha;
+    // A factory's check depends on the roles, so a known-invalid factory is checked again.
+    if (known && kind === "role") return;
     const checked = await validate(kind, id, content);
     if (!checked.ok) {
       remember(invalid, key, { sha, content, issues: checked.issues });
-      log(`${kind} ${id} on disk is invalid; serving the last valid version`);
+      if (!known) log(`${kind} ${id} on disk is invalid; serving the last valid version`);
       return;
     }
     invalid.delete(key);
@@ -273,6 +275,9 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
     return withLock(`${kind}:${id}`, async () => {
       const checked = await validate(kind, id, content);
       if (!checked.ok) return { ok: false, issues: checked.issues };
+      // A disk edit made after the editor opened becomes its own version first, so the base check sees it.
+      const disk = await readBounded(ownerPath(kind, id), DIRS[kind].max, `${kind}:${id}`);
+      if (disk && "content" in disk) await syncContent(kind, id, disk.content, "Edited on disk");
       const latest = await store.latestFileVersion(kind, id);
       if (opts.baseVersion !== undefined && (latest?.version ?? null) !== opts.baseVersion) {
         return { ok: false, issues: [], code: "revision_conflict" };

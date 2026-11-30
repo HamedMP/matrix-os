@@ -1,10 +1,10 @@
 /**
  * Runner tables on an employee computer (spec 2730 "Runner"): an idempotent
  * inbox of dispatched stage runs and an outbox of events for the coordinator.
- * The outbox keeps at most 1000 rows for 7 days; past the cap the oldest
- * `progress` rows go first and terminal events (`finished`, `failed`) stay.
+ * The outbox keeps at most 1000 rows for 7 days; past the cap a new `progress`
+ * event is dropped and its seq handed back (no gap), while other events stay.
  */
-import { sql, type Selectable } from "kysely";
+import type { Selectable } from "kysely";
 import { FACTORY_LIMITS } from "@matrix-os/contracts/factory";
 import { json, num } from "./base.js";
 import type { FactoryDatabase } from "./schema.js";
@@ -61,21 +61,21 @@ export class FactoryRunnerStore extends FactoryThreadsStore {
     return num(row.next_seq);
   }
 
-  /** Queue an event for the coordinator; evicts the oldest `progress` rows past 1000 rows. */
-  async outboxAppend(input: { stageRunId: string; seq: number; eventKind: string; message: unknown }): Promise<OutboxRow> {
+  /** Queue an event for the coordinator; undefined when a `progress` event was dropped at the cap (seq from `nextEventSeq` in the same transaction). */
+  async outboxAppend(input: { stageRunId: string; seq: number; eventKind: string; message: unknown }): Promise<OutboxRow | undefined> {
     const at = this.now();
     return this.tx(async (trx) => {
+      const count = await trx.selectFrom("factory_outbox").select((eb) => eb.fn.countAll<string>().as("count")).executeTakeFirstOrThrow();
+      if (input.eventKind === "progress" && Number(count.count) >= FACTORY_LIMITS.outboxRows) {
+        const released = await trx.updateTable("factory_inbox").set({ next_seq: input.seq - 1 })
+          .where("stage_run_id", "=", input.stageRunId).where("next_seq", "=", input.seq).returning("next_seq").executeTakeFirst();
+        if (released) return undefined;
+      }
       const row = await trx.insertInto("factory_outbox").values({
         stage_run_id: input.stageRunId, seq: input.seq, event_kind: input.eventKind,
         terminal: (TERMINAL_EVENT_KINDS as readonly string[]).includes(input.eventKind),
         message: json(input.message), next_attempt_at: at, created_at: at,
       }).onConflict((conflict) => conflict.columns(["stage_run_id", "seq"]).doNothing()).returningAll().executeTakeFirst();
-      const count = await trx.selectFrom("factory_outbox").select((eb) => eb.fn.countAll<string>().as("count")).executeTakeFirstOrThrow();
-      const excess = Number(count.count) - FACTORY_LIMITS.outboxRows;
-      if (excess > 0) {
-        await sql`DELETE FROM factory_outbox WHERE id IN (
-          SELECT id FROM factory_outbox WHERE event_kind = 'progress' ORDER BY id LIMIT ${excess})`.execute(trx);
-      }
       return row ?? (await trx.selectFrom("factory_outbox").selectAll().where("stage_run_id", "=", input.stageRunId).where("seq", "=", input.seq).executeTakeFirstOrThrow());
     });
   }

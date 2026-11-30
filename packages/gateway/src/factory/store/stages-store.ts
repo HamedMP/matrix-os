@@ -4,7 +4,7 @@
  * partial unique indexes. Runner events apply once and in order through
  * `applyStageEvent`, guarded by `last_event_seq`.
  */
-import type { Selectable } from "kysely";
+import type { Selectable, Transaction } from "kysely";
 import {
   ACTIVE_STAGE_RUN_STATUSES, FACTORY_LIMITS, utf8Bytes,
   type AccessSource, type FactoryErrorCode, type FactoryHarness, type StageKind, type StageRunKind, type StageRunStatus,
@@ -82,6 +82,7 @@ export class FactoryStagesStore extends FactoryRunsStore {
   /** Create a stage run (and its event); `employee_busy` or `stage_already_active` when a slot is taken. */
   async createStageRun(input: CreateStageRunInput, event?: RunEventInput): Promise<StageRunRow> {
     return this.tx(async (trx) => {
+      await this.lockLiveEmployee(trx, input.employeeId);
       let row: StageRunRow;
       try {
         row = await trx.insertInto("factory_stage_runs").values({
@@ -97,6 +98,13 @@ export class FactoryStagesStore extends FactoryRunsStore {
       if (event && input.runId) await this.appendEventIn(trx, input.runId, { ...event, stageRunId: event.stageRunId ?? input.id });
       return row;
     });
+  }
+
+  /** Take the employee row lock `retireEmployee` takes before giving it work; a retired employee is `employee_busy`. */
+  private async lockLiveEmployee(trx: Transaction<FactoryDatabase>, id: string | null | undefined): Promise<void> {
+    if (!id) return;
+    const live = await trx.selectFrom("factory_employees").select("id").where("id", "=", id).where("retired_at", "is", null).forUpdate().executeTakeFirst();
+    if (!live) throw storeError("employee_busy");
   }
 
   async getStageRun(id: string): Promise<StageRunRow | undefined> {
@@ -143,6 +151,7 @@ export class FactoryStagesStore extends FactoryRunsStore {
    */
   async updateStageRun(id: string, expected: readonly StageRunStatus[], patch: StageRunPatch, event?: RunEventInput): Promise<StageRunRow> {
     return this.tx(async (trx) => {
+      await this.lockLiveEmployee(trx, patch.employeeId);
       let row: StageRunRow | undefined;
       try {
         row = await trx.updateTable("factory_stage_runs").set(patchValues(patch))

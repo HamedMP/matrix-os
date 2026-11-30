@@ -53,6 +53,25 @@ describe("factory file registry", () => {
     expect((await registry.getFactory("matrix-os"))!.version).toBe(2);
   });
 
+  // Fault detected: a save from the editor's base overwrote a disk edit made after the editor opened.
+  it("records a newer disk edit before a save so the save from the old base conflicts", async () => {
+    await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
+    await writeFile(join(home, "agents/factories/matrix-os.yaml"), factoryYaml.replace("maxActiveRuns: 3", "maxActiveRuns: 5"));
+    expect(await registry.saveFactory("matrix-os", factoryYaml.replace("maxRounds: 3", "maxRounds: 2"), { message: "x", author, baseVersion: 1 }))
+      .toMatchObject({ ok: false, code: "revision_conflict" });
+    expect((await registry.history("factory", "matrix-os"))[0]).toMatchObject({ version: 2, author: "file" });
+  });
+
+  // Fault detected: a factory naming a missing role stayed invalid after the role was added.
+  it("rechecks a factory naming a missing role once the role exists", async () => {
+    await mkdir(join(home, "agents/roles"), { recursive: true });
+    await mkdir(join(home, "agents/factories"), { recursive: true });
+    await writeFile(join(home, "agents/factories/matrix-os.yaml"), factoryYaml.replace("role: reviewer", "role: tester"));
+    expect(await registry.getFactory("matrix-os")).toBeNull();
+    await writeFile(join(home, "agents/roles/tester.md"), (await registry.getRole("reviewer"))!.content.replace("id: reviewer", "id: tester"));
+    expect((await registry.getFactory("matrix-os"))?.version).toBe(1);
+  });
+
   it("reports an invalid edit with issue paths while serving the last valid version", async () => {
     await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
     const broken = factoryYaml.replace("next: review", "next: reveiw").replace("maxActiveRuns: 3", "maxActiveRuns: 30");
