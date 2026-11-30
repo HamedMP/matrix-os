@@ -16,7 +16,7 @@ import {
   type ChannelDeliveryState, type ThreadChannel,
 } from "@matrix-os/contracts/factory";
 import type { FactoryCard } from "../coordinator/types.js";
-import type { EmployeeRow, FactoryRepository, MessageRow, RunRow, ThreadRow } from "../store/repository.js";
+import type { AppendMessageInput, EmployeeRow, FactoryRepository, MessageRow, RunRow, ThreadRow } from "../store/repository.js";
 import { ALREADY_ANSWERED_REPLY, answerFromMessage, applyMemberCommand, notifyAnswered, type CommandContext } from "./commands.js";
 import type { FactoryAgentDelivery } from "./delivery.js";
 import { truncateBytes } from "./respond-context.js";
@@ -81,6 +81,9 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
   const now = options.now ?? (() => new Date());
   const adapters = new Map<ThreadChannel, ThreadChannelAdapter>();
   const inFlight = new Set<Promise<void>>();
+  /** (message, channel) deliveries being sent by this process; bounded by the in-flight cap plus one flush. */
+  const sending = new Set<string>();
+  let flushing: Promise<number> | null = null;
   let coordinator: ThreadCoordinatorPort | null = options.coordinator ?? null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
@@ -129,10 +132,30 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     inFlight.add(tracked);
   }
 
-  /** Enqueue the message for every applicable channel, then deliver in the background. */
-  async function mirror(message: MessageRow, thread: ThreadRow, replyTo: MessageRow | null): Promise<void> {
+  /**
+   * Claim one (message, channel) delivery in this process before calling its
+   * adapter, so the outbox flush and a fresh mirror never send it twice. The
+   * row is re-read after the claim: only a still-pending, due row is sent.
+   */
+  function claimAndAttempt(adapter: ThreadChannelAdapter, message: MessageRow, thread: ThreadRow, context: ThreadDeliveryContext): Promise<boolean> | null {
+    const key = `${message.id}:${adapter.channel}`;
+    if (sending.has(key)) return null;
+    sending.add(key);
+    return (async () => {
+      try {
+        const row = await store.getDelivery(message.id, adapter.channel);
+        if (!row || row.state !== "pending" || new Date(row.next_attempt_at).getTime() > now().getTime()) return false;
+        await attempt(adapter, message, thread, context, Number(row.attempts));
+        return true;
+      } finally {
+        sending.delete(key);
+      }
+    })();
+  }
+
+  /** The adapters a message is mirrored to (decided before it is stored, so the rows commit with it). */
+  async function planTargets(message: MessageRow, thread: ThreadRow, context: ThreadDeliveryContext): Promise<ThreadChannelAdapter[]> {
     const fromPerson = !isFactoryAuthor(message.author);
-    const context: ThreadDeliveryContext = { replyTo };
     const targets: ThreadChannelAdapter[] = [];
     for (const adapter of adapters.values()) {
       if (fromPerson && (adapter.channel === message.channel || !adapter.mirrorsPeople)) continue;
@@ -142,26 +165,54 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
         log(`appliesTo for ${adapter.channel} failed`, error);
         continue;
       }
-      await store.enqueueDelivery(message.id, adapter.channel);
       targets.push(adapter);
     }
+    return targets;
+  }
+
+  /** Store a message and its channel delivery rows in one transaction. */
+  async function appendWithDeliveries(
+    tx: FactoryRepository, input: AppendMessageInput, targets: readonly ThreadChannelAdapter[],
+  ): Promise<{ message: MessageRow; duplicate: boolean }> {
+    const appended = await tx.appendMessage(input);
+    if (!appended.duplicate) for (const adapter of targets) await tx.enqueueDelivery(appended.message.id, adapter.channel);
+    return appended;
+  }
+
+  /** After commit: deliver in the background (rows left pending are retried by the outbox flush). */
+  function dispatch(message: MessageRow, thread: ThreadRow, context: ThreadDeliveryContext, targets: readonly ThreadChannelAdapter[]): void {
     for (const adapter of targets) {
-      if (inFlight.size >= MAX_IN_FLIGHT_DELIVERIES || stopped) continue; // Left pending for the outbox flush.
-      track(attempt(adapter, message, thread, context, 0));
+      if (inFlight.size >= MAX_IN_FLIGHT_DELIVERIES || stopped) continue;
+      const work = claimAndAttempt(adapter, message, thread, context);
+      if (work) track(work.then(() => undefined));
     }
+  }
+
+  /** A not-yet-stored row with the fields adapters read when deciding whether they apply. */
+  function draftRow(input: AppendMessageInput): MessageRow {
+    return {
+      id: input.id, thread_id: input.threadId, seq: 0, author: input.author, author_name: input.authorName ?? null, member: input.member,
+      channel: input.channel, source_id: input.sourceId, body: input.body, command: input.command ?? null, question_id: input.questionId ?? null,
+      agent_delivery: input.agentDelivery ?? null, deliveries: {}, created_at: now(),
+    };
   }
 
   async function post(thread: ThreadRow, body: string, opts: FactoryMessageOptions): Promise<MessageRow | null> {
     const text = truncateBytes(body.trim(), FACTORY_LIMITS.messageBytes);
     if (!text) return null;
     const id = newFactoryId("msg");
-    const { message, duplicate } = await store.appendMessage({
+    const input: AppendMessageInput = {
       id, threadId: thread.id, author: opts.author, authorName: opts.authorName ?? null, member: false, channel: "control_tower",
       sourceId: opts.sourceId ?? `factory:${id}`, body: text, questionId: opts.questionId ?? null, agentDelivery: null,
-    });
-    if (duplicate) return message;
+    };
+    const existing = await store.findMessageBySource(input.channel, input.sourceId);
+    if (existing) return existing;
     const replyTo = opts.replyToMessageId ? (await store.getMessage(opts.replyToMessageId)) ?? null : null;
-    await mirror(message, thread, replyTo);
+    const context: ThreadDeliveryContext = { replyTo };
+    const targets = await planTargets(draftRow(input), thread, context);
+    const { message, duplicate } = await store.transaction((tx) => appendWithDeliveries(tx, input, targets));
+    if (duplicate) return message;
+    dispatch(message, thread, context, targets);
     publish(message);
     return message;
   }
@@ -196,10 +247,12 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
       id: newFactoryId("msg"), threadId: thread.id, author: input.author, authorName: input.authorName ?? null, member: input.member,
       channel: input.channel, sourceId: input.sourceId, body,
     };
+    const context: ThreadDeliveryContext = { replyTo: null };
+    const targets = await planTargets(draftRow({ ...base, command: parsed?.command ?? null }), thread, context);
     if (parsed) {
-      const { message, duplicate } = await store.appendMessage({ ...base, command: parsed.command, agentDelivery: null });
+      const { message, duplicate } = await store.transaction((tx) => appendWithDeliveries(tx, { ...base, command: parsed.command, agentDelivery: null }, targets));
       if (duplicate) return { ok: true, message, duplicate: true, handling: "duplicate", reply: null };
-      await mirror(message, thread, null);
+      dispatch(message, thread, context, targets);
       publish(message);
       let reply: string | null;
       try {
@@ -217,16 +270,16 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
       const answer = input.member && thread.run_id
         ? await answerFromMessage(tx, { thread, message: { author: input.author, body, channel: input.channel }, questionId: input.questionId })
         : { kind: "none" as const };
-      const appended = await tx.appendMessage({
+      const appended = await appendWithDeliveries(tx, {
         ...base,
         questionId: answer.kind === "none" ? input.questionId ?? null : answer.question.id,
         agentDelivery: answer.kind === "answered" || input.skipAgentDelivery ? "handled" : "pending",
-      });
+      }, targets);
       return { answer, ...appended };
     });
     const { message, duplicate, answer } = stored;
     if (duplicate) return { ok: true, message, duplicate: true, handling: "duplicate", reply: null };
-    await mirror(message, thread, null);
+    dispatch(message, thread, context, targets);
     publish(message);
     if (answer.kind === "answered") {
       await notifyAnswered(commandContext, answer.question);
@@ -249,11 +302,17 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
         if (stopped) return attempted;
         const [message, thread] = [await store.getMessage(row.message_id), await store.getThread(row.thread_id)];
         if (!message || !thread) continue;
-        await attempt(adapter, message, thread, { replyTo: null }, Number(row.attempts));
-        attempted += 1;
+        // Skips a delivery the mirror is already sending, or one that finished since the query.
+        if (await claimAndAttempt(adapter, message, thread, { replyTo: null })) attempted += 1;
       }
     }
     return attempted;
+  }
+
+  /** One flush at a time: a timer tick during a slow flush joins it instead of starting another. */
+  function flush(): Promise<number> {
+    flushing ??= flushOnce().finally(() => { flushing = null; });
+    return flushing;
   }
 
   return {
@@ -281,7 +340,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     setCoordinator(next) {
       coordinator = next;
     },
-    flushDeliveries: flushOnce,
+    flushDeliveries: flush,
     async idle() {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     },
@@ -289,7 +348,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
       if (timer) return;
       stopped = false;
       timer = setInterval(() => {
-        void flushOnce().catch((error: unknown) => log("delivery flush failed", error));
+        void flush().catch((error: unknown) => log("delivery flush failed", error));
       }, Math.max(5_000, intervalMs));
       timer.unref?.();
       options.delivery?.start(intervalMs);
@@ -299,7 +358,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
       if (timer) clearInterval(timer);
       timer = null;
       await options.delivery?.stop();
-      await Promise.allSettled([...inFlight]);
+      await Promise.allSettled([...inFlight, flushing ?? Promise.resolve(0)]);
     },
     internals: {
       store,
