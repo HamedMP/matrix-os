@@ -7,9 +7,10 @@
  */
 import {
   EmployeeIdSchema, FactoryError, FactorySlugSchema, RoleIdSchema, RunIdSchema,
-  type FactoryFileKind, type FactoryIssue, type FactoryLiveEvent, type FileVersionSummary,
+  type FactoryFileKind, type FactoryIssue, type FactoryLiveEvent, type FileVersionSummary, type RoleTemplate,
 } from "@matrix-os/contracts/factory";
 import { diffLines } from "../factory/files/diff.js";
+import { parseFactoryFile, parseRoleFile } from "../factory/files/parse.js";
 import type { FactoryRegistry, FactorySaveResult } from "../factory/files/registry.js";
 import type { EmployeeRoleRow, EmployeeRow, FactoryRepository } from "../factory/store/repository.js";
 import type { ReceiveMessageInput, ReceiveMessageResult } from "../factory/threads/types.js";
@@ -26,7 +27,7 @@ type MessageTarget = { runId: string } | { employeeId: string } | { card: string
 export interface FactoryKernelApi {
   overview(): Promise<unknown>;
   describe(target: { kind: FactoryFileKind | "employee"; id: string; version?: number }): Promise<unknown | null>;
-  propose(change: FileChange): Promise<DraftCheck>;
+  propose(change: FileChange, options?: { roleDrafts?: FileChange[] }): Promise<DraftCheck>;
   save(change: FileChange, options: { message: string; author: Author; baseVersion: number | null }): Promise<SaveOutcome>;
   history(kind: FactoryFileKind, id: string): Promise<FileVersionSummary[]>;
   diff(kind: FactoryFileKind, id: string, a: number, b: number): Promise<string | null>;
@@ -87,6 +88,22 @@ export function createFactoryKernelApi(deps: FactoryKernelBindingDeps): FactoryK
     return { version: detail?.summary.version ?? null, content: detail?.summary.version ? detail.content : "" };
   }
 
+  /** Check a factory draft against the saved roles overlaid with the role drafts of the same proposal. */
+  async function checkWithRoleDrafts(change: FileChange, roleDrafts: FileChange[]): Promise<{ ok: boolean; issues: FactoryIssue[] }> {
+    if (change.kind !== "factory" || roleDrafts.length === 0) return registry.check(change.kind, change.id, change.content);
+    const roles = new Map<string, RoleTemplate>();
+    const saved = await Promise.all((await registry.listRoles()).map((summary) => registry.getRole(summary.id)));
+    for (const role of saved) if (role) roles.set(role.id, role.role);
+    for (const draft of roleDrafts) {
+      if (draft.kind !== "role") continue;
+      // An invalid role draft is reported on its own file; the factory is checked without it.
+      const parsed = parseRoleFile(draft.content, { expectedId: draft.id });
+      if (parsed.ok) roles.set(draft.id, parsed.value);
+    }
+    const result = parseFactoryFile(change.content, { expectedId: change.id, roles });
+    return result.ok ? { ok: true, issues: [] } : { ok: false, issues: result.issues };
+  }
+
   return {
     async overview() {
       const [factories, roles, employees] = await Promise.all([registry.listFactories(), registry.listRoles(), repository.listEmployees()]);
@@ -107,8 +124,8 @@ export function createFactoryKernelApi(deps: FactoryKernelBindingDeps): FactoryK
       const detail = await registry.detail(kind, id);
       return detail ? { kind, ...detail } : null;
     },
-    async propose(change) {
-      const [checked, base] = await Promise.all([registry.check(change.kind, change.id, change.content), current(change.kind, change.id)]);
+    async propose(change, options) {
+      const [checked, base] = await Promise.all([checkWithRoleDrafts(change, options?.roleDrafts ?? []), current(change.kind, change.id)]);
       const diff = diffLines(base.content, change.content, {
         a: base.version ? `${change.id} v${base.version}` : `${change.id} (new)`, b: `${change.id} draft`,
       });
