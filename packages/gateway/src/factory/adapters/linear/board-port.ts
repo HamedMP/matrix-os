@@ -23,7 +23,7 @@ export interface LinearCard {
 
 export interface LinearBoardPort {
   /** Find or create the card linked to `issue` on the project's board, assigned to `assignee` when the factory does not own it yet. */
-  ensureLinkedCard(input: { projectSlug: string; organizationId: string; issue: LinearIssue; assignee: ActorRef }): Promise<LinearCard>;
+  ensureLinkedCard(input: { projectSlug: string; organizationId: string; issue: LinearIssue; assignee: ActorRef; knownTaskId?: string | null }): Promise<LinearCard>;
 }
 
 /** The task service calls the port uses (spec 2699 `ProjectTaskService`), with the caller bound by the integrator. */
@@ -31,6 +31,8 @@ export interface LinearTaskServicePort {
   listTasks(slug: string, query: ListTasksQuery): Promise<{ tasks: ProjectTask[] }>;
   createTask(slug: string, body: CreateTaskBody): Promise<{ task: ProjectTask }>;
   updateTask(slug: string, taskId: string, body: UpdateTaskBody): Promise<ProjectTask>;
+  /** Reads the card the factory store maps the issue to; without it, only the title search links cards. */
+  getTask?(slug: string, taskId: string): Promise<ProjectTask>;
 }
 
 export function linearCardTitle(issue: LinearIssue): string {
@@ -78,9 +80,20 @@ export function createTaskServiceLinearBoard(tasks: LinearTaskServicePort): Line
     return found.filter((task) => linked(task, issue)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null;
   }
 
+  /** The mapped card, when it still exists; a renamed title no longer unlinks it. */
+  async function known(slug: string, taskId: string | null | undefined): Promise<ProjectTask | null> {
+    if (!taskId || !tasks.getTask) return null;
+    try {
+      return await tasks.getTask(slug, taskId);
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "task_not_found") return null;
+      throw error;
+    }
+  }
+
   return {
-    async ensureLinkedCard({ projectSlug, organizationId, issue, assignee }) {
-      let task = await find(projectSlug, issue);
+    async ensureLinkedCard({ projectSlug, organizationId, issue, assignee, knownTaskId }) {
+      let task = (await known(projectSlug, knownTaskId)) ?? await find(projectSlug, issue);
       if (!task) {
         const body: CreateTaskBody = {
           title: linearCardTitle(issue),
