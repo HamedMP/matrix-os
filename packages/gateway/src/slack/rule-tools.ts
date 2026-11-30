@@ -5,7 +5,7 @@ import {
     SLACK_RULE_DRAFT_HEADER, SLACK_RULE_DRAFT_TTL_MINUTES, SlackRuleDraftPreviewSchema, SlackRuleOperationSchema, slackRuleDraftReply,
     type BotToolResult, type SlackRuleOperation,
 } from "@matrix-os/contracts";
-import type { SlackWorkspaceSourceRequest, SlackWorkspaceSourceResponse } from "@matrix-os/contracts/slack-bridge";
+import type { SlackWorkspaceSourceRequest, SlackWorkspaceSourceResponse, SlackWorkspaceSubscriptionRequest } from "@matrix-os/contracts/slack-bridge";
 import type { Kysely, Transaction } from "kysely";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotRuntimeBinding } from "../bots/runtime-registry.js";
@@ -17,6 +17,7 @@ import { BotStateError } from "../bots/repositories/shared.js";
 import type { PrivateSlackThreadContext } from "./private-thread-context.js";
 import { enrolledSlackSourceId } from "./enrolled-read-source.js";
 import { z } from "zod/v4";
+import { createWorkspaceRuleOperations, listWorkspaceRules } from "./workspace-rules.js";
 
 const result = (value: unknown): BotToolResult => ({ ok: true, content: [{ type: "text", text: JSON.stringify(value) }] });
 const clarification = (operation: SlackRuleOperation["operation"]) => result({
@@ -40,6 +41,7 @@ export function createSlackRuleTools(options: {
     now?: () => Date;
     afterCommit?(chatId: string): Promise<void>;
     workspaceSource?(input: SlackWorkspaceSourceRequest, signal: AbortSignal): Promise<SlackWorkspaceSourceResponse>;
+    registerWorkspaceSource?(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal): Promise<boolean>;
 }) {
     const repository = createSlackRulesRepository(options.db);
     const now = options.now ?? (() => new Date());
@@ -59,38 +61,13 @@ export function createSlackRuleTools(options: {
         const imported = await createBotCheckpointsRepository(tx).listForRun({ ownerId: binding.ownerId, runId: binding.runId }, tx);
         return imported.some(item => ["integration.call", "artifact.read", "jev.inbox", "mcp.call", "browser.action", "agent.task"].includes(String(item.action.capability)));
     }
-    async function previewWorkspaceScope(
-        binding: BotRuntimeBinding, target: SlackRuleTarget,
-        args: Extract<SlackRuleOperation, { operation: "preview_workspace_scope" }>, signal: AbortSignal,
-    ) {
-        const unavailable = () => result({ saved: false, activationAvailable: false, reason: "workspace_scope_unavailable" });
-        if (!options.workspaceSource) return unavailable();
-        const names = args.selection.kind === "all_eligible" ? args.selection.exclude : args.selection.channels;
-        const instructionWords = new Set(args.ownerInstruction.toLowerCase().match(/[\p{L}\p{N}_-]+/gu));
-        if (names.some(name => !instructionWords.has(name.toLowerCase()))
-            || args.teamId && !instructionWords.has(args.teamId.toLowerCase())) return unavailable();
-        const authorize = () => options.db.transaction().execute(async tx => {
-            await lockSlackRuleChat(tx, target);
-            const origin = await ownerMessage(tx, binding);
-            return origin?.text === args.ownerInstruction && !await consumedImportedContent(tx, binding);
-        });
-        if (!await authorize() || signal.aborted) return unavailable();
-        const response = await options.workspaceSource({
-            ...(args.teamId ? { teamId: args.teamId } : {}),
-            ...(names.length ? { channelNames: names } : {}),
-        }, signal);
-        if (!response.available || signal.aborted) return unavailable();
-        const { source } = response;
-        if (source.ownerId !== target.ownerId || source.runtimeId !== target.runtimeId
-            || args.teamId && args.teamId !== source.teamId || source.channels.length !== names.length
-            || new Set(source.channels.map(channel => channel.id)).size !== names.length) return unavailable();
-        const verified = new Map(source.channels.map(channel => [channel.name.toLowerCase(), channel]));
-        const channels = names.map(name => verified.get(name.toLowerCase()));
-        if (channels.some(channel => channel === undefined) || !await authorize() || signal.aborted) return unavailable();
-        const scope = args.selection.kind === "all_eligible"
-            ? { kind: "all_eligible", exclude: channels }
-            : { kind: "selected", channels };
-        return result({ saved: false, activationAvailable: false, scope, destination: "This private Matrix Chat" });
+    const workspace = createWorkspaceRuleOperations({ ...options, now, ownerMessage, consumedImportedContent });
+    async function notifyCommit(chatId: string) {
+        try {
+            await options.afterCommit?.(chatId);
+        } catch (error) {
+            console.warn("[slack-rules] committed authority cleanup unavailable", error instanceof Error ? error.name : "UnknownError");
+        }
     }
     return {
         async execute(binding: BotRuntimeBinding, raw: SlackRuleOperation, signal: AbortSignal): Promise<BotToolResult> {
@@ -100,7 +77,7 @@ export function createSlackRuleTools(options: {
             const target: SlackRuleTarget = { ownerId: binding.ownerId, botId: binding.botId, chatId: binding.chatId, runtimeId: options.runtimeId };
             if (args.operation === "preview_workspace_scope") {
                 try {
-                    return await previewWorkspaceScope(binding, target, args, signal);
+                    return result(await workspace.preview(binding, target, args, signal));
                 } catch (error: unknown) {
                     if (error instanceof BotStateError)
                         return result({ saved: false, activationAvailable: false, reason: "workspace_scope_unavailable" });
@@ -113,6 +90,24 @@ export function createSlackRuleTools(options: {
                 if (!origin) throw new BotBrokerActionError("denied");
                 if (origin.text !== args.ownerInstruction || !matchesSlackRuleDraftDecision(origin.text, args.draftId, args.operation))
                     return result({ saved: false, reason: "explicit_confirmation_required" });
+            }
+            if (options.registerWorkspaceSource) {
+                try {
+                    const reply = args.operation === "confirm" || args.operation === "cancel_draft"
+                        ? await workspace.decide(binding, target, args, signal)
+                        : "ruleId" in args && args.ruleId?.startsWith("swrule_")
+                            ? args.operation === "get" ? await workspace.get(binding, target, args.ruleId)
+                                : args.operation === "pause" || args.operation === "resume" || args.operation === "delete"
+                                    ? await workspace.control(binding, target, args, signal) : undefined
+                            : undefined;
+                    if (reply) {
+                        if ("saved" in reply && reply.saved && !("replayed" in reply)) await notifyCommit(target.chatId);
+                        return result(reply);
+                    }
+                } catch (error) {
+                    if (error instanceof BotStateError) return result({ saved: false, reason: error.code });
+                    throw error;
+                }
             }
             const needsEnrollment = ["create", "update", "resume", "preview"].includes(args.operation);
             let enrolled = needsEnrollment || args.operation === "confirm"
@@ -146,7 +141,10 @@ export function createSlackRuleTools(options: {
                         throw new BotBrokerActionError("denied");
                     const rules = await repository.list(target, tx);
                     if (args.operation === "list")
-                        return result({ rules, ...(sourceId && enrolledLabel && !signal.aborted ? { enrolledSource: { sourceId, label: enrolledLabel } } : {}) });
+                        return result({
+                            rules, ...(options.registerWorkspaceSource ? { workspaceRules: await listWorkspaceRules(tx, target) } : {}),
+                            ...(sourceId && enrolledLabel && !signal.aborted ? { enrolledSource: { sourceId, label: enrolledLabel } } : {}),
+                        });
                     const existing = "ruleId" in args ? rules.find(rule => rule.ruleId === args.ruleId) : undefined;
                     if (args.operation === "get")
                         return existing ? result({ rule: existing }) : result({ found: false });
@@ -245,12 +243,7 @@ export function createSlackRuleTools(options: {
                     committed=true;
                     return result({ saved: true, receipt });
                 });
-                try {
-                    if(committed)await options.afterCommit?.(binding.chatId);
-                }
-                catch (error) {
-                    console.warn("[slack-rules] committed authority cleanup unavailable", error instanceof Error ? error.name : "UnknownError");
-                }
+                if (committed) await notifyCommit(binding.chatId);
                 return answer;
             }
             catch (error) {
@@ -299,7 +292,7 @@ async function readSlackRuleDraft(tx: Tx, target: SlackRuleTarget) {
     const { rows } = await sql<{ draft: unknown; origin_message_id: string }>`
         SELECT draft, origin_message_id FROM slack_summary_rule_drafts
         WHERE chat_id = ${target.chatId} AND owner_id = ${target.ownerId}
-          AND bot_id = ${target.botId} AND runtime_id = ${target.runtimeId}
+          AND bot_id = ${target.botId} AND runtime_id = ${target.runtimeId} AND NOT (draft ? 'workspaceScope')
     `.execute(tx);
     const row = rows[0];
     return row ? { ...DraftSchema.parse(row.draft), originMessageId: row.origin_message_id } : undefined;
