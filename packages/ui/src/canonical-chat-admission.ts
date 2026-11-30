@@ -143,6 +143,8 @@ export function createCanonicalChatAdmissionTracker() {
       canAcknowledge?: () => boolean;
       onConfirmed?: (receipt: CanonicalChatTurnAdmissionResponse) => void; onRejected?: () => void;
       definitive: (error: unknown) => boolean;
+      /** The server took the message (card chat factory mode), even after an uncertain attempt: forget it and rethrow. */
+      settled?: (error: unknown) => boolean;
     }) {
       if (attempt.accepted) return Promise.resolve(attempt.accepted);
       attempt.notify ??= options.onAccepted;
@@ -157,7 +159,7 @@ export function createCanonicalChatAdmissionTracker() {
           if (attempt.accepted) return attempt.accepted;
           observe(attempt.identity, options.current());
           if (attempt.accepted) return attempt.accepted;
-          if (options.definitive(error) && !attempt.uncertain) {
+          if (options.settled?.(error) || (options.definitive(error) && !attempt.uncertain)) {
             const index = attempts.indexOf(attempt);
             if (index >= 0) attempts.splice(index, 1);
             options.onRejected?.();
