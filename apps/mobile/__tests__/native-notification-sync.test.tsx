@@ -5,6 +5,8 @@ import * as SecureStore from "expo-secure-store";
 import * as TaskManager from "expo-task-manager";
 
 import { NativeNotificationSync } from "../components/NativeNotificationSync";
+import { enablePushNotifications } from "../lib/push";
+import { syncPushRegistration } from "../lib/push-registration-sync";
 import { signOutWithNotifications } from "../lib/notifications/sign-out";
 import { jsonResponse } from "./mobile-shell-test-utils";
 
@@ -69,6 +71,7 @@ beforeEach(() => {
     appStateChange = (next) => { AppState.currentState = next; listener(next); };
     return { remove: jest.fn() };
   });
+  notifications.getPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true, status: "granted" } as Notifications.NotificationPermissionsStatus);
   tasks.isAvailableAsync.mockResolvedValue(true);
   tasks.isTaskRegisteredAsync.mockResolvedValue(false);
   request = jest.spyOn(global, "fetch");
@@ -195,6 +198,63 @@ describe("the account sign-out action", () => {
     expect(notifications.unregisterTaskAsync).toHaveBeenCalled();
     expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(0);
     expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
+  });
+
+  it("detaches devices enabled or refreshed across computers even if neither open feed worked", async () => {
+    request.mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/api/notifications")) return jsonResponse({}, { status: 503, ok: false });
+      if (path.endsWith("/api/push/status")) return jsonResponse({ enabled: true, registered: false });
+      if (JSON.parse(String(init?.body)).mode === "refresh") return jsonResponse({ ok: true, registered: true });
+      return jsonResponse({ ok: true });
+    });
+    const signOut = jest.fn(async () => {});
+    const clerkToken = "clerk-a";
+    const ownerId = "user_A";
+    const mockDeviceToken = "ExponentPushToken[scope-a11]";
+    notifications.getExpoPushTokenAsync.mockResolvedValue({ data: mockDeviceToken, type: "expo" });
+    const mobile = render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await enablePushNotifications({ ownerId, clerkToken, gatewayUrl: ALICE });
+
+    mockComputer.url = BOB;
+    mobile.rerender(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    await expect(syncPushRegistration({ ownerId, clerkToken, gatewayUrl: BOB })).resolves.toBe("registered");
+
+    await signOutWithNotifications({ ownerId, getToken: async () => clerkToken, signOut });
+    const deletes = request.mock.calls.filter(([, options]) => options?.method === "DELETE");
+    expect(deletes.map(([url]) => url)).toEqual([
+      "https://app.matrix-os.com/vm/bob/api/push/register?runtime=preview-1",
+      ALICE + "/api/push/register",
+    ]);
+    expect(deletes.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
+      { mode: "unregister", token: mockDeviceToken }, { mode: "unregister", token: mockDeviceToken },
+    ]);
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith(
+      SCOPE_KEY, expect.stringContaining(mockDeviceToken), expect.anything(),
+    );
+  });
+
+  it("does not enroll an old account after its device token arrives in another scope", async () => {
+    request.mockResolvedValue(jsonResponse({}, { status: 503, ok: false }));
+    const currentToken = deferred<Notifications.ExpoPushToken>();
+    notifications.getExpoPushTokenAsync.mockReturnValueOnce(currentToken.promise);
+    const mobile = render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const old = { ownerId: "user_A", clerkToken: "clerk-a", gatewayUrl: ALICE };
+    const pending = Promise.allSettled([enablePushNotifications(old)]);
+    await waitFor(() => expect(notifications.getExpoPushTokenAsync).toHaveBeenCalledTimes(1));
+
+    mockClerk.userId = "user_B";
+    mockComputer.url = BOB;
+    mobile.rerender(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    currentToken.resolve({ data: "ExponentPushToken[old-account]", type: "expo" });
+    expect((await pending)[0]?.status).toBe("rejected");
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
+    expect(stored[SCOPE_KEY]).not.toContain(ALICE);
+    expect(stored.matrix_os_expo_push_token).toBeUndefined();
   });
 
   it("makes both callers wait for a single device detach and Clerk sign-out", async () => {

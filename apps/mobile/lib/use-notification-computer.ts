@@ -3,7 +3,7 @@ import { useAuth } from "@clerk/clerk-expo";
 import { useGateway } from "@/app/_layout";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
 import { GatewayClient } from "@/lib/gateway-client";
-import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+import { HOSTED_GATEWAY_URL, parseHostedGatewayUrl } from "@/lib/storage";
 import type { PushRegistrationSession } from "@/lib/push";
 
 /** Pins preferences, device registration and foreground refresh to one computer. */
@@ -34,8 +34,10 @@ export function useNotificationComputer() {
   const session = useCallback(async (): Promise<PushRegistrationSession | null> => {
     if (!client || !url) return null;
     const getToken = async () => (await client.getAuthToken()) ?? null;
-    return await getToken() ? { clerkToken: getToken, gatewayUrl: url, scopeKey: key } : null;
-  }, [client, url, key]);
+    if (!await getToken()) return null;
+    const ownerId = userId && parseHostedGatewayUrl(url)?.handle ? userId : undefined;
+    return { clerkToken: getToken, gatewayUrl: url, scopeKey: key, ownerId };
+  }, [client, url, key, userId]);
   return useMemo(() => ({ client, url, key, name, address, session }), [client, url, key, name, address, session]);
 }
 

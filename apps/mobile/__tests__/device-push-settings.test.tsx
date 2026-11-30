@@ -20,7 +20,7 @@ jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ getToken: async () => "clerk-token", isLoaded: true, isSignedIn: true, userId: mockUserId }),
 }));
 jest.mock("@/app/_layout", () => ({
-  useGateway: () => ({ client: mockClient, gateway: { id: "cloud", url: "https://app.example.test", name: "Cloud" } }),
+  useGateway: () => ({ client: mockClient, gateway: { id: "cloud", url: "https://app.matrix-os.com", name: "Cloud" } }),
 }));
 
 jest.mock("@/lib/push", () => ({
@@ -35,16 +35,12 @@ jest.mock("@/lib/requests", () => ({
   mobileQueryKeys: { activeComputer: (userId: string) => ["active-computer", userId] },
 }));
 
-jest.mock("@/lib/storage", () => ({
-  HOSTED_GATEWAY_URL: "https://app.example.test",
-}));
-
 describe("Device push settings", () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
     mockUserId = "user_1";
-    mockClient = new GatewayClient("https://app.example.test", "clerk-token");
+    mockClient = new GatewayClient("https://app.matrix-os.com", "clerk-token");
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     jest.mocked(Haptics.selectionAsync).mockClear();
     mockEnablePush.mockClear();
@@ -132,7 +128,7 @@ describe("Device push settings", () => {
       expect(push.props.accessibilityState).toMatchObject({ checked: true });
 
       await act(async () => {
-        await expect(syncPushRegistration({ clerkToken: "clerk-token", gatewayUrl: "https://app.example.test/vm/amin", scopeKey: "user_1:https://app.example.test/vm/amin" }))
+        await expect(syncPushRegistration({ clerkToken: "clerk-token", gatewayUrl: "https://app.matrix-os.com/vm/amin", scopeKey: "user_1:https://app.matrix-os.com/vm/amin" }))
           .resolves.toBe("denied");
       });
 

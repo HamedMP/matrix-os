@@ -4,11 +4,12 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
+import { rememberHostedDeliveryTarget } from "@/lib/notifications/native-state";
 import { parseNotificationAlert, type NotificationTarget } from "@/lib/notifications/wire";
 
 import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
 import { ensureNotificationChannels } from "@/lib/notification-channels";
-import type { RequestToken } from "@/lib/requests/http";
+import { resolveRequestToken, type RequestToken } from "@/lib/requests/http";
 
 const PUSH_TOKEN_KEY = "matrix_os_expo_push_token";
 const PUSH_IDENTITY_KEY = "matrix_os_push_identity";
@@ -173,6 +174,8 @@ export function addNotificationResponseListener(
 export interface PushRegistrationSession {
   clerkToken: RequestToken;
   gatewayUrl: string;
+  /** The signed-in owner of an exact Matrix Cloud route. Never sent to the server. */
+  ownerId?: string;
   /** Client-only account/computer identity for stale-response and event guards. */
   scopeKey?: string;
 }
@@ -216,6 +219,18 @@ export async function isPushNotificationsEnabled(input: PushRegistrationSession)
   return fetchPushRegistrationStatus({ ...input, expoPushToken: token });
 }
 
+const REGISTRATION_UNAVAILABLE = "Push registration is unavailable for this computer.";
+
+async function prepareDelivery(input: PushRegistrationSession, isCurrent = () => true) {
+  if (!input.ownerId) return { clerkToken: input.clerkToken, isCurrent };
+  const clerkToken = await resolveRequestToken(input.clerkToken, REGISTRATION_UNAVAILABLE);
+  if (!isCurrent()) return null;
+  // Record before the request because the gateway can commit even if the
+  // response never arrives. Unregister is owner-scoped and idempotent.
+  const scopeIsCurrent = await rememberHostedDeliveryTarget(input.ownerId, input.gatewayUrl);
+  return scopeIsCurrent ? { clerkToken, isCurrent: () => isCurrent() && scopeIsCurrent() } : null;
+}
+
 export async function enablePushNotifications(input: PushRegistrationSession): Promise<void> {
   await ensureNotificationChannels();
   const existing = await Notifications.getPermissionsAsync();
@@ -223,13 +238,17 @@ export async function enablePushNotifications(input: PushRegistrationSession): P
   if (!permission.granted) throw new Error("Push notification permission was not granted.");
 
   const token = await readExpoPushIdentity();
+  const delivery = await prepareDelivery(input);
+  if (!delivery?.isCurrent()) throw new Error(REGISTRATION_UNAVAILABLE);
   const identity = await pushIdentity(token);
 
   // A saved identity is not opt-in. Persist it before the remote write so a
   // lost response or storage failure cannot leave an unidentifiable device row.
+  if (!delivery.isCurrent()) throw new Error(REGISTRATION_UNAVAILABLE);
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
+  if (!delivery.isCurrent()) throw new Error(REGISTRATION_UNAVAILABLE);
   await updatePushRegistration({
-    clerkToken: input.clerkToken,
+    clerkToken: delivery.clerkToken,
     gatewayUrl: input.gatewayUrl,
     expoPushToken: token,
     identity,
@@ -243,10 +262,11 @@ export async function refreshPushNotifications(input: PushRegistrationSession, i
   const identity = await pushIdentity();
   if (!isCurrent()) return false;
   const token = await readExpoPushIdentity();
-  if (!isCurrent()) return false;
+  const delivery = await prepareDelivery(input, isCurrent);
+  if (!delivery?.isCurrent()) return false;
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
-  if (!isCurrent()) return false;
-  return refreshPushRegistration({ ...input, identity, expoPushToken: token, platform: Platform.OS });
+  if (!delivery.isCurrent()) return false;
+  return refreshPushRegistration({ ...input, clerkToken: delivery.clerkToken, identity, expoPushToken: token, platform: Platform.OS });
 }
 
 export async function disablePushNotifications(input: PushRegistrationSession): Promise<void> {

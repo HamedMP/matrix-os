@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { MatrixComputerHandleSchema } from "@matrix-os/contracts";
 
 import { mobileHostedStorageKey } from "@/lib/hosted-origin";
+import { parseHostedGatewayUrl } from "@/lib/storage";
 import { parseNotificationAlert } from "./wire";
 
 export const DISMISS_TASK_NAME = "matrix-os-dismiss-notifications";
@@ -157,6 +158,23 @@ export function beginNotificationScope(ownerId: string | null, gatewayUrl: strin
   return { version, ready };
 }
 
+/** Record the exact delivery target before a hosted enrollment can write remotely. */
+export async function rememberHostedDeliveryTarget(ownerId: string, gatewayUrl: string): Promise<(() => boolean) | null> {
+  const target = parseHostedGatewayUrl(gatewayUrl);
+  if (!target?.handle || target.url !== gatewayUrl) return null;
+  const version = scopeVersion;
+  const isCurrent = () => version === scopeVersion;
+  return queueNativeChange(async () => {
+    const current = await readScope();
+    if (!isCurrent() || current?.ownerId !== ownerId || current.gatewayUrl !== gatewayUrl) return null;
+    if (current.knownGateways.at(-1) !== gatewayUrl) {
+      const knownGateways = [...current.knownGateways.filter((url) => url !== gatewayUrl), gatewayUrl];
+      await storeScope({ ...current, knownGateways: knownGateways.slice(-MAX_KNOWN_COMPUTERS) });
+    }
+    return isCurrent() ? isCurrent : null;
+  });
+}
+
 export function commitOpenNotifications(input: {
   version: number;
   signal: AbortSignal;
@@ -184,9 +202,6 @@ export function commitOpenNotifications(input: {
         ...current,
         handle: input.handle,
         knownHandles: [...knownHandles, input.handle].slice(-MAX_KNOWN_COMPUTERS),
-        knownGateways: current.gatewayUrl
-          ? [...current.knownGateways.filter((url) => url !== current.gatewayUrl), current.gatewayUrl].slice(-MAX_KNOWN_COMPUTERS)
-          : current.knownGateways,
       });
     }
     if (!isCurrent()) return;
