@@ -5,12 +5,16 @@ import { z } from "zod/v4";
 // Anthropic's non-strict conversion retains only root properties/required. A root
 // discriminated union becomes an empty object on the wire. Advertise its fields
 // as an object; the unchanged broker union remains the per-operation authority.
-const variants = SlackRuleOperationSchema.options.map(schema => z.toJSONSchema(schema));
+// Legacy exact-instruction mutations remain valid at the broker for older
+// runtimes. Current interactive models can create or edit only via a draft.
+const interactiveOperations = SlackRuleOperationSchema.options.filter(schema =>
+  schema.shape.operation.value !== "create" && schema.shape.operation.value !== "update");
+const variants = interactiveOperations.map(schema => z.toJSONSchema(schema));
 const fields = Object.assign({}, ...variants.map(schema => schema.properties ?? {}));
 fields.operation = {
   type: "string",
-  enum: SlackRuleOperationSchema.options.map(schema => schema.shape.operation.value),
-  description: "list returns rules and the current enrolledSource when available. get requires ruleId; create requires sourceId,definition,ownerInstruction; update requires ruleId,baseRevision,definition,ownerInstruction; pause/resume/delete require ruleId,baseRevision,ownerInstruction. Omit fields belonging to other operations.",
+  enum: interactiveOperations.map(schema => schema.shape.operation.value),
+  description: "list returns rules and enrolledSource. preview requires sourceId, definition, and ownerInstruction. For edits, also supply ruleId and baseRevision. confirm and cancel_draft require draftId and ownerInstruction. get requires ruleId; pause, resume, and delete require ruleId, baseRevision, and ownerInstruction. Omit fields belonging to other operations.",
 };
 fields.definition = {
   ...fields.definition,
@@ -18,7 +22,11 @@ fields.definition = {
 };
 fields.sourceId = {
   ...fields.sourceId,
-  description: "For create: copy enrolledSource.sourceId from this tool's list operation after matching enrolledSource.label.",
+  description: "For preview: copy enrolledSource.sourceId from this tool's list operation after matching enrolledSource.label.",
+};
+fields.draftId = {
+  ...fields.draftId,
+  description: "For confirm or cancel_draft, copy the code from the owner’s exact Save or Cancel reply.",
 };
 fields.ownerInstruction = {
   ...fields.ownerInstruction,
@@ -27,4 +35,4 @@ fields.ownerInstruction = {
 export const SLACK_RULE_TOOL_PARAMETERS = Type.Unsafe({
   type: "object", properties: fields, required: ["operation"], additionalProperties: false,
 });
-export const SLACK_RULE_ARGUMENT_GUIDANCE = "Invalid Slack rule arguments. definition must be a nested object, not a JSON string: {trigger:'new_message'|'owner_mention',cadence:{kind:'immediate'}|{kind:'coalesce',seconds:10..3600},focus:'report focus',language:'English'}. create needs operation:'create', enrolledSource.sourceId from this tool's list operation, definition, and ownerInstruction containing only the exact original owner-authored text (exclude injected Slack references). update also needs ruleId and baseRevision; pause/resume/delete need ruleId, baseRevision and ownerInstruction. list takes only operation:'list'; get also takes ruleId. Omit irrelevant fields. Do not invent identity or source IDs.";
+export const SLACK_RULE_ARGUMENT_GUIDANCE = "Invalid Slack rule arguments. definition must be a nested object with trigger, cadence, focus and language. cadence is {kind:'immediate'} or {kind:'coalesce',seconds:10..3600}. preview needs the enrolled sourceId, definition and exact ownerInstruction. An edit also needs ruleId and baseRevision. confirm or cancel_draft needs draftId and the exact owner decision as ownerInstruction. Omit irrelevant fields.";
