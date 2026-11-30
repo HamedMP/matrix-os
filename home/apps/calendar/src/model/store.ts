@@ -165,7 +165,15 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
   const schedule = createScheduleActions(ctx, persistence);
   const writeLog = createWriteLog();
-  const writes = createWriteActions(ctx, { log: writeLog, onProposalUsed: (id) => schedule.proposalUsed(id) });
+  const writes = createWriteActions(ctx, {
+    log: writeLog,
+    onProposalUsed: (id) => schedule.proposalUsed(id),
+    // A series changes meetings the cache never held: every range is read again before it counts as complete.
+    onSeriesChanged: () => {
+      ctx.set((current) => ({ ...current, cache: markStale(current.cache) }));
+      void loadEvents({ force: true });
+    },
+  });
 
   function savePreferences(): void {
     const snapshot = state.preferences;

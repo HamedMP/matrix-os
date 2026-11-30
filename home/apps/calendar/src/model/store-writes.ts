@@ -206,7 +206,7 @@ export interface WriteActions {
   clearMutationError(): void;
 }
 
-export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; onProposalUsed(proposalId: string): void }): WriteActions {
+export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void }): WriteActions {
   async function createFromDraft(options: InviteOptions): Promise<boolean> {
     const state = ctx.get();
     const draftState = state.draft;
@@ -231,6 +231,8 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
       settle(ctx, hooks.log, write, { confirmed: created });
       ctx.set((current) => (current.draft?.draft === draft ? { ...current, draft: null } : current));
       if (draftState.proposalId) hooks.onProposalUsed(draftState.proposalId);
+      // The provider returns one event for a new series; its other meetings load with the ranges read again.
+      if (draft.recurrence) hooks.onSeriesChanged();
       return true;
     } catch (error: unknown) {
       const message = ctx.report("create event", error);
@@ -261,6 +263,8 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
     try {
       const updated = await connection.provider.updateEvent(eventId, changes, { sendInvites: options.sendInvites === true });
       settle(ctx, hooks.log, write, { confirmed: updated });
+      // A new repeat rule, or a move of a whole series, changes meetings the cache did not return.
+      if (changes.recurrence !== undefined || (updated.seriesId === undefined && previous.recurrenceText !== undefined)) hooks.onSeriesChanged();
       return true;
     } catch (error: unknown) {
       settle(ctx, hooks.log, write, { error: ctx.report("update event", error) });

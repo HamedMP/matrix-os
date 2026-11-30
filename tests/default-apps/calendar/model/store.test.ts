@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence, parsePreferences } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore, type CalendarStore } from "../../../../home/apps/calendar/src/model/store";
@@ -158,6 +158,28 @@ describe("calendar store: optimistic writes", () => {
     expect(await store.saveDraft({ sendInvites: false })).toBe(false);
     expect(store.getSnapshot().draft?.issues).toContain("end_not_after_start");
     expect(provider.callsTo("createEvent")).toHaveLength(0);
+  });
+
+  // Outcome: after a repeating meeting is created, every occurrence in loaded ranges shows and blocks time.
+  // Fault: only the single event createEvent returned is stored, so later occurrences stay hidden while the week reports ready.
+  it("reads the loaded ranges again after creating a repeating meeting", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    const reads = provider.callsTo("listEvents").length;
+    store.openDraftForGrid("2026-11-24", 13 * 60);
+    store.setDraftRecurrence({ freq: "daily", interval: 1 });
+    expect(await store.saveDraft({ sendInvites: false })).toBe(true);
+    await vi.waitFor(() => expect(provider.callsTo("listEvents").length).toBeGreaterThan(reads));
+  });
+
+  it("does not read again after creating a single meeting", async () => {
+    const { store, provider } = setup();
+    await store.init();
+    const reads = provider.callsTo("listEvents").length;
+    store.openDraftForGrid("2026-11-24", 13 * 60);
+    expect(await store.saveDraft({ sendInvites: false })).toBe(true);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(provider.callsTo("listEvents").length).toBe(reads);
   });
 
   it("blocks sending a series whose start was moved past its end date", async () => {
