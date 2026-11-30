@@ -60,9 +60,34 @@ export function createLinearAgentApi(options: { clientId: string; clientSecret: 
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? (() => new Date());
 
+  /** Reads at most `MAX_RESPONSE_BYTES`, cancelling the body as soon as it passes the limit. */
+  async function readCapped(response: Response): Promise<string> {
+    if (!response.body) return "";
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch((error: unknown) => console.warn("[factory-linear] body cancel failed", error instanceof Error ? error.name : "UnknownError"));
+        throw new LinearApiError("invalid");
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+
   async function read(response: Response): Promise<unknown> {
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_BYTES) throw new LinearApiError("invalid");
+    let text: string;
+    try {
+      text = await readCapped(response);
+    } catch (error) {
+      if (error instanceof LinearApiError) throw error;
+      console.warn("[factory-linear] body read failed", error instanceof Error ? error.name : "UnknownError");
+      throw new LinearApiError("unavailable");
+    }
     try {
       return JSON.parse(text);
     } catch (error) {
