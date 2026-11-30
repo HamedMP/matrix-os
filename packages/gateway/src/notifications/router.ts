@@ -72,8 +72,14 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   async function ingest(work?: Work) {
     if (work && "threadId" in work) {
       if (!threadSource) return;
+      // Capture exact candidates before reading thread state. A newer event
+      // recovered during this read has no evidence in this snapshot.
+      const candidates = await repository.readThreadResolutionCandidates(work.threadId, now());
       const { active, newEvents, resolveAll } = await threadSource.committed(work.threadId, work.refs, now());
-      await repository.resolveThread(work.threadId, active.map(event => event.ref), now(), resolveAll);
+      const activeRefs = new Set(active.map(event => event.ref)); // At most the thread store's 500 retained events.
+      const resolved = candidates.filter(event => resolveAll
+        || (!isTerminalNotification(event.kind) && !activeRefs.has(event.source_ref)));
+      await repository.resolveThread(work.threadId, resolved.map(event => event.id), now());
       for (const event of newEvents) {
         if (!enabled()) return;
         const dueAt = isTerminalNotification(event.kind) ? event.createdAt.getTime() : undefined;

@@ -159,6 +159,47 @@ describe("standalone thread notification delivery", () => {
     expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
   });
 
+  it("resolves the old request without cancelling a new request concurrently journaled by recovery", async () => {
+    const router = await start();
+    const { snapshot: { thread } } = await createThread("codex", "req_old_to_resolve");
+    await router.flush();
+    const originalHistory = threadStore.notificationHistory.bind(threadStore);
+    let captured = false;
+    let release!: () => void;
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(threadStore, "notificationHistory").mockImplementation(async (owner, query) => {
+      const records = await originalHistory(owner, query);
+      if ("threadId" in query && !captured) {
+        captured = true;
+        await resume;
+      }
+      return records;
+    });
+    try {
+      await threadStore.submitApproval(principal, thread.id, "appr_fixture", { decision: "approve", clientRequestId: "req_first_answer" });
+      await vi.waitFor(() => expect(captured).toBe(true));
+      await threadStore.ingestProviderEvents(principal, thread.id, { events: [AgentThreadEventSchema.parse({
+        type: "approval.requested", eventId: "evt_second_approval", threadId: thread.id, occurredAt: new Date(now).toISOString(),
+        approval: { approvalId: "appr_second", threadId: thread.id, title: "Test second approval", safeDescription: "Review next step",
+          risk: "low", actionKind: "command", allowedDecisions: ["approve"], correlationId: "corr_second" },
+      })] });
+      await router.reconcile();
+      expect(await db.selectFrom("notification_events").select("state").where("source_ref", "=", "evt_second_approval").execute())
+        .toEqual([{ state: "open" }]);
+    } finally {
+      release();
+      await router.flush();
+    }
+    const rows = await db.selectFrom("notification_events").select(["id", "source_ref", "state"]).execute();
+    const second = rows.find(row => row.source_ref === "evt_second_approval");
+    expect(second?.state).toBe("open");
+    expect(rows.find(row => row !== second)?.state).toBe("resolved");
+    now += 15_000;
+    await router.tick();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0].data.notificationId).toBe(second?.id);
+  });
+
   it.each([true, false])("applies the owner's question switch, preview, sound and Time Sensitive settings (%s)", async question => {
     const preferences = await runtime.legacy.preferences.load(principal);
     await runtime.legacy.preferences.save(principal, { ...preferences, events: { ...preferences.events, question },

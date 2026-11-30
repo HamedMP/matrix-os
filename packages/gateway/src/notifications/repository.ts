@@ -23,13 +23,18 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
       }).onConflict(conflict => conflict.columns(["owner_id", "dedupe_key"]).doNothing()).returning("id").executeTakeFirst();
       return !!inserted;
     },
-    async resolveThread(threadId: string, pendingRefs: string[], now: number, allKinds = false) {
-      let query = db.updateTable("notification_events").set({ state: "resolved", resolved_at: new Date(now), claim_token: null })
+    async readThreadResolutionCandidates(threadId: string, now: number) {
+      return db.selectFrom("notification_events").select(["id", "kind", "source_ref"])
         .where("owner_id", "=", ownerId).where("thread_id", "=", threadId).where("source", "=", "coding_agent")
-        .where("state", "in", ["open", "sending", "pushed"]).where("expires_at", ">", new Date(now));
-      if (!allKinds) query = query.where("kind", "in", ["approval", "question"]);
-      if (pendingRefs.length) query = query.where("source_ref", "not in", pendingRefs);
-      await query.execute();
+        .where("state", "in", ["open", "sending", "pushed"]).where("expires_at", ">", new Date(now))
+        .orderBy("created_at").orderBy("id").limit(500).execute();
+    },
+    async resolveThread(threadId: string, eventIds: string[], now: number) {
+      if (!eventIds.length) return;
+      await db.updateTable("notification_events").set({ state: "resolved", resolved_at: new Date(now), claim_token: null })
+        .where("owner_id", "=", ownerId).where("thread_id", "=", threadId).where("source", "=", "coding_agent")
+        .where("id", "in", eventIds).where("state", "in", ["open", "sending", "pushed"])
+        .where("expires_at", ">", new Date(now)).execute();
     },
     async claim(now: number): Promise<NotificationEvent[]> {
       return db.transaction().execute(async trx => {
