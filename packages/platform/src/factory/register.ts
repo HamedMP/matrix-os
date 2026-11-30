@@ -55,7 +55,7 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
 
   const delivery = config.relay
     ? createFactoryMachineDelivery({
-        platformSecret: config.relay.platformSecret, substrates: deps.substrates, loadMachine: (id) => getFactoryMachineById(deps.db, id),
+        db: deps.db, platformSecret: config.relay.platformSecret, substrates: deps.substrates, loadMachine: (id) => getFactoryMachineById(deps.db, id),
         ...(deps.fetchUpstream ? { fetchUpstream: deps.fetchUpstream } : {}),
       })
     : null;
