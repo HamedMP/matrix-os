@@ -160,6 +160,7 @@ export function createFactoryProvisioningRoutes(deps: FactoryProvisioningDeps): 
       const parsed = FactoryComputerRequestSchema.safeParse(raw);
       if (!parsed.success) return c.json(factoryErrorBody("invalid_request"), 400);
       const request = parsed.data;
+      if (request.accessSource === "matrix_ai") return c.json(factoryErrorBody("provisioning_refused"), 409); // Funded issuance refuses factory computers until ENG-622 wires them.
 
       const prior = await findFactoryComputerRequest(deps.db, owner, request.clientRequestId);
       if (prior) return c.json(answer(await getFactoryMachineById(deps.db, prior.machineId), prior, true), 200);

@@ -84,12 +84,11 @@ describe("access source recorded at hire", () => {
   }
 
   // Fault: provisioning or recovery cannot tell a Matrix AI hire from an own-login hire, or a stray value is accepted.
-  it("stores the hire's access source for the host config, defaulting to own login", async () => {
+  it("refuses a Matrix AI hire (funded issuance does not accept factory computers yet) and stores own login", async () => {
     const { db: database, hire } = await setup();
-    const funded = await hire({ clientRequestId: "hire-ada-0001", employeeName: "Ada", accessSource: "matrix_ai" });
+    expect(await hire({ clientRequestId: "hire-ada-0001", employeeName: "Ada", accessSource: "matrix_ai" })).toEqual({ error: { code: "provisioning_refused" } });
     const own = await hire({ clientRequestId: "hire-lin-0001", employeeName: "Lin" });
     const machine = (machineId: string) => ({ machineId, provisioningClass: "factory" });
-    expect(await factoryHostConfigInput(database, machine(funded.machineId))).toEqual({ factoryAccessSource: "matrix_ai" });
     expect(await factoryHostConfigInput(database, machine(own.machineId))).toEqual({ factoryAccessSource: "own_login" });
     // Unknown factory machines fall back to no funded token; other classes need no lookup.
     expect(await factoryHostConfigInput(database, machine("00000000-0000-4000-8000-000000009999"))).toEqual({ factoryAccessSource: "own_login" });
