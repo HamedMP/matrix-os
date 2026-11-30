@@ -85,6 +85,7 @@
   background: var(--ct-hue-soft); color: var(--ct-hue-ink); font-size: calc(var(--ct-size) * 0.38); font-weight: 600; letter-spacing: 0; overflow: visible; }
 .ct-avatar__dots { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; color: var(--ct-hue); }
 .ct-avatar__initials { position: relative; }
+.ct-avatar__img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .ct-avatar[data-ring]::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--ct-ring, transparent); }
 .ct-avatar[data-presence="working"] { --ct-ring: var(--ct-info); }
 .ct-avatar[data-presence="idle"] { --ct-ring: var(--ct-success); }
