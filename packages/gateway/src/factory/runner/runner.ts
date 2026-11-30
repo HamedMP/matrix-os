@@ -175,7 +175,6 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
         "employee.status.request": status,
       };
     },
-
     localRoutes() {
       return createFactoryLocalRoutes({
         active,
@@ -189,7 +188,6 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
         log,
       });
     },
-
     async reconcileOnStart() {
       let reattached = 0;
       let failed = 0;
@@ -213,14 +211,11 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
       void sweepWorktrees();
       return { reattached, failed };
     },
-
     sweepWorktrees,
-
     async idle() {
       while (running.size > 0) await Promise.allSettled([...running.values()].map((entry) => entry.done));
       await inbox.flush();
     },
-
     async close() {
       closed = true;
       clearInterval(sweepTimer);
