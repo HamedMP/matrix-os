@@ -17,7 +17,7 @@ import type { TaskAutomationRule, TaskAutomationRules } from "../../project-task
 import type { RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { factoryEmployeeIds } from "./claims.js";
+import { isFactoryEmployee } from "./claims.js";
 import { cancelActiveStage, finishRun, isActiveRun, loadDefinition } from "./run-ops.js";
 import type { FactoryCard, FactoryMoveRule } from "./types.js";
 
@@ -61,11 +61,13 @@ export function decideCardChange(
 }
 
 export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEngine, ship?: { pollRun(run: RunRow): Promise<void> }) {
-  /** The factory's employees, loaded only for an employee assignee; unknown when the definition is unavailable. */
+  /** The employee assignee when it holds a factory role (checked directly); unknown when the definition is unavailable. */
   async function employeesOf(run: RunRow, card: FactoryCard | null): Promise<ReadonlySet<string> | undefined> {
-    if (!card || parseFactoryAssignee(card.assignee)?.kind !== "employee") return undefined;
+    const assignee = parseFactoryAssignee(card?.assignee);
+    if (assignee?.kind !== "employee") return undefined;
     const def = await loadDefinition(ctx, run);
-    return def ? new Set(await factoryEmployeeIds(ctx, def)) : undefined;
+    if (!def) return undefined;
+    return new Set((await isFactoryEmployee(ctx, def, assignee.employeeId)) ? [assignee.employeeId] : []);
   }
 
   /** Apply the rules to one active run; returns the decision taken. */
