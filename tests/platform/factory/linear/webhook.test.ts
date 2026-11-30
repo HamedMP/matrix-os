@@ -74,6 +74,29 @@ describe("Linear webhook normalization", () => {
     expect(parseLinearWebhook({ type: "Comment", action: "create", organizationId: ORG, webhookTimestamp: NOW, data: {} }, { now }))
       .toEqual({ ok: false, reason: "invalid" });
   });
+  it("bounds the JSON-escaped size, so control characters cannot push the relayed message past the relay limit", () => {
+    const escaped = sessionCreated(NOW);
+    (escaped.agentSession.issue as { description: string }).description = "\u0001".repeat(40_000);
+    escaped.agentSession.comment.body = "\u0001".repeat(20_000);
+    const parsed = parseLinearWebhook(escaped, { now });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const jsonBytes = (value: string) => Buffer.byteLength(JSON.stringify(value), "utf8") - 2;
+    expect(jsonBytes(parsed.event.payload.issue.description)).toBeLessThanOrEqual(16 * 1024);
+    expect(jsonBytes(parsed.event.payload.issue.description)).toBeGreaterThan(16 * 1024 - 6);
+    expect(jsonBytes(parsed.event.payload.body)).toBeLessThanOrEqual(8 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(parsed.event.payload), "utf8")).toBeLessThan(32 * 1024);
+  });
+
+  it("never splits a surrogate pair when cutting", () => {
+    const emoji = sessionCreated(NOW);
+    emoji.agentSession.comment.body = "a" + "\u{1F600}".repeat(4_000);
+    const parsed = parseLinearWebhook(emoji, { now });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.event.payload.body.isWellFormed()).toBe(true);
+    expect(Buffer.byteLength(parsed.event.payload.body, "utf8")).toBeLessThanOrEqual(8 * 1024);
+  });
 });
 
 describe("token sealing", () => {
