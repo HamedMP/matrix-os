@@ -27,6 +27,7 @@ Web and Electron pass their existing event source to `useRoutineOrigin`. A succe
 | Explicit browser approval review initially returns 404, 429 or 503 | Show the existing actionable error and refresh control; do not leave the named review loading indefinitely. |
 | Previously observed scheduled task/approval becomes unavailable | Keep explicit schedule-state feedback and prevent stale approval actions. |
 | Decision outcome is uncertain | Preserve uncertainty; reconcile the same interaction without blindly repeating its mutation. |
+| Event-triggered read hits a temporary server or network failure | Keep the refresh pending with exponential backoff from five to sixty seconds. A successful read, permanent failure, or scope change stops the retry. |
 | Read returns 429 | Wait for cooldown, then make a recovery read without waiting for another event. |
 | Scope changes during an in-flight request | Ignore the old response and expose no old private data. |
 

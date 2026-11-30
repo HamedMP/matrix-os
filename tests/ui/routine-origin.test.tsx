@@ -89,6 +89,36 @@ it("retains an approval event received in flight and makes one recovery read aft
  } finally { cleanup(); vi.useRealTimers(); }
 });
 
+it("recovers the first approval after a transient source failure without another event", async () => {
+ vi.useFakeTimers();
+ try {
+  const get = vi.fn().mockResolvedValueOnce({ ...view(), pending: [], sourceEvents: true })
+   .mockRejectedValueOnce({ httpStatus: 503 }).mockRejectedValueOnce({ category: "offline" })
+   .mockResolvedValue({ ...view(), sourceEvents: true });
+  const client = { get, resolve: vi.fn() };
+  let invalidate!: (event: CanonicalChatInvalidation) => void;
+  const events = { subscribe: (listener: typeof invalidate) => { invalidate = listener; return { dispose() {} }; } };
+  const { result } = renderHook(() => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, events }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => {
+   invalidate({ type: "chat.changed", chatId: "chat_source", cursor: 1, revision: 1, eventType: "interaction.requested" });
+   await vi.advanceTimersByTimeAsync(4_999);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(result.current.error).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(get).toHaveBeenCalledTimes(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+  expect(get).toHaveBeenCalledTimes(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(get).toHaveBeenCalledTimes(4);
+  expect(result.current.view?.pending[0]?.anchorMessageId).toBe("msg_source");
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(4);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+
 it("retains the older Gateway fallback when the event-aware timeline is rejected", async () => {
  vi.useFakeTimers();
  try {

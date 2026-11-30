@@ -35,7 +35,8 @@ it("uses the existing Web Chat stream to show and update the first approval in i
   let sink!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({ start(controller) { sink = controller; } });
   const open = vi.fn(() => new Response(stream, { headers: { "Content-Type": "text/event-stream" } }));
-  const read = vi.fn(() => Response.json(view));
+  let temporarilyUnavailable = false;
+  const read = vi.fn(() => temporarilyUnavailable ? Response.json({}, { status: 503 }) : Response.json(view));
   const fetcher = vi.fn(async (input: string | URL | Request) => {
     const path = new URL(String(input), "https://matrix.test");
     if (path.pathname === "/api/chats/events") return open();
@@ -74,7 +75,12 @@ it("uses the existing Web Chat stream to show and update the first approval in i
     });
     expect(read).toHaveBeenCalledTimes(1);
     view = { ...view, pending: [approval] };
-    await act(async () => { publish("interaction.requested", 1); await vi.advanceTimersByTimeAsync(5_000); });
+    temporarilyUnavailable = true;
+    await act(async () => { publish("interaction.requested", 1); await vi.advanceTimersByTimeAsync(100); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Approve schedule" })).toBeNull();
+    temporarilyUnavailable = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     const card = screen.getByRole("region", { name: "Schedule Event stream schedule" });
     expect(within(card).getByRole("button", { name: "Approve schedule" })).toBeTruthy();
     expect(card.compareDocumentPosition(screen.getByText("A later conversation")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -83,7 +89,7 @@ it("uses the existing Web Chat stream to show and update the first approval in i
     await act(async () => { publish("interaction.resolved", 2); await vi.advanceTimersByTimeAsync(10_000); });
     expect(within(card).getByText("Approved", { exact: true })).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Approve schedule" })).toBeNull();
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(4);
     expect(open).toHaveBeenCalledTimes(1);
   } finally { events.dispose(); }
 });

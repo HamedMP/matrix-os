@@ -16,6 +16,7 @@ const READ_SPACING_MS = 5_000;
 // The Gateway read quota has a one-minute window. Even explicit refresh must
 // wait for that window after 429 rather than repeatedly consuming the quota.
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
+type ReadKind = "poll" | "event" | "refresh" | "reconcile";
 type ReadBudget = Pick<Scope, "client" | "chatId" | "identity"> & { nextReadAt: number; retryAt: number };
 type Session = {
   scope: Scope;
@@ -26,7 +27,8 @@ type Session = {
   reading: boolean;
   knownSchedule: boolean;
   readRequested: boolean;
-  read?: () => void;
+  read?: (kind: "event" | "poll") => void;
+  retryDelayMs: number;
   trailingRead?: ReturnType<typeof setTimeout>;
   legacyPoll?: ReturnType<typeof setInterval>;
 };
@@ -43,8 +45,14 @@ function drainRequestedRead(session: Session) {
     return;
   }
   session.trailingRead = undefined;
-  session.readRequested = false;
-  session.read();
+  session.read("event");
+}
+
+function isTransientReadFailure(error: unknown, status: number | null): boolean {
+  if (status !== null) return status === 408 || status === 500 || status === 502 || status === 503 || status === 504;
+  return error instanceof TypeError || error instanceof DOMException && error.name === "TimeoutError"
+    || Boolean(error && typeof error === "object" && "category" in error &&
+      (error.category === "offline" || error.category === "timeout"));
 }
 
 function affectsRoutineOrigin(event: CanonicalChatInvalidation, chatId: string): boolean {
@@ -75,7 +83,7 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
       ? previous : { client: scope.client, chatId: scope.chatId, identity: scope.identity, nextReadAt: 0, retryAt: 0 };
     budget.current = timing;
     const session: Session = { scope, budget: timing, controller: new AbortController(), status: empty, sequence: 0, reading: false,
-      knownSchedule: scope.requiredReview, readRequested: false };
+      knownSchedule: scope.requiredReview, readRequested: false, retryDelayMs: 0 };
     current.current = session;
     return () => {
       current.current = null;
@@ -89,7 +97,7 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
     session.status = { ...session.status, ...patch };
     setStored({ scope: session.scope, status: session.status });
   }, []);
-  const load = useCallback(async (kind: "poll" | "refresh" | "reconcile" = "poll") => {
+  const load = useCallback(async (kind: ReadKind = "poll") => {
     const session = current.current;
     if (!session || session.scope !== scope || !client || !chatId || !eligible) return;
     if (kind !== "reconcile" && (session.reading || session.status.pending)) return;
@@ -101,7 +109,11 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
       }
       return;
     }
-    if (kind === "poll" && now < session.budget.nextReadAt) return;
+    if ((kind === "event" || kind === "poll") && now < session.budget.nextReadAt) return;
+    const revalidating = kind === "event" || kind === "reconcile" || session.readRequested;
+    session.readRequested = false;
+    clearTimeout(session.trailingRead);
+    session.trailingRead = undefined;
     session.budget.nextReadAt = now + READ_SPACING_MS;
     const sequence = ++session.sequence;
     session.reading = true;
@@ -112,10 +124,11 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
         item.sourceChatId !== chatId || !isRoutineOriginApproval(item.interaction)) ||
         view.history?.some(item => item.interaction.status === "pending")) throw new Error(ROUTINE_ORIGIN_ERROR);
       if (current.current === session && sequence === session.sequence) {
+        session.retryDelayMs = 0;
         // Older Gateways do not mirror all approval events. Preserve delivery on
         // mixed versions once the client has successfully negotiated their GET.
         if (events && !view.sourceEvents && session.legacyPoll === undefined) {
-          session.legacyPoll = setInterval(() => session.read?.(), READ_SPACING_MS);
+          session.legacyPoll = setInterval(() => session.read?.("poll"), READ_SPACING_MS);
         }
         session.knownSchedule ||= Boolean(view.pending.length || view.history?.length || view.deliveries.length || view.deliveryPending || view.hasMore);
         const pin = session.status.uncertain;
@@ -125,13 +138,20 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
       }
     } catch (error: unknown) {
       if (!session.controller.signal.aborted && sequence === session.sequence) {
-        if (safeHttpStatus(error) === 429) {
+        const status = safeHttpStatus(error);
+        const eventDriven = Boolean(events && session.legacyPoll === undefined);
+        if (status === 429) {
           session.budget.retryAt = Date.now() + RATE_LIMIT_COOLDOWN_MS;
-          if (events && session.legacyPoll === undefined) session.readRequested = true;
+          if (eventDriven) session.readRequested = true;
+        } else if (eventDriven && revalidating && isTransientReadFailure(error, status)) {
+          // The event still needs reconciliation even if the API briefly fails.
+          session.retryDelayMs = Math.min(RATE_LIMIT_COOLDOWN_MS, Math.max(READ_SPACING_MS, 2 * session.retryDelayMs));
+          session.budget.nextReadAt = Date.now() + session.retryDelayMs;
+          session.readRequested = true;
         }
         // The source endpoint comes online separately on older Computers.
         // A missing endpoint cannot clear an unresolved decision or a prior view.
-        if (safeHttpStatus(error) === 404 && !session.knownSchedule && !session.status.view && !session.status.uncertain) return;
+        if (status === 404 && !session.knownSchedule && !session.status.view && !session.status.uncertain) return;
         console.warn("[routine-origin] Read unavailable", error instanceof Error ? error.name : "UnknownError");
         // Every private Chat probes this endpoint, including Chats with no
         // schedules. Probe failure alone must not add scheduling UI to them.
@@ -147,13 +167,13 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
   useEffect(() => {
     const session = current.current;
     if (!session || session.scope !== scope || !eligible || !client || !chatId) return;
-    session.read = () => void load();
+    session.read = (kind) => void load(kind);
     const subscription = events?.subscribe((event) => {
       if (!affectsRoutineOrigin(event, chatId)) return;
       session.readRequested = true;
       drainRequestedRead(session);
     });
-    if (!events) session.legacyPoll = setInterval(session.read, READ_SPACING_MS);
+    if (!events) session.legacyPoll = setInterval(session.read, READ_SPACING_MS, "poll");
     void load("refresh");
     return () => subscription?.dispose();
   }, [load, eligible, client, chatId, events, scope]);
