@@ -115,6 +115,18 @@ describe("card chat factory mode", () => {
     expect(stored.every((message) => message.deliveries.chat === "delivered")).toBe(true);
   });
 
+  it("commits a chat message only together with its live update event", async () => {
+    await setup();
+    const failing = vi.spyOn(ChatRepository.prototype, "appendOutboxEvent").mockRejectedValueOnce(new Error("outbox down"));
+    const wrapped = mode.wrapOrchestrator(original);
+    await expect(wrapped.admitTurn(principal, owner, CHAT_ID, turn("req_turn00004", "hi"))).rejects.toMatchObject({ safeError: { safeMessage: FACTORY_CHAT_NOT_DELIVERED } });
+    expect(await chatTexts()).toEqual([]);
+    failing.mockRestore();
+    await expect(wrapped.admitTurn(principal, owner, CHAT_ID, turn("req_turn00004", "hi"))).rejects.toMatchObject({ safeError: { safeMessage: FACTORY_MODE_NOTICE } });
+    expect(await chatTexts()).toEqual([["user", "hi"]]);
+    expect(outboxEvents).toContainEqual(expect.objectContaining({ chatId: CHAT_ID, eventType: "chat.updated" }));
+  });
+
   it("labels a non-member's chat message and never applies their command", async () => {
     await setup();
     const wrapped = mode.wrapOrchestrator(original);
