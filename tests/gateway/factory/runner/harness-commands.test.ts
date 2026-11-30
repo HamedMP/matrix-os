@@ -10,7 +10,6 @@ import {
 import { createTerminalTemplates } from "../../../../packages/gateway/src/terminal-agent/templates.js";
 
 const run = promisify(execFile);
-
 describe("factory command mode", () => {
   it("uses full-auto only on factory computers, interactive in local test mode, and refuses elsewhere", () => {
     expect(resolveFactoryCommandMode({ provisioningClass: "factory", localMode: false })).toBe("full_auto");
@@ -22,7 +21,6 @@ describe("factory command mode", () => {
       expect.objectContaining({ code: "full_auto_refused" }),
     );
   });
-
   it("adds full-auto flags only in full-auto mode and leaves the default model to the harness", () => {
     expect(buildHarnessArgv("claude", "default", "full_auto")).toEqual(["claude", "--dangerously-skip-permissions"]);
     expect(buildHarnessArgv("claude", "claude-opus-5", "interactive")).toEqual(["claude", "--model", "claude-opus-5"]);
@@ -31,7 +29,6 @@ describe("factory command mode", () => {
     expect(() => buildHarnessArgv("claude", "a; rm -rf /", "interactive")).toThrow(expect.objectContaining({ code: "invalid_request" }));
   });
 });
-
 describe("stage command", () => {
   it("quotes every word so the shell runs exactly the harness with the stage identity", async () => {
     const command = buildStageCommand({
@@ -46,19 +43,16 @@ describe("stage command", () => {
     const { stdout } = await run("sh", ["-c", probe]);
     expect(stdout.split("\n").filter(Boolean)).toEqual(["--dangerously-skip-permissions", "--model", "opus[1m]"]);
   });
-
   it("refuses ids and paths that are not validated", () => {
     expect(() => buildStageCommand({ harness: "pi", model: null, mode: "interactive", stageRunId: "stg_$(id)", stageDir: "/x" })).toThrow();
     expect(() => buildStageCommand({ harness: "pi", model: null, mode: "interactive", stageRunId: "stg_abcdef123456", stageDir: "relative" })).toThrow();
     expect(shellQuote("a'b")).toBe("'a'\\''b'");
   });
 });
-
 describe("derived template", () => {
   let home: string;
   beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "factory-template-")); });
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
-
   it("is a terminal template the terminal agents can load, owner-only", async () => {
     const command = buildStageCommand({ harness: "codex", model: null, mode: "interactive", stageRunId: "stg_abcdef123456", stageDir: `${home}/s` });
     const path = await writeFactoryTemplate(home, "engineer", renderFactoryTemplate({ roleId: "engineer", roleName: "Engineer", command }));

@@ -47,7 +47,6 @@ describe("PR limits gate", () => {
     expect(await fx.store.getRun(run.id)).toMatchObject({ pr_number: 77 });
     expect(lastDispatch(fx)).toMatchObject({ stageKind: "review" });
   });
-
   it("reworks into a smaller change when the answer is not an approval", async () => {
     const { run } = await overLimit();
     const question = (await fx.store.listQuestions(run.id, { openOnly: true })).find((row) => row.kind === "approve")!;
@@ -56,7 +55,6 @@ describe("PR limits gate", () => {
     expect(approvedPrOpen(lastDispatch(fx))).toBeNull();
   });
 });
-
 describe("dispatch thread digest", () => {
   // Fault detected: the digest written to thread.md printed raw non-member bodies in the member line format.
   it("labels and defuses non-member messages exactly like typed messages", async () => {

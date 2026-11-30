@@ -5,17 +5,14 @@ import { branchSlug, createFactoryGit, factoryBranchName, type GitRunner } from 
 import { agentCommit, createBareRemote, git } from "./git-fixture.js";
 
 const RUN = "run_abcdef123456";
-
 describe("factory git", () => {
   let fx: Awaited<ReturnType<typeof createBareRemote>>;
   beforeEach(async () => { fx = await createBareRemote(); });
   afterEach(async () => { await fx.destroy(); });
-
   it("names branches from the run and a safe slug of the title", () => {
     expect(factoryBranchName(RUN, "Fix login: `$(rm -rf /)` & more!")).toBe("factory/run_abcdef123456-fix-login-rm-rf-more");
     expect(branchSlug("!!!")).toBe("change");
   });
-
   it("creates the run worktree from the base, keeps stage files out of git, and pushes with a lease", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "Add toggle", branch: null, baseRef: "main" });
@@ -31,7 +28,6 @@ describe("factory git", () => {
     await factoryGit.push({ path: prepared.path, branch: prepared.branch, expectedRemoteSha: null });
     expect(await git(fx.remote, "rev-parse", prepared.branch)).toBe(await factoryGit.headSha(prepared.path));
   });
-
   it("reuses the existing branch's remote head and refuses a push when the remote moved", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const first = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "x", branch: null, baseRef: "main" });
@@ -50,14 +46,12 @@ describe("factory git", () => {
     await agentCommit(first.path, "c.txt", "3");
     await expect(factoryGit.push({ path: first.path, branch: first.branch, expectedRemoteSha: pushed })).rejects.toThrow("git push failed");
   });
-
   it("flags changes under .github/workflows", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "ci", branch: null, baseRef: "main" });
     await agentCommit(prepared.path, ".github/workflows/ci.yml", "on: push\n");
     expect((await factoryGit.diffStats(prepared.path, "main")).touchesWorkflows).toBe(true);
   });
-
   it("passes the token only through the environment of the git process", async () => {
     const calls: Array<{ args: string[]; env: Record<string, string> }> = [];
     const runGit: GitRunner = async (args, options) => {
@@ -72,7 +66,6 @@ describe("factory git", () => {
     expect(push.args).toContain("--force-with-lease=refs/heads/factory/run_abcdef123456-x:");
     expect(push.env.GIT_TERMINAL_PROMPT).toBe("0");
   });
-
   it("removes a run's worktree", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "x", branch: null, baseRef: "main" });

@@ -29,7 +29,6 @@ function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: stri
 }
 
 const base = { ref: REF, maxTurns: 2, stallMinutes: 15, maxStageMinutes: 120, pollMs: 1_000 };
-
 describe("stage monitor", () => {
   it("completes only when done is called", async () => {
     const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
@@ -37,7 +36,6 @@ describe("stage monitor", () => {
     monitor.complete({ summary: "ok" });
     expect(await monitor.outcome).toEqual({ kind: "done", result: { summary: "ok" } });
   });
-
   it("nudges after 20 s idle up to maxTurns, then fails invalid_output", async () => {
     const tab = fakeTab(() => ({ status: "idle", screen: "$" }));
     const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
@@ -46,7 +44,6 @@ describe("stage monitor", () => {
     // Two nudges, each after 20 s idle, then a third idle window fails.
     expect(tab.time()).toBeGreaterThanOrEqual(3 * IDLE_NUDGE_AFTER_MS);
   });
-
   it("does not nudge an agent that is working, and stalls when output stops for stallMinutes", async () => {
     const tab = fakeTab((t) => ({ status: "working", screen: t < 60_000 ? `line ${t}` : "frozen" }));
     const monitor = startStageMonitor({ ...base, stallMinutes: 2, terminal: tab.terminal, ...tab.clock });
@@ -55,14 +52,12 @@ describe("stage monitor", () => {
     expect(tab.interrupts()).toBe(1);
     expect(tab.time()).toBeGreaterThanOrEqual(60_000 + 2 * 60_000);
   });
-
   it("fails budget_exceeded past the stage time budget", async () => {
     const tab = fakeTab((t) => ({ status: "working", screen: `tick ${t}` }));
     const monitor = startStageMonitor({ ...base, maxStageMinutes: 1, terminal: tab.terminal, ...tab.clock });
     expect(await monitor.outcome).toMatchObject({ kind: "failed", code: "budget_exceeded" });
     expect(tab.interrupts()).toBe(1);
   });
-
   it("pauses nudges and stall detection while a question is open", async () => {
     const tab = fakeTab(() => ({ status: "idle", screen: "$" }));
     const monitor = startStageMonitor({ ...base, maxStageMinutes: 5, terminal: tab.terminal, ...tab.clock });
@@ -70,19 +65,16 @@ describe("stage monitor", () => {
     expect(await monitor.outcome).toMatchObject({ code: "budget_exceeded" });
     expect(tab.sent).toEqual([]);
   });
-
   it("fails invalid_output when the tab ends without done", async () => {
     const tab = fakeTab((t) => ({ status: t > 3_000 ? "exited" : "working", screen: `x${t}` }));
     const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
     expect(await monitor.outcome).toEqual({ kind: "failed", code: "invalid_output", retryable: false });
   });
 });
-
 describe("stage result", () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "factory-result-")); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
-
   it("validates result.json per output and reports fixed problems", async () => {
     expect(await readStageResult(dir, "commits")).toEqual({ ok: false, problems: ["result.json is missing"] });
     await writeFile(join(dir, "result.json"), "{not json");
@@ -98,7 +90,6 @@ describe("stage result", () => {
     await writeFile(join(dir, "result.json"), JSON.stringify({ reply: "On it", action: "merge" }));
     expect((await readStageResult(dir, "respond")).ok).toBe(false);
   });
-
   it("refuses oversize and symlinked result files", async () => {
     await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x".repeat(40 * 1024) }));
     expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json is over 32 KiB"] });
