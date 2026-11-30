@@ -30,12 +30,16 @@ import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./runtime-aut
 /** Linked-account calls per main computer per hour (page loads plus a few fixes). */
 export const FACTORY_LINKED_ACCOUNT_CALLS_PER_HOUR = 240;
 const SMALL_BODY = 4 * 1024;
+/** Owner membership checks in flight per listing (each may reconcile one organization upstream). */
+const CURRENT_MEMBER_CHECKS = 4;
 
 export interface LinkedPersonRecord {
   actorId: string;
   displayName: string | null;
   /** Used here only (Linear match); never returned. */
   email: string | null;
+  /** The owner's current organizations this person is an active member of (Slack link check); never returned. */
+  organizationIds: readonly string[];
 }
 
 export interface FactoryLinkedAccountsDeps {
@@ -43,8 +47,8 @@ export interface FactoryLinkedAccountsDeps {
   platformSecret: string;
   /** The owner and the active members of the owner's organizations (≤ FACTORY_LINKED_ACTORS_LIMIT). */
   people(ownerId: string): Promise<LinkedPersonRecord[]>;
-  /** Actors among these with a Slack link in the owner's organizations; null when Slack is not configured. */
-  slackLinked: ((input: { ownerId: string; actorIds: readonly string[] }) => Promise<ReadonlySet<string>>) | null;
+  /** Actors among these with a Slack link in one of their own `organizationIds`; null when Slack is not configured. */
+  slackLinked: ((input: { ownerId: string; people: ReadonlyArray<Pick<LinkedPersonRecord, "actorId" | "organizationIds">> }) => Promise<ReadonlySet<string>>) | null;
   linear: LinearPeople | null;
   github: { permission(source: FactoryGithubSource, author: { login: string }): Promise<GithubRepoPermission | null> } | null;
   findRepo(repo: string): Promise<FactoryGithubSource | undefined>;
@@ -105,11 +109,10 @@ export function createFactoryLinkedAccountRoutes(deps: FactoryLinkedAccountsDeps
       seen.add(person.actorId);
       people.push(person);
     }
-    const actorIds = people.map((person) => person.actorId);
     let slack: ReadonlySet<string> = new Set();
     if (deps.slackLinked) {
       try {
-        slack = await deps.slackLinked({ ownerId: caller.ownerId, actorIds });
+        slack = await deps.slackLinked({ ownerId: caller.ownerId, people });
       } catch (error) {
         log(`Slack link lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
       }
@@ -157,29 +160,45 @@ export function createFactoryLinkedAccountRoutes(deps: FactoryLinkedAccountsDeps
 
 /**
  * The owner and the active members of the owner's organizations, owner first,
- * deduplicated and capped. Profile fields come from the organization projection.
+ * deduplicated and capped. Only organizations the owner is still a current
+ * member of are read (the freshness check the organization routes use), so a
+ * removed owner whose removal webhook is late cannot read the roster. Each
+ * person carries the checked organizations they were listed in. Profile fields
+ * come from the organization projection.
  */
 export function createOrganizationPeopleDirectory(ports: {
   listOrganizationIds(ownerId: string): Promise<string[]>;
+  isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
   listMembers(organizationId: string, page: { limit: number; afterActorId?: string }): Promise<{
     members: Array<{ actorId: string; displayName: string | null; email: string | null }>; nextActorId?: string;
   }>;
   ownerEmail(ownerId: string): Promise<string | null>;
 }): (ownerId: string) => Promise<LinkedPersonRecord[]> {
   return async (ownerId) => {
-    const byActor = new Map<string, LinkedPersonRecord>();
-    for (const organizationId of (await ports.listOrganizationIds(ownerId)).slice(0, 100)) {
+    const stored = (await ports.listOrganizationIds(ownerId)).slice(0, 100);
+    const current: boolean[] = new Array(stored.length).fill(false);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(CURRENT_MEMBER_CHECKS, stored.length) }, async () => {
+      while (next < stored.length) {
+        const index = next++;
+        current[index] = await ports.isCurrentMember({ organizationId: stored[index]!, actorId: ownerId });
+      }
+    }));
+    const byActor = new Map<string, { actorId: string; displayName: string | null; email: string | null; organizationIds: string[] }>();
+    for (const organizationId of stored.filter((_, index) => current[index])) {
       let after: string | undefined;
       do {
         const page = await ports.listMembers(organizationId, { limit: 100, ...(after ? { afterActorId: after } : {}) });
         for (const member of page.members) {
-          if (!byActor.has(member.actorId)) byActor.set(member.actorId, { actorId: member.actorId, displayName: member.displayName, email: member.email });
+          const known = byActor.get(member.actorId);
+          if (known) known.organizationIds.push(organizationId);
+          else byActor.set(member.actorId, { actorId: member.actorId, displayName: member.displayName, email: member.email, organizationIds: [organizationId] });
         }
         after = page.nextActorId;
       } while (after && byActor.size < FACTORY_LINKED_ACTORS_LIMIT + 1);
       if (byActor.size > FACTORY_LINKED_ACTORS_LIMIT) break;
     }
-    const owner = byActor.get(ownerId) ?? { actorId: ownerId, displayName: null, email: null };
+    const owner = byActor.get(ownerId) ?? { actorId: ownerId, displayName: null, email: null, organizationIds: [] };
     byActor.delete(ownerId);
     if (!owner.email) owner.email = await ports.ownerEmail(ownerId);
     return [owner, ...byActor.values()].slice(0, FACTORY_LINKED_ACTORS_LIMIT);
