@@ -2,15 +2,16 @@
  * Always listening (spec 2730): board change signals schedule a reconcile soon
  * (debounced), and a tick runs every `listen.reconcileSeconds` (the smallest of
  * the served factories, 10 s to 5 min). Each tick: expire questions, reconcile
- * active runs with their cards and budgets, repair idle runs, resend due
+ * active runs with their cards and budgets, resend undelivered answers, repair idle runs, resend due
  * dispatch retries, dispatch queued stages, then claim eligible cards. Ship gates are polled every 2 minutes.
  * Ticks never overlap; timers are cleared on stop.
  */
 import type { RunRow } from "../store/repository.js";
+import { redeliverAnswers } from "./answers.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { factoryErrorCopy } from "@matrix-os/contracts/factory";
-import { cancelActiveStage, isActiveRun, note, patchRun } from "./run-ops.js";
+import { cancelActiveStage, isActiveRun, isActiveStage, note, patchRun } from "./run-ops.js";
 import { SHIP_POLL_MS } from "./ship.js";
 import { repairIdleRun } from "./startup.js";
 import type { FactoryBoardEvents } from "./types.js";
@@ -42,16 +43,31 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
   let stopped = true;
   let ticks = 0;
 
-  /** Expired questions (72 h) stop the waiting stage and park the run for a person: `/retry` continues. */
+  /**
+   * Expired questions (72 h) stop the waiting stage and park the run for a
+   * person: `/retry` continues. A question only times out its own stage: one
+   * left over from a cancelled stage (a /pause, then /resume) never touches the
+   * stage that replaced it, and a paused run stays paused.
+   */
   async function expireQuestions(): Promise<void> {
     for (const question of await ctx.store.expireQuestions()) {
-      const run = await ctx.store.getRun(question.run_id);
-      if (!run || !isActiveRun(run)) continue;
-      await cancelActiveStage(ctx, run, "human_timeout");
-      const parked = await patchRun(ctx, run.id, (row) => (isActiveRun(row) ? {
-        patch: { status: "waiting_human", failureCode: "human_timeout" }, event: { type: "question.expired", data: { questionId: question.id } },
-      } : null));
-      if (parked) await note(ctx, parked, factoryErrorCopy("human_timeout"));
+      await ctx.runLock(question.run_id, async () => {
+        const run = await ctx.store.getRun(question.run_id);
+        if (!run || !isActiveRun(run) || run.status === "paused") return;
+        const active = await ctx.store.activeStageRunForRun(run.id);
+        if (question.stage_run_id) {
+          const owner = await ctx.store.getStageRun(question.stage_run_id);
+          const ownerLive = owner ? isActiveStage(owner) : false;
+          // A finished owner is a PR-limits approval: the run itself waits on it, unless another stage moved on.
+          if (owner && !ownerLive && owner.status !== "finished") return;
+          if (active && active.id !== question.stage_run_id) return;
+        }
+        await cancelActiveStage(ctx, run, "human_timeout");
+        const parked = await patchRun(ctx, run.id, (row) => (isActiveRun(row) && row.status !== "paused" ? {
+          patch: { status: "waiting_human", failureCode: "human_timeout" }, event: { type: "question.expired", data: { questionId: question.id } },
+        } : null));
+        if (parked) await note(ctx, parked, factoryErrorCopy("human_timeout"));
+      });
     }
   }
 
@@ -66,6 +82,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
           const current = await ctx.store.getRun(run.id);
           if (!current || !isActiveRun(current)) return;
           if (await engine.checkBudgets(current.id)) return;
+          await redeliverAnswers(ctx, engine, current);
           await repairIdleRun(ctx, engine, current, REPAIR_GRACE_MS);
         });
       } catch (error) {
