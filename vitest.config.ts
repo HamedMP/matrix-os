@@ -103,6 +103,8 @@ export default defineConfig({
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/project-tasks": path.resolve(__dirname, "packages/contracts/src/project-tasks.ts"),
+      "@matrix-os/contracts/factory/client": path.resolve(__dirname, "packages/contracts/src/factory/client.ts"),
+      "@matrix-os/contracts/factory": path.resolve(__dirname, "packages/contracts/src/factory/index.ts"),
       "@matrix-os/contracts": path.resolve(__dirname, "packages/contracts/src/index.ts"),
       "@matrix-os/observability/postgres": path.resolve(__dirname, "packages/observability/src/postgres.ts"),
       "@matrix-os/observability/client": path.resolve(
