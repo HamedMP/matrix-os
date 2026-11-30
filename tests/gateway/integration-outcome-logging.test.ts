@@ -46,4 +46,14 @@ describe('integration outcome diagnostics exclude provider and request data', ()
     const response = await app.request('/rate'); expect(response.status).toBe(429); expect(response.headers.get('Retry-After')).toBe('17');
     expect(log).not.toHaveBeenCalled(); expect(await response.text()).not.toContain(secret);
   });
+  it('maps a provider precondition failure to a generic conflict without provider text', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const changed = Object.assign(sdkError(), { statusCode: 412 });
+    const app = new Hono(); app.get('/', c => integrationActionFailure(c, changed, secret, secret));
+    const response = await app.request('/');
+    expect(response.status).toBe(412);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'This item changed. Reload it and try again.', code: 'conflict' });
+    expect(text).not.toContain(secret); expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+  });
 });

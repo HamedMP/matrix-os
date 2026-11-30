@@ -19,6 +19,7 @@ const failures = {
   denied: { error: "App integration access denied" },
   invalid: { error: "Invalid integration request" },
   unavailable: { error: "App integrations are unavailable" },
+  conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
 } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
@@ -97,6 +98,7 @@ export function createAppCapabilityRoutes(options: Options): Hono {
           error: "Mailbox history expired. Run a bounded resync before continuing.",
           code: "gmail_history_expired", resync_required: true,
         }, 409);
+        if (error.code === "conflict") return context.json(failures.conflict, 412);
         const status = error.code === "ambiguous" ? 409 : error.code === "missing" ? 404
           : error.code === "denied" ? 403 : error.code === "invalid" ? 400 : 503;
         return context.json(failures[error.code], status);

@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, readFile, writeFile, mkdir, stat, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fetchWithWakeRetry } from "../cli/output.js";
+import { stagingPathIn } from "../lib/temp-files.js";
 
 const MULTIPART_COMPLETE_TIMEOUT_MS = 60_000;
 
@@ -28,6 +29,12 @@ export interface GatewayClient {
 export interface DownloadFileOptions {
   expectedSize?: number;
   maxBytes?: number;
+  /**
+   * `localPath` is a fresh staging path the caller will move into place
+   * itself: the body is written straight to it (created exclusively), with
+   * no second temporary file. It is removed if the download fails.
+   */
+  freshTarget?: boolean;
 }
 
 export class AuthRejectedError extends Error {
@@ -280,7 +287,7 @@ export async function downloadFile(
     throw err;
   }
   await mkdir(dirname(localPath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${localPath}.matrixos-${randomUUID()}.tmp`;
+  const tmpPath = options.freshTarget ? localPath : stagingPathIn(dirname(localPath));
   try {
     const { size, hash } = await writeResponseBodyToTempFile(res, tmpPath, options);
     if (options.expectedSize !== undefined && size !== options.expectedSize) {
@@ -289,6 +296,7 @@ export async function downloadFile(
     if (expectedHash && hash !== expectedHash) {
       throw new Error("Downloaded content hash did not match expected hash");
     }
+    if (options.freshTarget) return;
     try {
       const localStat = await lstat(localPath);
       if (localStat.isSymbolicLink()) {

@@ -19,6 +19,8 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 
 /** Every platform flag key. Add a key here to adopt a new flag. Values never carry secrets or limits. */
 export const PLATFORM_FEATURE_FLAGS = {
+  /** Gates Bedrock preferences and routing for the installed owner cohort. */
+  fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
   freeTierEnabled: 'free-tier-enabled',
   /** Gates the idle sleeper's suspends; scheduled wakes keep running (ENG-520 P6). */

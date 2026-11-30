@@ -112,6 +112,10 @@ export async function executeIntegrationAction(opts: {
     const api = actionDef.directApi;
     const url = typeof api.url === "function" ? api.url(params ?? {}) : api.url;
     const accountId = connection.pipedream_account_id;
+    const ifMatch = api.ifMatch?.(params ?? {});
+    const headers = api.staticHeaders || ifMatch
+      ? { ...api.staticHeaders, ...(ifMatch ? { "If-Match": ifMatch } : {}) }
+      : undefined;
 
     switch (api.method) {
       case "GET":
@@ -121,7 +125,7 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
+            ...(headers ? { headers } : {}),
           }, ...control),
         };
       case "DELETE":
@@ -131,7 +135,7 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
+            ...(headers ? { headers } : {}),
           }, ...control),
         };
       case "POST":
@@ -141,7 +145,7 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
+            ...(headers ? { headers } : {}),
           }, ...control),
         };
       case "PUT":
@@ -151,7 +155,7 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
+            ...(headers ? { headers } : {}),
           }, ...control),
         };
       case "PATCH":
@@ -161,7 +165,7 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
+            ...(headers ? { headers } : {}),
           }, ...control),
         };
       default: {

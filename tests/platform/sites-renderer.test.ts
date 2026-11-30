@@ -258,3 +258,33 @@ it('keeps Clerk signed in and offers retry when synchronous viewer revocation fa
   expect(button.disabled).toBe(false);
  }finally{dom.window.close()}
 });
+it('gives public pages link-preview tags with an escaped title and an absolute preview image', () => {
+ const preview = { ...site, title: 'Advent "24" <doors>', description: 'Learn & build', url: 'https://matrix.page/advent' };
+ const image = `https://matrix.page/${site.id}/assets/${site.activeVersion}/og-image.png`;
+ const dom = new JSDOM(sitePage(preview, { image }));
+ try {
+  const meta = (key: string) => dom.window.document.querySelector(`meta[property="${key}"], meta[name="${key}"]`)?.getAttribute('content');
+  expect(meta('og:title')).toBe('Advent "24" <doors>');
+  expect(meta('og:description')).toBe('Learn & build');
+  expect(meta('og:url')).toBe('https://matrix.page/advent');
+  expect(meta('og:type')).toBe('website');
+  expect(meta('og:image')).toBe(image);
+  expect(meta('twitter:card')).toBe('summary_large_image');
+  expect(meta('twitter:image')).toBe(image);
+  expect(dom.window.document.head.querySelectorAll('script')).toHaveLength(0);
+ } finally { dom.window.close(); }
+});
+it('omits the preview image when the site ships none, and keeps private pages out of link previews', () => {
+ const plain = new JSDOM(sitePage({ ...site, title: 'Launch' }));
+ try {
+  const doc = plain.window.document;
+  expect(doc.querySelector('meta[property="og:title"]')?.getAttribute('content')).toBe('Launch');
+  expect(doc.querySelector('meta[property="og:image"]')).toBeNull();
+  expect(doc.querySelector('meta[name="twitter:card"]')?.getAttribute('content')).toBe('summary');
+ } finally { plain.window.close(); }
+ for (const accessMode of ['private_email', 'private_link'] as const) {
+  const html = sitePage({ ...site, accessMode, title: 'Secret plans' }, { image: 'https://matrix.page/x.png' });
+  expect(html).not.toContain('og:');
+  expect(html).not.toContain('twitter:');
+ }
+});
