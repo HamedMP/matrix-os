@@ -6,13 +6,25 @@
  * 24 h TTL; a restart loses only the binding, and the next Linear prompt or
  * comment on the issue binds it again.
  */
+import type { ReceiveMessageInput } from "../../threads/types.js";
+
+export type QueuedLinearMessage = Omit<ReceiveMessageInput, "threadId">;
+
 export interface PendingLinearLink {
   organizationId: string;
   sessionId: string | null;
   issueIdentifier: string;
+  /** Prompts, comments and stops that arrived before the run's thread existed; replayed into it (at most 20). */
+  queued?: QueuedLinearMessage[];
 }
 
 const MAX_ENTRIES = 1024;
+const MAX_QUEUED = 20;
+
+/** Hands a pending link's queued messages to the run's thread; the thread stores each once per source id. */
+export async function replayQueued(link: PendingLinearLink, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<void> {
+  for (const message of link.queued ?? []) await receive({ ...message, threadId });
+}
 const TTL_MS = 24 * 60 * 60 * 1000;
 
 export class PendingLinearLinks {
@@ -21,8 +33,9 @@ export class PendingLinearLinks {
   constructor(private readonly now: () => number = Date.now) {}
 
   set(taskId: string, link: PendingLinearLink): void {
+    const queued = this.peek(taskId)?.queued;
     this.entries.delete(taskId);
-    this.entries.set(taskId, { link, at: this.now() });
+    this.entries.set(taskId, { link: queued ? { ...link, queued } : link, at: this.now() });
     while (this.entries.size > MAX_ENTRIES) {
       const oldest = this.entries.keys().next().value;
       if (oldest === undefined) break;
@@ -39,6 +52,14 @@ export class PendingLinearLinks {
       return null;
     }
     return entry.link;
+  }
+
+  /** Keeps `message` for the run `taskId` will start; false when nothing is pending or the queue is full. */
+  queue(taskId: string, message: QueuedLinearMessage): boolean {
+    const link = this.peek(taskId);
+    if (!link || (link.queued?.length ?? 0) >= MAX_QUEUED) return false;
+    if (!link.queued?.some((queued) => queued.sourceId === message.sourceId)) link.queued = [...(link.queued ?? []), message];
+    return true;
   }
 
   delete(taskId: string): void {
