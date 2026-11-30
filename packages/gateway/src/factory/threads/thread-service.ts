@@ -32,6 +32,9 @@ const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 /** Coordinator posts on threads that have no run (employee threads). */
 export const FACTORY_SYSTEM_AUTHOR = "system:factory";
+/** A member command stored but not yet applied (never delivered to an agent); `handled` once applied. */
+const COMMAND_UNAPPLIED = "typed" as const;
+const MAX_APPLYING_COMMANDS = 256;
 
 export interface FactoryThreadsOptions {
   store: FactoryRepository;
@@ -83,6 +86,8 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
   const inFlight = new Set<Promise<void>>();
   /** (message, channel) deliveries being sent by this process; bounded by the in-flight cap plus one flush. */
   const sending = new Set<string>();
+  /** Member commands being applied by this process (bounded; past the cap a command is applied untracked). */
+  const applying = new Set<string>();
   let flushing: Promise<number> | null = null;
   let coordinator: ThreadCoordinatorPort | null = options.coordinator ?? null;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -229,6 +234,38 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     return null;
   }
 
+  /**
+   * Apply a stored member command, then mark it applied. A command whose apply
+   * was interrupted stays `COMMAND_UNAPPLIED` and runs again on a retry.
+   */
+  async function runCommand(thread: ThreadRow, message: MessageRow): Promise<ReceiveMessageResult> {
+    // A retry arriving while the first attempt is still applying is a duplicate, not a second apply.
+    if (applying.has(message.id)) return { ok: true, message, duplicate: true, handling: "duplicate", reply: null };
+    const parsed = parseFactoryCommand(message.body);
+    let reply: string | null = null;
+    if (applying.size < MAX_APPLYING_COMMANDS) applying.add(message.id);
+    try {
+      if (parsed) reply = await applyMemberCommand(commandContext, { thread, message, command: parsed.command, note: parsed.note, channel: message.channel as ThreadChannel });
+    } catch (error) {
+      if (!(error instanceof FactoryError)) throw error;
+      reply = factoryErrorCopy(error.code);
+    } finally {
+      applying.delete(message.id);
+    }
+    await store.setAgentDelivery([message.id], [COMMAND_UNAPPLIED], "handled");
+    if (reply) await post(thread, reply, { author: await systemAuthor(thread), replyToMessageId: message.id, sourceId: `command:${message.id}` });
+    return { ok: true, message: { ...message, agent_delivery: "handled" }, duplicate: false, handling: "command", reply };
+  }
+
+  /** A repeated message: a member command whose apply was interrupted runs now; anything else is a duplicate. */
+  async function resumeDuplicate(existing: MessageRow): Promise<ReceiveMessageResult> {
+    if (existing.command && existing.member && existing.agent_delivery === COMMAND_UNAPPLIED) {
+      const thread = await store.getThread(existing.thread_id);
+      if (thread) return runCommand(thread, existing);
+    }
+    return { ok: true, message: existing, duplicate: true, handling: "duplicate", reply: null };
+  }
+
   async function receive(input: ReceiveMessageInput): Promise<ReceiveMessageResult> {
     const body = input.body.trim();
     if (!body || utf8Bytes(body) > FACTORY_LIMITS.messageBytes) return { ok: false, code: "payload_too_large" };
@@ -236,7 +273,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     const thread = await resolveThread(input);
     if (!thread) return { ok: false, code: "not_found" };
     const existing = await store.findMessageBySource(input.channel, input.sourceId);
-    if (existing) return { ok: true, message: existing, duplicate: true, handling: "duplicate", reply: null };
+    if (existing) return resumeDuplicate(existing);
     if (await store.countMessagesSince(thread.id, new Date(now().getTime() - 60_000)) >= FACTORY_LIMITS.messagesPerMinutePerThread) {
       return { ok: false, code: "rate_limited" };
     }
@@ -250,19 +287,11 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     const context: ThreadDeliveryContext = { replyTo: null };
     const targets = await planTargets(draftRow({ ...base, command: parsed?.command ?? null }), thread, context);
     if (parsed) {
-      const { message, duplicate } = await store.transaction((tx) => appendWithDeliveries(tx, { ...base, command: parsed.command, agentDelivery: null }, targets));
-      if (duplicate) return { ok: true, message, duplicate: true, handling: "duplicate", reply: null };
+      const { message, duplicate } = await store.transaction((tx) => appendWithDeliveries(tx, { ...base, command: parsed.command, agentDelivery: COMMAND_UNAPPLIED }, targets));
+      if (duplicate) return resumeDuplicate(message);
       dispatch(message, thread, context, targets);
       publish(message);
-      let reply: string | null;
-      try {
-        reply = await applyMemberCommand(commandContext, { thread, message, command: parsed.command, note: parsed.note, channel: input.channel });
-      } catch (error) {
-        if (!(error instanceof FactoryError)) throw error;
-        reply = factoryErrorCopy(error.code);
-      }
-      if (reply) await post(thread, reply, { author: await systemAuthor(thread), replyToMessageId: message.id });
-      return { ok: true, message, duplicate: false, handling: "command", reply };
+      return runCommand(thread, message);
     }
 
     // A member's plain message may answer an open question; the answer and the message commit together.

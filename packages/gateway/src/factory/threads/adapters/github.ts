@@ -6,6 +6,7 @@
  * Agent replies to GitHub messages are posted back as PR comments by the app.
  * PR state and check changes are handed to the coordinator.
  */
+import { sql } from "kysely";
 import { z } from "zod/v4";
 import {
   FACTORY_LIMITS, GithubRepoSchema, utf8Bytes, type FactoryRelayMessageOf, type FactoryGithubTokenPurpose,
@@ -163,9 +164,15 @@ export function createGithubThreadIntake(options: GithubIntakeOptions) {
   // Configuration, not request data: a handful of app logins, capped.
   const appLogins = new Set(options.appLogins.slice(0, 16).map((login) => login.toLowerCase()));
 
-  /** The newest run on this repo's PR. */
+  /**
+   * The newest run on this repo's PR. PR numbers repeat across repositories, so
+   * runs are narrowed to this repo's PR URL before the limit; the factory's repo decides.
+   */
   async function runForPr(repo: string, prNumber: number): Promise<RunRow | null> {
-    const rows = await db.selectFrom("factory_runs").selectAll().where("pr_number", "=", prNumber).orderBy("created_at", "desc").limit(10).execute();
+    const prPath = `%/${repo.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)}/pull/${prNumber}`;
+    const rows = await db.selectFrom("factory_runs").selectAll().where("pr_number", "=", prNumber)
+      .where((eb) => eb.or([eb(sql<string>`lower(pr_url)`, "like", prPath), eb("pr_url", "is", null)]))
+      .orderBy("created_at", "desc").limit(10).execute();
     for (const row of rows) {
       const factory = await registry.getFactory(row.factory_id, row.factory_version);
       if (factory && factory.definition.repo.toLowerCase() === repo.toLowerCase()) return row;

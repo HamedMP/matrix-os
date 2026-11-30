@@ -44,6 +44,7 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
     return { author: `employee:${stage.employee_id}`, authorName: employee?.name ?? null };
   }
 
+  /** The step's batch: delivery claims a new batch only after the previous one left `respond_queued`. */
   async function batchOf(thread: ThreadRow): Promise<MessageRow[]> {
     const rows = await store.listMessages(thread.id, { afterSeq: Math.max(0, Number(thread.next_seq) - 1 - 200), limit: 200 });
     return rows.filter((row) => row.agent_delivery === "respond_queued").slice(-BATCH_LIMIT);

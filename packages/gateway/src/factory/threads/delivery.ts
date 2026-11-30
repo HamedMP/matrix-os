@@ -131,6 +131,11 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
   }
 
   async function respond(thread: ThreadRow, run: RunRow | null, employee: EmployeeRow, pending: MessageRow[]): Promise<DeliveryResult> {
+    // One claimed batch per thread: the next is claimed only after the previous step settled its own
+    // (a finished step frees the employee before it settles), so a step only ever settles what it was sent.
+    const unsettled = await options.db?.selectFrom("factory_thread_messages").select("id").where("thread_id", "=", thread.id)
+      .where("agent_delivery", "=", "respond_queued").limit(1).executeTakeFirst();
+    if (unsettled) return { state: "held", reason: "in_flight" };
     // Context first: nothing is claimed until the step can be dispatched.
     const context = await options.respondContext.build({ thread, run, employee });
     if (!context) return { state: "held", reason: "no_context" };
