@@ -72,9 +72,14 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB): FactoryGithubR
           .where("repo_key", "=", repoKey).executeTakeFirst();
         if (existing) {
           if (existing.owner_clerk_user_id !== input.ownerClerkUserId) return { kind: "taken" as const };
+          // A reinstalled app answers with a new installation; keep the verified one so tokens work again.
+          if (Number(existing.installation_id) !== input.installationId) {
+            await links(trx).updateTable("factory_github_repo_links").set({ installation_id: input.installationId })
+              .where("owner_clerk_user_id", "=", input.ownerClerkUserId).where("repo_key", "=", repoKey).execute();
+          }
           return {
             kind: "linked" as const, duplicate: true,
-            link: { repo: existing.repo, installationId: Number(existing.installation_id), createdAt: iso(existing.created_at) },
+            link: { repo: existing.repo, installationId: input.installationId, createdAt: iso(existing.created_at) },
           };
         }
         const count = await links(trx).selectFrom("factory_github_repo_links").select(sql<string>`count(*)`.as("count"))
