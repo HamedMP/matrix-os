@@ -6,6 +6,7 @@ import { createIntegrationRoutes } from "../integrations/routes.js";
 import { discoverComponentKeys } from "../integrations/registry.js";
 import type { ServerMessage } from "../server/types.js";
 import { getOptionalRequestPrincipal, readPrincipalRuntimeConfig } from "../request-principal.js";
+import { isFactoryComputerEnv } from "../server/factory-integration-guard.js";
 
 export interface PlatformIntegrationServices {
   db: PlatformDb | null;
@@ -29,6 +30,8 @@ export async function initializePlatformIntegrations(
   const absent: PlatformIntegrationServices = {
     db: null, client: null, routes: null, resolveUserId: null,
   };
+  // Spec 2730: factory computers never get integrations.
+  if (isFactoryComputerEnv(env)) return absent;
   if (!env.PLATFORM_DATABASE_URL || !env.PIPEDREAM_CLIENT_ID
     || !env.PIPEDREAM_CLIENT_SECRET || !env.PIPEDREAM_PROJECT_ID) {
     return absent;
