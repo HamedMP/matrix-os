@@ -48,10 +48,13 @@ let delivered: CanonicalChatMessage | undefined;
 let reconnectCursor: string | undefined;
 let replayGap = false;
 const streams = new Set<ServerResponse>();
+let streamConnections = 0;
 const reads: { at: number; status: number; timeline: string | null }[] = [];
 let cursor = 0;
 let detailReads = 0;
 let rateLimited = false;
+let truncateNextOriginResponse = false;
+let truncatedOriginResponses = 0;
 let app: ElectronApplication | undefined;
 let page: Page | undefined;
 let base: StubGateway | undefined;
@@ -81,7 +84,11 @@ const server = createServer((req, res) => {
     res.write(frame({ type: "chat.stream.attached" })
       + (replayGap && reconnectCursor ? frame({ type: "chat.replay.gap", reason: "cursor_unavailable" }) : "")
       + frame({ type: "chat.replay.end", nextCursor: cursor }));
-    streams.add(res); res.on("close", () => streams.delete(res)); return;
+    streamConnections++;
+    streams.add(res);
+    const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), 15_000);
+    res.on("close", () => { clearInterval(heartbeat); streams.delete(res); });
+    return;
   }
   if (url.pathname === "/api/chat-agents") return json(ChatAgentListResponseSchema.parse({ enabled: true, agents: [] }));
   if (url.pathname === `/api/chats/${chatId}/bot`) return json(BotDirectChatResponseSchema.parse({ agentId: null }));
@@ -100,6 +107,15 @@ const server = createServer((req, res) => {
   if (req.method === "GET" && url.pathname === `/api/chats/${chatId}/routine-origin`) {
     reads.push({ at: Date.now(), status: rateLimited ? 429 : 200, timeline: url.searchParams.get("timeline") });
     if (rateLimited) return json({ code: "unavailable", message: "This task request is unavailable." }, 429);
+    if (truncateNextOriginResponse) {
+      truncateNextOriginResponse = false;
+      const body = JSON.stringify(RoutineChatOriginViewSchema.parse(originView));
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      // Let the client receive the headers and first bytes, then cut the body.
+      res.write(body.slice(0, 16));
+      setTimeout(() => { truncatedOriginResponses++; res.destroy(); }, 250);
+      return;
+    }
     return json(RoutineChatOriginViewSchema.parse(originView));
   }
   if (!base) return json({}, 503);
@@ -193,11 +209,19 @@ suite("routine source reliability in actual Electron Chat", () => {
     rateLimited = false;
   }, 25_000);
 
-  it("discovers the first approval, reconciles a reconnect gap, and inserts the streamed result by time", async () => {
+  it("recovers the first approval after a truncated response, then reconciles a reconnect gap and streamed result", async () => {
+    await expect.poll(() => reads.length).toBeGreaterThan(0);
+    await expect.poll(() => streams.size).toBeGreaterThan(0);
     originView = { ...originView, pending: [approval] };
+    const beforeApproval = reads.length;
+    const connectionsBefore = streamConnections;
+    truncateNextOriginResponse = true;
     publish("interaction.requested");
+    await expect.poll(() => truncatedOriginResponses, { timeout: 65_000 }).toBe(1);
     const card = page!.getByRole("region", { name: `Schedule ${approvalName}` });
-    await card.waitFor({ timeout: 65_000 });
+    await card.waitFor({ timeout: 9_000 });
+    expect(reads).toHaveLength(beforeApproval + 2);
+    expect(streamConnections).toBe(connectionsBefore);
     await page!.screenshot({ path: join(evidence!.path, "electron-approval-original-turn.png") });
 
     originView = { ...originView, pending: [], history: [
@@ -227,6 +251,7 @@ suite("routine source reliability in actual Electron Chat", () => {
     await writeFile(join(evidence!.path, "electron-request-summary.json"), JSON.stringify({
       fixture: "Actual Electron renderer with schema-validated synthetic HTTP/SSE Gateway; no provider invocation",
       requests: reads,
+      truncatedOriginResponses,
     }, null, 2));
   }, 95_000);
 });

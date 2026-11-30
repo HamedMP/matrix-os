@@ -172,7 +172,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       return (await response.json()) as T;
     } catch (err: unknown) {
-      throw new AppError("server", { cause: err });
+      // Fetch may succeed at the headers and still fail while the body is read.
+      throw new AppError(classifyTransportError(err), { cause: err });
     }
   }
 

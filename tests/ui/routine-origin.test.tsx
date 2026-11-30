@@ -137,6 +137,31 @@ it("retains the older Gateway fallback when the event-aware timeline is rejected
  } finally { cleanup(); vi.useRealTimers(); }
 });
 
+it("recovers legacy polling when the first downgraded read fails after negotiation", async () => {
+ vi.useFakeTimers();
+ try {
+  const readLegacy = vi.fn().mockRejectedValueOnce({ httpStatus: 503 })
+   .mockResolvedValueOnce({ ...view(), pending: [] }).mockResolvedValue(view());
+  const request = vi.fn(async (path: string) => {
+   if (path.endsWith("timeline=3")) throw { httpStatus: 400 };
+   return readLegacy();
+  });
+  const client = createRoutineOriginClient(request);
+  const events = { subscribe: () => ({ dispose() {} }) };
+  const { result } = renderHook(() => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, events }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+  expect(readLegacy).toHaveBeenCalledTimes(1);
+  expect(result.current.error).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current.view?.pending).toEqual([]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(result.current.view?.pending[0]?.anchorMessageId).toBe("msg_source");
+  expect(request.mock.calls.map(([path]) => path.split("?").at(-1))).toEqual([
+   "timeline=3", "timeline=2", "timeline=2", "timeline=2",
+  ]);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+
 it("coalesces rapid Chat revisions without restarting the five-second source poll", async () => {
  vi.useFakeTimers();
  try {

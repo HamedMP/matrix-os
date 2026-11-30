@@ -16,7 +16,7 @@ const READ_SPACING_MS = 5_000;
 // The Gateway read quota has a one-minute window. Even explicit refresh must
 // wait for that window after 429 rather than repeatedly consuming the quota.
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
-type ReadKind = "poll" | "event" | "refresh" | "reconcile";
+type ReadKind = "initial" | "poll" | "event" | "refresh" | "reconcile";
 type ReadBudget = Pick<Scope, "client" | "chatId" | "identity"> & { nextReadAt: number; retryAt: number };
 type Session = {
   scope: Scope;
@@ -110,7 +110,7 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
       return;
     }
     if ((kind === "event" || kind === "poll") && now < session.budget.nextReadAt) return;
-    const revalidating = kind === "event" || kind === "reconcile" || session.readRequested;
+    const retryWhenTransient = kind === "initial" || kind === "event" || kind === "reconcile" || session.readRequested;
     session.readRequested = false;
     clearTimeout(session.trailingRead);
     session.trailingRead = undefined;
@@ -143,8 +143,8 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
         if (status === 429) {
           session.budget.retryAt = Date.now() + RATE_LIMIT_COOLDOWN_MS;
           if (eventDriven) session.readRequested = true;
-        } else if (eventDriven && revalidating && isTransientReadFailure(error, status)) {
-          // The event still needs reconciliation even if the API briefly fails.
+        } else if (eventDriven && retryWhenTransient && isTransientReadFailure(error, status)) {
+          // Complete capability negotiation or reconcile the event after a temporary failure.
           session.retryDelayMs = Math.min(RATE_LIMIT_COOLDOWN_MS, Math.max(READ_SPACING_MS, 2 * session.retryDelayMs));
           session.budget.nextReadAt = Date.now() + session.retryDelayMs;
           session.readRequested = true;
@@ -174,7 +174,7 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
       drainRequestedRead(session);
     });
     if (!events) session.legacyPoll = setInterval(session.read, READ_SPACING_MS, "poll");
-    void load("refresh");
+    void load("initial");
     return () => subscription?.dispose();
   }, [load, eligible, client, chatId, events, scope]);
   useEffect(() => { if (!events) void load(); }, [load, revision, events]);
