@@ -1,4 +1,21 @@
 import { z } from "zod/v4";
+import { MatrixComputerHandleSchema } from "#contract-primitives";
+
+export const NotificationBadgeSchema = z.number().int().nonnegative();
+export const NotificationOpenPageSchema = z.object({
+  handle: MatrixComputerHandleSchema,
+  notifications: z.array(z.object({ id: z.uuid() }).strict()).max(100),
+  nextCursor: z.string().min(1).max(200).nullable(),
+  badge: NotificationBadgeSchema,
+}).strict();
+export const MAX_NOTIFICATION_DISMISS_IDS = 20;
+export const NotificationDismissDataSchema = z.object({
+  v: z.literal(1),
+  type: z.literal("dismiss"),
+  handle: MatrixComputerHandleSchema,
+  notificationIds: z.array(z.uuid()).min(1).max(MAX_NOTIFICATION_DISMISS_IDS),
+  badge: NotificationBadgeSchema,
+}).strict();
 
 /** Full replacement; revision is the base revision on PUT and the committed revision on GET. */
 export const NotificationPreferencesSchema = z.object({

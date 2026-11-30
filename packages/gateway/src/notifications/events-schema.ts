@@ -44,6 +44,10 @@ export async function addCodingAgentNotifications(trx: Transaction<NotificationD
 export interface NotificationAttemptsTable {
   id: string; event_id: string; channel: "expo_push"; device_id: string | null;
   outcome: "sent" | "failed"; created_at: Timestamp;
+  dismiss_after: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  dismiss_claim_token: ColumnType<string | null, string | null | undefined, string | null>;
+  dismiss_attempts: ColumnType<number, number | undefined, number>;
+  dismissed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export async function createAttentionTables(trx: Transaction<NotificationDatabase>): Promise<void> {

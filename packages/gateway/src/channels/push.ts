@@ -1,10 +1,11 @@
 import type { ChannelAdapter, ChannelConfig, ChannelMessage, ChannelReply } from "./types.js";
 import { z } from "zod/v4";
-import { MatrixComputerHandleSchema } from "@matrix-os/contracts";
+import { MatrixComputerHandleSchema, MAX_NOTIFICATION_DISMISS_IDS, NotificationBadgeSchema, NotificationDismissDataSchema } from "@matrix-os/contracts";
 import type { PushRegistrationStatus, PushTokenStore } from "../notifications/push-tokens.js";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { AttentionPushSchema, AttentionPhoneDataSchema, type AttentionPush } from "../notifications/copy.js";
 import type { PushDeliveryReceipts } from "../notifications/delivery-receipts.js";
+import type { NotificationDismissal } from "../notifications/dismissal-worker.js";
 import { NotificationDeferredError } from "../notifications/copy.js";
 import { createHash } from "node:crypto";
 
@@ -45,11 +46,13 @@ export interface PushAdapterOptions {
 }
 
 export interface PushAdapter extends ChannelAdapter {
-  sendAttention(notification: AttentionPush): Promise<void>;
+  sendAttention(notification: AttentionPush, badge?: number, canSend?: () => Promise<boolean>): Promise<void | false>;
+  sendDismiss(ownerId: string, deliveries: readonly NotificationDismissal[], badge: number): Promise<void>;
   registerToken(token: string, platform: string, ownerId: string, identity?: string): Promise<void>;
   registerLegacyToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
   refreshToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
   removeToken(token: string, ownerId: string, deliveryToken?: string): Promise<void>;
+  unregisterToken(identity: string, ownerId: string, deliveryToken?: string): Promise<void>;
   getRegistrationStatus(identity: string, ownerId: string): Promise<PushRegistrationStatus>;
   /** Deletes tokens unseen for the TTL. Runs hourly until `dispose()`. */
   sweepExpiredTokens(): Promise<number>;
@@ -69,6 +72,7 @@ const ExpoTicketsSchema = z.object({
     details: z.object({ error: z.string().optional() }).optional(),
   })).max(DEFAULT_MAX_FANOUT_TOKENS * 8),
 });
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
   if (!Number.isFinite(value) || value === undefined) return fallback;
@@ -115,6 +119,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
   const handle = resolvePushHandle(options.handle);
   const computerOwnerId = resolvePushOwner(options.ownerId);
   const sendTimestamps: number[] = [];
+  const dismissTimestamps: number[] = [];
   let messageHandler: (msg: ChannelMessage) => void = () => {};
   const now = options.now ?? (() => Date.now());
   const maxRegisteredTokens = clampInteger(options.maxRegisteredTokens, DEFAULT_MAX_REGISTERED_TOKENS, 1, 64);
@@ -150,13 +155,13 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
     : null;
   sweepTimer?.unref?.();
 
-  function isRateLimited(): boolean {
+  function isRateLimited(timestamps = sendTimestamps): boolean {
     const currentTime = now();
     const cutoff = currentTime - RATE_LIMIT_WINDOW_MS;
-    while (sendTimestamps.length > 0 && sendTimestamps[0] < cutoff) {
-      sendTimestamps.shift();
+    while (timestamps.length > 0 && timestamps[0] < cutoff) {
+      timestamps.shift();
     }
-    return sendTimestamps.length >= RATE_LIMIT_MAX;
+    return timestamps.length >= RATE_LIMIT_MAX;
   }
 
   async function removeUnregisteredDevices(store: PushTokenStore, sent: readonly string[], body: unknown): Promise<void> {
@@ -171,7 +176,17 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
     }
   }
 
-  async function sendPush(store: PushTokenStore, pushTokens: string[], body: string, data: Record<string, unknown>, attention?: AttentionPush): Promise<void> {
+  async function postExpo(messages: readonly object[]) {
+    return fetch(EXPO_PUSH_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(messages),
+      signal: AbortSignal.timeout(10_000),
+    });
+  }
+
+  async function sendPush(store: PushTokenStore, pushTokens: string[], body: string,
+    data: Record<string, unknown>, attention?: AttentionPush, badge?: number): Promise<void> {
     const messages = pushTokens.map((token) => ({
       to: token,
       title: "Matrix OS",
@@ -185,17 +200,10 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         collapseId: attention.kind === "reply_finished"
           ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.threadId) : attention.id,
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
+      ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
     }));
 
-    const res = await fetch(EXPO_PUSH_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(messages),
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await postExpo(messages);
 
     if (!res.ok) {
       if (attention) throw new Error("Push transport unavailable");
@@ -212,7 +220,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       if (!parsed.success || parsed.data.data.length !== pushTokens.length) throw new Error("Push transport unavailable");
       const accepted = pushTokens.filter((_, index) => parsed.data.data[index]!.status === "ok");
       // Persist known accepts before retrying any rejected device; tokens themselves never enter the journal.
-      await options.attentionReceipts?.remember(attention.id, attention.ownerId, accepted.map(token => createHash("sha256").update(token).digest("hex")));
+      await options.attentionReceipts?.remember(attention.id, attention.ownerId, accepted.map(tokenHash));
       if (parsed.data.data.some(ticket => ticket.status !== "ok" && ticket.details?.error !== "DeviceNotRegistered")) throw new Error("Push transport unavailable");
     }
   }
@@ -220,19 +228,46 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
   return {
     id: "push",
 
-    async sendAttention(input) {
+    async sendAttention(input, badge, canSend) {
       const notification = AttentionPushSchema.parse(input);
       const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, target: notification.target });
       if (computerOwnerId !== notification.ownerId) throw new Error("Push owner unavailable");
-      if (Date.parse(notification.expiresAt) <= now()) return;
+      if (Date.parse(notification.expiresAt) <= now()) return false;
       if (isRateLimited()) throw new NotificationDeferredError(sendTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
       const store = requireTokens();
       const delivered = await options.attentionReceipts?.delivered(notification.id, notification.ownerId) ?? [];
       const recipients = (await store.listRecent({ ownerId: notification.ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens }))
-        .filter(token => !delivered.includes(createHash("sha256").update(token).digest("hex")));
+        .filter(token => !delivered.includes(tokenHash(token)));
       if (!recipients.length) return;
+      if ((canSend && !await canSend()) || Date.parse(notification.expiresAt) <= now()) return false;
       sendTimestamps.push(now());
-      await sendPush(store, recipients, notification.body, data, notification);
+      await sendPush(store, recipients, notification.body, data, notification, badge);
+    },
+
+    async sendDismiss(ownerId, deliveries, badge) {
+      if (computerOwnerId !== ownerId || !handle) throw new Error("Push owner unavailable");
+      if (deliveries.length > MAX_NOTIFICATION_DISMISS_IDS) throw new Error("Push dismissal batch too large");
+      if (isRateLimited(dismissTimestamps)) throw new NotificationDeferredError(dismissTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
+      const store = requireTokens();
+      const recipients = await store.listRecent({ ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens });
+      const messages = recipients.flatMap(to => {
+        const hash = tokenHash(to);
+        const notificationIds = deliveries.filter(delivery => delivery.tokenHash === hash).map(delivery => delivery.notificationId);
+        if (!notificationIds.length) return [];
+        return [{ to, contentAvailable: true, priority: "normal", ttl: 120,
+          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, notificationIds, badge }) }];
+      });
+      if (!messages.length) return;
+      dismissTimestamps.push(now());
+      const response = await postExpo(messages);
+      if (!response.ok) throw new Error("Push transport unavailable");
+      const tickets: unknown = await response.json();
+      await removeUnregisteredDevices(store, messages.map(message => message.to), tickets);
+      const parsed = ExpoTicketsSchema.safeParse(tickets);
+      if (!parsed.success || parsed.data.data.length !== messages.length ||
+        parsed.data.data.some(ticket => ticket.status !== "ok" && ticket.details?.error !== "DeviceNotRegistered")) {
+        throw new Error("Push transport unavailable");
+      }
     },
 
     async registerToken(token: string, platform: string, ownerId: string, identity = token) {
@@ -249,6 +284,10 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
 
     async removeToken(token: string, ownerId: string, deliveryToken?: string) {
       await requireTokens().remove({ token, ownerId, ...(deliveryToken ? { deliveryToken } : {}), seenAt: new Date(now()) });
+    },
+
+    async unregisterToken(identity: string, ownerId: string, deliveryToken?: string) {
+      await requireTokens().unregister({ identity, ownerId, deliveryToken });
     },
 
     async getRegistrationStatus(identity: string, ownerId: string) {

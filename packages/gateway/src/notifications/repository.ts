@@ -5,6 +5,7 @@ import type { NotificationEventsTable } from "./events-schema.js";
 import type { AttentionRequest } from "./request-source.js";
 import type { CanonicalRunNotification } from "./run-source.js";
 import type { ThreadNotification } from "./thread-source.js";
+import { unresolvedNotificationPredicate } from "./event-status.js";
 
 export type NotificationEvent = Selectable<NotificationEventsTable>;
 export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification;
@@ -26,21 +27,21 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
     async readThreadResolutionCandidates(threadId: string, now: number) {
       return db.selectFrom("notification_events").select(["id", "kind", "source_ref"])
         .where("owner_id", "=", ownerId).where("thread_id", "=", threadId).where("source", "=", "coding_agent")
-        .where("state", "in", ["open", "sending", "pushed"]).where("expires_at", ">", new Date(now))
+        .where(unresolvedNotificationPredicate()).where("expires_at", ">", new Date(now))
         .orderBy("created_at").orderBy("id").limit(500).execute();
     },
     async resolveThread(threadId: string, eventIds: string[], now: number) {
       if (!eventIds.length) return;
       await db.updateTable("notification_events").set({ state: "resolved", resolved_at: new Date(now), claim_token: null })
         .where("owner_id", "=", ownerId).where("thread_id", "=", threadId).where("source", "=", "coding_agent")
-        .where("id", "in", eventIds).where("state", "in", ["open", "sending", "pushed"])
+        .where("id", "in", eventIds).where(unresolvedNotificationPredicate())
         .where("expires_at", ">", new Date(now)).execute();
     },
     async claim(now: number): Promise<NotificationEvent[]> {
       return db.transaction().execute(async trx => {
         await sql`SET LOCAL statement_timeout='5s'`.execute(trx);
         await trx.updateTable("notification_events").set({ state: "expired", resolved_at: new Date(now), claim_token: null })
-          .where("owner_id", "=", ownerId).where("state", "in", ["open", "sending", "pushed"])
+          .where("owner_id", "=", ownerId).where(unresolvedNotificationPredicate())
           .where("expires_at", "<=", new Date(now)).execute();
         await trx.updateTable("notification_events").set({ state: "open", claim_token: null, claimed_at: null })
           .where("owner_id", "=", ownerId).where("state", "=", "sending")

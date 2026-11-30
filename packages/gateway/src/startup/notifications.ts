@@ -4,6 +4,7 @@ import type { CodingAgentThreadStore } from "../coding-agents/thread-store.js";
 import type { NotificationPreferenceStore } from "../notifications/preferences-store.js";
 import type { NotificationDatabase } from "../notifications/schema.js";
 import { createNotificationRouter } from "../notifications/router.js";
+import { createExpoNotificationTransport } from "../notifications/expo-transport.js";
 
 export function initializeCanonicalNotifications(options: {
   db: Kysely<NotificationDatabase> | null; push: PushAdapter; preferences: NotificationPreferenceStore;
@@ -15,7 +16,7 @@ export function initializeCanonicalNotifications(options: {
   const router = createNotificationRouter({ db: options.db, ownerId,
     threads: options.threads,
     preferences: () => options.preferences.load({ userId: ownerId, source: "configured-container" }),
-    transport: { send: notification => options.push.sendAttention(notification) },
+    transport: createExpoNotificationTransport({ db: options.db, ownerId, push: options.push }),
     enabled: () => process.env.MATRIX_NOTIFICATIONS_ROUTER !== "off",
   });
   router.start();

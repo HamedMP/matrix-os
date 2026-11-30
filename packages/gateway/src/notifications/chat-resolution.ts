@@ -1,4 +1,5 @@
 import { sql, type Kysely } from "kysely";
+import { unresolvedNotificationPredicate } from "./event-status.js";
 import type { NotificationDatabase } from "./schema.js";
 
 /** Apply authoritative read and terminal request state even to an in-flight or already sent alert. */
@@ -8,7 +9,7 @@ export async function resolveChatNotifications(
   await sql`
     UPDATE notification_events n SET state='resolved', resolved_at=${new Date(now)}, claim_token=NULL
     WHERE n.owner_id=${ownerId} AND n.chat_id=${chatId}
-      AND n.state IN ('open','sending','pushed') AND n.expires_at>${new Date(now)}
+      AND ${unresolvedNotificationPredicate("n")} AND n.expires_at>${new Date(now)}
       AND (
         NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=n.chat_id AND c.owner_type='personal'
           AND c.owner_id=n.owner_id AND c.lifecycle='active')
