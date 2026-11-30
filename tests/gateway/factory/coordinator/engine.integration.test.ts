@@ -24,7 +24,6 @@ describe("stage engine", () => {
     await fx.hire("emp_lin000001", "lin", ["engineer"]);
     await fx.hire("emp_rex000001", "rex", ["reviewer"]);
   });
-
   // Fault detected: review findings were dropped, or a fix went to the reviewer instead of the fix role.
   it("runs review rounds through the fix role and continues to checks once clean", async () => {
     const run = await startCard();
@@ -51,7 +50,6 @@ describe("stage engine", () => {
     expect(checks.employeeId).toBe(fix.employeeId);
     expect((await fx.store.getRun(run.id))?.pr_number).toBe(3770);
   });
-
   // Fault detected: an endless review loop when findings never cleared.
   it("fails the run with review_rounds_exhausted after maxRounds", async () => {
     await fx.saveFactory(factoryYaml(fx.template, [["maxRounds: 3", "maxRounds: 2"]]));
@@ -64,7 +62,6 @@ describe("stage engine", () => {
     const ended = await fx.store.getRun(run.id);
     expect(ended).toMatchObject({ status: "failed", failure_code: "review_rounds_exhausted", outcome: "failed" });
   });
-
   // Fault detected: failing checks looped forever, or the log never reached the next implement.
   it("sends a checks failure back to implement at most maxTimes, then waits for a person", async () => {
     const run = await startCard();
@@ -83,7 +80,6 @@ describe("stage engine", () => {
     }
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", failure_code: "checks_failed" });
   });
-
   // Fault detected: a later checks stage spent its own onFailure budget on an earlier stage's failures.
   it("counts checks failures per checks stage", async () => {
     await fx.saveFactory(factoryYaml(fx.template, [[
@@ -103,7 +99,6 @@ describe("stage engine", () => {
     expect(lastDispatch(fx)).toMatchObject({ stageKind: "implement", prior: { kind: "checks_failed", result: { outputTail: "FAIL integration" } } });
     expect((await fx.store.getRun(run.id))?.status).toBe("running");
   });
-
   it("waits for CI when requireCi is set and follows the CI result", async () => {
     await fx.saveFactory(factoryYaml(fx.template).replace("requireCi: false", "requireCi: true"));
     const run = await startCard();
@@ -126,7 +121,6 @@ describe("stage engine", () => {
     await fx.coordinator.onPrEvent({ repo: "HamedMP/matrix-os", prNumber: 3770, action: "checks_completed" });
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", current_stage: "ship" });
   });
-
   // Fault detected: a stalled agent failed the whole run instead of retrying once elsewhere.
   it("retries a retryable failure once on another employee, then fails the run", async () => {
     const run = await startCard();
@@ -174,7 +168,6 @@ describe("stage engine", () => {
     // Fault detected: a dispatch whose outcome was unknown kept running on the first computer while a second one took the run.
     expect(fx.relay.ofType("stage.cancel")).toEqual([expect.objectContaining({ stageRunId: first.stageRunId, slot: "ada", reason: "dispatch_unreachable" })]);
   });
-
   it("fails dispatch_unreachable when the other employee cannot be reached either", async () => {
     fx.relay.reply = () => ({ status: 503 });
     const run = await startCard();
@@ -182,7 +175,6 @@ describe("stage engine", () => {
     expect(fx.relay.dispatches().map((dispatch) => dispatch.slot)).toEqual(["ada", "ada", "ada", "ada", "lin"]);
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "failed", failure_code: "dispatch_unreachable" });
   });
-
   // Fault detected: a coordinator restart forgot a pending retry, leaving the stage dispatched to nobody.
   it("keeps the retry schedule across a coordinator restart", async () => {
     fx.relay.reply = (slot) => (slot === "ada" && fx.relay.dispatches().length < 2 ? { status: 503 } : { status: 202 });
@@ -198,7 +190,6 @@ describe("stage engine", () => {
     await advance(600_000);
     expect(fx.relay.dispatches()).toHaveLength(2);
   });
-
   // Fault detected: usage past the budget kept the agent running and spending.
   it("cancels the active stage and fails budget_exceeded when usage passes the budget", async () => {
     const run = await startCard();
@@ -211,7 +202,6 @@ describe("stage engine", () => {
     expect(fx.relay.ofType("stage.cancel")).toEqual([expect.objectContaining({ stageRunId: implement.stageRunId, reason: "budget_exceeded", slot: implement.slot })]);
     expect((await fx.store.getStageRun(implement.stageRunId))?.status).toBe("cancelled");
   });
-
   // Fault detected: respond steps (talking to an idle employee) spent past the run's budget without failing the run.
   it("re-checks the run budget on respond-step usage", async () => {
     const run = await startCard("task_respond_budget");
@@ -243,7 +233,6 @@ describe("stage engine", () => {
     expect(result.status).toBe(200);
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "failed", failure_code: "budget_exceeded" });
   });
-
   // Fault detected: a run parked at the ship gate for days failed budget_exceeded, or a stuck agent ran past the time budget.
   it("counts working time against maxRunMinutes, not time waiting at the ship gate", async () => {
     const run = await startCard("task_time");
@@ -263,7 +252,6 @@ describe("stage engine", () => {
     await fx.coordinator.tick();
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "failed", failure_code: "budget_exceeded" });
   });
-
   // Fault detected: the same Linear issue started two runs (delegation and board sync at once).
   it("starts one run when Linear delegation and the board tick reach the same card together", async () => {
     await fx.card("task_linear");
@@ -274,7 +262,6 @@ describe("stage engine", () => {
     expect(linear).toMatchObject({ ok: true, run: { source: "linear" } });
     expect(fx.relay.dispatches()).toHaveLength(1);
   });
-
   // Fault detected: a redelivered runner event advanced the run twice.
   it("applies each runner event seq once and refuses gaps", async () => {
     await startCard();
@@ -290,7 +277,6 @@ describe("stage engine", () => {
     expect(await send(2)).toMatchObject({ status: 200, body: { ok: true, result: { duplicate: true } } });
     expect(fx.relay.dispatches().filter((dispatch) => dispatch.stageKind === "review")).toHaveLength(1);
   });
-
   it("refuses events from a computer that does not hold the stage", async () => {
     await startCard();
     const implement = lastDispatch(fx);
@@ -302,7 +288,6 @@ describe("stage engine", () => {
     expect(result.status).toBe(403);
     expect((await fx.store.getStageRun(row.id))?.status).toBe("dispatched");
   });
-
   it("queues a stage when no employee is free and dispatches it once one is", async () => {
     await fx.store.retireEmployee("emp_rex000001", 1);
     const run = await startCard();
@@ -321,7 +306,6 @@ describe("ship gate rework", () => {
     await fx.hire("emp_ada000001", "ada", ["engineer"]);
     await fx.hire("emp_rex000001", "rex", ["reviewer"]);
   });
-
   // Fault detected: a PR review comment at the ship gate was lost, or the run skipped review and checks after the fix.
   it("loops a PR comment at the ship gate through implement, review and checks back to the gate", async () => {
     const run = await startCard("task_shiprework");
@@ -348,7 +332,6 @@ describe("ship gate rework", () => {
     await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", current_stage: "ship", interventions: 1 });
   });
-
   it("reacts to a board signal without waiting for the next tick", async () => {
     const { createFactoryBoardEventSource } = await import("../../../../packages/gateway/src/factory/coordinator/index.js");
     const source = createFactoryBoardEventSource(() => undefined);
@@ -378,7 +361,6 @@ describe("unverified harnesses in local test mode", () => {
     const thread = (await fx.store.threadForRun(runId))!;
     return (await fx.store.listMessages(thread.id, { limit: 200 })).map((message) => message.body);
   }
-
   // Fault detected: a local run used a harness that never passed the live check without telling anyone in the run thread.
   it("notes once per stage in the run thread when a local employee runs a harness the spike has not verified", async () => {
     await hire("emp_loc000001", "local-aaaaaaaaaaaa", "engineer", true);
@@ -389,7 +371,6 @@ describe("unverified harnesses in local test mode", () => {
     expect(notes[0]).toContain("claude");
     expect(notes[0]).toContain("local test mode");
   });
-
   it("adds no note for employees on factory computers", async () => {
     await hire("emp_rem000001", "ada", "engineer", false);
     await hire("emp_rem000002", "rex", "reviewer", false);
