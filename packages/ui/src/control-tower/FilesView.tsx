@@ -142,12 +142,21 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
   </section>;
 }
 
-function DiffView({ diff }: { diff: FileDiff }) {
-  const lines = diff.diff.replace(/\n$/, "").split("\n").slice(0, 2000);
-  return <pre aria-label={`Diff v${diff.a} to v${diff.b}`} className="ct-diff">
-    {lines.map((line, index) => {
-      const op = line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") ? "@" : line[0] === "+" || line[0] === "-" ? line[0] : " ";
-      return <span key={index} data-op={op}>{line || " "}</span>;
-    })}
-  </pre>;
+/** Lines shown before a long comparison asks to show the rest; the server's file byte limits bound the full diff. */
+const DIFF_PREVIEW_LINES = 2000;
+
+export function DiffView({ diff }: { diff: FileDiff }) {
+  const [expanded, setExpanded] = useState(false);
+  const all = diff.diff.replace(/\n$/, "").split("\n");
+  const hidden = expanded ? 0 : Math.max(0, all.length - DIFF_PREVIEW_LINES);
+  const lines = hidden > 0 ? all.slice(0, DIFF_PREVIEW_LINES) : all;
+  return <>
+    <pre aria-label={`Diff v${diff.a} to v${diff.b}`} className="ct-diff">
+      {lines.map((line, index) => {
+        const op = line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") ? "@" : line[0] === "+" || line[0] === "-" ? line[0] : " ";
+        return <span key={index} data-op={op}>{line || " "}</span>;
+      })}
+    </pre>
+    {hidden > 0 ? <ActionButton onClick={() => setExpanded(true)}>Show {hidden} more line{hidden === 1 ? "" : "s"}</ActionButton> : null}
+  </>;
 }
