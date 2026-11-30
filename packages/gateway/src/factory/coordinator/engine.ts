@@ -333,12 +333,14 @@ export class FactoryEngine {
   /** A checks command or CI failure: follow `onFailure` up to `maxTimes`, then wait for a person. */
   async checksFailed(run: RunRow, def: FactoryDefinition, stage: FactoryStage, data: Record<string, unknown>): Promise<void> {
     const events = await this.ctx.store.listRunEvents(run.id);
-    const failures = events.filter((event) => event.type === "checks.failed");
+    // Each checks stage has its own `maxTimes`: count only this stage's failures (older events lack stageId).
+    const failures = events.filter((event) => event.type === "checks.failed"
+      && ((event.data as { stageId?: unknown } | null)?.stageId ?? stage.id) === stage.id);
     // A replay after a crash (repairIdleRun) finds this checks run's failure already recorded: count it once.
     const key = typeof data.stageRunId === "string" ? data.stageRunId : null;
     const recorded = key !== null && failures.some((event) => (event.data as { stageRunId?: unknown } | null)?.stageRunId === key);
     const previous = failures.length - (recorded ? 1 : 0);
-    if (!recorded) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data });
+    if (!recorded) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data: { ...data, stageId: stage.id } });
     const target = stage.onFailure;
     if (target && previous < target.maxTimes) {
       await note(this.ctx, run, "Checks failed; sending the log back for a fix.");
