@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AtSign, GitBranch, Hash, Info } from "lucide-react";
 import {
   GithubLoginSchema, LINEAR_MATCH_EXPLANATION, SLACK_LINK_INSTRUCTIONS,
   type LinkedAccountsResponse, type LinkedPerson,
 } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { controlTowerErrorText, type ControlTowerClient } from "./client.js";
 import { GITHUB_CHIP, LINEAR_CHIP, SLACK_CHIP, orderLinkedPeople, steerSummary, type LinkChip } from "./identity-model.js";
 import { ActionButton, EmployeeAvatar, PanelClose, Skeleton, StatusPill } from "./primitives.js";
@@ -21,11 +22,15 @@ type Load = { state: "loading" } | { state: "error"; message: string } | { state
 export function LinkedAccountsPanel({ client, owner, onClose }: { client: ControlTowerClient; owner: boolean; onClose(): void }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
+  // Counts saved link changes: a read that started before a save would show the old links again, so it is dropped.
+  const saves = useRef(0);
   useEffect(() => {
     let alive = true;
+    const startedAt = saves.current;
+    const current = () => alive && saves.current === startedAt;
     client.getLinkedAccounts().then(
-      (data) => { if (alive) setLoad({ state: "ready", data }); },
-      (error: unknown) => { if (alive) setLoad({ state: "error", message: controlTowerErrorText(error) }); },
+      (data) => { if (current()) setLoad({ state: "ready", data }); },
+      (error: unknown) => { if (current()) setLoad({ state: "error", message: controlTowerErrorText(error) }); },
     );
     return () => { alive = false; };
   }, [client, attempt]);
@@ -39,9 +44,12 @@ export function LinkedAccountsPanel({ client, owner, onClose }: { client: Contro
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  const replace = (person: LinkedPerson) => setLoad((current) => current.state === "ready"
+  const replace = (person: LinkedPerson) => {
+    saves.current += 1;
+    setLoad((current) => current.state === "ready"
     ? { state: "ready", data: { ...current.data, people: current.data.people.map((candidate) => candidate.userId === person.userId ? person : candidate) } }
     : current);
+  };
 
   return <section aria-label="Linked accounts" style={{ display: "contents" }}>
     <header className="ct-panel__head">
@@ -146,7 +154,8 @@ function LinkForm({ inputLabel, buttonLabel, placeholder, type = "text", mono, m
     if (await onSave(trimmed)) setValue("");
   };
   return <form className="ct-linked__fix" onSubmit={(event) => void submit(event)}>
-    <input className={mono ? "ct-field ct-mono" : "ct-field"} type={type} value={value} maxLength={maxLength} autoComplete="off" spellCheck={false}
+    <Input className="ct-linked__input" type={type} value={value} maxLength={maxLength} autoComplete="off" spellCheck={false}
+      style={mono ? { fontFamily: "var(--ct-mono)" } : undefined}
       placeholder={placeholder} aria-label={inputLabel} aria-invalid={trimmed !== "" && !valid} onChange={(event) => setValue(event.target.value)} />
     <Button type="submit" variant="secondary" disabled={!valid || busy} aria-label={buttonLabel}>{busy ? "Checking…" : "Link"}</Button>
     {onCancel ? <Button variant="ghost" onClick={onCancel}>Cancel</Button> : null}
