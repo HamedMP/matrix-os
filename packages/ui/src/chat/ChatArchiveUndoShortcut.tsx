@@ -3,6 +3,7 @@ import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
 import type { ChatArchiveNotice } from "./ChatArchiveFeedback.js";
 import { ChatWindowPortal } from "./ChatWindowPortal.js";
+import { CHAT_ARCHIVE_UNDO_REQUEST } from "../chat-archive-shortcut.js";
 
 const EDITOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .monaco-editor, .cm-editor, .xterm';
 
@@ -30,14 +31,23 @@ export function ChatArchiveUndoShortcut({ notice, busy, error, onUndo }: {
   const [requested, setRequested] = useState<ChatArchiveNotice | null>(null);
   const confirming = requested === notice;
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (busy || confirming || !acceptsUndo(event, anchor.current)) return;
+    if (busy || confirming || !acceptsUndo(event, anchor.current)) return false;
     event.preventDefault();
     setRequested(notice);
+    return true;
   });
   useEffect(() => {
     const handle = (event: KeyboardEvent) => handleShortcut(event);
+    const request = (event: Event) => {
+      if (event.defaultPrevented || !(event instanceof CustomEvent) || !(event.detail instanceof KeyboardEvent)) return;
+      if (handleShortcut(event.detail)) event.preventDefault();
+    };
     window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
+    window.addEventListener(CHAT_ARCHIVE_UNDO_REQUEST, request);
+    return () => {
+      window.removeEventListener("keydown", handle);
+      window.removeEventListener(CHAT_ARCHIVE_UNDO_REQUEST, request);
+    };
   }, []);
 
   return <>

@@ -1,6 +1,6 @@
 "use client";
 
-import { requestChatSearchShortcut } from "@matrix-os/ui";
+import { requestChatArchiveUndoShortcut, requestChatSearchShortcut } from "@matrix-os/ui";
 import { useEffect } from "react";
 import { useCommandStore } from "@/stores/commands";
 
@@ -39,6 +39,7 @@ export function useGlobalShortcuts(onPalette: () => void, paletteOpen = false) {
         return;
       }
 
+      if (!e.repeat && matchShortcut("Cmd+Z", e) && requestChatArchiveUndoShortcut(e)) return;
       if (isTextInput(e.target)) return;
 
       const commands = useCommandStore.getState().commands;
