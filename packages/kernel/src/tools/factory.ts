@@ -12,7 +12,8 @@ import { wrapExternalContent } from "../security/external-content.js";
  * Owners get all eight; project members only `factory_describe` and `factory_message`.
  * Nothing is saved without a proposal: `factory_propose` validates a draft and returns
  * a confirmation token, and `factory_apply`/`factory_restore` accept that token only in a
- * later turn of the same chat, that is after the owner answered the proposal.
+ * later user turn of the same chat, that is after the owner answered the proposal. The turn is
+ * the server's user-turn identity, so a retried or resumed run of the same turn is not an answer.
  */
 export const FACTORY_TOOL_NAMES = [
   "factory_describe", "factory_propose", "factory_apply", "factory_history",
@@ -56,6 +57,11 @@ export interface FactoryKernelBinding {
   principal: FactoryPrincipal;
   /** The chat this run belongs to: proposals are confirmed in the same chat. */
   chatId: string;
+  /**
+   * The server's id of the user turn this run executes. A retry or continuation of that turn
+   * keeps it, so only a new message from the person can confirm a proposal.
+   */
+  turnId: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +125,7 @@ export interface FactoryToolContext {
   api: FactoryKernelApi;
   principal: FactoryPrincipal;
   chatId: string;
-  /** Unique per kernel run; a proposal cannot be confirmed in the turn that made it. */
+  /** The server's user turn; a proposal cannot be confirmed in the turn that made it, even by a retried run. */
   turnId: string;
   proposals: FactoryProposalStore;
 }
@@ -129,6 +135,7 @@ const API_METHODS = [
 ] as const satisfies readonly (keyof FactoryKernelApi)[];
 const CHAT_ID = /^[A-Za-z0-9_.:-]{1,160}$/;
 const USER_ID = /^[A-Za-z0-9_.:@-]{1,200}$/;
+const TURN_ID = /^[A-Za-z0-9_.:-]{1,160}$/;
 
 /** Verifies the binding now, so broken wiring fails the run's setup, not a later tool call. */
 export function factoryKernelContext(binding: FactoryKernelBinding, options: { proposals?: FactoryProposalStore } = {}): FactoryToolContext {
@@ -138,14 +145,15 @@ export function factoryKernelContext(binding: FactoryKernelBinding, options: { p
   }
   const principal = binding.principal;
   if (!principal || (principal.kind !== "owner" && principal.kind !== "member") || typeof principal.userId !== "string"
-    || !USER_ID.test(principal.userId) || typeof binding.chatId !== "string" || !CHAT_ID.test(binding.chatId)) {
+    || !USER_ID.test(principal.userId) || typeof binding.chatId !== "string" || !CHAT_ID.test(binding.chatId)
+    || typeof binding.turnId !== "string" || !TURN_ID.test(binding.turnId)) {
     throw new Error("FactoryBindingInvalid");
   }
   return {
     api: binding.api,
     principal: { kind: principal.kind, userId: principal.userId },
     chatId: binding.chatId,
-    turnId: `turn_${randomBytes(12).toString("base64url")}`,
+    turnId: binding.turnId,
     proposals: options.proposals ?? sharedProposals,
   };
 }
