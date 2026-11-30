@@ -7,6 +7,7 @@ import {
   IDLE_NUDGE_AFTER_MS, NUDGE_TEXT, readStageResult, startStageMonitor,
 } from "../../../../packages/gateway/src/factory/runner/completion.js";
 import { findingsResult } from "../../../../packages/gateway/src/factory/review-executor/executor.js";
+import type { ParsedFinding } from "../../../../packages/gateway/src/findings-parser.js";
 import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
 const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
 function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: string }) {
@@ -132,4 +133,23 @@ describe("review findings result", () => {
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(32 * 1024 - 512);
     expect(result.findings.length).toBeGreaterThan(0);
   });
+
+  // Fault detected: the 100-item cap and the size trim dropped blocking findings that came after nits.
+  it("keeps blocking findings that come after 100 lower-priority ones", () => {
+    const findings = [...Array.from({ length: 120 }, (_, i) => trimFinding(i, "low")), trimFinding(999, "high")];
+    const result = findingsResult(1, "summary", findings);
+    expect(result.findings.some((f) => f.severity === "blocking")).toBe(true);
+    expect(result.findings[0]?.severity).toBe("blocking");
+  });
+
+  it("drops nits before blocking findings when long paths force the size trim", () => {
+    const findings = [...Array.from({ length: 60 }, (_, i) => trimFinding(i, "low")), ...Array.from({ length: 5 }, (_, i) => trimFinding(200 + i, "high"))];
+    const result = findingsResult(1, "summary", findings);
+    expect(result.findings.length).toBeLessThan(65);
+    expect(result.findings.filter((f) => f.severity === "blocking")).toHaveLength(5);
+  });
 });
+
+function trimFinding(i: number, severity: ParsedFinding["severity"]): ParsedFinding {
+  return { id: `f${i}`, severity, file: `src/${"d/".repeat(140)}file-${i}.ts`, line: i, summary: `finding ${i} ${"x".repeat(180)}` };
+}
