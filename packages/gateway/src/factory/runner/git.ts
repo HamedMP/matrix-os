@@ -94,15 +94,17 @@ export function createFactoryGit(options: FactoryGitOptions) {
    */
   async function clonePath(repo: string): Promise<string> {
     const [owner, name] = GithubRepoSchema.parse(repo).split("/") as [string, string];
-    const primary = join(home, "projects", name);
-    if (!await exists(primary)) return primary;
-    try {
-      const { stdout } = await git(primary, ["config", "--get", "remote.origin.url"]);
-      if (sameRemote(stdout, repo)) return primary;
-    } catch (error: unknown) {
-      if (!(error instanceof FactoryGitError)) throw error;
+    // The fallback can be another repo's primary name (`c/b__app`), so both candidates must match the remote.
+    for (const path of [join(home, "projects", name), join(home, "projects", `${owner}__${name}`)]) {
+      if (!await exists(path)) return path;
+      try {
+        const { stdout } = await git(path, ["config", "--get", "remote.origin.url"]);
+        if (sameRemote(stdout, repo)) return path;
+      } catch (error: unknown) {
+        if (!(error instanceof FactoryGitError)) throw error;
+      }
     }
-    return join(home, "projects", `${owner}__${name}`);
+    throw new FactoryGitError("clone", "both clone folders belong to other repositories");
   }
 
   function worktreePath(runId: string): string {

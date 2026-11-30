@@ -20,6 +20,25 @@ const sourceKey = (machine: string, path: string) =>
   createHash("sha256")
     .update(machine + "\0" + path)
     .digest("hex");
+export interface CanonicalHistoryRow {
+  event: UsageEvent;
+  mixed: boolean;
+  uncertain: boolean;
+  remaining_input: string;
+  remaining_cached: string;
+  remaining_output: string;
+}
+/** The event a `canonicalHistoryQuery` row contributes: Codex cumulative records keep only what native records do not cover. */
+export function canonicalHistoryEvent(row: CanonicalHistoryRow): UsageEvent | "issue" | null {
+  const raw = row.event;
+  if (raw.agent !== "codex" || raw.sourceKind !== "cumulative") return raw;
+  const input = Number(row.remaining_input),
+    cached = Number(row.remaining_cached),
+    output = Number(row.remaining_output);
+  if (row.uncertain || input < cached || cached < 0 || output < 0) return "issue";
+  if (input + output === 0) return null;
+  return { ...raw, model: row.mixed ? "unknown" : raw.model, input: input - cached, cachedInput: cached, cacheWrite: 0, output };
+}
 /** Uses the caller's owner database/pool; never closes injected resources. */
 export class UsageHistoryRepository {
   constructor(readonly db: Kysely<any>) {}
@@ -217,37 +236,12 @@ export class UsageHistoryRepository {
       tx,
     );
     for (;;) {
-      const result = await sql<{
-        event: UsageEvent;
-        mixed: boolean;
-        uncertain: boolean;
-        remaining_input: string;
-        remaining_cached: string;
-        remaining_output: string;
-      }>`FETCH FORWARD 512 FROM ai_usage_history_read`.execute(tx);
+      const result = await sql<CanonicalHistoryRow>`FETCH FORWARD 512 FROM ai_usage_history_read`.execute(tx);
       if (!result.rows.length) break;
       for (const row of result.rows) {
-        const raw = row.event;
-        if (raw.agent !== "codex" || raw.sourceKind !== "cumulative") {
-          visit(raw);
-          continue;
-        }
-        const input = Number(row.remaining_input),
-          cached = Number(row.remaining_cached),
-          output = Number(row.remaining_output);
-        if (row.uncertain || input < cached || cached < 0 || output < 0) {
-          issues++;
-          continue;
-        }
-        if (input + output === 0) continue;
-        visit({
-          ...raw,
-          model: row.mixed ? "unknown" : raw.model,
-          input: input - cached,
-          cachedInput: cached,
-          cacheWrite: 0,
-          output,
-        });
+        const event = canonicalHistoryEvent(row);
+        if (event === "issue") issues++;
+        else if (event) visit(event);
       }
     }
     await sql`CLOSE ai_usage_history_read`.execute(tx);

@@ -38,6 +38,9 @@ export interface HarnessSpikeOptions {
   log?: (line: string) => void;
 }
 
+/** The terminal runtime reports a completed turn as `done`; both mean the agent waits for input. */
+const isTurnOver = (status: FactoryTabStatus) => status === "idle" || status === "done";
+
 export async function runHarnessSpike(options: HarnessSpikeOptions): Promise<HarnessSpikeObservation> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
@@ -70,13 +73,13 @@ export async function runHarnessSpike(options: HarnessSpikeOptions): Promise<Har
     if (!observation.reportedWorking) return observation;
     log("working; typing a message");
     await options.port.send(ref, SPIKE_TYPED_TASK);
-    observation.reportedIdle = await waitFor(ref, (status, screen) => status === "idle" && screen.includes(SPIKE_FIRST_MARKER));
+    observation.reportedIdle = await waitFor(ref, (status, screen) => isTurnOver(status) && screen.includes(SPIKE_FIRST_MARKER));
     if (!observation.reportedIdle) return observation;
     log("idle after the first turn; waiting for the typed message");
     // A harness may handle the typed message in the same turn or queue it for the next one.
     observation.typedWhileWorkingHandled = await waitFor(ref, (_status, screen) => screen.includes(SPIKE_TYPED_MARKER));
     if (!observation.typedWhileWorkingHandled) return observation;
-    observation.idleAfterTypedMessage = await waitFor(ref, (status) => status === "idle");
+    observation.idleAfterTypedMessage = await waitFor(ref, isTurnOver);
     return observation;
   } finally {
     await options.port.stop(ref).catch((error: unknown) => {

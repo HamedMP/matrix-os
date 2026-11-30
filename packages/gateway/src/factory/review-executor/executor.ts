@@ -73,7 +73,8 @@ export function findingsResult(round: number, summary: string, findings: readonl
     for (const finding of result.findings) finding.body = finding.body.slice(0, budget);
     budget = budget >= 300 ? Math.floor(budget / 2) : 0;
   }
-  if (utf8Bytes(JSON.stringify(result)) > FACTORY_LIMITS.resultBytes - 512) result.findings = result.findings.slice(0, 40);
+  // Long paths and titles alone can pass the limit: drop findings from the end until the result fits.
+  while (utf8Bytes(JSON.stringify(result)) > FACTORY_LIMITS.resultBytes - 512 && result.findings.length > 0) result.findings.pop();
   return result;
 }
 

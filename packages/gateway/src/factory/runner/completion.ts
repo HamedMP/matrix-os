@@ -88,6 +88,8 @@ export interface StageMonitorOptions {
   maxTurns: number;
   stallMinutes: number;
   maxStageMinutes: number;
+  /** When the stage started (epoch ms, on `now`'s clock); defaults to now. */
+  startedAt?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   pollMs?: number;
@@ -99,7 +101,7 @@ export function startStageMonitor(options: StageMonitorOptions): StageMonitor {
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }));
   const pollMs = options.pollMs ?? POLL_MS;
   const log = options.log ?? ((message: string) => console.warn(`[factory-runner] ${message}`));
-  const startedAt = now();
+  const startedAt = options.startedAt ?? now();
   let settled: StageOutcome | null = null;
   let resolveOutcome!: (outcome: StageOutcome) => void;
   const outcome = new Promise<StageOutcome>((resolve) => { resolveOutcome = resolve; });
