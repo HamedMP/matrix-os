@@ -30,3 +30,12 @@ describe("formatDue", () => {
     expect(formatDue(due(18), at(20, 9).getTime())).toMatchObject({ overdue: true });
   });
 });
+
+describe("actorName", () => {
+  // Fault detected: factory automation moves showed as "Someone" on the board timeline.
+  it("names the factory so its automation moves read as automation", async () => {
+    const { actorName } = await import("../../packages/ui/src/project-board/board-format");
+    expect(actorName([], "factory:matrix-os")).toBe("Factory");
+    expect(actorName([], "system:automation")).toBe("Automation");
+  });
+});
