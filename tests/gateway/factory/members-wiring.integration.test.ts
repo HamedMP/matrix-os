@@ -20,6 +20,7 @@ import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tas
 import { bootstrapFactoryDatabase, type FactoryDatabase } from "../../../packages/gateway/src/factory/store/database.js";
 import { FactoryRepository } from "../../../packages/gateway/src/factory/store/repository.js";
 import { createFactoryWiring, type FactoryWiring } from "../../../packages/gateway/src/server/factory-services.js";
+import { slackMembership } from "../../../packages/gateway/src/server/factory-channel-adapters.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { bootstrapChatDatabase } from "../../../packages/gateway/src/chat/database.js";
 import { bootstrapCollaborationDatabase } from "../../../packages/gateway/src/collaboration/database.js";
@@ -147,5 +148,21 @@ describe("factory members through the gateway wiring", () => {
     expect(body.platformReachable).toBe(false);
     expect(body.people.map((person) => [person.userId, person.self, person.canEdit])).toEqual([[OWNER, false, false], [MEMBER, true, true]]);
     expect((await get("/linked-accounts", STRANGER)).status).toBe(403);
+  });
+
+  // Fault detected: a reply in a run's Slack thread was checked against the channel's current factory, so after a
+  // rebind a member of the new factory's project only could stop or approve the old project's run.
+  it("checks a Slack thread reply against the project of the thread's run", async () => {
+    const template = await readFile(join(import.meta.dirname, "../../../home/agents/factories/_template.yaml"), "utf8");
+    const registry = running.coordinator!.registry;
+    expect((await registry.saveFactory("matrix-os", template.replace("project: matrix-os", "project: shared"), { message: "A", author: `user:${OWNER}` })).ok).toBe(true);
+    expect(await registry.saveFactory("factory-b", template.replace("project: matrix-os", "project: other").replace(/^id: matrix-os/m, "id: factory-b"), { message: "B", author: `user:${OWNER}` })).toMatchObject({ ok: true });
+    const thread = await store.createThread({ id: "thr_sharedrun0001", kind: "run", runId: "run_shared0001" });
+    // MEMBER belongs to the shared project only, STRANGER to the other project only.
+    const isMember = async (userId: string | null, slug: string) => (slug === "shared" ? userId === MEMBER : userId === STRANGER);
+    const check = slackMembership({ store, registry, isMember });
+    expect(await check({ actorId: STRANGER, factoryId: "factory-b", threadId: thread.id })).toBe(false);
+    expect(await check({ actorId: MEMBER, factoryId: "factory-b", threadId: thread.id })).toBe(true);
+    expect(await check({ actorId: STRANGER, factoryId: "factory-b" })).toBe(true);
   });
 });

@@ -75,6 +75,20 @@ async function factoriesWith(registry: FactoryRegistry, kind: "linear" | "slack"
   return out.sort((a, b) => a.factoryId.localeCompare(b.factoryId));
 }
 
+/** Slack membership. A reply answers its thread's run, whose factory version may not be the channel's current binding. */
+export function slackMembership(input: Pick<FactoryChannelAdaptersInput, "store" | "registry" | "isMember">) {
+  return async ({ actorId, factoryId, threadId }: { actorId: string | null; factoryId: string; threadId?: string }): Promise<boolean> => {
+    const thread = threadId ? await input.store.getThread(threadId) : undefined;
+    if (thread?.run_id) {
+      const run = await input.store.getRun(thread.run_id);
+      const owner = run ? await input.registry.getFactory(run.factory_id, run.factory_version) : null;
+      return owner ? input.isMember(actorId, owner.definition.project) : false;
+    }
+    const served = await input.registry.getFactory(factoryId);
+    return served ? input.isMember(actorId, served.definition.project) : false;
+  };
+}
+
 export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput): FactoryChannelAdapters {
   const handlers: FactoryDeliverHandlers = {};
   const closers: Array<() => void> = [];
@@ -113,10 +127,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
   closers.push(() => slackAdapter.close());
   const slackIntake = createSlackIntakeHandler({
     store: input.store, threads: input.threads, client: slackClient, adapter: slackAdapter, log: input.log,
-    async isMember({ actorId, factoryId }) {
-      const served = await input.registry.getFactory(factoryId);
-      return served ? input.isMember(actorId, served.definition.project) : false;
-    },
+    isMember: slackMembership(input),
     async createCard(card) {
       const served = await input.registry.getFactory(card.factoryId);
       if (!served) throw new Error("FactoryNotFound");
