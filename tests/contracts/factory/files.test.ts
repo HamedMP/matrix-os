@@ -58,6 +58,33 @@ describe("factory definition files", () => {
     expect(validateFactoryGraph(parseFactory(specFactory()))).toEqual([]);
   });
 
+  it("reports a next cycle on a stage reached only through onFailure", () => {
+    const def = withStages([
+      { id: "implement", role: "engineer", next: "checks" },
+      { id: "checks", command: "make test", onFailure: { goto: "repair", maxTimes: 2 }, next: "ship" },
+      { id: "repair", kind: "implement", role: "engineer", next: "repair" },
+      { id: "ship", approval: "merge" },
+    ]);
+    expect(validateFactoryGraph(def)).toEqual([expect.objectContaining({ code: "unbounded_cycle", path: ["stages", 2, "id"] })]);
+    const bounded = withStages([
+      { id: "implement", role: "engineer", next: "checks" },
+      { id: "checks", command: "make test", onFailure: { goto: "repair", maxTimes: 2 }, next: "ship" },
+      { id: "repair", kind: "implement", role: "engineer", next: "checks" },
+      { id: "ship", approval: "merge" },
+    ]);
+    expect(validateFactoryGraph(bounded)).toEqual([]);
+  });
+
+  it("reserves the stage id stop", () => {
+    const result = FactoryDefinitionSchema.safeParse({ ...specFactory(), stages: [
+      { id: "implement", role: "engineer", next: "stop" },
+      { id: "stop", kind: "implement", role: "engineer", next: "ship" },
+      { id: "ship", approval: "merge" },
+    ] });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path.join("."))).toContain("stages.1.id");
+  });
+
   it("checks roles and their workflow and output when roles are given", () => {
     const def = parseFactory(specFactory());
     const roles = new Map([["engineer", { workflow: "repo_pr" as const, output: "commits" as const }]]);
@@ -90,6 +117,15 @@ describe("factory definition files", () => {
   it("rejects repos and refs with traversal", () => {
     expect(FactoryDefinitionSchema.safeParse({ ...specFactory(), repo: "HamedMP/../x" }).success).toBe(false);
     expect(FactoryDefinitionSchema.safeParse({ ...specFactory(), baseRef: "main/../../etc" }).success).toBe(false);
+  });
+
+  it("rejects refs that git refuses", () => {
+    for (const baseRef of ["feature/.hidden", "release.lock/fix", "feature.", "main.lock"]) {
+      expect(FactoryDefinitionSchema.safeParse({ ...specFactory(), baseRef }).success, baseRef).toBe(false);
+    }
+    for (const baseRef of ["main", "release/1.2", "feat/a.b"]) {
+      expect(FactoryDefinitionSchema.safeParse({ ...specFactory(), baseRef }).success, baseRef).toBe(true);
+    }
   });
 });
 

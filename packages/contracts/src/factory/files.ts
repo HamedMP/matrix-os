@@ -64,7 +64,9 @@ export function isConventionalCommitTitle(title: string): boolean {
   return Boolean(match && CONVENTIONAL_TYPES.includes(match[1]!));
 }
 
-const StageIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+/** `stop` is reserved: as a `next` or `onFailure` target it ends the run. */
+const StageIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
+  .refine((value) => value !== "stop", "The stage id stop is reserved");
 /** A stage id, or `stop` to end the run. */
 const StageTargetSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
@@ -217,8 +219,8 @@ export interface FactoryGraphRoles {
 
 /**
  * Rules beyond the schema: unique stage ids, targets that exist, a `next` walk
- * from the first stage that reaches `ship` or `stop` without a cycle (loops
- * only through bounded `onFailure`, review rounds and ship rework), Phase 1
+ * from the first stage that reaches `ship` or `stop`, no `next` cycle from any
+ * stage (loops only through bounded `onFailure`, review rounds and ship rework), Phase 1
  * stage kinds only, and (with `roles`) roles that resolve with the right workflow.
  */
 export function validateFactoryGraph(def: FactoryDefinition, roles?: FactoryGraphRoles): FactoryIssue[] {
@@ -276,6 +278,22 @@ export function validateFactoryGraph(def: FactoryDefinition, roles?: FactoryGrap
     }
     if (current.next === "stop") break;
     current = def.stages[index.get(current.next)!];
+  }
+  // Stages off that path (reached through onFailure) must not loop through next either.
+  const checked = new Set(seen);
+  for (const start of def.stages) {
+    const path = new Set<string>();
+    let stage: FactoryStage | undefined = start;
+    while (stage && !checked.has(stage.id)) {
+      if (path.has(stage.id)) {
+        issues.push({ code: "unbounded_cycle", path: ["stages", index.get(stage.id)!, "id"], message: `Stage ${stage.id} is reached again through next` });
+        break;
+      }
+      path.add(stage.id);
+      if (stage.kind === "ship" || !stage.next || stage.next === "stop") break;
+      stage = def.stages[index.get(stage.next)!];
+    }
+    for (const id of path) checked.add(id);
   }
   def.stages.forEach((stage, i) => {
     if (stage.kind === "ship" && !seen.has(stage.id)) {
