@@ -89,4 +89,4 @@ A Workflow run on the build worktree:
 4. **Review** (one agent): adversarial review of the whole branch against the spec, security and Mandatory Code Patterns; returns findings.
 5. **Fix** (one agent): fixes confirmed findings and re-runs the checks.
 
-After the workflow: split the branch into the native stacks in `spec.md` (Delivery plan) and open draft PRs, with Hamed's go-ahead.
+After the workflow: split the branch into the native stacks in `spec.md` (Delivery plan) and open draft PRs, with Hamed's go-ahead. The public docs (Task I6) ship as a separate PR in `FinnaAI/matrix-os-site`.

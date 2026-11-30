@@ -84,7 +84,7 @@ Made with Hamed on 2026-11-29:
 | Definition by chat | A factory designer in Matrix Chat writes factory and role files; every change is a numbered version; employees pin role versions |
 | Slack | A new factory Slack path: run threads, follow-ups and plain thread replies in factory channels |
 | Surfaces | Web Desktop, Web Canvas and Electron Desktop from one shared component |
-| Hiring | Internal comp computers: new slots of a per-machine `factory` class, allowlisted, capped |
+| Hiring | Internal comp computers: new slots of a per-machine `factory` class, behind the `software-factory` PostHog flag, capped |
 | Isolation | Per-machine credentials only on factory computers, signed delivery, and full-auto agents only there |
 
 Calls made during review, open to correction:
@@ -92,7 +92,7 @@ Calls made during review, open to correction:
 - **Assignment means "the factory owns this card".** A card is assigned to the factory actor `factory:<id>` to start a run. Which employee works each stage is the engine's choice and shows as a badge on the card. Assigning a card to an employee actor `employee:<id>` also starts a run in that employee's factory and pins that employee for the stages its role can run.
 - **One run per card at a time.** Linear delegation, the synced Linear issue and the card all resolve to the same card through 2699's external links, so the same issue never starts two runs.
 - **The card's chat is the run thread.** While a run is active, the card's chat is in factory mode: its messages go to the coordinator instead of starting the chat's own agent, and factory messages appear in it. After the run ends, the chat returns to normal. This needs a small amendment to 2699.
-- **Agent idle signal.** "The agent stopped" means the stage tab's agent status (spec 2692) is `idle` for 20 seconds without `matrix-factory done`. Layer 5 starts with a spike that confirms each harness reports `idle`/`working` reliably and queues typed input while working; a harness that fails it is not offered for factory roles.
+- **Agent idle signal.** "The agent stopped" means the stage tab's agent status (spec 2692) is `idle` or `done` for 20 seconds without `matrix-factory done`. The terminal status `done` only means the agent ended its turn; the stage still completes only through `matrix-factory done`. Layer 5 starts with a spike that confirms each harness reports `idle`/`working` reliably and queues typed input while working; a harness that fails it is not offered for factory roles.
 - **Slash commands act instantly** in every channel: `/stop`, `/pause`, `/resume`, `/retry`, `/approve`, `/status`. Anything else is a message for an agent.
 - **PR comments steer.** Review comments and conversation comments on a factory PR from project members are messages to the run.
 - **Repo conventions live in the factory file** (`pr.title`, `pr.body`, `pr.limits`), so matrix-os's Conventional Commit titles, ticket link and size limits are enforced by the runner.
@@ -100,7 +100,7 @@ Calls made during review, open to correction:
 - **The main computer must stay awake.** Phase 1 requires a paid or internal main computer (they never sleep). A sleeping main computer is woken by the platform for webhooks, but board-only factories on free computers are not supported in Phase 1.
 - **Review executor**: `review-loop.ts` is a state machine with no driver; this build adds one general executor on `TerminalAgents` that spec 069's routes can also use. Gate values follow the code (`findings_only`).
 - **Usage attribution**: a stage run is charged all usage on its computer inside its window (one active stage per computer). OpenCode and Pi show `unknown` until their collectors exist.
-- **Comp billing per machine**: provisioning class `factory`, excluded from `maxRuntimeSlots`, counted against `MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT`, shown in Settings as "Factory computer".
+- **Comp billing per machine**: provisioning class `factory`, excluded from `maxRuntimeSlots`, counted against the factory computer cap (default 3, `MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT` overrides, max 20), shown in Settings as "Factory computer".
 - **Electron Desktop hires with its device credential**; provisioning accepts that or the Clerk session, never a runtime token. Control Tower lives in `packages/ui` with an API adapter per surface.
 - **No adopting existing computers**: they already hold the handle token.
 - **Stage inputs are files; completion is explicit**: inputs go to `.matrix/factory/<stage-run-id>/` and the first message is a short pointer; a stage completes only on `matrix-factory done`, which validates the result file.
@@ -125,7 +125,13 @@ Calls made during review, open to correction:
 | Message, steer, answer questions, `/stop` `/pause` `/resume` `/retry` `/approve` | yes | yes | no; delivered as information |
 | Merge the PR | per GitHub permissions | per GitHub permissions | per GitHub permissions |
 
-A person counts as a project member when their Matrix user has access to the factory's project (spec 2689). Slack users map through `slack_employee_links` (`actor_id` = a project member's user id); Linear users map through 2699's assignee mapping by email to organization members; GitHub users map through the PR author's linked GitHub login on their Matrix profile. Unmapped people are "anyone else".
+A person counts as a project member when their Matrix user has access to the factory's project (spec 2689). Each message is checked against its own author, never the PR author or the employee:
+
+- **Slack**: the message author through `slack_employee_links` (`actor_id` = a Matrix user id).
+- **Linear**: the comment or session author by email to an organization member, else the owner's manual link in Control Tower (Linked accounts).
+- **GitHub**: the verified author of the comment or review (from the webhook). Their login maps to a Matrix user when that user linked it in Control Tower and it has write access to the factory's repo. A login the platform reports with write, maintain or admin permission on the factory's repo also counts as a project member, without a Matrix user. Factory PRs are opened by the app, so the PR author never grants anything.
+
+A failed lookup counts as "not a member". Unmapped people are "anyone else".
 
 ## The journey (Phase 1 acceptance)
 
@@ -278,6 +284,22 @@ Instructions for the agent (Markdown, max 32 KiB).
 - The engine assigns a stage to the pinned employee if the card names one and it holds the role, else to the least recently busy `ready` employee with the role; with none free, the stage waits `queued`.
 - States: `provisioning` → `needs_login` → `ready` ⇄ `busy`, plus `unreachable` and `retired`.
 
+### Employee identity
+
+- Each employee has a name, an optional title and bio, a signature style and an avatar (generated from the name, or an uploaded PNG, JPEG or WebP of at most 512 KiB, checked by magic bytes). The owner edits them in Control Tower (guarded by `revision`); the hire flow asks for an optional title.
+- The avatar file lives on the main computer under `~/system/factory/avatars/`. Slack cannot reach that computer, so the main computer copies it to the platform (`factory_employee_avatars`, keyed by owner and employee, image only). The platform serves it at an unguessable URL that changes on each upload. A failed copy keeps the upload and is retried on a later post.
+- **Slack persona**: an employee's posts use its name and avatar (`username`, `icon_url`; needs the bot scope `chat:write.customize`). The platform accepts only its own avatar URLs as `icon_url`. Factory messages keep the app's own name and icon.
+- **Linear signature**: employee replies in Linear end with "— Ada · Engineer". When a run has a Control Tower URL, the platform sets it once as the Linear session's external link.
+
+### Linked accounts
+
+Control Tower shows who can steer from Slack, Linear and GitHub, with a fix action for each gap:
+
+- For the owner and active members of the owner's organizations (at most 200): whether they linked Slack, and whether their email matches exactly one Linear user. Emails never leave the platform; Linear lookups are cached 10 minutes.
+- A person links their own GitHub login (or the owner does it for them); it is saved only when it has write access to a factory repo.
+- The owner can link a Linear user whose email matched no one.
+- Links live in `factory_person_links` on the main computer: one person per GitHub login or Linear user.
+
 ## Tasks, intake and always listening
 
 The board is the only task source. Every intake path ends as a card; the factory reacts to cards.
@@ -307,7 +329,7 @@ Duplicate protection: one active run per card (unique partial index); Linear and
 
 These moves are factory automation rules; 2699's principle that only explicit automation moves a card is kept by registering them as 2699 automation rules (amendment).
 
-**Robustness.** Continuation: when the agent goes idle without `done` and the card is active, the runner sends a short nudge, up to `maxTurns`, then fails the stage `invalid_output`. Stall: no output for `stallMinutes` while `working` interrupts the agent and retries the stage once. Startup: the coordinator reconciles every unfinished run against its card; runners remove worktrees of ended runs.
+**Robustness.** Continuation: when the agent stops (terminal status `idle` or `done`) without `matrix-factory done` and the card is active, the runner sends a short nudge, up to `maxTurns`, then fails the stage `invalid_output`. Stall: no output for `stallMinutes` while `working` interrupts the agent and retries the stage once. Startup: the coordinator reconciles every unfinished run against its card; runners remove worktrees of ended runs.
 
 ## Talking to employees
 
@@ -334,7 +356,7 @@ An employee is someone the team can message at any time. A message reaches the c
 
 **Non-members.** Messages from people who are not project members reach the agent labelled `[Comment from <name>, not a project member]`; they never trigger commands, answers or actions.
 
-**Loops and limits.** Adapters drop events authored by the factory's own bot, app or actors. Messages ≤ 8 KiB; ≤ 30 per minute and ≤ 100 undelivered per thread; one respond step at a time per employee, counted toward the run's budget and interventions.
+**Loops and limits.** Adapters drop events authored by the factory's own bot, app or actors. Messages ≤ 8 KiB (a Slack post is cut to 4 KiB with "…"; the card chat and Control Tower keep the full message); ≤ 30 per minute and ≤ 100 undelivered per thread; one respond step at a time per employee, counted toward the run's budget and interventions.
 
 **Channel details.**
 - **Linear**: Matrix is a Linear agent (OAuth app, `actor=app`, scopes `app:assignable`, `app:mentionable`; webhooks for agent sessions and issue comments). Progress → `thought`/`action` activities, questions → `elicitation`, replies and summaries → `response`, failures → `error`. Linear's stop signal = `/stop`. Runs from other sources open a session on the linked issue (`agentSessionCreateOnIssue`).
@@ -346,7 +368,7 @@ An employee is someone the team can message at any time. A message reaches the c
 ## Stage engine (coordinator)
 
 1. **Claim.** A claimed card gets a run pinned to the current factory version.
-2. **Schedule.** Pick the employee; create a stage run `dispatched`; send `stage.dispatch` through the relay with the stage run id, card summary, thread digest, prior results (findings, CI log, review comments), repo, branch, base ref, role content and version, budgets and options.
+2. **Schedule.** Pick the employee; create a stage run `dispatched`; send `stage.dispatch` through the relay with the stage run id, card summary, thread digest, prior results (findings, check output, review comments), repo, branch, base ref, role content and version, budgets and options. The dispatch must fit the 64 KiB relay body (see Resource management).
 3. **Advance** on `stage.finished` with a valid result:
    - `implement` → `next`; the first implement opens the PR.
    - `review`: findings that fail the gate with rounds left → an implement stage run on `fixRole` with the findings, then review again; fail `review_rounds_exhausted` after `maxRounds`.
@@ -365,7 +387,7 @@ An employee is someone the team can message at any time. A message reaches the c
 5. Stage specifics:
    - **implement**: requires new commits, else `no_changes`. The runner pushes with `--force-with-lease`; on the first implement it checks `pr.limits` (over the limit: ask the thread before opening) and opens the PR with `pr.title` and `pr.body` (title validated as Conventional Commits). A change under `.github/workflows/` stops with `workflow_change_needs_human`.
    - **review**: the review executor records the round in the spec 069 state machine, runs the reviewer, parses `.matrix/review-round-N.md` with `findings-parser.ts`, and returns the findings; after the last round it posts one PR summary comment.
-   - **checks**: runs `command` in the worktree with the stage time budget; output (≤ 64 KiB tail) goes to `prior.json` of the next implement on failure.
+   - **checks**: runs `command` in the worktree with the stage time budget and keeps the last 64 KiB of output on the computer. The stage result carries only the last 24 KiB, which becomes `prior.json` of the next implement on failure.
 6. **Messages**: `stage.message` deliveries are typed into the live session; the respond step runs like a stage with its own small budget.
 7. **Usage** every minute and at the end; **budgets** interrupt and fail `budget_exceeded`.
 8. Emit `finished` or `failed` with a code. Worktrees are removed 7 days after the run ends.
@@ -378,7 +400,7 @@ Owner database on the main computer, covered by owner export. IDs: `emp_`, `run_
 
 - **factory_definition_versions**: (`factory_id`, `version`) pk, `sha`, `content` (≤ 64 KiB), `message` (≤ 500), `author` (`user:<id>` | `chat:<chatId>` | `file`), `parent_version`, `created_at`.
 - **factory_role_versions**: (`role_id`, `version`) pk, same columns (content ≤ 40 KiB).
-- **factory_employees**: `id`, `name`, `runtime_slot` (unique among non-retired), `access_source`, `status`, `status_detail`, `last_seen_at`, `created_at`, `retired_at`, `revision`.
+- **factory_employees**: `id`, `name`, `title`, `bio`, `signature_style`, avatar metadata, `runtime_slot` (unique among non-retired), `access_source`, `status`, `status_detail`, `last_seen_at`, `created_at`, `retired_at`, `revision`.
 - **factory_employee_roles**: (`employee_id`, `role_id`) pk, `role_version`.
 - **factory_triggers_seen**: (`source`, `event_id`) pk, `received_at`; 7-day retention.
 - **factory_runs**: `id`, `task_id` (→ `project_tasks.id`; partial unique index on active runs), `factory_id`, `factory_version`, `source` (`board` | `linear` | `slack` | `control_tower`), `status` (`queued` | `running` | `waiting_human` | `waiting_ci` | `paused` | `done` | `failed` | `cancelled`), `current_stage`, `failure_code`, `branch`, `pr_number`, `pr_url`, `pr_state`, `outcome` (`merged_clean` | `merged_rework` | `closed_unmerged` | `closed_by_person` | `failed` | `cancelled`), token and cost totals with `cost_basis`, `interventions`, timestamps (`created_at`, `started_at`, `pr_opened_at`, `finished_at`, `merged_at`), `revision`.
@@ -386,6 +408,7 @@ Owner database on the main computer, covered by owner export. IDs: `emp_`, `run_
 - **factory_run_events**: (`run_id`, `seq`) pk, `stage_run_id`, `type`, `at`, `data` jsonb (≤ 8 KiB); ≤ 1000 per run.
 - **factory_threads**: `id`, `kind` (`run` | `employee`), `run_id`, `employee_id`, `chat_id` (the card's chat for run threads), `linear_session_id`, `linear_issue_id`, `slack_channel`, `slack_thread_ts`, `created_at`.
 - **factory_thread_messages**: `id`, `thread_id`, `seq`, `author` (actor ref or `external:<channel>:<id>`), `member` (bool), `channel` (`chat` | `control_tower` | `slack` | `linear` | `github`), `source_id` (unique per channel), `body` (≤ 8 KiB), `command`, `question_id`, `agent_delivery` (`pending` | `typed` | `respond_queued` | `handled`), `created_at`, per-channel delivery states.
+- **factory_person_links**: manual GitHub logins and Linear users linked to Matrix users; each login or Linear user maps to one person.
 - **factory_questions**: `id`, `run_id`, `stage_run_id`, `kind` (`answer` | `approve`), `prompt`, `options`, `status`, `answer`, `answered_via`, `answered_by`, `created_at`, `answered_at`, `revision`.
 - 2699 additions: actor kinds `factory:<id>` and `employee:<id>`; the factory automation rules; factory mode on a card's chat.
 
@@ -416,11 +439,17 @@ So the loop can be tried before any app or factory computer exists, the coordina
 ## Platform pieces
 
 1. **Relay** `POST /internal/factory/relay`: runtime token; same owner; coordinator ↔ employee only; wakes the target; forwards to `POST /api/internal/factory/deliver` with the envelope. Body ≤ 64 KiB, 120/min per machine, 15 s timeout (60 s with wake). Never logs bodies.
-2. **GitHub token** `POST /internal/factory/github-token` `{ repo, purpose }`: repo in `MATRIX_FACTORY_GITHUB_SOURCES` for that owner; one-repo token with only that purpose's permissions (new request body with `repositories` and `permissions`, not the core-repo default); ≤ 1 h.
-3. **GitHub webhook** `POST /webhooks/factory/github`: HMAC-verified; forwards `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment` (on factory PRs), `check_run` and `check_suite` for mapped repos to the main computer; 2xx only after the relay accepted.
+2. **GitHub token** `POST /internal/factory/github-token` `{ repo, purpose }`: repo linked to that owner in `factory_github_repo_links` (platform DB; `MATRIX_FACTORY_GITHUB_SOURCES` is only a startup seed); one-repo token with only that purpose's permissions (new request body with `repositories` and `permissions`, not the core-repo default); ≤ 1 h.
+3. **GitHub webhook** `POST /webhooks/factory/github`: HMAC-verified; forwards `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment` (on factory PRs), `check_run` and `check_suite` for linked repos to the main computer, with each comment or review author's permission on the repo; 2xx only after the relay accepted.
 4. **Linear agent**: OAuth install and callback (Clerk session; token encrypted with the Slack AES-GCM helper made generic); webhook `POST /webhooks/factory/linear` (signature and timestamp verified) for agent session and comment events; the 10-second acknowledgement; activity proxy `POST /internal/factory/linear/activity` (main computer only).
 5. **Slack factory path**: factory channels (`POST /api/organizations/:orgId/slack/factory-channels`, org admin); forwarding of `message` (no subtype, not bots) and `app_mention` events in factory channels; publish `POST /internal/factory/slack/post` and reaction `POST /internal/factory/slack/react` (main computer only; channel must be the owner's factory channel; idempotent on `clientMessageId` for 24 h; text ≤ 4 KiB).
-6. **Provisioning** `POST /api/auth/factory/computers` (Clerk session or Electron Desktop device bearer): `MATRIX_FACTORY_INTERNAL_OWNERS` allowlist, class `factory`, ≥ 16 GB size class, cap in the slot-insert transaction, isolated credentials, `claude-code` and `codex`.
+6. **Provisioning** `POST /api/auth/factory/computers` (Clerk session or Electron Desktop device bearer): the `software-factory` flag, class `factory`, ≥ 16 GB size class, cap in the slot-insert transaction, isolated credentials, `claude-code` and `codex`.
+7. **Access** `GET /internal/factory/access` (main computer only): whether the owner has the `software-factory` flag. Control Tower's status reports `factory_not_enabled` when it is off.
+8. **Repo links** `GET /api/auth/factory/github/installations`, `GET|POST /api/auth/factory/github/repos`, `DELETE /api/auth/factory/github/repos/:owner/:name` (Clerk session or device bearer, flag on): a repo is linked only when an installation of the app on an operator-allowlisted GitHub account reaches it; one owner per repo; at most 64 links per owner. Self-serve proof of installation ownership is not built.
+9. **Employee avatars** `PUT|DELETE /internal/factory/employee-avatars/:employeeId` (main computer, primary slot) and public `GET /factory/avatars/<token>`: see Employee identity.
+10. **Linked accounts** `GET /internal/factory/linked-accounts`, `POST /internal/factory/linear/user-lookup`, `POST /internal/factory/github/permission` (main computer only): see Employee identity.
+
+**Who may use the factory.** The server-side PostHog flag `software-factory`, evaluated per Clerk user, decides who may hire factory computers, install Linear, bind a factory Slack channel and link repos. It fails closed: before flag definitions load, when the flag is missing, or when evaluation fails, nobody gets the factory. `MATRIX_FACTORY_INTERNAL_OWNERS` is only the fallback when the platform has no flags key (development and self-hosted platforms).
 
 ## Security architecture
 
@@ -435,11 +464,12 @@ So the loop can be tried before any app or factory computer exists, the coordina
 | `POST /api/internal/factory/deliver` | any gateway | platform relay | signed envelope, window, nonce; message type allowed for this computer |
 | `/api/factory/local/*` (done, ask, reply, evidence) | employee gateway | agent in a factory tab | terminal caller identity bound to `factory_stage_run` |
 | `POST /internal/factory/relay`, `/github-token` | platform | owner's computers | runtime token (per-machine on factory computers) |
-| `POST /internal/factory/linear/activity`, `/slack/post`, `/slack/react` | platform | main computer | runtime token, primary slot only |
+| `POST /internal/factory/linear/activity`, `/slack/post`, `/slack/react`, `/employee-avatars/:id`, `GET /access`, `/linked-accounts`, `/linear/user-lookup`, `/github/permission` | platform | main computer | runtime token, primary slot only; avatars 120 writes and linked accounts 240 calls per machine per hour |
+| `GET /factory/avatars/<token>` | platform | anyone (Slack) | unguessable token, image only, no listing |
 | `POST /webhooks/factory/github`, `/webhooks/factory/linear`, Slack events | platform | GitHub, Linear, Slack | provider signature verification |
-| `/api/auth/factory/computers`, Linear install and callback, factory-channel binding | platform | owner / org admin | Clerk session (or Electron Desktop device bearer for computers) |
+| `/api/auth/factory/computers`, `/api/auth/factory/github/*`, Linear install and callback, factory-channel binding | platform | owner / org admin with the `software-factory` flag | Clerk session (or Electron Desktop device bearer for computers and repo links) |
 
-No route is public. Every mutating route, including DELETE, has `bodyLimit` (16 KiB default; 64 KiB relay and deliver; 1 MiB webhooks).
+No route is public except the avatar images. Every mutating route, including DELETE, has `bodyLimit` (16 KiB default; 64 KiB relay and deliver; 1 MiB webhooks).
 
 ### Input validation
 - Zod schemas in `packages/contracts/src/factory/` for files, messages (discriminated union on `type`), commands, route bodies, params and queries, and each provider webhook payload.
@@ -487,12 +517,15 @@ All third-party text is untrusted. The blast radius is one isolated computer, a 
 | Token expiry | Credential helper re-mints |
 | Invalid factory or role file | Last valid version keeps serving |
 | Missing platform config | `factory_unavailable` with setup steps in Control Tower |
+| `software-factory` flag off, missing or not evaluable | `factory_not_enabled`; nobody gets the factory (fail closed) |
+| Avatar copy to the platform fails | The upload is kept; Slack posts use the app icon until a later post retries the copy |
 
 Timeouts: 10 s GitHub/Linear/Slack API, 15 s relay (60 s with wake), git steps 30 s (clone 5 min), checks and stages from budgets.
 
 ## Resource management
 
-- Bodies: relay and deliver 64 KiB; events 8 KiB; messages 8 KiB; results 32 KiB; check output tail 64 KiB.
+- Bodies: relay and deliver 64 KiB; events 8 KiB; messages 8 KiB; results 32 KiB; check output tail 64 KiB on the employee computer, 24 KiB in the result; Slack posts 4 KiB.
+- Dispatch budget: one `stage.dispatch` or `respond.dispatch` fits in 64 KiB. Role content (≤ 40 KiB) is sent whole. The other inputs have their own caps (card description 16 KiB, thread digest 16 KiB, prior results 32 KiB, or 16 KiB for a respond step); when the total is still too large, the coordinator cuts the thread digest (oldest lines first), then the card description, then prior results, and marks each cut part `truncated`. Large data never moves between computers in an event: check output stays on the employee computer. Tests cover a dispatch at the limit and one over it.
 - Rows: 1000 events per run; outbox 1000 rows / 7 days; `factory_triggers_seen` 7 days.
 - Concurrency: one stage or respond step per computer; `maxActiveRuns` per factory (≤ 10).
 - In-memory: subscribers ≤ 256, token cache ≤ 64, nonce LRU 4096, wake waits ≤ 64; TTL eviction; cleared on shutdown.
@@ -550,9 +583,9 @@ TDD per `docs/dev/testing-effectiveness.md`:
 
 1. **Files and versions** (unit): parsing, graph rules, Phase 1 stage kinds, `pr` templates, numbered versions, restore, pins; designer tools with owner confirmation.
 2. **Engine and board** (Postgres integration): claim once under concurrent ticks, every card-status rule, Linear/Slack dedupe to one card and one run, review rounds, checks and CI loop, ship-gate rework, budgets, outcomes, one stage per employee.
-3. **Conversation** (integration with recorded provider payloads): each channel in and out; slash commands from members act instantly and from non-members do not; a message reaches a running session and its reply reaches every mirror; a message at the ship gate starts a respond step whose action is applied; PR review comments cause rework; own-bot events dropped; first answer wins.
+3. **Conversation** (integration with recorded provider payloads): each channel in and out; slash commands from members act instantly and from non-members do not; a message reaches a running session and its reply reaches every mirror; a message at the ship gate starts a respond step whose action is applied; PR review comments cause rework; own-bot events dropped; first answer wins; membership is decided by each comment's own author; a Slack post over 4 KiB is cut while the card chat keeps it whole.
 4. **Isolation** (platform + gateway): factory credentials refused for integrations and owner routes; envelope signature, window and replay; full-auto refused elsewhere.
-5. **Platform routes**: relay rules and limits; GitHub token scoping; webhook verification for GitHub, Linear and Slack; Linear 10-second ack with a slow main computer; Slack publish restricted to the owner's factory channels.
+5. **Platform routes**: relay rules and limits; the `software-factory` flag failing closed; repo linking; avatar upload, serving and `icon_url` filtering; GitHub token scoping; webhook verification for GitHub, Linear and Slack; Linear 10-second ack with a slow main computer; Slack publish restricted to the owner's factory channels.
 6. **Runner** (local bare remote, fake harness that reports idle/working, fake GitHub API): implement with PR conventions and limits, review, checks, continuation, stall, message typing, respond step, restart.
 7. **Two-gateway end to end**: main and employee gateways with an in-memory relay; a card goes implement → review → checks → ship gate → merge.
 8. **Control Tower** (component + Playwright on Web Desktop and Web Canvas; Electron smoke): empty states, hire, runs board, run page with thread and message box, owner-only actions hidden for members, error copy.
@@ -582,10 +615,13 @@ Each layer stays under 50 files and 3000 additions. Stack A is testable with boa
 
 ## Prerequisites only Hamed can do
 
-- Create the **Matrix Factory** GitHub App: contents and pull requests read/write; issues read/write; checks, statuses and actions read; metadata read; no workflows permission. Webhooks: pull requests, pull request reviews and review comments, issue comments, check runs, check suites. Install it on `HamedMP/matrix-os`.
+- Create the **Matrix Factory** GitHub App: contents and pull requests read/write; issues read/write; checks, statuses and actions read; metadata read; no workflows permission. Webhooks: pull requests, pull request reviews and review comments, issue comments, check runs, check suites, sent to `https://<platform>/webhooks/factory/github`. Install it on `HamedMP/matrix-os`.
 - Create the **Matrix** Linear OAuth app (`actor=app`, `app:assignable`, `app:mentionable`, agent session and comment webhooks) and install it in the Finna workspace.
-- Add `message.channels` and `channels:history` to the Matrix Slack app, reinstall it in the Finna organization, and bind `#factory`.
-- Put app ids, keys and secrets in platform secrets; set `MATRIX_FACTORY_INTERNAL_OWNERS` and `MATRIX_FACTORY_GITHUB_SOURCES`.
+- Add `message.channels`, `channels:history` and `chat:write.customize` to the Matrix Slack app, reinstall it in the Finna organization (until then employee posts show the app's name and icon), and bind `#factory`.
+- Put the seven credentials in **GCP Secret Manager**, not GitHub repository secrets: `factory-github-app-id`, `factory-github-app-private-key`, `factory-github-webhook-secret`, `factory-linear-client-id`, `factory-linear-client-secret`, `factory-linear-webhook-secret`, `factory-linear-token-encryption-key` (pinned to a numeric version, default `1`). Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on each.
+- Set the GitHub Actions **variable** `FACTORY_ENABLED=true` for the platform environment; the deploy then checks and binds the seven secrets (`scripts/ci/platform-factory-env.sh`).
+- Create the server-side PostHog flag `software-factory` for the internal Clerk user ids, with `POSTHOG_SERVER_FLAGS_ENABLED=true`.
+- Link `HamedMP/matrix-os` from Control Tower ("Connect GitHub repo"). Bot login, Linear origin, computer size and cap have code defaults.
 - Approve deploying the preview platform revision and publishing the host bundle used for the test.
 
 ## Left to the builder
