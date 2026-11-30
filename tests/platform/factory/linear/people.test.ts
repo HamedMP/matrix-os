@@ -76,6 +76,23 @@ describe("createLinearPeople manual lookup deadline", () => {
       .toEqual({ status: "matched", displayName: "Ada" });
   });
 
+  // Fault detected: the owner's retry of a manual link ignored the late result already cached and timed out again.
+  it("answers the owner's retry from the late result the timed-out lookup cached", async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    let queries = 0;
+    const slow = people(async () => {
+      queries += 1;
+      await wait(queries === 1 ? 40 : 1000);
+      return { id: "lin-1", name: "Ada" };
+    }, 1000, { lookupDeadlineMs: 20 });
+    expect(await slow.lookup("user_owner", "ada@example.com")).toEqual({ kind: "unavailable" });
+    await wait(40);
+    expect(await slow.lookup("user_owner", "Ada@example.com")).toEqual({
+      kind: "found", organizationId: "org-1", linearUserId: "lin-1", displayName: "Ada",
+    });
+    expect(queries).toBe(1);
+  });
+
   it("keeps the default manual lookup budget under the gateway's 10 s request timeout", async () => {
     const { LINEAR_PEOPLE_LOOKUP_DEADLINE_MS } = await import("../../../../packages/platform/src/factory/linear/people.js");
     expect(LINEAR_PEOPLE_LOOKUP_DEADLINE_MS).toBeLessThan(10_000);
