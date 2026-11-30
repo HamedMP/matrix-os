@@ -18,7 +18,8 @@ export function fixtureEmployee(overrides: Partial<FactoryEmployee> = {}): Facto
   return {
     id: "emp_fixture1", name: "Ada", runtimeSlot: "factory-ada", local: false, accessSource: "own_login", status: "ready",
     statusDetail: null, roles: [{ roleId: "engineer", roleVersion: 1 }], currentStageRunId: null, lastSeenAt: fixtureTime(0),
-    createdAt: fixtureTime(-600), retiredAt: null, revision: 1, ...overrides,
+    createdAt: fixtureTime(-600), retiredAt: null, revision: 1, title: null, bio: null, signatureStyle: "name_role",
+    avatar: { kind: "generated" }, ...overrides,
   };
 }
 
