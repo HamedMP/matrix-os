@@ -28,6 +28,18 @@ const json = (method: "POST" | "DELETE", payload: object) => ({
 });
 
 describe("owner Agent resource grant HTTP routes", () => {
+  it("negotiates the third pilot review assignment only for clients that request it", async () => {
+    const { resourceGrants } = harness();
+    const pilot = { id: "rgr_7ec000000000" + "0".repeat(20), kind: "slack_channel", label: "#tech · Review pull requests", routeKind: "review", revision: 1 } as const;
+    const listWithPilotReview = vi.fn(async () => ({ grants: [pilot], candidates: [] }));
+    const app = createBotRoutes({ resourceGrants: { ...resourceGrants, listWithPilotReview }, getPrincipal: () => ({ userId: ownerId, source: "jwt" }) });
+    expect((await (await app.request(path)).json()).grants).toEqual([]);
+    expect(listWithPilotReview).not.toHaveBeenCalled();
+    expect((await (await app.request(path + "?pilotReview=1")).json()).grants).toEqual([pilot]);
+    expect(listWithPilotReview).toHaveBeenCalledExactlyOnceWith(ownerId, agentId);
+    expect((await app.request(path + "?pilotReview=yes")).status).toBe(400);
+  });
+
   it("lists private candidates and passes the verified owner, exact Agent, and approved candidate to the service", async () => {
     const { app, resourceGrants } = harness();
     const list = await app.request(path, { headers: { "X-Platform-User-Id": "other_user" } });

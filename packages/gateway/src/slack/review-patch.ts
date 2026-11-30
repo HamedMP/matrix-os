@@ -31,6 +31,14 @@ export function mentionsPullReview(text: string) {
   return /^\s*(?:(?:<@U[A-Z0-9]+>|@Matrix)[:,]?\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?review\b/i.test(text) && /https:\/\/github\.com\/[^\s/<>]+\/[^\s/<>]+\/pull\//i.test(text);
 }
 
+function parseReviewTarget(link: string, remainingText: string, fullName: string): ReviewRequest | null {
+  const match = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]{0,9})$/i.exec(link);
+  if (!match || match[1]!.toLowerCase() !== fullName.toLowerCase() || Number(match[2]) > 2147483647) return null;
+  const revisions = remainingText.match(/\b[0-9a-f]{40}\b/gi) ?? [];
+  if (revisions.length > 1) return null;
+  return { pullNumber: Number(match[2]), ...(revisions[0] ? { expectedHead: revisions[0].toLowerCase() } : {}) };
+}
+
 /** Require a review intent and exactly one canonical PR. Slack can wrap the URL in angle brackets. */
 export function parseSlackReviewRequest(text: string, fullName: string): ReviewRequest | null {
   if (text.length > 4000 || !mentionsPullReview(text)) return null;
@@ -38,11 +46,47 @@ export function parseSlackReviewRequest(text: string, fullName: string): ReviewR
     /https?:\/\//i.test(label) && label !== url ? original : "<" + url + ">");
   const links = message.match(/https?:\/\/[^\s<>]+/gi) ?? [];
   if (links.length !== 1) return null;
-  const match = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]{0,9})$/i.exec(links[0]!);
-  if (!match || match[1]!.toLowerCase() !== fullName.toLowerCase() || Number(match[2]) > 2147483647) return null;
-  const revisions = message.replace(links[0]!, "").match(/\b[0-9a-f]{40}\b/gi) ?? [];
-  if (revisions.length > 1) return null;
-  return { pullNumber: Number(match[2]), ...(revisions[0] ? { expectedHead: revisions[0].toLowerCase() } : {}) };
+  const link = links[0]!;
+  return parseReviewTarget(link, message.replace(link, ""), fullName);
+}
+
+const PILOT_LINK = /(?:https?:\/\/|(?:www\.)?github\.com\/)[^\s<>|]+/gi;
+const PR_PATH = /\/pulls?(?:[/#?]|$)/i;
+const LEADING_SLACK_MENTIONS = /^(?:(?:<@[USW][A-Z0-9]+>|<!subteam\^S[A-Z0-9]+(?:\|@?[\w-]+)?>|@Matrix)[,:]?\s+)+/i;
+const REVIEW_REQUEST = /^(?:(?:can|could|would)\s+(?:you|someone|anyone)\s+)?(?:(?:please|plz)\s+)?review(?:\s+(?:this|(?:(?:this|the)\s+)?(?:(?:updated|latest)\s+)?(?:pr|pull request)))?$/i;
+const PR_NEEDS_REVIEW = /^(?:this\s+)?(?:pr|pull request)\s+needs\s+(?:a\s+)?review$/i;
+
+function isPossiblePullLink(link: string): boolean {
+  try {
+    return PR_PATH.test(decodeURIComponent(link));
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return PR_PATH.test(link) || /github\.com/i.test(link);
+  }
+}
+
+/** The pilot accepts direct review requests with contextual links. Only the single approved PR is read. */
+export function parsePilotSlackReviewRequest(text: string, fullName: string): ReviewRequest | null {
+  if (text.length > 4000) return null;
+  const targets = [...text.matchAll(PILOT_LINK)].filter(match => isPossiblePullLink(match[0]));
+  if (targets.length !== 1) return null;
+  const target = targets[0]!;
+  const linkStart = target.index ?? 0;
+  const beforeLink = text.slice(0, linkStart);
+  const afterLink = text.slice(linkStart + target[0].length);
+  const wrapped = beforeLink.endsWith("<");
+  const wrapper = wrapped ? /^(?:\|([^<>\r\n]{1,200}))?>/.exec(afterLink) : null;
+  const label = wrapper?.[1]?.trim() ?? "";
+  if ((wrapped && !wrapper) || /https?:\/\/|github\.com\//i.test(label)) return null;
+  const before = (wrapped ? beforeLink.slice(0, -1) : beforeLink)
+    .trimStart().replace(LEADING_SLACK_MENTIONS, "").replace(/[\s:—?-]+$/, "");
+  const after = afterLink.slice(wrapper?.[0].length ?? 0).trimStart();
+  const startsWithRequest = REVIEW_REQUEST.test(before) || PR_NEEDS_REVIEW.test(before);
+  const prNeedsReview = before.length === 0 && /^needs\s+(?:a\s+)?review\b/i.test(after);
+  if (!startsWithRequest && !prNeedsReview) return null;
+  const request = parseReviewTarget(target[0], text.replace(PILOT_LINK, ""), fullName);
+  const labeledPull = /^(?:PR\s*)?#([0-9]+)$/i.exec(label)?.[1];
+  return labeledPull && Number(labeledPull) !== request?.pullNumber ? null : request;
 }
 
 /** GitHub can omit or truncate a patch. Require complete hunk and file totals before considering it usable. */

@@ -14,15 +14,16 @@ export async function slackSummarySourceFooter(
   db: QueryExecutorProvider, ownerId: string, chatId: string, requestId: string,
 ): Promise<string | undefined> {
   if (!requestId.startsWith("req_slack_summary_")) return;
-  const { rows: [job] } = await sql<{ envelope: unknown; sources: unknown; kind: string | null }>`
-    SELECT envelope, sources, to_jsonb(job)->'routed'->>'kind' AS kind
+  const { rows: [job] } = await sql<{ envelope: unknown; sources: unknown; kind: string | null; pilot_review: boolean | null }>`
+    SELECT envelope, sources, to_jsonb(job)->'routed'->>'kind' AS kind,
+      to_jsonb(job)->'routed' ? 'pilotReview' AS pilot_review
     FROM slack_mention_summary_jobs job
     WHERE owner_id = ${ownerId} AND chat_id = ${chatId} AND request_id = ${requestId}
   `.execute(db);
-  if (!job || job.kind === "review") return;
+  if (!job || (job.kind === "review" && !job.pilot_review)) return;
 
   const routed = job.kind === "summary" ? RoutedSlackEventSchema.safeParse(job.envelope) : undefined;
-  const pilot = job.kind === null ? SlackThreadContextEnvelopeSchema.safeParse(job.envelope) : undefined;
+  const pilot = job.kind === null || job.pilot_review ? SlackThreadContextEnvelopeSchema.safeParse(job.envelope) : undefined;
   const trigger = routed?.data ?? pilot?.data?.event;
   if (!trigger) return;
 

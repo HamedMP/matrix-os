@@ -152,18 +152,30 @@ export function createSlackOwnerClient(options: SlackPlatformConnection & { fetc
 }
 
 
+export function createDevPilotEnrollmentReader(platform: SlackBotPlatform,
+  discover = createSlackOwnerClient(platform).discoverThreadEnrollment) {
+  return async (signal: AbortSignal) => {
+    const pilot = platform.devTarget;
+    if (!pilot || platform.runtimeSlot !== "dev" || platform.machineId !== pilot.machineId || platform.handle !== pilot.handle) {
+      return { available: false } as const;
+    }
+    const enrolled = await discover({ ownerId: pilot.ownerId, botId: pilot.botId, chatId: pilot.chatId, runtimeId: pilot.machineId }, signal);
+    if (enrolled.available && enrolled.scope === "channel" && enrolled.appId === pilot.appId && enrolled.teamId === pilot.teamId
+      && enrolled.channelId === pilot.channelId && enrolled.channel.id === pilot.channelId && enrolled.channel.name === "tech"
+      && enrolled.access.ownerId === pilot.ownerId && enrolled.access.botId === pilot.botId && enrolled.access.chatId === pilot.chatId
+      && enrolled.access.runtimeId === pilot.machineId) return enrolled;
+    return { available: false } as const;
+  };
+}
+
 /** Read the pilot enrollment for its original private Chat. This grants no route or rule authority. */
 export function createPilotChannelReader(platform: SlackBotPlatform,
   discover = createSlackOwnerClient(platform).discoverThreadEnrollment): NonNullable<BotResourceGrantProviders["readPilotChannel"]> {
+  const discoverPilot = createDevPilotEnrollmentReader(platform, discover);
   return async target => {
     const pilot = platform.devTarget;
-    if (!pilot || platform.runtimeSlot !== "dev" || platform.machineId !== pilot.machineId || platform.handle !== pilot.handle
-      || target.ownerId !== pilot.ownerId || target.agentId !== pilot.botId || target.chatId !== pilot.chatId) return;
-    const enrolled = await discover({ ownerId: target.ownerId, botId: target.agentId, chatId: target.chatId,
-      runtimeId: pilot.machineId }, AbortSignal.timeout(7500));
-    if (enrolled.available && enrolled.scope === "channel" && enrolled.appId === pilot.appId && enrolled.teamId === pilot.teamId
-      && enrolled.channelId === pilot.channelId && enrolled.channel.id === pilot.channelId && enrolled.channel.name === "tech"
-      && enrolled.access.ownerId === target.ownerId && enrolled.access.botId === target.agentId && enrolled.access.chatId === target.chatId
-      && enrolled.access.runtimeId === pilot.machineId) return {name:"tech"};
+    if (!pilot || target.ownerId !== pilot.ownerId || target.agentId !== pilot.botId || target.chatId !== pilot.chatId) return;
+    const enrolled = await discoverPilot(AbortSignal.timeout(7500));
+    if (enrolled.available) return { name: "tech" };
   };
 }

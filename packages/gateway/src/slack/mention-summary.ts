@@ -211,6 +211,7 @@ export async function createSlackMentionSummaries(options: {
   }
   return {
     receiveRoutedSlack: routeJobs.receive,
+    receivePilotReview: routeJobs.receivePilotReview,
     /** Called only after inserting the signed source, in that exact transaction. */
     async receive(envelope: SlackThreadContextEnvelope, trx: Transaction<OwnerBotDatabase>) {
       if (stopping || (!envelope.summary && !envelope.source) || envelope.ownerId !== options.ownerId || envelope.runtimeId !== options.runtimeId)

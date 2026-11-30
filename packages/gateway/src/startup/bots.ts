@@ -1,6 +1,8 @@
 import { canProposeBotSettings } from "../chat/bot-settings-authority.js";
 import { createBotSelectedChatReader } from "../chat/bot-selected-chat.js";
 import { createSlackAgentRouteLane } from "./slack-agent-route-lane.js";
+import { createSlackPilotReviewRules, type SlackPilotReviewRules } from "../slack/pilot-review-rules.js";
+import { withSlackPilotReviewGrants } from "./slack-pilot-review-grants.js";
 import { createSlackWorkspaceRouteResolver } from "../slack/agent-routes.js";
 import type { SlackBotPlatform } from "./slack-platform.js";
 import { retireRevokedSlackJobs } from "../slack/rule-revocation.js";
@@ -17,7 +19,7 @@ import {createBotRoutineExecution,type BotRoutineExecution} from "../bots/routin
 import {BotStateError} from "../bots/repositories/shared.js";
 import { createBotInputHistoryReader } from "../bots/historical-input.js";
 import { createPrivateSlackThreadContext, type PrivateSlackThreadContext } from "../slack/private-thread-context.js";
-import { createPilotChannelReader, createSlackOwnerClient } from "./slack-owner-client.js";
+import { createDevPilotEnrollmentReader, createPilotChannelReader, createSlackOwnerClient } from "./slack-owner-client.js";
 import { createSharedAttachmentSource } from "../bots/shared-integration-attachment.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -337,16 +339,33 @@ export async function startBots(options: {
         return { user: status.user, ready: status.authenticated && status.gitProtocol === "ssh" && status.sshStatus === "verified" };
       },
     }) : undefined;
+  let pilotReviewRules: SlackPilotReviewRules | undefined;
+  if (options.host?.available && githubReviewClient && githubReview && enrolledPlatform && devTarget && options.runtimeOwnerId === devTarget.ownerId
+    && enrolledPlatform.runtimeSlot === "dev" && options.computerId === devTarget.handle && enrolledPlatform.machineId === devTarget.machineId) {
+    try {
+      pilotReviewRules = await createSlackPilotReviewRules({
+        db, ownerId: devTarget.ownerId, runtimeId: devTarget.machineId, repository: githubReview,
+        discoverEnrollment: createDevPilotEnrollmentReader(enrolledPlatform), isActiveManagedAgent, now,
+      });
+    } catch (error: unknown) {
+      console.warn("[slack-pilot-review] rule storage unavailable:", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
   const slackAgentRoutes = createSlackAgentRouteLane({
     platform: enrolledPlatform, ownerId: options.runtimeOwnerId, computerId: options.computerId,
     transact, isActiveManagedAgent, repository: githubReview,
     github: githubReviewClient,
+    pilotReviewRules,
   });
-  const resourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
+  const appResourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
     client: githubReviewClient,
     githubReview, runtimeOwnerId: options.runtimeOwnerId, slackRouteChannels: slackAgentRoutes?.listChannels,
     readPilotChannel: enrolledPlatform && devTarget && enrolledSlackEnabled ? createPilotChannelReader(enrolledPlatform) : undefined,
   }) });
+  const resourceGrants = pilotReviewRules
+    ? withSlackPilotReviewGrants(appResourceGrants, pilotReviewRules,
+      (ownerId, chatId) => retireRevokedSlackJobs(db, ownerId, chatId, runId => orchestrator.cancel(runId)))
+    : appResourceGrants;
   // Overdue questions are expired and announced; passes never overlap and stop on close.
   let sweeping: Promise<unknown> | undefined;
   const sweep = setInterval(() => {

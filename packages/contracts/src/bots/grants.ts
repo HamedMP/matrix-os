@@ -64,7 +64,7 @@ export const BotResourceGrantSchema = BotResourceGrantCandidateSchema.extend({
 export const BotResourceGrantListSchema = z.strictObject({
   pilotChannel: z.strictObject({name: z.literal("tech")}).optional(),
   candidates: z.array(BotResourceGrantCandidateSchema).max(32),
-  grants: z.array(BotResourceGrantSchema).max(2),
+  grants: z.array(BotResourceGrantSchema).max(3),
 });
 
 export const BotResourceGrantCreateSchema = z.strictObject({ candidateId: BotResourceGrantCandidateIdSchema });

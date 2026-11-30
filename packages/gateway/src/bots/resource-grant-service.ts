@@ -9,6 +9,7 @@ import {
   BotResourceGrantCreateResponseSchema,
   BotResourceGrantIdSchema,
   BotResourceGrantListSchema,
+  type BotResourceGrantList,
   BotResourceGrantRevokeResponseSchema,
   BotResourceGrantSchema,
   BotRevisionSchema,
@@ -194,4 +195,6 @@ export function createBotResourceGrantService(deps: {
   };
 }
 
-export type BotResourceGrantService = ReturnType<typeof createBotResourceGrantService>;
+export type BotResourceGrantService = ReturnType<typeof createBotResourceGrantService> & {
+  listWithPilotReview?(ownerId: string, agentId: string): Promise<BotResourceGrantList>;
+};

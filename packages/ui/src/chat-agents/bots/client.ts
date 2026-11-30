@@ -91,7 +91,7 @@ export function createBotClient(request: BotRequest): BotClient {
     },
     ...createBotConnectionClient((path, method, body) => request(path, method, body)),
     resourceGrants: {
-      list: (agentId) => call(resourcePath(agentId), "GET", BotResourceGrantListSchema),
+      list: (agentId) => call(`${resourcePath(agentId)}?pilotReview=1`, "GET", BotResourceGrantListSchema),
       grant: (agentId, candidateId) => call(resourcePath(agentId), "POST", BotResourceGrantCreateResponseSchema,
         BotResourceGrantCreateSchema.parse({ candidateId })),
       revoke: (agentId, grantId, baseRevision) => call(

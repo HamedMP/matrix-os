@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
@@ -23,6 +24,89 @@ const patch = {
 };
 const close: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); });
+
+async function pilotReviewFixture(now = new Date()) {
+  const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());
+  close.push(destroy);
+  const text = "Could someone review <https://github.com/test/sample/pull/6|the change>?";
+  const chatId = "chat_pilot", botId = "bot_pilot12345678", channelId = "C555", grantId = "a".repeat(64);
+  const eventTs = (n: number) => `${Math.floor(now.getTime() / 1000)}.${String(n).padStart(6, "0")}`;
+  const attestation = { version: 1 as const, ownerMention: false, proof: "b".repeat(64), textDigest: createHash("sha256").update(text).digest("hex") };
+  const envelope = (n = 1) => ({ ownerId, runtimeId, chatId, botId, grantId, source: attestation,
+    event: { channelId, userId: senderId, appId, teamId, ts: eventTs(n), threadTs: eventTs(n), eventId: "EvPilotReview" + n, text } });
+  const reviewer = "bot_reviewer12345678", reviewerChat = "chat_reviewer";
+  await insertChat(db, reviewerChat, ownerId);
+  const enabledAfter = new Date(now.getTime() - 30_000).toISOString();
+  const policy = { ownerId, runtimeId, agentId: reviewer, chatId: reviewerChat, appId, teamId, channelId,
+    bindingCreatedAt: enabledAfter, pilotBotId: botId, pilotChatId: chatId, pilotGrantId: grantId,
+    enabled: true, enabledAfter, routeId: "sprule_" + "d".repeat(32), revision: 1,
+    github: { repositoryId: "328", fullName: "test/sample", grantId: "rgr_" + "c".repeat(32), revision: 1, connectionId: "github-developer:412" } };
+  const resolve = vi.fn(async ({ event }: ReturnType<typeof envelope>) => ({ ownerId, runtimeId, agentId: reviewer, chatId: reviewerChat, channelId, appId, teamId,
+    sourceId: grantId, senderId, routeId: policy.routeId, revision: policy.revision, kind: "review" as const, github: policy.github,
+    pilotReview: { rule: policy, access: { ownerId, runtimeId, chatId, botId, grantId,
+      source: { ...attestation, ts: event.ts, threadTs: event.threadTs, eventId: event.eventId, userId: senderId } } } }));
+  const routedEvent = (n: number): RoutedSlackEvent => ({
+    ownerId, runtimeId, appId, teamId, channelId: "C456", installationGeneration: 1, sourceId: "1".repeat(64),
+    eventId: "EvRegular" + n, userId: senderId, ts: eventTs(n), threadTs: eventTs(n), text: "Regular engineering update.",
+  });
+  const resolveRegular = async (event: RoutedSlackEvent) => ({
+    ownerId, runtimeId, appId, teamId, channelId: event.channelId, installationGeneration: event.installationGeneration,
+    sourceId: event.sourceId, senderId, chatId: reviewerChat, agentId: reviewer, routeId: "rgr_" + "a".repeat(32),
+    revision: 1, kind: "summary" as const,
+  });
+  const membership = vi.fn(async () => true), current = vi.fn(async () => true);
+  const inventory = vi.fn(async () => []), call = vi.fn(async () => ({ data: null }));
+  const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, now: () => now, authorize: async () => false, readThread: async () => null,
+    routed: { resolve: resolveRegular, resolvePilotReview: resolve, current, verifySource: membership, github: { inventory, call } } });
+  close.push(worker.close);
+  return { db, envelope, routedEvent, reviewer, reviewerChat, resolve, membership, inventory, call, worker };
+}
+
+it("deduplicates signed pilot review jobs and denies altered text before querying authority", async () => {
+  const { db, envelope: makeEnvelope, reviewer, reviewerChat, resolve, membership, inventory, call, worker } = await pilotReviewFixture();
+  const envelope = makeEnvelope();
+  const { event } = envelope;
+  const count = async () => (await sql`SELECT id FROM slack_mention_summary_jobs WHERE routed->>'kind'='review'`.execute(db)).rows.length;
+  expect(await worker.receivePilotReview({ ...envelope, event: { ...event, text: "Modified after signing" } })).toBe(false);
+  expect(resolve).not.toHaveBeenCalled();
+  expect(await worker.receivePilotReview(envelope)).toBe(true);
+  expect(await worker.receivePilotReview(envelope)).toBe(true);
+  expect(await count()).toBe(1);
+  expect(membership).not.toHaveBeenCalled();
+  expect(inventory).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  expect((await sql`SELECT bot_id,chat_id,envelope FROM slack_mention_summary_jobs WHERE routed->>'kind'='review'`.execute(db)).rows)
+    .toEqual([{ bot_id: reviewer, chat_id: reviewerChat, envelope }]);
+}, 60_000);
+
+it("reserves five UTC daily pilot reviews while retaining the regular daily and shared pending limits", async () => {
+  const now = new Date("2026-11-30T00:10:00Z");
+  const { db, worker, envelope, routedEvent } = await pilotReviewFixture(now);
+  for (let n = 1; n <= 25; n++)
+    expect(await worker.receiveRoutedSlack(routedEvent(n))).toBe(true);
+  expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(false);
+  for (let n = 1; n <= 5; n++)
+    expect(await worker.receivePilotReview(envelope(n))).toBe(true);
+  expect(await worker.receivePilotReview(envelope(6))).toBe(false);
+  expect(await worker.receivePilotReview(envelope(5))).toBe(true);
+
+  // Move one regular job across UTC midnight without lowering the pilot count.
+  await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz
+    WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
+  expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(true);
+  expect(await worker.receiveRoutedSlack(routedEvent(27))).toBe(false);
+
+  // Simulate yesterday's still-pending jobs and prove neither lane can exceed the shared cap.
+  await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz`.execute(db);
+  await sql`INSERT INTO slack_mention_summary_jobs(id,event_key,owner_id,bot_id,chat_id,envelope,routed,request_id,state,next_at,created_at,expires_at)
+    SELECT 'yesterday-' || n, 'yesterday-' || n, owner_id, bot_id, chat_id, envelope, routed, 'yesterday-' || n,
+      'pending', next_at, created_at, expires_at FROM slack_mention_summary_jobs CROSS JOIN generate_series(1,69) AS n
+      WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
+  expect((await sql<{ count: number }>`SELECT count(*)::int AS count FROM slack_mention_summary_jobs WHERE state='pending'`.execute(db)).rows[0]?.count)
+    .toBe(100);
+  expect(await worker.receivePilotReview(envelope(6))).toBe(false);
+  expect(await worker.receiveRoutedSlack(routedEvent(27))).toBe(false);
+}, 60_000);
 
 it("checks the saved workspace scope before admission and rechecks channel access before private delivery", async () => {
   const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());

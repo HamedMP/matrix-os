@@ -9,7 +9,7 @@ import { CollaborationAuthorizationError, type CollaborationAuthority } from "..
 
 export function createSlackBridgeRoutes(options:{ownerId:string;token:string;authority:Pick<CollaborationAuthority,"authorize">;
   receiveRoutedSlack?(event: RoutedSlackEvent, signal: AbortSignal): Promise<boolean>;
-  devTarget?: SlackDevTarget; receive(envelope:SlackBridgeEnvelope):Promise<unknown>; receiveContext?(envelope: SlackThreadContextEnvelope): Promise<boolean>; authorizePublication?(input:SlackPublicationIdentity):Promise<boolean>;now?:()=>Date}) {
+  devTarget?: SlackDevTarget; receive(envelope:SlackBridgeEnvelope):Promise<unknown>; receiveContext?(envelope: SlackThreadContextEnvelope, signal: AbortSignal): Promise<boolean>; authorizePublication?(input:SlackPublicationIdentity):Promise<boolean>;now?:()=>Date}) {
   const app=new Hono();
   app.onError((error,c)=>{
     if(error instanceof z.ZodError || error instanceof SyntaxError) return c.json({error:"Invalid request"},400);
@@ -70,7 +70,7 @@ export function createSlackBridgeRoutes(options:{ownerId:string;token:string;aut
       return c.json({ error: "Forbidden" }, 403);
     }
     if (!options.receiveContext) return c.json({ error: "Slack unavailable" }, 503);
-    if (!await options.receiveContext(envelope)) return c.json({ error: "Forbidden" }, 403);
+    if (!await options.receiveContext(envelope, c.req.raw.signal)) return c.json({ error: "Forbidden" }, 403);
     return c.json({ accepted: true }, 202);
   });
   app.post("/api/internal/slack/authorize",async c=>{

@@ -6,7 +6,7 @@ import { requireRequestPrincipal } from "../../packages/gateway/src/request-prin
 import { expect, it, vi } from "vitest";
 import { createBotIntegrationClient, createLocalIntegrationTransport, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import { reviewedPatchResult } from "../../packages/gateway/src/slack/agent-route-jobs.js";
-import { mentionsPullReview, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
+import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
 
 const head = "a".repeat(40);
 const base = "b".repeat(40);
@@ -47,6 +47,41 @@ it("accepts a single exact-repository review request and optional full head", ()
   text.replace('/6>', '/6?next=else>'), text.replace('github.com', 'github.com.evil.tld'), text.replace('/6>', '/6/files>')]) {
     expect(parseSlackReviewRequest(message, scope.fullName)).toBeNull();
   }
+});
+
+it.each([
+  "<@S123> Could someone review <" + url + "|#6>?",
+  "<!subteam^S123|@reviewers> plz review: <" + url + "|PR #6> / <https://linear.app/example/issue/ENG-6|context>",
+  "<@U123> <@U456> please review this PR: <" + url + ">",
+  "This PR needs review: <" + url + ">",
+  "<" + url + "|#6> needs a review.",
+  "<@S123> <" + url + "|#6> needs review.",
+])("recognizes a direct pilot request with one approved PR in %s", message => {
+  expect(parsePilotSlackReviewRequest(message, scope.fullName)).toEqual({ pullNumber: 6 });
+});
+
+it("recognizes a pinned pilot request while keeping the existing mapped-channel parser strict", () => {
+  const message = "Could someone review <" + url + "|#6> at " + head + "? <https://linear.app/example/issue/ENG-6|context>";
+  expect(parsePilotSlackReviewRequest(message, scope.fullName)).toEqual(req);
+  expect(parseSlackReviewRequest(message, scope.fullName)).toBeNull();
+});
+
+it.each([
+  "The review is complete: <" + url + ">",
+  "Do not review <" + url + ">",
+  "Could someone review the design document? The implementation is <" + url + ">.",
+  "Please review <" + url + "> and <https://github.com/test/sample/pull/7>",
+  "Please review <" + url + "> and <https://github.com/other/sample/pull/7>",
+  "Please review <" + url + "> and github.com/test/sample/pull/7",
+  "Please review <" + url + "> and <https://github.com/test/sample/%70ull/7>",
+  "Please review <" + url + "/files>",
+  "Please review <" + url + "?revision=bb>",
+  "Please review <" + url + "|https://github.com/other/sample/pull/7>",
+  "Please review <" + url + "|PR #7>",
+  "Please review <https://github.com.evil.example/test/sample/pull/6>",
+  "Please review <" + url + "> at " + head + " or " + base,
+])("rejects nonrequests or ambiguous pilot targets in %s", message => {
+  expect(parsePilotSlackReviewRequest(message, scope.fullName)).toBeNull();
 });
 
 it("reads the actual full patch on the selected general integration account at the exact tested head", async () => {

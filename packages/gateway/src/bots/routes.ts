@@ -295,8 +295,11 @@ export function createBotRoutes(options: {
     if (!hasResourceGrantPrincipal(context, principal)) return errorResponse(context, "forbidden");
     if (!options.resourceGrants) return errorResponse(context, "unavailable");
     const agentId = ChatAgentIdSchema.safeParse(context.req.param("agentId"));
-    if (!agentId.success) return errorResponse(context, "invalid_request");
-    const result = await options.resourceGrants.list(principal.userId, agentId.data);
+    const view = z.literal("1").optional().safeParse(context.req.query("pilotReview"));
+    if (!agentId.success || !view.success) return errorResponse(context, "invalid_request");
+    const list = view.data && options.resourceGrants.listWithPilotReview
+      ? options.resourceGrants.listWithPilotReview : options.resourceGrants.list;
+    const result = await list(principal.userId, agentId.data);
     return context.json(BotResourceGrantListSchema.parse(result));
   });
 

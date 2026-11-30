@@ -65,24 +65,26 @@ it("uses the Agent resource endpoints with only the candidate and revision in mu
   await client.revoke(agentId, saved.id, saved.revision);
 
   expect(request.mock.calls).toEqual([
-    [path, "GET", undefined],
+    [path + "?pilotReview=1", "GET", undefined],
     [path, "POST", { candidateId: candidate.id }],
     [path + "/" + saved.id, "DELETE", { baseRevision: saved.revision }],
   ]);
 });
 
-it("asks the owner to assign the selected trigger to this Agent and reopens the saved route", async () => {
-  const candidate = { ...channel, label:"#reviews · Review pull requests", routeKind:"review" as const };
+it("assigns the selected review trigger and reopens both saved Slack routes", async () => {
+  const candidate = { ...channel, label:"#tech · Review pull requests", routeKind:"review" as const };
   const saved = { ...candidate, id:"rgr_saved", revision:1 };
-  const client = { list: vi.fn().mockResolvedValueOnce({candidates:[candidate],grants:[grant]})
-    .mockResolvedValue({candidates:[],grants:[grant,saved]}), grant: vi.fn().mockResolvedValue({grant:saved}),revoke:vi.fn() };
+  const summary = { ...channel, id: "rgr_summary", label: "#alerts · Summarize new messages", routeKind: "summary" as const, revision: 1 };
+  const client = { list: vi.fn().mockResolvedValueOnce({candidates:[candidate],grants:[grant,summary]})
+    .mockResolvedValue({candidates:[],grants:[grant,summary,saved]}), grant: vi.fn().mockResolvedValue({grant:saved}),revoke:vi.fn() };
   const first = render(<BotResourceGrantsPanel agentId={agentId} client={client} />);
-  fireEvent.click(await screen.findByRole("button",{name:"Assign #reviews · Review pull requests to this Agent"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Assign #tech · Review pull requests to this Agent"}));
   expect(client.grant).toHaveBeenCalledExactlyOnceWith(agentId,candidate.id);
-  await screen.findByText("#reviews · Review pull requests · Results in this Agent’s private Chat");
+  await screen.findByText("#tech · Review pull requests · Results in this Agent’s private Chat");
   first.unmount();
   render(<BotResourceGrantsPanel agentId={agentId} client={client} />);
-  await screen.findByText("#reviews · Review pull requests · Results in this Agent’s private Chat");
+  await screen.findByText("#tech · Review pull requests · Results in this Agent’s private Chat");
+  expect(screen.getByText("#alerts · Summarize new messages · Results in this Agent’s private Chat")).toBeTruthy();
   expect(client.grant).toHaveBeenCalledTimes(1);
 });
 
