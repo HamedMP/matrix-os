@@ -115,7 +115,9 @@ describe("ControlTower", () => {
     const box = within(page).getByRole("textbox", { name: /Message Ada/ });
     fireEvent.change(box, { target: { value: "also update the docs" } });
     fireEvent.click(within(page).getByRole("button", { name: "Send" }));
+    fireEvent.change(box, { target: { value: "next message typed while sending" } });
     expect(await within(page).findByText("also update the docs")).toBeTruthy();
+    expect((box as HTMLTextAreaElement).value).toBe("next message typed while sending");
   });
 
   it("answers an open approval at the ship gate and runs slash commands", async () => {

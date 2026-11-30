@@ -40,7 +40,7 @@ export function MessageBox({ label, sending, error, onSend, commands, onCommand 
   const tooLong = draft.length > MAX_MESSAGE_CHARS;
   const submit = async () => {
     if (!trimmed || tooLong || sending) return;
-    if (await onSend(trimmed)) setDraft("");
+    if (await onSend(trimmed)) setDraft((current) => (current.trim() === trimmed ? "" : current));
   };
   return <div className="flex flex-col gap-1.5">
     <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
