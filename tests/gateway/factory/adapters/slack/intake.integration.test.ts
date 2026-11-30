@@ -150,6 +150,20 @@ describe("Slack intake on the coordinator", () => {
     expect(await fx.store.threadForEmployee("emp_ada000001")).toMatchObject({ slack_channel: CHANNEL, slack_thread_ts: "1712345795.000100" });
   });
 
+  // Fault detected: a member of the channel's project steered an employee working on another project's run.
+  it("treats a direct mention as information when the employee is busy on a run the author cannot access", async () => {
+    vi.spyOn(fx.store, "activeStageRunForEmployee").mockResolvedValue({ id: "stg_other0001", kind: "stage", run_id: "run_slack0001", employee_id: "emp_ada000001" } as never);
+    const isMember = vi.fn<SlackIntakeOptions["isMember"]>(async ({ threadId }) => threadId !== runThreadId);
+    handler = createSlackIntakeHandler({
+      store: fx.store, threads: { receiveMessage, openEmployeeThread: threads.openEmployeeThread },
+      isMember, createCard, client: { react }, adapter: { rememberOrigin }, log: () => undefined,
+    });
+    expect((await deliver(directToAda)).body).toMatchObject({ action: "employee_message" });
+    expect(isMember).toHaveBeenCalledWith(expect.objectContaining({ threadId: runThreadId }));
+    expect(receiveMessage).toHaveBeenCalledWith(expect.objectContaining({ employeeId: "emp_ada000001", member: false }));
+    expect((await fx.store.threadForEmployee("emp_ada000001"))?.slack_thread_ts ?? null).toBeNull();
+  });
+
   // Fault detected: the run's first Slack post raced the mention's origin and started a separate thread.
   it("records the mention as the run's Slack origin before the card is claimed", async () => {
     createCard.mockImplementationOnce(async (input) => {
