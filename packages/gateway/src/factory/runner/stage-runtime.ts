@@ -164,6 +164,7 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   })).then(() => undefined, (error: unknown) => { log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`); }));
   const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS);
   usageTimer.unref?.();
+  let handoff = false; // only the shutdown handoff (`runner_restarted`) leaves the tab running for the next start to reattach
   try {
     if (!await deps.onStarted(ref)) monitor.fail("cancelled");
     const settled = await monitor.outcome;
@@ -174,15 +175,13 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     if (outcome.kind === "failed" && outcome.code === "budget_exceeded") {
       await deps.terminal.interrupt(ref).catch((error: unknown) => { log(`interrupt failed: ${error instanceof Error ? error.name : "unknown"}`); });
     }
-    // Every final outcome ends the tab, so no agent keeps working in a worktree a retry may reset.
-    // Only the shutdown handoff (`runner_restarted`) leaves it running for the next start to reattach.
-    if (outcome.kind === "done" || outcome.code !== "runner_restarted") {
-      await deps.terminal.terminate(ref).catch((error: unknown) => { log(`tab end failed: ${error instanceof Error ? error.name : "unknown"}`); });
-    }
+    handoff = outcome.kind === "failed" && outcome.code === "runner_restarted";
     return outcome;
   } finally {
     clearInterval(usageTimer);
     queue.close(); monitor.stop(); // no-op once settled; ends the watch if onStarted threw
+    // Every other end, a thrown error included, ends the tab: no agent keeps working in a worktree a retry may reset.
+    if (!handoff) await deps.terminal.terminate(ref).catch((error: unknown) => { log(`tab end failed: ${error instanceof Error ? error.name : "unknown"}`); });
     deps.active.clear(input.stageRunId);
   }
 }
