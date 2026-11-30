@@ -113,7 +113,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
         clientRequestId: `req_slack_${createHash("sha256").update(card.retryKey).digest("hex").slice(0, 40)}`,
       } satisfies CreateTaskBody);
       // Record the Slack origin before the run can post its first message.
-      card.onCreated?.(task.id);
+      await card.onCreated?.(task.id);
       const claim = await input.coordinator.startRunFromCard(task.id, "slack");
       return { taskId: task.id, runId: claim.ok || claim.code === "run_already_active" ? claim.run.id : null };
     },
