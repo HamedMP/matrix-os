@@ -44,6 +44,8 @@ export interface FactoryLinearDatabase {
     session_id: string | null;
     activity_id: string | null;
     state: "prepared" | "sent";
+    /** One request at a time owns a prepared intent until this time (concurrent retries back off). */
+    claimed_until: ColumnType<Timestamp | null, Timestamp | null | undefined, Timestamp | null>;
     created_at: Timestamp;
   };
 }
@@ -89,6 +91,22 @@ export async function bootstrapFactoryLinearDatabase(db: Kysely<FactoryLinearDat
       created_at TIMESTAMPTZ NOT NULL,
       PRIMARY KEY (organization_id, client_message_id)
     )`.execute(trx);
+    await sql`ALTER TABLE factory_linear_activity_intents ADD COLUMN IF NOT EXISTS claimed_until TIMESTAMPTZ`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS factory_linear_activity_intents_age ON factory_linear_activity_intents(created_at)`.execute(trx);
+    await sql`CREATE INDEX IF NOT EXISTS factory_linear_activity_intents_owner ON factory_linear_activity_intents(owner_id)`.execute(trx);
   });
+}
+
+/**
+ * Account deletion: erase everything the Linear agent holds for an owner
+ * (installations with their sealed tokens, OAuth states, event receipts and
+ * activity intents). Run inside the deletion transaction; the tables carry no
+ * foreign key to `users`, so nothing cascades.
+ */
+export async function eraseFactoryLinearOwnerData(db: Kysely<any>, ownerId: string): Promise<void> {
+  await sql`DELETE FROM factory_linear_event_receipts WHERE organization_id IN
+    (SELECT organization_id FROM factory_linear_installations WHERE owner_id = ${ownerId})`.execute(db);
+  await sql`DELETE FROM factory_linear_activity_intents WHERE owner_id = ${ownerId}`.execute(db);
+  await sql`DELETE FROM factory_linear_oauth_states WHERE owner_id = ${ownerId}`.execute(db);
+  await sql`DELETE FROM factory_linear_installations WHERE owner_id = ${ownerId}`.execute(db);
 }
