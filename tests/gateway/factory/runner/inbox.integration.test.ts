@@ -56,16 +56,16 @@ describe("runner outbox", () => {
   it("ends a stage run and queues its terminal event together", async () => {
     const inbox = createFactoryInbox({ store, now: () => now, flushMs: 60_000, log: () => undefined, relay: { send: async () => ({ status: 503 }) } });
     try {
-      await inbox.receive(dispatchMessage(), { slot: "primary" });
+      await inbox.receive(dispatchMessage(), { slot: "primary" }); // queues `accepted`
       const append = vi.spyOn(FactoryRepository.prototype, "outboxAppend").mockRejectedValueOnce(new Error("database went away"));
       await expect(inbox.end("stg_implement001", ["received", "running"], "finished", { kind: "finished", result: { summary: "ok", testsRun: [] } })).rejects.toThrow();
       append.mockRestore();
       expect(await inbox.isOpen("stg_implement001")).toBe(true);
       expect(await inbox.end("stg_implement001", ["received", "running"], "finished", { kind: "finished", result: { summary: "ok", testsRun: [] } })).toBe(true);
       expect(await inbox.isOpen("stg_implement001")).toBe(false);
-      expect(await store.outboxCount()).toBe(1);
+      expect(await store.outboxCount()).toBe(2);
       expect(await inbox.end("stg_implement001", ["received", "running"], "failed", { kind: "failed", code: "cancelled", retryable: false })).toBe(false);
-      expect(await store.outboxCount()).toBe(1);
+      expect(await store.outboxCount()).toBe(2);
     } finally {
       await inbox.close();
     }
