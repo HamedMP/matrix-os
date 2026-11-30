@@ -1,0 +1,102 @@
+/**
+ * Stage usage (spec 2730 "Runner" 7, "Usage attribution"): a stage run is
+ * charged all AI usage recorded on its computer inside its window (one active
+ * stage per computer). Usage comes from the AI usage history
+ * (`ai_usage_observations`, spec ai-usage) by timestamp; the runner reports
+ * deltas every minute and at the end.
+ *
+ * Cost basis by access source: Matrix AI → `estimated` (the coordinator may
+ * reconcile to `metered`); the owner's own login → `api_equivalent` (what the
+ * tokens would cost on the API, not money spent); OpenCode and Pi → `unknown`
+ * until their collectors exist, and any unpriced event makes the stage `unknown`.
+ */
+import { sql, type Kysely } from "kysely";
+import { estimateUsageUsd, type UsageEvent } from "@matrix-os/contracts/ai-usage";
+import type { AccessSource, CostBasis, FactoryHarness } from "@matrix-os/contracts/factory";
+
+const MAX_WINDOW_EVENTS = 20_000;
+
+export interface FactoryUsageSource {
+  /** Usage events whose timestamp is in [from, to). */
+  between(from: Date, to: Date): Promise<UsageEvent[]>;
+}
+
+/** The timestamp-window query over the usage history, owner-filtered and deduplicated like the history reports. */
+export function createUsageHistoryWindow(options: { db: Kysely<any>; ownerId: string }): FactoryUsageSource {
+  return {
+    async between(from, to) {
+      const rows = await options.db
+        .selectFrom("ai_usage_observations")
+        .select(["event_id", "event"])
+        .distinctOn("event_id")
+        .where("owner_id", "=", options.ownerId)
+        .where(sql<string>`event->>'timestamp'`, ">=", from.toISOString())
+        .where(sql<string>`event->>'timestamp'`, "<", to.toISOString())
+        .orderBy("event_id")
+        .orderBy(sql`(event->>'output')::bigint`, "desc")
+        .limit(MAX_WINDOW_EVENTS)
+        .execute();
+      return rows.map((row: { event: UsageEvent }) => row.event);
+    },
+  };
+}
+
+export interface UsageReport {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  costBasis: CostBasis;
+}
+
+export function costBasisFor(accessSource: AccessSource, harness: FactoryHarness | null): CostBasis {
+  if (harness === "opencode" || harness === "pi") return "unknown";
+  return accessSource === "matrix_ai" ? "estimated" : "api_equivalent";
+}
+
+export function summarizeUsage(events: readonly UsageEvent[], basis: CostBasis): UsageReport {
+  const report: UsageReport = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: basis };
+  let unpriced = false;
+  for (const event of events) {
+    report.inputTokens += Math.max(0, event.input);
+    report.outputTokens += Math.max(0, event.output);
+    report.cacheReadTokens += Math.max(0, event.cachedInput);
+    report.cacheWriteTokens += Math.max(0, event.cacheWrite);
+    const usd = estimateUsageUsd(event);
+    if (usd === null) unpriced = true;
+    else report.costUsd += usd;
+  }
+  if (unpriced || basis === "unknown") report.costBasis = "unknown";
+  report.costUsd = Math.round(report.costUsd * 1e6) / 1e6;
+  return report;
+}
+
+/** Reports the usage added since the previous report, so the coordinator can sum deltas. */
+export function createStageUsageMeter(options: {
+  source: FactoryUsageSource | null;
+  startedAt: Date;
+  accessSource: AccessSource;
+  harness: FactoryHarness | null;
+}) {
+  const basis = costBasisFor(options.accessSource, options.harness);
+  let reported: UsageReport = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: basis };
+  return {
+    /** The total so far (for budgets) and the delta since the last call (for the `usage` event). */
+    async sample(now: Date): Promise<{ total: UsageReport; delta: UsageReport | null }> {
+      if (!options.source || options.harness === "opencode" || options.harness === "pi") return { total: reported, delta: null };
+      const total = summarizeUsage(await options.source.between(options.startedAt, now), basis);
+      const delta: UsageReport = {
+        inputTokens: Math.max(0, total.inputTokens - reported.inputTokens),
+        outputTokens: Math.max(0, total.outputTokens - reported.outputTokens),
+        cacheReadTokens: Math.max(0, total.cacheReadTokens - reported.cacheReadTokens),
+        cacheWriteTokens: Math.max(0, total.cacheWriteTokens - reported.cacheWriteTokens),
+        costUsd: Math.max(0, Math.round((total.costUsd - reported.costUsd) * 1e6) / 1e6),
+        costBasis: total.costBasis,
+      };
+      reported = total;
+      const empty = delta.inputTokens + delta.outputTokens + delta.cacheReadTokens + delta.cacheWriteTokens === 0 && delta.costUsd === 0;
+      return { total, delta: empty ? null : delta };
+    },
+  };
+}
