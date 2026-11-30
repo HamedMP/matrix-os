@@ -212,9 +212,10 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
       if (left === undefined || right === undefined) throw new ControlTowerRequestError("version_not_found", 404);
       return { a, b, diff: `--- v${a}\n+++ v${b}\n-${left.trim().split("\n").at(-1)}\n+${right.trim().split("\n").at(-1)}\n` };
     }),
-    restore: (kind, id, version) => act(() => {
+    restore: (kind, id, version, baseVersion) => act(() => {
       requireOwner();
       const record = findFile(kind, id);
+      if (baseVersion !== undefined && baseVersion !== record.contents.length) throw new ControlTowerRequestError("revision_conflict", 409);
       const content = record.contents[version - 1];
       if (content === undefined) throw new ControlTowerRequestError("version_not_found", 404);
       const next = record.contents.length + 1;
