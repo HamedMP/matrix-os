@@ -38,15 +38,17 @@ it("accepts correct structured preview/list/control arguments through Pi validat
   {operation:"list"},
   {operation:"preview",sourceId:"slack_enrolled_"+"a".repeat(32),ownerInstruction:"From now on summarize every new message in #tech in English, focus on decisions and action items, group each thread for 60 seconds.",definition:{trigger:"new_message",cadence:{kind:"coalesce",seconds:60},focus:"decisions and action items",language:"English"}},
   {operation:"pause",ruleId:"srule_"+"b".repeat(32),baseRevision:1,ownerInstruction:"Please pause my Slack summary rule."},
+  {operation:"preview_workspace_scope",selection:{kind:"all_eligible",exclude:["social"]},ownerInstruction:"From now on summarize every channel except #social."},
  ];
  for(const [index,args] of inputs.entries()){
   const checked=validateToolArguments(native,{type:"toolCall",id:`call_${index}`,name:native.name,arguments:args});
   await expect(native.execute(`call_${index}`,checked,AbortSignal.timeout(5000))).resolves.toMatchObject({content:[{type:"text",text:"Saved"}]});
  }
- expect(dispatch).toHaveBeenCalledTimes(3);
+ expect(dispatch).toHaveBeenCalledTimes(4);
  expect(dispatch.mock.calls[1]![0]).toMatchObject({capability:"slack.rules",args:inputs[1]});
+ expect(dispatch.mock.calls[3]![0]).toMatchObject({capability:"slack.rules",args:inputs[3]});
  await expect(native.execute("call_extra",{operation:"list",definition:{trigger:"new_message"}},AbortSignal.timeout(5000))).rejects.toThrow("Omit irrelevant fields");
- expect(dispatch).toHaveBeenCalledTimes(3);
+ expect(dispatch).toHaveBeenCalledTimes(4);
 });
 
 it("Pi rejects a string definition as an object-type error before broker dispatch",async()=>{

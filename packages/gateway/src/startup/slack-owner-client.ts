@@ -2,6 +2,7 @@ import type { BotResourceGrantProviders } from "../bots/resource-grant-scope.js"
 import type { SlackBotPlatform, SlackPlatformConnection } from "./slack-platform.js";
 import type { SummaryAccess } from "../slack/mention-summary.js";
 import { z } from "zod/v4";
+import { SlackWorkspaceSourceRequestSchema, SlackWorkspaceSourceResponseSchema, type SlackWorkspaceSourceRequest } from "@matrix-os/contracts/slack-bridge";
 import { SlackAgentChannelSchema, type SlackAgentChannel, SlackThreadContextEnrollmentRequestSchema, SlackThreadContextEnrollmentResponseSchema, type SlackThreadContextEnrollmentRequest, SlackEnrolledContextRequestSchema, SlackEnrolledContextResponseSchema, type SlackEnrolledContextRequest, SlackPrivateThreadContextResponseSchema, SlackThreadContextAccessResponseSchema, type SlackBridgeEnvelope, type SlackThreadContextAccess } from "@matrix-os/contracts/slack-bridge";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
@@ -32,6 +33,18 @@ export function createSlackOwnerClient(options: SlackPlatformConnection & { fetc
     return{status:response.status,body,retryAfterMs:undefined};
   }
   return{
+    async discoverWorkspaceSource(input: SlackWorkspaceSourceRequest, signal: AbortSignal) {
+      if (options.devTarget) return { available: false as const };
+      const request = SlackWorkspaceSourceRequestSchema.parse(input);
+      try {
+        const response = await rpc("/internal/slack/workspace-source", request, signal, 15_000);
+        const parsed = SlackWorkspaceSourceResponseSchema.safeParse(response.body);
+        return response.status === 200 && parsed.success ? parsed.data : { available: false as const };
+      } catch (error: unknown) {
+        if (!signal.aborted) console.warn("[slack-owner] workspace scope unavailable", error instanceof Error ? error.name : "UnknownError");
+        return { available: false as const };
+      }
+    },
     async listAgentRouteChannels(signal?: AbortSignal, channelId?: string): Promise<SlackAgentChannel[]> {
       if (!options.devTarget?.agentRoutes || channelId !== undefined && !SlackAgentChannelSchema.shape.channelId.safeParse(channelId).success) return [];
       try {
