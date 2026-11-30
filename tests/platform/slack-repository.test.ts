@@ -24,6 +24,18 @@ beforeEach(async () => {
 afterEach(async () => { await destroyFixture?.(); destroyFixture = undefined; });
 
 describe("durable Slack authorization metadata", () => {
+  // Fault detected: Control Tower showed a Slack link from another organization or a revoked workspace.
+  it("reports linked actors only in the given organizations on active installations", async () => {
+    await repository.createChallenge({ hash: "link-nima", appId: "A123", teamId: "T123", slackUserId: "UNIMA0001" });
+    await repository.completeLink({ hash: "link-nima", actorId: "user_nima", organizationId: "org_company" });
+    const query = { appId: "A123", organizationIds: ["org_company"], actorIds: ["user_nima", "user_eve"] };
+    expect([...await repository.linkedActors(query)]).toEqual(["user_nima"]);
+    expect([...await repository.linkedActors({ ...query, organizationIds: ["org_other"] })]).toEqual([]);
+    expect([...await repository.linkedActors({ ...query, actorIds: [] })]).toEqual([]);
+    await repository.revokeInstallation("A123", "T123");
+    expect([...await repository.linkedActors(query)]).toEqual([]);
+  });
+
   it("uses the live default clock and caps outstanding OAuth and private challenges",async()=>{
     const live=new SlackRepository(db);await live.createOAuthState({appId:"A123",hash:"live",actorId:"user_live",organizationId:"org_company"});expect(await live.getOAuthState("live")).not.toBeNull();
     for(let index=0;index<20;index++)await repository.createOAuthState({appId:"A123",hash:`state${index}`,actorId:"user_admin",organizationId:"org_company"});

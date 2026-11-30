@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSlackApi, SlackApiError, SlackApiRateLimitError } from "../../../../packages/platform/src/slack/api.js";
 import { registerPlatformFactorySlack } from "../../../../packages/platform/src/factory/slack/index.js";
-import { FACTORY_CHANNEL, MEMBER, ORG, OWNER, TEAM, clock, config, createFactorySlackFixture, type FactorySlackFixture } from "./helpers.js";
+import { AVATAR_ORIGIN, FACTORY_CHANNEL, MEMBER, ORG, OWNER, TEAM, clock, config, createFactorySlackFixture, type FactorySlackFixture } from "./helpers.js";
 
 let fx: FactorySlackFixture;
 beforeEach(async () => { fx = await createFactorySlackFixture(); });
@@ -85,6 +85,36 @@ describe("factory Slack publish", () => {
     expect((await json("/internal/factory/slack/react", { channel: FACTORY_CHANNEL, ts: "1712345678.000100", emoji: "eyes" })).status).toBe(403);
     expect(fx.api.postMessage).not.toHaveBeenCalled();
     expect(fx.api.addReaction).not.toHaveBeenCalled();
+  });
+
+  // Fault detected: employee posts kept the bot's name and icon, or factory messages lost the bot identity.
+  it("posts as the employee persona when given, and as the bot otherwise", async () => {
+    const iconUrl = `${AVATAR_ORIGIN}/factory/avatars/${"a".repeat(43)}`;
+    expect((await publish({ username: "Ada", iconUrl })).status).toBe(200);
+    expect(fx.api.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ username: "Ada", iconUrl }));
+    expect((await publish({ clientMessageId: "msg.thr_000001.2", username: "Ada" })).status).toBe(200);
+    expect(fx.api.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ username: "Ada" }));
+    expect(fx.api.postMessage.mock.lastCall?.[0]).not.toHaveProperty("iconUrl");
+    expect((await publish({ clientMessageId: "msg.thr_000001.3" })).status).toBe(200);
+    expect(fx.api.postMessage.mock.lastCall?.[0]).not.toHaveProperty("username");
+  });
+
+  // Fault detected: a main computer could make the Slack app show any image from any host, or a changed
+  // avatar origin made every employee reply fail.
+  it("never posts an icon URL that is not one of the platform's avatar URLs", async () => {
+    const foreign = [
+      `https://evil.example.com/factory/avatars/${"a".repeat(43)}`, `${AVATAR_ORIGIN}/other/${"a".repeat(43)}`,
+      `${AVATAR_ORIGIN}/factory/avatars/short`,
+    ];
+    for (const [index, iconUrl] of foreign.entries()) {
+      expect((await publish({ clientMessageId: `msg.thr_foreign.${index + 1}`, username: "Ada", iconUrl })).status).toBe(200);
+      expect(fx.api.postMessage.mock.lastCall?.[0]).toMatchObject({ username: "Ada" });
+      expect(fx.api.postMessage.mock.lastCall?.[0]).not.toHaveProperty("iconUrl");
+    }
+    const calls = fx.api.postMessage.mock.calls.length;
+    expect((await publish({ clientMessageId: "msg.thr_foreign.8", username: "Ada", iconUrl: `http://api.matrix-os.com/factory/avatars/${"a".repeat(43)}` })).status).toBe(422);
+    expect((await publish({ clientMessageId: "msg.thr_foreign.9", username: "Ada\nAdmin" })).status).toBe(422);
+    expect(fx.api.postMessage.mock.calls.length).toBe(calls);
   });
 
   it("refuses text over 4 KiB and unknown fields", async () => {
