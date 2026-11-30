@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HERDR_TERMINAL_WORKSPACE_ID, HerdrSessionIdSchema, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
+import { HERDR_TERMINAL_WORKSPACE_ID, HerdrSessionIdSchema, HerdrSessionListSchema, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
 import { desktopLinkWorkspaceId, type DesktopLinkMachine } from "@matrix-os/contracts/desktop-link";
 import { ManagedTerminalPickerListSchema } from "@matrix-os/contracts/managed-terminal-control";
 import type { z } from "zod/v4";
@@ -8,6 +8,7 @@ import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { loadDesktopMachines, loadDesktopTerminals } from "../desktop-link/desktop-link-client.js";
 import { loadHerdrSessions, type HerdrSession, type HerdrSessionsRequest } from "./herdr-sessions-client.js";
+import { useManagedTerminalInventory } from "./useManagedTerminalInventory.js";
 
 export function herdrControlParts(target: CanonicalChatResourceReference): CanonicalChatMessagePart[] {
   return [{ type: "invocation_reference", invocation: TERMINAL_CONTROL_COMMAND }, { type: "resource_reference", resource: target }];
@@ -21,13 +22,6 @@ const EMPTY_COMPUTERS: ManagedComputer[] = [];
 export function requestedManagedTerminalAddress(text: string): string | undefined {
   const managed = /^(?:(?:please\s+)?(?:use\s+|select\s+)|(?:请)?(?:使用|用)\s*)?`?matrix:([a-z0-9][a-z0-9_-]{0,127})\/(t[0-9]{1,6}[a-z]{0,2})`?(?=$|[\s,.:，。、：])/iu.exec(text.trimStart());
   return managed ? `matrix:${managed[1]}/${managed[2]!.toLowerCase()}` : undefined;
-}
-
-async function loadManagedComputers(request: HerdrSessionsRequest) {
-  const response = await request(MANAGED_COMPUTERS_PATH, { method: "GET", signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) return EMPTY_COMPUTERS;
-  const parsed = ManagedTerminalPickerListSchema.safeParse(await response.json());
-  return parsed.success ? parsed.data.computers : EMPTY_COMPUTERS;
 }
 
 function desktopDisplayName(entry: DesktopLinkMachine, machines: DesktopLinkMachine[], gatewayName: string, directMachines: string[]) {
@@ -48,7 +42,6 @@ type PickerProps = {
 export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName, managedOnly }: PickerProps) {
   const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] } | null>(null);
   const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId?: string; machine?: string; managedId?: string } | null>(null);
-  const [managedCatalog, setManagedCatalog] = useState<{ request: HerdrSessionsRequest; computers: ManagedComputer[] } | null>(null);
   const [gateway, setGateway] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] } | null>(null);
   const machines = catalog?.request === request ? catalog.machines : [];
   const requestedDesktop = /^desktop:([0-9a-f]{64})\/(?:machine:([a-z0-9][a-z0-9._-]{0,31})\/)?(t[0-9]{1,6}[a-z]{0,2})$/.exec(requestedTarget ?? "");
@@ -56,11 +49,15 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
   const requestedManaged = /^matrix:([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})\/(t[0-9]{1,6}[a-z]{0,2})$/.exec(requestedTarget ?? "");
   const requestedManagedId = requestedManaged?.[1];
   const requestedDeviceId = requestedDesktop?.[1];
+  const mayLoadManaged = managedOnly && (!requestedTarget || Boolean(requestedManagedId));
+  const { result: managedCatalog, retry: retryManagedCatalog } = useManagedTerminalInventory(
+    request, mayLoadManaged ? MANAGED_COMPUTERS_PATH : null, ManagedTerminalPickerListSchema,
+  );
   const currentSelection = !requestedTarget && selected?.request === request ? selected : null;
   const deviceId = requestedDeviceId ?? currentSelection?.deviceId ?? null;
   const remoteMachine = requestedMachine?.[1] ?? currentSelection?.machine;
   const managedId = requestedManagedId ?? currentSelection?.managedId;
-  const managedComputers = managedCatalog?.request === request ? managedCatalog.computers : EMPTY_COMPUTERS;
+  const managedComputers = managedCatalog?.kind === "ready" ? managedCatalog.data.computers : EMPTY_COMPUTERS;
   const managed = managedComputers.find(entry => entry.machineId === managedId);
   const gatewaySessions = gateway?.request === request ? gateway.sessions : null;
   const directMachines = [...new Set(gatewaySessions?.flatMap(session => session.machine ? [session.machine] : []))];
@@ -76,22 +73,6 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
       ? `${entry.name} · Matrix Computer` : entry.name;
   };
   const selectedName = managed ? managedName(managed) : machine ? desktopDisplayName(machine, machines, gatewayName, directMachines) : computerName;
-  const mayLoadManaged = managedOnly && (!requestedTarget || Boolean(requestedManagedId));
-  useEffect(() => {
-    if (!mayLoadManaged) return;
-    let current = true;
-    void loadManagedComputers(request).then(computers => {
-      if (current) setManagedCatalog({ request, computers });
-    }).catch((error: unknown) => {
-      const missingRoute = error instanceof Error && error.name === "AppError"
-        && "httpStatus" in error && error.httpStatus === 404;
-      if (!(error instanceof SyntaxError) && !missingRoute) {
-        console.warn("[terminal-control] Matrix Computer list unavailable", error instanceof Error ? error.name : "UnknownError");
-      }
-      if (current) setManagedCatalog({ request, computers: EMPTY_COMPUTERS });
-    });
-    return () => { current = false; };
-  }, [request, mayLoadManaged]);
   useEffect(() => {
     if (managedOnly || (requestedTarget && !requestedDeviceId)) return;
     let current = true;
@@ -131,7 +112,9 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
       {managedComputers.length > 0 && <ManagedComputerChoices computers={managedComputers} selectedId={managedId} label={managedName}
         onSelect={entry => setSelected({ request, managedId: entry.machineId })} />}
     </div>}
-    {(deviceId && catalog?.request !== request) || ((managedId || managedOnly) && managedCatalog?.request !== request)
+    {managedCatalog?.kind === "unavailable"
+      ? <InventoryFailure message="Could not load Matrix Computers." retry={managedCatalog.retryable ? retryManagedCatalog : undefined} />
+      : (deviceId && catalog?.request !== request) || ((managedId || managedOnly) && !managedCatalog)
       ? <p role="status">Finding computer…</p>
       : (deviceId && machine?.state !== "online") || (managedId && !managed) ? <p role="status">Computer unavailable.</p> :
       managedOnly && !managed ? !managedComputers.length && <p role="status">No other Matrix Computers are available.</p> :
@@ -142,6 +125,13 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
         gatewaySessions={gatewaySessions} onSelect={onSelect} />}
     <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
   </section>;
+}
+
+function InventoryFailure({ message, retry }: { message: string; retry?: () => void }) {
+  return <div className="flex items-center gap-2">
+    <p role="status">{message}</p>
+    {retry && <Button type="button" variant="secondary" size="sm" onClick={retry}>Retry</Button>}
+  </div>;
 }
 
 function ManagedComputerChoices({ computers, selectedId, label, onSelect }: {
@@ -176,33 +166,38 @@ function TerminalChoices({ request, requestedTarget, computerName, deviceId, rem
     requestedEnrolledMachine?: string;
     gatewaySessions: HerdrSession[] | null;
   }) {
-  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[]; unavailable?: boolean } | null>(null);
+  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] } | null>(null);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [selectedEnrolledMachine, setSelectedEnrolledMachine] = useState<string>();
   const enrolledMachine = requestedEnrolledMachine ?? selectedEnrolledMachine;
-  const allSessions = deviceId || managed ? (inventory?.request === request ? inventory.sessions : null) : gatewaySessions;
+  const { result: managedInventory, retry: retryManagedTerminals } = useManagedTerminalInventory(
+    request, managed ? `${MANAGED_COMPUTERS_PATH}?machine=${encodeURIComponent(managed.machineId)}` : null,
+    HerdrSessionListSchema, requestedTarget ? 180 : 0,
+  );
+  const allSessions = managed ? (managedInventory?.kind === "ready"
+    ? managedInventory.data.sessions.filter(row => row.revision) : null)
+    : deviceId ? (inventory?.request === request ? inventory.sessions : null) : gatewaySessions;
   const sessions = allSessions?.filter(row => row.machine === (deviceId ? enrolledMachine : remoteMachine));
   const workspaceId = managed?.workspaceId ?? (deviceId ? desktopLinkWorkspaceId(deviceId) : HERDR_TERMINAL_WORKSPACE_ID);
   useEffect(() => {
-    const load = managed
-      ? () => loadHerdrSessions((_path, init) => request(`${MANAGED_COMPUTERS_PATH}?machine=${encodeURIComponent(managed.machineId)}`, init))
-      : deviceId ? () => loadDesktopTerminals(request, deviceId, "chat-control") : null;
-    if (!load) return;
+    if (!deviceId) return;
     let current = true;
-    const refresh = () => void load().then(list => {
-      const unavailable = managed && "available" in list && list.available === false;
-      if (current) setInventory({ request, unavailable, sessions: unavailable ? [] : list.sessions.filter(row => row.revision) });
+    const refresh = () => void loadDesktopTerminals(request, deviceId, "chat-control").then(list => {
+      if (current) setInventory({ request, sessions: list.sessions.filter(row => row.revision) });
     }).catch((error: unknown) => {
       console.warn("[herdr] Chat terminal list unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (current) setInventory({ request, sessions: [], unavailable: Boolean(managed) });
+      if (current) setInventory({ request, sessions: [] });
     });
     const timer = requestedTarget ? setTimeout(refresh, 180) : undefined;
     if (!requestedTarget) refresh();
     return () => { current = false; clearTimeout(timer); };
-  }, [request, requestedTarget, workspaceId, deviceId, managed]);
+  }, [request, requestedTarget, workspaceId, deviceId]);
+  if (managedInventory?.kind === "unavailable") {
+    return <InventoryFailure message="Could not load terminals." retry={managedInventory.retryable ? retryManagedTerminals : undefined} />;
+  }
+  if (managedInventory?.kind === "ready" && !managedInventory.data.available) return <p role="status">Computer unavailable.</p>;
   if (!sessions) return <p role="status">Loading terminals…</p>;
-  if (managed && inventory?.unavailable) return <p role="status">Computer unavailable.</p>;
   const enrolledMachines = deviceId && !requestedTarget
     ? [...new Set(allSessions?.flatMap(row => row.machine ? [row.machine] : []))]
     : [];
