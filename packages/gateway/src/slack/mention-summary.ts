@@ -1,4 +1,4 @@
-import { ROUTED_REVIEW_INSTRUCTION, ROUTED_SUMMARY_INSTRUCTION } from "../bots/slack-summary-run.js";
+import { ROUTED_REVIEW_INSTRUCTION, ROUTED_SUMMARY_INSTRUCTION, WORKSPACE_SUMMARY_INSTRUCTION } from "../bots/slack-summary-run.js";
 import { createRoutedSlackJobs, routedReference, reviewedPatchResult, type RoutedJob, type RoutedSlackDependencies } from "./agent-route-jobs.js";
 import { RULE_SUMMARY_INSTRUCTION, parseRulePolicy, currentRulePolicy, receiveRuleJob } from "./rule-jobs.js";
 import { lockSlackRuleChat, type SlackRule } from "./rules.js";
@@ -67,7 +67,8 @@ type SavedJob = import("kysely").Selectable<Job>;
 function source(row: SavedJob) { return SlackThreadContextEnvelopeSchema.parse(typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope); }
 function submission(row: SavedJob): SummarySubmission {
   let text = row.policy ? RULE_SUMMARY_INSTRUCTION : SUMMARY_INSTRUCTION;
-  if (row.routed) text = row.routed.kind === "review" ? ROUTED_REVIEW_INSTRUCTION : ROUTED_SUMMARY_INSTRUCTION;
+  if (row.routed?.workspace) text = WORKSPACE_SUMMARY_INSTRUCTION;
+  else if (row.routed) text = row.routed.kind === "review" ? ROUTED_REVIEW_INSTRUCTION : ROUTED_SUMMARY_INSTRUCTION;
   return { ownerId: row.owner_id, botId: row.bot_id, chatId: row.chat_id, clientRequestId: row.request_id, text };
 }
 /** One recipient-owned pilot outbox, never a Slack publication or a general scheduler. */
