@@ -1,5 +1,6 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
+import { matrixBootCopyStyles } from "../../packages/brand/src/boot-screen.js";
 import { getVpsBootPage } from "../../packages/platform/src/auth-pages.js";
 
 describe("platform Figma boot screen", () => {
@@ -63,5 +64,20 @@ describe("platform boot screen for an on-demand computer (ENG-520)", () => {
     const link = Array.from(document.querySelectorAll("a")).find((node) => node.textContent?.trim() === "Try again");
     expect(link?.getAttribute("href")).toBe("");
     expect(link?.closest(".matrix-boot-sr-only")).toBeNull();
+  });
+
+  it.each(["waking", "busy"])("lays out the %s mark and message in one column so the text cannot cover the logo", (status) => {
+    const html = getVpsBootPage({ status });
+    const document = new JSDOM(html).window.document;
+    const stack = document.querySelector(".matrix-boot-stack");
+    expect(stack?.querySelector(".matrix-boot-mark")).toBeTruthy();
+    expect(stack?.querySelector(".matrix-boot-copy")).toBeTruthy();
+    // No absolutely positioned copy pinned to the bottom of the viewport.
+    expect(html).not.toMatch(/\.matrix-boot-copy\s*\{[^}]*position:\s*absolute/);
+    expect(html).not.toMatch(/\.matrix-boot-copy\s*\{[^}]*bottom:/);
+  });
+
+  it("styles the visible message with the shared brand boot copy styles", () => {
+    expect(getVpsBootPage({ status: "busy" })).toContain(matrixBootCopyStyles);
   });
 });

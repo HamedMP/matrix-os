@@ -1,4 +1,4 @@
-import { matrixBootStyles } from "@matrix-os/brand/boot-screen";
+import { matrixBootCopyStyles, matrixBootStyles } from "@matrix-os/brand/boot-screen";
 import { RUNTIME_WAKE_MESSAGES } from "@matrix-os/contracts/runtime-lifecycle";
 
 interface BootPageCopy {
@@ -51,20 +51,7 @@ function bootPageCopy(status: string): BootPageCopy {
   }
 }
 
-const BOOT_COPY_STYLES = `
-.matrix-boot-copy {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: max(12vh, 48px);
-  text-align: center;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-.matrix-boot-copy h1 { margin: 0; font-size: 18px; font-weight: 600; }
-.matrix-boot-copy p { margin: 8px auto 0; max-width: 36ch; font-size: 14px; line-height: 1.5; color: rgba(255, 255, 255, 0.72); }
-.matrix-boot-copy a { display: inline-block; margin-top: 16px; padding: 8px 16px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px; color: white; font-size: 14px; text-decoration: none; }
-.matrix-boot-copy a:hover { background: rgba(255, 255, 255, 0.08); }
-`;
+const MARK = '<div class="matrix-boot-mark" role="img" aria-label="Matrix OS logo"></div>';
 
 /** Platform-only fallback: the computer cannot serve its own shell yet. */
 export function getVpsBootPage(input: { status: string }): string {
@@ -84,12 +71,11 @@ export function getVpsBootPage(input: { status: string }): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="refresh" content="${refreshSeconds}">
   <title>${title}</title>
-  <style>${matrixBootStyles}${visible ? BOOT_COPY_STYLES : ""}</style>
+  <style>${matrixBootStyles}${visible ? matrixBootCopyStyles : ""}</style>
 </head>
 <body>
-  <main class="matrix-boot-screen" role="status" aria-live="polite" aria-label="${title}">
-    <div class="matrix-boot-mark" role="img" aria-label="Matrix OS logo"></div>
-    ${copy}
+  <main class="${visible ? "matrix-boot-screen matrix-boot-explains" : "matrix-boot-screen"}" role="status" aria-live="polite" aria-label="${title}">
+    ${visible ? `<div class="matrix-boot-stack">\n      ${MARK}\n      ${copy}\n    </div>` : `${MARK}\n    ${copy}`}
   </main>
 </body>
 </html>`;
