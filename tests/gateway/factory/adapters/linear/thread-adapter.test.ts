@@ -157,6 +157,46 @@ describe("Linear thread adapter", () => {
     expect(pending.size).toBe(0);
   });
 
+  // Fault detected: queued Linear prompts refused by a busy thread (rate_limited) were dropped with the pending link.
+  it("keeps queued Linear messages a busy thread refused and drains them on the next delivery", async () => {
+    const pending = new PendingLinearLinks();
+    pending.set("task_1", { organizationId: ORG, sessionId: "sess-9", issueIdentifier: "ENG-600" });
+    pending.queue("task_1", { channel: "linear", sourceId: "activity:a", author: "external:linear:u1", body: "first" } as never);
+    pending.queue("task_1", { channel: "linear", sourceId: "stop:s", author: "external:linear:u1", body: "stop" } as never);
+    let busy = true;
+    const stored = new Set<string>();
+    let current = thread({ linear_organization_id: null, linear_session_id: null, linear_issue_id: null });
+    const adapter = createLinearThreadAdapter({
+      store: {
+        getThread: async () => current,
+        getRun: async () => ({ task_id: "task_1" }),
+        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
+          current = {
+            ...current, linear_organization_id: patch.linearOrganizationId as string,
+            linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string,
+          };
+          return current;
+        },
+      } as never,
+      activities: { post: async (request) => ({ ok: true, sessionId: request.sessionId ?? "sess-x", activityId: "a1" }) },
+      pending,
+      receive: async (input) => {
+        if (busy && input.sourceId === "stop:s") return { ok: false, code: "rate_limited" };
+        // The thread service stores each message once per source id.
+        stored.add(input.sourceId!);
+        return { ok: true };
+      },
+    });
+    await adapter.deliver(msg({}), current, ctx);
+    expect([...stored]).toEqual(["activity:a"]);
+    // The queue is left as it was, so nothing intake appended during the drain is overwritten.
+    expect(pending.peek("task_1")?.queued?.map((queued) => queued.sourceId)).toEqual(["activity:a", "stop:s"]);
+    busy = false;
+    await adapter.deliver(msg({ id: "msg_cccccccccccc" }), current, ctx);
+    expect([...stored]).toEqual(["activity:a", "stop:s"]);
+    expect(pending.size).toBe(0);
+  });
+
   it("cuts a long reply to Linear's 8 KiB activity limit", async () => {
     const { adapter, posts, row } = setup(thread());
     await adapter.deliver(msg({ body: "é".repeat(8000) }), row, ctx);
