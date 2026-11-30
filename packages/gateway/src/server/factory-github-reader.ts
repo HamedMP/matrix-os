@@ -17,7 +17,7 @@ const CheckRunsSchema = z.object({ total_count: Total, check_runs: z.array(z.obj
   name: z.string().max(200), status: z.string().max(40), conclusion: z.string().max(40).nullable().optional() }).loose()).max(500) }).loose();
 const StatusSchema = z.object({ total_count: Total, statuses: z.array(z.object({ context: z.string().max(200), state: z.string().max(40) }).loose()).max(500) }).loose();
 const CommitsSchema = z.array(z.object({ author: z.object({ login: z.string().max(100) }).loose().nullable().optional(),
-  commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose() }).loose()).max(250);
+  commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose() }).loose()).max(100);
 const UserSchema = z.object({ login: z.string().min(1).max(100) }).loose();
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
@@ -120,12 +120,13 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
       };
     },
     async commits(repo, prNumber): Promise<FactoryPullRequestCommit[]> {
-      const parsed = CommitsSchema.safeParse(await get(repo, `/pulls/${prNumber}/commits?per_page=250`));
-      if (!parsed.success) return [];
-      return parsed.data.map((entry) => ({
-        authorLogin: entry.author?.login ?? null,
-        committedAt: entry.commit.committer?.date ?? new Date(0).toISOString(),
-      }));
+      const all: FactoryPullRequestCommit[] = []; // GitHub lists at most 250 commits, 100 per page; an unreadable page must not record `merged_clean`.
+      for (let page = 1, size = 100; size === 100 && page <= 3; page += 1) {
+        const parsed = CommitsSchema.safeParse(await get(repo, `/pulls/${prNumber}/commits?per_page=100&page=${page}`));
+        if (!parsed.success) throw new FactoryError("github_unavailable", 503);
+        size = parsed.data.length; all.push(...parsed.data.map((entry) => ({ authorLogin: entry.author?.login ?? null, committedAt: entry.commit.committer?.date ?? new Date(0).toISOString() })));
+      }
+      return all;
     },
   };
 }
