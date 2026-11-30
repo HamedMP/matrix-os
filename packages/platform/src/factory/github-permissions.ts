@@ -33,7 +33,8 @@ export interface GithubPermissionResolver {
 
 export function createGithubPermissionResolver(options: {
   minter: Pick<FactoryGithubTokenMinter, "mint">;
-  botLogin: string;
+  /** The app's bot login as known right now (from the app slug). */
+  botLogin: () => string;
   fetchImpl?: typeof fetch;
   now?: () => number;
   log?: (message: string) => void;
@@ -41,7 +42,6 @@ export function createGithubPermissionResolver(options: {
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string) => console.warn(`[platform-factory-github] ${message}`));
-  const botLogin = options.botLogin.toLowerCase();
   const cache = new Map<string, { permission: GithubRepoPermission; expiresAt: number }>();
 
   async function lookup(source: FactoryGithubSource, login: string): Promise<GithubRepoPermission | null> {
@@ -89,7 +89,7 @@ export function createGithubPermissionResolver(options: {
   return {
     async permission(source, author) {
       const login = author.login;
-      if (author.type === "Bot" || login.toLowerCase() === botLogin || !HUMAN_LOGIN.test(login)) return null;
+      if (author.type === "Bot" || login.toLowerCase() === options.botLogin().toLowerCase() || !HUMAN_LOGIN.test(login)) return null;
       const key = `${source.repo.toLowerCase()}:${login.toLowerCase()}`;
       const cached = cache.get(key);
       cache.delete(key);
