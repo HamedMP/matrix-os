@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Linking, ScrollView, Text, View, type TextStyle } from "react-native";
 
 import { ChatCodeBlock, CODE_COPY_FAILED } from "@/lib/chat-code-block";
@@ -181,25 +181,32 @@ function tableCellNodes(cell: ChatTableCell, theme: ChatMarkdownTheme, fades: Te
   return inlineNodes(text, "cell", theme, cell.offset, cellFades);
 }
 
-function tableBlock(table: ChatMarkdownTable, key: string, theme: ChatMarkdownTheme, fades: TextFade[]): ReactNode {
+function ChatMarkdownTableBlock({ table, theme, fades }: {
+  table: ChatMarkdownTable;
+  theme: ChatMarkdownTheme;
+  fades: TextFade[];
+}) {
+  const [viewportWidth, setViewportWidth] = useState(0);
   const columns = table.alignment.length;
+  // Horizontal scroll content has no width constraint. Giving each cell the
+  // same explicit width keeps Yoga from sizing each row to its own text.
+  const columnWidth = Math.max(TABLE_COLUMN_MIN_WIDTH, (viewportWidth - 2 * borderWidth.hairline) / columns);
   const headerTheme = { ...theme, textStyle: { ...theme.textStyle, fontFamily: theme.boldFontFamily } };
   return (
     <ScrollView
-      key={key}
       testID="chat-markdown-table"
       horizontal
       directionalLockEnabled
       nestedScrollEnabled
+      onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
       style={{
         marginVertical: space[4],
         borderColor: theme.codeBorderColor,
         borderWidth: borderWidth.hairline,
         borderRadius: radius.badge,
       }}
-      contentContainerStyle={{ flexGrow: 1, minWidth: columns * TABLE_COLUMN_MIN_WIDTH }}
     >
-      <View role="table" style={{ flexGrow: 1 }}>
+      <View role="table" style={{ width: columns * columnWidth }}>
         {table.rows.map((row, rowIndex) => {
           const header = rowIndex === 0;
           const cellTheme = header ? headerTheme : theme;
@@ -216,23 +223,23 @@ function tableBlock(table: ChatMarkdownTable, key: string, theme: ChatMarkdownTh
               }}
             >
               {row.slice(0, columns).map((cell, column) => (
-                <View key={column} style={{ flex: 1 }}>
-                  <Text
-                    accessibilityRole={header ? "header" : undefined}
-                    style={[
-                      cellTheme.textStyle,
-                      {
-                        textAlign: table.alignment[column],
-                        paddingHorizontal: space[12],
-                        paddingVertical: space[8],
-                      },
-                    ]}
-                  >
-                    {tableCellNodes(cell, cellTheme, fades)}
-                  </Text>
-                </View>
+                <Text
+                  key={column}
+                  accessibilityRole={header ? "header" : undefined}
+                  style={[
+                    cellTheme.textStyle,
+                    {
+                      textAlign: table.alignment[column],
+                      width: columnWidth,
+                      paddingHorizontal: space[12],
+                      paddingVertical: space[8],
+                    },
+                  ]}
+                >
+                  {tableCellNodes(cell, cellTheme, fades)}
+                </Text>
               ))}
-              {missingColumns > 0 ? <View style={{ flex: missingColumns }} /> : null}
+              {missingColumns > 0 ? <View style={{ width: missingColumns * columnWidth }} /> : null}
             </View>
           );
         })}
@@ -387,7 +394,7 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
 
     const table = tables[index];
     if (table) {
-      blocks.push(tableBlock(table, `table-${blockKey++}`, theme, fades));
+      blocks.push(<ChatMarkdownTableBlock key={`table-${blockKey++}`} table={table} theme={theme} fades={fades} />);
       index = table.endLine;
       continue;
     }

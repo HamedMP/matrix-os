@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react-native";
-import { StyleSheet, View } from "react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import { FadeInText } from "../lib/chat-fade-in-text";
 import { renderChatMarkdown, type ChatMarkdownTheme } from "../lib/chat-markdown";
@@ -45,6 +45,27 @@ it("renders separate headers and horizontal scrolling, applying each column's al
   expect(screen.queryByText(/:---/)).toBeNull();
   expect(within(table).queryByText("Choose an option.")).toBeNull();
   expect(screen.getByText("Choose an option.")).toBeTruthy();
+});
+
+it("gives headers and rows the same column width as the viewport changes", () => {
+  render(reply([
+    "| Trail | Season |",
+    "| --- | :---: |",
+    "| Mossbell Loop | Spring |",
+    "| Silverfern Path |",
+  ].join("\n")));
+
+  const table = screen.getByTestId("chat-markdown-table");
+  const cellWidths = () => within(table).UNSAFE_getAllByType(Text)
+    .map((cell) => StyleSheet.flatten(cell.props.style))
+    .filter((style) => style?.textAlign !== undefined)
+    .map((style) => style.width);
+
+  fireEvent(table, "layout", { nativeEvent: { layout: { width: 202 } } });
+  expect(cellWidths()).toEqual([120, 120, 120, 120, 120]);
+
+  fireEvent(table, "layout", { nativeEvent: { layout: { width: 362 } } });
+  expect(cellWidths()).toEqual([180, 180, 180, 180, 180]);
 });
 
 it.each(["\n", "\r\n", "\r"])("keeps escaped pipes and uneven rows with %j line endings", (newline) => {
