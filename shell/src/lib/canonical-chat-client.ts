@@ -3,6 +3,8 @@ import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
+import { factoryChatFailureCopy, factoryChatSendOutcome, type FactoryChatSendOutcome } from "@matrix-os/ui/control-tower";
+export { FACTORY_CHAT_SENT_NOTICE } from "@matrix-os/ui/control-tower";
 import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
@@ -150,7 +152,7 @@ function safeAttachmentName(name: string): { label: string; pathName: string } {
 
 const MAX_ERROR_BODY_BYTES = 4096;
 
-async function readErrorMetadata(response: Response, botPath: boolean): Promise<{ code?: string; reason?: BotCreationFailureReason }> {
+async function readErrorMetadata(response: Response, botPath: boolean): Promise<{ code?: string; reason?: BotCreationFailureReason; factory?: FactoryChatSendOutcome }> {
   const reader = response.body?.getReader();
   if (!reader) return {};
   try {
@@ -171,8 +173,9 @@ async function readErrorMetadata(response: Response, botPath: boolean): Promise<
     if (typeof value !== "object" || value === null) return {};
     const error = "error" in value && typeof value.error === "object" && value.error !== null ? value.error : botPath ? value : {};
     const code = "code" in error ? error.code : undefined;
+    const factory = factoryChatSendOutcome(error) ?? undefined;
     return { code: canonicalChatSafeFailureReason(code) || botPath && code === "invalid_request" ? code as string : undefined,
-      reason: botPath ? botCreationFailureReason(value) : undefined };
+      reason: botPath ? botCreationFailureReason(value) : undefined, ...(factory ? { factory } : {}) };
   } catch (error) {
     console.warn("[canonical-chat] Error response unavailable:", error instanceof Error ? error.name : "UnknownError");
     return {};
@@ -181,20 +184,31 @@ async function readErrorMetadata(response: Response, botPath: boolean): Promise<
 
 async function jsonResponse(response: Response, path: string): Promise<unknown> {
   if (!response.ok) {
-    const { code, reason } = await readErrorMetadata(response, /^\/api\/chat-agents(?:[/?]|$)/.test(path));
-    throw new CanonicalShellChatRequestError(response.status, code, reason);
+    const { code, reason, factory } = await readErrorMetadata(response, /^\/api\/chat-agents(?:[/?]|$)/.test(path));
+    throw new CanonicalShellChatRequestError(response.status, code, reason, factory);
   }
   return response.json();
 }
 
 export class CanonicalShellChatRequestError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly reason?: BotCreationFailureReason) {
+  constructor(
+    readonly status: number, readonly code?: string, readonly reason?: BotCreationFailureReason,
+    /** Card chat factory mode: the factory received the message ("sent"), or it did not and says why. */
+    readonly factory?: FactoryChatSendOutcome,
+  ) {
     super("Canonical Chat request failed");
     this.name = "CanonicalShellChatRequestError";
   }
 }
 
+/** True only when a send to a card chat in factory mode reached the factory instead of the chat's agent. */
+export function isCanonicalShellFactorySend(error: unknown): boolean {
+  return error instanceof CanonicalShellChatRequestError && error.factory === "sent";
+}
+
 export function canonicalShellChatFailureMessage(error: unknown): string {
+  const factory = error instanceof CanonicalShellChatRequestError ? factoryChatFailureCopy(error.factory) : null;
+  if (factory) return factory;
   return (error instanceof CanonicalShellChatRequestError ? canonicalChatSafeFailureReason(error.code) : undefined)
     ?? "Message could not be sent. Try again.";
 }
