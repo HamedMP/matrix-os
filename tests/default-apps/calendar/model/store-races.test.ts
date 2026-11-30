@@ -208,3 +208,34 @@ describe("calendar store: a failed write rolls back to the newest known event", 
     expect(shown(store, "work/review")?.title).toBe("Review (second)");
   });
 });
+
+describe("calendar store: owner changes while the stored preferences load", () => {
+  // Outcome: a view or week-start chosen before the stored preferences arrive is still shown after they land.
+  // Fault: the stored preferences replace the whole preference state, undoing the owner's newer choices.
+  it("keeps the owner's choices and the stored ones", async () => {
+    const provider = new FakeCalendarProvider([calendarInfo("work", { primary: true })]);
+    const stored = { timeZone: "America/New_York", agendaDays: 14, calendarVisibility: { work: true } };
+    const memory = createMemoryPersistence();
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const store = createCalendarStore({
+      connect: async () => [{ account: ACCOUNT, provider }],
+      persistence: { ...memory, loadPreferences: () => held.then(() => stored) },
+      now: () => NOW,
+      log: () => undefined,
+    });
+    const starting = store.init();
+    store.setView("month");
+    store.setPreferences({ weekStart: 0 });
+    answer();
+    await starting;
+
+    const { preferences, range, timeZone } = store.getSnapshot();
+    expect(preferences).toMatchObject({ view: "month", weekStart: 0, agendaDays: 14, timeZone: "America/New_York" });
+    expect(preferences.calendarVisibility).toEqual({ work: true });
+    expect(timeZone).toBe("America/New_York");
+    expect(range.view).toBe("month");
+  });
+});

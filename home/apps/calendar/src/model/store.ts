@@ -55,6 +55,8 @@ import {
 export { oneCopyPerCalendar } from "./calendar-list";
 
 export const MAX_SUBSCRIBERS = 64;
+/** How many preference changes made while the stored preferences load are put back on top of them. */
+const MAX_EDITS_DURING_LOAD = 64;
 const MS_PER_DAY = 86_400_000;
 
 export interface CalendarStoreOptions {
@@ -125,6 +127,19 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   /** Numbers event reads in the order they are asked. */
   let readSeq = 0;
   let saveQueue: Promise<void> = Promise.resolve();
+  type PreferenceEdit = (preferences: CalendarPreferences) => CalendarPreferences;
+  /**
+   * The owner's preference changes since the stored preferences were asked
+   * for, put back on top of them when they arrive; null while none is out,
+   * "too many" when they did not fit, and the stored reply is then dropped.
+   */
+  let editsDuringLoad: PreferenceEdit[] | "too many" | null = null;
+
+  function recordEdit(edit: PreferenceEdit): void {
+    if (editsDuringLoad === null || editsDuringLoad === "too many") return;
+    if (editsDuringLoad.length >= MAX_EDITS_DURING_LOAD) editsDuringLoad = "too many";
+    else editsDuringLoad.push(edit);
+  }
   let inflight: { key: string; promise: Promise<void> } | null = null;
 
   const ctx: StoreContext = {
@@ -382,11 +397,20 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     },
 
     async init() {
+      editsDuringLoad = [];
       try {
         const stored = parsePreferences(await persistence.loadPreferences());
-        applyPreferences(stored, dayKeyAt(now(), resolveTimeZone(stored.timeZone)));
+        // Read again: the owner may have made changes while the reply was out.
+        const edits = editsDuringLoad as PreferenceEdit[] | "too many" | null;
+        if (Array.isArray(edits)) {
+          // Changes the owner made while the reply was out are newer than it.
+          const preferences = edits.reduce((current, edit) => edit(current), stored);
+          applyPreferences(preferences, dayKeyAt(now(), resolveTimeZone(preferences.timeZone)));
+        }
       } catch (error: unknown) {
         log("load preferences", error);
+      } finally {
+        editsDuringLoad = null;
       }
       await Promise.all([loadAccounts(), schedule.loadAgentProposals()]);
     },
@@ -406,6 +430,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
     setView(view) {
       if (!isCalendarView(view) || view === state.preferences.view) return;
+      recordEdit((current) => ({ ...current, view }));
       ctx.set((current) => ({ ...current, preferences: { ...current.preferences, view } }));
       savePreferences();
       navigate(state.range.anchor, view);
@@ -435,6 +460,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       const calendar = state.calendars.find((item) => item.id === calendarId);
       if (!calendar || calendar.visible === visible) return;
       if (visible && state.calendars.filter((item) => item.visible).length >= MAX_VISIBLE_CALENDARS) return;
+      recordEdit((current) => withCalendarVisibility(current, calendarId, visible));
       ctx.set((current) => {
         const preferences = withCalendarVisibility(current.preferences, calendarId, visible);
         return { ...current, preferences, calendars: applyCalendarVisibility(current.calendars, preferences) };
@@ -445,6 +471,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
     setPreferences(changes) {
       const merged = parsePreferences({ ...state.preferences, ...changes });
+      recordEdit((current) => parsePreferences({ ...current, ...changes }));
       applyPreferences(merged, state.range.anchor);
       savePreferences();
       afterNavigation();
