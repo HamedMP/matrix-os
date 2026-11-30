@@ -155,6 +155,15 @@ describe("employee identity routes", () => {
     expect((await call("/employees/emp_ada000001/avatar", { headers: { "if-none-match": etag } })).status).toBe(200);
   });
 
+  // Fault detected: a signed-in caller with no project access could read an employee's uploaded image.
+  it("refuses the avatar to a signed-in caller with no project access", async () => {
+    await call("/employees/emp_ada000001/avatar", { method: "PUT", raw: PNG });
+    const outsider = await call("/employees/emp_ada000001/avatar", { user: "user_outsider" });
+    expect(outsider.status).toBe(403);
+    expect(await outsider.json()).toEqual({ error: { code: "forbidden" } });
+    expect((await call("/employees/emp_ada000001/avatar", { user: "user_member" })).status).toBe(200);
+  });
+
   // Fault detected: Slack kept showing a removed avatar, or a failed platform copy failed the upload.
   it("removes the avatar here and on the platform, and keeps an upload whose platform copy failed", async () => {
     platform.putFails = true;
