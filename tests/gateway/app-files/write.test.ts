@@ -172,7 +172,9 @@ describe("files.write", () => {
     expect(warn).toHaveBeenCalled();
     expect(await readFile(target, "utf8")).toBe("original");
     expect(await readdir(harness.home)).toEqual(expect.not.arrayContaining([expect.stringContaining("matrix-app-file")]));
-    expect((await readdir(harness.home)).sort()).toEqual(["apps", "keep.docx", "system"]);
+    // The publish lock directory stays; the lock itself is released.
+    expect((await readdir(harness.home)).sort()).toEqual([".cache", "apps", "keep.docx", "system"]);
+    expect(await readdir(join(harness.home, ".cache/matrix-file-locks"))).toEqual([]);
   });
 });
 

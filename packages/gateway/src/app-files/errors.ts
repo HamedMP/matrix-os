@@ -1,5 +1,5 @@
 import type { AppFileErrorCode } from "@matrix-os/contracts/app-files";
-import { OwnerFileMutationBusyError } from "../owner-file-mutations.js";
+import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { ProjectWriteRefusedError } from "./project-write-fence.js";
 
 /** A failure with a client-safe code. The cause stays server-side. */
@@ -31,7 +31,7 @@ export function errnoCode(error: unknown): string | undefined {
 /** Map any thrown value to a client-safe code. Anything unexpected is `unavailable`. */
 export function appFileErrorCodeFor(error: unknown): AppFileErrorCode {
   if (error instanceof AppFileError) return error.code;
-  if (error instanceof OwnerFileMutationBusyError) return "unavailable";
+  if (error instanceof OwnerFileMutationBusyError || error instanceof OwnerFileLockBusyError) return "unavailable";
   // A shared or fenced project is written through the shared project route, never this one.
   if (error instanceof ProjectWriteRefusedError) return error.refusal === "refused" ? "forbidden" : "unavailable";
   const errno = errnoCode(error);

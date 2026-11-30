@@ -6,7 +6,7 @@ import {
   APP_FILE_MAX_BYTES, appFileVersion,
   type AppFileMkdirReply, type AppFileWriteReply,
 } from "@matrix-os/contracts/app-files";
-import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
 import { AppFileError, errnoCode } from "./errors.js";
 import { appFileIo } from "./io.js";
 import { appFileHomeLocation, hasSymlinkComponent, lstatOrNull, resolveWritableAppFilePath } from "./paths.js";
@@ -60,9 +60,10 @@ async function removeTemp(path: string): Promise<void> {
 /**
  * Atomic write with a version check. The compare, the temp write and the
  * publish run inside the owner file mutation guard, so two writers holding the
- * same version in this process cannot both succeed. A replace re-checks the
- * target immediately before the rename, so a copy another process saved during
- * the temp write is a conflict rather than overwritten. `ifVersion: null`
+ * same version in this process cannot both succeed. The publish runs under
+ * the cross-process owner file lock and re-checks the target there, so a copy
+ * another process saved during the temp write is a conflict rather than
+ * overwritten, and a lock that stays busy answers `unavailable` unwritten. `ifVersion: null`
  * publishes with an exclusive `link`, so a file created by anyone in the
  * meantime is a conflict.
  * `guard` is the collaboration project fence; it is held inside the mutation
@@ -93,20 +94,23 @@ export async function writeAppFile(
     let renamed = false;
     try {
       await appFileIo.writeTemp(temp, content, current ? Number(current.mode) & 0o7777 : null);
-      if (request.ifVersion === null) {
-        try { await appFileIo.link(temp, target); }
-        catch (error: unknown) {
-          if (errnoCode(error) === "EEXIST") throw new AppFileError("version_conflict", "file created concurrently");
-          throw error;
+      // Writers outside this process (the sync daemon) take the same file
+      // lock around their own check and replace. Holding it, check the
+      // target again and publish, so a copy they saved meanwhile wins and
+      // one arriving now waits and sees this save.
+      await withOwnerFilePublishLock(homePath, target, async () => {
+        if (request.ifVersion === null) {
+          try { await appFileIo.link(temp, target); }
+          catch (error: unknown) {
+            if (errnoCode(error) === "EEXIST") throw new AppFileError("version_conflict", "file created concurrently");
+            throw error;
+          }
+        } else {
+          if (!current || !sameFile(current, await lstatOrNull(target, true))) throw new AppFileError("version_conflict", "file changed during write");
+          await appFileIo.rename(temp, target);
+          renamed = true;
         }
-      } else {
-        // The temp write and sync wait on the disk, and writers outside this
-        // process (the sync daemon) are not serialised with this one. Check the
-        // target again just before publishing so their newer copy wins.
-        if (!current || !sameFile(current, await lstatOrNull(target, true))) throw new AppFileError("version_conflict", "file changed during write");
-        await appFileIo.rename(temp, target);
-        renamed = true;
-      }
+      }, { timeoutMs: appFileIo.publishLockTimeoutMs });
     } finally {
       // After a link the temp name is a second hard link; it always goes.
       if (!renamed) await removeTemp(temp);

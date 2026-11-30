@@ -37,6 +37,7 @@
     "./runtime-lifecycle": "./src/runtime-lifecycle.ts",
     "./free-plan-copy": "./src/free-plan-copy.ts",
     "./app-files": "./src/app-files.ts",
+    "./owner-file-lock": "./src/owner-file-lock.ts",
     "./office-open-with": "./src/office-open-with.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts"

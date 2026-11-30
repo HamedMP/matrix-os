@@ -1,6 +1,9 @@
 import { constants } from "node:fs";
 import { link, open, rename } from "node:fs/promises";
 
+/** Longest wait for the cross-process file lock before a save answers busy. */
+export const APP_FILE_PUBLISH_LOCK_TIMEOUT_MS = 5_000;
+
 /**
  * The filling and publishing steps of an app file write. They sit on one
  * object so a test can inject a failure or a racing writer at the exact step;
@@ -28,4 +31,5 @@ export const appFileIo = {
   },
   rename: (from: string, to: string): Promise<void> => rename(from, to),
   link: (from: string, to: string): Promise<void> => link(from, to),
+  publishLockTimeoutMs: APP_FILE_PUBLISH_LOCK_TIMEOUT_MS,
 };

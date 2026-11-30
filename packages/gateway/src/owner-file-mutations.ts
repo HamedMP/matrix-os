@@ -1,4 +1,7 @@
 import { resolve } from "node:path";
+import { withOwnerFileLock, type OwnerFileLockOptions } from "@matrix-os/contracts/owner-file-lock";
+
+export { OwnerFileLockBusyError } from "@matrix-os/contracts/owner-file-lock";
 
 const MAX_ACTIVE_HOMES = 64;
 const MAX_PENDING_PER_HOME = 32;
@@ -33,4 +36,23 @@ export async function withOwnerFileMutation<T>(homePath: string, operation: () =
     release();
     if (queue.users === 0) queues.delete(key);
   }
+}
+
+/**
+ * Holds the cross-process lock for one file of the owner's home while
+ * `operation` re-checks the file's version and replaces it. Every writer of
+ * owner files outside this process (the sync daemon) takes the same lock, so
+ * a check made inside it stays true until the replace. Keep the operation to
+ * a stat and a rename: no network calls or large I/O. Throws
+ * `OwnerFileLockBusyError` without running it when the lock stays busy; the
+ * caller must answer a retryable busy error, never write unlocked.
+ * `absolutePath` is the file's location inside `homePath`.
+ */
+export function withOwnerFilePublishLock<T>(
+  homePath: string,
+  absolutePath: string,
+  operation: () => Promise<T>,
+  options?: OwnerFileLockOptions,
+): Promise<T> {
+  return withOwnerFileLock(homePath, absolutePath, operation, options);
 }
