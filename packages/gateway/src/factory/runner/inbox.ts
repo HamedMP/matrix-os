@@ -36,6 +36,8 @@ export interface FactoryInbox {
   /** Received or running (not cancelled, finished or failed). */
   isOpen(stageRunId: string): Promise<boolean>;
   emit(stageRunId: string, event: StageEventBody): Promise<void>;
+  /** Move an open row to its final status and queue its terminal event in one transaction (false when it already ended). */
+  end(stageRunId: string, from: readonly InboxStatus[], status: InboxStatus, event: StageEventBody): Promise<boolean>;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -117,6 +119,18 @@ export function createFactoryInbox(options: {
     return flushing;
   }
 
+  /** The seq and its outbox row commit together, so a failure never leaves a gap the coordinator would wait on. */
+  async function append(store: FactoryRepository, stageRunId: string, event: StageEventBody): Promise<void> {
+    const row = await store.inboxGet(stageRunId);
+    if (!row) throw new Error("Factory inbox row is missing");
+    const entry = inboxEntry(row);
+    const seq = await store.nextEventSeq(stageRunId);
+    const message: FactoryRelayMessage = {
+      type: "stage.event", stageRunId, runId: entry.message.runId, employeeId: entry.message.employeeId, seq, at: now().toISOString(), event,
+    };
+    await store.outboxAppend({ stageRunId, seq, eventKind: event.kind, message });
+  }
+
   return {
     async receive(message, origin) {
       const { row, fresh } = await options.store.inboxInsert(message.stageRunId, message.type === "respond.dispatch" ? "respond" : "stage", { message, origin } satisfies InboxEntry);
@@ -137,24 +151,18 @@ export function createFactoryInbox(options: {
       return (await options.store.inboxUnfinished()).map((row) => ({ row, entry: inboxEntry(row) }));
     },
     async emit(stageRunId, event) {
-      const row = await options.store.inboxGet(stageRunId);
-      if (!row) throw new Error("Factory inbox row is missing");
-      const entry = inboxEntry(row);
-      // The seq and its outbox row commit together, so a failure never leaves a gap the coordinator would wait on.
-      await options.store.transaction(async (store) => {
-        const seq = await store.nextEventSeq(stageRunId);
-        const message: FactoryRelayMessage = {
-          type: "stage.event",
-          stageRunId,
-          runId: entry.message.runId,
-          employeeId: entry.message.employeeId,
-          seq,
-          at: now().toISOString(),
-          event,
-        };
-        await store.outboxAppend({ stageRunId, seq, eventKind: event.kind, message });
-      });
+      await options.store.transaction((store) => append(store, stageRunId, event));
       void flush();
+    },
+    async end(stageRunId, from, status, event) {
+      // A crash between the status and the event would leave an ended row whose result never leaves.
+      const ended = await options.store.transaction(async (store) => {
+        if (!await store.inboxUpdate(stageRunId, from, { status })) return false;
+        await append(store, stageRunId, event);
+        return true;
+      });
+      if (ended) void flush();
+      return ended;
     },
     flush,
     async close() {
