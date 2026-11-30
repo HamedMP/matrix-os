@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { useBoardWorkspace } from "../../home/apps/whiteboard/src/use-board-workspace";
+import type { BoardDraft, BoardSession } from "../../home/apps/whiteboard/src/board-data";
+
+const database = vi.hoisted(() => ({
+  listBoards: vi.fn(),
+  loadBoard: vi.fn(),
+  saveBoard: vi.fn(),
+}));
+vi.mock("../../home/apps/whiteboard/src/board-data", () => ({
+  ...database,
+  BoardSaveError: Error,
+}));
+
+const board: BoardSession = { id: "board-1", initialData: {}, revision: "initial", persistedAssets: new Set() };
+const edits = { elements: [], files: {}, background: "#ffffff" } satisfies BoardDraft;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  database.listBoards.mockResolvedValue({ boards: [{ id: board.id, name: "Planning", createdAt: 1, updatedAt: 1 }], hasMore: false });
+  database.loadBoard.mockResolvedValue(board);
+});
+
+it("drains queued edits exactly once while two save callers wait for a slow write", async () => {
+  const db = {} as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db));
+  await waitFor(() => expect(result.current.board?.id).toBe(board.id));
+
+  const first = deferred<BoardSession>();
+  const second = deferred<BoardSession>();
+  database.saveBoard.mockReturnValueOnce(first.promise).mockReturnValue(second.promise);
+  let firstDrain!: Promise<boolean>;
+  let secondDrain!: Promise<boolean>;
+  act(() => {
+    result.current.change(board.id, "initial", edits);
+    result.current.change(board.id, "first", edits);
+    firstDrain = result.current.retry();
+    secondDrain = result.current.retry();
+    result.current.change(board.id, "second", { ...edits, background: "#eeeeee" });
+  });
+  await act(async () => { first.resolve({ ...board, revision: "first" }); });
+  expect(database.saveBoard).toHaveBeenCalledTimes(2);
+  expect(database.saveBoard.mock.calls[1]?.[1]).toMatchObject({ revision: "first" });
+  await act(async () => {
+    second.resolve({ ...board, revision: "second" });
+    await expect(Promise.all([firstDrain, secondDrain])).resolves.toEqual([true, true]);
+  });
+  expect(result.current.status).toBe("saved");
+});
+
+it("allows confirmed deletion of an unsaveable draft and keeps it visible if deletion fails", async () => {
+  const remove = vi.fn().mockRejectedValueOnce(new Error("database unavailable")).mockResolvedValueOnce({ ok: true });
+  const db = { delete: remove } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db));
+  await waitFor(() => expect(result.current.board?.id).toBe(board.id));
+
+  database.saveBoard.mockRejectedValue(new Error("Scene limit"));
+  await act(async () => {
+    result.current.change(board.id, "initial", edits);
+    result.current.change(board.id, "unsaveable", edits);
+    await expect(result.current.retry()).resolves.toBe(false);
+    await expect(result.current.remove(board.id)).resolves.toBe(false);
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(result.current.board?.id).toBe(board.id);
+
+  database.listBoards.mockResolvedValue({ boards: [], hasMore: false });
+  await act(async () => { await expect(result.current.remove(board.id)).resolves.toBe(true); });
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(database.saveBoard).toHaveBeenCalledTimes(1);
+  expect(result.current.board).toBeNull();
+});
+
+it("resumes a queued autosave when the server rejects the board deletion", async () => {
+  const db = { delete: vi.fn().mockRejectedValue(new Error("database unavailable")) } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const { result } = renderHook(() => useBoardWorkspace(db));
+  await waitFor(() => expect(result.current.board?.id).toBe(board.id));
+  database.saveBoard.mockResolvedValue({ ...board, revision: "saved-after-delete" });
+
+  await act(async () => {
+    result.current.change(board.id, "initial", edits);
+    result.current.change(board.id, "pending", edits);
+    await expect(result.current.remove(board.id)).resolves.toBe(false);
+  });
+
+  await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 2000 });
+  expect(database.saveBoard).toHaveBeenCalledTimes(1);
+});
