@@ -595,7 +595,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         }
         if ((files?.length ?? 0) > 8) throw new Error("TooManyAttachments");
         const uploadResults = await Promise.allSettled((files ?? []).map(async (file, index) => {
-          const retryId = draftRequestId ?? options.clientRequestId;
+          const retryId = options.managedTerminalControl?.attachmentRequestId ?? draftRequestId ?? options.clientRequestId;
           const retryKey = retryId ? `${retryId}:${index}` : undefined;
           const reference = await client.uploadAttachment(file, retryKey);
           if (!reference.ownerReference) throw new Error("InvalidAttachmentReference");
