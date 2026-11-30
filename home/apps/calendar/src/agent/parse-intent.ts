@@ -21,8 +21,9 @@ import {
 } from "../../../_shared/office-accounts/types/calendar";
 import { MINUTES_PER_DAY } from "../model/dates";
 import { cleanText as cleanModelText } from "../model/proposals";
-import { given, parseDateRef, parseWallTime, parseWindowRef } from "./relative-dates";
+import { MAX_WINDOW_DAYS, given, parseDateRef, parseWallTime, parseWindowRef } from "./relative-dates";
 import type {
+  AgendaIntent,
   CalendarIntent,
   DateRef,
   DraftEventIntent,
@@ -129,7 +130,10 @@ function people(value: Record<string, unknown>, aliases: Readonly<Record<string,
   }
   if (list.length > MAX_INTENT_ATTENDEES * 5) cut = true;
   if (unreadable) unsupported.push({ field: "attendees" });
-  return { attendees: [...attendees], attendeesFromEvent: alias(value.attendeesFromEvent, aliases), ...(cut ? { attendeesCut: true } : {}) };
+  // Guests "from" an event the prompt did not offer would be left off the invite.
+  const fromEvent = alias(value.attendeesFromEvent, aliases);
+  if (!fromEvent && given(value.attendeesFromEvent)) unsupported.push({ field: "attendees" });
+  return { attendees: [...attendees], attendeesFromEvent: fromEvent, ...(cut ? { attendeesCut: true } : {}) };
 }
 
 function alias(value: unknown, aliases: Readonly<Record<string, string>>): string | null {
@@ -160,18 +164,26 @@ function wallTime(value: unknown, unsupported: Unsupported): string | null {
 
 function windowRef(value: unknown, unsupported: Unsupported): WindowRef | null {
   const ref = parseWindowRef(value);
-  if (!ref && given(value)) unsupported.push({ field: "window" });
-  return ref;
+  if (ref || !given(value)) return ref;
+  // "The next 90 days" is clear but too long to read; the answer says how long a stretch can be.
+  const days = value && typeof value === "object" && (value as { type?: unknown }).type === "next_days"
+    ? wholeIn((value as { days?: unknown }).days, MAX_WINDOW_DAYS + 1, Number.MAX_SAFE_INTEGER)
+    : null;
+  unsupported.push(days === null ? { field: "window" } : { field: "windowDays", days });
+  return null;
 }
 
-type CheckedIntent = FindSlotsIntent | ProposeTimesIntent | DraftEventIntent | RescheduleIntent;
+type CheckedIntent = AgendaIntent | FindSlotsIntent | ProposeTimesIntent | DraftEventIntent | RescheduleIntent;
 
 function withUnsupported<T extends CheckedIntent>(intent: T, unsupported: Unsupported): T {
   return unsupported.length > 0 ? { ...intent, unsupported } : intent;
 }
 
-function count(value: unknown): number | null {
-  return wholeIn(value, 1, MAX_SLOT_COUNT);
+/** How many times to offer, or null when none was said. A number out of range or unreadable is recorded as unsupported. */
+function count(value: unknown, unsupported: Unsupported): number | null {
+  const times = wholeIn(value, 1, MAX_SLOT_COUNT);
+  if (times === null && given(value)) unsupported.push({ field: "count" });
+  return times;
 }
 
 /**
@@ -227,14 +239,14 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
   const unsupported: Unsupported = [];
   switch (intent) {
     case "agenda":
-      return { type: "agenda", window: parseWindowRef(value.window) };
+      return withUnsupported({ type: "agenda", window: windowRef(value.window, unsupported) }, unsupported);
     case "find_slots":
       return withUnsupported({
         type: "find_slots",
         ...people(value, aliases, unsupported),
         durationMinutes: duration(value.durationMinutes, unsupported),
         window: windowRef(value.window, unsupported),
-        count: count(value.count),
+        count: count(value.count, unsupported),
       }, unsupported);
     case "propose_times":
       return withUnsupported({
@@ -243,7 +255,7 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
         ...people(value, aliases, unsupported),
         durationMinutes: duration(value.durationMinutes, unsupported),
         window: windowRef(value.window, unsupported),
-        count: count(value.count),
+        count: count(value.count, unsupported),
       }, unsupported);
     case "draft_event":
       return withUnsupported({
@@ -268,7 +280,7 @@ export function validateIntent(raw: unknown, aliases: Readonly<Record<string, st
         date: date(value.date, unsupported),
         time: wallTime(value.time, unsupported),
         window: windowRef(value.window, unsupported),
-        count: count(value.count),
+        count: count(value.count, unsupported),
         // A move keeps the event's length and guests; the answer says so when they were asked for, whatever the value.
         ...(given(value.durationMinutes) || (Array.isArray(value.attendees) ? value.attendees.length > 0 : given(value.attendees)) ? { asksForChanges: true } : {}),
       }, unsupported);

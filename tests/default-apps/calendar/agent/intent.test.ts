@@ -59,6 +59,8 @@ describe("calendar agent: parsing the model's reply", () => {
       durationMinutes: 120,
       window: { type: "before", date: { type: "weekday", day: "friday" } },
       count: null,
+      // 99 is more times than the agent offers: it is asked about, not replaced with a default.
+      unsupported: [{ field: "count" }],
     });
 
     const draft = parseIntentReply(JSON.stringify({

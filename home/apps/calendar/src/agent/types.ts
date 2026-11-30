@@ -69,7 +69,9 @@ export interface RecurrenceRef {
 export type UnsupportedValue =
   /** `minutes` is the length asked for when it was a whole number, or null when it could not be read. */
   | { field: "durationMinutes"; minutes: number | null }
-  | { field: "date" | "time" | "window" | "recurrence" | "attendees" };
+  /** A "next N days" window longer than the agent can read. */
+  | { field: "windowDays"; days: number }
+  | { field: "date" | "time" | "window" | "recurrence" | "attendees" | "count" };
 
 /** Values the request gave that cannot be used; absent when there are none. */
 export interface UnsupportedRef {
@@ -85,7 +87,7 @@ export interface PeopleRef {
   attendeesCut?: boolean;
 }
 
-export interface AgendaIntent {
+export interface AgendaIntent extends UnsupportedRef {
   type: "agenda";
   window: WindowRef | null;
 }

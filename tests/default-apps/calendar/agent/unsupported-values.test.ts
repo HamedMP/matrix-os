@@ -66,6 +66,49 @@ describe("calendar agent: values it cannot use", () => {
     }
   });
 
+  it("asks for a shorter stretch instead of reading today's agenda for a window it cannot show", async () => {
+    const reply = JSON.stringify({ intent: "agenda", window: { type: "next_days", days: 90 } });
+    expect(parseIntentReply(reply, ALIASES)).toMatchObject({ type: "agenda", window: null, unsupported: [{ field: "windowDays", days: 90 }] });
+    const { answer, provider } = await answerFor(reply);
+    expect(answer.kind).toBe("clarify");
+    expect(answer.text).toMatch(/up to 62 days/);
+    expect(answer.events).toEqual([]);
+    expect(provider.callsTo("listEvents")).toHaveLength(0);
+  });
+
+  it("asks about an agenda window it cannot read instead of answering about today", async () => {
+    for (const window of [{ type: "someday" }, { type: "day", date: { type: "day_of_month", day: 3, month: 13 } }, "next week"]) {
+      const { answer, provider } = await answerFor(JSON.stringify({ intent: "agenda", window }));
+      expect(answer.kind, JSON.stringify(window)).toBe("clarify");
+      expect(provider.callsTo("listEvents")).toHaveLength(0);
+    }
+  });
+
+  it("still reads the agenda for a supported or missing window", async () => {
+    for (const window of [undefined, null, { type: "next_days", days: 62 }, { type: "this_week" }]) {
+      const { answer } = await answerFor(JSON.stringify({ intent: "agenda", window }));
+      expect(answer.kind, JSON.stringify(window)).toBe("agenda");
+    }
+  });
+
+  it("asks for fewer times instead of offering a default number", async () => {
+    for (const intent of ["find_slots", "propose_times"]) {
+      for (const count of [50, 0, "lots"]) {
+        const { answer, provider } = await answerFor(JSON.stringify({ intent, title: "Plan", durationMinutes: 30, count }));
+        expect(answer.kind, `${intent} ${JSON.stringify(count)}`).toBe("clarify");
+        expect(provider.callsTo("getFreeBusy")).toHaveLength(0);
+      }
+    }
+    const { answer } = await answerFor(JSON.stringify({ intent: "find_slots", durationMinutes: 30, count: 50 }));
+    expect(answer.text).toMatch(/up to 10/);
+  });
+
+  it("asks about guests from an event it was not shown instead of leaving them off", async () => {
+    const { answer } = await answerFor(draft({ attendeesFromEvent: "e99" }));
+    expect(answer.kind).toBe("clarify");
+    expect("draft" in answer).toBe(false);
+  });
+
   it("asks about a repeat it cannot set up exactly instead of changing it", async () => {
     for (const recurrence of [
       { freq: "fortnightly" },
