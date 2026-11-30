@@ -2,14 +2,11 @@
 
 import { useState } from "react";
 import { AlertCircle, ArrowUp, CircleHelp } from "lucide-react";
-import type { FactoryEmployee, FactoryQuestion, FactoryThreadMessage } from "@matrix-os/contracts/factory/client";
+import { FACTORY_LIMITS, utf8Bytes, type FactoryEmployee, type FactoryQuestion, type FactoryThreadMessage } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { CHANNEL_LABEL, authorLabel } from "./model.js";
 import { EmployeeAvatar } from "./primitives.js";
-
-/** Messages are capped by the contract at 8 KiB; the box refuses more before sending. */
-const MAX_MESSAGE_CHARS = 8000;
 
 /** What each slash command does, for the hints under the message box. */
 export const COMMAND_HINTS: Readonly<Record<string, string>> = {
@@ -55,7 +52,8 @@ export function MessageBox({ label, sending, error, onSend, commands, onCommand 
   const [draft, setDraft] = useState("");
   const [highlight, setHighlight] = useState(0);
   const trimmed = draft.trim();
-  const tooLong = draft.length > MAX_MESSAGE_CHARS;
+  // The contract caps the trimmed body in UTF-8 bytes; the box refuses more before sending.
+  const tooLong = utf8Bytes(trimmed) > FACTORY_LIMITS.messageBytes;
   const typed = /^\/(\w*)$/.exec(draft);
   const hints = typed && commands && onCommand ? commands.filter((command) => command.startsWith(typed[1]!.toLowerCase())) : [];
   const runCommand = (command: string) => {
