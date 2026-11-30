@@ -12,6 +12,8 @@ export interface FactorySlackTables {
   slack_factory_channels: {
     app_id: string; team_id: string; channel_id: string; organization_id: string; owner_id: string;
     factory_id: string; enabled: boolean; configured_by: string; updated_at: Date | string;
+    /** The installation generation the binding was approved under; any other generation (revoke, reinstall) voids it. */
+    installation_generation: number | null;
   };
   slack_factory_posts: {
     owner_id: string; client_message_id: string; digest: string; channel_id: string;
@@ -27,10 +29,12 @@ export async function bootstrapFactorySlackDatabase(db: Kysely<FactorySlackDatab
     await sql`CREATE TABLE IF NOT EXISTS slack_factory_channels (
       app_id TEXT NOT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, organization_id TEXT NOT NULL,
       owner_id TEXT NOT NULL, factory_id TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE,
-      configured_by TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
+      configured_by TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL, installation_generation INTEGER,
       PRIMARY KEY (app_id, team_id, channel_id),
       FOREIGN KEY (app_id, team_id) REFERENCES slack_installations(app_id, team_id)
     )`.execute(trx);
+    // A binding without a generation predates this column and never matches an installation: an admin re-approves it.
+    await sql`ALTER TABLE slack_factory_channels ADD COLUMN IF NOT EXISTS installation_generation INTEGER`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS slack_factory_channels_owner ON slack_factory_channels(app_id, owner_id, channel_id)`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS slack_factory_channels_org ON slack_factory_channels(app_id, organization_id)`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_factory_posts (

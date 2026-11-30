@@ -124,6 +124,18 @@ describe("Slack thread adapter", () => {
     expect(post.mock.calls.map(([input]) => input.clientMessageId)).toEqual([`root.${threadId}`, `root.${threadId}.${first}`, `msg.${second}`]);
   });
 
+  // Fault detected: after a restart the next message reused the uncertain root key, got the old unknown outcome back,
+  // and was marked uncertain without ever being posted.
+  it("posts a fresh root after an uncertain root even when the gateway restarted in between", async () => {
+    outcomes.push({ kind: "uncertain" });
+    const first = await say("one");
+    expect(await fx.store.getDelivery(first, "slack")).toMatchObject({ state: "uncertain", last_code: "slack_root_uncertain" });
+    adapter.close(); // A restart (or eviction at the cap) drops the in-memory replacement key.
+    const second = await say("two");
+    expect(post.mock.calls.map(([input]) => input.clientMessageId)).toEqual([`root.${threadId}`, `root.${threadId}.${first}`, `msg.${second}`]);
+    expect(await state(second)).toBe("delivered");
+  });
+
   it("marks a permanent refusal as failed", async () => {
     await linkThread();
     outcomes.push({ kind: "rejected", status: 403 });

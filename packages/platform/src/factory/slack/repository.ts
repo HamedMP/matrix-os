@@ -44,28 +44,45 @@ export class FactorySlackRepository {
     this.now = options.now ?? (() => new Date());
   }
 
+  /**
+   * Bindings that still hold authority: enabled and approved under the workspace's current, active installation.
+   * Revoking or reinstalling the app bumps the generation, so earlier approvals never come back on their own.
+   */
+  private liveChannels() {
+    return this.db.selectFrom("slack_factory_channels as c")
+      .innerJoin("slack_installations as i", (join) => join.onRef("i.app_id", "=", "c.app_id").onRef("i.team_id", "=", "c.team_id")
+        .onRef("i.generation", "=", "c.installation_generation").onRef("i.organization_id", "=", "c.organization_id"))
+      .selectAll("c").where("i.state", "=", "active").where("c.enabled", "=", true);
+  }
+
   /** The enabled factory channel for an inbound event, or null (today's Slack handling applies). */
   async findEnabledChannel(appId: string, teamId: string, channelId: string): Promise<FactorySlackChannel | null> {
-    const row = await this.db.selectFrom("slack_factory_channels").selectAll()
-      .where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("enabled", "=", true)
+    const row = await this.liveChannels()
+      .where("c.app_id", "=", appId).where("c.team_id", "=", teamId).where("c.channel_id", "=", channelId)
       .executeTakeFirst();
     return row ? toChannel(row) : null;
   }
 
   /** The owner's enabled factory channel by id (publish and react authority). */
   async findOwnerChannel(appId: string, ownerId: string, channelId: string): Promise<FactorySlackChannel | null> {
-    const rows = await this.db.selectFrom("slack_factory_channels").selectAll()
-      .where("app_id", "=", appId).where("owner_id", "=", ownerId).where("channel_id", "=", channelId).where("enabled", "=", true)
+    const rows = await this.liveChannels()
+      .where("c.app_id", "=", appId).where("c.owner_id", "=", ownerId).where("c.channel_id", "=", channelId)
       .limit(2).execute();
     // Channel ids are unique per workspace; two workspaces with one id is ambiguous, so refuse.
     return rows.length === 1 ? toChannel(rows[0]!) : null;
   }
 
+  /** Every binding of the organization; one approved under an earlier installation shows as disabled. */
   async listOrganizationChannels(appId: string, organizationId: string): Promise<FactorySlackChannel[]> {
-    const rows = await this.db.selectFrom("slack_factory_channels").selectAll()
-      .where("app_id", "=", appId).where("organization_id", "=", organizationId)
-      .orderBy("channel_id").limit(MAX_CHANNELS_PER_ORG).execute();
-    return rows.map(toChannel);
+    const rows = await this.db.selectFrom("slack_factory_channels as c")
+      .leftJoin("slack_installations as i", (join) => join.onRef("i.app_id", "=", "c.app_id").onRef("i.team_id", "=", "c.team_id"))
+      .selectAll("c").select(["i.generation as current_generation", "i.state as installation_state"])
+      .where("c.app_id", "=", appId).where("c.organization_id", "=", organizationId)
+      .orderBy("c.channel_id").limit(MAX_CHANNELS_PER_ORG).execute();
+    return rows.map((row) => ({
+      ...toChannel(row),
+      enabled: row.enabled && row.installation_state === "active" && row.current_generation === row.installation_generation,
+    }));
   }
 
   /** The organization's active installation of this app, when exactly one exists. */
@@ -91,9 +108,10 @@ export class FactorySlackRepository {
       await trx.insertInto("slack_factory_channels").values({
         app_id: input.appId, team_id: input.teamId, channel_id: input.channelId, organization_id: input.organizationId,
         owner_id: input.ownerId, factory_id: input.factoryId, enabled: input.enabled, configured_by: input.configuredBy, updated_at: at,
+        installation_generation: installation.generation,
       }).onConflict((conflict) => conflict.columns(["app_id", "team_id", "channel_id"]).doUpdateSet({
         organization_id: input.organizationId, owner_id: input.ownerId, factory_id: input.factoryId, enabled: input.enabled,
-        configured_by: input.configuredBy, updated_at: at,
+        configured_by: input.configuredBy, updated_at: at, installation_generation: installation.generation,
       })).execute();
       return true;
     });

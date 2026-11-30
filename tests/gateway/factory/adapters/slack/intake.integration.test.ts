@@ -140,6 +140,16 @@ describe("Slack intake on the coordinator", () => {
     expect(await fx.store.threadForEmployee("emp_ada000001")).toMatchObject({ slack_channel: CHANNEL, slack_thread_ts: "1712345730.000700" });
   });
 
+  // Fault detected: Slack redelivered an older mention and moved Ada's replies back to its thread after a newer mention.
+  it("keeps an employee thread's Slack destination when an older direct mention is redelivered", async () => {
+    await deliver(directToAda);
+    const later = { ...directToAda, eventId: "Ev07TQ3M1R2L", payload: { ...directToAda.payload, ts: "1712345795.000100", text: `${directToAda.payload.text} again` } };
+    await deliver(later);
+    expect(await fx.store.threadForEmployee("emp_ada000001")).toMatchObject({ slack_thread_ts: "1712345795.000100" });
+    await deliver(directToAda);
+    expect(await fx.store.threadForEmployee("emp_ada000001")).toMatchObject({ slack_channel: CHANNEL, slack_thread_ts: "1712345795.000100" });
+  });
+
   // Fault detected: the run's first Slack post raced the mention's origin and started a separate thread.
   it("records the mention as the run's Slack origin before the card is claimed", async () => {
     createCard.mockImplementationOnce(async (input) => {
