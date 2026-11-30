@@ -46,6 +46,7 @@ function HireForm({ client, roles, employees, localMode, onClose, onHire, onDesc
   const [step, setStep] = useState<StepId>("role");
   const [chosen, setChosen] = useState<string[]>(() => usable.length === 1 ? [usable[0]!.id] : []);
   const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
   const [access, setAccess] = useState<AccessSource>("own_login");
   const [local, setLocal] = useState(localMode);
   const [busy, setBusy] = useState(false);
@@ -71,7 +72,9 @@ function HireForm({ client, roles, employees, localMode, onClose, onHire, onDesc
     setBusy(true);
     let hired: FactoryEmployee | null = null;
     try {
-      hired = await onHire({ name: trimmed, local, accessSource: access, roles: chosen.map((roleId) => ({ roleId })) });
+      hired = await onHire({
+        name: trimmed, local, accessSource: access, roles: chosen.map((roleId) => ({ roleId })), ...(title.trim() ? { title: title.trim() } : {}),
+      });
     } finally {
       setBusy(false);
     }
@@ -93,12 +96,12 @@ function HireForm({ client, roles, employees, localMode, onClose, onHire, onDesc
       {step === "role" ? <RoleStep roles={usable} meta={meta} chosen={chosen} onDescribe={onDescribeRoles}
         onToggle={(roleId, on) => setChosen((list) => on ? [...list, roleId] : list.filter((id) => id !== roleId))} /> : null}
       {step === "name" ? <>
-        <NameStep name={name} suggestions={suggestions} onName={setName} />
+        <NameStep name={name} title={title} suggestions={suggestions} onName={setName} onTitle={setTitle} />
         {taken ? <p className="ct-error" role="alert">Someone on the team is already called {trimmed}.</p> : null}
       </> : null}
       {step === "access" ? <AccessStep access={access} onAccess={setAccess} /> : null}
       {step === "place" ? <PlaceStep local={local} localMode={localMode} onLocal={setLocal} /> : null}
-      {step === "review" ? <ReviewStep name={trimmed} roleNames={roleNames} access={access} local={local} /> : null}
+      {step === "review" ? <ReviewStep name={trimmed} title={title.trim()} roleNames={roleNames} access={access} local={local} /> : null}
     </div>
     <div className="ct-hire__foot">
       {index > 0 ? <Button variant="ghost" onClick={() => go(-1)}>Back</Button> : <Button variant="ghost" onClick={onClose}>Cancel</Button>}
