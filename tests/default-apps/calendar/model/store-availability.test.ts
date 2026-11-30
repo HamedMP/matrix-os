@@ -92,6 +92,24 @@ describe("calendar store: an account whose calendars did not load", () => {
     await expect(store.readEvents(state.range.start, state.range.end)).rejects.toThrow("Couldn't read me@example.com, me@work.example");
   });
 
+  // Fault: when listing the accounts themselves failed, the empty calendar list was read as "no meetings".
+  it("refuses reads when the accounts could not be listed, or are not listed yet", async () => {
+    let connect = 0;
+    const failing = createCalendarStore({
+      connect: async () => { connect++; throw new Error("accounts down"); },
+      persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+      now: () => NOW,
+      log: () => undefined,
+    });
+    const before = failing.getSnapshot();
+    await expect(failing.readEvents(before.range.start, before.range.end)).rejects.toThrow("still loading");
+    await failing.init();
+    const state = failing.getSnapshot();
+    expect(connect).toBeGreaterThan(0);
+    expect(state.accountsStatus).toBe("error");
+    await expect(failing.readEvents(state.range.start, state.range.end)).rejects.toThrow("Couldn't read your calendar accounts");
+  });
+
   it("offers no suggestions while an account is unread, so none can clash with its meetings", async () => {
     const { store } = twoAccounts();
     await store.init();

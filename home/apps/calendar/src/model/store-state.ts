@@ -171,8 +171,13 @@ export function withoutAssistantProposals(proposals: Proposal[]): Proposal[] {
  * Why free time cannot be offered: the accounts whose calendars did not load,
  * named by address. Null when every connected account was read.
  */
-export function unreadAccountsMessage(state: Pick<CalendarState, "accounts" | "unreadAccounts">): string | null {
-  if (state.unreadAccounts.length === 0) return null;
+export function unreadAccountsMessage(state: Pick<CalendarState, "accounts" | "unreadAccounts" | "accountsStatus">): string | null {
+  if (state.unreadAccounts.length === 0) {
+    // Until the accounts are listed, an empty calendar list does not mean an empty calendar.
+    if (state.accountsStatus === "error") return "Couldn't read your calendar accounts — times may clash. Refresh to try again.";
+    if (state.accountsStatus !== "ready") return "Your calendars are still loading. Try again in a moment.";
+    return null;
+  }
   const names = state.unreadAccounts.map((id) => {
     const account = state.accounts.find((item) => item.id === id);
     return account?.address || account?.displayName || "an account";
