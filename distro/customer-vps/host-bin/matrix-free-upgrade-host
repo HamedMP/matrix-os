@@ -200,7 +200,7 @@ case "$action" in
     fi
     resume_writers
     if [[ -f $control/bridge-services ]]; then
-      while IFS= read -r service; do systemctl start --no-block "$service"; done < "$control/bridge-services"
+      while IFS= read -r service; do systemctl enable --now --no-block "$service"; done < "$control/bridge-services"
     fi
     systemctl restart --no-block matrix-gateway.service matrix-shell.service matrix-sync-agent.service
     ;;
