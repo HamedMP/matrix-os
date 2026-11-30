@@ -456,7 +456,11 @@ export async function startBots(options: {
           return Boolean(bot?.recipeRef && !bot.archived);
         },
       });
-      slackRules=createSlackRuleTools({db,ownerId:options.runtimeOwnerId,runtimeId:platform.machineId,context:slackThreadContext,afterCommit:chatId=>retireRevokedSlackJobs(db,options.runtimeOwnerId!,chatId,runId=>orchestrator.cancel(runId))});
+      slackRules = createSlackRuleTools({
+        db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, context: slackThreadContext,
+        workspaceSource: slackClient.discoverWorkspaceSource,
+        afterCommit: chatId => retireRevokedSlackJobs(db, options.runtimeOwnerId!, chatId, runId => orchestrator.cancel(runId)),
+      });
       enrolledSlack = createEnrolledSlackReadSource({ context: slackThreadContext, read: slackClient.readEnrolledContext });
     } catch (error) {
       console.warn("[bots] Slack thread context unavailable", error instanceof Error ? error.name : "UnknownError");
