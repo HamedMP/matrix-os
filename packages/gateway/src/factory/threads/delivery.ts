@@ -1,10 +1,12 @@
 /**
  * Delivery of people's messages to agents (spec 2730 "Talking to employees" 3).
  *
- * - A stage is live on the run (or the employee is busy on one): `stage.message`
- *   to that employee; the runner types it into the session.
+ * - An agent stage is live on the run: `stage.message` to that employee; the
+ *   runner types it into the session. A checks command takes no input, so its
+ *   messages wait for the next agent stage or a respond step.
  * - Nothing is live: a respond step (`respond.dispatch`, 5 minutes, $1) on the
- *   run's employee, or the employee itself for a direct thread.
+ *   run's employee, or the employee itself for a direct thread. A direct thread
+ *   waits while its employee is busy: a stage's replies post to its run's thread.
  * - Messages arriving while one delivery is in flight are batched, in order,
  *   into the next one: deliveries are serialized per thread, and a message moves
  *   out of `pending` only after the relay accepted it (never typed twice).
@@ -21,6 +23,8 @@ import { fitDispatch } from "../coordinator/dispatch.js";
 
 /** Stage statuses with a live agent session that can take typed input. */
 const LIVE_STAGE: readonly StageRunStatus[] = ["accepted", "running", "waiting_human"];
+/** Stage kinds that run an agent session; a checks stage runs a command that never reads typed input. */
+const AGENT_STAGE_KINDS: readonly (string | null)[] = ["implement", "review"];
 const MAX_SERIALIZED_THREADS = 1024;
 const SWEEP_THREADS = 100;
 /** Room left in a relay body for the envelope around the message (headers are separate). */
@@ -55,7 +59,7 @@ export type DeliveryResult =
   | { state: "typed"; stageRunId: string; messageIds: string[] }
   | { state: "respond"; stageRunId: string; messageIds: string[] }
   /** Kept pending: a delivery is in flight, a stage is starting, or nobody can take it yet. */
-  | { state: "held"; reason: "in_flight" | "starting" | "no_employee" | "employee_busy" | "no_context" }
+  | { state: "held"; reason: "in_flight" | "starting" | "no_session" | "no_employee" | "employee_busy" | "no_context" }
   | { state: "retry"; code: "dispatch_unreachable" };
 
 export interface FactoryAgentDelivery {
@@ -236,6 +240,8 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
       if (!run) return { state: "held", reason: "no_context" };
       const active = await store.activeStageRunForRun(run.id);
       if (active) {
+        // The runner would accept a checks stage's messages and never type them: they would be marked typed and lost.
+        if (!AGENT_STAGE_KINDS.includes(active.stage_kind)) return { state: "held", reason: "no_session" };
         if (!LIVE_STAGE.includes(active.status as StageRunStatus) || !active.employee_id) return { state: "held", reason: "starting" };
         const employee = await store.getEmployee(active.employee_id);
         if (!employee) return { state: "held", reason: "no_employee" };
@@ -251,14 +257,10 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
     if (!thread.employee_id) return { state: "held", reason: "no_employee" };
     const employee = await store.getEmployee(thread.employee_id);
     if (!employee || employee.status === "retired") return { state: "held", reason: "no_employee" };
+    // A busy employee answers later in a respond step on this thread: typed into a run stage, the
+    // reply would post to that run's thread and this conversation would get no answer.
     const busy = await store.activeStageRunForEmployee(employee.id);
-    if (busy) {
-      if (busy.kind === "stage" && LIVE_STAGE.includes(busy.status as StageRunStatus)) {
-        const busyRun = busy.run_id ? (await store.getRun(busy.run_id)) ?? null : null;
-        return typeInto(busy, employee, pending, busyRun);
-      }
-      return { state: "held", reason: busy.thread_id === thread.id ? "in_flight" : "starting" };
-    }
+    if (busy) return { state: "held", reason: busy.thread_id === thread.id ? "in_flight" : "employee_busy" };
     return respond(thread, null, employee, pending);
   }
 

@@ -175,18 +175,37 @@ describe("delivery to agents", () => {
     expect((await fx.store.pendingAgentMessages(fx.threadId)).map((message) => message.body)).toEqual(["status please"]);
   });
 
-  it("types a direct message into the employee's live stage, else runs a respond step without a run", async () => {
+  it("holds a direct message while the employee works a run stage, then answers it in the direct thread", async () => {
     fx = await createThreadsFixture();
     const direct = await fx.threads.openEmployeeThread({ id: fx.employeeId });
     const stageRunId = await fx.stage("running");
     await fx.threads.receiveMessage({ employeeId: fx.employeeId, channel: "control_tower", sourceId: "req_dm000001", body: "ask: how is it going?", ...member() });
-    await fx.delivery.deliverPending(direct.threadId);
-    expect(fx.relay.sent.at(-1)!.message).toMatchObject({ type: "stage.message", stageRunId });
+    // Typed into the run's stage, the employee's reply would post to the run's thread, not this one.
+    expect(await fx.delivery.deliverPending(direct.threadId)).toEqual({ state: "held", reason: "employee_busy" });
+    expect(fx.relay.sent).toHaveLength(0);
 
     await fx.store.updateStageRun(stageRunId, ["running"], { status: "finished" });
     await fx.threads.receiveMessage({ employeeId: fx.employeeId, channel: "control_tower", sourceId: "req_dm000002", body: "thanks", ...member() });
     await fx.delivery.deliverPending(direct.threadId);
-    expect(fx.relay.sent.at(-1)!.message).toMatchObject({ type: "respond.dispatch", runId: null, threadId: direct.threadId });
+    const dispatched = fx.relay.sent.at(-1)!.message as RespondDispatch;
+    expect(dispatched).toMatchObject({ type: "respond.dispatch", runId: null, threadId: direct.threadId });
+    expect(dispatched.messages.map((message) => message.body)).toEqual(["ask: how is it going?", "thanks"]);
+  });
+
+  it("keeps messages pending while a checks command runs, then types them into the next agent stage", async () => {
+    fx = await createThreadsFixture();
+    const checks = await fx.stage("running", "checks");
+    await send("also cover the empty state", 1);
+    // A checks command never reads typed input: accepting it would mark the message delivered and lose it.
+    expect(await fx.delivery.deliverPending(fx.threadId)).toEqual({ state: "held", reason: "no_session" });
+    expect(fx.relay.sent).toHaveLength(0);
+    expect((await fx.store.pendingAgentMessages(fx.threadId)).map((message) => message.body)).toEqual(["also cover the empty state"]);
+
+    await fx.store.updateStageRun(checks, ["running"], { status: "finished" });
+    const fix = await fx.stage("running");
+    const result = await fx.delivery.deliverPending(fx.threadId);
+    expect(result).toMatchObject({ state: "typed", stageRunId: fix });
+    expect((fx.relay.sent.at(-1)!.message as StageMessage).messages.map((message) => message.body)).toEqual(["also cover the empty state"]);
   });
 
   it("holds messages when the run's employee is busy on another run", async () => {
