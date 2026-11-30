@@ -2,6 +2,20 @@
 
 Tracking: [ENG-355](https://linear.app/matrix-os/issue/ENG-355/prepare-gmail-oauth-verification-and-casa-evidence).
 
+## API-host browser handoff
+
+The configured Google callback may remain on the API origin. Exact GET requests for
+the Gmail launcher and callback arriving there move to the configured app origin,
+where the normal Matrix browser session and host-only consent proof are available.
+The launcher still authenticates the initiating owner before setting that proof;
+the callback still requires the proof and consumes the original one-use state.
+Google consent and token exchange retain the registered API callback URI. An
+existing API-host proof may finish on its original host. Redirects validate bounded
+state/code/error fields, discard unrelated parameters, never trust an unverified
+forwarded host, and use no-store/no-referrer headers. This changes neither Gmail
+permissions nor processing consent. Verify the complete browser connection after
+the platform deployment; source tests alone do not establish production success.
+
 ## Goal and boundaries
 
 Repair tool-result continuation and reach normal authenticated owner consent for an attachment-free Gmail text read. Preserve the existing processor/model, recipient evidence, budget, expiry, account selection, and human consent requirements. This repair does not settle unknown provider usage, waive charges, create credentials, or change admission ceilings.
