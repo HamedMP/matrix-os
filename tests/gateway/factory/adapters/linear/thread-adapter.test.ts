@@ -128,6 +128,37 @@ describe("Linear thread adapter", () => {
     expect(pending.size).toBe(0);
   });
 
+  // Fault detected: a prompt queued by intake while the adapter replayed the earlier ones was deleted with the pending link.
+  it("hands the run messages queued while it replays the earlier ones, and saves the link first", async () => {
+    const pending = new PendingLinearLinks();
+    pending.set("task_1", { organizationId: ORG, sessionId: "sess-9", issueIdentifier: "ENG-600" });
+    const queued = (sourceId: string) => ({ channel: "linear" as const, sourceId, author: "user:user_nima", authorName: "Nima", member: true, body: sourceId });
+    pending.queue("task_1", queued("activity:act-1"));
+    let current = thread({ linear_organization_id: null, linear_session_id: null, linear_issue_id: null });
+    const received: Array<{ sourceId: string; linked: boolean }> = [];
+    const adapter = createLinearThreadAdapter({
+      store: {
+        getThread: async () => current,
+        getRun: async () => ({ task_id: "task_1" }),
+        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
+          current = { ...current, linear_organization_id: patch.linearOrganizationId as string, linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string };
+          return current;
+        },
+      } as never,
+      activities: { post: async (request) => ({ ok: true, sessionId: request.sessionId ?? "sess-x", activityId: "a1" }) },
+      pending,
+      receive: async (input) => {
+        received.push({ sourceId: input.sourceId, linked: Boolean(current.linear_organization_id) });
+        // Intake queues a stop for the waiting card while the first replay is in flight.
+        if (input.sourceId === "activity:act-1") expect(pending.queue("task_1", queued("stop:act-2"))).toBe(true);
+        return { ok: true };
+      },
+    });
+    expect(await adapter.deliver(msg({}), current, ctx)).toEqual({ state: "delivered", externalId: "a1" });
+    expect(received).toEqual([{ sourceId: "activity:act-1", linked: true }, { sourceId: "stop:act-2", linked: true }]);
+    expect(pending.size).toBe(0);
+  });
+
   it("cuts a long reply to Linear's 8 KiB activity limit", async () => {
     const { adapter, posts, row } = setup(thread());
     await adapter.deliver(msg({ body: "é".repeat(8000) }), row, ctx);
