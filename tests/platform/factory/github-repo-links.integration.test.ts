@@ -269,6 +269,22 @@ describe("connecting GitHub repos", () => {
     expect((await factory.links.findByRepo("hamedmp/seeded"))?.ownerClerkUserId).toBe("user_owner");
   });
 
+  // Fault: a restart re-seeds an erased owner's repos from the env, reserving them for a deleted account.
+  it("does not seed links for an owner whose account deletion has started", async () => {
+    const deletionSecret = "factory-deletion-secret-with-32-bytes-min";
+    await new AccountDeletionRepository(db.kysely, { secret: deletionSecret, now: () => new Date() })
+      .accept({ clerkUserId: "user_owner", appleTokens: [] }, false);
+    await mount({
+      ACCOUNT_DELETION_SECRET: deletionSecret,
+      MATRIX_FACTORY_GITHUB_SOURCES: JSON.stringify({
+        user_owner: [{ repo: "HamedMP/matrix-os", installationId: 42 }], user_bob: [{ repo: "HamedMP/bobs", installationId: 42 }],
+      }),
+    });
+    expect(await factory.links.findByRepo("HamedMP/matrix-os")).toBeUndefined();
+    expect((await factory.links.findByRepo("HamedMP/bobs"))?.ownerClerkUserId).toBe("user_bob");
+    expect((await link("HamedMP/matrix-os", "user_bob")).status).toBe(201);
+  });
+
   // Fault: an unreachable GitHub at startup blocks the factory or leaves attribution empty.
   it("falls back to the default bot login when the app slug cannot be read", async () => {
     await mount({}, { appStatus: 500 });
