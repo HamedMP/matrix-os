@@ -46,4 +46,30 @@ describe("createFactoryPlatformAccess", () => {
     advance(FACTORY_ACCESS_CACHE_MS);
     expect(await access.enabled()).toBe(true);
   });
+
+  // Fault: an oversized or failed answer is buffered whole before the 4 KiB cap applies.
+  it("stops reading an oversized body at the cap and never reads a failed one", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        if (pulled > 1_000) { controller.close(); return; }
+        controller.enqueue(new Uint8Array(1024).fill(0x20));
+      },
+    });
+    let failedPulled = 0;
+    const failedBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        failedPulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    const { access, advance } = setup([new Response(endless, { status: 200 }), json({ enabled: true }), new Response(failedBody, { status: 503 })]);
+    expect(await access.enabled()).toBeNull();
+    expect(pulled).toBeLessThan(10);
+    expect(await access.enabled()).toBe(true);
+    advance(FACTORY_ACCESS_CACHE_MS);
+    expect(await access.enabled()).toBe(true);
+    expect(failedPulled).toBeLessThanOrEqual(1);
+  });
 });
