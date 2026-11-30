@@ -23,7 +23,7 @@ existing platform global/runtime model allowlists. Configure exactly one form.
 The catalog recognizes Nova Pro, GPT-OSS 120B, Qwen3 Next 80B, and Nemotron 3
 Super 120B by exact model ID. Each entry is independently eligible only after
 Platform observes a healthy, priced route. GPT-OSS 120B uses a 118,000-token
-relay input ceiling and a 16,384-token Matrix Pi context window to keep the
+relay input ceiling and a 32,768-token Matrix Pi context window to keep the
 request and ordinary output budget inside its reviewed 128K provider window.
 
 ## Source of truth and invariants
