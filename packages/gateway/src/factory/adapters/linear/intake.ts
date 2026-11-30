@@ -23,10 +23,13 @@ import type { ReceiveMessageInput } from "../../threads/types.js";
 import type { FactoryDeliverHandler, FactoryRelayResult } from "../../relay/types.js";
 import type { LinearActivityClient } from "./activity-client.js";
 import type { LinearBoardPort } from "./board-port.js";
-import { KeyedSerializer, type PendingLinearLinks } from "./links.js";
+import { BoundedRecentSet, KeyedSerializer, type PendingLinearLinks } from "./links.js";
 import { parseLinearEventPayload, type LinearAuthor, type ParsedLinearEvent } from "./payloads.js";
 
 export type LinearEventMessage = FactoryRelayMessageOf<"linear.event">;
+
+/** The slice of `FactoryClaimResult` intake reads. */
+export type LinearClaimResult = { ok: true } | { ok: false; code: string };
 
 /** Fixed copy (spec "Error policy"). */
 export const LINEAR_INTAKE_COPY = {
@@ -43,8 +46,8 @@ export type LinearInboundMessage = ReceiveMessageInput & { threadId: string; cha
 export interface LinearIntakeDeps {
   store: LinearIntakeStore;
   board: LinearBoardPort;
-  /** `FactoryCoordinator.claimCard` (owner A). A card already running or not claimable throws a `FactoryError`, which intake tolerates. */
-  coordinator: { claimCard(taskId: string, source: "linear"): Promise<unknown> };
+  /** `FactoryCoordinator.claimCard` (owner A): `{ ok: false, code }` when the card cannot start now (a thrown `FactoryError` is tolerated too). */
+  coordinator: { claimCard(taskId: string, source: "linear"): Promise<LinearClaimResult> };
   threads: Pick<FactoryThreads, "receiveMessage" | "openRunThread">;
   /** Project membership (spec 2689) of the Matrix actor the platform resolved for the author. */
   members: { isMember(userId: string | null, projectSlug: string): Promise<boolean> };
@@ -66,6 +69,8 @@ export interface LinearIntake {
 export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
   const log = deps.log ?? ((message: string) => console.warn(`[factory-linear] ${message}`));
   const serializer = new KeyedSerializer();
+  /** Comments whose receipt was stored but whose delivery failed; the platform retries within 60 s. */
+  const failedComments = new BoundedRecentSet(1024, 10 * 60 * 1000);
 
   async function author(person: LinearAuthor | null, actorId: string | null, projectSlug: string): Promise<{ author: string; name: string; member: boolean }> {
     if (!person) return { author: "external:linear:unknown", name: "Linear user", member: false };
@@ -92,11 +97,13 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
 
   /** The thread an event belongs to: its session's thread, else the issue's newest thread (an active run first). */
   async function threadFor(event: ParsedLinearEvent): Promise<ThreadRow | null> {
+    // Issue keys such as ENG-600 repeat across Linear workspaces: only this workspace's threads count.
+    const sameWorkspace = (thread: ThreadRow) => thread.linear_organization_id === event.organizationId;
     if (event.payload.sessionId) {
       const bySession = await deps.store.findThreadByLinearSession(event.payload.sessionId);
-      if (bySession) return bySession;
+      if (bySession && sameWorkspace(bySession)) return bySession;
     }
-    const threads = await deps.store.findThreadsByLinearIssue(event.payload.issue.identifier);
+    const threads = (await deps.store.findThreadsByLinearIssue(event.payload.issue.identifier)).filter(sameWorkspace);
     for (const thread of threads) {
       const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
       if (run && active(run.status)) return thread;
@@ -124,8 +131,10 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
   /** Null when claimed (or another path claimed it first); else the reason the card cannot start now. */
   async function claim(taskId: string): Promise<string | null> {
     try {
-      await deps.coordinator.claimCard(taskId, "linear");
-      return null;
+      // The coordinator answers a refusal as `{ ok: false, code }`; a throw is tolerated the same way.
+      const result = await deps.coordinator.claimCard(taskId, "linear");
+      if (result.ok || result.code === "run_already_active") return null;
+      return result.code;
     } catch (error) {
       // Already running (another intake path won) or not claimable now: the active run, if any, is used below.
       if (!(error instanceof FactoryError)) throw error;
@@ -201,8 +210,18 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
         return await serializer.run(event.payload.issue.id, async () => {
           // A mention is both a session and a comment: whichever is handled first claims the comment id,
           // so the mention text never reaches the agent twice (or as a stray message on a new run).
-          if (event.kind === "comment.created" && !(await deps.store.markTriggerSeen("linear", event.eventId))) return ok({ duplicate: true });
-          const result = await route(event);
+          if (event.kind === "comment.created" && !(await deps.store.markTriggerSeen("linear", event.eventId)) && !failedComments.has(event.eventId)) {
+            return ok({ duplicate: true });
+          }
+          let result: FactoryRelayResult;
+          try {
+            result = await route(event);
+          } catch (error) {
+            // The receipt is already stored: remember the comment so the platform's retry delivers it.
+            if (event.kind === "comment.created") failedComments.add(event.eventId);
+            throw error;
+          }
+          if (event.kind === "comment.created") failedComments.delete(event.eventId);
           if (event.kind === "session.created" && event.payload.commentId) await deps.store.markTriggerSeen("linear", `comment:${event.payload.commentId}`);
           else if (event.kind !== "comment.created") await deps.store.markTriggerSeen("linear", event.eventId);
           return result;

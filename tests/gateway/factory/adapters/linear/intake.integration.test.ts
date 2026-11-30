@@ -43,6 +43,7 @@ let adapter: LinearFactoryAdapter;
 let posts: LinearActivityRequest[];
 let received: LinearInboundMessage[];
 let claimRefusal: string | null;
+let failNextReceive: boolean;
 
 const caller = { ownerScope: OWNER, actor: "user:user_owner" as ActorRef };
 const board = () => createTaskServiceLinearBoard({
@@ -51,17 +52,34 @@ const board = () => createTaskServiceLinearBoard({
   updateTask: (slug, taskId, body) => tasks.updateTask(caller, slug, taskId, body as never),
 });
 
-/** Test double for the coordinator (owner A): claim through the real store, then open the run thread (owner C). */
-async function claimCard(taskId: string, source: "linear" | "board"): Promise<RunRow> {
-  if (claimRefusal) throw new FactoryError(claimRefusal as never, 409);
+type ClaimResult = { ok: true; run: RunRow } | { ok: false; code: string; run?: RunRow };
+
+/**
+ * Test double for the coordinator (owner A), shaped like `FactoryCoordinator.claimCard`: refusals come back as
+ * `{ ok: false, code }`, never as throws. Claims through the real store, then opens the run thread (owner C).
+ */
+async function claimCard(taskId: string, source: "linear" | "board"): Promise<ClaimResult> {
+  if (claimRefusal) return { ok: false, code: claimRefusal };
   const task = await tasks.getTask(caller, "matrix-os", taskId);
-  const run = await fx.store.claimRun({
-    ownerId: OWNER.id, taskId, cardRevision: task.revision, runId: newFactoryId("run"), projectId: "proj_demo",
-    taskKey: task.key, title: task.title, factoryId: "matrix-os", factoryVersion: 1, source,
-  });
+  let run: RunRow;
+  try {
+    run = await fx.store.claimRun({
+      ownerId: OWNER.id, taskId, cardRevision: task.revision, runId: newFactoryId("run"), projectId: "proj_demo",
+      taskKey: task.key, title: task.title, factoryId: "matrix-os", factoryVersion: 1, source,
+    });
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    const active = await fx.store.findActiveRunForTask(taskId);
+    return active ? { ok: false, code: "run_already_active", run: active } : { ok: false, code: error.code };
+  }
   await fx.store.createThread({ id: newFactoryId("thr"), kind: "run", runId: run.id, chatId: null });
-  return run;
+  return { ok: true, run };
 }
+const claimedRun = async (taskId: string): Promise<RunRow> => {
+  const result = await claimCard(taskId, "board");
+  if (!result.ok) throw new Error(`claim refused: ${result.code}`);
+  return result.run;
+};
 
 beforeEach(async () => {
   fx = await createFactoryStoreFixture();
@@ -74,13 +92,14 @@ beforeEach(async () => {
     legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
     publish: async () => undefined,
   });
-  posts = []; received = []; claimRefusal = null;
+  posts = []; received = []; claimRefusal = null; failNextReceive = false;
   adapter = createLinearFactoryAdapter({
     store: fx.store,
     board: board(),
     coordinator: { claimCard: (taskId) => claimCard(taskId, "linear") },
     threads: {
       async receiveMessage(input) {
+        if (failNextReceive) { failNextReceive = false; throw new Error("connection lost"); }
         received.push(input as LinearInboundMessage);
         // Test double for FactoryThreads.receiveMessage (owner C): store once per (channel, source id).
         const { message, duplicate } = await fx.store.appendMessage({ id: newFactoryId("msg"), ...input, threadId: input.threadId! });
@@ -104,9 +123,7 @@ describe("Linear intake", () => {
   it("turns a delegation, its comment and a board sync of one issue into one card and one run", async () => {
     const sync = async () => {
       const card = await board().ensureLinkedCard({ projectSlug: "matrix-os", organizationId: ORG, issue: ISSUE, assignee: "factory:matrix-os" as ActorRef });
-      await claimCard(card.taskId, "board").catch((error: unknown) => {
-        if (!(error instanceof FactoryError)) throw error;
-      });
+      await claimCard(card.taskId, "board");
     };
     const results = await Promise.all([handle(delegation()), handle(comment("cmt-mention", "@Matrix please take this")), sync()]);
     expect(results.slice(0, 2).every((result) => result!.status === 200)).toBe(true);
@@ -189,7 +206,7 @@ describe("Linear intake", () => {
     expect(await handle(delegation())).toMatchObject({ status: 200, body: { queued: true } });
     const [card] = await linearCards();
     claimRefusal = null;
-    const run = await claimCard(card!.id, "board");
+    const run = await claimedRun(card!.id);
     const thread = (await fx.store.threadForRun(run.id))!;
     expect(thread.linear_session_id).toBeNull();
     const { message } = await fx.store.appendMessage({
@@ -201,6 +218,32 @@ describe("Linear intake", () => {
     expect(state).toEqual({ state: "delivered", externalId: "act" });
     expect(posts.at(-1)).toMatchObject({ sessionId: "sess-1", organizationId: ORG, kind: "thought", clientMessageId: "msg_aaaaaaaaaaaa:linear" });
     expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-1");
+  });
+
+  // Fault detected: a comment whose delivery failed once was dropped as a duplicate on the platform's retry.
+  it("delivers a comment on retry after a failed first attempt", async () => {
+    await handle(delegation());
+    failNextReceive = true;
+    expect(await handle(comment("cmt-3", "also check dark mode"))).toMatchObject({ status: 503 });
+    expect(await handle(comment("cmt-3", "also check dark mode"))).toMatchObject({ status: 200 });
+    expect(received.filter((message) => message.sourceId === "comment:cmt-3")).toHaveLength(1);
+    expect(await handle(comment("cmt-3", "also check dark mode"))).toMatchObject({ status: 200, body: { duplicate: true } });
+  });
+
+  // Fault detected: an issue key repeated in a second Linear workspace took over the first workspace's run.
+  it("keeps issues with the same key in two Linear workspaces on separate cards and runs", async () => {
+    await handle(delegation());
+    const OTHER_ORG = "9a2b3c4d-2222-4c3b-9a0e-5d6f7a8b9c0d";
+    const otherIssue = { ...ISSUE, id: "7f6e5d4c-4444-4a6b-9c8d-7e6f5a4b3c2d", url: "https://linear.app/other-team/issue/ENG-600/add-a-dark-mode-toggle" };
+    const other = delegation();
+    const result = await handle({ ...other, eventId: "session:sess-9:created", organizationId: OTHER_ORG, payload: { ...other.payload, sessionId: "sess-9", commentId: null, issue: otherIssue } });
+    expect(result).toMatchObject({ status: 200 });
+    expect(await linearCards()).toHaveLength(2);
+    const first = await fx.store.findThreadByLinearSession("sess-1");
+    const second = await fx.store.findThreadByLinearSession("sess-9");
+    expect(first).toMatchObject({ linear_organization_id: ORG });
+    expect(second).toMatchObject({ linear_organization_id: OTHER_ORG });
+    expect(second!.run_id).not.toBe(first!.run_id);
   });
 
   it("rejects a malformed payload and ignores events for issues without a run", async () => {
