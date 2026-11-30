@@ -286,7 +286,8 @@ export function DesktopWindow({
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
         ) : win.path === "__control-tower__" ? (
-          <ShellControlTower active={focusedWindowId === win.id && !win.minimized} onOpenWindow={onOpenWindow}
+          <ShellControlTower active={focusedWindowId === win.id && !win.minimized}
+            onOpenCardChat={(chatId) => { chat?.switchConversation(chatId); onOpenWindow("Chat", "__chat__"); }}
             onOpenChat={(prompt) => { chat?.requestComposerDraft(prompt); onOpenWindow("Chat", "__chat__"); }} />
         ) : (
           <AppViewer path={win.path} active={focusedWindowId === win.id && !win.minimized}
