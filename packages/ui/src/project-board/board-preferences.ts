@@ -10,7 +10,7 @@ export interface BoardPreferences {
 
 export const DEFAULT_BOARD_PREFERENCES: BoardPreferences = { layout: "board", filter: EMPTY_BOARD_FILTER };
 
-const ACTOR_PATTERN = /^(user|agent|system):\S{1,190}$/;
+const ACTOR_PATTERN = /^(user|agent|system|factory|employee):\S{1,190}$/;
 const ACTOR = z.custom<ActorRef>((value) => typeof value === "string" && ACTOR_PATTERN.test(value));
 const PreferencesSchema = z.object({
   layout: z.enum(["board", "list"]),
