@@ -103,3 +103,39 @@ describe("card chat in factory mode (Web Desktop and Web Canvas Chat)", () => {
     expect(result.current.messages.at(-1)?.content).toBe("This Chat already has an active response. Wait for it to finish or stop it.");
   });
 });
+
+describe("card chat factory send while another chat loads", () => {
+  // Fault detected: a factory send in chat A reloads A after the user switched to chat B,
+  // invalidating B's in-flight detail request so B never shows its messages.
+  it("keeps the newly selected chat's transcript when the factory send settles", async () => {
+    let releaseTurn: () => void = () => {};
+    let releaseOther: () => void = () => {};
+    const other = { ...record(1), chat: { ...record(1).chat, id: "chat_other", title: "Other", updatedAt: "2026-10-01T00:00:00.000Z" } };
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/chats?")) return Response.json({ items: [record(1), other] });
+      if (url.includes("/api/chats/chat_card?") && init?.method === undefined) {
+        return Response.json({ record: record(1), messages: [message("msg_start", 1, "assistant", "Card created")], turns: [], runs: [], activities: [] });
+      }
+      if (url.includes("/api/chats/chat_other?") && init?.method === undefined) {
+        await new Promise<void>((resolve) => { releaseOther = resolve; });
+        return Response.json({ record: other, messages: [{ ...message("msg_other", 1, "assistant", "Other chat"), chatId: "chat_other" }], turns: [], runs: [], activities: [] });
+      }
+      if (url.includes("/api/chats/chat_card/turns")) {
+        await new Promise<void>((resolve) => { releaseTurn = resolve; });
+        return Response.json({ error: { code: "chat_busy", safeMessage: FACTORY_MODE_NOTICE, retryable: false } }, { status: 409 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = await openCard();
+    let send: Promise<boolean> | undefined;
+    act(() => { send = result.current.submitMessage("use the settings toggle", undefined, SUBMIT); });
+    await waitFor(() => expect(fetchFn.mock.calls.some(([url]) => String(url).includes("/api/chats/chat_card/turns"))).toBe(true));
+    act(() => { result.current.switchConversation("chat_other"); });
+    await waitFor(() => expect(fetchFn.mock.calls.some(([url]) => String(url).includes("/api/chats/chat_other?"))).toBe(true));
+    await act(async () => { releaseTurn(); await send; });
+    await act(async () => { releaseOther(); });
+    await waitFor(() => expect(result.current.messages.map((entry) => entry.content)).toContain("Other chat"));
+    expect(result.current.messages.some((entry) => entry.content === "Sent to the factory")).toBe(false);
+  });
+});
