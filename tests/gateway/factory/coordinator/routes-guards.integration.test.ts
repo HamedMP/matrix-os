@@ -99,21 +99,21 @@ describe("factory route guards", () => {
     expect(employee.status).toBe("provisioning");
   });
 
-  // Fault detected: a remote hire whose computer was unreachable at hire time stayed provisioning forever.
-  it("asks a still-provisioning employee for its status again on the next reconcile tick", async () => {
+  // Fault detected: a remote hire unreachable at hire stayed provisioning forever, and a slow probe stalled every run check.
+  it("re-probes a still-provisioning employee in the background without delaying run reconciliation", async () => {
     fx.relay.reply = () => ({ status: 503 });
     const hire = { clientRequestId: "hire-later1", name: "Lin", runtimeSlot: "lin", accessSource: "own_login", roles: [{ roleId: "engineer" }] };
     const { employee } = await (await call("/employees", { body: hire })).json() as { employee: { id: string; status: string } };
     expect(employee.status).toBe("provisioning");
-    fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? {
+    let wake!: () => void;
+    const reachable = new Promise<void>((resolve) => { wake = resolve; });
+    fx.relay.reply = ((slot, message) => (message.type === "employee.status.request" ? reachable.then(() => ({
       status: 200,
-      body: {
-        type: "employee.status", employeeId: message.employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [],
-        at: fx.clock.now.toISOString(),
-      },
-    } : { status: 202 });
-    await fx.coordinator.tick();
-    expect((await fx.store.getEmployee(employee.id))?.status).toBe("ready");
+      body: { type: "employee.status", employeeId: message.employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [], at: fx.clock.now.toISOString() },
+    })) : { status: 202 })) as typeof fx.relay.reply;
+    expect((await startRun()).status).not.toBe("queued");
+    wake();
+    await vi.waitFor(async () => expect((await fx.store.getEmployee(employee.id))?.status).toBe("ready"));
   });
 
   // Fault detected: an authenticated caller with no project access watched employee updates on the live stream.
