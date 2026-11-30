@@ -45,6 +45,15 @@ describe("factory routes", () => {
     expect((await call(`/threads/${thread.id}/messages`)).status).toBe(200);
   });
 
+  // Fault detected: Control Tower's employee history GET had no route, and a read created thread rows.
+  it("lets only the owner read an employee's direct thread, without creating it", async () => {
+    expect(await (await call("/employees/emp_ada000001/messages")).json()).toEqual({ messages: [], nextAfterSeq: null });
+    expect(await fx.store.threadForEmployee("emp_ada000001")).toBeUndefined();
+    expect((await call("/employees/emp_ada000001/messages", { user: "user_member" })).status).toBe(404);
+    await call("/employees/emp_ada000001/messages", { body: { body: "hello", clientMessageId: "req_direct00003" } });
+    expect(await (await call("/employees/emp_ada000001/messages")).json()).toMatchObject({ messages: [expect.objectContaining({ body: "hello" })] });
+  });
+
   it("answers 401 without a principal and 404 on a computer that is not the primary", async () => {
     expect((await call("/runs", { user: null })).status).toBe(401);
     const employeeComputer = fx.restart({ isPrimary: false });
@@ -145,6 +154,16 @@ describe("factory routes", () => {
     expect(await second.json()).toEqual({ error: { code: "already_answered" } });
     expect(fx.relay.ofType("stage.message")).toEqual([expect.objectContaining({ stageRunId: implement.stageRunId })]);
     expect((await fx.store.getStageRun(implement.stageRunId))?.status).toBe("running");
+  });
+
+  // Fault detected: /pause left the cancelled stage's question open until it expired.
+  it("cancels the stage's open question when the run is paused", async () => {
+    const run = await startRun();
+    const implement = lastDispatch(fx);
+    await fx.emit(implement.stageRunId, { kind: "started", terminalRef: null });
+    await fx.emit(implement.stageRunId, { kind: "ask", questionKind: "answer", prompt: "Which API?", options: ["v1", "v2"] });
+    await call(`/runs/${run.id}/commands`, { body: { clientRequestId: "cr-00000009", command: "pause" } });
+    expect((await fx.store.listQuestions(run.id)).map((question) => question.status)).toEqual(["cancelled"]);
   });
 
   it("enforces the body limit on mutations, DELETE-free routes included", async () => {
