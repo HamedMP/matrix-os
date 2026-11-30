@@ -48,6 +48,7 @@ function ownerTaskPort(tasks: ProjectTaskService, ownerId: string): LinearTaskSe
     listTasks: (slug, query) => tasks.listTasks(caller, slug, ListTasksQuerySchema.parse(query)),
     createTask: (slug, body) => tasks.createTask(caller, slug, CreateTaskBodySchema.parse(body)),
     updateTask: (slug, taskId, body) => tasks.updateTask(caller, slug, taskId, UpdateTaskBodySchema.parse(body)),
+    getTask: (slug, taskId) => tasks.getTask(caller, slug, taskId),
   };
 }
 
@@ -111,6 +112,8 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
         // The board's idempotency key format; the same Slack message always maps to the same key.
         clientRequestId: `req_slack_${createHash("sha256").update(card.retryKey).digest("hex").slice(0, 40)}`,
       } satisfies CreateTaskBody);
+      // Record the Slack origin before the run can post its first message.
+      card.onCreated?.(task.id);
       const claim = await input.coordinator.startRunFromCard(task.id, "slack");
       return { taskId: task.id, runId: claim.ok || claim.code === "run_already_active" ? claim.run.id : null };
     },
