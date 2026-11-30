@@ -100,7 +100,8 @@ export function createStageExecutor(deps: StageExecutorDeps) {
       const token = await deps.tokens.get(message.repo, purpose);
       const worktree = await deps.git.prepareWorktree({
         repo: message.repo, runId: message.runId ?? `run_${message.stageRunId.slice(4)}`, title: message.card?.title ?? "reply",
-        branch: message.branch, baseRef: message.type === "stage.dispatch" ? message.baseRef : "main", token: token.token,
+        // A reply carries no factory base: before the run branch exists it starts from the remote default branch.
+        branch: message.branch, baseRef: message.type === "stage.dispatch" ? message.baseRef : "HEAD", token: token.token,
       });
       const remoteSha = await deps.git.remoteBranchSha(worktree.path, worktree.branch);
       return { cwd: worktree.path, branch: worktree.branch, startSha: worktree.startSha, remoteSha, startedAt: now().toISOString() };
