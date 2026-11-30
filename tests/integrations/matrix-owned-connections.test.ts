@@ -55,6 +55,13 @@ describe("Matrix-owned connection lifecycle", () => {
       expect(broker.disconnect).toHaveBeenCalledWith(userId, connectionId);
     });
 
+    it.each(["posthog_oauth&service=gmail", "%2Funknown", "__proto__"])("rejects ambiguous or invalid reconciliation service %s", async query => {
+      const routes = createIntegrationRoutes({
+        db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: managedBroker(),
+      });
+      expect((await routes.request(`/sync?service=${query}`, { method: "POST" })).status).toBe(400);
+    });
+
     it("skips legacy reconciliation for a direct sign-in even on mixed runtimes", async () => {
       const legacy = { getAppInfo: vi.fn().mockResolvedValue(null), listAccounts: vi.fn().mockRejectedValue(new Error("Legacy is offline")) } as unknown as PipedreamConnectClient;
       const routes = createIntegrationRoutes({

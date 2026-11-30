@@ -247,6 +247,8 @@ function createPendingLabelQueue() {
   return { enqueuePendingLabel, consumePendingLabel };
 }
 
+const SyncServiceSchema = z.tuple([z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)]).optional();
+
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
   const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
@@ -438,10 +440,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
-    const serviceId = c.req.query("service");
-    if (serviceId !== undefined && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(serviceId)) {
-      return c.json({ error: "Invalid service" }, 400);
-    }
+    const selector = SyncServiceSchema.safeParse(c.req.queries("service"));
+    if (!selector.success) return c.json({ error: "Invalid service" }, 400);
+    const serviceId = selector.data?.[0];
     const service = serviceId ? getService(serviceId) : undefined;
     if (serviceId && !service) return c.json({ error: "Unknown service" }, 400);
 
