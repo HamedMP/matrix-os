@@ -10,7 +10,7 @@
  * tokens would cost on the API, not money spent); OpenCode and Pi → `unknown`
  * until their collectors exist, and any unpriced event makes the stage `unknown`.
  */
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { estimateUsageUsd, type UsageEvent } from "@matrix-os/contracts/ai-usage";
@@ -21,7 +21,6 @@ import { writePrivateFile } from "./stage-inputs.js";
 
 const MAX_WINDOW_EVENTS = 20_000;
 const REPORTED_FILE = "usage-reported.json";
-
 export interface FactoryUsageSource {
   /** Usage events whose timestamp is in [from, to). */
   between(from: Date, to: Date): Promise<UsageEvent[]>;
@@ -104,7 +103,9 @@ export async function readReportedUsage(stageDir: string): Promise<UsageReport |
     throw error;
   }
 }
-export const saveReportedUsage = (stageDir: string, total: UsageReport) => writePrivateFile(join(stageDir, REPORTED_FILE), JSON.stringify(total));
+/** Written aside and renamed into place, so a crash mid-write never leaves a torn file that reads as "nothing reported yet". */
+export const saveReportedUsage = (stageDir: string, total: UsageReport) => writePrivateFile(join(stageDir, `${REPORTED_FILE}.tmp`), JSON.stringify(total))
+  .then(() => rename(join(stageDir, `${REPORTED_FILE}.tmp`), join(stageDir, REPORTED_FILE)));
 
 /** Reports the usage added since the previous report, so the coordinator can sum deltas. */
 export function createStageUsageMeter(options: {
