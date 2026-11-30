@@ -10,7 +10,7 @@
 - [x] T003 [US1] Model and test scene and image atomicity in `packages/gateway/src/whiteboard-storage.ts` and `tests/gateway/app-db-compare-and-swap.test.ts`.
 - [x] T004 [US1] Wire the owner save request and scoped metadata queries through the web, Electron, and Native Mobile bridges.
 - [x] T005 [US2] Mount the Excalidraw editor in `home/apps/whiteboard/src/BoardWorkspace.tsx` and convert legacy elements in `legacy-elements.ts`.
-- [ ] T006 [US1] Verify clipboard, picker, annotation, board switching, image reopen, and PNG output in the built app.
+- [x] T006 [US1] Verify clipboard, annotation, board switching, image reopen, and PNG output in the signed Chromium fixture. The picker remains in the live surface checks.
 - [ ] T007 [US2] Qualify geometry, arrow binding, clipboard focus, keyboard shortcuts, and touch editing on all affected surfaces.
 
 ## Portability and recovery
