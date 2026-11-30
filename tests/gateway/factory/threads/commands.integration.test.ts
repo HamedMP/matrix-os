@@ -135,7 +135,7 @@ describe("project member resolution", () => {
     expect(await membership.resolve("proj_demo", { kind: "matrix", userId: "user_hamed" })).toMatchObject({ author: "user:user_hamed", member: true, authorName: "Hamed" });
     expect(await membership.resolve("proj_demo", { kind: "slack", userId: "U0HAMED01" })).toMatchObject({ author: "user:user_hamed", member: true });
     expect(await membership.resolve("proj_demo", { kind: "linear", userId: "lin_1", email: " Nima@Example.com " })).toMatchObject({ member: true, authorName: "Nima" });
-    expect(await membership.resolve("proj_demo", { kind: "github", login: "nima-gh" })).toMatchObject({ author: "user:user_nima", member: true });
+    expect(await membership.resolve("proj_demo", { kind: "github", login: "nima-gh", repoWriter: true })).toMatchObject({ author: "user:user_nima", member: true });
   });
 
   it("labels unmapped people and members of other projects as non-members", async () => {
