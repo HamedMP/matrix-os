@@ -5,6 +5,10 @@ Requires=matrix-restore.service
 ConditionPathExists=/opt/matrix/restore-complete
 ConditionPathExists=/opt/matrix/bin/matrix-terminal-runtime
 ConditionPathExists=/opt/matrix/app/TERMINAL_RUNTIME_GENERATION
+# Terminal recovery updates the owner home, so wait for an unfenced runtime.
+ConditionPathExists=!/opt/matrix/free-upgrade-fence
+ConditionPathExists=|!/opt/matrix/free-upgrade-payload-installed
+ConditionPathExists=|/opt/matrix/free-upgrade-promoted
 
 [Service]
 Type=exec
