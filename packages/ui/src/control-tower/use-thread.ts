@@ -38,7 +38,9 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
     [threadId, employeeId],
   );
   const last = messages.at(-1);
-  const lastSeq = last?.seq ?? 0;
+  // The newest sequence read from the server. A message this view posted does not
+  // move it, so a message someone else posted just before it is still fetched.
+  const fetchedSeq = useRef(0);
   // An employee thread learns its id from its first message.
   const knownThread = threadId ?? last?.threadId ?? null;
   const alive = useRef(true);
@@ -56,6 +58,8 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
         if (page.nextAfterSeq === null || (cursor !== undefined && page.nextAfterSeq <= cursor)) break;
         cursor = page.nextAfterSeq;
       }
+      const newest = loaded.at(-1)?.seq;
+      if (newest !== undefined) fetchedSeq.current = Math.max(fetchedSeq.current, newest);
       setMessages((current) => mergeMessages(afterSeq === undefined ? [] : current, loaded));
       setPhase("ready");
     } catch (failure: unknown) {
@@ -74,7 +78,7 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
 
   useDebouncedSignal(client, stableTarget !== null,
     (event) => event.type === "resync" || (event.type === "message.created" && (knownThread === null || event.threadId === knownThread)),
-    (event) => void load(event.type === "resync" ? undefined : lastSeq));
+    (event) => void load(event.type === "resync" ? undefined : fetchedSeq.current));
 
   const send = useCallback(async (body: string, questionId?: string) => {
     if (!stableTarget) return false;
