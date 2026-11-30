@@ -1,89 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { AccessSource, FactoryFileSummary } from "@matrix-os/contracts/factory/client";
+import { useState } from "react";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
-import { DialogFooter } from "../DialogFooter.js";
-import { DialogTitle } from "../DialogTitle.js";
 import { Input } from "../Input.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
-import type { CreateFactoryTaskInput, HireEmployeeInput } from "./client.js";
-import { dialogStyle, tone } from "./style.js";
-
-export function HireDialog({ open, roles, localMode, onClose, onHire }: {
-  open: boolean;
-  roles: readonly FactoryFileSummary[];
-  /** Development only: offer a local employee on this computer instead of a factory computer. */
-  localMode: boolean;
-  onClose(): void;
-  onHire(input: HireEmployeeInput): Promise<boolean>;
-}) {
-  return <Dialog open={open} onClose={onClose} aria-label="Hire an employee" style={dialogStyle}>
-    {open ? <HireForm roles={roles} localMode={localMode} onClose={onClose} onHire={onHire} /> : null}
-  </Dialog>;
-}
-
-function HireForm({ roles, localMode, onClose, onHire }: {
-  roles: readonly FactoryFileSummary[]; localMode: boolean; onClose(): void; onHire(input: HireEmployeeInput): Promise<boolean>;
-}) {
-  const [name, setName] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [access, setAccess] = useState<AccessSource>("own_login");
-  const [local, setLocal] = useState(localMode);
-  const [busy, setBusy] = useState(false);
-  const [menuHost, setMenuHost] = useState<HTMLFormElement | null>(null); // the modal <dialog> makes <body> inert
-  const usable = roles.filter((role) => role.version !== null);
-  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
-  const ready = name.trim().length > 0 && chosen.length > 0 && !busy;
-
-  const submit = async () => {
-    if (!ready) return;
-    setBusy(true);
-    let hired = false;
-    try {
-      hired = await onHire({ name: name.trim(), local, accessSource: access, roles: chosen.map((roleId) => ({ roleId })) });
-    } finally {
-      setBusy(false);
-    }
-    if (hired) onClose();
-  };
-
-  return <form ref={setMenuHost} onSubmit={(event) => { event.preventDefault(); void submit(); }} className="flex flex-col gap-3">
-    <DialogTitle style={{ fontSize: 16 }}>Hire an employee</DialogTitle>
-    <p className="text-[12.5px]" style={tone.secondary}>
-      {local ? "A local employee runs on this computer, for development." : "The employee gets its own isolated factory computer. After it starts, log it into its harness from Open computer."}
-    </p>
-    <Input id="ct-hire-name" label="Name" value={name} maxLength={60} autoComplete="off" onChange={(event) => setName(event.target.value)} />
-    <fieldset className="flex flex-col gap-1">
-      <legend className="mb-1 text-[12.5px]" style={tone.secondary}>Roles</legend>
-      {usable.length === 0 ? <p className="text-[12.5px]" style={tone.muted}>No valid roles yet. Describe one in Chat first.</p> : null}
-      {usable.map((role) => <label key={role.id} className="flex items-center gap-2 text-[13px]" style={tone.primary}>
-        <input type="checkbox" checked={chosenSet.has(role.id)}
-          onChange={(event) => setChosen((current) => event.target.checked ? [...current, role.id] : current.filter((id) => id !== role.id))} />
-        {role.name} <span style={tone.muted}>v{role.version}</span>
-      </label>)}
-    </fieldset>
-    <div className="flex flex-col gap-1 text-[12.5px]" style={tone.secondary}>
-      <span id="hire-access-label">Access source</span>
-      <Select value={access} onValueChange={(value) => setAccess(value as AccessSource)}>
-        <SelectTrigger size="sm" aria-labelledby="hire-access-label"><SelectValue /></SelectTrigger>
-        <SelectContent container={menuHost}>
-          <SelectItem value="own_login">Own Claude or Codex login on that computer</SelectItem>
-          <SelectItem value="matrix_ai" disabled>Matrix AI credits (not available for employees yet)</SelectItem>
-        </SelectContent>
-      </Select>
-    </div>
-    {localMode ? <label className="flex items-center gap-2 text-[13px]" style={tone.primary}>
-      <input type="checkbox" checked={local} onChange={(event) => setLocal(event.target.checked)} />
-      Local employee on this computer (development)
-    </label> : null}
-    <DialogFooter style={{ marginTop: 8 }}>
-      <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-      <Button type="submit" size="sm" disabled={!ready}>Hire</Button>
-    </DialogFooter>
-  </form>;
-}
+import type { CreateFactoryTaskInput } from "./client.js";
+import { PanelClose } from "./primitives.js";
+import { dialogStyle } from "./style.js";
 
 export function NewFactoryTaskDialog({ open, factoryId, onClose, onCreate }: {
   open: boolean; factoryId: string | null; onClose(): void; onCreate(input: CreateFactoryTaskInput): Promise<boolean>;
@@ -109,13 +32,16 @@ function NewTaskForm({ factoryId, onClose, onCreate }: { factoryId: string; onCl
     }
     if (created) onClose();
   };
-  return <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="flex flex-col gap-3">
-    <DialogTitle style={{ fontSize: 16 }}>New factory task</DialogTitle>
-    <p className="text-[12.5px]" style={tone.secondary}>Creates a card on the factory's board, assigned to the factory.</p>
+  return <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="ct-hire" style={{ width: "min(480px, calc(100vw - 32px))" }}>
+    <div className="ct-hire__head">
+      <h2 className="ct-hire__q">New factory task</h2>
+      <PanelClose label="Close" onClose={onClose} />
+    </div>
+    <p className="ct-quiet" style={{ fontSize: 13 }}>Creates a card on the factory's board, assigned to the factory. The next free employee picks it up.</p>
     <Input id="ct-task-title" label="Title" value={title} maxLength={160} autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
-    <DialogFooter style={{ marginTop: 8 }}>
-      <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-      <Button type="submit" size="sm" disabled={!ready}>Create</Button>
-    </DialogFooter>
+    <div className="ct-hire__foot">
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button type="submit" disabled={!ready}>{busy ? "Creating…" : "Create task"}</Button>
+    </div>
   </form>;
 }
