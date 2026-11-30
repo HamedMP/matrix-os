@@ -124,7 +124,4 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 14,
     color: theme.v2.palette.coral[600],
   },
-  pressed: {
-    opacity: 0.7,
-  },
 }));

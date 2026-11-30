@@ -267,6 +267,10 @@ function titleCase(value: string): string {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  pressed: {
+    opacity: 0.7,
+  },
+
   installedCard: {
     borderWidth: 1,
     borderColor: theme.v2.appColors.line,
