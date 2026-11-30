@@ -9,7 +9,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
 
 export const LINEAR_WEBHOOK_MAX_AGE_MS = 60_000;
-/** Bodies and descriptions are cut to these sizes before relaying (relay limit 64 KiB). */
+/** Bodies and descriptions are cut to these JSON-escaped sizes before relaying (relay limit 64 KiB). */
 export const LINEAR_EVENT_LIMITS = { body: 8 * 1024, description: 16 * 1024, title: 240, name: 120 } as const;
 
 export function verifyLinearSignature(input: { secret: string; signature: string | undefined; body: string }): boolean {
@@ -91,12 +91,28 @@ export type LinearWebhookParse =
   | { ok: true; event: NormalizedLinearEvent }
   | { ok: false; reason: "invalid" | "stale" | "ignored" };
 
+/** UTF-8 size of `text` once JSON-escaped, as it travels in the relayed message (quotes excluded). */
+function jsonBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+}
+
+/**
+ * Cut to `bytes` of JSON-escaped UTF-8: the relay limits the serialized message,
+ * so a control character counts as its six-byte escape. Never splits a surrogate pair.
+ */
 function cut(text: string | null | undefined, bytes: number): string {
   const value = text ?? "";
-  if (Buffer.byteLength(value, "utf8") <= bytes) return value;
-  let end = Math.min(value.length, bytes);
-  while (end > 0 && Buffer.byteLength(value.slice(0, end), "utf8") > bytes) end -= 1;
-  return value.slice(0, end);
+  if (jsonBytes(value) <= bytes) return value;
+  let low = 0;
+  let high = Math.min(value.length, bytes);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (jsonBytes(value.slice(0, mid)) <= bytes) low = mid;
+    else high = mid - 1;
+  }
+  const code = value.charCodeAt(low - 1);
+  if (low > 0 && code >= 0xd800 && code <= 0xdbff) low -= 1;
+  return value.slice(0, low);
 }
 
 function issueOf(issue: z.infer<typeof IssueSchema>): NormalizedLinearIssue {
