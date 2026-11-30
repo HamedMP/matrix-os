@@ -1,6 +1,6 @@
 import { createCanonicalChatAdmissionTracker, routineReceiptMessage } from "@matrix-os/ui";
 import type { CanonicalChatDetailResponse, CanonicalChatRecord, CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
-import { CanonicalShellChatRequestError, isDefinitiveCanonicalChatRejection, type CanonicalShellChatClient } from "@/lib/canonical-chat-client";
+import { CanonicalShellChatRequestError, isCanonicalShellFactorySend, isDefinitiveCanonicalChatRejection, type CanonicalShellChatClient } from "@/lib/canonical-chat-client";
 
 /** A committed receipt only appends history, so it cannot invalidate a prepared foreground send. */
 export function advanceChatRecordForRoutineReceipts(
@@ -32,5 +32,6 @@ export function admitShellChatTurn(options: {
     read: () => options.client.detail(options.record.chat.id), current: options.current,
     isCurrent: options.isCurrent, onRejected: options.onRejected, onAccepted: options.onAccepted, onConfirmed: () => options.onConfirmed(attempt.id),
     definitive: error => isDefinitiveCanonicalChatRejection(error)
-      && !(error instanceof CanonicalShellChatRequestError && error.status === 408) });
+      && !(error instanceof CanonicalShellChatRequestError && error.status === 408),
+    settled: isCanonicalShellFactorySend });
 }
