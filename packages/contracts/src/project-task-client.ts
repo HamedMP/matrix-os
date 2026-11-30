@@ -289,7 +289,7 @@ export function createProjectTaskHttpClient(options: ProjectTaskHttpClientOption
       const parsed = parseOrInvalid(ListTasksQuerySchema, query);
       const { items, nextCursor } = await collectPages(parsed.limit, query.cursor, async (cursor, limit) => {
         const search = new URLSearchParams();
-        for (const key of ["status", "assignee", "label", "q"] as const) {
+        for (const key of ["status", "assignee", "label", "q", "chatId"] as const) {
           const value = query[key];
           if (value !== undefined) search.set(key, String(value));
         }
