@@ -6,6 +6,7 @@ import type { TerminalRef } from "@matrix-os/contracts";
 import {
   IDLE_NUDGE_AFTER_MS, NUDGE_TEXT, readStageResult, startStageMonitor,
 } from "../../../../packages/gateway/src/factory/runner/completion.js";
+import { findingsResult } from "../../../../packages/gateway/src/factory/review-executor/executor.js";
 import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
 const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
 function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: string }) {
@@ -27,6 +28,14 @@ function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: stri
 }
 const base = { ref: REF, maxTurns: 2, stallMinutes: 15, maxStageMinutes: 120, pollMs: 1_000 };
 describe("stage monitor", () => {
+  // Fault detected: a runner restart near the deadline granted the reattached stage a fresh time budget.
+  it("keeps a reattached stage's original deadline", async () => {
+    const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 5, startedAt: -5 * 60_000, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "budget_exceeded", retryable: false });
+    expect(tab.time()).toBe(0);
+  });
+
   it("completes only when done is called", async () => {
     const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
     const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
@@ -97,5 +106,17 @@ describe("stage result", () => {
     await writeFile(join(dir, "elsewhere.json"), JSON.stringify({ summary: "x" }));
     await symlink(join(dir, "elsewhere.json"), join(dir, "result.json"));
     expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json must be a regular file"] });
+  });
+});
+
+describe("review findings result", () => {
+  // Fault detected: forty findings with long non-ASCII paths stayed over 32 KiB, so the final event was dropped.
+  it("drops findings until the result fits the 32 KiB limit", () => {
+    const findings = Array.from({ length: 100 }, (_, index) => ({
+      severity: "high" as const, summary: "é".repeat(200), file: `${"é".repeat(299)}${index}`, line: index + 1, details: "d",
+    }));
+    const result = findingsResult(1, "summary", findings as never);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(32 * 1024 - 512);
+    expect(result.findings.length).toBeGreaterThan(0);
   });
 });
