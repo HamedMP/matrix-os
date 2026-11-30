@@ -42,9 +42,25 @@ export function linearCardRequestId(organizationId: string, issueId: string): st
   return `req_linear_${createHash("sha256").update(`${organizationId}:${issueId}`).digest("hex").slice(0, 40)}`;
 }
 
+/** The Linear workspace slug in an issue URL (`https://linear.app/<workspace>/issue/...`). */
+function workspaceOf(url: string): string | null {
+  return /^https:\/\/linear\.app\/([^/\s]+)\/issue\//.exec(url)?.[1] ?? null;
+}
+
+/** True when the card's description links this issue key in a different Linear workspace. */
+function linksOtherWorkspace(task: ProjectTask, issue: LinearIssue): boolean {
+  const workspace = issue.url ? workspaceOf(issue.url) : null;
+  if (!workspace) return false;
+  const escaped = issue.identifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`https://linear\\.app/([^/\\s]+)/issue/${escaped}(?![A-Za-z0-9-])`, "g");
+  for (const match of task.description.matchAll(pattern)) if (match[1] !== workspace) return true;
+  return false;
+}
+
 function linked(task: ProjectTask, issue: LinearIssue): boolean {
   if (task.externalLink?.provider === "linear") return task.externalLink.key === issue.identifier;
-  return task.title.startsWith(`[${issue.identifier}]`);
+  // Issue keys repeat across Linear workspaces: a card made for another workspace's issue is not this one.
+  return task.title.startsWith(`[${issue.identifier}]`) && !linksOtherWorkspace(task, issue);
 }
 
 const CREATE_RACE_WAITS_MS = [0, 50, 200, 500] as const;
