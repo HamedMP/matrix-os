@@ -6,7 +6,7 @@ import {
   isRoutineOriginApproval, ROUTINE_ORIGIN_ERROR, type RoutineOriginClient, type RoutineOriginDecision,
 } from "./routine-origin-client.js";
 
-type Scope = { client?: RoutineOriginClient | null; chatId?: string | null; eligible: boolean; identity?: unknown; requiredReview?: boolean; events?: CanonicalChatEventConsumer };
+type Scope = { client?: RoutineOriginClient | null; chatId?: string | null; eligible: boolean; identity?: unknown; requiredReview?: boolean; reportReadErrors?: boolean; events?: CanonicalChatEventConsumer };
 type ExactDecision = { interactionId: string; baseRevision: number; decision: RoutineOriginDecision["decision"] };
 type Status = {
   view: RoutineChatOriginView | null; pending: boolean; error: string; notice: string; uncertain: ExactDecision | null;
@@ -67,11 +67,13 @@ function affectsRoutineOrigin(event: CanonicalChatInvalidation, chatId: string):
 
 /** A source view may contain private proposal text. Invalidate the read and all
  * transports together when the source or owner/Computer scope changes.
- * Explicit review pages report read errors even before their first good view;
- * ordinary Chat's speculative probe does not establish schedule context. */
-export function useRoutineOrigin({ client, chatId, eligible, revision = 0, identity, requiredReview = false, events }: Scope & { revision?: number }) {
-  const scope = useMemo(() => ({ client, chatId, eligible, identity, requiredReview, events }),
-    [client, chatId, eligible, identity, requiredReview, events]);
+ * Explicit review pages need read errors even before their first good view.
+ * Native Mobile reports read errors for its refresh control while preserving
+ * the initial missing-endpoint exception. */
+export function useRoutineOrigin({ client, chatId, eligible, revision = 0, identity, requiredReview = false,
+  reportReadErrors = false, events }: Scope & { revision?: number }) {
+  const scope = useMemo(() => ({ client, chatId, eligible, identity, requiredReview, reportReadErrors, events }),
+    [client, chatId, eligible, identity, requiredReview, reportReadErrors, events]);
   // Keep timing only across a temporary eligibility loss, never private data.
   const budget = useRef<ReadBudget | null>(null);
   const current = useRef<Session | null>(null);
@@ -153,9 +155,9 @@ export function useRoutineOrigin({ client, chatId, eligible, revision = 0, ident
         // A missing endpoint cannot clear an unresolved decision or a prior view.
         if (status === 404 && !session.knownSchedule && !session.status.view && !session.status.uncertain) return;
         console.warn("[routine-origin] Read unavailable", error instanceof Error ? error.name : "UnknownError");
-        // Every private Chat probes this endpoint, including Chats with no
-        // schedules. Probe failure alone must not add scheduling UI to them.
-        update(session, { view: null, error: session.knownSchedule || session.status.uncertain ? ROUTINE_ORIGIN_ERROR : "" });
+        // Speculative Chat probes stay quiet until scheduling context is known.
+        const showError = scope.reportReadErrors || session.knownSchedule || session.status.uncertain;
+        update(session, { view: null, error: showError ? ROUTINE_ORIGIN_ERROR : "" });
       }
     } finally {
       if (sequence === session.sequence) {

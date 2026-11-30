@@ -53,7 +53,7 @@ export function NativeSourceChatRoutines({ gatewayUrl, chatId, eligible, message
     return () => { current.current = null; };
   }, [scope]);
 
-  const state = useRoutineOrigin({ client: scope.client, chatId, eligible });
+  const state = useRoutineOrigin({ client: scope.client, chatId, eligible, reportReadErrors: true });
   const placement = useMemo(() => routineApprovalPlacement(state.view, [...messages].reverse().map(message => ({
     id: message.id,
     boundary: message.role === "user" || Boolean(message.scheduledMessage || message.routineReceipt),

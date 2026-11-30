@@ -4,11 +4,11 @@ Follow-up to ENG-93 and the shared source Chat approval/receipt renderer. No new
 
 ## Scope and trigger
 
-An ordinary private Chat can query its source view before it has a scheduled task. Web and Electron previously polled once every five seconds, including when a Chat had no schedule. The active eligible private Chat now shares the canonical Chat event connection it already uses for messages and history. A failed speculative read must not make ordinary Chat appear blocked by scheduling.
+An ordinary private Chat can query its source view before it has a scheduled task. Web and Electron previously polled once every five seconds, including when a Chat had no schedule. The active eligible private Chat now shares the canonical Chat event connection it already uses for messages and history. A failed speculative read stays quiet in ordinary Web and Electron Chat until scheduling context is known. Native Mobile shows read failures so the user can retry from the conversation.
 
 ## Interfaces
 
-Web and Electron pass their existing event source to `useRoutineOrigin`. A successful authenticated `GET /api/chats/:chatId/routine-origin?timeline=3` carries the same JSON as timeline 2 and signals that the Gateway publishes original-Chat approval events. If a Gateway rejects the new version with HTTP 400, the client remembers that rejection and negotiates an older version. The bounded compatibility poll begins after the first valid legacy response. The explicit browser review and native mobile clients continue using their previous reads. Decisions still use the canonical interaction revision through the existing POST alias.
+Web and Electron pass their existing event source to `useRoutineOrigin`. A successful authenticated `GET /api/chats/:chatId/routine-origin?timeline=3` carries the same JSON as timeline 2 and signals that the Gateway publishes original-Chat approval events. If a Gateway rejects the new version with HTTP 400, the client remembers that rejection and negotiates an older version. The bounded compatibility poll begins after the first valid legacy response. The explicit browser review and Native Mobile clients retain their existing read paths. Native Mobile opts into read errors with `reportReadErrors: true` so its existing refresh control appears even before the first successful response. Decisions still use the canonical interaction revision through the existing POST alias.
 
 ## Read and decision contracts
 
@@ -24,6 +24,7 @@ Web and Electron pass their existing event source to `useRoutineOrigin`. A succe
 | Case | Required behavior |
 | --- | --- |
 | Initial speculative read or version negotiation hits a temporary failure | Keep ordinary Chat free of schedule warnings and retry using the event-read backoff. A legacy Gateway can recover from timeline 3 returning 400 followed by timeline 2 returning 503, then start the poll after timeline 2 succeeds. |
+| Native Mobile fails to read before discovering a schedule | Show the existing alert and Refresh scheduled tasks. A successful read clears the alert. An initial HTTP 404 from a Gateway without the endpoint stays quiet. The 429 cooldown still limits refresh requests. |
 | Explicit browser approval review initially returns 404, 429 or 503 | Show the existing actionable error and refresh control; do not leave the named review loading indefinitely. |
 | Previously observed scheduled task/approval becomes unavailable | Keep explicit schedule-state feedback and prevent stale approval actions. |
 | Decision outcome is uncertain | Preserve uncertainty; reconcile the same interaction without blindly repeating its mutation. |
@@ -34,4 +35,4 @@ Web and Electron pass their existing event source to `useRoutineOrigin`. A succe
 
 ## Regression boundaries
 
-Tests exercise the production read client, hook, rendered Web Chat and built Electron Chat with schema-valid HTTP/SSE fixtures. They cover a quiet idle Chat, the first approval after a truncated HTTP response, legacy negotiation after a temporary failure, resolution and ordering, cooldown, and reconnect. The real PostgreSQL suite exercises transactional approval creation and changes, private source associations and receipt delivery. Provider invocation, approvals and result reconciliation retain their existing Gateway paths.
+Tests exercise the production read client, hook, rendered Web Chat and built Electron Chat with schema-valid HTTP/SSE fixtures. They cover a quiet idle Chat, the first approval after a truncated HTTP response, legacy negotiation after a temporary failure, resolution and ordering, cooldown, and reconnect. Native Mobile component and transport tests verify first-read error recovery, oversized responses, the missing-endpoint exception, and 429 cooldown. The real PostgreSQL suite exercises transactional approval creation and changes, private source associations and receipt delivery. Provider invocation, approvals and result reconciliation retain their existing Gateway paths.
