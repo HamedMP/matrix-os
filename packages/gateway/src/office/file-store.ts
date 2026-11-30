@@ -186,9 +186,11 @@ export class OfficeFileStore {
         // their own check and replace. Holding it, check the target again and
         // publish, so a copy they saved meanwhile wins and one arriving now
         // waits and then sees this save.
-        await withOwnerFilePublishLock(this.options.homePath, target, async () => {
+        await withOwnerFilePublishLock(this.options.homePath, target, async (lock) => {
           deadline?.check("publishing the save");
           if (expectedVersion === null) {
+            // A lock taken over meanwhile means another writer may be publishing: write nothing.
+            await lock.assertHeld();
             try { await link(temp, target); }
             catch (error: unknown) {
               if (errnoCode(error) === "EEXIST") throw new OfficeDocumentError("file_exists", "created concurrently");
@@ -198,6 +200,7 @@ export class OfficeFileStore {
             if (!current || !sameFile(current, await lstatOrNull(target, true))) {
               throw new OfficeDocumentError("version_conflict", "file changed during write");
             }
+            await lock.assertHeld();
             await rename(temp, target);
             published = true;
           }
