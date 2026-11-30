@@ -26,7 +26,7 @@ describe("funded AI upstream preference", () => {
     await destroyTestPlatformDb(db);
   });
 
-  function repository(probeReady = true, routeFingerprint: string | null = "a".repeat(64), featureFlags = ENABLED_FLAGS) {
+  function repository(probeReady = true, routeFingerprint: string | null = "a".repeat(64), featureFlags = ENABLED_FLAGS, customerDefault = false) {
     const observeBedrock = async () => ({
       ready: probeReady,
       checkedAt: NOW.toISOString(),
@@ -43,6 +43,7 @@ describe("funded AI upstream preference", () => {
         ownerIds: OWNER_IDS,
         bedrockModelIds: [MODEL_ID],
         validThrough: VALID_THROUGH,
+        customerDefault,
       },
       readCachedBedrock: observeBedrock,
       featureFlags,
@@ -104,6 +105,40 @@ describe("funded AI upstream preference", () => {
     flag = false;
     await expect(repo.getEntitledBedrockModelIds(ownerId)).resolves.toEqual([]);
     await expect(repo.getPreferenceView(ownerId)).resolves.toBeNull();
+    await expect(repo.verifyUpstream({ ownerId, modelId: MODEL_ID, selection })).resolves.toBe(false);
+    await expect(repo.resolveUpstream({ ownerId, modelId: MODEL_ID })).resolves.toMatchObject({ upstream: "cloudflare" });
+  });
+
+  it("routes an ordinary customer to the qualified default without exposing the developer setting", async () => {
+    const ownerId = "user_outsidecohort";
+    const repo = repository(true, undefined, ENABLED_FLAGS, true);
+    await expect(repo.getPreferenceView(ownerId)).resolves.toBeNull();
+    await expect(repo.getEntitledBedrockModelIds(ownerId)).resolves.toEqual([]);
+    await expect(repo.getEntitledBedrockModelIds(ownerId, true)).resolves.toEqual([MODEL_ID]);
+    const selection = await repo.resolveUpstream({ ownerId, modelId: MODEL_ID });
+    expect(selection).toMatchObject({ upstream: "aws_bedrock", preferenceRevision: 0 });
+    await expect(repo.verifyUpstream({ ownerId, modelId: MODEL_ID, selection })).resolves.toBe(true);
+    await expect(repo.setPreference({
+      ownerId, actorOwnerId: ownerId, idempotencyKey: "outside-cohort",
+      expectedRevision: 0, selectedUpstream: "cloudflare",
+    })).rejects.toMatchObject({ code: "not_found" });
+    await expect(repository(false, undefined, ENABLED_FLAGS, true).resolveUpstream({ ownerId, modelId: MODEL_ID }))
+      .resolves.toMatchObject({ upstream: "cloudflare" });
+  });
+
+  it("preserves an explicit developer choice and revokes customer selections when the flag turns off", async () => {
+    const ownerId = "user_outsidecohort";
+    let active = true;
+    const repo = repository(true, undefined, { ...ENABLED_FLAGS, evaluate: async () => active }, true);
+    await expect(repo.getPreference("user_nima")).resolves.toMatchObject({ selectedUpstream: "aws_bedrock" });
+    await repo.setPreference({
+      ownerId: "user_nima", actorOwnerId: "user_nima", idempotencyKey: "developer-override",
+      expectedRevision: 0, selectedUpstream: "cloudflare",
+    });
+    await expect(repo.resolveUpstream({ ownerId: "user_nima", modelId: MODEL_ID })).resolves.toMatchObject({ upstream: "cloudflare" });
+    const selection = await repo.resolveUpstream({ ownerId, modelId: MODEL_ID });
+    expect(selection.upstream).toBe("aws_bedrock");
+    active = false;
     await expect(repo.verifyUpstream({ ownerId, modelId: MODEL_ID, selection })).resolves.toBe(false);
     await expect(repo.resolveUpstream({ ownerId, modelId: MODEL_ID })).resolves.toMatchObject({ upstream: "cloudflare" });
   });

@@ -149,17 +149,19 @@ describe("explicit managed Pi route", () => {
         api: "openai-completions", modelId: SONNET, input: ["text"], contextWindow: 32_768,
       } });
   });
-  it("keeps GPT-OSS 120B within the bounded Bedrock worker budget", () => {
+  it("keeps a customer-default GPT-OSS route within the bounded Bedrock worker budget", () => {
     const model = "bedrock/openai.gpt-oss-120b-1:0";
     const bedrock = snapshot({
-      bedrockModels: [model],
       sources: [{ id: "matrix_bedrock", models: [model] }],
       models: [{ id: model, vendor: "amazon", sources: ["matrix_bedrock"] }],
     });
-    expect(resolveManagedPiRoute(bedrock, { instanceId: "matrix_pi_default", model }, NOW))
-      .toMatchObject({ accessSourceId: "matrix_included", route: {
-        api: "openai-completions", modelId: model, contextWindow: 32_768, maxOutputTokens: 8_192,
-      } });
+    const expected = { accessSourceId: "matrix_included", route: {
+      api: "openai-completions", modelId: model, contextWindow: 32_768, maxOutputTokens: 8_192,
+    } };
+    expect(resolveManagedPiRoute(bedrock, { instanceId: "matrix_pi_default", model }, NOW)).toMatchObject(expected);
+    expect(resolveBotRoute(bedrock, NOW)).toMatchObject(expected);
+    bedrock.accessSources[0]!.state = "disabled";
+    expect(() => resolveBotRoute(bedrock, NOW)).toThrow(BotRouteError);
   });
   it("refuses stale, forged, and revoked explicit routes without falling back", () => {
     const revoked = value(); revoked.accessSources[1]!.state = "disabled";

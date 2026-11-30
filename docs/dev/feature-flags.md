@@ -63,12 +63,14 @@ capability is on, then ask the switch.
 
 ### Matrix AI Bedrock rollout (ENG-297)
 
-`funded-ai-bedrock-upstream` gates the owner preference and Bedrock selection.
-Platform first checks `AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED`, the configured
-owner cohort and its expiry. The PostHog flag can narrow that cohort and stop
-new Bedrock requests without a deployment. Missing keys and unknown values
-keep Cloudflare active. Enable the flag for eligible owners in each deployment
-where the Bedrock capability is installed.
+`funded-ai-bedrock-upstream` gates Bedrock selection for each owner. Platform
+first checks `AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED` and the configuration
+expiry. The operator-managed owner cohort controls access to the developer
+selector. With `AI_FUNDED_BEDROCK_DEFAULT_ENABLED=true`, Platform also selects
+Bedrock by default for flagged customers when their exact model, pricing, and
+readiness qualify. Developer choices can override the default. Older Gateway
+builds need an update to use the customer-default catalog. Missing keys and
+unknown flag values keep the existing Cloudflare routing policy.
 
 Production requires `POSTHOG_SERVER_FLAGS_ENABLED=true` when the Bedrock
 capability is enabled. Preview uses `posthog-feature-flags-secure-api-key-preview`

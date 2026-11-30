@@ -37,6 +37,15 @@ request and ordinary output budget inside its reviewed 128K provider window.
   price review, and authenticated readiness result are all required before the
   platform can resolve Bedrock. Missing, invalid, stale, unauthorized, or
   unhealthy state resolves to Cloudflare.
+- `AI_FUNDED_BEDROCK_DEFAULT_ENABLED` allows Platform to default eligible
+  customers to qualified Bedrock models for Matrix-funded requests. The
+  `funded-ai-bedrock-upstream` owner rollout flag, expiring configuration,
+  exact model allowlists, and authenticated route readiness still apply.
+  The developer cohort can override the default through its existing selector.
+  Other customers receive the effective model catalog without preference data.
+  A runtime must negotiate Bedrock routing evidence before advertising those
+  models under the customer default. If no qualifying Bedrock route is ready,
+  current Cloudflare policy and readiness determine availability.
 - Preference writes use optimistic revision checks and a bounded idempotency
   key, and persist the preference plus its content-free replay/audit event in
   one transaction. Renderers receive only the platform projection; they never
@@ -102,9 +111,11 @@ never authority.
    relays receive the original strict response and legacy platforms are retried
    with the original strict request. Either mixed-version path remains
    Cloudflare-only and omits new authorization fields.
-   For entitled current clients, the platform projection carries the exact
-   healthy Bedrock model IDs into Provider V3. Shared Chat and Settings
-   projections consume that field rather than inferring eligibility. Bedrock
+   Current runtimes negotiate a readiness receipt that identifies exact healthy
+   Bedrock model IDs inside the ready set. Gateway publishes those models through
+   the dedicated Bedrock source in Provider V3. Developer preference remains a
+   separately negotiated projection. Shared Chat and Settings consume the
+   available model sources and require no local eligibility rules. Bedrock
    models are exposed through Matrix Pi's OpenAI-compatible route. The bundled
    descriptors for Nova Pro, Nemotron 3 Super 120B, and Qwen3 Next 80B appear only
    for their exact qualified model IDs in Platform policy and readiness.

@@ -455,8 +455,11 @@ export function createAiFundedRuntimeRoutes(options: {
       const expandedCatalog = c.req.header(FUNDED_AI_READINESS_CATALOG.header) === FUNDED_AI_READINESS_CATALOG.version;
       const bedrockCatalog = expandedCatalog && !options.cloudflareBinding && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockHeader)
         === FUNDED_AI_READINESS_CATALOG.bedrockVersion;
+      const bedrockRoutingReceipt = bedrockCatalog && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader)
+        === FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion;
       const aggregateModels = bedrockCatalog ? [...new Set([
-        ...FUNDED_PROBE_MODELS, ...((await options.upstreamPreferences?.getEntitledBedrockModelIds(identity.ownerId)) ?? []),
+        ...FUNDED_PROBE_MODELS,
+        ...((await options.upstreamPreferences?.getEntitledBedrockModelIds(identity.ownerId, bedrockRoutingReceipt)) ?? []),
       ])] : !expandedCatalog ? FUNDED_AI_LEGACY_READINESS_MODEL_IDS
         : options.cloudflareBinding ? FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS : FUNDED_PROBE_MODELS;
       const requestedModels = body.data.modelId === JEV_MODEL_ID ? [JEV_MODEL_ID] : aggregateModels;
@@ -470,6 +473,8 @@ export function createAiFundedRuntimeRoutes(options: {
           .slice(0, maxModels) : [];
       if (Date.now() >= deadlineAtMs) throw new Error("Funded route readiness timed out");
       stage = "model_health";
+      // This set contains only the bounded, eligible model IDs from this request.
+      const bedrockObservations = new Set<string>();
       const observations = options.routeProbes
         ? await observeFundedModelRoutes(eligible, async (model, call) => {
           const observe = cacheOnly
@@ -489,6 +494,7 @@ export function createAiFundedRuntimeRoutes(options: {
               bedrockModelId => observe(bedrockModelId, { ...baseCall, upstream: "aws_bedrock" }),
             );
             if (resolved.selection.upstream === "aws_bedrock" && resolved.bedrockProbe) {
+              bedrockObservations.add(model);
               return resolved.bedrockProbe;
             }
           }
@@ -499,6 +505,8 @@ export function createAiFundedRuntimeRoutes(options: {
       // before returning any model as ready; do not reuse an old authorization.
       stage = "fresh_funding_read";
       const latest = await read();
+      const prefersBedrock = bedrockRoutingReceipt
+        && await options.upstreamPreferences?.usesCustomerBedrockDefault(identity.ownerId);
       const checked = now();
       const current = checked.getTime();
       const unchanged = (!cacheOnly || (current >= Date.parse(phase!.startsAt) && current < Date.parse(phase!.expiresAt))) && latest.policy.enabled && latest.funding.remainingBudgetMicrousd > 0
@@ -507,9 +515,13 @@ export function createAiFundedRuntimeRoutes(options: {
         && latest.policy.allowedModelIds.length === first.policy.allowedModelIds.length
         && latest.policy.allowedModelIds.every((id) => first.policy.allowedModelIds.includes(id))
         && Date.parse(latest.policy.checkedAt) <= current && Date.parse(latest.policy.staleAfter) > current;
-      const readyObservations = unchanged ? observations.filter(({ model, result }) =>
+      const healthyObservations = unchanged ? observations.filter(({ model, result }) =>
         result.ready && Date.parse(result.checkedAt) <= current && Date.parse(result.staleAfter) > current
           && latest.policy.allowedModelIds.includes(model)) : [];
+      const preferredObservations = prefersBedrock
+        ? healthyObservations.filter(({ model }) => bedrockObservations.has(model))
+        : [];
+      const readyObservations = preferredObservations.length ? preferredObservations : healthyObservations;
       const readyModelIds = readyObservations.map(({ model }) => model);
       // A failed peer's short negative-cache TTL is not evidence for the
       // successful models in this receipt. Only their current observations
@@ -526,6 +538,7 @@ export function createAiFundedRuntimeRoutes(options: {
         globalRevision: latest.policy.globalRevision,
         runtimeRevision: latest.policy.runtimeRevision,
         checkedAt: checked.toISOString(), staleAfter: new Date(staleAfter).toISOString(), readyModelIds,
+        ...(bedrockRoutingReceipt ? { bedrockReadyModelIds: readyModelIds.filter(id => bedrockObservations.has(id)) } : {}),
       }), 200);
     } catch (error) { recordReceipt("error"); return policyErrorResponse(c, error); }
     finally {

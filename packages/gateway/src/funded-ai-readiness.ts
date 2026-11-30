@@ -14,6 +14,7 @@ export interface FundedAiReadiness {
   discoverableModelIds?: string[];
   /** Platform-owned per-model dispatch truth; renderer and route projections may only consume it. */
   upstreamPreference?: FundedAiUpstreamPreferenceView;
+  effectiveBedrockModelIds?: string[];
 }
 export interface FundedAiReadinessReader { read(options?: { signal?: AbortSignal }): Promise<FundedAiReadiness> }
 
@@ -100,7 +101,8 @@ export function createFundedAiReadinessReader(options: {
       if (receipt.globalRevision !== policy.globalRevision || receipt.runtimeRevision !== policy.runtimeRevision
         || Date.parse(receipt.checkedAt) > readyTime || Date.parse(receipt.staleAfter) <= readyTime
         || receipt.readyModelIds.some((id) => !policy.allowedModelIds.includes(id))) return observed(discovery);
-      const hasBedrockEvidence = (id: string) => upstreamPreference?.effectiveBedrockModelIds?.includes(id) === true;
+      const hasBedrockEvidence = (id: string) => (receipt.bedrockReadyModelIds
+        ?? upstreamPreference?.effectiveBedrockModelIds)?.includes(id) === true;
       const missingBedrockEvidence = receipt.readyModelIds.some(id => requiresBedrockEvidence(id) && !hasBedrockEvidence(id));
       // A readiness call may refresh the Bedrock health cache after the
       // concurrent summary read. Re-read platform truth before binding the
@@ -134,6 +136,7 @@ export function createFundedAiReadinessReader(options: {
           action: "none", safeReason: null },
         allowedModelIds,
         discoverableModelIds,
+        ...(receipt.bedrockReadyModelIds ? { effectiveBedrockModelIds: receipt.bedrockReadyModelIds } : {}),
       });
     } catch (error) {
       console.warn("[funded-ai] Readiness check unavailable:", error instanceof Error ? error.name : "UnknownError");

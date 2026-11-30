@@ -87,6 +87,18 @@ describe("funded upstream preference deployment", () => {
       'AI_FUNDED_BEDROCK_MODEL_IDS=["claude-sonnet-5"]',
       `AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=${validThrough}`,
     ]);
+    const customerDefault = { AI_FUNDED_BEDROCK_DEFAULT_ENABLED: "true" };
+    expect(production.env.AI_FUNDED_BEDROCK_DEFAULT_ENABLED)
+      .toBe("${{ vars.AI_FUNDED_BEDROCK_DEFAULT_ENABLED || 'false' }}");
+    expect(run("env-bindings", "production", customerDefault).stdout)
+      .toContain("|AI_FUNDED_BEDROCK_DEFAULT_ENABLED=true");
+    expect(run("env-bindings", "production", {
+      ...customerDefault, AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
+    }).status).toBe(1);
+    expect(preview.env.AI_FUNDED_BEDROCK_DEFAULT_ENABLED)
+      .toBe("${{ vars.AI_FUNDED_BEDROCK_DEFAULT_ENABLED || 'false' }}");
+    expect(run("env-bindings", "preview", customerDefault).stdout)
+      .toContain("|AI_FUNDED_BEDROCK_DEFAULT_ENABLED=true");
     const previewSecrets = run("secret-bindings", "preview").stdout.split(",");
     expect(previewSecrets).toEqual([
       "",

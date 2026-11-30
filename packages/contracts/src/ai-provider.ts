@@ -381,13 +381,15 @@ export const MATRIX_BEDROCK_SOURCE_ID = "matrix_bedrock";
 
 /** Platform routing for an exact Matrix model on the OpenAI-compatible Bedrock relay. */
 export function isEffectiveBedrockModel(
-  snapshot: Pick<AiProviderSnapshotV3, "upstreamPreference"> | undefined,
+  snapshot: Pick<AiProviderSnapshotV3, "upstreamPreference"> & Partial<Pick<AiProviderSnapshotV3, "accessSources">> | undefined,
   accessSourceId: string,
   modelId: string,
 ): boolean {
   if (accessSourceId !== "matrix_included" && accessSourceId !== MATRIX_BEDROCK_SOURCE_ID) return false;
-  if (snapshot?.upstreamPreference?.effectiveUpstream !== "aws_bedrock") return false;
   const leafModelId = modelId.replace(/^anthropic\//, "");
+  if (accessSourceId === MATRIX_BEDROCK_SOURCE_ID && snapshot?.accessSources?.some(source =>
+    source.id === MATRIX_BEDROCK_SOURCE_ID && source.eligibleModelIds.includes(leafModelId))) return true;
+  if (snapshot?.upstreamPreference?.effectiveUpstream !== "aws_bedrock") return false;
   return (snapshot.upstreamPreference.effectiveBedrockModelIds ?? [])
     .some((candidate) => candidate.replace(/^anthropic\//, "") === leafModelId);
 }

@@ -88,6 +88,7 @@ describe("funded AI policy routes", () => {
     upstreamPreferences?: boolean;
     allowedModelIds?: string[];
     bedrockModelIds?: string[];
+    bedrockCustomerDefault?: boolean;
     readCachedBedrock?: (modelId: string) => Promise<{
       ready: boolean;
       checkedAt: string;
@@ -101,8 +102,10 @@ describe("funded AI policy routes", () => {
           db,
           featureFlags: { configured: true, evaluate: async () => true, onFlagChange: () => vi.fn(),
             shutdown: async () => undefined },
-          config: { enabled: true, ownerIds: ["user_alice", "user_hamed", "user_stefan", "user_yuhan"],
-            bedrockModelIds: options.bedrockModelIds ?? [modelId], validThrough: "2026-09-30T20:00:00.000Z" },
+          config: { enabled: true,
+            ownerIds: [options.bedrockCustomerDefault ? "user_nima" : "user_alice", "user_hamed", "user_stefan", "user_yuhan"],
+            bedrockModelIds: options.bedrockModelIds ?? [modelId], validThrough: "2026-09-30T20:00:00.000Z",
+            customerDefault: options.bedrockCustomerDefault },
           selectionSecret: "upstream-selection-secret-for-tests-123",
           readCachedBedrock: options.readCachedBedrock ?? vi.fn(async () => ({ ready: true, checkedAt: now,
             staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) })),
@@ -394,6 +397,32 @@ describe("funded AI policy routes", () => {
     expect(response.status).toBe(200);
     expect(FundedAiRouteReadinessReceiptSchema.parse(await response.json()).readyModelIds)
       .toEqual([...staticModels, customModel]);
+  });
+
+  it("prefers only verified Bedrock routes for a negotiated customer-default receipt", async () => {
+    const customModel = "bedrock/amazon.nova-pro-v1:0";
+    const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z",
+      bedrockRouteFingerprint: "a".repeat(64) }));
+    const created = await createTestApp({ upstreamPreferences: true, bedrockCustomerDefault: true,
+      allowedModelIds: [modelId, customModel], bedrockModelIds: [customModel], routeProbes: { probe } });
+    const read = async (negotiated: boolean) => {
+      const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json",
+          [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
+          [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion,
+          ...(negotiated ? { [FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader]: FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion } : {}) },
+        body: "{}",
+      });
+      expect(response.status).toBe(200);
+      return FundedAiRouteReadinessReceiptSchema.parse(await response.json());
+    };
+    expect(await read(true)).toMatchObject({ readyModelIds: [customModel], bedrockReadyModelIds: [customModel] });
+    const legacy = await read(false);
+    expect(legacy.bedrockReadyModelIds).toBeUndefined();
+    expect(legacy.readyModelIds).toEqual([modelId]);
+    await expect(created.upstreamPreferences!.getPreferenceView("user_alice")).resolves.toBeNull();
   });
 
   it("preserves Cloudflare readiness for Sonnet when the owner prefers Bedrock", async () => {

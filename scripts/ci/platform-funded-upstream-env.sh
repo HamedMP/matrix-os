@@ -27,6 +27,16 @@ case "$enabled" in
     ;;
 esac
 
+bedrock_default="${AI_FUNDED_BEDROCK_DEFAULT_ENABLED:-false}"
+case "$bedrock_default" in
+  true|false) ;;
+  *) echo "AI_FUNDED_BEDROCK_DEFAULT_ENABLED must be true or false." >&2; exit 1 ;;
+esac
+if [[ "$bedrock_default" == "true" && "$enabled" != "true" ]]; then
+  echo "The Bedrock default requires enabled funded upstream configuration." >&2
+  exit 1
+fi
+
 if [[ "$enabled" == "false" ]]; then
   if [[ "$mode" == "env-bindings" ]]; then
     printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=false'
@@ -34,6 +44,7 @@ if [[ "$enabled" == "false" ]]; then
     if ! jq -e '
       [.spec.containers[0].env[]?] as $env
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["false"])
+      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_DEFAULT_ENABLED")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")] | length == 0)
@@ -78,6 +89,7 @@ fi
 if [[ "$mode" == "env-bindings" ]]; then
   printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=true|AI_FUNDED_BEDROCK_MODEL_IDS=%s|AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=%s' \
     "$canonical_bedrock_models" "$AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH"
+  if [[ "$bedrock_default" == "true" ]]; then printf '|AI_FUNDED_BEDROCK_DEFAULT_ENABLED=true'; fi
   exit 0
 fi
 
@@ -90,6 +102,7 @@ if [[ "$mode" == "verify-revision" ]]; then
   selection_secret="ai-funded-upstream-selection-secret${suffix}"
   if ! jq -e \
     --arg models "$canonical_bedrock_models" \
+    --arg bedrock_default "$bedrock_default" \
     --arg valid_through "$AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH" \
     --arg owner_secret "$owner_secret" \
     --arg selection_secret "$selection_secret" \
@@ -97,6 +110,8 @@ if [[ "$mode" == "verify-revision" ]]; then
     --arg project_secret "$posthog_project_secret" '
       [.spec.containers[0].env[]?] as $env
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["true"])
+      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_DEFAULT_ENABLED") | .value]
+             == (if $bedrock_default == "true" then ["true"] else [] end))
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS") | .value] == [$models])
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH") | .value] == [$valid_through])
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")
