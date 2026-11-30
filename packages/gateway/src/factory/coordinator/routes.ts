@@ -41,7 +41,9 @@ export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
   registerOwnerRoutes(api, options.ctx, {
     localMode: options.localMode, devGithubToken: options.devGithubToken ?? null, access: options.access, employeeStatus: options.employeeStatus,
   });
-  registerIdentityRoutes(api, { ctx: options.ctx, identity: options.identity ?? null, linkedAccounts: options.linkedAccounts ?? null });
+  registerIdentityRoutes(api, {
+    ctx: options.ctx, access: options.access, identity: options.identity ?? null, linkedAccounts: options.linkedAccounts ?? null,
+  });
   registerMemberRoutes(api, {
     ctx: options.ctx, access: options.access, commands: options.commands, claims: options.claims, status: options.status,
     ...(options.platformAccess ? { platformAccess: options.platformAccess } : {}),
