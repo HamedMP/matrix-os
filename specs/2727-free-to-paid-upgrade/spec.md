@@ -6,6 +6,16 @@
 
 A free owner upgrades from Settings > Billing to **Starter ($20/month)**, **Builder ($100/month)** or **Max ($200/month)** on the existing Stripe prices. Each upgrade moves the owner's computer from a free metal VM to a Hetzner VPS. The owner keeps their handle and supported data, pays one initial invoice, and ends with one active computer.
 
+## Clarifications
+
+### Session 2026-11-30
+
+- Q: When does a Free owner pay for an upgrade? → A: Starter, Builder, and Max charge the first invoice at Checkout without a trial. The move starts after Stripe confirms payment.
+- Q: What happens to supported credentials stored outside the Matrix home folder? → A: The upgrade transfers them automatically in an encrypted, allowlisted bundle.
+- Q: How long does Matrix retain the old free VM after verification? → A: Keep it suspended for 48 hours, then queue it for deletion.
+- Q: What happens if a paid owner returns to Free and their data exceeds free VM capacity? → A: The policy is unspecified.
+- Q: When does Matrix create the Hetzner VPS? → A: Start preparing an empty VPS when Stripe Checkout opens, subject to prebilling capacity. Copy owner data only after payment confirmation and delete the unused VPS if Checkout expires.
+
 ## Non-goals
 
 - New Stripe products, prices, or plan names.
@@ -24,7 +34,7 @@ A free owner upgrades from Settings > Billing to **Starter ($20/month)**, **Buil
 
 Resolve the destination from the existing paid Hetzner catalog in `packages/contracts/src/billing-catalog.ts` for the owner's selected region. This keeps paid upgrades on the existing paid VPS isolation, access-control, and backup path. Any future paid metal upgrade gets its own design and security review.
 
-Before Checkout, show the destination region, vCPU, RAM, disk, and expected interruption. Make Starter's 4 GB RAM explicit because the free VM can reach 8 GiB. Keep the quoted plan, machine shape, and region through fulfillment.
+Before Checkout, show the destination region, vCPU, RAM, disk, expected interruption, and which credentials transfer automatically. Make Starter's 4 GB RAM explicit because the free VM can reach 8 GiB. Keep the quoted plan, machine shape, and region through fulfillment.
 
 ## Journey (all surfaces)
 
@@ -37,17 +47,17 @@ Before Checkout, show the destination region, vCPU, RAM, disk, and expected inte
 
 Steps:
 1. **Pick** a plan and region. The platform places a capacity hold and shows the Hetzner configuration.
-2. **Pay.** `POST /billing/checkout` with `mode: "upgrade"` opens Stripe Checkout on the existing subscription price. The checkout attempt ID is the idempotency key. The draft proposes charging the first invoice immediately (see Open questions).
+2. **Pay.** `POST /billing/checkout` with `mode: "upgrade"` opens Stripe Checkout on the existing subscription price. The checkout attempt ID is the idempotency key. Checkout charges the first invoice immediately for all three plans without a trial. As Checkout opens, Matrix starts preparing an empty VPS in the background when prebilling capacity permits.
 3. **Move.** Once the first invoice is confirmed paid, the platform copies owner data to the staged Hetzner VPS, briefly makes the source read-only, and finishes the copy. The source stays active until the target passes verification and routing switches.
 4. **Done.** Billing shows the new plan and the owner reconnects to the always-on VPS through their existing handle.
 
 All surfaces render one shared `UpgradeStatus` contract (`packages/contracts`) through shared derivations.
 
-## Capacity hold, then checkout, then the machine
+## Capacity, Checkout, and staged provisioning
 
 - **Hold**: an `upgrade_holds` row (30 min TTL, swept every minute) binds the attempt to the Hetzner server type and region. This is a platform admission hold. A ready staged VPS confirms provider capacity.
 - **Payment and fulfillment**: allow upgrade Checkout for the authenticated owner with an active free source and a matching hold. Before starting the move, use signed Stripe events to verify the first invoice is settled and matches the owner, checkout attempt, subscription, and selected price. Scope the exception to the free-owner compensation guard to that upgrade attempt. An expired hold can be renewed only for the quoted shape and region. If the target cannot pass pre-cutover checks and take over routing within 2 h of confirmed payment, page support, restore the source to writable, refund the first invoice, and cancel the subscription using the existing compensation path.
-- **Staged provisioning**: reuse the Hetzner provisioning worker and its golden snapshot or clean-image path. While Checkout is open, the prebilling worker may build a target on a non-routable staged row. Give the upgrade its own provisioning path alongside the active free VM because the existing customer path looks up the active primary slot. `cleanupExpiredPrebillingCheckout` removes an unpaid target on expiry. Owner data transfer starts after payment.
+- **Staged provisioning**: after creating the Stripe Checkout Session, start the existing prebilling worker under its existing capacity limits. Reuse Hetzner's golden snapshot or clean-image path to prepare an empty VPS on a non-routable staged row. Give the upgrade its own provisioning path alongside the active free VM because the existing customer path looks up the active primary slot. Disable owner data sync and restore on the target until payment is confirmed. If prebilling capacity is exhausted, create the same quoted VPS after confirmed payment. If the session expires unpaid, release the hold and reuse `cleanupExpiredPrebillingCheckout` to delete the unused VPS.
 
 ## Data move
 
@@ -59,7 +69,7 @@ All surfaces render one shared `UpgradeStatus` contract (`packages/contracts`) t
 | Owner home (`/home/matrix/home`): files, apps and builds, projects, worktrees, bots, `.hermes`, terminal tab metadata | Sync-agent home mirror; the final flush ends at a barrier with one manifest generation, which the target hydrates exactly |
 | Kernel `system/matrix.db` | `VACUUM INTO` copy from a read-only connection (spec 2691), restored before the gateway opens it |
 | Messaging bridges | `matrix-messaging-backup`, then `matrix-messaging-restore` |
-| Secrets outside home: `~/.ssh`, `~/.config/gh`, agent CLI auth | Proposed allowlisted dotfile bundle, encrypted per upgrade and deleted after verification (see Open questions) |
+| Supported credentials outside home: SSH keys, GitHub CLI, and coding-agent logins | Automatically transfer allowlisted credential files after payment in an encrypted bundle scoped to this upgrade. Restore them for the owner with restrictive file permissions |
 | Developer tools | Reinstalled from recorded tool ids |
 | Funded-AI balances | Moved in the switch transaction; no second starter grant |
 
@@ -89,7 +99,7 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
 ## Releasing the free slot
 
 - **At cutover**: the paid entitlement replaces the free entitlement, releasing the owner's slot in the free plan admission count. The source leaves routing and is suspended.
-- **After a verified move**: keep the source suspended for **7 days** for recovery. Then queue it with `enqueueMetalVmDeletion` (reason `upgraded`). The source's disk and snapshot continue to consume host capacity until teardown is confirmed.
+- **After a verified move**: keep the source suspended for **48 hours** for recovery. Then queue it with `enqueueMetalVmDeletion` (reason `upgraded`). The source's disk and snapshot continue to consume host capacity until teardown is confirmed.
 
 ## Sleep on paid
 
@@ -99,7 +109,7 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
 ## Downgrade and cancel
 
 - **Cancel**: use the existing paid Hetzner grace period and billing suspension.
-- **Paid to free**: once paid access has ended and free capacity is available, build a free metal VM from its golden disk and restore the owner's R2 backup if the data fits. For data that exceeds free capacity, the draft proposes a 30-day read-only export window on the Hetzner VPS before deletion after a retention notice.
+- **Paid to free**: once paid access has ended and free capacity is available, build a free metal VM from its golden disk and restore the owner's R2 backup if the data fits. The case where the data exceeds the free VM's usable capacity is unspecified.
 
 ## Concurrency
 
@@ -124,13 +134,14 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
   - Strict Zod schemas: `planSlug` enum, `regionSlug` enum, `mode` literal, upgrade id as a UUID path param. `returnPath` goes through `resolveReturnPath`.
   - The dotfile bundle uses an allowlist of paths resolved with `resolveWithinPrefix`, skips symlinks (`lstat`), has a size cap (256 MiB), and rejects device and special files.
 - **Error policy**: generic codes only (`capacity_unavailable`, `checkout_pending`, `upgrade_in_progress`, `upgrade_failed`, `unavailable`); provider, hostd, Stripe and Postgres errors, hosts and paths are logged server-side. Native Mobile never receives a price, URL or purchase copy.
-- **Secrets**: per-upgrade dotfile bundle key, deleted with the bundle; old machine tokens revoked at the switch; the suspended source cannot accept writes.
+- **Secrets**: use a separate key for each upgrade's credential bundle. Restrict access to that upgrade's source, target, and worker as needed. Delete the bundle and key after verification or abort. Revoke old machine tokens at the switch and keep the suspended source read-only.
 
 ## Failure modes
 
 | Failure | Handling |
 | --- | --- |
 | Hold fails | Show that the selected plan and region are unavailable. Checkout stays closed |
+| Checkout expires unpaid | Release the hold and queue any staged VPS for deletion. The free VM stays active |
 | Paid, but the hold expired or capacity is unavailable | Renew the hold for the quoted shape and region. If the deadline is missed, restore writable access on the free VM and refund |
 | Hetzner create fails or times out | Reconcile by upgrade label, then retry the quoted region and shape (at most 3 attempts). Refund if the target cannot be delivered |
 | Final dump or flush fails | Stay `read_only` for at most 15 min while retrying, then roll back to writable on the free VM |
@@ -152,13 +163,14 @@ Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRAD
 
 ## Acceptance checks
 
-1. On staging, upgrade a free owner with sample data to **Starter**, **Builder**, and **Max** in each supported region. Before payment, verify the quoted shape and that the free VM remains active. After payment, verify a Hetzner target of that shape, the copied chats, files, app data, worktree, cron job, and bridge, the same handle and URLs, one subscription, one paid invoice, and one active `user_machines` row.
+1. On staging, upgrade a free owner with sample data to **Starter**, **Builder**, and **Max** in each supported region. Before payment, verify the quoted shape, that the free VM remains active, and that prebilling prepares an empty, non-routable Hetzner VPS without copying owner data. Confirm that Checkout creates one subscription without a trial and charges one initial invoice. After Stripe confirms payment, verify a Hetzner target of the quoted shape, the copied chats, files, app data, worktree, cron job, and bridge, the same handle and URLs, and one active `user_machines` row.
+   Use disposable credentials to verify automatic transfer of allowlisted entries, exclusion of unsupported entries, restrictive file permissions, and cleanup of the bundle and key after verification or abort.
 2. The read-only window targets under 5 min, and the paid VPS stays awake afterward.
 3. Double-clicking, and upgrading from two browsers at once, produce one Checkout session and one upgrade.
-4. Killing the runner at each state, then resuming, completes without duplicate machines or charges. Forcing a failure before the switch leaves the free VM writable and refunds the payment.
-5. At cutover the source leaves routing and the owner leaves the free plan admission count. The source stays suspended through 7 days after verification, then teardown releases its disk and snapshot capacity.
+4. Killing the runner at each state, then resuming, completes without duplicate machines or charges. Forcing a failure before the switch leaves the free VM writable and refunds the payment. Expiring an unpaid Checkout releases the hold and deletes the staged VPS. When prebilling is at capacity, confirmed payment starts provisioning the quoted VPS.
+5. At cutover the source leaves routing and the owner leaves the free plan admission count. Verify that the source stays suspended for 48 hours after verification, is queued for deletion when that period ends, and releases its disk and snapshot capacity only after teardown.
 6. Native Mobile shows upgrade progress with no purchase UI (jest test plus device capture). Web Desktop, Web Canvas, Electron Desktop and Web Mobile each have live captures of the full flow.
-7. Paid to free rebuilds a 40 GiB free VM from the Hetzner owner's R2 backup when the restored data fits. With larger data, the owner gets read-only access and export.
+7. Paid to free rebuilds a 40 GiB free VM from the Hetzner owner's R2 backup when the restored data fits.
 
 ## Risks
 
@@ -166,10 +178,3 @@ Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRAD
 2. **Charge with no machine**: a failed move depends on the refund path every time; a miss becomes a chargeback. Test deadline alerts and refunds end to end.
 3. **Read-only window overruns** (large home, slow R2, runs that never settle): bounded at 15 min, then rollback.
 4. **Backup exposure during transfer**: scope transfer objects to the upgrade, limit each machine to its required objects, and delete transfer copies after verification.
-
-## Open questions for Hamed
-
-1. Charge immediately as drafted, or offer a Starter trial?
-2. Copy owner dotfiles and credentials outside home (`~/.ssh`, `gh`, agent CLI auth) using the proposed encrypted bundle, or require the owner to sign in again?
-3. Keep the source free VM for the proposed 7 days after verification, or shorten the retention period?
-4. Confirm the proposed 30-day export window when a Hetzner backup exceeds the free VM's usable capacity.
