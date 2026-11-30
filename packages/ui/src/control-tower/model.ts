@@ -36,7 +36,8 @@ export function runColumn(run: FactoryRun, stageKinds: StageKindMap = {}): RunCo
   if (isRunEnded(run)) return "done";
   if (run.status === "queued" || run.currentStage === null) return "queued";
   if (run.status === "waiting_ci") return "checks";
-  const kind = stageKinds[run.currentStage] ?? (StageKind.safeParse(run.currentStage).success ? run.currentStage as StageKind : null);
+  // Members cannot read factory definitions: the run's own stage kind places a custom id such as `qa`.
+  const kind = run.currentStageKind ?? stageKinds[run.currentStage] ?? (StageKind.safeParse(run.currentStage).success ? run.currentStage as StageKind : null);
   if (kind === "review") return "review";
   if (kind === "checks" || kind === "verify") return "checks";
   if (kind === "ship") return "ship";

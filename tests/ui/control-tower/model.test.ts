@@ -31,6 +31,8 @@ describe("Control Tower model", () => {
     // A custom stage id resolves through the factory's stage kinds.
     expect(runColumn(run({ currentStage: "fix-ci" }), { "fix-ci": "implement" })).toBe("implement");
     expect(runColumn(run({ currentStage: "qa" }), { qa: "review" })).toBe("review");
+    // Fault detected: without factory definitions (members), a custom review stage landed under Implement.
+    expect(runColumn(run({ currentStage: "qa", currentStageKind: "review" }))).toBe("review");
   });
 
   it("groups runs into stable columns: active oldest first, Done newest first and capped", () => {
