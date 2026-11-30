@@ -37,6 +37,13 @@ describe("project task HTTP client", () => {
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer tok");
   });
 
+  // Fault detected: chatId was accepted but dropped from the request, so a chat's lookup returned unrelated tasks.
+  it("forwards the chat filter so a chat finds its own task", async () => {
+    const { client: tasks, fetcher } = client(() => json({ tasks: [taskFixture()], nextCursor: null }));
+    await tasks.listTasks("matrix-os", { chatId: "chat_42", limit: 1 });
+    expect(new URL(fetcher.mock.calls[0]![0] as string).searchParams.get("chatId")).toBe("chat_42");
+  });
+
   it("sends create, update, move, comment and start bodies to the contract routes without an actor", async () => {
     const { client: tasks, fetcher } = client((url) => {
       if (url.endsWith("/comments")) return json({ comment: { id: "tcm_1", taskId: "task_42", author: "agent:chat_1", body: "PR is up", createdAt: "2026-11-20T10:00:00.000Z", editedAt: null } }, 201);
