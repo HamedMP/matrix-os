@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureControlTowerClient } from "../../../packages/ui/src/control-tower/fixture-client";
 import {
@@ -11,7 +11,8 @@ import type { AppWindow } from "../../../shell/src/hooks/useWindowManager";
 const appViewerRender = vi.hoisted(() => vi.fn());
 const fixture = vi.hoisted(() => ({ client: null as null | ReturnType<typeof import("../../../packages/ui/src/control-tower/fixture-client").createFixtureControlTowerClient> }));
 
-vi.mock("../../../shell/src/components/control-tower/shell-control-tower-client.js", () => ({
+vi.mock("../../../shell/src/components/control-tower/shell-control-tower-client.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../shell/src/components/control-tower/shell-control-tower-client")>(),
   createShellControlTowerClient: () => fixture.client,
 }));
 vi.mock("../../../shell/src/components/AppViewer.js", () => ({
@@ -33,11 +34,12 @@ const controlTowerWindow: AppWindow = {
   id: "win-control-tower", title: "Control Tower", path: "__control-tower__", x: 40, y: 40, width: 1100, height: 720, minimized: false, zIndex: 1,
 };
 
-function renderDesktopWindow() {
+function renderDesktopWindow(extra: { onOpenWindow?: (name: string, path: string) => void; chat?: unknown } = {}) {
   const noop = vi.fn();
   return render(<DesktopWindow win={controlTowerWindow} dockPosition="bottom" fullscreenWindowId={null} interacting={false}
     minimizingIds={new Set()} onAnimateMinimize={noop} onCloseWindow={noop} onDragEnd={noop} onDragMove={noop} onDragStart={noop}
-    onFocusWindow={noop} onOpenWindow={noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} topInset={38} />);
+    onFocusWindow={noop} onOpenWindow={extra.onOpenWindow ?? noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} topInset={38}
+    {...(extra.chat ? { chat: extra.chat as never } : {})} />);
 }
 
 beforeAll(() => {
@@ -82,4 +84,19 @@ describe("Control Tower built-in", () => {
     render(<CanvasWindow win={controlTowerWindow} />);
     expect(await screen.findByRole("region", { name: /Run MOS-41/ })).toBeTruthy();
   });
+
+  // Fault detected: Open card only raised the Chat window, so it showed whichever unrelated
+  // chat was selected instead of the run's card chat.
+  it("Open card selects the run's card chat before opening Chat in Web Desktop", async () => {
+    const onOpenWindow = vi.fn();
+    const chat = { switchConversation: vi.fn(), requestComposerDraft: vi.fn() };
+    renderDesktopWindow({ onOpenWindow, chat });
+    fireEvent.click(await screen.findByRole("button", { name: /MOS-41/ }));
+    await screen.findByRole("region", { name: /Run MOS-41/ });
+    fireEvent.click(await screen.findByRole("button", { name: "Open card" }));
+    await waitFor(() => expect(onOpenWindow).toHaveBeenCalledWith("Chat", "__chat__"));
+    expect(chat.switchConversation).toHaveBeenCalledWith("chat_fixture41");
+    expect(chat.switchConversation.mock.invocationCallOrder[0]!).toBeLessThan(onOpenWindow.mock.invocationCallOrder[0]!);
+  });
 });
+
