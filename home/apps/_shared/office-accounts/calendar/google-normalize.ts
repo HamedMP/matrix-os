@@ -10,6 +10,7 @@ import type {
   CalendarAttendee,
   CalendarEvent,
   CalendarInfo,
+  EventShowAs,
   OnlineMeeting,
 } from "../types/calendar.js";
 import { DEFAULT_CALENDAR_COLOR, allDayRange, hexColor, instantWithOffset, isHttpsUrl } from "./common.js";
@@ -89,6 +90,13 @@ function times(raw: JsonRecord): GoogleTime | undefined {
   return startInstant && endInstant ? { start: startInstant, end: endInstant, allDay: false } : undefined;
 }
 
+/** Google's free/busy answer for an event: `transparency` is `opaque` (busy) unless set to `transparent`. */
+function showAs(raw: JsonRecord): EventShowAs {
+  if (raw.eventType === "outOfOffice") return "outOfOffice";
+  if (raw.transparency === "transparent" || raw.eventType === "birthday" || raw.eventType === "workingLocation") return "free";
+  return "busy";
+}
+
 /**
  * One raw event as a cached `CalendarEvent`, or undefined for cancelled or
  * unreadable events. `calendarZone` is the zone of the list reply, used when
@@ -141,6 +149,8 @@ export function normalizeGoogleEvent(raw: JsonRecord, calendarId: string, accoun
   if (recurrenceText) event.recurrenceText = recurrenceText;
   if (recurring && !recurring.includes("/")) event.seriesId = composeEventId(calendarId, recurring);
   if (meeting) event.onlineMeeting = meeting;
+  const shown = showAs(raw);
+  if (shown !== "busy") event.showAs = shown;
   const etag = asString(raw.etag);
   return {
     event, resources, attendeesComplete: raw.attendeesOmitted !== true,

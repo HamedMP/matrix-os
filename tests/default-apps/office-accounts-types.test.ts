@@ -241,6 +241,11 @@ describe("calendar contract helpers", () => {
     expect(eventDraftIssues({ ...draft, attendees: Array.from({ length: 101 }, (_, i) => ({ address: `p${i}@example.com` })) }))
       .toEqual(["too_many_attendees"]);
     expect(eventDraftIssues({ ...draft, recurrence: { freq: "weekly", interval: 0 } })).toEqual(["invalid_recurrence"]);
+    // A series that ends before its first meeting; the end of the start day itself is fine.
+    expect(eventDraftIssues({ ...draft, recurrence: { freq: "weekly", interval: 1, until: "2026-11-23T08:59:59+01:00" } }))
+      .toEqual(["recurrence_ends_before_start"]);
+    expect(eventDraftIssues({ ...draft, recurrence: { freq: "weekly", interval: 1, until: "2026-11-23T23:59:59+01:00" } })).toEqual([]);
+    expect(eventDraftIssues({ ...draft, end: "2026-11-23T08:00:00+01:00" })).toEqual(["end_not_after_start"]);
     expect(eventDraftIssues({ ...draft, reminders: [{ minutesBefore: -5, method: "popup" }] })).toEqual(["invalid_reminder"]);
   });
 
