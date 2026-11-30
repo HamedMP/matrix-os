@@ -102,7 +102,7 @@ export const FactoryComputerRequestSchema = z.strictObject({
   clientRequestId: FactoryClientKeySchema,
   employeeName: z.string().trim().min(1).max(60),
   tools: z.array(z.enum(["claude-code", "codex"])).max(4).default(["claude-code", "codex"]),
-  /** Only a `matrix_ai` hire gets the funded-AI runtime token on its computer; own logins never do. */
+  /** The platform refuses `matrix_ai` (409) until funded issuance accepts factory computers (ENG-622); own logins get no funded token. */
   accessSource: AccessSourceSchema.default("own_login"),
 });
 /**
