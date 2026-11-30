@@ -20,7 +20,6 @@ beforeEach(async () => {
   logs = [];
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
-
 describe("development GitHub token owner file", () => {
   it("accepts fine-grained and classic tokens and refuses anything else", () => {
     expect(FactoryDevGithubTokenSchema.safeParse(TOKEN).success).toBe(true);
@@ -46,7 +45,6 @@ describe("development GitHub token owner file", () => {
     expect(restarted.current()).toBe(TOKEN);
     expect(logs.join("\n")).not.toContain(TOKEN);
   });
-
   it("prefers a saved token over the environment and falls back to the environment", async () => {
     const store = createDevGithubTokenStore({ homePath: home, envToken: OTHER, log });
     await store.load();
@@ -80,7 +78,6 @@ describe("development GitHub token owner file", () => {
     expect(logs.join("\n")).not.toContain(TOKEN);
     expect(logs.join("\n")).not.toContain("not a token");
   });
-
   it("refuses to save an invalid token and leaves no file", async () => {
     const store = createDevGithubTokenStore({ homePath: home, envToken: null, log });
     await expect(store.save("ghp_short")).rejects.toMatchObject({ code: "invalid_request" });
