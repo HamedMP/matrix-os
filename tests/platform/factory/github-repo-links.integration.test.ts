@@ -269,6 +269,24 @@ describe("connecting GitHub repos", () => {
     expect((await factory.links.findByRepo("hamedmp/seeded"))?.ownerClerkUserId).toBe("user_owner");
   });
 
+  // Fault: a restart seeds an owner past the link cap, so list() hides a repo that tokens and webhooks still use.
+  it("does not seed an owner past the link cap", async () => {
+    await mount();
+    const cap = FACTORY_GITHUB_LISTING_LIMITS.linkedRepos;
+    await factory.links.seed(Array.from({ length: cap }, (_, i) => ({
+      ownerClerkUserId: "user_owner", repo: `HamedMP/repo-${i}`, installationId: 42,
+    })), new Date());
+    const written = await factory.links.seed([
+      { ownerClerkUserId: "user_owner", repo: "HamedMP/repo-0", installationId: 42 },
+      { ownerClerkUserId: "user_owner", repo: "HamedMP/over-cap", installationId: 42 },
+      { ownerClerkUserId: "user_bob", repo: "HamedMP/bobs", installationId: 42 },
+    ], new Date());
+    expect(written).toBe(1);
+    expect(await factory.links.findByRepo("HamedMP/over-cap")).toBeUndefined();
+    expect((await factory.links.list("user_owner")).length).toBe(cap);
+    expect((await factory.links.findByRepo("HamedMP/bobs"))?.ownerClerkUserId).toBe("user_bob");
+  });
+
   // Fault: a restart re-seeds an erased owner's repos from the env, reserving them for a deleted account.
   it("does not seed links for an owner whose account deletion has started", async () => {
     const deletionSecret = "factory-deletion-secret-with-32-bytes-min";

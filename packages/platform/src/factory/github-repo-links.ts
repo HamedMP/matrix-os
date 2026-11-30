@@ -95,11 +95,7 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB, options: { env?
       for (const [owner, owned] of byOwner) {
         // Under the account-deletion fence too: a restart must not restore an erased owner's repo claims.
         try {
-          written += await withAccountDeletionAdmission(db, owner, async (trx) => (await links(trx).insertInto("factory_github_repo_links")
-            .values(owned.map((source) => ({
-              owner_clerk_user_id: source.ownerClerkUserId, repo: source.repo, repo_key: source.repo.toLowerCase(),
-              installation_id: source.installationId, created_by: FACTORY_REPO_LINK_SEED_ACTOR, created_at: now.toISOString(),
-            }))).onConflict((oc) => oc.doNothing()).returning("repo").execute()).length, env);
+          written += await withAccountDeletionAdmission(db, owner, (trx) => seedWithin(trx, owner, owned, now), env);
         } catch (error: unknown) {
           if (!(error instanceof AccountDeletionAdmissionError)) throw error;
         }
@@ -111,10 +107,39 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB, options: { env?
 
 type LinkInput = Parameters<FactoryGithubRepoLinkStore["link"]>[0];
 
+/** Serializes one owner's link writes so the per-owner cap holds under concurrent writers. */
+async function lockOwnerLinks(trx: PlatformDB, ownerClerkUserId: string): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`factory-repo-links:${ownerClerkUserId}`}, 0))`.execute(trx.executor);
+}
+
+async function countOwnerLinks(trx: PlatformDB, ownerClerkUserId: string): Promise<number> {
+  const count = await links(trx).selectFrom("factory_github_repo_links").select(sql<string>`count(*)`.as("count"))
+    .where("owner_clerk_user_id", "=", ownerClerkUserId).executeTakeFirst();
+  return Number(count?.count ?? 0);
+}
+
+/**
+ * Runs inside the owner's account-deletion admission transaction. Seeds stop at the per-owner
+ * cap like Control Tower links do, so `list()` always shows every repo tokens and webhooks use.
+ */
+async function seedWithin(trx: PlatformDB, owner: string, owned: readonly FactoryGithubSource[], now: Date): Promise<number> {
+  await lockOwnerLinks(trx, owner);
+  let count = await countOwnerLinks(trx, owner);
+  let written = 0;
+  for (const source of owned) {
+    if (count >= FACTORY_GITHUB_LISTING_LIMITS.linkedRepos) break;
+    const inserted = await links(trx).insertInto("factory_github_repo_links").values({
+      owner_clerk_user_id: source.ownerClerkUserId, repo: source.repo, repo_key: source.repo.toLowerCase(),
+      installation_id: source.installationId, created_by: FACTORY_REPO_LINK_SEED_ACTOR, created_at: now.toISOString(),
+    }).onConflict((oc) => oc.doNothing()).returning("repo").executeTakeFirst();
+    if (inserted) { count += 1; written += 1; }
+  }
+  return written;
+}
+
 /** Runs inside the owner's account-deletion admission transaction. */
 async function linkWithin(trx: PlatformDB, input: LinkInput, repoKey: string): Promise<FactoryRepoLinkOutcome> {
-  // Serializes one owner's links so the cap holds under concurrent requests.
-  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`factory-repo-links:${input.ownerClerkUserId}`}, 0))`.execute(trx.executor);
+  await lockOwnerLinks(trx, input.ownerClerkUserId);
   const existing = await links(trx).selectFrom("factory_github_repo_links")
     .select(["owner_clerk_user_id", "repo", "installation_id", "created_at"])
     .where("repo_key", "=", repoKey).executeTakeFirst();
@@ -130,9 +155,7 @@ async function linkWithin(trx: PlatformDB, input: LinkInput, repoKey: string): P
       link: { repo: existing.repo, installationId: input.installationId, createdAt: iso(existing.created_at) },
     };
   }
-  const count = await links(trx).selectFrom("factory_github_repo_links").select(sql<string>`count(*)`.as("count"))
-    .where("owner_clerk_user_id", "=", input.ownerClerkUserId).executeTakeFirst();
-  if (Number(count?.count ?? 0) >= FACTORY_GITHUB_LISTING_LIMITS.linkedRepos) return { kind: "limit" as const };
+  if (await countOwnerLinks(trx, input.ownerClerkUserId) >= FACTORY_GITHUB_LISTING_LIMITS.linkedRepos) return { kind: "limit" as const };
   const inserted = await links(trx).insertInto("factory_github_repo_links").values({
     owner_clerk_user_id: input.ownerClerkUserId, repo: input.repo, repo_key: repoKey, installation_id: input.installationId,
     created_by: input.createdBy, created_at: input.now.toISOString(),
