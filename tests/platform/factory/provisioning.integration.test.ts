@@ -12,6 +12,7 @@ import { countFactoryComputers, migratePlatformFactorySchema } from "../../../pa
 import {
   createFactoryMachineEnqueuer, createFactoryProvisioningRoutes, factoryRuntimeSlot,
 } from "../../../packages/platform/src/factory/provisioning.js";
+import { AccountDeletionRepository } from "../../../packages/platform/src/account-deletion/repository.js";
 import { SUPPORT_PUBLIC_KEY_FIXTURE } from "../support-public-key-fixture.js";
 import { createTestPlatformDb } from "../platform-db-test-helper.js";
 import { ADA, MAIN, SECRET, destroyTestPlatformDb, handleToken, insertMachine, runtimeHeaders, runtimeTokenFor } from "./fixtures.js";
@@ -25,7 +26,10 @@ const provisioning = (limit = "2") => parsePlatformFactoryConfig({
 }).provisioning as FactoryProvisioningConfig;
 
 let db: PlatformDB | undefined;
-afterEach(async () => destroyTestPlatformDb(db));
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await destroyTestPlatformDb(db);
+});
 
 async function setup(options: { limit?: string; serialize?: boolean } = {}) {
   ({ db } = await createTestPlatformDb({ serializeTransactions: options.serialize }));
@@ -112,6 +116,20 @@ describe("factory computer provisioning", () => {
     const { app, db: database } = await setup();
     await database.executor.updateTable("user_machines").set({ deleted_at: "2026-11-29T00:00:00Z" }).where("machine_id", "=", MAIN.machineId).execute();
     expect((await hire(app, { clientRequestId: "hire-ada-0001", employeeName: "Ada" })).status).toBe(409);
+  });
+
+  // Fault: an owner with account deletion scheduled is told a computer is provisioning that the dispatcher will refuse.
+  it("refuses a hire while the owner's account deletion is pending", async () => {
+    const deletionSecret = "factory-deletion-admission-secret-0001";
+    vi.stubEnv("ACCOUNT_DELETION_SECRET", deletionSecret);
+    const { app, db: database, dispatch } = await setup();
+    await new AccountDeletionRepository(database.kysely, { secret: deletionSecret }).accept({ clerkUserId: "user_owner", appleTokens: [] }, false);
+    const response = await hire(app, { clientRequestId: "hire-ada-0001", employeeName: "Ada" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: { code: "provisioning_refused" } });
+    expect(await countFactoryComputers(database, "user_owner")).toBe(0);
+    expect(await database.executor.selectFrom("provisioning_jobs").selectAll().execute()).toEqual([]);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   // Fault: hostile names produce an invalid or colliding slot.
