@@ -40,6 +40,8 @@ export interface CustomerHostConfig {
   collaborationPairEnv?: string;
   /** Server-authoritative runtime marker for shared and owner-only PR Preview machines. */
   previewRuntimeEnv?: string;
+  /** Spec 2730: factory runtime token and relay secret lines; empty for non-factory machines. */
+  factoryEnv?: string;
   supportPublicKey?: string;
 }
 
@@ -88,6 +90,7 @@ export function renderCloudInitTemplate(template: string, input: CustomerHostCon
     collaborationDisabledEnv: '',
     collaborationPairEnv: '',
     previewRuntimeEnv: '',
+    factoryEnv: '',
   };
   return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, rawKey: string) => {
     const key = rawKey as keyof CustomerHostConfig;
@@ -108,7 +111,8 @@ export async function loadCustomerVpsCloudInitTemplate(
 }
 
 export function redactCloudInitSecrets(value: string, input: CustomerHostConfig): string {
-  let redacted = value;
+  // Optional and usually empty (never replaceAll('')); first, since it repeats a factory computer's auth token.
+  let redacted = input.factoryEnv ? value.replaceAll(input.factoryEnv, '[redacted]') : value;
   for (const key of SECRET_KEYS) {
     redacted = redacted.replaceAll(input[key], '[redacted]');
   }
