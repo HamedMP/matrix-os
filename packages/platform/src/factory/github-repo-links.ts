@@ -8,6 +8,7 @@
  */
 import { sql, type Kysely } from "kysely";
 import { FACTORY_GITHUB_LISTING_LIMITS, type FactoryGithubRepoLink } from "@matrix-os/contracts/factory";
+import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from "../account-deletion/admission.js";
 import type { PlatformDB } from "../db.js";
 import type { FactoryGithubSource } from "./config.js";
 
@@ -27,7 +28,9 @@ const iso = (value: Date | string) => (value instanceof Date ? value : new Date(
 export type FactoryRepoLinkOutcome =
   | { kind: "linked"; link: FactoryGithubRepoLink; duplicate: boolean }
   | { kind: "taken" }
-  | { kind: "limit" };
+  | { kind: "limit" }
+  /** The owner's account is being deleted; no new links. */
+  | { kind: "refused" };
 
 export interface FactoryGithubRepoLinkStore {
   /** The owner a repo is linked to (case-insensitive), for token minting and webhook routing. */
@@ -39,7 +42,8 @@ export interface FactoryGithubRepoLinkStore {
   seed(sources: readonly FactoryGithubSource[], now: Date): Promise<number>;
 }
 
-export function createFactoryGithubRepoLinkStore(db: PlatformDB): FactoryGithubRepoLinkStore {
+export function createFactoryGithubRepoLinkStore(db: PlatformDB, options: { env?: NodeJS.ProcessEnv } = {}): FactoryGithubRepoLinkStore {
+  const env = options.env ?? process.env;
   return {
     async findByRepo(repo) {
       await db.ready;
@@ -64,39 +68,14 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB): FactoryGithubR
     async link(input) {
       await db.ready;
       const repoKey = input.repo.toLowerCase();
-      return db.transaction(async (trx) => {
-        // Serializes one owner's links so the cap holds under concurrent requests.
-        await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`factory-repo-links:${input.ownerClerkUserId}`}, 0))`.execute(trx.executor);
-        const existing = await links(trx).selectFrom("factory_github_repo_links")
-          .select(["owner_clerk_user_id", "repo", "installation_id", "created_at"])
-          .where("repo_key", "=", repoKey).executeTakeFirst();
-        if (existing) {
-          if (existing.owner_clerk_user_id !== input.ownerClerkUserId) return { kind: "taken" as const };
-          // A reinstalled app answers with a new installation; keep the verified one so tokens work again.
-          if (Number(existing.installation_id) !== input.installationId) {
-            await links(trx).updateTable("factory_github_repo_links").set({ installation_id: input.installationId })
-              .where("owner_clerk_user_id", "=", input.ownerClerkUserId).where("repo_key", "=", repoKey).execute();
-          }
-          return {
-            kind: "linked" as const, duplicate: true,
-            link: { repo: existing.repo, installationId: input.installationId, createdAt: iso(existing.created_at) },
-          };
-        }
-        const count = await links(trx).selectFrom("factory_github_repo_links").select(sql<string>`count(*)`.as("count"))
-          .where("owner_clerk_user_id", "=", input.ownerClerkUserId).executeTakeFirst();
-        if (Number(count?.count ?? 0) >= FACTORY_GITHUB_LISTING_LIMITS.linkedRepos) return { kind: "limit" as const };
-        const inserted = await links(trx).insertInto("factory_github_repo_links").values({
-          owner_clerk_user_id: input.ownerClerkUserId, repo: input.repo, repo_key: repoKey, installation_id: input.installationId,
-          created_by: input.createdBy, created_at: input.now.toISOString(),
-        }).onConflict((oc) => oc.constraint("factory_github_repo_links_repo_key_unique").doNothing())
-          .returning(["repo", "installation_id", "created_at"]).executeTakeFirst();
-        // Another owner linked it between the read and the insert.
-        if (!inserted) return { kind: "taken" as const };
-        return {
-          kind: "linked" as const, duplicate: false,
-          link: { repo: inserted.repo, installationId: Number(inserted.installation_id), createdAt: iso(inserted.created_at) },
-        };
-      });
+      // Under the account-deletion owner fence: erasure waits for an admitted link and then removes it,
+      // and once deletion has started no new link is written (it would outlive the erasure).
+      try {
+        return await withAccountDeletionAdmission(db, input.ownerClerkUserId, (trx) => linkWithin(trx, input, repoKey), env);
+      } catch (error: unknown) {
+        if (error instanceof AccountDeletionAdmissionError) return { kind: "refused" };
+        throw error;
+      }
     },
 
     async unlink(ownerClerkUserId, repo) {
@@ -116,5 +95,42 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB): FactoryGithubR
       }))).onConflict((oc) => oc.doNothing()).returning("repo").execute();
       return rows.length;
     },
+  };
+}
+
+type LinkInput = Parameters<FactoryGithubRepoLinkStore["link"]>[0];
+
+/** Runs inside the owner's account-deletion admission transaction. */
+async function linkWithin(trx: PlatformDB, input: LinkInput, repoKey: string): Promise<FactoryRepoLinkOutcome> {
+  // Serializes one owner's links so the cap holds under concurrent requests.
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`factory-repo-links:${input.ownerClerkUserId}`}, 0))`.execute(trx.executor);
+  const existing = await links(trx).selectFrom("factory_github_repo_links")
+    .select(["owner_clerk_user_id", "repo", "installation_id", "created_at"])
+    .where("repo_key", "=", repoKey).executeTakeFirst();
+  if (existing) {
+    if (existing.owner_clerk_user_id !== input.ownerClerkUserId) return { kind: "taken" as const };
+    // A reinstalled app answers with a new installation; keep the verified one so tokens work again.
+    if (Number(existing.installation_id) !== input.installationId) {
+      await links(trx).updateTable("factory_github_repo_links").set({ installation_id: input.installationId })
+        .where("owner_clerk_user_id", "=", input.ownerClerkUserId).where("repo_key", "=", repoKey).execute();
+    }
+    return {
+      kind: "linked" as const, duplicate: true,
+      link: { repo: existing.repo, installationId: input.installationId, createdAt: iso(existing.created_at) },
+    };
+  }
+  const count = await links(trx).selectFrom("factory_github_repo_links").select(sql<string>`count(*)`.as("count"))
+    .where("owner_clerk_user_id", "=", input.ownerClerkUserId).executeTakeFirst();
+  if (Number(count?.count ?? 0) >= FACTORY_GITHUB_LISTING_LIMITS.linkedRepos) return { kind: "limit" as const };
+  const inserted = await links(trx).insertInto("factory_github_repo_links").values({
+    owner_clerk_user_id: input.ownerClerkUserId, repo: input.repo, repo_key: repoKey, installation_id: input.installationId,
+    created_by: input.createdBy, created_at: input.now.toISOString(),
+  }).onConflict((oc) => oc.constraint("factory_github_repo_links_repo_key_unique").doNothing())
+    .returning(["repo", "installation_id", "created_at"]).executeTakeFirst();
+  // Another owner linked it between the read and the insert.
+  if (!inserted) return { kind: "taken" as const };
+  return {
+    kind: "linked" as const, duplicate: false,
+    link: { repo: inserted.repo, installationId: Number(inserted.installation_id), createdAt: iso(inserted.created_at) },
   };
 }
