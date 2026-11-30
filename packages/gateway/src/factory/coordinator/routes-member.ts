@@ -9,7 +9,7 @@ import { streamSSE } from "hono/streaming";
 import {
   AnswerQuestionBodySchema, CreateFactoryTaskBodySchema, EmployeeParamsSchema, ListMessagesQuerySchema, ListRunsQuerySchema,
   MetricsQuerySchema, PostFactoryMessageBodySchema, QuestionParamsSchema, RunCommandBodySchema, RunParamsSchema, ThreadParamsSchema,
-  parseFactoryCommand,
+  FactoryError, parseFactoryCommand,
   type FactoryLiveEvent,
 } from "@matrix-os/contracts/factory";
 import type { RunRow, ThreadRow } from "../store/repository.js";
@@ -19,6 +19,7 @@ import {
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryCommands } from "./commands.js";
 import type { FactoryClaims } from "./claims.js";
+import { commandReplayKey, createCommandReplay } from "./command-replay.js";
 import { computeFactoryMetrics } from "./metrics.js";
 import { orderedStageRuns } from "./run-ops.js";
 import { body, caller, fail, limit, params, query } from "./routes-shared.js";
@@ -38,6 +39,7 @@ const KEEPALIVE_MS = 25_000;
 
 export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
   const { ctx, access, commands } = deps;
+  const commandReplay = createCommandReplay(ctx.now);
 
   async function canSee(c: Context, projectId: string): Promise<FactoryCaller> {
     const current = caller(c);
@@ -69,6 +71,11 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
 
   async function postMessage(c: Context, thread: ThreadRow, who: FactoryCaller) {
     const input = await body(c, PostFactoryMessageBodySchema);
+    // An answer must be for a question on this thread's run: access was checked for the thread, not the question.
+    if (input.questionId) {
+      const question = await ctx.store.getQuestion(input.questionId);
+      if (!question || thread.kind !== "run" || !thread.run_id || question.run_id !== thread.run_id) fail("not_found", 404);
+    }
     const sourceId = `ct:${who.userId}:${input.clientMessageId}`;
     if (ctx.threads.receiveMessage) {
       const received = await ctx.threads.receiveMessage({
@@ -176,8 +183,24 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
   app.post("/runs/:runId/commands", limit(), async (c) => {
     const { run, who } = await runFor(c);
     const input = await body(c, RunCommandBodySchema);
-    const result = await commands.applyCommand(run.id, input.command, { actor: who.actor, member: true, channel: "control_tower" });
-    return c.json({ run: toFactoryRun(result.run), reply: result.reply });
+    const key = commandReplayKey(who.userId, run.id, input.clientRequestId);
+    // Under the run lock a duplicate waits for the first attempt, then replays its result instead of acting again.
+    const outcome = await ctx.runLock(run.id, async () => {
+      const seen = commandReplay.get(key);
+      if (seen) return seen;
+      try {
+        const result = await commands.applyCommand(run.id, input.command, { actor: who.actor, member: true, channel: "control_tower" });
+        const recorded = { ok: true as const, body: { run: toFactoryRun(result.run), reply: result.reply } };
+        commandReplay.set(key, recorded);
+        return recorded;
+      } catch (error) {
+        // A refused command replays its refusal; server failures stay retryable.
+        if (error instanceof FactoryError && error.status < 500) commandReplay.set(key, { ok: false, code: error.code, status: error.status });
+        throw error;
+      }
+    });
+    if (!outcome.ok) fail(outcome.code, outcome.status);
+    return c.json(outcome.body as Record<string, unknown>);
   });
 
   app.post("/questions/:questionId/answer", limit(), async (c) => {
