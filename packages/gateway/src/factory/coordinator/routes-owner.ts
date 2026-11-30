@@ -1,27 +1,32 @@
 /**
  * Owner routes (spec 2730 "Auth matrix"): factory and role files with their
- * versions, and employees (hire registration, retire, pins). Members may list
- * employees; every other route here is owner-only. Mutations carry body limits.
+ * versions, and employees (hire registration, retire, pins). Project members
+ * may list employees; every other route here is owner-only. Mutations carry body limits.
  */
 import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
-  DiffQuerySchema, EmployeeParamsSchema, FactoryError, FactoryParamsSchema, HireEmployeeBodySchema, PinEmployeeRoleBodySchema,
+  DiffQuerySchema, EmployeeParamsSchema, EmployeeStatusMessageSchema, FactoryError, FactoryParamsSchema, HireEmployeeBodySchema, PinEmployeeRoleBodySchema,
   RestoreFactoryFileBodySchema, RetireEmployeeBodySchema, RoleParamsSchema, SaveDevGithubTokenBodySchema, SaveFactoryFileBodySchema,
-  type FactoryFileKind,
+  type FactoryFileKind, type FactoryRelayMessageOf,
 } from "@matrix-os/contracts/factory";
 import type { FactorySaveResult } from "../files/registry.js";
+import type { FactoryRelayResult } from "../relay/types.js";
 import type { EmployeeRow } from "../store/repository.js";
 import { toFactoryEmployee } from "../store/mappers.js";
 import type { CoordinatorContext } from "./context.js";
-import type { FactoryDevGithubTokenPort } from "./types.js";
-import { body, fail, limit, params, query, requireOwner } from "./routes-shared.js";
+import type { FactoryAccessPort, FactoryDevGithubTokenPort } from "./types.js";
+import { body, caller, fail, limit, params, query, requireOwner } from "./routes-shared.js";
 
 export interface OwnerRouteOptions {
   /** Local test mode: local employees may be registered (development only). */
   localMode: boolean;
   /** Local test mode: the setup notice saves the development GitHub token here. */
   devGithubToken?: FactoryDevGithubTokenPort | null;
+  /** Members with project access may list employees; others are refused. */
+  access: FactoryAccessPort;
+  /** The coordinator's `employee.status` handler, applied to the runner's reply to a hire's status request. */
+  employeeStatus(message: FactoryRelayMessageOf<"employee.status">, origin: { slot: string }): Promise<FactoryRelayResult>;
 }
 
 const DEV_TOKEN_BODY_BYTES = 4 * 1024;
@@ -103,6 +108,11 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
   }
 
   app.get("/employees", async (c) => {
+    const who = caller(c);
+    if (!who.owner) {
+      const projects = await options.access.projectIds(who);
+      if (projects !== "all" && projects.length === 0) fail("forbidden", 403);
+    }
     const rows = await ctx.store.listEmployees();
     const roles = await ctx.store.listEmployeeRoles(rows.map((row) => row.id));
     const employees = [];
@@ -130,7 +140,8 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
     if (!input.local && !input.runtimeSlot) fail("invalid_request", 400);
     const ids = hireIds(input.clientRequestId);
     const existing = await ctx.store.getEmployee(ids.id);
-    if (existing) return c.json({ employee: await employeeView(existing) });
+    // A retry finishes what an interrupted hire left undone: the direct thread and the status request.
+    if (existing) return c.json({ employee: await employeeView(await completeHire(existing)) });
     const roles: Array<{ roleId: string; roleVersion: number }> = [];
     for (const role of input.roles) {
       const served = await ctx.registry.getRole(role.roleId, role.roleVersion);
@@ -139,24 +150,51 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
     }
     let row: EmployeeRow;
     try {
-      row = await ctx.store.createEmployee({
-        id: ids.id, name: input.name, runtimeSlot: input.local ? ids.localSlot : input.runtimeSlot!, local: input.local,
-        accessSource: input.accessSource, status: input.local ? "ready" : "provisioning", roles,
+      // The employee and its direct thread commit together.
+      row = await ctx.store.transaction(async (store) => {
+        const created = await store.createEmployee({
+          id: ids.id, name: input.name, runtimeSlot: input.local ? ids.localSlot : input.runtimeSlot!, local: input.local,
+          accessSource: input.accessSource, status: input.local ? "ready" : "provisioning", roles,
+        });
+        await store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId: created.id });
+        return created;
       });
     } catch (error) {
       // A concurrent retry of the same hire created it first.
       const raced = error instanceof FactoryError ? await ctx.store.getEmployee(ids.id) : undefined;
       if (!raced) throw error;
-      row = raced;
+      return c.json({ employee: await employeeView(await completeHire(raced)) });
     }
-    await ctx.store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId: row.id });
-    if (!row.local) {
-      const result = await ctx.relay.send(row.runtime_slot, { type: "employee.status.request", employeeId: row.id }, { wake: true });
-      if (result.status >= 300) ctx.log(`new employee not reachable yet (${result.status})`);
-    }
+    row = await requestStatus(row);
     publishEmployee(row);
     return c.json({ employee: await employeeView(row) }, 201);
   });
+
+  /** Ask a remote employee for its status and apply the runner's reply (it answers in the response body). */
+  async function requestStatus(row: EmployeeRow): Promise<EmployeeRow> {
+    if (row.local || row.status !== "provisioning") return row;
+    const result = await ctx.relay.send(row.runtime_slot, { type: "employee.status.request", employeeId: row.id }, { wake: true });
+    if (result.status >= 300) {
+      ctx.log(`new employee not reachable yet (${result.status})`);
+      return row;
+    }
+    const reply = EmployeeStatusMessageSchema.safeParse(result.body);
+    if (!reply.success || reply.data.employeeId !== row.id || reply.data.slot !== row.runtime_slot) {
+      if (result.body !== undefined) ctx.log("new employee sent an unexpected status reply");
+      return row;
+    }
+    const applied = await options.employeeStatus(reply.data, { slot: row.runtime_slot });
+    if (applied.status >= 300) ctx.log(`new employee status not applied (${applied.status})`);
+    return (await ctx.store.getEmployee(row.id)) ?? row;
+  }
+
+  async function completeHire(row: EmployeeRow): Promise<EmployeeRow> {
+    if (row.retired_at) return row;
+    if (!(await ctx.store.threadForEmployee(row.id))) {
+      await ctx.store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId: row.id });
+    }
+    return requestStatus(row);
+  }
 
   app.post("/employees/:employeeId/retire", limit(), async (c) => {
     requireOwner(c);
