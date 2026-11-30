@@ -17,6 +17,8 @@ import type { FactoryCard } from "./types.js";
 /** Employee states that may take work (a busy one is refused by the one-active-stage index). */
 const WORKING_STATES = new Set(["ready", "busy"]);
 const PRIOR_BYTES = 30 * 1024;
+/** Serialized dispatch budget: the relay limit less room for the platform's handling. */
+const DISPATCH_BYTES = FACTORY_LIMITS.relayBodyBytes - 1024;
 
 export type DispatchKind = "implement" | "review" | "checks";
 
@@ -107,6 +109,51 @@ export function relayCard(card: FactoryCard | null, run: RunRow): FactoryRelayMe
   };
 }
 
+type StageDispatch = FactoryRelayMessageOf<"stage.dispatch">;
+
+function dispatchBytes(message: StageDispatch): number {
+  return utf8Bytes(JSON.stringify(message));
+}
+
+/** The newest digest lines that fit `maxBytes`. */
+function newestLines(digest: string, maxBytes: number): string {
+  const lines = digest.split("\n");
+  const kept: string[] = [];
+  let size = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const bytes = utf8Bytes(lines[index]!) + 1;
+    if (size + bytes > maxBytes) break;
+    kept.unshift(lines[index]!);
+    size += bytes;
+  }
+  return kept.join("\n");
+}
+
+/**
+ * Fit the optional context into the relay limit after the required fields:
+ * each field is bounded on its own, but a full role, card description and
+ * thread digest together can pass 64 KiB. The older thread messages go first,
+ * then prior results, then the end of the card description.
+ */
+export function fitDispatch(message: StageDispatch): StageDispatch {
+  let fitted = message;
+  const over = () => dispatchBytes(fitted) - DISPATCH_BYTES;
+  for (let pass = 0; pass < 4 && over() > 0 && fitted.threadDigest.length > 0; pass += 1) {
+    fitted = { ...fitted, threadDigest: newestLines(fitted.threadDigest, Math.max(0, utf8Bytes(fitted.threadDigest) - over())) };
+  }
+  for (let pass = 0; pass < 4 && over() > 0; pass += 1) {
+    const priorBytes = utf8Bytes(JSON.stringify(fitted.prior));
+    const budget = priorBytes - over() - 128;
+    fitted = { ...fitted, prior: budget > 256 ? bounded(fitted.prior as Record<string, unknown>, budget) : { truncated: true } };
+    if (budget <= 256) break;
+  }
+  for (let pass = 0; pass < 4 && over() > 0 && fitted.card.description.length > 0; pass += 1) {
+    const budget = Math.max(0, utf8Bytes(fitted.card.description) - over() - 16);
+    fitted = { ...fitted, card: { ...fitted.card, description: budget > 0 ? truncateBytes(fitted.card.description, budget) : "" } };
+  }
+  return fitted;
+}
+
 /** Build the dispatch for a stage run; null when its role or definition can no longer be served. */
 export async function buildStageDispatch(
   ctx: CoordinatorContext,
@@ -136,7 +183,7 @@ export async function buildStageDispatch(
   const prior = await priorFor(ctx, run, stageRun, def);
   const reviewRound = kind === "review" ? Number((prior as { round?: number }).round ?? 1) : undefined;
   const runUrl = ctx.runUrl(run.id);
-  return {
+  return fitDispatch({
     type: "stage.dispatch", stageRunId: stageRun.id, runId: run.id, threadId: thread.id, employeeId: employee.id,
     factoryId: def.id, factoryVersion: run.factory_version, stageId: stageRun.stage_id, stageKind: kind, attempt: stageRun.attempt,
     role, harness, model, accessSource: employee.access_source as "matrix_ai" | "own_login", repo: def.repo, baseRef: def.baseRef,
@@ -147,5 +194,5 @@ export async function buildStageDispatch(
       ...(kind === "implement" ? { pr: def.pr } : {}),
       ...(runUrl ? { runUrl } : {}),
     },
-  };
+  });
 }
