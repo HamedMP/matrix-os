@@ -13,6 +13,8 @@
 import { sql, type Kysely } from "kysely";
 import { estimateUsageUsd, type UsageEvent } from "@matrix-os/contracts/ai-usage";
 import type { AccessSource, CostBasis, FactoryHarness } from "@matrix-os/contracts/factory";
+import { canonicalHistoryEvent, type CanonicalHistoryRow } from "../../ai-usage/history-repository.js";
+import { canonicalHistoryQuery } from "../../ai-usage/history-normalization.js";
 
 const MAX_WINDOW_EVENTS = 20_000;
 
@@ -21,22 +23,36 @@ export interface FactoryUsageSource {
   between(from: Date, to: Date): Promise<UsageEvent[]>;
 }
 
-/** The timestamp-window query over the usage history, owner-filtered and deduplicated like the history reports. */
+/**
+ * The timestamp-window query over the usage history, owner-filtered and deduplicated like the history reports.
+ * Codex cumulative records overlap its response records; whole sessions go through the history's overlap removal
+ * (`canonicalHistoryQuery`) so a cumulative record's baseline is its real predecessor, then the window is applied.
+ */
 export function createUsageHistoryWindow(options: { db: Kysely<any>; ownerId: string }): FactoryUsageSource {
   return {
     async between(from, to) {
-      const rows = await options.db
+      const [start, end] = [from.toISOString(), to.toISOString()];
+      const sessions = options.db.selectFrom("ai_usage_observations").select(sql<string>`event->>'session'`.as("session"))
+        .where("owner_id", "=", options.ownerId)
+        .where(sql<string>`event->>'timestamp'`, ">=", start).where(sql<string>`event->>'timestamp'`, "<", end);
+      const canonical = options.db
         .selectFrom("ai_usage_observations")
         .select(["event_id", "event"])
         .distinctOn("event_id")
         .where("owner_id", "=", options.ownerId)
-        .where(sql<string>`event->>'timestamp'`, ">=", from.toISOString())
-        .where(sql<string>`event->>'timestamp'`, "<", to.toISOString())
+        .where(sql<boolean>`((event->>'timestamp' >= ${start} AND event->>'timestamp' < ${end}) OR event->>'session' IN (${sessions}))`)
         .orderBy("event_id")
         .orderBy(sql`(event->>'output')::bigint`, "desc")
-        .limit(MAX_WINDOW_EVENTS)
-        .execute();
-      return rows.map((row: { event: UsageEvent }) => row.event);
+        .orderBy(sql`(event->>'input')::bigint`, "desc")
+        .orderBy(sql`event->>'timestamp'`, "asc");
+      const { rows } = await sql<CanonicalHistoryRow>`SELECT * FROM (${canonicalHistoryQuery(canonical)}) AS h
+        WHERE h.event->>'timestamp' >= ${start} AND h.event->>'timestamp' < ${end} LIMIT ${MAX_WINDOW_EVENTS}`.execute(options.db);
+      const events: UsageEvent[] = [];
+      for (const row of rows) {
+        const event = canonicalHistoryEvent(row);
+        if (event && event !== "issue") events.push(event);
+      }
+      return events;
     },
   };
 }

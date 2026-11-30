@@ -138,6 +138,8 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   const monitor = startStageMonitor({
     terminal: deps.terminal, ref,
     maxTurns: input.budgets.maxTurns, stallMinutes: input.budgets.stallMinutes, maxStageMinutes: input.budgets.maxStageMinutes,
+    // A reattached stage keeps its original deadline instead of a fresh time budget.
+    ...(input.reattach && input.startedAt ? { startedAt: input.startedAt.getTime() } : {}),
     ...deps.monitorOptions,
   });
   const queue = createStageMessageQueue({
@@ -169,7 +171,9 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     if (outcome.kind === "failed" && outcome.code === "budget_exceeded") {
       await deps.terminal.interrupt(ref).catch((error: unknown) => { log(`interrupt failed: ${error instanceof Error ? error.name : "unknown"}`); });
     }
-    if (outcome.kind === "done" || outcome.code === "cancelled") {
+    // Every final outcome ends the tab, so no agent keeps working in a worktree a retry may reset.
+    // Only the shutdown handoff (`runner_restarted`) leaves it running for the next start to reattach.
+    if (outcome.kind === "done" || outcome.code !== "runner_restarted") {
       await deps.terminal.terminate(ref).catch((error: unknown) => { log(`tab end failed: ${error instanceof Error ? error.name : "unknown"}`); });
     }
     return outcome;
