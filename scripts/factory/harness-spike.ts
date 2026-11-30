@@ -27,9 +27,7 @@ function flag(name: string): string | undefined {
 
 async function main(): Promise<void> {
   const harness = flag("harness") as FactoryHarness | undefined;
-  if (!harness || !(FACTORY_HARNESSES as readonly string[]).includes(harness)) {
-    throw new Error(`Pass --harness ${FACTORY_HARNESSES.join("|")}`);
-  }
+  if (!harness || !(FACTORY_HARNESSES as readonly string[]).includes(harness)) throw new Error(`Pass --harness ${FACTORY_HARNESSES.join("|")}`);
   const mode = (flag("mode") ?? "interactive") as FactoryCommandMode;
   if (mode !== "full_auto" && mode !== "interactive") throw new Error("Pass --mode full_auto|interactive");
   const home = process.env.MATRIX_HOME || process.env.HOME || homedir();
@@ -39,12 +37,8 @@ async function main(): Promise<void> {
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
   async function call(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
-    const response = await fetch(`${base}${path}`, {
-      method: init.method ?? "GET",
-      headers,
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(70_000),
-    });
+    const body = init.body !== undefined ? { body: JSON.stringify(init.body) } : {};
+    const response = await fetch(`${base}${path}`, { method: init.method ?? "GET", headers, ...body, signal: AbortSignal.timeout(70_000) });
     if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path} returned ${response.status}`);
     return response.json();
   }
@@ -52,25 +46,17 @@ async function main(): Promise<void> {
 
   const spikePort: HarnessSpikePort = {
     async start(name, firstTask) {
-      const result = await call("/agents/run", {
-        method: "POST",
-        body: { name: `spike ${name}`, cwd: "", argv: buildHarnessArgv(name, flag("model") ?? null, mode), task: firstTask, noParent: true },
-      }) as { ref: { workspaceId: string; tabId: string }; firstMessage?: { sent: boolean } };
+      const body = { name: `spike ${name}`, cwd: "", argv: buildHarnessArgv(name, flag("model") ?? null, mode), task: firstTask, noParent: true };
+      const result = await call("/agents/run", { method: "POST", body }) as { ref: { workspaceId: string; tabId: string }; firstMessage?: { sent: boolean } };
       return { ref: result.ref, firstMessageSent: result.firstMessage?.sent === true };
     },
     async status(ref): Promise<FactoryTabStatus> {
       const facts = await call(tabPath(ref)) as { state: string; agentStatus?: FactoryTabStatus };
       return facts.state === "finished" ? "exited" : facts.agentStatus ?? "unknown";
     },
-    async screen(ref) {
-      return (await call(`${tabPath(ref)}/read?lines=60`) as { screen: string; history: string }).screen;
-    },
-    async send(ref, text) {
-      await call(`${tabPath(ref)}/send`, { method: "POST", body: { text } });
-    },
-    async stop(ref) {
-      await call(`${tabPath(ref)}/interrupt`, { method: "POST", body: {} });
-    },
+    async screen(ref) { return (await call(`${tabPath(ref)}/read?lines=60`) as { screen: string; history: string }).screen; },
+    async send(ref, text) { await call(`${tabPath(ref)}/send`, { method: "POST", body: { text } }); },
+    async stop(ref) { await call(`${tabPath(ref)}/interrupt`, { method: "POST", body: {} }); },
   };
 
   const observation = await runHarnessSpike({ port: spikePort, harness, log: (line) => console.log(`[spike] ${line}`) });

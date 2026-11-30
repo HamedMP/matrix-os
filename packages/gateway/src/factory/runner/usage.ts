@@ -10,13 +10,17 @@
  * tokens would cost on the API, not money spent); OpenCode and Pi → `unknown`
  * until their collectors exist, and any unpriced event makes the stage `unknown`.
  */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { estimateUsageUsd, type UsageEvent } from "@matrix-os/contracts/ai-usage";
-import type { AccessSource, CostBasis, FactoryHarness } from "@matrix-os/contracts/factory";
+import { UsageTotalsSchema, type AccessSource, type CostBasis, type FactoryHarness } from "@matrix-os/contracts/factory";
 import { canonicalHistoryEvent, type CanonicalHistoryRow } from "../../ai-usage/history-repository.js";
 import { canonicalHistoryQuery } from "../../ai-usage/history-normalization.js";
+import { writePrivateFile } from "./stage-inputs.js";
 
 const MAX_WINDOW_EVENTS = 20_000;
+const REPORTED_FILE = "usage-reported.json";
 
 export interface FactoryUsageSource {
   /** Usage events whose timestamp is in [from, to). */
@@ -88,30 +92,41 @@ export function summarizeUsage(events: readonly UsageEvent[], basis: CostBasis):
   return report;
 }
 
+/** The usage a stage already queued, saved in its folder so a reattached stage reports only what is new. */
+export async function readReportedUsage(stageDir: string): Promise<UsageReport | null> {
+  try {
+    const parsed = UsageTotalsSchema.safeParse(JSON.parse(await readFile(join(stageDir, REPORTED_FILE), "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch (error: unknown) {
+    if ((error as { code?: unknown }).code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+export const saveReportedUsage = (stageDir: string, total: UsageReport) => writePrivateFile(join(stageDir, REPORTED_FILE), JSON.stringify(total));
+
 /** Reports the usage added since the previous report, so the coordinator can sum deltas. */
 export function createStageUsageMeter(options: {
   source: FactoryUsageSource | null;
   startedAt: Date;
   accessSource: AccessSource;
   harness: FactoryHarness | null;
+  reported?: UsageReport | null; // what a reattached stage's earlier reports already queued
 }) {
   const basis = costBasisFor(options.accessSource, options.harness);
-  let reported: UsageReport = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: basis };
+  let reported: UsageReport = options.reported ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: basis };
   return {
-    /** The total so far (for budgets) and the delta since the last call (for the `usage` event). */
-    async sample(now: Date): Promise<{ total: UsageReport; delta: UsageReport | null }> {
+    /** The total so far and the delta since the last report; with `report`, the baseline moves only after it queued the delta. */
+    async sample(now: Date, report?: (delta: UsageReport, total: UsageReport) => Promise<void>): Promise<{ total: UsageReport; delta: UsageReport | null }> {
       if (!options.source || options.harness === "opencode" || options.harness === "pi") return { total: reported, delta: null };
       const total = summarizeUsage(await options.source.between(options.startedAt, now), basis);
+      const less = (key: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens") => Math.max(0, total[key] - reported[key]);
       const delta: UsageReport = {
-        inputTokens: Math.max(0, total.inputTokens - reported.inputTokens),
-        outputTokens: Math.max(0, total.outputTokens - reported.outputTokens),
-        cacheReadTokens: Math.max(0, total.cacheReadTokens - reported.cacheReadTokens),
-        cacheWriteTokens: Math.max(0, total.cacheWriteTokens - reported.cacheWriteTokens),
-        costUsd: Math.max(0, Math.round((total.costUsd - reported.costUsd) * 1e6) / 1e6),
-        costBasis: total.costBasis,
+        inputTokens: less("inputTokens"), outputTokens: less("outputTokens"), cacheReadTokens: less("cacheReadTokens"), cacheWriteTokens: less("cacheWriteTokens"),
+        costUsd: Math.max(0, Math.round((total.costUsd - reported.costUsd) * 1e6) / 1e6), costBasis: total.costBasis,
       };
-      reported = total;
       const empty = delta.inputTokens + delta.outputTokens + delta.cacheReadTokens + delta.cacheWriteTokens === 0 && delta.costUsd === 0;
+      if (!empty) await report?.(delta, total);
+      reported = total;
       return { total, delta: empty ? null : delta };
     },
   };
