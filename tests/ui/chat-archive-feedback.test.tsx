@@ -11,6 +11,18 @@ beforeEach(() => {
 afterEach(cleanup);
 const notice = { label: "Archived 2 chats in Design", chats: [{chatId:"chat_a"},{chatId:"chat_b"}] };
 
+it.each(["ctrlKey", "metaKey"])("confirms archive Undo while an archive selection checkbox has focus (%s)", modifier => {
+  const onUndo = vi.fn();
+  render(<div data-chat-notification-host><ChatArchiveFeedback notice={notice} onUndo={onUndo}/>
+    <input type="checkbox" aria-label="Select archived chat"/>
+  </div>);
+  const checkbox = screen.getByRole("checkbox", { name: "Select archived chat" });
+  checkbox.focus();
+  expect(fireEvent.keyDown(checkbox, { key: "z", [modifier]: true })).toBe(false);
+  expect(screen.getByRole("dialog", { name: "Undo archive?" })).toBeTruthy();
+  expect(onUndo).not.toHaveBeenCalled();
+});
+
 it.each(["input", "textarea", "contenteditable", "terminal", "editor", "modal", "menu", "another window"])("preserves %s keyboard ownership", target => {
   const onUndo = vi.fn();
   const {container} = render(<>

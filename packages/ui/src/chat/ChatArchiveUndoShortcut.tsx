@@ -5,7 +5,7 @@ import type { ChatArchiveNotice } from "./ChatArchiveFeedback.js";
 import { ChatWindowPortal } from "./ChatWindowPortal.js";
 import { CHAT_ARCHIVE_UNDO_REQUEST } from "../chat-archive-shortcut.js";
 
-const EDITOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .monaco-editor, .cm-editor, .xterm';
+const EDITOR = 'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .monaco-editor, .cm-editor, .xterm';
 
 function acceptsUndo(event: KeyboardEvent, anchor: HTMLElement | null) {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.shiftKey || event.altKey

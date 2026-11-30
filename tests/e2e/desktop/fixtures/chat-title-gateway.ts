@@ -19,14 +19,15 @@ export async function startChatTitleGateway(options: { initialTitle?: string; ar
     createdAt: "2026-09-15T00:00:00.000Z", updatedAt: "2026-09-15T00:00:00.000Z",
   } });
   const server = createServer(async (req, res) => {
-    const path = new URL(req.url!, base.url).pathname;
+    const url = new URL(req.url!, base.url);
+    const path = url.pathname;
     const json = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     // History rows require a verified ordinary Chat binding; unknown identities stay hidden.
     if (path === "/api/chat-agents") return json(ChatAgentListResponseSchema.parse({ enabled: true, agents: [] }));
     if ([TITLE_CHAT_ID, "chat_short", "chat_failed"].some(id => path === `/api/chats/${id}/bot`)) {
       return json(BotDirectChatResponseSchema.parse({ agentId: null }));
     }
-    if (path === "/api/chats") return json({ items: options.archiveFeedback ? (lifecycle === "active" ? [record()] : []) : [record(),
+    if (path === "/api/chats") return json({ items: options.archiveFeedback ? (lifecycle === (url.searchParams.get("lifecycle") ?? "active") ? [record()] : []) : [record(),
       { chat: { ...record().chat, id: "chat_short", title: SHORT_CHAT_TITLE } },
       { chat: { ...record().chat, id: "chat_failed", title: FAILED_CHAT_TITLE, attention: "failed",
           userState: { pinned: true, muted: false, readThroughSeq: 0 } },

@@ -63,6 +63,8 @@ it("keeps feedback inside a floating Chat window and confirms native Undo before
   expect(Math.abs(windowBox!.x + windowBox!.width - toastBox!.x - toastBox!.width - 16)).toBeLessThan(3);
   expect(Math.abs(windowBox!.y + windowBox!.height - toastBox!.y - toastBox!.height - 16)).toBeLessThan(3);
   await page.screenshot({ path: join(evidence, "electron-archive-toast.png") });
+  await page.getByRole("button", { name: "Archived", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select Archive feedback", exact: true }).check();
   const shortcut = process.platform === "darwin" ? "Meta+z" : "Control+z";
   await page.keyboard.press(shortcut);
   const dialog = page.getByRole("dialog", { name: "Undo archive?", exact: true });
@@ -74,5 +76,7 @@ it("keeps feedback inside a floating Chat window and confirms native Undo before
   await page.keyboard.press(shortcut);
   await dialog.getByRole("button", { name: "Undo archive", exact: true }).click();
   await expect.poll(() => gateway.getLifecycle()).toBe("active");
+  await page.getByRole("toolbar", { name: "Archive selection", exact: true }).waitFor({ state: "hidden" });
+  await page.getByRole("checkbox", { name: "Select Archive feedback", exact: true }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Archive feedback", exact: true }).waitFor();
 });
