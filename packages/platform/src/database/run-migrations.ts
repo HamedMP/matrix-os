@@ -15,6 +15,7 @@ import { migrateAiFundedPricing } from './funded-pricing-review-migration.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision.js';
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
+import { FACTORY_PLATFORM_MIGRATION_REVISION, FACTORY_PLATFORM_MIGRATION_SCOPE, migratePlatformFactorySchema } from '../factory/database.js';
 
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
@@ -42,5 +43,9 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   // Keep its core marker intact while independently ensuring our channel schema.
   await runPlatformMigration(db, migrateWhatsApp, {
     scope: 'whatsapp', revision: WHATSAPP_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
+  // Spec 2730: the `factory` provisioning class and hire request records (no factory data lives here).
+  await runPlatformMigration(db, migratePlatformFactorySchema, {
+    scope: FACTORY_PLATFORM_MIGRATION_SCOPE, revision: FACTORY_PLATFORM_MIGRATION_REVISION, deadlockAttempts: 12,
   });
 }

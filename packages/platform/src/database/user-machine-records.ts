@@ -18,7 +18,8 @@ import { parseStringArray } from './json.js';
 
 /** Extracted verbatim from packages/platform/src/db.ts (S01 / T007): user machine and provider deletion row mappers. */
 
-export const UserMachineProvisioningClassSchema = z.enum(['customer', 'preview', 'private-preview']);
+// 'factory' rows are employee computers (spec 2730); reading them must never fail the owner's routing.
+export const UserMachineProvisioningClassSchema = z.enum(['customer', 'preview', 'private-preview', 'factory']);
 
 export type UserMachineProvisioningClass = z.infer<typeof UserMachineProvisioningClassSchema>;
 
