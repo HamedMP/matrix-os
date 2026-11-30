@@ -50,6 +50,10 @@ if [[ "${MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED:-false}" != "true" ]]; then
   echo "Funded upstream preference requires the funded AI control plane." >&2
   exit 1
 fi
+if [[ "$target" == "production" && "${POSTHOG_SERVER_FLAGS_ENABLED:-false}" != "true" ]]; then
+  echo "Funded upstream preference requires production PostHog server flags." >&2
+  exit 1
+fi
 
 canonical_bedrock_models="$(jq -ce '
   select(type == "array" and length >= 1 and length <= 8)
@@ -79,6 +83,8 @@ fi
 
 suffix=""
 if [[ "$target" == "preview" ]]; then suffix="-preview"; fi
+posthog_flag_secret="posthog-feature-flags-secure-api-key${suffix}"
+posthog_project_secret="posthog-project-token${suffix}"
 if [[ "$mode" == "verify-revision" ]]; then
   owner_secret="ai-funded-upstream-preference-owner-ids${suffix}"
   selection_secret="ai-funded-upstream-selection-secret${suffix}"
@@ -86,7 +92,9 @@ if [[ "$mode" == "verify-revision" ]]; then
     --arg models "$canonical_bedrock_models" \
     --arg valid_through "$AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH" \
     --arg owner_secret "$owner_secret" \
-    --arg selection_secret "$selection_secret" '
+    --arg selection_secret "$selection_secret" \
+    --arg flag_secret "$posthog_flag_secret" \
+    --arg project_secret "$posthog_project_secret" '
       [.spec.containers[0].env[]?] as $env
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["true"])
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS") | .value] == [$models])
@@ -95,6 +103,10 @@ if [[ "$mode" == "verify-revision" ]]; then
              | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($owner_secret + ":latest")])
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_SELECTION_SECRET")
              | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($selection_secret + ":latest")])
+      and ([$env[] | select(.name == "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY")
+             | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($flag_secret + ":latest")])
+      and ([$env[] | select(.name == "POSTHOG_PROJECT_TOKEN")
+             | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($project_secret + ":latest")])
     ' <<< "$revision_json" >/dev/null; then
     echo "Deployed funded upstream preference contract is missing or incorrect." >&2
     exit 1
@@ -104,3 +116,7 @@ fi
 
 printf ',AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS=ai-funded-upstream-preference-owner-ids%s:latest,AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret%s:latest' \
   "$suffix" "$suffix"
+if [[ "$target" == "preview" ]]; then
+  printf ',POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=%s:latest,POSTHOG_PROJECT_TOKEN=%s:latest' \
+    "$posthog_flag_secret" "$posthog_project_secret"
+fi

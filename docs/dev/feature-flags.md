@@ -70,6 +70,12 @@ new Bedrock requests without a deployment. Missing keys and unknown values
 keep Cloudflare active. Enable the flag for eligible owners in each deployment
 where the Bedrock capability is installed.
 
+Production requires `POSTHOG_SERVER_FLAGS_ENABLED=true` when the Bedrock
+capability is enabled. Preview uses `posthog-feature-flags-secure-api-key-preview`
+and `posthog-project-token-preview` from its own PostHog project. The Preview
+runtime service account needs access to those two Secret Manager entries. The
+deployment checks the references on the tagged revision before reporting success.
+
 ## Free tier flags (ENG-520)
 
 | Flag | Gates | Flag known | Cold start / missing | No key configured |

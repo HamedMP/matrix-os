@@ -68,6 +68,7 @@ describe("funded upstream preference deployment", () => {
     const validThrough = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
     const environment = {
       PATH: process.env.PATH,
+      POSTHOG_SERVER_FLAGS_ENABLED: "true",
       MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "true",
       AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "true",
       AI_FUNDED_BEDROCK_MODEL_IDS: '["claude-sonnet-5"]',
@@ -86,12 +87,18 @@ describe("funded upstream preference deployment", () => {
       'AI_FUNDED_BEDROCK_MODEL_IDS=["claude-sonnet-5"]',
       `AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=${validThrough}`,
     ]);
-    expect(run("secret-bindings", "preview").stdout).toContain(
+    const previewSecrets = run("secret-bindings", "preview").stdout.split(",");
+    expect(previewSecrets).toEqual([
+      "",
       "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS=ai-funded-upstream-preference-owner-ids-preview:latest",
-    );
+      "AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret-preview:latest",
+      "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=posthog-feature-flags-secure-api-key-preview:latest",
+      "POSTHOG_PROJECT_TOKEN=posthog-project-token-preview:latest",
+    ]);
     expect(run("secret-bindings", "production").stdout).toContain(
       "AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest",
     );
+    expect(run("env-bindings", "production", { POSTHOG_SERVER_FLAGS_ENABLED: "false" }).status).not.toBe(0);
 
     expect(run("env-bindings", "preview", { AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false" }).stdout)
       .toBe("|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=false");
@@ -105,6 +112,8 @@ describe("funded upstream preference deployment", () => {
         { name: "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH", value: validThrough },
         { name: "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-preference-owner-ids-preview", key: "latest" } } },
         { name: "AI_FUNDED_UPSTREAM_SELECTION_SECRET", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-selection-secret-preview", key: "latest" } } },
+        { name: "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY", valueFrom: { secretKeyRef: { name: "posthog-feature-flags-secure-api-key-preview", key: "latest" } } },
+        { name: "POSTHOG_PROJECT_TOKEN", valueFrom: { secretKeyRef: { name: "posthog-project-token-preview", key: "latest" } } },
       ] }] },
     });
     const verify = (target: string, revision: string, extra: Record<string, string> = {}) => spawnSync(
@@ -118,6 +127,12 @@ describe("funded upstream preference deployment", () => {
     );
     const verified = verify("preview", enabledRevision);
     expect(verified.status, verified.stderr).toBe(0);
+    const productionRevision = enabledRevision.replaceAll('-preview"', '"');
+    expect(verify("production", productionRevision).status).toBe(0);
+    expect(verify("preview", enabledRevision.replace("POSTHOG_PROJECT_TOKEN", "UNRELATED_TOKEN")).status).not.toBe(0);
+    expect(verify("preview", enabledRevision.replace(
+      "posthog-feature-flags-secure-api-key-preview", "posthog-feature-flags-secure-api-key",
+    )).status).not.toBe(0);
 
     const wrongSecret = enabledRevision.replace(
       "ai-funded-upstream-selection-secret-preview",
