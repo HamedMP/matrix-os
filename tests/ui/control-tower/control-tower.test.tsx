@@ -144,11 +144,12 @@ describe("ControlTower", () => {
     expect(name.className).toContain("matrix-input");
     fireEvent.change(name, { target: { value: "Kai" } });
     fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Access source" }), { key: "Enter" });
-    fireEvent.keyDown(within(dialog).getByRole("option", { name: "Matrix AI credits" }), { key: "Enter" }); // a modal <dialog> makes menus outside it inert
+    expect(within(dialog).getByRole("option", { name: /Matrix AI credits/ }).getAttribute("aria-disabled")).toBe("true"); // the platform refuses matrix_ai hires (ENG-622)
+    fireEvent.keyDown(within(dialog).getByRole("option", { name: /Own Claude/ }), { key: "Enter" }); // a modal <dialog> makes menus outside it inert
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Engineer/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Hire" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
-    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "matrix_ai" }));
+    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "own_login" }));
     openTab("Employees");
     expect(await screen.findByRole("button", { name: /^Kai/ })).toBeTruthy();
   });
