@@ -2,8 +2,7 @@
  * Always listening (spec 2730): board change signals schedule a reconcile soon
  * (debounced), and a tick runs every `listen.reconcileSeconds` (the smallest of
  * the served factories, 10 s to 5 min). Each tick: expire questions, re-probe
- * employees still provisioning, reconcile
- * active runs with their cards and budgets, resend undelivered answers, repair idle runs, resend due
+ * employees still provisioning, reconcile active runs with their cards and budgets, resend undelivered answers, repair idle runs, resend due
  * dispatch retries, dispatch queued stages, then claim eligible cards. Ship gates are polled every 2 minutes.
  * Ticks never overlap; timers are cleared on stop.
  */
@@ -76,13 +75,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
 
   async function tickOnce(): Promise<void> {
     await expireQuestions();
-    if (deps.probeProvisioning) {
-      try {
-        await deps.probeProvisioning();
-      } catch (error) {
-        ctx.log("employee status probes failed", error);
-      }
-    }
+    await deps.probeProvisioning?.().catch((error: unknown) => ctx.log("employee status probes failed", error));
     for (const run of await ctx.store.listActiveRuns()) {
       try {
         await ctx.runLock(run.id, async () => {
