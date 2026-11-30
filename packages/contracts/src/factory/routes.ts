@@ -81,6 +81,8 @@ export const SaveFactoryFileBodySchema = z.strictObject({
 export const RestoreFactoryFileBodySchema = z.strictObject({
   version: z.number().int().min(1),
   message: z.string().trim().min(1).max(FACTORY_FILE_LIMITS.versionMessage).optional(),
+  /** Optimistic concurrency: the latest version the owner saw; a newer save answers 409. */
+  baseVersion: z.number().int().min(1).optional(),
 });
 export const SaveFactoryFileResponseSchema = z.strictObject({
   version: z.number().int().min(1),
