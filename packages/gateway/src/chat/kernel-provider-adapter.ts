@@ -1,7 +1,7 @@
 import { isRetiredMatrixSdkInstance, matrixSdkRetirementError } from "./matrix-sdk-retirement.js";
 import { isKernelResultFailureText } from "@matrix-os/contracts";
 import { z } from "zod/v4";
-import type { KernelEvent, ProjectTaskKernelBinding } from "@matrix-os/kernel";
+import type { FactoryKernelBinding, KernelEvent, ProjectTaskKernelBinding } from "@matrix-os/kernel";
 import type { Dispatcher } from "../dispatcher.js";
 import { KernelCredentialAccessSourceIdSchema } from "../kernel-credentials.js";
 import { KernelEffortSchema, KernelModelSchema } from "../kernel-settings.js";
@@ -49,9 +49,16 @@ export type KernelProjectTaskBindings = (input: {
   projectSlug?: string;
 }) => Promise<ProjectTaskKernelBinding | null>;
 
+/** The factory designer binding of a kernel run on the main computer (spec 2730); null keeps the factory tools off. */
+export type KernelFactoryBindings = (input: {
+  owner: CanonicalProviderRunInput["owner"];
+  chatId: string;
+}) => Promise<FactoryKernelBinding | null>;
+
 export function createKernelChatProviderAdapter(options: {
   dispatcher: Pick<Dispatcher, "dispatch">;
   projectTasks?: KernelProjectTaskBindings;
+  factory?: KernelFactoryBindings;
 }): CanonicalChatProviderAdapter<KernelChatState> {
   if (!options.dispatcher) throw new Error("Kernel dispatcher is required");
 
@@ -158,7 +165,18 @@ export function createKernelChatProviderAdapter(options: {
       }
     };
 
-    void projectTasks().then((projectTaskBinding) => options.dispatcher.dispatch(
+    const factory = async (): Promise<FactoryKernelBinding | undefined> => {
+      if (!options.factory || input.sharedScopeId) return undefined;
+      try {
+        return await options.factory({ owner: input.owner, chatId: input.chatId }) ?? undefined;
+      } catch (error: unknown) {
+        // The run still works; it only lacks the factory tools.
+        console.warn("[chat/kernel] factory binding unavailable:", error instanceof Error ? error.name : "UnknownError");
+        return undefined;
+      }
+    };
+
+    void Promise.all([projectTasks(), factory()]).then(([projectTaskBinding, factoryBinding]) => options.dispatcher.dispatch(
       input.prompt,
       resumeState?.sessionId,
       onEvent,
@@ -174,6 +192,7 @@ export function createKernelChatProviderAdapter(options: {
         ...(effort ? { effort } : {}),
         ...(input.executionRoot ? { workingDirectory: input.executionRoot } : {}),
         ...(projectTaskBinding ? { projectTasks: projectTaskBinding } : {}),
+        ...(factoryBinding ? { factory: factoryBinding } : {}),
       },
     )).then(() => {
       if (!terminal) {
