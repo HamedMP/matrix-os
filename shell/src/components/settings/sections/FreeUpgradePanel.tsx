@@ -31,6 +31,15 @@ async function requestUpgrade(path: string, signal: AbortSignal, body?: object):
   return response.json();
 }
 
+function checkoutUrl(body: unknown): string {
+  if (typeof body !== "object" || body === null || !("url" in body) || typeof body.url !== "string") {
+    throw new Error("Missing Checkout URL");
+  }
+  const url = new URL(body.url);
+  if (url.origin !== "https://checkout.stripe.com") throw new Error("Invalid Checkout URL");
+  return url.href;
+}
+
 export function FreeUpgradePanel({ free, onCheckoutNavigate, returnPath, onComplete }: {
   free: boolean;
   onCheckoutNavigate?: (url: string) => void;
@@ -80,9 +89,8 @@ export function FreeUpgradePanel({ free, onCheckoutNavigate, returnPath, onCompl
       setQuote(FreeUpgradeQuoteSchema.parse(body));
     } catch (cause: unknown) {
       setError(upgradeErrorMessage(cause));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   }
 
   async function checkout() {
@@ -94,18 +102,14 @@ export function FreeUpgradePanel({ free, onCheckoutNavigate, returnPath, onCompl
         mode: "upgrade", upgradeId: quote.upgradeId, planSlug: quote.quote.planSlug,
         regionSlug: quote.quote.regionSlug, returnPath,
       });
-      if (typeof body !== "object" || body === null || !("url" in body) || typeof body.url !== "string") {
-        throw new Error("Missing Checkout URL");
-      }
-      const url = new URL(body.url);
-      if (url.origin !== "https://checkout.stripe.com") throw new Error("Invalid Checkout URL");
-      if (onCheckoutNavigate) onCheckoutNavigate(url.href);
-      else window.location.assign(url.href);
+      const url = checkoutUrl(body);
+      if (onCheckoutNavigate) onCheckoutNavigate(url);
+      else window.location.assign(url);
     } catch (cause: unknown) {
+      setQuote(null);
       setError(upgradeErrorMessage(cause));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   }
 
   if (!message && !free) return null;

@@ -36,6 +36,7 @@ export function FreeUpgradeWebRows() {
       else setQuote(await requestMobileUpgrade.hold(getToken, plan, region));
     } catch (cause: unknown) {
       console.warn("[mobile] Free upgrade request failed", cause instanceof Error ? cause.name : typeof cause);
+      if (quote) setQuote(null);
       setError(true);
     } finally {
       setPending(false);
