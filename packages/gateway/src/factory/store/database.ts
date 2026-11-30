@@ -268,6 +268,34 @@ async function migrateFactoryV3(trx: Transaction<FactoryDatabase>): Promise<void
   )`).execute(trx);
 }
 
+/** Employee identity (title, bio, signature style, avatar) and manual GitHub/Linear person links. */
+async function migrateFactoryV4(trx: Transaction<FactoryDatabase>): Promise<void> {
+  for (const statement of [
+    `ALTER TABLE factory_employees ADD COLUMN title TEXT CHECK (char_length(title) BETWEEN 1 AND 60)`,
+    `ALTER TABLE factory_employees ADD COLUMN bio TEXT CHECK (char_length(bio) BETWEEN 1 AND 280)`,
+    `ALTER TABLE factory_employees ADD COLUMN signature_style TEXT NOT NULL DEFAULT 'name_role' CHECK (signature_style IN ('name_role', 'name_title', 'name'))`,
+    `ALTER TABLE factory_employees ADD COLUMN avatar_type TEXT CHECK (avatar_type IN ('png', 'jpeg', 'webp'))`,
+    `ALTER TABLE factory_employees ADD COLUMN avatar_etag TEXT CHECK (avatar_etag ~ '^[a-f0-9]{32}$')`,
+    `ALTER TABLE factory_employees ADD COLUMN avatar_public_url TEXT CHECK (char_length(avatar_public_url) <= 500 AND avatar_public_url ~ '^https://')`,
+    `ALTER TABLE factory_employees ADD CONSTRAINT factory_employees_avatar_pair CHECK ((avatar_type IS NULL) = (avatar_etag IS NULL) AND (avatar_public_url IS NULL OR avatar_type IS NOT NULL))`,
+    `CREATE TABLE factory_person_links (
+      user_id TEXT PRIMARY KEY CHECK (user_id ~ '^user_[A-Za-z0-9_-]{1,123}$'),
+      github_login TEXT CHECK (github_login ~ '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'),
+      github_permission TEXT CHECK (github_permission IN ('admin', 'maintain', 'write', 'triage', 'read', 'none')),
+      github_writer BOOLEAN NOT NULL DEFAULT false,
+      github_verified_at TIMESTAMPTZ,
+      linear_organization_id TEXT CHECK (char_length(linear_organization_id) BETWEEN 1 AND 128),
+      linear_user_id TEXT CHECK (linear_user_id ~ '^[A-Za-z0-9_-]{1,128}$'),
+      linear_display_name TEXT CHECK (char_length(linear_display_name) <= 120),
+      updated_by TEXT NOT NULL CHECK (char_length(updated_by) BETWEEN 1 AND 200),
+      updated_at TIMESTAMPTZ NOT NULL,
+      CHECK ((linear_user_id IS NULL) = (linear_organization_id IS NULL))
+    )`,
+    `CREATE UNIQUE INDEX idx_factory_person_links_github ON factory_person_links(lower(github_login)) WHERE github_login IS NOT NULL`,
+    `CREATE UNIQUE INDEX idx_factory_person_links_linear ON factory_person_links(linear_organization_id, linear_user_id) WHERE linear_user_id IS NOT NULL`,
+  ]) await sql.raw(statement).execute(trx);
+}
+
 export interface FactoryMigration {
   readonly version: number;
   readonly name: string;
@@ -279,6 +307,7 @@ export const FACTORY_MIGRATIONS: readonly FactoryMigration[] = [
   { version: 1, name: "factory_core", up: migrateFactoryV1 },
   { version: 2, name: "factory_dispatch_retries", up: migrateFactoryV2 },
   { version: 3, name: "factory_slack_card_origins", up: migrateFactoryV3 },
+  { version: 4, name: "factory_identity_links", up: migrateFactoryV4 },
 ];
 
 export class FactorySchemaError extends Error {
