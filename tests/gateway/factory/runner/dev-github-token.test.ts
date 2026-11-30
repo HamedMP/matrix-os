@@ -7,14 +7,11 @@ import {
   DEV_GITHUB_TOKEN_FILE, createDevGithubTokenStore,
 } from "../../../../packages/gateway/src/factory/runner/dev-github-token.js";
 import { createFactoryGithubTokens } from "../../../../packages/gateway/src/factory/runner/github-api.js";
-
 const TOKEN = `github_pat_${"A".repeat(22)}_${"b".repeat(59)}`;
 const OTHER = `github_pat_${"C".repeat(22)}_${"d".repeat(59)}`;
-
 let home: string;
 let logs: string[];
 const log = (message: string) => { logs.push(message); };
-
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "factory-dev-token-"));
   logs = [];
@@ -28,7 +25,6 @@ describe("development GitHub token owner file", () => {
       expect(FactoryDevGithubTokenSchema.safeParse(bad).success).toBe(false);
     }
   });
-
   // Fault detected: the pasted token was world-readable, or lost on restart.
   it("saves the token owner-only at ~/system/factory/dev-github-token and reads it back after a restart", async () => {
     const store = createDevGithubTokenStore({ homePath: home, envToken: null, log });
@@ -52,7 +48,6 @@ describe("development GitHub token owner file", () => {
     await store.save(TOKEN);
     expect(store.current()).toBe(TOKEN);
   });
-
   // Fault detected: a planted symlink, a loose file mode or junk content became the token (or crashed startup).
   it("ignores a symlinked, group-readable or malformed file without logging its content", async () => {
     await mkdir(join(home, "system", "factory"), { recursive: true });
@@ -83,7 +78,6 @@ describe("development GitHub token owner file", () => {
     await expect(store.save("ghp_short")).rejects.toMatchObject({ code: "invalid_request" });
     await expect(stat(join(home, DEV_GITHUB_TOKEN_FILE))).rejects.toMatchObject({ code: "ENOENT" });
   });
-
   // Fault detected: a token pasted after startup never reached the runners, or a missing token minted "".
   it("feeds the token cache live and fails github_unavailable while no token is set", async () => {
     const store = createDevGithubTokenStore({ homePath: home, envToken: null, log });
