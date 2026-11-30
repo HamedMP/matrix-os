@@ -13,7 +13,6 @@ describe("classifyMergedOutcome", () => {
     ], opened, app)).toBe("merged_clean");
     expect(classifyMergedOutcome([], opened, app)).toBe("merged_clean");
   });
-
   // Fault detected: a person's fix-up commit before merge was counted as a clean factory merge.
   it("is merged_rework when anyone else committed after the PR opened, or the author is unknown", () => {
     expect(classifyMergedOutcome([{ authorLogin: "nima", committedAt: "2026-11-29T10:05:00.000Z" }], opened, app)).toBe("merged_rework");
@@ -45,7 +44,6 @@ describe("coordinator restart", () => {
     expect((await fx.store.getStageRun(implement.stageRunId))?.status).toBe("running");
     await restarted.stop();
   });
-
   // Fault detected: a stage that finished just before a crash left the run stuck, or advanced twice.
   it("advances a run whose last stage finished before the crash, exactly once", async () => {
     await fx.card("task_crash");
@@ -62,7 +60,6 @@ describe("coordinator restart", () => {
     expect(reviews).toHaveLength(1);
     await restarted.stop();
   });
-
   it("reconciles unfinished runs against their cards on start", async () => {
     await fx.card("task_gone");
     await fx.coordinator.tick();
@@ -72,7 +69,6 @@ describe("coordinator restart", () => {
     expect((await fx.store.listRuns({ taskId: "task_gone" })).rows[0]).toMatchObject({ status: "cancelled" });
     await restarted.stop();
   });
-
   it("starts a claimed run that never got its first stage", async () => {
     await fx.card("task_claimed");
     const card = (await fx.tasks.getTask({ ownerId: "user_owner", projectId: "proj_demo" }, "task_claimed"))!;
