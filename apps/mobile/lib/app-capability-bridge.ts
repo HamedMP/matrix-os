@@ -1,7 +1,9 @@
+import { MAX_WHITEBOARD_DRAFT_BYTES, WhiteboardDraftRequestSchema, type WhiteboardDraftRequest } from "@matrix-os/contracts/whiteboard-drafts";
 import { AppAiInputSchema, AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, appRuntimeSlugFromIdentity, appCapabilityReplyBytes } from "@matrix-os/contracts";
 import { appRuntimeNavigation } from "./app-runtime-navigation";
 
 const MAX_BYTES = MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES;
+const MAX_DRAFT_FRAME_BYTES = MAX_WHITEBOARD_DRAFT_BYTES * 2 + 8192;
 const TIMEOUT_MS = 35_000;
 // Matches the gateway and Electron app database name contract.
 const SAFE_DATABASE_TABLE = /^[a-z][a-z0-9_-]{0,62}$/;
@@ -30,12 +32,15 @@ function requestFor(app: string, kind: unknown, input: unknown): { path: string;
 /** A broker is scoped to one launch; navigation/unmount destroys every pending request. */
 export function createMobileAppCapabilityBroker(options: {
   app: string; runtimeUrl: string; runtimeSlug?: string; launchId: string; request: MobileAppBridgeRequest; reply: (script: string) => void;
+  whiteboardDraftRequest?: (input: WhiteboardDraftRequest) => Promise<unknown>;
 }) {
   AppIdentitySchema.parse(options.app);
   const routeApp = new URL(options.runtimeUrl).pathname.match(/\/apps\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/)?.[1];
   // Explicit aliases come only from the authenticated native catalog/session flow.
   const runtimeSlug = options.runtimeSlug ?? appRuntimeSlugFromIdentity(options.app);
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(runtimeSlug) || routeApp !== runtimeSlug || appRuntimeNavigation(options.runtimeUrl, options.runtimeUrl) !== "internal") throw new Error("App launch unavailable");
+  const drafts = options.app === "whiteboard" && runtimeSlug === "whiteboard" ? options.whiteboardDraftRequest : undefined;
+  const maxFrameBytes = drafts ? MAX_DRAFT_FRAME_BYTES : MAX_BYTES;
   const pending = new Map<number, AbortController>();
   let active = true;
   let documentId: string | null = null;
@@ -51,16 +56,21 @@ export function createMobileAppCapabilityBroker(options: {
     resetDocument();
   }
   async function receive(data: string, sourceUrl: string): Promise<void> {
-    if (!active || typeof data !== "string" || data.length > MAX_BYTES || appRuntimeNavigation(options.runtimeUrl, sourceUrl) !== "internal") return;
+    if (!active || typeof data !== "string" || data.length > maxFrameBytes || appRuntimeNavigation(options.runtimeUrl, sourceUrl) !== "internal") return;
     let frame: Record<string, unknown>;
+    let frameBytes: number;
     try {
-      if (bytes(data) > MAX_BYTES) return;
+      frameBytes = bytes(data);
+      if (frameBytes > maxFrameBytes) return;
       frame = JSON.parse(data);
     } catch (error) {
       console.warn("[mobile-app-bridge] invalid frame", error instanceof Error ? error.name : "UnknownError");
       return;
     }
-    if (!frame || frame.launchId !== options.launchId || (frame.kind !== "db" && bytes(data) > MAX_APP_CAPABILITY_BYTES)) return;
+    if (!frame || frame.launchId !== options.launchId) return;
+    const frameLimit = frame.kind === "whiteboard-draft" && drafts
+      ? MAX_DRAFT_FRAME_BYTES : frame.kind === "db" ? MAX_BYTES : MAX_APP_CAPABILITY_BYTES;
+    if (frameBytes > frameLimit) return;
     if (frame.type === "matrix:app-ready" && typeof frame.documentId === "string" && /^[a-z0-9]{1,64}$/.test(frame.documentId)) {
       resetDocument();
       documentId = frame.documentId;
@@ -81,6 +91,13 @@ export function createMobileAppCapabilityBroker(options: {
     pending.set(id, controller);
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
+      if (frame.kind === "whiteboard-draft" && drafts) {
+        const input = WhiteboardDraftRequestSchema.parse(frame.input);
+        if (input.action === "put" && bytes(input.draft.payload) > MAX_WHITEBOARD_DRAFT_BYTES) throw new Error("Draft is too large");
+        const body = await drafts(input);
+        if (!controller.signal.aborted) send({ ok: true, body });
+        return;
+      }
       const { path, init } = requestFor(options.app, frame.kind, frame.input);
       if (path === "/api/bridge/query" && (typeof init.body !== "string" || bytes(init.body) > MAX_APP_DATABASE_REQUEST_BYTES)) throw new Error("Invalid app request");
       const aborted = new Promise<never>((_resolve, reject) => {
@@ -119,7 +136,7 @@ export function createMobileAppCapabilityBroker(options: {
 }
 
 /** Installed before app scripts; only request metadata enters the page. */
-export function buildMobileAppBridgeScript(app: string, launchId: string): string {
+export function buildMobileAppBridgeScript(app: string, launchId: string, whiteboardDrafts = false): string {
   return `(function(){
     if(window.top && window.top!==window)return;
     var app=${JSON.stringify(app)}, launch=${JSON.stringify(launchId)}, documentId=Math.random().toString(36).slice(2)+Date.now().toString(36), pending={}, count=0, seq=0, subscriptions=[];
@@ -128,7 +145,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
     function onChange(table,callback){if(typeof table!=="string"||!${SAFE_DATABASE_TABLE}.test(table)||typeof callback!=="function")throw new Error("Invalid database subscription");var item={table:table,callback:callback};subscriptions.push(item);if(subscriptions.length>64)subscriptions.shift();return function(){var index=subscriptions.indexOf(item);if(index>=0)subscriptions.splice(index,1);};}
     function call(kind,input){return new Promise(function(resolve,reject){
       var id=++seq, text=JSON.stringify({type:"matrix:app-request",launchId:launch,documentId:documentId,id:id,kind:kind,input:input});
-      var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:${MAX_APP_CAPABILITY_BYTES};
+      var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:kind==="whiteboard-draft"?${MAX_DRAFT_FRAME_BYTES}:${MAX_APP_CAPABILITY_BYTES};
       if(count>=32||utf8Bytes(text)>maximum||(kind==="db"&&utf8Bytes(JSON.stringify(Object.assign({},input,{app:app})))>${MAX_APP_DATABASE_REQUEST_BYTES})){reject(new Error("App request unavailable"));return;}
       var timer=setTimeout(function(){delete pending[id];count--;reject(new Error("App request unavailable"));},35000);
       pending[id]={resolve:resolve,reject:reject,timer:timer};count++;
@@ -138,6 +155,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
     window.addEventListener("pagehide",function(){Object.keys(pending).forEach(function(id){var item=pending[id];clearTimeout(item.timer);item.reject(new Error("App request unavailable"));});pending={};count=0;subscriptions=[];});
     window.ReactNativeWebView.postMessage(JSON.stringify({type:"matrix:app-ready",launchId:launch,documentId:documentId}));
     window.MatrixOS={app:{name:${JSON.stringify(app)}},
+      ${whiteboardDrafts && app === "whiteboard" ? 'whiteboardDrafts:{request:function(input){return call("whiteboard-draft",input);}},' : ""}
       capabilities:function(){return call("capability",{kind:"capabilities"});},
       integrations:function(){return call("capability",{kind:"integrations.list"}).then(function(d){return d.services||[];});},
       describeService:function(service){return call("capability",{kind:"integrations.describe",service:service});},

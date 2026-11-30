@@ -17,7 +17,7 @@
 
 - [ ] T008 [US3] Verify editable board round trips and selection, SVG, and clipboard exports in `home/apps/whiteboard/src/BoardEditor.tsx`.
 - [ ] T009 [US3] Verify save retry, concurrent writers, and recovered copies in `home/apps/whiteboard/src/use-board-workspace.ts`.
-- [ ] T010 [US3] Design and implement host-backed per-board draft recovery for reload and disconnect.
+- [x] T010 [US3] Implement host-backed per-board draft recovery. Verify reload and reconnect using the signed browser fixture and verify the native bridge contracts.
 
 ## Board sharing
 
@@ -28,7 +28,7 @@
 ## Qualification
 
 - [ ] T014 Run the Matrix PR checks and collect per-surface live evidence.
-- [ ] T015 Open the separate documentation PR from the corresponding `FinnaAI/matrix-os-site` worktree.
+- [x] T015 Open the separate documentation PR from the corresponding `FinnaAI/matrix-os-site` worktree.
 
 ## GitHub review structure
 

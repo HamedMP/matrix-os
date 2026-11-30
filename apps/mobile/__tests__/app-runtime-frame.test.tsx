@@ -1,3 +1,4 @@
+import { createMobileAppCapabilityBroker } from "@/lib/app-capability-bridge";
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking } from "react-native";
@@ -186,4 +187,23 @@ it("binds an arbitrary nested catalog identity and runtime slug to the real nati
   expect(request).toHaveBeenCalledWith("/api/bridge/capabilities", expect.objectContaining({ body: JSON.stringify({ app: "tools/timer", input: { kind: "integrations.list" } }) }));
   unmount();
   await act(async () => { await Promise.resolve(); });
+});
+
+it("binds a local Whiteboard draft to the registered mobile document", async () => {
+  const runtimeUrl = "https://app.matrix-os.com/apps/whiteboard/?session=fixture";
+  const request = jest.fn<Promise<Response>, [string, RequestInit]>();
+  const whiteboardDraftRequest = jest.fn(async () => ({ drafts: [] }));
+  const reply = jest.fn();
+  const broker = createMobileAppCapabilityBroker({
+    app: "whiteboard", runtimeUrl, launchId: "launch", request, reply, whiteboardDraftRequest,
+  });
+  await broker.receive(JSON.stringify({ type: "matrix:app-ready", launchId: "launch", documentId: "doc" }), runtimeUrl);
+  const message = { type: "matrix:app-request", launchId: "launch", documentId: "doc", id: 1, kind: "whiteboard-draft", input: { action: "list" } };
+  await broker.receive(JSON.stringify(message), "https://app.matrix-os.com/apps/notes/");
+  expect(whiteboardDraftRequest).not.toHaveBeenCalled();
+  await broker.receive(JSON.stringify(message), runtimeUrl);
+  expect(whiteboardDraftRequest).toHaveBeenCalledWith({ action: "list" });
+  expect(request).not.toHaveBeenCalled();
+  expect(reply).toHaveBeenCalledWith(expect.stringContaining('"drafts":[]'));
+  broker.dispose();
 });

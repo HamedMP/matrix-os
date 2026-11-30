@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { KyselyPGlite } from "kysely-pglite";
 import { chromium, type Browser } from "playwright";
-import { build } from "vite";
+import { build, type Rollup } from "vite";
 import { expect, it } from "vitest";
 import { createAppDb } from "../../packages/gateway/src/app-db";
 import { createQueryEngine } from "../../packages/gateway/src/app-db-query";
@@ -24,13 +24,21 @@ const contentTypes: Record<string, string> = {
 
 function hostPage(app: string): string {
   const srcDoc = app.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-  return `<!doctype html><style>body{margin:0}iframe{width:100vw;height:100vh;border:0}</style><script>
+  return `<!doctype html><style>body{margin:0}iframe{width:100vw;height:100vh;border:0}</style><script type="module">
+    import { requestWhiteboardDraft, whiteboardDraftScope } from "/device-draft-store.js";
+    const scope = whiteboardDraftScope("user_whiteboard_fixture", location.origin + "/vm/fixture");
+    const draftRequest = (input) => requestWhiteboardDraft(indexedDB, scope, input);
+    window.requestFixtureWhiteboardDraft = draftRequest;
     window.addEventListener("message", async (event) => {
       if (event.source !== document.querySelector("iframe")?.contentWindow || event.data?.type !== "os:bridge-fetch") return;
       const port = event.ports[0];
       const {url,init} = event.data.payload;
-      if (url !== "/api/bridge/query") return;
+      if (url !== "/api/bridge/query" && url !== "/api/bridge/whiteboard-drafts") return;
       try {
+        if (url === "/api/bridge/whiteboard-drafts") {
+          port.postMessage({ok:true, body:await draftRequest(JSON.parse(init.body))});
+          return;
+        }
         const response = await fetch(url, init);
         port.postMessage({ok:response.ok, body:await response.json()});
       } catch (cause) {
@@ -43,7 +51,7 @@ function hostPage(app: string): string {
   </script><iframe title="Whiteboard" sandbox="${APP_IFRAME_SANDBOX}" srcdoc="${srcDoc}"></iframe>`;
 }
 
-it("pastes and annotates a screenshot through the signed Whiteboard, then round-trips the image", async () => {
+it("recovers an offline screenshot from device storage and round-trips it through the signed Whiteboard", async () => {
   const artifact = await mkdtemp(join(tmpdir(), "matrix-whiteboard-test-"));
   const instance = await KyselyPGlite.create();
   const { db, kysely } = createAppDb({ dialect: instance.dialect });
@@ -52,6 +60,15 @@ it("pastes and annotates a screenshot through the signed Whiteboard, then round-
   try {
     browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
     await build({ root: resolve("home/apps/whiteboard"), logLevel: "silent", build: { outDir: artifact } });
+    const bundledStore = await build({
+      configFile: false, logLevel: "silent",
+      build: {
+        write: false,
+        lib: { entry: resolve("shell/src/lib/whiteboard-draft-store.ts"), formats: ["es"] },
+      },
+    });
+    const storeChunk = (bundledStore as Rollup.RollupOutput[])[0].output[0];
+    if (storeChunk.type !== "chunk") throw new Error("Device draft fixture did not build");
     await db.bootstrap();
     const registry = createAppRegistry(db, kysely);
     const manifest = JSON.parse(await readFile("home/apps/whiteboard/matrix.json", "utf8"));
@@ -81,14 +98,19 @@ it("pastes and annotates a screenshot through the signed Whiteboard, then round-
 
     const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1320, height: 860 } });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    let gatewayCanSave = false;
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (url.pathname === "/host") return route.fulfill({ contentType: "text/html", body: host });
+      if (url.pathname === "/device-draft-store.js") return route.fulfill({ contentType: "application/javascript", body: storeChunk.code });
       if (url.pathname === "/api/bridge/query") {
         const request = prepareAppBridgeFetch("whiteboard", url.pathname, {
           method: route.request().method(), body: route.request().postData(),
         });
+        if (!gatewayCanSave && JSON.parse(String(request.init.body)).action === "saveWhiteboardScene") {
+          return route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"offline fixture"}' });
+        }
         const response = await gateway.request(request.url, request.init);
         return route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
       }
@@ -129,12 +151,26 @@ it("pastes and annotates a screenshot through the signed Whiteboard, then round-
     });
     await canvas.click({ position: { x: 360, y: 300 } });
     await page.keyboard.press("Control+v");
+    await frame.getByText("Saved on this device", { exact: true }).waitFor();
+    const [beforeRetry] = await engine.find("whiteboard", "scenes");
+    expect(beforeRetry.doc).toMatchObject({ version: 1, elements: [] });
+    await page.reload();
+    await frame.getByRole("button", { name: "Imported sketches", exact: true }).click();
+    await frame.getByRole("button", { name: "Recover Imported sketches", exact: true }).click();
+    await frame.getByText("Saved on this device", { exact: true }).waitFor();
+    gatewayCanSave = true;
+    await frame.getByRole("button", { name: "Retry save", exact: true }).click();
     await frame.getByText("Saved", { exact: true }).waitFor();
+    await expect.poll(() => page.evaluate(() => {
+      const host = window as Window & { requestFixtureWhiteboardDraft(input: unknown): Promise<unknown> };
+      return host.requestFixtureWhiteboardDraft({ action: "list" });
+    })).toEqual({ drafts: [] });
 
     const [asset] = await engine.find("whiteboard", "assets");
     const [board] = await engine.find("whiteboard", "scenes");
     expect(board.doc).toMatchObject({ version: 2, elements: [{ type: "image", fileId: asset.file_id }] });
     expect(asset.data_url).toMatch(/^data:image\/png;base64,/);
+    await canvas.click({ position: { x: 580, y: 325 } });
     await page.keyboard.press("r");
     const bounds = await canvas.boundingBox();
     expect(bounds).not.toBeNull();

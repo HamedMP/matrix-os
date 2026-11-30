@@ -1,6 +1,9 @@
 import { z } from "zod/v4";
 import { MAX_APP_DATABASE_REQUEST_BYTES } from "@matrix-os/contracts";
 
+export const NATIVE_APP_WHITEBOARD_DRAFT_CHANNEL = "native-app:whiteboard-draft";
+export const NATIVE_APP_WHITEBOARD_DRAFT_ARG = "--matrix-whiteboard-drafts";
+
 export const NATIVE_APP_QUERY_CHANNEL = "native-app:query";
 export const MAX_NATIVE_APP_QUERY_BYTES = MAX_APP_DATABASE_REQUEST_BYTES;
 const MAX_NATIVE_APP_SUBSCRIPTIONS = 64;

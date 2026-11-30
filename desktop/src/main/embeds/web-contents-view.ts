@@ -1,3 +1,4 @@
+import { NATIVE_APP_WHITEBOARD_DRAFT_ARG } from "../../shared/native-app-bridge";
 // Electron WebContentsView adapter implementing EmbedViewLike. Each embed runs
 // in its own isolated partition. Hosted-shell views have no preload/IPC
 // exposure; app views may receive the narrow app-scoped preload. Navigation
@@ -122,6 +123,8 @@ export function createWebContentsView(options: {
         preload: options.appBridge.preloadPath,
         additionalArguments: [
           "--matrix-app-bridge",
+          ...(options.appBridge.appIdentity === "whiteboard" && options.appBridge.routeSlug === "whiteboard"
+            ? [NATIVE_APP_WHITEBOARD_DRAFT_ARG] : []),
           ...(options.appBridge.participant ? [`--matrix-app-participant=${encodeURIComponent(JSON.stringify(options.appBridge.participant))}`] : []),
           ...(nativeBrowserProduct(options.appBridge.appIdentity, options.appBridge.routeSlug) ? [NATIVE_APP_BROWSER_BRIDGE_ARG] : []),
           ...(isNativeAppActivityIdentity(options.appBridge.appIdentity, options.appBridge.routeSlug)

@@ -27,6 +27,8 @@ import {
   type ThemeVars,
 } from "@/lib/os-bridge";
 import { getGatewayUrl } from "@/lib/gateway";
+import { WHITEBOARD_DRAFT_PATH } from "@matrix-os/contracts/whiteboard-drafts";
+import { parseWhiteboardDraftBridgePayload, requestWhiteboardDraft, whiteboardDraftScope } from "@/lib/whiteboard-draft-store";
 import { openAppSession } from "@/lib/app-session";
 import { capturePostHogEvent } from "@/lib/posthog-client";
 import { createCoalescedBridgeDataHandler, type BridgeDataRequest } from "@/lib/app-data-write-queue";
@@ -231,6 +233,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   const ownerParticipant = useOwnerCollaborationParticipant();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
   const appName = appIdentityFromPath(path);
+  const actorId = ownerParticipant?.actorId;
   const slug = extractSlug(path);
   const notifyOwnerCollaborationChanged = useCallback(() => {
     try {
@@ -372,7 +375,25 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (pending.size >= 32) { port.postMessage({ ok: false, error: "App request unavailable" }); port.close(); return; }
         const controller = new AbortController();
         pending.set(port, controller);
-        void handleBridgeFetch(appName, data.payload, port, controller.signal).finally(() => pending.delete(port));
+        if (data.payload?.url === WHITEBOARD_DRAFT_PATH && appName === "whiteboard") {
+          void (async () => {
+            try {
+              const scope = whiteboardDraftScope(actorId, getGatewayUrl());
+              if (!scope) throw new Error("Draft owner unavailable");
+              const input: unknown = JSON.parse(parseWhiteboardDraftBridgePayload(data.payload));
+              const body = await requestWhiteboardDraft(window.indexedDB, scope, input);
+              if (!controller.signal.aborted) port.postMessage({ ok: true, body });
+            } catch (cause: unknown) {
+              console.warn("[whiteboard] draft request unavailable", cause instanceof Error ? cause.name : "UnknownError");
+              if (!controller.signal.aborted) port.postMessage({ ok: false });
+            } finally {
+              pending.delete(port);
+              port.close();
+            }
+          })();
+        } else {
+          void handleBridgeFetch(appName, data.payload, port, controller.signal).finally(() => pending.delete(port));
+        }
         return;
       }
       if (
@@ -405,7 +426,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       for (const controller of launches) controller.abort();
       launches.clear();
     };
-  }, [send, sessionId, onOpenApp, appName, path, refreshKey]);
+  }, [send, sessionId, onOpenApp, appName, actorId, path, refreshKey]);
 
   // Forward data:change events to iframe for auto-update
   useEffect(() => {

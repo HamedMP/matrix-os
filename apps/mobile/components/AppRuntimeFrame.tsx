@@ -15,12 +15,13 @@ interface AppRuntimeFrameProps {
   /** Verified against the authenticated owner catalog before creating this session. */
   runtimeSlug?: string;
   requestAppBridge?: MobileAppBridgeRequest;
+  whiteboardDraftScope?: string;
   /** Host-reviewed web destinations only; this does not grant payment permission. */
   canOpenExternalUrl?: (url: string) => boolean;
 }
 
 export default function AppRuntimeFrame(props: AppRuntimeFrameProps) {
-  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, props.requestAppBridge]);
+  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, props.requestAppBridge, props.whiteboardDraftScope]);
   // Android does not consult onShouldStartLoadWithRequest for the first load.
   if (appRuntimeNavigation(props.url, props.url) !== "internal") {
     return <AppRuntimeUnavailable title={props.title} />;
@@ -29,24 +30,29 @@ export default function AppRuntimeFrame(props: AppRuntimeFrameProps) {
   return <AppRuntimeFrameContent key={launchId} {...props} launchId={launchId} />;
 }
 
-function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, launchId }: AppRuntimeFrameProps & { launchId: string }) {
+function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, whiteboardDraftScope, launchId }: AppRuntimeFrameProps & { launchId: string }) {
   const [linkBlocked, setLinkBlocked] = useState(false);
   // react-native-webview 14 defaults the class's extra-props parameter to
   // `undefined`, which would leave every prop typed `never` through the ref.
   const webViewRef = useRef<WebView<object>>(null);
   const brokerRef = useRef<ReturnType<typeof createMobileAppCapabilityBroker> | null>(null);
-  const bootstrap = app && requestAppBridge ? buildMobileAppBridgeScript(app, launchId) : undefined;
+  const bootstrap = app && requestAppBridge
+    ? buildMobileAppBridgeScript(app, launchId, Boolean(whiteboardDraftScope)) : undefined;
   useEffect(() => {
     if (!app || !requestAppBridge) return;
     try {
       const broker = createMobileAppCapabilityBroker({ app, runtimeSlug, runtimeUrl: url, launchId, request: requestAppBridge,
+        whiteboardDraftRequest: whiteboardDraftScope && app === "whiteboard" ? async (input) => {
+          const { requestMobileWhiteboardDraft } = await import("@/lib/whiteboard-draft-store");
+          return requestMobileWhiteboardDraft(whiteboardDraftScope, input);
+        } : undefined,
         reply: (script) => webViewRef.current?.injectJavaScript(script) });
       brokerRef.current = broker;
       return () => { broker.dispose(); brokerRef.current = null; };
     } catch (error) {
       console.warn("[mobile] app bridge unavailable", error instanceof Error ? error.name : "UnknownError");
     }
-  }, [app, runtimeSlug, requestAppBridge, url, launchId]);
+  }, [app, runtimeSlug, requestAppBridge, url, launchId, whiteboardDraftScope]);
 
   const shouldStartLoad = useCallback(
     (request: { url?: string; isTopFrame?: boolean }) => {

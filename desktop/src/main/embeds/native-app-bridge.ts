@@ -1,3 +1,4 @@
+import { WhiteboardDraftRequestSchema, type WhiteboardDraftRequest } from "@matrix-os/contracts/whiteboard-drafts";
 import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, CollaborationSafeErrorCodeSchema, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_RESPONSE_CHUNKS, AppAiInputSchema, AppCapabilityInputSchema, type AppCapabilityInput, type AppAiInput } from "@matrix-os/contracts";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
@@ -9,6 +10,7 @@ import { NATIVE_APP_OPEN_CHANNEL, NativeAppOpenRequestSchema, NativeAppOpenTarge
 import { NATIVE_APP_OPEN_CHAT_CHANNEL, NativeAppOpenChatRequestSchema, type NativeAppOpenChatRequest } from "../../shared/native-app-chat";
 import {
   NATIVE_APP_QUERY_CHANNEL,
+  NATIVE_APP_WHITEBOARD_DRAFT_CHANNEL,
   NativeAppQuerySchema,
   type NativeAppQuery,
 } from "../../shared/native-app-bridge";
@@ -76,6 +78,7 @@ interface NativeAppBridgeOptions {
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
   request: (slug: string, query: NativeAppQuery) => Promise<unknown>;
+  whiteboardDraftRequest?: (request: WhiteboardDraftRequest) => Promise<unknown>;
   collaborationRequest?: (slug: string, request: NativeAppCollaborationRequest) => Promise<unknown>;
   gatewayRequest: (slug: string, request: NativeAppGatewayRequest, routeSlug?: string) => Promise<unknown>;
   gatewayOrigin: () => string;
@@ -376,6 +379,17 @@ export class NativeAppBridge {
     return this.options.request(identity.appIdentity, parsed.data);
   }
 
+  async whiteboardDraft(sender: NativeAppSender, rawRequest: unknown): Promise<unknown> {
+    const identity = this.authorizeCapability(sender);
+    if (identity.appIdentity !== "whiteboard" || identity.routeSlug !== "whiteboard" || !this.options.whiteboardDraftRequest) {
+      throw new Error("not authorized");
+    }
+    const request = WhiteboardDraftRequestSchema.parse(rawRequest);
+    const value = await this.options.whiteboardDraftRequest(request);
+    if (this.authorizeCapability(sender) !== identity) throw new Error("not authorized");
+    return value;
+  }
+
   async collaboration(sender: NativeAppSender, rawRequest: unknown): Promise<unknown> {
     const identity = this.authorizeCapability(sender);
     if (!this.options.collaborationRequest) throw new Error("Collaboration unavailable");
@@ -588,6 +602,20 @@ export class NativeAppBridge {
         throw new Error("app gateway request failed");
       }
     });
+    if (this.options.whiteboardDraftRequest) {
+      ipcMain.handle(NATIVE_APP_WHITEBOARD_DRAFT_CHANNEL, async (event: IpcMainInvokeEvent, rawRequest: unknown) => {
+        try {
+          if (event.senderFrame !== event.sender.mainFrame) throw new Error("not authorized");
+          return await this.whiteboardDraft({ id: event.sender.id, get url() {
+            if (event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) return "";
+            return event.sender.getURL();
+          } }, rawRequest);
+        } catch (error: unknown) {
+          console.warn("[whiteboard] native draft request unavailable", error instanceof Error ? error.name : "UnknownError");
+          throw new Error("Device draft unavailable");
+        }
+      });
+    }
     ipcMain.handle(NATIVE_APP_QUERY_CHANNEL, async (event: IpcMainInvokeEvent, rawQuery: unknown) => {
       try {
         if (event.senderFrame !== event.sender.mainFrame) throw new Error("not authorized");
