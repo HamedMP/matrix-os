@@ -9,7 +9,8 @@
  * (`server/factory-members.ts`). GitHub authors also count as members of the
  * factory's project when the platform found write, maintain or admin
  * permission on its repo (`repoWriter`). A GitHub login or Linear user that a
- * person linked in Control Tower ("Linked accounts") maps to that person.
+ * person linked in Control Tower ("Linked accounts") maps to that person; a
+ * linked GitHub login maps only while the webhook reports current write access.
  */
 import type { ThreadChannel } from "@matrix-os/contracts/factory";
 
@@ -70,7 +71,8 @@ export function createFactoryMembership(directory: FactoryMemberDirectory, log: 
         const byEmail = identity.email && directory.userForEmail ? await directory.userForEmail(identity.email.trim().toLowerCase()) : null;
         return byEmail ?? (directory.userForLinearUser ? directory.userForLinearUser(identity.userId) : null);
       }
-      case "github": return directory.userForGithubLogin ? directory.userForGithubLogin(identity.login) : null;
+      // A linked login speaks for its person only while the platform still reports current write access on the repo.
+      case "github": return identity.repoWriter === true && directory.userForGithubLogin ? directory.userForGithubLogin(identity.login) : null;
     }
   }
 
