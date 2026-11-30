@@ -93,10 +93,10 @@ export type KernelProjectTaskBindings = (input: {
   projectSlug?: string;
 }) => Promise<ProjectTaskKernelBinding | null>;
 
-/** The factory designer binding of a kernel run on the main computer (spec 2730); null keeps the factory tools off. */
+/** The factory designer binding of a kernel run on the main computer (spec 2730), tied to the canonical user turn a retry keeps (never the run); null keeps the factory tools off. */
 export type KernelFactoryBindings = (input: {
   owner: CanonicalProviderRunInput["owner"];
-  chatId: string;
+  chatId: string; turnId: string;
 }) => Promise<FactoryKernelBinding | null>;
 
 export function createKernelChatProviderAdapter(options: {
@@ -259,7 +259,7 @@ export function createKernelChatProviderAdapter(options: {
     const factory = async (): Promise<FactoryKernelBinding | undefined> => {
       if (!options.factory || input.sharedScopeId) return undefined;
       try {
-        return await options.factory({ owner: input.owner, chatId: input.chatId }) ?? undefined;
+        return await options.factory({ owner: input.owner, chatId: input.chatId, turnId: input.turnId }) ?? undefined;
       } catch (error: unknown) {
         // The run still works; it only lacks the factory tools.
         console.warn("[chat/kernel] factory binding unavailable:", error instanceof Error ? error.name : "UnknownError");
