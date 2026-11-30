@@ -11,6 +11,7 @@ import type { ClerkAuth } from "../clerk-auth.js";
 import type { CustomerVpsConfig } from "../customer-vps-config.js";
 import type { PlatformDB } from "../db.js";
 import type { SubstrateRegistry } from "../substrates/registry.js";
+import type { RuntimeUpstream } from "../substrates/types.js";
 import { createFactoryUnavailableResponder, parsePlatformFactoryConfig, type PlatformFactoryConfig } from "./config.js";
 import { getFactoryMachineById } from "./database.js";
 import { createFactoryMachineDelivery, type FactoryMachineDelivery } from "./delivery.js";
@@ -28,7 +29,7 @@ export interface PlatformFactoryDeps {
   db: PlatformDB;
   substrates: SubstrateRegistry;
   /** Bind to the customer VPS proxy dispatcher (TLS policy) used by session routing. */
-  fetchUpstream?: (url: string, init: RequestInit) => Promise<Response>;
+  fetchUpstream?: (url: string, init: RequestInit, upstream: RuntimeUpstream) => Promise<Response>;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
   legacyContainerRoutingEnabled: boolean;
