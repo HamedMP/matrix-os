@@ -234,4 +234,18 @@ describe("factory runner: worktree sweep", () => {
       await fx.destroy();
     }
   });
+  it("reaches the newest ended run when more than 500 rows aged out", async () => {
+    const fx = await createRunnerFixture({ now: () => new Date(Date.now() + 8 * 86_400_000) });
+    const removed: string[] = [];
+    try {
+      const end = async (id: string, runId: string) => { await fx.store.inboxInsert(id, "stage", { message: { repo: "acme/demo", runId } }); await fx.store.inboxUpdate(id, ["received"], { status: "finished" }); };
+      for (let i = 0; i < 500; i += 1) await end(`stg_old${String(i).padStart(4, "0")}`, "run_oldest000001");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await end("stg_newest0001", "run_newest000001");
+      await (await fx.restart({ git: { removeWorktree: async (_repo: string, runId: string) => { removed.push(runId); } } as never })).sweepWorktrees();
+      expect(removed).toContain("run_newest000001");
+    } finally {
+      await fx.destroy();
+    }
+  });
 });
