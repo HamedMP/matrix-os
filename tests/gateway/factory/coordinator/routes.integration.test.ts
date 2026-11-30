@@ -268,3 +268,21 @@ describe("factory routes", () => {
     expect(JSON.stringify(after)).not.toContain(token);
   });
 });
+
+describe("factory status: platform access", () => {
+  const status = async (coordinator: CoordinatorFixture["coordinator"], user = "user_owner") => FactoryStatusResponseSchema.parse(
+    await (await coordinator.routes().request(`${FACTORY_API_BASE}/status`, { headers: { "x-test-user": user } })).json(),
+  );
+
+  // Fault: Control Tower offers the factory to an owner the software-factory flag turned off, or hides it from one it turned on.
+  it("reports the owner's software-factory flag from the platform", async () => {
+    expect(await status(fx.restart({ platformAccess: async () => true }))).toMatchObject({ available: true, code: null, role: "owner" });
+    expect(await status(fx.restart({ platformAccess: async () => false }))).toMatchObject({ available: false, code: "factory_not_enabled", role: "owner" });
+    expect(await status(fx.restart({ platformAccess: async () => false }), "user_member")).toMatchObject({ available: false, code: "factory_not_enabled", role: "member" });
+  });
+
+  // Fault: before the platform ever answers, the factory looks available.
+  it("reports factory_unavailable while the platform's answer is unknown", async () => {
+    expect(await status(fx.restart({ platformAccess: async () => null }))).toMatchObject({ available: false, code: "factory_unavailable" });
+  });
+});

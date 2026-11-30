@@ -1,7 +1,7 @@
 /**
  * `POST /internal/factory/github-token` (spec 2730 "Platform pieces" 2). A
- * computer's runtime token asks for `{ repo, purpose }`; the repo must be one
- * of that owner's `MATRIX_FACTORY_GITHUB_SOURCES`. The platform mints an
+ * computer's runtime token asks for `{ repo, purpose }`; the repo must be
+ * linked to that owner (`factory_github_repo_links`). The platform mints an
  * installation token for that one repository with only that purpose's
  * permissions (never `workflows`), at most one hour. Tokens are cached in a
  * bounded map (≤ 64) and reused while they have more than 10 minutes left.
@@ -15,6 +15,7 @@ import {
 import type { PlatformDB } from "../db.js";
 import { createGitHubAppJwt } from "../core-repo/github.js";
 import type { FactoryGithubConfig, FactoryGithubSource } from "./config.js";
+import type { FactoryGithubRepoLinkStore } from "./github-repo-links.js";
 import { readCappedText } from "./read-capped.js";
 import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./runtime-auth.js";
 
@@ -136,7 +137,9 @@ export function createFactoryGithubTokenMinter(options: {
 export function createFactoryGithubTokenRoutes(deps: {
   db: PlatformDB;
   platformSecret: string;
-  github: FactoryGithubConfig;
+  sources: Pick<FactoryGithubRepoLinkStore, "findByRepo">;
+  /** The app's bot login (from the app slug), returned for outcome attribution. */
+  botLogin: () => Promise<string>;
   minter: FactoryGithubTokenMinter;
 }): Hono {
   const app = new Hono();
@@ -156,7 +159,7 @@ export function createFactoryGithubTokenRoutes(deps: {
       }
       const parsed = FactoryGithubTokenRequestSchema.safeParse(raw);
       if (!parsed.success) return c.json(factoryErrorBody("invalid_request"), 400);
-      const source = deps.github.sourcesByRepo.get(parsed.data.repo.toLowerCase());
+      const source = await deps.sources.findByRepo(parsed.data.repo);
       // Unknown repos and other owners' repos answer the same way.
       if (!source || source.ownerClerkUserId !== auth.machine.clerkUserId
         || !FACTORY_GITHUB_PURPOSES_BY_ROLE[auth.role].includes(parsed.data.purpose)) {
@@ -164,7 +167,7 @@ export function createFactoryGithubTokenRoutes(deps: {
       }
       try {
         const minted = await deps.minter.mint(source, parsed.data.purpose);
-        return c.json({ token: minted.token, expiresAt: minted.expiresAt, botLogin: deps.github.botLogin }, 200);
+        return c.json({ token: minted.token, expiresAt: minted.expiresAt, botLogin: await deps.botLogin() }, 200);
       } catch (error: unknown) {
         if (!(error instanceof FactoryGithubUnavailableError)) throw error;
         return c.json(factoryErrorBody("github_unavailable"), 502);
