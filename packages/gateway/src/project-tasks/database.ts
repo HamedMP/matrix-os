@@ -296,6 +296,40 @@ async function migrateTaskChatsV4(trx: ProjectTaskTrx): Promise<void> {
   for (const statement of statements) await sql.raw(statement).execute(trx);
 }
 
+/** Actor columns whose CHECK v5 widens; each pairs (table, column). */
+const ACTOR_COLUMNS = [
+  ["project_tasks", "assignee"],
+  ["project_tasks", "created_by"],
+  ["project_task_activity", "actor"],
+  ["project_task_comments", "author"],
+  ["project_task_sessions", "created_by"],
+] as const;
+
+/**
+ * Software factory actors (spec 2730): `factory:<id>` and `employee:<emp_id>`
+ * may assign, author and act. Drops each actor column's original CHECK (found
+ * by its column, since Postgres named it) and adds a named, wider one.
+ */
+async function migrateFactoryActorsV5(trx: ProjectTaskTrx): Promise<void> {
+  for (const [table, column] of ACTOR_COLUMNS) {
+    const existing = await sql<{ conname: string }>`
+      SELECT c.conname FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (c.conkey)
+      WHERE c.contype = 'c' AND t.relname = ${table} AND a.attname = ${column}
+        AND t.relnamespace = to_regnamespace(current_schema())
+        AND cardinality(c.conkey) = 1 AND pg_get_constraintdef(c.oid) LIKE '%user|agent|system%'
+    `.execute(trx);
+    for (const row of existing.rows) {
+      await sql`ALTER TABLE ${sql.table(table)} DROP CONSTRAINT ${sql.id(row.conname)}`.execute(trx);
+    }
+    await sql.raw(`
+      ALTER TABLE ${table} ADD CONSTRAINT ${table}_${column}_actor
+      CHECK (${column} ~ '^(user|agent|system|factory|employee):[A-Za-z0-9_.:@-]{1,190}$')
+    `).execute(trx);
+  }
+}
+
 export interface ProjectTaskMigration {
   readonly version: number;
   readonly name: string;
@@ -308,6 +342,7 @@ export const PROJECT_TASK_MIGRATIONS: ProjectTaskMigration[] = [
   { version: 2, name: "task_comments_relations", up: migrateTaskCommentsV2 },
   { version: 3, name: "task_sessions_pull_requests", up: migrateTaskSessionsV3 },
   { version: 4, name: "task_chats", up: migrateTaskChatsV4 },
+  { version: 5, name: "factory_actors", up: migrateFactoryActorsV5 },
 ];
 
 export class ProjectTaskSchemaError extends Error {
