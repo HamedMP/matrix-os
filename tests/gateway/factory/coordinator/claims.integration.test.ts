@@ -21,6 +21,7 @@ describe("coordinator claims and reconcile", () => {
     expect(runs.rows).toHaveLength(1);
     expect(fx.relay.dispatches()).toHaveLength(1);
     expect(fx.relay.dispatches()[0]).toMatchObject({ stageId: "implement", stageKind: "implement", runId: runs.rows[0]!.id });
+    expect((await fx.store.getRun(runs.rows[0]!.id))?.current_stage_kind).toBe("implement");
   });
 
   // Fault detected: assigning a card to one employee was ignored and the engine picked another one.
@@ -84,5 +85,17 @@ describe("coordinator capacity", () => {
     await fx.coordinator.tick();
     expect((await fx.store.listRuns({ active: true })).rows).toHaveLength(2);
     expect(fx.relay.dispatches()).toHaveLength(2);
+  });
+
+  // Fault detected: Linear intake refused at max_active_runs left the card waiting forever on a Linear-only factory.
+  it("starts a Linear-only factory's waiting card once a run ends", async () => {
+    await fx.saveFactory(factoryYaml(fx.template, [["maxActiveRuns: 3", "maxActiveRuns: 1"], ["  - kind: board", "  # board off"]]));
+    await fx.card("task_lin1");
+    await fx.card("task_lin2");
+    const first = await fx.coordinator.claimCard("task_lin1", "linear");
+    expect(await fx.coordinator.claimCard("task_lin2", "linear")).toEqual({ ok: false, code: "max_active_runs" });
+    await fx.coordinator.applyCommand(first.ok ? first.run.id : "missing", "stop", { actor: "user:user_owner", member: true });
+    await fx.coordinator.tick();
+    expect(await fx.activeRun("task_lin2")).toMatchObject({ source: "linear", status: "running" });
   });
 });
