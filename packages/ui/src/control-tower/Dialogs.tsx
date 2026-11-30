@@ -70,7 +70,7 @@ function HireForm({ roles, localMode, onClose, onHire }: {
         <SelectTrigger size="sm" aria-labelledby="hire-access-label"><SelectValue /></SelectTrigger>
         <SelectContent container={menuHost}>
           <SelectItem value="own_login">Own Claude or Codex login on that computer</SelectItem>
-          <SelectItem value="matrix_ai">Matrix AI credits</SelectItem>
+          <SelectItem value="matrix_ai" disabled>Matrix AI credits (not available for employees yet)</SelectItem>
         </SelectContent>
       </Select>
     </div>
