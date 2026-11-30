@@ -5,11 +5,13 @@
  * board's registered automation rules (`project-tasks/automation-rules.ts`).
  */
 import { createHash, randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import { formatTaskKey, type ActorRef, type TaskStatus } from "@matrix-os/contracts/project-tasks";
 import { TaskAutomationRules, applyAutomationMove } from "../../project-tasks/automation-rules.js";
 import type { ProjectTaskCommentRepository } from "../../project-tasks/comments.js";
 import type { ProjectTaskRepository, TaskRow } from "../../project-tasks/repository.js";
 import { FACTORY_AUTOMATION_RULES, registerFactoryAutomationRules } from "./automation.js";
+import { CLAIMABLE_CARD_STATUSES } from "../store/repository.js";
 import type { FactoryBoardPort, FactoryCard } from "./types.js";
 
 export interface ProjectSlugLookup {
@@ -72,7 +74,11 @@ export function createRepositoryBoardPort(options: {
       const rows = await db.selectFrom("project_tasks").selectAll()
         .where("owner_id", "=", ownerId).where("project_id", "=", projectId)
         .where("deleted_at", "is", null).where("archived_at", "is", null)
-        .where("assignee", "in", [...assignees]).orderBy("created_at").limit(LIST_CAP).execute();
+        .where("assignee", "in", [...assignees])
+        // Filter and order before the cap, so finished cards never hide newer or more urgent claimable ones.
+        .where("status", "in", [...CLAIMABLE_CARD_STATUSES])
+        .orderBy(sql`CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`)
+        .orderBy("created_at").orderBy("id").limit(LIST_CAP).execute();
       const key = await keyFor(projectId);
       return rows.map((row) => toCard(row, key));
     },
@@ -92,9 +98,12 @@ export function createRepositoryBoardPort(options: {
       if (!options.comments) return [];
       const row = await rowById(taskId);
       if (!row) return [];
-      const { rows } = await options.comments.list({ ownerId, projectId: row.project_id }, taskId, undefined, Math.min(limit, 50));
-      return rows.map((comment) => ({ author: comment.author, body: comment.body, at: new Date(comment.created_at) }))
-        .sort((a, b) => b.at.getTime() - a.at.getTime());
+      // The comment list pages oldest first; rework needs the newest, so query them newest first before the limit.
+      const rows = await db.selectFrom("project_task_comments").select(["author", "body", "created_at"])
+        .where("owner_id", "=", ownerId).where("project_id", "=", row.project_id).where("task_id", "=", taskId)
+        .where("deleted_at", "is", null).orderBy("created_at", "desc").orderBy("id", "desc")
+        .limit(Math.max(1, Math.min(limit, 50))).execute();
+      return rows.map((comment) => ({ author: comment.author, body: comment.body, at: new Date(comment.created_at) }));
     },
     async createCard(projectId, input) {
       const payloadHash = createHash("sha256").update(JSON.stringify([input.title, input.description, input.assignee])).digest("hex");
