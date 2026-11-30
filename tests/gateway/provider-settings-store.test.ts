@@ -553,7 +553,8 @@ describe("ProviderSettingsStore", () => {
       revision: 4, updatedAt: NOW.toISOString(), validThrough: "2026-09-30T00:00:00.000Z" };
     const setUpstreamPreference = vi.fn(async () => ({ ...preference, selectedUpstream: "aws_bedrock" as const,
       effectiveUpstream: "aws_bedrock" as const, revision: 5 }));
-    const store = createStore({ fundingSummary: authoritativeMatrixFunding(), upstreamPreference: preference,
+    const store = createStore({ fundingSummary: authoritativeMatrixFunding(),
+      snapshot: () => ({ ...canonical, upstreamPreference: preference }),
       setUpstreamPreference });
     const before = await store.getSnapshot();
     expect(before.supportedActions).toContain("set_gateway_upstream");
@@ -570,13 +571,24 @@ describe("ProviderSettingsStore", () => {
     expect(setUpstreamPreference).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the provider preference paired with canonical model readiness", async () => {
+    const preference = { selectedUpstream: "aws_bedrock" as const, effectiveUpstream: "aws_bedrock" as const,
+      revision: 4, updatedAt: NOW.toISOString(), validThrough: "2026-09-30T00:00:00.000Z",
+      effectiveBedrockModelIds: ["bedrock/qualified-model"] };
+    const store = createStore({ snapshot: () => ({ ...canonical, upstreamPreference: preference }),
+      fundingSummary: authoritativeMatrixFunding(),
+      upstreamPreference: { ...preference, effectiveUpstream: "cloudflare", effectiveBedrockModelIds: [] } });
+    await expect(store.getSnapshot()).resolves.toMatchObject({ upstreamPreference: preference });
+  });
+
   it("preserves platform preference revision conflicts for controller recovery", async () => {
     const preference = { selectedUpstream: "cloudflare" as const, effectiveUpstream: "cloudflare" as const,
       revision: 4, updatedAt: NOW.toISOString(), validThrough: "2026-09-30T00:00:00.000Z" };
     const setUpstreamPreference = vi.fn(async () => {
       throw new FundedAiFundingSummaryClientError("revision_conflict");
     });
-    const store = createStore({ fundingSummary: authoritativeMatrixFunding(), upstreamPreference: preference,
+    const store = createStore({ fundingSummary: authoritativeMatrixFunding(),
+      snapshot: () => ({ ...canonical, upstreamPreference: preference }),
       setUpstreamPreference });
     const before = await store.getSnapshot();
     await expect(store.mutate({ type: "set_gateway_upstream", expectedRevision: before.revision,

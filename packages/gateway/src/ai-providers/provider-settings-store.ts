@@ -243,17 +243,17 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
             ? [harness.harness]
             : []))],
       });
-      const { canonical: enrichedCanonical = canonical, fundingSummary, fundedPolicy, chatAvailability, genericModelCatalog } = resolvedEnrichment;
+      const { fundingSummary, fundedPolicy, chatAvailability, genericModelCatalog } = resolvedEnrichment;
       return await this.#projectSettings({
-        canonical: enrichedCanonical,
+        canonical,
         config,
         claudeNativeAccountMetadata,
         codexNativeAccountMetadata,
         hermesNativeAccountMetadata,
         now: this.#now(),
         dependencies: this.#dependencies,
-        supportedActions: this.#supportedActions(config, enrichedCanonical, claudeNativeAccountMetadata, claudeNativeSignedOut,
-          codexNativeAccountMetadata, enrichedCanonical.upstreamPreference !== undefined),
+        supportedActions: this.#supportedActions(config, canonical, claudeNativeAccountMetadata, claudeNativeSignedOut,
+          codexNativeAccountMetadata, canonical.upstreamPreference !== undefined),
         fundingSummary,
         chatAvailability,
         fundedPolicy,
@@ -813,7 +813,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       try {
       this.#assertSupported(claudeNativeCompletion || codexNativeCompletion || claudeKeyCompletion
         ? "set_harness_enabled" : mutation.type, config, canonical,
-        (enrichment.canonical?.upstreamPreference ?? canonical.upstreamPreference) !== undefined);
+        canonical.upstreamPreference !== undefined);
       if (mutation.type === "set_gateway_upstream") {
         const setPreference = this.#fundingSummary?.setUpstreamPreference;
         if (!setPreference) throw new ProviderSettingsStoreError("runtime_unavailable", 503);
@@ -825,10 +825,8 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           });
           return ProviderSettingsMutationResponseSchema.parse({
             kind: "snapshot",
-            snapshot: await this.#project(canonical, config, false, {
-              ...enrichment,
-              canonical: AiProviderSnapshotV3Schema.parse({ ...canonical, upstreamPreference }),
-            }),
+            snapshot: await this.#project(AiProviderSnapshotV3Schema.parse({ ...canonical, upstreamPreference }),
+              config, false, enrichment),
           });
         } catch (error) {
           if (error instanceof ProviderSettingsStoreError) throw error;
