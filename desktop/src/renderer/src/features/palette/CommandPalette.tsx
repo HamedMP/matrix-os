@@ -9,7 +9,7 @@ import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
-import { useTabs } from "../../stores/tabs";
+import { isWorkRoute, useTabs } from "../../stores/tabs";
 import { useThreads } from "../../stores/threads";
 import { useUi } from "../../stores/ui";
 import { CODING_AGENTS_DESKTOP_WORKSPACE } from "../../lib/feature-flags";
@@ -192,7 +192,10 @@ export default function CommandPalette() {
 
   if (!open) return null;
 
-  const boardProject = activeSlug ? projects.find((p) => p.slug === activeSlug) ?? null : null;
+  // The open project tab wins over the catalog's remembered selection, like a global new chat.
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const boardSlug = isWorkRoute(activeTab, "project") && activeTab?.projectSlug ? activeTab.projectSlug : activeSlug;
+  const boardProject = boardSlug ? projects.find((p) => p.slug === boardSlug) ?? null : null;
   const otherTabs = tabs.filter((t) => t.id !== activeTabId);
   const reviewCommands = CODING_AGENTS_DESKTOP_WORKSPACE ? paletteReviewCommands(reviews?.items ?? EMPTY_REVIEWS) : EMPTY_REVIEWS;
   const threadCommands = CODING_AGENTS_DESKTOP_WORKSPACE ? paletteThreadCommands(summary, shellSessions) : [];
