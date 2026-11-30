@@ -8,6 +8,7 @@ import { ownerHandlesQuery } from './owner-handles.js';
 import type { PlatformDB } from '../db.js';
 import { eraseRetiredPreviewPairBindings } from './cleanup-preview-pairs.js';
 import { readUsageWaiverAudit } from '../ai-funded-usage-waiver-audit.js';
+import { eraseFactoryLinearOwnerData } from '../factory/linear/database.js';
 
 export async function hasTable(db: PlatformDB, name: string): Promise<boolean> {
   const result = await sql<{ present: boolean }>`SELECT to_regclass(${name}) IS NOT NULL AS present`.execute(db.executor);
@@ -180,6 +181,8 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     if (await hasTable(trx, 'factory_employee_avatars')) {
       await sql`DELETE FROM factory_employee_avatars WHERE owner_id = ${owner}`.execute(trx.executor);
     }
+    // The Linear agent's installation, sealed tokens, OAuth states, receipts and intents (spec 2730).
+    if (await hasTable(trx, 'factory_linear_installations')) await eraseFactoryLinearOwnerData(trx.executor, owner);
     await sql`DELETE FROM ai_funded_reservation_promotional_allocations WHERE reservation_id IN
       (SELECT reservation_id FROM ai_funded_usage_reservations WHERE owner_id = ${owner}) OR grant_entry_id IN
       (SELECT entry_id FROM ai_funded_credit_ledger WHERE owner_id = ${owner})`.execute(trx.executor);
