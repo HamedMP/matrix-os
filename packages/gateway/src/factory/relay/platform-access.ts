@@ -7,6 +7,7 @@
  * bodies are never logged.
  */
 import { FACTORY_LIMITS, FACTORY_RUNTIME_HEADERS, FactoryAccessResponseSchema, PLATFORM_FACTORY_PATHS } from "@matrix-os/contracts/factory";
+import { cancelBody, readBoundedText } from "../adapters/bounded-body.js";
 
 export const FACTORY_ACCESS_CACHE_MS = 60_000;
 const MAX_RESPONSE_BYTES = 4 * 1024;
@@ -50,9 +51,15 @@ export function createFactoryPlatformAccess(options: {
         redirect: "error",
         signal: AbortSignal.timeout(FACTORY_LIMITS.providerApiTimeoutMs),
       });
-      const text = await response.text();
-      if (!response.ok || text.length > MAX_RESPONSE_BYTES) {
+      if (!response.ok) {
+        await cancelBody(response, log);
         log(`access check answered ${response.status}`);
+        return keepLast();
+      }
+      // Counts bytes as they arrive and cancels the stream past the cap.
+      const text = await readBoundedText(response, MAX_RESPONSE_BYTES, log);
+      if (text === null) {
+        log("access check response exceeded the size cap");
         return keepLast();
       }
       const parsed = FactoryAccessResponseSchema.safeParse(JSON.parse(text));
