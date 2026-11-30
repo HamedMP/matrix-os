@@ -3,7 +3,10 @@
 import { useEffect, useEffectEvent, useRef, type CSSProperties, type ReactNode } from "react";
 import { Hammer, ScanSearch, Sparkles, X } from "lucide-react";
 import { Button } from "../Button.js";
+import type { FactoryEmployee } from "@matrix-os/contracts/factory/client";
+import type { ControlTowerClient } from "./client.js";
 import type { Semantic } from "./model.js";
+import { useEmployeeAvatarSrc } from "./use-employee-avatar.js";
 import { PRESENCE_LABEL, avatarSpec, type PresenceState } from "./team-model.js";
 
 /** Status pill: a tinted fill and its label (never colour alone). */
@@ -19,17 +22,30 @@ const DOT_PATTERNS: readonly (readonly (readonly [number, number])[])[] = [
   [[11, 6], [21, 6], [6, 12], [26, 12], [6, 20], [26, 20], [11, 26], [21, 26]],
 ];
 
-/** An employee's face: deterministic initials, brand hue and dot field, with an optional live status ring. */
-export function EmployeeAvatar({ name, size = 32, presence }: { name: string; size?: number; presence?: PresenceState }) {
+/**
+ * An employee's face: an uploaded image when `src` is given, else deterministic
+ * initials, brand hue and dot field; with an optional live status ring.
+ */
+export function EmployeeAvatar({ name, size = 32, presence, src }: { name: string; size?: number; presence?: PresenceState; src?: string | null }) {
   const spec = avatarSpec(name);
   const style = { "--ct-size": `${size}px` } as CSSProperties;
   return <span className="ct-avatar" data-hue={spec.hue} data-presence={presence} data-ring={presence ? "" : undefined} style={style}
     role="img" aria-label={presence ? `${name}, ${PRESENCE_LABEL[presence]}` : name}>
-    <svg className="ct-avatar__dots" viewBox="0 0 32 32" aria-hidden>
-      {DOT_PATTERNS[spec.pattern]!.map(([cx, cy]) => <circle key={`${cx}:${cy}`} cx={cx} cy={cy} r={1.35} fill="currentColor" />)}
-    </svg>
-    <span className="ct-avatar__initials" aria-hidden>{spec.initials}</span>
+    {src ? <img className="ct-avatar__img" src={src} alt="" draggable={false} /> : <>
+      <svg className="ct-avatar__dots" viewBox="0 0 32 32" aria-hidden>
+        {DOT_PATTERNS[spec.pattern]!.map(([cx, cy]) => <circle key={`${cx}:${cy}`} cx={cx} cy={cy} r={1.35} fill="currentColor" />)}
+      </svg>
+      <span className="ct-avatar__initials" aria-hidden>{spec.initials}</span>
+    </>}
   </span>;
+}
+
+/** An employee's avatar as the owner set it: their uploaded image, or the generated face. */
+export function EmployeeFace({ client, employee, size, presence }: {
+  client: ControlTowerClient; employee: Pick<FactoryEmployee, "id" | "name" | "avatar">; size?: number; presence?: PresenceState;
+}) {
+  const src = useEmployeeAvatarSrc(client, employee);
+  return <EmployeeAvatar name={employee.name} size={size} presence={presence} src={src} />;
 }
 
 const ROLE_ICONS = { engineer: Hammer, reviewer: ScanSearch } as const;
