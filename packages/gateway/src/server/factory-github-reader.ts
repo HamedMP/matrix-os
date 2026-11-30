@@ -80,12 +80,12 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
     });
   }
 
-  /** Every page of a head commit's checks; `complete` is false when GitHub reports more than was read. */
+  /** Every page of a head commit's checks; `complete` is false when GitHub reports more than was read or a page is unreadable (a 404 on page 1 means none). */
   async function readPages<T extends { total_count?: number }, I>(repo: string, path: string, schema: z.ZodType<T>, items: (page: T) => I[]) {
     const all: I[] = [];
     for (let page = 1; page <= MAX_CHECK_PAGES; page += 1) {
-      const parsed = schema.safeParse(await get(repo, `${path}?per_page=100&page=${page}`));
-      if (!parsed.success) return { items: all, complete: page === 1 };
+      const raw = await get(repo, `${path}?per_page=100&page=${page}`), parsed = schema.safeParse(raw);
+      if (!parsed.success) return { items: all, complete: page === 1 && raw === null };
       const batch = items(parsed.data); all.push(...batch);
       if (all.length >= (parsed.data.total_count ?? 0) || batch.length === 0) return { items: all, complete: all.length >= (parsed.data.total_count ?? 0) };
     }

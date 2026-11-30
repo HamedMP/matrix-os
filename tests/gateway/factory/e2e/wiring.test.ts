@@ -63,8 +63,7 @@ describe("coordinator GitHub reader", () => {
   });
 
   it("reports pending until every check completes, and none without checks", async () => {
-    const pending = createFactoryGithubReader({
-      tokens, apiBase: "https://api.github.test", log: () => undefined,
+    const pending = createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined,
       fetchImpl: github({
         "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } },
         "/check-runs": { check_runs: [{ name: "unit", status: "in_progress", conclusion: null }] },
@@ -78,7 +77,7 @@ describe("coordinator GitHub reader", () => {
     expect(await none.pullRequest("acme/demo", 3)).toMatchObject({ checks: "none" });
   });
 
-  // Fault: CI that reports through commit statuses read as `none`, so a waiting_ci run never released.
+  // Faults: CI that reports through commit statuses read as `none`; an unreadable check-runs page plus a green status released as success.
   it("combines commit statuses with check runs", async () => {
     const read = (statuses: unknown[], check_runs: unknown[] = []) => createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined,
       fetchImpl: github({ "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } }, "/check-runs": { check_runs }, [`${SHA}/status`]: { statuses } }) }).pullRequest("acme/demo", 3);
@@ -86,6 +85,7 @@ describe("coordinator GitHub reader", () => {
     expect(await read([{ context: "ci/build", state: "pending" }], [{ name: "unit", status: "completed", conclusion: "success" }])).toMatchObject({ checks: "pending" });
     expect(await read([{ context: "ci/build", state: "error" }, { context: "ci/lint", state: "failure" }])).toMatchObject({ checks: "failure", checksSummary: "Failing checks: ci/build, ci/lint" });
     expect(await read([])).toMatchObject({ checks: "none" });
+    expect(await read([{ context: "ci/build", state: "success" }], [{ name: "x".repeat(201), status: "completed", conclusion: "failure" }])).toMatchObject({ checks: "pending" });
   });
 
   // Fault: a provider 5xx or an invalid repo leaks out as a raw error instead of the stable code.
