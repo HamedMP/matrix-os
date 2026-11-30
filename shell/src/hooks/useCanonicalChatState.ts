@@ -693,8 +693,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         }
         if (!isCurrent()) return false;
         if (sourceChatId && isCanonicalShellFactorySend(error)) { // Card chat factory mode: the factory mirrors the thread here.
-          if (activeChatIdRef.current === sourceChatId) setSafeError(FACTORY_CHAT_SENT_NOTICE);
-          await loadDetail(sourceChatId); return true;
+          // Only while still selected: loadDetail's generation bump would discard another chat's load.
+          if (activeChatIdRef.current === sourceChatId) { setSafeError(FACTORY_CHAT_SENT_NOTICE); await loadDetail(sourceChatId); } return true;
         }
         console.warn("[canonical-chat] Shell Turn admission failed:", error instanceof Error ? error.name : "UnknownError");
         if (!turnAdmitted && !definitelyUnadmitted) options.onAdmissionUnconfirmed?.();
