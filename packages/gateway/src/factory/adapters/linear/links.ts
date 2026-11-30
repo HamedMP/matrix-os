@@ -1,0 +1,70 @@
+/**
+ * Linear links waiting for a run thread. A delegated card that cannot start a
+ * run yet (the factory is at `maxActiveRuns`) is claimed later by the
+ * coordinator's reconcile tick; its Linear session is kept here, by card, so
+ * the first mirror to that run's thread binds it. Bounded (1024, LRU) with a
+ * 24 h TTL; a restart loses only the binding, and the next Linear prompt or
+ * comment on the issue binds it again.
+ */
+export interface PendingLinearLink {
+  organizationId: string;
+  sessionId: string | null;
+  issueIdentifier: string;
+}
+
+const MAX_ENTRIES = 1024;
+const TTL_MS = 24 * 60 * 60 * 1000;
+
+export class PendingLinearLinks {
+  private readonly entries = new Map<string, { link: PendingLinearLink; at: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  set(taskId: string, link: PendingLinearLink): void {
+    this.entries.delete(taskId);
+    this.entries.set(taskId, { link, at: this.now() });
+    while (this.entries.size > MAX_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  take(taskId: string): PendingLinearLink | null {
+    const entry = this.entries.get(taskId);
+    if (!entry) return null;
+    this.entries.delete(taskId);
+    return this.now() - entry.at > TTL_MS ? null : entry.link;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+/** Serializes work per key (one Linear issue at a time); bounded by the number of keys in flight. */
+export class KeyedSerializer {
+  private readonly tails = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly maxKeys = 1024) {}
+
+  run<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(key);
+    if (!previous && this.tails.size >= this.maxKeys) return Promise.reject(new Error("linear intake saturated"));
+    const next = (previous ?? Promise.resolve()).then(work, work);
+    const tail = next.then(() => undefined, () => undefined);
+    this.tails.set(key, tail);
+    void tail.then(() => {
+      if (this.tails.get(key) === tail) this.tails.delete(key);
+    });
+    return next;
+  }
+
+  get size(): number {
+    return this.tails.size;
+  }
+}
