@@ -148,9 +148,8 @@ export function createFactoryKernelApi(deps: FactoryKernelBindingDeps): FactoryK
       return { ok: checked.ok, issues: checked.issues, baseVersion: base.version, diff };
     },
     async restore(kind, id, version, options) {
-      // The restore itself saves under the file lock; this check refuses a proposal drafted on an older newest version.
-      if ((await current(kind, id)).version !== options.baseVersion) return { ok: false, code: "revision_conflict", issues: [] };
-      const result = outcome(await registry.restore(kind, id, version, options.author, options.message));
+      // The base check runs inside the registry's file lock, so a save between proposal and restore is refused.
+      const result = outcome(await registry.restore(kind, id, version, options.author, options.message, { baseVersion: options.baseVersion }));
       if (result.ok) filesUpdated(kind, id, result.version);
       return result;
     },
