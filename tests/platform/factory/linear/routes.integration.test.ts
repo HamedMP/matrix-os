@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Context } from "hono";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -143,6 +143,19 @@ describe("Linear install", () => {
     // A failed attempt leaves nothing behind, and another owner has its own budget.
     expect(await db.selectFrom("factory_linear_oauth_states").select("hash").where("owner_id", "=", "user_racer").execute()).toHaveLength(LINEAR_OAUTH_STATES_PER_OWNER);
     await repository.createOAuthState("other".padEnd(64, "0"), "user_other");
+  });
+
+  it("sweeps expired rows in one transaction, so a failed sweep leaves nothing half removed", async () => {
+    const repository = new FactoryLinearRepository(db, { now: () => new Date(clock) });
+    await repository.markEventSeen(ORG, "old-event");
+    clock += 25 * 60 * 60 * 1000;
+    // Make the last delete of the sweep fail.
+    await sql`ALTER TABLE factory_linear_oauth_states RENAME TO factory_linear_oauth_states_moved`.execute(db);
+    await expect(repository.cleanup()).rejects.toThrow();
+    expect(await db.selectFrom("factory_linear_event_receipts").select("event_id").execute()).toHaveLength(1);
+    await sql`ALTER TABLE factory_linear_oauth_states_moved RENAME TO factory_linear_oauth_states`.execute(db);
+    await repository.cleanup();
+    expect(await db.selectFrom("factory_linear_event_receipts").select("event_id").execute()).toEqual([]);
   });
 
   it("keeps one Matrix owner per Linear workspace", async () => {

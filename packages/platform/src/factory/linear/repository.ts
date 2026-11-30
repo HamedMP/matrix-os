@@ -198,8 +198,10 @@ export class FactoryLinearRepository {
   async cleanup(): Promise<void> {
     const now = this.now();
     const cutoff = new Date(now.getTime() - LINEAR_RETENTION_MS);
-    await this.db.deleteFrom("factory_linear_event_receipts").where("received_at", "<", cutoff).execute();
-    await this.db.deleteFrom("factory_linear_activity_intents").where("created_at", "<", cutoff).execute();
-    await this.db.deleteFrom("factory_linear_oauth_states").where("expires_at", "<", now).execute();
+    await this.db.transaction().execute(async (trx) => {
+      await trx.deleteFrom("factory_linear_event_receipts").where("received_at", "<", cutoff).execute();
+      await trx.deleteFrom("factory_linear_activity_intents").where("created_at", "<", cutoff).execute();
+      await trx.deleteFrom("factory_linear_oauth_states").where("expires_at", "<", now).execute();
+    });
   }
 }
