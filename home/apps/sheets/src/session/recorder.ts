@@ -154,17 +154,17 @@ export class Recorder {
 
   /**
    * Ends the transaction. Returns the entry that went on the undo stack, or
-   * null when nothing changed. `changed` is true when the workbook changed,
-   * also when the change was too large to be kept for undo.
+   * null when nothing changed.
+   *
+   * Throws `too_many_cells`, leaving the transaction open for `rollback`, when
+   * it changed more cells than it kept: such a step cannot be undone, so it
+   * must not count as done.
    */
   commit(): { entry: HistoryEntry | null; changed: boolean } {
     const open = this.requireOpen();
     this.flushCells(open);
+    if (open.overflow) throw new SheetSessionError("too_many_cells");
     this.open = null;
-    if (open.overflow) {
-      this.history.clear();
-      return { entry: null, changed: true };
-    }
     if (open.steps.length === 0) return { entry: null, changed: false };
     const entry: HistoryEntry = { label: open.label, steps: open.steps };
     this.history.push(entry);
@@ -200,17 +200,16 @@ export class Recorder {
   }
 
   /**
-   * The rules, links, notes, tables and hidden flags a deletion changes. A
-   * sheet with more than the engine keeps is deleted all the same, but the
-   * transaction can then no longer be undone.
+   * The rules, links, notes, tables and hidden flags an insertion or deletion
+   * changes. Throws `too_many_cells` when the sheet holds more than the engine
+   * keeps, before anything changed: the edit could not be undone.
    */
-  private captureFeatures(open: OpenTransaction, sheet: SheetId, axis: "row" | "col", index: number, count: number): SheetFeatures | null {
+  private captureFeatures(sheet: SheetId, axis: "row" | "col", index: number, count: number): SheetFeatures | null {
     try {
       return this.internals.captureSheetFeatures(sheet, axis, index, count);
     } catch (error: unknown) {
       if (!isOfficeError(error, "limit_exceeded")) throw error;
-      open.overflow = true;
-      return null;
+      throw new SheetSessionError("too_many_cells", { cause: error });
     }
   }
 
@@ -227,7 +226,8 @@ export class Recorder {
     return { rewrites, names: changedNames(names, this.workbook.listDefinedNames()) };
   }
 
-  private captureBand(open: OpenTransaction, sheet: SheetId, axis: "row" | "col", index: number, count: number): Omit<DeletedBand, "rewrites"> {
+  /** What deleting a band takes away. Throws `too_many_cells`, before anything changed, when it is more than one step keeps. */
+  private captureBand(sheet: SheetId, axis: "row" | "col", index: number, count: number): Omit<DeletedBand, "rewrites"> {
     const info = this.workbook.getSheet(sheet);
     const cells: BandCell[] = [];
     const used = info.dimensions;
@@ -244,11 +244,9 @@ export class Recorder {
         cells.push({ row, col, cell });
         return true;
       });
-      // More cells than one step keeps, or cells that could not be walked: the rows go all the same, without undo.
-      if (!complete) {
-        open.overflow = true;
-        cells.length = 0;
-      }
+      // More cells than one step keeps, or cells that could not be walked: the deletion could not be undone.
+      if (!complete) throw new SheetSessionError("too_many_cells");
+      this.reserve(cells.length);
     }
     const sizes: Array<{ index: number; size: number }> = [];
     if (axis === "row") {
@@ -256,7 +254,7 @@ export class Recorder {
     } else {
       for (const col of info.columns) if (col.index >= index && col.index < index + count) sizes.push({ index: col.index, size: col.width });
     }
-    const features = this.captureFeatures(open, sheet, axis, index, count);
+    const features = this.captureFeatures(sheet, axis, index, count);
     return { cells, sizes, merges: info.mergedRanges, names: this.workbook.listDefinedNames(), features };
   }
 
@@ -267,7 +265,7 @@ export class Recorder {
     const workbook = this.workbook;
     if (insert) {
       // Deleting the rows again does not mend what the insertion broke or clipped: keep it to put back.
-      const features = this.captureFeatures(open, sheet, axis, index, count);
+      const features = this.captureFeatures(sheet, axis, index, count);
       const rewritten = this.rewriting(() => {
         if (axis === "row") workbook.insertRows(sheet, index, count);
         else workbook.insertColumns(sheet, index, count);
@@ -275,7 +273,7 @@ export class Recorder {
       open.steps.push({ kind: "axis", sheet, axis, index, count, insert: true, rewritten, features });
       return;
     }
-    const band = this.captureBand(open, sheet, axis, index, count);
+    const band = this.captureBand(sheet, axis, index, count);
     const rewrites: CellDelta[] = [];
     this.rewrites = rewrites;
     try {
@@ -325,16 +323,22 @@ export class Recorder {
         removed.push(merge);
       }
     }
+    const adding: CellRange[] = [];
+    for (const range of change.add ?? []) {
+      if (range.start.row === range.end.row && range.start.col === range.end.col) continue;
+      // Already merged at exactly that place, and staying: nothing to do.
+      if (index.has(range) && !leaving.has(rangeKey(range))) continue;
+      adding.push(range);
+    }
+    // A merge clears the cells it covers: claim them before the first change, so a merge too large to undo changes nothing.
+    this.reserve(this.clearedByMerges(sheet, adding));
     const step: Extract<HistoryStep, { kind: "merges" }> = { kind: "merges", sheet, added: [], removed: [] };
     try {
       for (const merge of removed) {
         this.workbook.unmergeCells(sheet, merge);
         step.removed.push(merge);
       }
-      for (const range of change.add ?? []) {
-        if (range.start.row === range.end.row && range.start.col === range.end.col) continue;
-        // Already merged at exactly that place, and staying: nothing to do.
-        if (index.has(range) && !leaving.has(rangeKey(range))) continue;
+      for (const range of adding) {
         this.workbook.mergeCells(sheet, range);
         step.added.push({ start: { ...range.start }, end: { ...range.end } });
       }
@@ -343,6 +347,36 @@ export class Recorder {
       this.flushCells(open);
       if (step.added.length + step.removed.length > 0) open.steps.push(step);
     }
+  }
+
+  /**
+   * The cells merging `ranges` clears: each one a range covers, other than
+   * its top-left cell, that holds a value or formula. Walks the cells the
+   * sheet stores, not every position, and stops just past what one step
+   * keeps. Where the stored cells cannot be walked, every covered position counts.
+   */
+  private clearedByMerges(sheet: SheetId, ranges: readonly CellRange[]): number {
+    if (ranges.length === 0) return 0;
+    const covering = new MergeIndex(ranges);
+    const first = ranges[0] as CellRange;
+    const bounds: CellRange = { start: { ...first.start }, end: { ...first.end } };
+    let area = 0;
+    for (const range of ranges) {
+      bounds.start.row = Math.min(bounds.start.row, range.start.row);
+      bounds.start.col = Math.min(bounds.start.col, range.start.col);
+      bounds.end.row = Math.max(bounds.end.row, range.end.row);
+      bounds.end.col = Math.max(bounds.end.col, range.end.col);
+      area += (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1) - 1;
+    }
+    let count = 0;
+    const complete = forEachStoredCell(this.internals, sheet, bounds, (row, col) => {
+      const at: CellRange = { start: { row, col }, end: { row, col } };
+      if (!covering.touching(at).some((range) => range.start.row !== row || range.start.col !== col)) return true;
+      const cell = this.internals.readRawCell(sheet, { row, col });
+      if (cell.value === null && cell.formula === null) return true;
+      return ++count <= MAX_TRANSACTION_CELLS;
+    });
+    return complete ? count : Math.max(count, area);
   }
 
   frozen(sheet: SheetId, frozen: FrozenPanes): void {

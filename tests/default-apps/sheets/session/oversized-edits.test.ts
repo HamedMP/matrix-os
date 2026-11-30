@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type SessionEvent, type SheetSession, openSheetSession } from "../../../../home/apps/sheets/src/session";
 import { MAX_TRANSACTION_CELLS } from "../../../../home/apps/sheets/src/session/recorder";
-import { harness, sampleXlsx } from "./fakes";
+import { sessionMessage } from "../../../../home/apps/sheets/src/session/file-io";
+import { harness, sampleXlsx, settle } from "./fakes";
 
 // Fault: an edit larger than the undo record went ahead, so a later failure left cells changed that nothing could put back.
 
@@ -84,6 +85,73 @@ describe("edits too large to take back", () => {
     expect(session.cell(sheet, 0, 0).value).toBe(1);
     expect(session.cell(sheet, 1, 0).value).toBe(2);
   });
+
+  // Fault: a merge cleared more cells than undo keeps; the history was dropped while the merge reported success.
+  it("refuses a merge that would clear more cells than one step keeps, changing nothing", async () => {
+    const { session, sheet, events } = await open();
+    const filled = MAX_TRANSACTION_CELLS + 2;
+    session.workbook.setRange(sheet, { row: 0, col: 0 }, Array.from({ length: filled }, (_, i) => [i + 1]));
+    await settle();
+    expect(session.setCellInput(sheet, { row: 0, col: 5 }, "kept")).toEqual({ ok: true });
+    events.length = 0;
+
+    const result = session.mergeCells(sheet, { start: { row: 0, col: 0 }, end: { row: filled - 1, col: 0 } });
+
+    expect(result).toMatchObject({ ok: false, code: "too_many_cells", message: sessionMessage("too_many_cells") });
+    expect(session.cell(sheet, 1, 0).value).toBe(2);
+    expect(session.cell(sheet, filled - 1, 0).value).toBe(filled);
+    expect(session.sheet(sheet).mergedRanges).toEqual([]);
+    expect(session.getState()).toMatchObject({ canUndo: true, undoLabel: "Typing" });
+    expect(events).toEqual([]);
+    expect(session.undo()).toEqual({ ok: true });
+    expect(session.cell(sheet, 0, 5).value).toBeNull();
+  }, 120_000);
+
+  it("still merges and undoes a merge that clears cells within the limit", async () => {
+    const { session, sheet } = await open();
+    session.transact("Seed", (tx) => tx.workbook.setRange(sheet, { row: 10, col: 0 }, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]));
+    const range = { start: { row: 10, col: 0 }, end: { row: 12, col: 2 } };
+
+    expect(session.mergeCells(sheet, range)).toEqual({ ok: true });
+    expect(session.sheet(sheet).mergedRanges).toEqual([range]);
+    expect(session.cell(sheet, 10, 0).value).toBe(1);
+    expect(session.cell(sheet, 12, 2).value).toBeNull();
+
+    expect(session.undo()).toEqual({ ok: true });
+    expect(session.sheet(sheet).mergedRanges).toEqual([]);
+    expect(session.cell(sheet, 12, 2).value).toBe(9);
+    expect(session.cell(sheet, 11, 1).value).toBe(5);
+  });
+
+  it("refuses to delete rows holding more cells than one step keeps, changing nothing", async () => {
+    const { session, sheet } = await open();
+    const rows = Math.floor(MAX_TRANSACTION_CELLS / 1000) + 1;
+    session.workbook.setRange(sheet, { row: 20, col: 0 }, Array.from({ length: rows }, () => Array.from({ length: 1000 }, () => 1)));
+    await settle();
+    expect(session.setCellInput(sheet, { row: 0, col: 5 }, "kept")).toEqual({ ok: true });
+
+    expect(session.deleteRows(sheet, 20, rows)).toMatchObject({ ok: false, code: "too_many_cells" });
+    expect(session.cell(sheet, 20 + rows - 1, 999).value).toBe(1);
+    expect(session.getState()).toMatchObject({ canUndo: true, undoLabel: "Typing" });
+  }, 120_000);
+
+  // Fault: a step that wrote past the undo record without reserving reported success and dropped the whole history.
+  it("fails and takes back a step that overflows the undo record without reserving", async () => {
+    const { session, sheet } = await open();
+    expect(session.setCellInput(sheet, { row: 0, col: 5 }, "kept")).toEqual({ ok: true });
+    const rows = Math.floor(MAX_TRANSACTION_CELLS / 1000) + 1;
+
+    const result = session.transact("Unreserved", (tx) => {
+      tx.workbook.setCell(sheet, { row: 0, col: 0 }, 99);
+      tx.workbook.setRange(sheet, { row: 20, col: 0 }, Array.from({ length: rows }, () => Array.from({ length: 1000 }, () => 1)));
+    });
+
+    expect(result).toMatchObject({ ok: false, code: "too_many_cells" });
+    expect(session.cell(sheet, 0, 0).value).toBe(1);
+    expect(session.cell(sheet, 20, 0).value).toBeNull();
+    // What could not be put back stays a change to save, and the history no longer describes the workbook.
+    expect(session.getState()).toMatchObject({ dirty: true, canUndo: false });
+  }, 120_000);
 
   it("marks the workbook changed and drops the history when a failed step changed more than it could put back", async () => {
     const { session, sheet, events } = await open();

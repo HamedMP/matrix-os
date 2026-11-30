@@ -248,7 +248,8 @@ export class SheetSession {
    *
    * An edit that writes many cells claims them first with `tx.reserve`, so
    * that it is refused before it writes more than a failed step can put back.
-   * Should part of a failed step stay in the workbook all the same, the
+   * A step that changes more cells than it kept fails with `too_many_cells`
+   * and is taken back; it never succeeds without undo. Should part of a failed step stay in the workbook all the same, the
    * workbook counts as changed (and unsaved), and the history is dropped.
    */
   transact(label: string, run: (tx: Transaction) => void): EditResult {
@@ -259,8 +260,11 @@ export class SheetSession {
     }
     const pending = this.wb.listChanges();
     this.recorder.begin(label);
+    let committed: ReturnType<Recorder["commit"]>;
     try {
       run(transactionFor(this.recorder, this.wb));
+      // A step that changed more than its undo record keeps is refused here and taken back like a failed one.
+      committed = this.recorder.commit();
     } catch (error: unknown) {
       let restored = false;
       try {
@@ -275,7 +279,6 @@ export class SheetSession {
       if (!restored) this.afterChange("external", null);
       return failure(error);
     }
-    const committed = this.recorder.commit();
     // Writing over a proposed cell accepts its change; undo must bring it back for review.
     const accepted = committed.entry === null ? [] : acceptedBy(pending, this.wb.listChanges());
     if (accepted.length > 0) committed.entry?.steps.unshift({ kind: "accepted", changes: accepted });
