@@ -36,6 +36,14 @@ import { createDaemonShellControlClient } from "./shell-control-client.js";
 import { createRemotePrefixMapper } from "./remote-prefix.js";
 import { generateConflictPath } from "./conflict-resolver.js";
 import {
+  MAX_LOCAL_REPLACE_ATTEMPTS,
+  observeLocalFile,
+  ownerFileLockRoot,
+  replaceIfUnchanged,
+  unlinkIfUnchanged,
+  type LocalObservation,
+} from "./local-replace.js";
+import {
   requestPresignedUrls,
   uploadFile,
   downloadFile,
@@ -537,6 +545,8 @@ interface RemoteFileReconcileInput {
   toRemotePath?: (localRel: string) => string;
   date?: Date;
   onConflictCleanupError?: (err: unknown, conflictPath: string) => void;
+  /** Directory whose owner file lock is shared with the gateway; defaults from the sync root. */
+  lockRoot?: string;
 }
 
 export function shouldSkipWatcherUpload(
@@ -668,21 +678,8 @@ export async function reconcileRemoteFileChange(
   input: RemoteFileReconcileInput,
 ): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
   const localPath = resolveWithinSyncRoot(input.syncRoot, input.localRel);
+  const lockRoot = input.lockRoot ?? ownerFileLockRoot(input.syncRoot);
   const cached = syncState.files[input.remotePath];
-
-  let localHash: string | null = null;
-  let localSize = 0;
-  let localMtime = 0;
-  try {
-    const [hash, fileStat] = await Promise.all([hashFile(localPath), stat(localPath)]);
-    localHash = hash;
-    localSize = fileStat.size;
-    localMtime = fileStat.mtimeMs;
-  } catch (err: unknown) {
-    if (!isENOENT(err)) {
-      throw err;
-    }
-  }
 
   const updateDownloadedState = async (
     targetPath: string,
@@ -700,29 +697,62 @@ export async function reconcileRemoteFileChange(
     capSyncStateFiles(syncState);
   };
 
-  if (!localHash) {
-    await input.downloadRemote(localPath);
-    await updateDownloadedState(localPath, input.remotePath);
-    return { status: "downloaded" };
+  // The remote copy is staged beside the target, then moved over it under the
+  // owner file lock only if the local file is still the one decided on. A
+  // file another writer changed meanwhile is decided again, which keeps both
+  // copies instead of overwriting it.
+  let staged: string | null = null;
+  try {
+    for (let attempt = 0; attempt < MAX_LOCAL_REPLACE_ATTEMPTS; attempt++) {
+      const local = await observeLocalFile(localPath);
+      if (local && local.hash === input.remoteHash) {
+        syncState.files[input.remotePath] = {
+          hash: input.remoteHash,
+          mtime: local.mtimeMs,
+          size: local.size,
+          lastSyncedHash: input.remoteHash,
+        };
+        capSyncStateFiles(syncState);
+        return { status: "already-synced" };
+      }
+      if (local && !(cached?.lastSyncedHash && local.hash === cached.lastSyncedHash)) {
+        return await preserveRemoteAsConflict(syncState, input, local, staged, updateDownloadedState);
+      }
+      if (!staged) {
+        await mkdir(dirname(localPath), { recursive: true, mode: 0o700 });
+        staged = `${localPath}.matrixos-${randomUUID()}.tmp`;
+        await input.downloadRemote(staged);
+      }
+      if (await replaceIfUnchanged(lockRoot, localPath, staged, local)) {
+        staged = null;
+        await updateDownloadedState(localPath, input.remotePath);
+        return { status: "downloaded" };
+      }
+    }
+    throw new Error("Local file kept changing during sync download");
+  } finally {
+    if (staged) {
+      try {
+        await unlink(staged);
+      } catch (cleanupErr: unknown) {
+        if (!isENOENT(cleanupErr)) input.onConflictCleanupError?.(cleanupErr, input.remotePath);
+      }
+    }
   }
+}
 
-  if (localHash === input.remoteHash) {
-    syncState.files[input.remotePath] = {
-      hash: input.remoteHash,
-      mtime: localMtime,
-      size: localSize,
-      lastSyncedHash: input.remoteHash,
-    };
-    capSyncStateFiles(syncState);
-    return { status: "already-synced" };
-  }
-
-  if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
-    await input.downloadRemote(localPath);
-    await updateDownloadedState(localPath, input.remotePath);
-    return { status: "downloaded" };
-  }
-
+/**
+ * Keeps the diverged local file and publishes the remote copy under a new
+ * conflict name. `staged` is a remote copy already downloaded, if any.
+ */
+async function preserveRemoteAsConflict(
+  syncState: SyncState,
+  input: RemoteFileReconcileInput,
+  local: LocalObservation,
+  staged: string | null,
+  updateDownloadedState: (targetPath: string, remotePath: string, options?: { localOnly?: boolean }) => Promise<void>,
+): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
+  const localHash = local.hash;
   const existingConflict = syncState.conflicts?.[input.remotePath];
   if (
     existingConflict?.conflictPath &&
@@ -732,8 +762,8 @@ export async function reconcileRemoteFileChange(
     existingConflict.localHash = localHash;
     syncState.files[input.remotePath] = {
       hash: localHash,
-      mtime: localMtime,
-      size: localSize,
+      mtime: local.mtimeMs,
+      size: local.size,
       lastSyncedHash: input.remoteHash,
     };
     capSyncStateFiles(syncState);
@@ -748,12 +778,12 @@ export async function reconcileRemoteFileChange(
     input.remotePeerId,
     input.date ?? new Date(),
   );
-  const conflictTempPath = await createConflictDownloadTempPath(input.syncRoot);
+  const conflictTempPath = staged ?? await createConflictDownloadTempPath(input.syncRoot);
   let conflictPath = preferredConflictPath;
   let conflictAbsPath = resolveWithinSyncRoot(input.syncRoot, preferredConflictPath);
   let conflictRemotePath = input.toRemotePath?.(conflictPath) ?? conflictPath;
   try {
-    await input.downloadRemote(conflictTempPath);
+    if (!staged) await input.downloadRemote(conflictTempPath);
     const published = await publishDownloadedConflictPath(
       input.syncRoot,
       preferredConflictPath,
@@ -763,11 +793,13 @@ export async function reconcileRemoteFileChange(
     conflictAbsPath = published.absolutePath;
     conflictRemotePath = input.toRemotePath?.(conflictPath) ?? conflictPath;
   } finally {
-    try {
-      await unlink(conflictTempPath);
-    } catch (cleanupErr: unknown) {
-      if (!isENOENT(cleanupErr)) {
-        input.onConflictCleanupError?.(cleanupErr, conflictRemotePath);
+    if (!staged) {
+      try {
+        await unlink(conflictTempPath);
+      } catch (cleanupErr: unknown) {
+        if (!isENOENT(cleanupErr)) {
+          input.onConflictCleanupError?.(cleanupErr, conflictRemotePath);
+        }
       }
     }
   }
@@ -776,8 +808,8 @@ export async function reconcileRemoteFileChange(
   });
   syncState.files[input.remotePath] = {
     hash: localHash,
-    mtime: localMtime,
-    size: localSize,
+    mtime: local.mtimeMs,
+    size: local.size,
     lastSyncedHash: input.remoteHash,
   };
   capSyncStateFiles(syncState);
@@ -801,6 +833,8 @@ interface RemoteDeleteReconcileInput {
   remotePeerId: string;
   toRemotePath?: (localRel: string) => string;
   date?: Date;
+  /** Directory whose owner file lock is shared with the gateway; defaults from the sync root. */
+  lockRoot?: string;
 }
 
 export async function reconcileRemoteDelete(
@@ -808,77 +842,65 @@ export async function reconcileRemoteDelete(
   input: RemoteDeleteReconcileInput,
 ): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
   const localPath = resolveWithinSyncRoot(input.syncRoot, input.localRel);
+  const lockRoot = input.lockRoot ?? ownerFileLockRoot(input.syncRoot);
   const cached = syncState.files[input.remotePath];
 
-  let localHash: string | null = null;
-  let localSize = 0;
-  let localMtime = 0;
-  try {
-    const [hash, fileStat] = await Promise.all([hashFile(localPath), stat(localPath)]);
-    localHash = hash;
-    localSize = fileStat.size;
-    localMtime = fileStat.mtimeMs;
-  } catch (err: unknown) {
-    if (!isENOENT(err)) {
-      throw err;
+  for (let attempt = 0; attempt < MAX_LOCAL_REPLACE_ATTEMPTS; attempt++) {
+    const local = await observeLocalFile(localPath);
+    if (!local) {
+      delete syncState.files[input.remotePath];
+      return { status: "deleted-local" };
     }
-  }
+    const localHash = local.hash;
 
-  if (!localHash) {
-    delete syncState.files[input.remotePath];
-    return { status: "deleted-local" };
-  }
+    const existingConflict = syncState.conflicts?.[input.remotePath];
+    if (
+      cached?.hash === localHash &&
+      cached.lastSyncedHash === input.remoteHash &&
+      existingConflict?.localHash === localHash &&
+      existingConflict.remoteHash === input.remoteHash &&
+      !existingConflict.resolved
+    ) {
+      syncState.files[input.remotePath] = {
+        ...cached,
+        hash: localHash,
+        mtime: local.mtimeMs,
+        size: local.size,
+        lastSyncedHash: input.remoteHash,
+      };
+      capSyncStateFiles(syncState);
+      return {
+        status: "conflict-existing",
+        conflictPath: syncState.conflicts?.[input.remotePath]?.conflictPath,
+      };
+    }
 
-  const existingConflict = syncState.conflicts?.[input.remotePath];
-  if (
-    cached?.hash === localHash &&
-    cached.lastSyncedHash === input.remoteHash &&
-    existingConflict?.localHash === localHash &&
-    existingConflict.remoteHash === input.remoteHash &&
-    !existingConflict.resolved
-  ) {
+    if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
+      // Another writer may save the file after it was hashed; delete only the
+      // copy that was hashed, under the owner file lock.
+      if (!await unlinkIfUnchanged(lockRoot, localPath, local)) continue;
+      delete syncState.files[input.remotePath];
+      return { status: "deleted-local" };
+    }
+
     syncState.files[input.remotePath] = {
-      ...cached,
       hash: localHash,
-      mtime: localMtime,
-      size: localSize,
+      mtime: local.mtimeMs,
+      size: local.size,
       lastSyncedHash: input.remoteHash,
     };
     capSyncStateFiles(syncState);
-    return {
-      status: "conflict-existing",
-      conflictPath: syncState.conflicts?.[input.remotePath]?.conflictPath,
-    };
+    recordSyncConflict(syncState, {
+      path: input.remotePath,
+      localHash,
+      remoteHash: input.remoteHash,
+      remotePeerId: input.remotePeerId,
+      detectedAt: input.date?.getTime(),
+    });
+
+    return { status: "delete-skipped-conflict" };
   }
-
-  if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
-    try {
-      await unlink(localPath);
-    } catch (err: unknown) {
-      if (!isENOENT(err)) {
-        throw err;
-      }
-    }
-    delete syncState.files[input.remotePath];
-    return { status: "deleted-local" };
-  }
-
-  syncState.files[input.remotePath] = {
-    hash: localHash,
-    mtime: localMtime,
-    size: localSize,
-    lastSyncedHash: input.remoteHash,
-  };
-  capSyncStateFiles(syncState);
-  recordSyncConflict(syncState, {
-    path: input.remotePath,
-    localHash,
-    remoteHash: input.remoteHash,
-    remotePeerId: input.remotePeerId,
-    detectedAt: input.date?.getTime(),
-  });
-
-  return { status: "delete-skipped-conflict" };
+  throw new Error("Local file kept changing during sync delete");
 }
 
 export function exitOnAuthFailure(

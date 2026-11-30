@@ -47,12 +47,15 @@ import { awaitMirrorOperation } from "./home-mirror-abort.js";
 import { streamToBuffer } from "./home-mirror-body.js";
 import { MirrorPublicationChanged, publishMirrorManifest } from "./home-mirror-publication.js";
 import { createMirrorR2 } from "./home-mirror-r2.js";
+import { withOwnerFilePublishLock } from "../owner-file-mutations.js";
 
 const RECENT_WRITE_CAP = 50_000;
 const DEFAULT_MAX_PUSH_BYTES = 100 * 1024 * 1024;
 const INITIAL_PUSH_CHUNK_SIZE = 50;
 const DEFAULT_TEMP_CLEANUP_INTERVAL_MS = 30 * 60 * 1000;
 const DEFAULT_TEMP_FILE_MAX_AGE_MS = 15 * 60 * 1000;
+/** The mirror is a background writer, so it waits longer for an app save than a save waits for it. */
+const MIRROR_FILE_LOCK_TIMEOUT_MS = 15_000;
 
 const RemoteChangeFileSchema = z.object({
   path: z.string().min(1).max(1024),
@@ -495,16 +498,22 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await writeFile(tmpPath, buf, { flag: "wx" });
       assertWithinResolvedHomeRoot(await realpath(tmpPath));
       await ensureWritableParent(absPath);
-      const current = await readLocalFileForPush(absPath, maxPushBytes);
-      const currentHash = current.kind === "file" ? current.hash : null;
-      if (currentHash !== expectedHash) {
-        await localState.preserve(safeRelPath, currentHash ?? hashBuffer(Buffer.alloc(0)), entry.hash, buf);
+      // App and office saves take the same owner file lock around their own
+      // check and replace, so the hash compared here stays true until the rename.
+      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async () => {
+        const current = await readLocalFileForPush(absPath, maxPushBytes);
+        const currentHash = current.kind === "file" ? current.hash : null;
+        if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
+        lifecycle.signal.throwIfAborted();
+        markWritten(safeRelPath);
+        await rename(tmpPath, absPath);
+        return null;
+      }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+      if (changedHash !== null) {
+        await localState.preserve(safeRelPath, changedHash, entry.hash, buf);
         await unlink(tmpPath);
         return;
       }
-      lifecycle.signal.throwIfAborted();
-      markWritten(safeRelPath);
-      await rename(tmpPath, absPath);
       await localState.remember(safeRelPath, entry.hash);
       try {
         assertWithinResolvedHomeRoot(await realpath(absPath));
@@ -714,21 +723,25 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
-    try {
-      const localStat = await lstat(absPath); // throws ENOENT if already gone
-      if (localStat.isSymbolicLink()) {
-        log.error(`refusing to delete symlink ${safeRelPath}`);
-        return;
+    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async () => {
+      try {
+        const localStat = await lstat(absPath); // throws ENOENT if already gone
+        if (localStat.isSymbolicLink()) {
+          log.error(`refusing to delete symlink ${safeRelPath}`);
+          return false;
+        }
+        if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
+          log.error("mirror reconciliation: delete_conflict_preserved");
+          return false;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw err;
       }
-      if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
-        log.error("mirror reconciliation: delete_conflict_preserved");
-        return;
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw err;
-    }
-    await unlink(absPath);
+      await unlink(absPath);
+      return true;
+    }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+    if (!deleted) return;
     await localState.forget(safeRelPath);
     markWritten(safeRelPath);
     log.info(`pulled delete ${safeRelPath}`);
