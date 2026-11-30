@@ -41,6 +41,14 @@ export async function factoryEmployeeIds(ctx: Pick<CoordinatorContext, "store">,
   return employees.filter((employee) => pins.some((pin) => pin.employee_id === employee.id && roles.has(pin.role_id))).map((employee) => employee.id);
 }
 
+/** Whether one employee holds a role the factory uses (a direct check: the employee list is capped). */
+export async function isFactoryEmployee(ctx: Pick<CoordinatorContext, "store">, def: FactoryDefinition, employeeId: string): Promise<boolean> {
+  const employee = await ctx.store.getEmployee(employeeId);
+  if (!employee || employee.retired_at) return false;
+  const roles = factoryRoles(def);
+  return (await ctx.store.listEmployeeRoles([employeeId])).some((pin) => roles.has(pin.role_id));
+}
+
 export interface ServedFactoryRef {
   id: string;
   version: number;
@@ -81,7 +89,7 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
       const project = await ctx.board.resolveProject(factory.definition.project);
       if (!project || project.projectId !== card.projectId) continue;
       if (assignee.kind === "factory" && assignee.factoryId === factory.id) return { factory, pinned: null };
-      if (assignee.kind === "employee" && (await employeeIdsFor(factory.definition)).includes(assignee.employeeId)) {
+      if (assignee.kind === "employee" && (await isFactoryEmployee(ctx, factory.definition, assignee.employeeId))) {
         return { factory, pinned: assignee.employeeId };
       }
     }
