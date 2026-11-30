@@ -62,9 +62,10 @@ export function NameStep({ name, suggestions, onName }: { name: string; suggesti
   </div>;
 }
 
-const ACCESS: readonly { id: AccessSource; title: string; text: string; points: readonly string[]; icon: typeof Sparkles }[] = [
+// The platform refuses Matrix AI hires until factory computers can use the relay (ENG-622).
+const ACCESS: readonly { id: AccessSource; title: string; text: string; points: readonly string[]; icon: typeof Sparkles; disabled?: boolean }[] = [
   {
-    id: "matrix_ai", title: "Matrix AI credits", icon: Sparkles, text: "Paid from your Matrix AI balance.",
+    id: "matrix_ai", title: "Matrix AI credits", icon: Sparkles, text: "Not available for employees yet.", disabled: true,
     points: ["No sign-in on their computer", "Cost is metered for every run", "Stops when your credit runs out"],
   },
   {
@@ -78,7 +79,7 @@ export function AccessStep({ access, onAccess }: { access: AccessSource; onAcces
     <legend className="ct-quiet" style={{ marginBottom: 10, fontSize: 13 }}>Choose how this employee pays for its model. You can change it later.</legend>
     <div className="ct-choices">
       {ACCESS.map((option) => <label key={option.id} className="ct-choice">
-        <input type="radio" name="ct-hire-access" value={option.id} checked={access === option.id} onChange={() => onAccess(option.id)} />
+        <input type="radio" name="ct-hire-access" value={option.id} checked={access === option.id} disabled={option.disabled} onChange={() => onAccess(option.id)} />
         <span className="ct-choice__body">
           <span className="ct-choice__title"><option.icon size={16} aria-hidden />{option.title}</span>
           <span className="ct-choice__text">{option.text}</span>
