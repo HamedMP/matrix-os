@@ -3,7 +3,7 @@ import {
   type ControlTowerClient, type ControlTowerProvisioner,
 } from "@matrix-os/ui/control-tower";
 import type { FactoryRun } from "@matrix-os/contracts/factory/client";
-import { MatrixComputerListSchema } from "@matrix-os/contracts";
+import { MatrixComputerHandleSchema, MatrixComputerListSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import { getGatewayUrl } from "@/lib/gateway";
 
 /** Web surfaces provision factory computers with the Clerk session cookie on the platform origin. */
@@ -15,10 +15,23 @@ export function createClerkSessionProvisioner(options: { origin: string; fetch?:
   });
 }
 
-/** The Web Desktop and Web Canvas Control Tower client: the coordinator through this gateway, hires through the platform. */
+/**
+ * The coordinator runs only on the main computer. On an explicit computer route
+ * (`/vm/<handle>`, possibly showing an employee's computer) coordinator calls are
+ * pinned to `/vm/<handle>/~runtime/primary`; the root route already reaches the
+ * default computer.
+ */
+export function controlTowerGatewayUrl(location?: Pick<Location, "origin" | "pathname">): string {
+  const current = location ?? (typeof window === "undefined" ? undefined : window.location);
+  if (!current) return getGatewayUrl();
+  const handle = MatrixComputerHandleSchema.safeParse(current.pathname.match(/^\/vm\/([^/]+)(?:\/|$)/)?.[1]);
+  return handle.success ? `${current.origin}/vm/${handle.data}/~runtime/primary` : current.origin;
+}
+
+/** The Web Desktop and Web Canvas Control Tower client: the coordinator on the main computer, hires through the platform. */
 export function createShellControlTowerClient(): ControlTowerClient {
   return createHttpControlTowerClient({
-    gatewayUrl: getGatewayUrl(),
+    gatewayUrl: controlTowerGatewayUrl(),
     provisioner: createClerkSessionProvisioner({ origin: window.location.origin }),
   });
 }
@@ -29,6 +42,8 @@ const COMPUTER_INVENTORY_TIMEOUT_MS = 10_000;
  * The employee computer's explicit `/vm/<handle>?runtime=<slot>` route from the
  * account inventory. Only explicit vm routes carry the slot into later API,
  * file and terminal calls; a bare `/?runtime=` reaches the slot for one load.
+ * The inventory lists at most 20 computers (main first, newest next); when it is
+ * truncated, an unlisted employee shares the main computer's handle.
  */
 export async function resolveEmployeeComputerPath(
   runtimeSlot: string,
@@ -42,7 +57,12 @@ export async function resolveEmployeeComputerPath(
     if (!response.ok) return null;
     const inventory = MatrixComputerListSchema.safeParse(await response.json());
     if (!inventory.success) return null;
-    return inventory.data.items.find((item) => item.runtimeSlot === runtimeSlot)?.gatewayPath ?? null;
+    const listed = inventory.data.items.find((item) => item.runtimeSlot === runtimeSlot);
+    if (listed) return listed.gatewayPath;
+    const main = inventory.data.items.find((item) => item.runtimeSlot === "primary");
+    const slot = MatrixComputerRuntimeSlotSchema.safeParse(runtimeSlot);
+    if (!inventory.data.hasMore || !main || !slot.success || slot.data === "primary") return null;
+    return `/vm/${main.handle}?runtime=${slot.data}`;
   } catch (error: unknown) {
     console.warn("[control-tower] computer inventory unavailable:", error instanceof Error ? error.name : typeof error);
     return null;
@@ -81,4 +101,26 @@ export async function openRunCardChat(
   } catch (error: unknown) {
     console.warn("[control-tower] card chat unavailable:", error instanceof Error ? error.name : typeof error);
   }
+}
+
+/**
+ * Open Chat and Edit in Chat: starts a fresh chat before placing Control Tower's
+ * starting request in the composer, so the selected conversation's unfinished
+ * draft stays intact. Nothing is sent until the owner sends it.
+ */
+export async function startControlTowerChat(
+  chat: { newChat: () => Promise<void>; requestComposerDraft: (text: string, options?: { merge?: boolean }) => void } | null | undefined,
+  prompt: string,
+  openChatWindow: () => void,
+): Promise<void> {
+  openChatWindow();
+  if (!chat) return;
+  try {
+    await chat.newChat();
+  } catch (error: unknown) {
+    console.warn("[control-tower] unable to start a chat:", error instanceof Error ? error.name : typeof error);
+    return;
+  }
+  // merge: the owner's own unsent new-chat text stays, with the request below it.
+  chat.requestComposerDraft(prompt, { merge: true });
 }
