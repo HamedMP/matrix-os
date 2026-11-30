@@ -27,6 +27,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
   freeTierInviteRequired: 'free-tier-invite-required',
+  /** Who may use the software factory: hiring factory computers, installing Linear, connecting repos (spec 2730). Per Clerk user. */
+  softwareFactory: 'software-factory',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
