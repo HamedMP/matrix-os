@@ -83,7 +83,8 @@ export function ProjectBoard({ client, preferencesKey, storage, accessory, onImp
       console.warn("[project-board] task details could not be loaded", error instanceof Error ? error.name : typeof error);
     });
     return () => { live = false; };
-  }, [client, needsFetch, openTaskId]);
+    // Reloaded whenever the board reloads (saves and change signals), so the sheet never edits a stale copy.
+  }, [client, needsFetch, openTaskId, board.tasks]);
   const openTask = listedOpenTask ?? (fetchedTask?.id === openTaskId ? fetchedTask : undefined);
   const liveCount = board.tasks.filter((task) => task.archivedAt === null).length;
   const hasArchived = liveCount < board.tasks.length;

@@ -111,4 +111,17 @@ describe("chat ticket review fixes", () => {
     render(<ProjectBoard client={fake.client} onOpenChat={vi.fn()} detailsTaskId="t2" />);
     expect(await screen.findByRole("dialog", { name: "MOS-2: Old work" })).toBeTruthy();
   });
+
+  // Fault detected: the unlisted task was loaded once, so saves kept editing a stale copy.
+  it("reloads an unlisted task's details when the board reloads", async () => {
+    const live = boardTask("t1", { title: "Live work" });
+    let archived = boardTask("t2", { title: "Old work", archivedAt: "2026-11-10T00:00:00.000Z" });
+    const fake = fakeBoardClient(() => [live]);
+    fake.client.getTask.mockImplementation(async (id: string) => (id === "t2" ? archived : live));
+    render(<ProjectBoard client={fake.client} onOpenChat={vi.fn()} detailsTaskId="t2" />);
+    await screen.findByRole("dialog", { name: "MOS-2: Old work" });
+    archived = { ...archived, title: "Renamed elsewhere", revision: 2 };
+    act(() => fake.emit({ type: "task.updated", taskId: "t2", revision: 2 }));
+    expect(await screen.findByRole("dialog", { name: "MOS-2: Renamed elsewhere" })).toBeTruthy();
+  });
 });
