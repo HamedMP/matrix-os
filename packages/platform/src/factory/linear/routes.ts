@@ -1,6 +1,8 @@
 /**
  * Linear agent routes on the platform (spec 2730 "Platform pieces" 4, "Auth matrix"):
- * - `POST /api/auth/factory/linear/install` and `GET …/callback`: Clerk session, allowlisted owner.
+ * - `POST /api/auth/factory/linear/install` and `GET …/callback`: Clerk session, allowlisted owner,
+ *   and no account deletion pending: the state and the credential write run under the owner's
+ *   account-deletion lock, so a grant can never land during or after the owner's erasure.
  * - `POST /webhooks/factory/linear`: Linear signature and timestamp, 1 MiB body.
  * - `POST /internal/factory/linear/activity`: runtime token of the owner's main computer only.
  * Clients get stable codes only; provider details stay in server logs.
@@ -16,6 +18,7 @@ import type { LinearActorResolver } from "./actors.js";
 import { LINEAR_AGENT_SCOPES, LinearApiError, type LinearAgentApi } from "./api.js";
 import { assertPublicOrigin, type FactoryLinearConfig } from "./config.js";
 import { stableLinearUuid, type LinearForwarder } from "./forwarder.js";
+import { sealLinearEvent } from "./outbox.js";
 import { FactoryLinearRepositoryError, type FactoryLinearRepository } from "./repository.js";
 import { sealSecret } from "./secret-box.js";
 import { linearTokenContext, type LinearTokenSource } from "./tokens.js";
@@ -43,9 +46,23 @@ export interface FactoryLinearRouteDeps {
   resolveOwner(c: Context): Promise<string | null>;
   /** `MATRIX_FACTORY_INTERNAL_OWNERS`. */
   ownerAllowed(ownerId: string): boolean | Promise<boolean>;
+  /**
+   * Runs `work` in one transaction holding the owner's account-deletion lock, with a
+   * repository on that transaction; throws `FactoryLinearOwnerBlockedError` while the
+   * owner's account deletion is pending or done.
+   */
+  withOwnerAdmission<T>(ownerId: string, work: (repository: FactoryLinearRepository) => Promise<T>): Promise<T>;
   /** The owner of the calling computer when it is that owner's primary (main) computer; else null. */
   authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
   now?: () => Date;
+}
+
+/** The owner's account deletion is pending (or done): no new Linear grants. */
+export class FactoryLinearOwnerBlockedError extends Error {
+  constructor() {
+    super("Account deletion is pending");
+    this.name = "FactoryLinearOwnerBlockedError";
+  }
 }
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -80,9 +97,10 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     if (!ownerId) return fail(c, "forbidden", 403);
     const state = randomBytes(32).toString("base64url");
     try {
-      await deps.repository.createOAuthState(digest(state), ownerId);
+      await deps.withOwnerAdmission(ownerId, (repository) => repository.createOAuthState(digest(state), ownerId));
     } catch (error) {
       if (error instanceof FactoryLinearRepositoryError && error.code === "capacity") return fail(c, "rate_limited", 429);
+      if (error instanceof FactoryLinearOwnerBlockedError) return fail(c, "forbidden", 409);
       throw error;
     }
     const url = new URL("https://linear.app/oauth/authorize");
@@ -109,15 +127,17 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
       const org = identity.organizationId;
       // `viewer` is the app user under actor=app, so the owner's own Linear user is found by their email.
       const ownerLinearUserId = deps.actors ? await deps.actors.ownerLinearUser({ ownerId, accessToken: tokens.accessToken }) : null;
-      await deps.repository.saveInstallation({
+      // Linear calls stay outside the lock; only the credential write holds it.
+      await deps.withOwnerAdmission(ownerId, (repository) => repository.saveInstallation({
         organizationId: org, organizationName: identity.organizationName, ownerId, installedBy: ownerId, appUserId: identity.appUserId,
         ownerLinearUserId,
         encryptedAccessToken: sealSecret(tokens.accessToken, deps.config.tokenEncryptionKey, linearTokenContext(org, "access")),
         encryptedRefreshToken: tokens.refreshToken ? sealSecret(tokens.refreshToken, deps.config.tokenEncryptionKey, linearTokenContext(org, "refresh")) : null,
         accessExpiresAt: tokens.expiresAt,
-      });
+      }));
     } catch (error) {
       if (error instanceof FactoryLinearRepositoryError && error.code === "workspace_taken") return fail(c, "forbidden", 409);
+      if (error instanceof FactoryLinearOwnerBlockedError) return fail(c, "forbidden", 409);
       if (error instanceof LinearApiError) {
         console.warn("[factory-linear] install failed", error.code);
         return fail(c, "linear_unavailable", 502);
@@ -158,7 +178,10 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
       return c.json({ ok: true });
     }
     if (!deps.forwarder.hasCapacity()) return fail(c, "rate_limited", 503);
-    if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId))) return c.json({ ok: true, duplicate: true });
+    // The receipt and the sealed event are one row, written before Linear hears success: a crash
+    // after this answer leaves the event for recovery instead of losing it behind its receipt.
+    const pending = { sealedEvent: sealLinearEvent(parsed.event, deps.config.tokenEncryptionKey), sessionId: parsed.event.payload.sessionId };
+    if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId, pending))) return c.json({ ok: true, duplicate: true });
     if (!deps.forwarder.accept(parsed.event, installation)) {
       // Not forwarded: drop the receipt so Linear's retry is not mistaken for a duplicate.
       await deps.repository.forgetEvent(installation.organization_id, parsed.event.eventId);
