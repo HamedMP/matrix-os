@@ -140,6 +140,13 @@ export function createLinearPeople(options: {
       if (!email) return { kind: "not_found" };
       const installation = await installationOf(ownerId);
       if (!installation) return { kind: "not_connected" };
+      // A late result cached by an earlier timed-out lookup answers the owner's retry at once.
+      const hit = cached(`${installation.organization_id}:${email}`);
+      if (hit) {
+        return hit.user
+          ? { kind: "found", organizationId: installation.organization_id, linearUserId: hit.user.id, displayName: hit.user.name }
+          : { kind: "not_found" };
+      }
       const lookupTimedOut = Symbol("lookupTimedOut");
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<typeof lookupTimedOut>((resolve) => { timer = setTimeout(() => resolve(lookupTimedOut), lookupDeadlineMs); });
