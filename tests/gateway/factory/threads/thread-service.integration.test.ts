@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MessageRow } from "../../../../packages/gateway/src/factory/store/repository.js";
 import type { ThreadChannelAdapter } from "../../../../packages/gateway/src/factory/threads/types.js";
+import { createControlTowerMessages } from "../../../../packages/gateway/src/factory/threads/adapters/control-tower.js";
 import { createThreadsFixture, member, type ThreadsFixture } from "./helpers.js";
 
 function spyAdapter(channel: ThreadChannelAdapter["channel"], extra: Partial<ThreadChannelAdapter> = {}) {
@@ -135,5 +136,17 @@ describe("factory thread service", () => {
     expect(await fx.store.countUndelivered(fx.threadId)).toBe(100);
     now = new Date(now.getTime() + 61_000);
     expect(await send(999)).toEqual({ ok: false, code: "rate_limited" });
+  });
+
+  it("keys Control Tower posts per caller and keeps direct threads owner-only", async () => {
+    fx = await createThreadsFixture();
+    const ct = createControlTowerMessages({ store: fx.store, threads: fx.threads });
+    const nima = { userId: "user_nima", owner: false, projectIds: ["proj_demo"] }, owner = { userId: "user_owner", owner: true, projectIds: "all" as const };
+    await ct.post({ caller: nima, target: { runId: fx.run.id }, clientMessageId: "req_ct000001", body: "private note" });
+    const other = await ct.post({ caller: { ...nima, userId: "user_bob" }, target: { runId: fx.run.id }, clientMessageId: "req_ct000001", body: "mine" });
+    expect(other).toMatchObject({ status: 201, body: { duplicate: false, message: { body: "mine", author: "user:user_bob" } } });
+    await ct.post({ caller: owner, target: { runId: fx.run.id }, clientMessageId: "req_ct000002", body: "run note" });
+    expect((await ct.post({ caller: owner, target: { employeeId: fx.employeeId }, clientMessageId: "req_ct000002", body: "x" })).status).toBe(400);
+    expect((await ct.post({ caller: nima, target: { employeeId: fx.employeeId }, clientMessageId: "req_ct000003", body: "hi Ada" })).status).toBe(404);
   });
 });
