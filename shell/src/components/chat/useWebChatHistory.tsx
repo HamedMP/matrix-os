@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { archiveRestoreLocation, type ChatArchiveClient } from "@matrix-os/ui";
+import { ChatArchiveFeedback, archiveRestoreLocation, type ChatArchiveClient } from "@matrix-os/ui";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import type { RenameableConversation } from "./ChatTitleRename";
 type Ref = { chatId: string; revision: number };
@@ -7,19 +7,23 @@ type Bulk = { archived: Ref[]; archivedCount: number; skippedCount: number };
 type Undo = {
   chats: Ref[];
   label: string;
+  chatTitle?: string;
   restoreRecords?: CanonicalChatRecord[];
+  lifecycle?: "active" | "archived";
 };
 async function applyHistoryUndo(
   target: Undo,
   client: ChatArchiveClient | undefined,
   restore: ((id: string, revision: number) => Promise<boolean>) | undefined,
   restoreMany: ((chats: Ref[]) => Promise<readonly string[]>) | undefined,
+  isCurrent: () => boolean,
 ): Promise<readonly string[]> {
   if (target.restoreRecords && client) {
     const completed: string[] = [];
     await target.restoreRecords.reduce(
       (prior, record) =>
         prior.then(async () => {
+          if (!isCurrent()) return;
           await client.updateLifecycle(record.chat.id, {
             baseRevision: record.chat.revision,
             lifecycle: "archived",
@@ -44,6 +48,7 @@ export function useWebChatHistory({
   client,
   authorityKey,
   projectName,
+  active = true,
 }: {
   archive?(id: string): Promise<Ref | null>;
   restore?(id: string, revision: number): Promise<boolean>;
@@ -52,6 +57,7 @@ export function useWebChatHistory({
   client?: ChatArchiveClient;
   authorityKey?: string;
   projectName?(id: string): string | undefined;
+  active?: boolean;
 }) {
   const [deletedChatIds, setDeletedChatIds] = useState<readonly string[]>([]);
   const [projectArchiveVersion, setProjectArchiveVersion] = useState(0),
@@ -78,11 +84,6 @@ export function useWebChatHistory({
       generation.current++;
     };
   }, [authorityKey, client]);
-  useEffect(() => {
-    if (!undo || pending) return;
-    const timer = window.setTimeout(() => setUndo(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [undo, pending]);
   const changed = useCallback(() => {
     setProjectArchiveVersion((value) => value + 1);
     setSearchRefreshVersion((value) => value + 1);
@@ -96,6 +97,7 @@ export function useWebChatHistory({
     setError(false);
     setUndo({
       chats: [value],
+      chatTitle: conv.title || conv.preview || "New chat",
       label: `Archived ${conv.title || conv.preview || "New chat"}`,
     });
     changed();
@@ -130,8 +132,9 @@ export function useWebChatHistory({
     changed();
     setError(false);
     setUndo({
-      chats: [],
+      chats: [{ chatId: record.chat.id, revision: record.chat.revision }],
       restoreRecords: [record],
+      lifecycle: "archived",
       label: `Restored to ${archiveRestoreLocation(record, record.projectId ? projectName?.(record.projectId) : undefined)}`,
     });
   };
@@ -142,7 +145,7 @@ export function useWebChatHistory({
     setError(false);
     const current = generation.current;
     const target = undo;
-    return applyHistoryUndo(target, client, restore, restoreMany)
+    return applyHistoryUndo(target, client, restore, restoreMany, () => current === generation.current)
       .then((completed) => {
         if (current !== generation.current) return;
         setDeletedChatIds((rows) =>
@@ -153,7 +156,7 @@ export function useWebChatHistory({
         const records = target.restoreRecords?.filter((row) => !completed.includes(row.chat.id));
         if (undoRef.current !== target) return;
         if (remaining.length || records?.length) {
-          setUndo({ ...target, chats: remaining, restoreRecords: records });
+          if (completed.length) setUndo({ ...target, chats: remaining, restoreRecords: records });
           setError(true);
         } else setUndo(null);
       })
@@ -186,27 +189,9 @@ export function useWebChatHistory({
         : undefined,
     [client],
   );
-  const toast = undo ? (
-    <div role="status" className="desktop-chat-design chat-lifecycle-toast">
-      <span>{error ? "Chats could not be restored. Try again." : undo.label}</span>
-      {undo.chats.length || undo.restoreRecords?.length ? (
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => {
-            void undoAction();
-          }}
-        >
-          Undo
-        </button>
-      ) : null}
-      {!undo.restoreRecords ? (
-        <button type="button" onClick={() => setArchivesOpen(true)}>
-          View archived
-        </button>
-      ) : null}
-    </div>
-  ) : null;
+  const toast = <ChatArchiveFeedback notice={undo} enabled={active} busy={pending}
+    error={error ? "Chats could not be restored. Try again." : null} onUndo={() => { void undoAction(); }}
+    onViewArchived={undo?.restoreRecords ? undefined : () => setArchivesOpen(true)}/>;
   return {
     pageClient,
     deletedChatIds,

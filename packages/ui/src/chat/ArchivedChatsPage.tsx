@@ -4,6 +4,7 @@ import type { CanonicalChatListResponse, CanonicalChatRecord } from "@matrix-os/
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Dialog } from "../Dialog.js";
+import { ChatLifecycleToast } from "./ChatArchiveFeedback.js";
 import { Tooltip } from "../Tooltip.js";
 import { resolveCanonicalChatLifecycleGroup } from "./attention-state.js";
 import "./desktop-chat.css";
@@ -229,7 +230,7 @@ function ArchiveUndoNotice({ rows, projectByRef, busy, onUndo }: { rows: readonl
   const destination = archiveRestoreLocation(rows![0]!, rows![0]?.projectId ? projectByRef[rows![0]!.projectId!]?.name : undefined);
   const sameDestination = rows!.every(row => archiveRestoreLocation(row, row.projectId ? projectByRef[row.projectId]?.name : undefined) === destination);
   const label = count === 1 ? `Chat restored to ${destination}` : `${count} chats restored${sameDestination ? ` to ${destination}` : ""}`;
-  return <div role="status" className="chat-lifecycle-toast"><span>{label}</span><Button variant="ghost" size="sm" disabled={busy} onClick={onUndo}>Undo</Button></div>;
+  return <ChatLifecycleToast><span className="chat-lifecycle-label">{label}</span><Button variant="ghost" size="sm" disabled={busy} onClick={onUndo}>Undo</Button></ChatLifecycleToast>;
 }
 
 /** One archive view for both desktop renderers. The caller keys it by verified runtime authority. */

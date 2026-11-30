@@ -410,6 +410,7 @@ function ChatAppContent({
     archiveChat, archiveProject, onRestored, changed: historyChanged, toast: archiveToast } = useWebChatHistory({
     archive: onArchiveConversation, restore: onRestoreConversation, archiveProjectChats: onArchiveProjectChats,
     restoreMany: onRestoreArchivedChats, client: archiveClient, authorityKey,
+    active: active && !mobile,
     projectName: id => webProjects.projects.find(project => project.id === id || project.slug === id)?.name,
   });
   useChatReadState({ chatId: sessionId, state: readState, throughSeq: displayedThroughSeq,
@@ -646,7 +647,7 @@ function ChatAppContent({
     onCancel={onCancelQueuedTurn} onSteer={onSteerQueuedTurn} />;
 
   return (
-    <div ref={rootRef} className="chat-web-design relative flex h-full bg-background antialiased" onClickCapture={(event) => {
+    <div ref={rootRef} data-chat-notification-host className="chat-web-design relative flex h-full bg-background antialiased" onClickCapture={(event) => {
       const element = event.target instanceof Element ? event.target : null;
       const anchor = element?.closest("a");
       const code = element?.closest("code");

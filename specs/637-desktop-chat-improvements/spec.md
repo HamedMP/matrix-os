@@ -6,7 +6,7 @@
 - [Desktop design section](https://www.figma.com/design/USFVlYYFZ3WKJBAzFZSceC/Desktop-app?node-id=2343-13253)
 - Both Electron and Web Desktop have parity. Browser redesign is deferred; Electron Browser access remains.
 - A project chat appears in its project and in its status group. Each placement references the same chat ID and state.
-- Archive preserves history until confirmed permanent deletion. A six-second Undo reverses a completed archive.
+- Archive preserves history until confirmed permanent deletion. Its notice lasts six seconds; the latest archive remains undoable for the current account/runtime until replaced by another lifecycle action.
 - Side chat is a saved owner-scoped child conversation. It reads the latest committed main context and its own transcript, and can only answer without tools or writes. Sending an answer to main fills an editable draft.
 - Closing an active Terminal tab confirms, then stops the associated session.
 
@@ -44,6 +44,12 @@ The chat routes mount inside the authenticated Gateway app; navigation paging us
 
 ## UI behavior
 
+- Archive feedback stays at the bottom-right inside its Chat window, including when that window moves, resizes, or is on Web Canvas. It must escape the clipped Chat sidebar without escaping the owning window.
+- On Electron Desktop, Web Desktop, and Web Canvas, Ctrl-Z or Command-Z outside an editor opens **Undo archive?** for the latest completed archive. Name the chat or number of chats. **Cancel** and Escape keep the archive; **Undo archive** restores it using the returned revision. Keep normal text/editor/Terminal undo and redo shortcuts. Ignore inactive windows, repeats, composition, and other open modal/menu workflows. The toast's existing Undo button stays a direct action.
+- Keep keyboard Undo after the notice fades and while confirmation is open. Account/runtime changes invalidate pending confirmations. Prevent duplicate restore requests, retain failed/uncompleted restores for retry, and never replay them against a replacement account/runtime.
+- Native Mobile is unchanged: these controls belong to desktop Chat. Web Mobile keeps its existing touch archive workflow. Shared notification placement remains inside its Chat surface.
+- Discoverability options are proposals only, pending the requester's choice. Current entry points remain Search → Archived and the temporary **View archived** toast action.
+- Keep new archive presentation and keyboard handling in focused shared modules. `ChatApp.tsx` only supplies its active state and window anchor to the existing history hook; extract its main-content/header composition before adding further behavior to that 1,000+ line container.
 - Both desktops show Projects plus Needs you, Working, Done; Electron's existing shared/Drive access and Web's organization Drive Projects remain accessible.
 - Row actions respect active-run restrictions. Archived list supports multi-select Restore and confirmed Delete. Project Archive all reports skipped running chats.
 - Right panel tabs: Files, Terminal, Side chat. Files show tree above a full-width preview separated by a draggable horizontal divider. Panel layout is saved per verified user, runtime, and chat. Width is 240–820 px, main chat is at least 360 px, drag under 192 px closes, double-click resets to 400 px.
@@ -52,6 +58,8 @@ The chat routes mount inside the authenticated Gateway app; navigation paging us
 
 ## Verification
 
+- Archive feedback regressions exercise real renderer components and DOM keyboard events: window-local toast placement, Ctrl/Command confirmation/cancel/restore, post-dismissal Undo, editor/Terminal exclusion, inactive-window isolation, duplicate requests, partial failures, and account/runtime invalidation. Gateway responses are deterministic fixtures; these tests do not qualify deployed UI or native event delivery.
+- Collect live screenshots and a short recording for Electron Desktop, Web Desktop, and Web Canvas before review-readiness. Keep missing preview/native access explicit. Update public archive instructions in a separate `FinnaAI/matrix-os-site` documentation PR. Stakeholder review of these UX changes is recommended; the requester has already authorized the toast and keyboard work, so this recommendation adds no approval gate.
 - Red/green production-boundary tests cover owner isolation, revision conflicts, active runs, bulk skip/Undo, search beyond 1,000 chats, independent paging, duplicate placements, read-only side-chat policy, and terminal close.
 - Publish the separate public documentation PR in `FinnaAI/matrix-os-site` under `content/docs/`, covering archive, search, and Side chat instructions: [site PR #354](https://github.com/FinnaAI/matrix-os-site/pull/354).
 - Validate the approved local runtime in Electron and Web Desktop at normal and narrow widths in light and dark themes. Attach distinct captures for both surfaces to every existing PR, with exact commit/build and fixture limitations. Per requester instruction, prepare the review message here for the requester to copy; send nothing to Slack.

@@ -296,6 +296,7 @@ export default function DesktopSurfaceFrame({
       ) : undefined}
       data-window-click-buffer={isWindow && visible && !isDesktopHidden && !isDesktopTransition || undefined}
       data-surface-mode={surface.mode}
+      data-chat-notification-host={isWorkSurface || undefined}
       data-active={active || undefined}
       className={`pointer-events-auto absolute min-h-0 min-w-0 flex-col ${isNativeEmbed && isWindow ? "overflow-visible" : "overflow-hidden"} transition-[box-shadow,border-color] duration-150`}
       style={frameStyle}

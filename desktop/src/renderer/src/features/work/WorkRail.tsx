@@ -1,4 +1,4 @@
-import { Button, archiveRestoreLocation } from "@matrix-os/ui";
+import { Button, ChatArchiveFeedback, archiveRestoreLocation } from "@matrix-os/ui";
 import { ChatSourceFilterMenu } from "@matrix-os/ui";
 import { filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
@@ -186,7 +186,11 @@ export function WorkRail({
   const [deleteChatError, setDeleteChatError] = useState<string | null>(null);
   const [archivePendingId, setArchivePendingId] = useState<string | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  const [archiveUndo, setArchiveUndo] = useState<{ chats: Array<{ chatId: string; revision: number }>; label: string; projectId?: string; lifecycle?: "active" | "archived" } | null>(null);
+  const [archiveUndo, setArchiveUndo] = useState<{ chats: Array<{ chatId: string; revision: number }>; label: string; chatTitle?: string; projectId?: string; lifecycle?: "active" | "archived" } | null>(null);
+  const archiveUndoRef = useRef(archiveUndo);
+  useLayoutEffect(() => { archiveUndoRef.current = archiveUndo; }, [archiveUndo]);
+  const archiveUndoLock = useRef<typeof routeScopeRef.current | null>(null);
+  const [archiveUndoPending, setArchiveUndoPending] = useState(false);
   const [archiveProjectTarget, setArchiveProjectTarget] = useState<Project | null>(null);
   const [bulkArchivePending, setBulkArchivePending] = useState(false);
   const [bulkArchiveError, setBulkArchiveError] = useState<string | null>(null);
@@ -249,6 +253,7 @@ export function WorkRail({
     setRenamingChatId(null); setRenamePending(false); setRenameError(null); setSelectionError(null);
     setSearchOpen(false); setArchivePendingId(null); setBulkArchivePending(false);
     setArchiveProjectTarget(null); setArchiveUndo(null); setArchiveError(null); setBulkArchiveError(null);
+    setArchiveUndoPending(false);
   }
   useEffect(()=>{
     setPinError(null);setPinning({});setReadPending(false);setReadError(null);
@@ -256,11 +261,6 @@ export function WorkRail({
     setRenamingChatId(null);setRenamePending(false);setRenameError(null);setSelectionError(null);
     setArchivePendingId(null);setBulkArchivePending(false);setArchiveProjectTarget(null);
   },[routeScope,client]);
-  useEffect(() => {
-    if (!archiveUndo) return;
-    const timer = window.setTimeout(() => setArchiveUndo(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [archiveUndo]);
   const recordIds = useMemo(() => records.map(record => record.chat.id), [records]);
   const classifications=useMemo(()=>records.map(record=>({chatId:record.chat.id,classification:record.classification})),[records]);
   useEffect(() => {
@@ -436,7 +436,7 @@ export function WorkRail({
       const updated = await client.updateLifecycle(record.chat.id, { baseRevision: record.chat.revision, lifecycle: "archived" });
       if (!isCurrentAuthority(scope)) return;
       setRecords(current => current.filter(item => item.chat.id !== record.chat.id));
-      setArchiveUndo({ chats: [{ chatId: record.chat.id, revision: updated.chat.revision }], label: `Archived ${record.chat.title}` });
+      setArchiveUndo({ chats: [{ chatId: record.chat.id, revision: updated.chat.revision }], chatTitle: record.chat.title, label: `Archived ${record.chat.title}` });
       if (isCurrentScope(scope) && record.chat.id === activeChatId) {
         const project = projectGroups.find(group => group.id === record.projectId || group.slug === record.projectId)?.project;
         onChatDeleted?.(record.chat.id, project);
@@ -478,16 +478,36 @@ export function WorkRail({
   }, [active, activeChatId]);
 
   const undoArchive = async () => {
-    if (!client || !archiveUndo || !isCurrentScope(routeScopeRef.current)) return;
+    if (!client || !archiveUndo || !isCurrentScope(routeScopeRef.current)
+      || (archiveUndoLock.current && isCurrentAuthority(archiveUndoLock.current))) return;
     const scope = routeScopeRef.current;
     const undo = archiveUndo;
-    setArchiveUndo(null);
+    const completed: string[] = [];
+    archiveUndoLock.current = scope;
+    setArchiveUndoPending(true);
+    setArchiveError(null);
     try {
-      for (const chat of undo.chats) await client.updateLifecycle(chat.chatId, { baseRevision: chat.revision, lifecycle: undo.lifecycle ?? "active" });
-      if (isCurrentAuthority(scope)) await navigation.store?.refresh();
+      for (const chat of undo.chats) {
+        if (!isCurrentAuthority(scope)) return;
+        await client.updateLifecycle(chat.chatId, { baseRevision: chat.revision, lifecycle: undo.lifecycle ?? "active" });
+        completed.push(chat.chatId);
+      }
     } catch (error: unknown) {
       console.warn("[work] Chat restore failed:", error instanceof Error ? error.name : "UnknownError");
-      if (isCurrentAuthority(scope)) setArchiveError("The Chat could not be restored. Try again from Archived.");
+      if (isCurrentAuthority(scope) && archiveUndoRef.current === undo) setArchiveError("Some chats could not be restored. Try again.");
+    } finally {
+      if (isCurrentAuthority(scope)) {
+        const completedIds = new Set(completed);
+        if (archiveUndoRef.current === undo) setArchiveUndo(current => {
+          if (current !== undo) return current;
+          const remaining = current.chats.filter(chat => !completedIds.has(chat.chatId));
+          if (remaining.length === current.chats.length) return current;
+          return remaining.length ? { ...current, chats: remaining } : null;
+        });
+        archiveUndoLock.current = null;
+        setArchiveUndoPending(false);
+        if (completed.length) void navigation.store?.refresh();
+      }
     }
   };
 
@@ -689,11 +709,8 @@ export function WorkRail({
         ) : null}
         {archiveError ? <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{archiveError}</p> : null}
       </WorkRailScrollArea>
-      {archiveUndo ? <div role="status" className="desktop-chat-design chat-lifecycle-toast">
-        <span className="truncate">{archiveUndo.label}</span>
-        <button type="button" className="ml-2 font-semibold underline" onClick={() => { void undoArchive(); }}>Undo</button>
-        <button type="button" onClick={openArchivedList}>View archived</button>
-      </div> : null}
+      <ChatArchiveFeedback notice={archiveUndo} enabled={searchShortcutActive && authorityReady && !searchOpen}
+        busy={archiveUndoPending} error={archiveError} onUndo={() => { void undoArchive(); }} onViewArchived={openArchivedList}/>
       <DeleteConversationDialog
         conversation={authorityReady && deleteChatTarget ? {
           id: deleteChatTarget.chat.id,
