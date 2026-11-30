@@ -104,7 +104,9 @@ it("delivers two signed-source jobs to their individual direct Chats, with one p
   const f = await fixture();
   const summary = await summaryRuntime(f.db, f.worker, ownerId, "bot_summary12345678", "Release notes are ready.");
   close.push(summary.close);
-  expect(await f.worker.receiveRoutedSlack(f.event("summary"))).toBe(true);
+  const summaryEvent = f.event("summary", { text: "The release notes are ready. https://unrelated.invalid/wrong-message" });
+  expect(await f.worker.receiveRoutedSlack(summaryEvent)).toBe(true);
+  expect(await f.worker.receiveRoutedSlack({ ...summaryEvent, eventId: "EvSummaryReplay" })).toBe(true);
   await f.worker.drain();
   await vi.waitFor(async () => expect((await f.db.selectFrom("chat_runs").select("status").where("chat_id", "=", "chat_summary").execute())[0]?.status).toBe("completed"), { timeout: 30_000 });
   await f.worker.drain();
@@ -129,7 +131,18 @@ it("delivers two signed-source jobs to their individual direct Chats, with one p
   const output = async (chatId: string) => JSON.stringify(await f.db.selectFrom("chat_messages").select("parts").where("role", "=", "assistant").where("chat_id", "=", chatId).execute());
   expect(await output("chat_review")).toContain("guide.md changes");
   expect(await output("chat_review")).toContain(head);
-  expect(await output("chat_summary")).not.toContain("guide.md");
+  expect(await output("chat_review")).not.toContain("app.slack.com");
+  const summaryMessage = {
+    role: "assistant", state: "committed", parts: [
+      { type: "text", text: "Release notes are ready." },
+      { type: "text", text: `\n\n[View Slack message](https://app.slack.com/client/T123/C456/${ts})` },
+    ],
+  };
+  const reopened = await f.repo.getDetailPage({ type: "personal", ownerId }, "chat_summary", { limit: 20 });
+  expect(reopened?.messages.filter(message => message.role === "assistant")).toMatchObject([summaryMessage]);
+  const completed = await f.db.selectFrom("chat_outbox").select("payload").where("chat_id", "=", "chat_summary")
+    .where("event_type", "=", "run.completed").executeTakeFirstOrThrow();
+  expect(completed.payload).toMatchObject({ streamContent: { messages: expect.arrayContaining([expect.objectContaining(summaryMessage)]) } });
   expect((await sql`select state from slack_mention_summary_jobs`.execute(f.db)).rows).toEqual([{ state: "completed" }, { state: "completed" }]);
 }, 40000);
 
@@ -159,25 +172,26 @@ it("withholds an answer that just restates the PR title and fails the same Bot t
   expect(await f.db.selectFrom("chat_messages").select("id").where("role", "=", "assistant").execute()).toEqual([]);
 }, 60_000);
 
-it("suppresses an in-flight reviewer result when the repository grant is revoked after model dispatch", async () => {
+it.each(["summary", "review"] as const)("suppresses the in-flight %s result and source footer after grant revocation", async kind => {
   const f = await fixture();
-  const runtime = await summaryRuntime(f.db, f.worker, ownerId, "bot_review12345678", "guide.md replaces before with after.");
+  const chatId = "chat_" + kind;
+  const runtime = await summaryRuntime(f.db, f.worker, ownerId, `bot_${kind}12345678`, "guide.md replaces before with after.");
   close.push(runtime.close);
   const revoked = vi.fn(async () => {
     await f.db.updateTable("bot_resource_grants").set({ revoked_at: new Date() })
-      .where("kind", "=", "github_repository").execute();
+      .where("chat_id", "=", chatId).where("kind", "=", kind === "review" ? "github_repository" : "slack_channel").execute();
   });
   f.verifySource.mockImplementation(async () => {
     if (runtime.modelRequests.length && !revoked.mock.calls.length) await revoked();
     return true;
   });
-  expect(await f.worker.receiveRoutedSlack(f.event("review"))).toBe(true);
+  expect(await f.worker.receiveRoutedSlack(f.event(kind))).toBe(true);
   await f.worker.drain();
   await vi.waitFor(async () => {
-    expect((await f.db.selectFrom("chat_runs").select("status").where("chat_id", "=", "chat_review").execute())[0]?.status).toBe("failed");
+    expect((await f.db.selectFrom("chat_runs").select("status").where("chat_id", "=", chatId).execute())[0]?.status).toBe("failed");
   }, { timeout: 30_000 });
   expect(revoked).toHaveBeenCalledOnce();
   expect(runtime.modelRequests).toHaveLength(1);
-  expect(f.transport).toHaveBeenCalledTimes(4);
+  expect(f.transport).toHaveBeenCalledTimes(kind === "review" ? 4 : 0);
   expect(await f.db.selectFrom("chat_messages").select("id").where("role", "=", "assistant").execute()).toEqual([]);
 }, 60_000);

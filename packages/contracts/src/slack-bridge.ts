@@ -15,6 +15,16 @@ export type SlackOAuthCallbackQuery = z.infer<typeof SlackOAuthCallbackQuerySche
 const Actor = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
 const Organization = z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/);
 const Timestamp = z.string().regex(/^\d{1,16}\.\d{1,8}$/);
+/** Deep link for validated Slack workspace, channel and message identities. */
+export function slackMessageUrl({ teamId, channelId, ts, threadTs }: {
+  teamId: string; channelId: string; ts: string; threadTs?: string;
+}): string {
+  const channel = `https://app.slack.com/client/${teamId}/${channelId}`;
+  return threadTs && threadTs !== ts
+    ? `${channel}/thread/${channelId}-${threadTs}/${ts}`
+    : `${channel}/${ts}`;
+}
+
 export const SlackBridgeEnvelopeSchema = z.object({
   ownerId: Actor, organizationId: Organization, actorId: Actor, channelScopeId: z.uuid().optional(),
   companyPublicationApproved:z.literal(true).optional(),
