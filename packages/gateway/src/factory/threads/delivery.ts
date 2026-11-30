@@ -37,16 +37,18 @@ const RELAY_MESSAGE_BUDGET = FACTORY_LIMITS.relayBodyBytes - RELAY_ENVELOPE_BYTE
  */
 const RESPOND_LOST_MS = (FACTORY_LIMITS.respondMinutes + 5) * 60_000;
 
+/** A message's serialized size in a batch: JSON escaping can grow an 8 KiB body several times. */
+const relayBytes = (message: MessageRow) => utf8Bytes(JSON.stringify(toRelayMessage(message))) + 1;
 /**
  * The oldest messages that fit in one relay body next to `base` (the message
  * serialized with an empty batch). The first message always goes, so a batch
- * never stalls; one message is at most 8 KiB and the context is bounded.
+ * never stalls; the caller fits `base` around that message's serialized size.
  */
 export function fitRelayBatch(base: unknown, messages: readonly MessageRow[]): MessageRow[] {
   let bytes = utf8Bytes(JSON.stringify(base));
   const batch: MessageRow[] = [];
   for (const message of messages) {
-    const size = utf8Bytes(JSON.stringify(toRelayMessage(message))) + 1;
+    const size = relayBytes(message);
     if (batch.length > 0 && bytes + size > RELAY_MESSAGE_BUDGET) break;
     bytes += size;
     batch.push(message);
@@ -144,14 +146,14 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
     const context = await options.respondContext.build({ thread, run, employee });
     if (!context) return { state: "held", reason: "no_context" };
     const stageRunId = newFactoryId("stg");
-    // Room for at least one full message; older digest lines, prior and the card description give way first.
+    // Room for the first message as serialized; older digest lines, prior and the card description give way first.
     const base = fitDispatch({
       type: "respond.dispatch" as const, stageRunId, runId: run?.id ?? null, threadId: thread.id, employeeId: employee.id,
       role: context.role, harness: context.harness, model: context.model, accessSource: context.accessSource,
       repo: context.repo, branch: context.branch, card: context.card, threadDigest: context.threadDigest, prior: context.prior,
       messages: [],
       budgets: { maxMinutes: FACTORY_LIMITS.respondMinutes, maxCostUsd: FACTORY_LIMITS.respondCostUsd },
-    }, RELAY_MESSAGE_BUDGET - FACTORY_LIMITS.messageBytes - 1024);
+    }, RELAY_MESSAGE_BUDGET - relayBytes(pending[0]!));
     const candidates = fitRelayBatch(base, pending);
     let batch: MessageRow[];
     try {
