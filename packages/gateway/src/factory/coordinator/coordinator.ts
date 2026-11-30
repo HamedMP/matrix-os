@@ -52,6 +52,8 @@ export interface FactoryCoordinatorOptions {
   integrations?: { github: boolean; linear: boolean; slack: boolean };
   /** Local test mode only: where the setup notice saves the development GitHub token. */
   devGithubToken?: FactoryDevGithubTokenPort | null;
+  /** Whether the owner may use the factory (the platform's software-factory flag); null when unknown. Omitted, always yes. */
+  platformAccess?: () => Promise<boolean | null>;
   runUrl?(runId: string): string | null;
   now?(): Date;
   log?(message: string, error?: unknown): void;
@@ -157,6 +159,7 @@ export function createFactoryCoordinator(options: FactoryCoordinatorOptions): Fa
         },
         claims, isPrimary: options.isPrimary ?? true, localMode: options.localMode ?? false, devGithubToken,
         employeeStatus: (message, origin) => coordinator.onEmployeeStatus(message, origin),
+        ...(options.platformAccess ? { platformAccess: options.platformAccess } : {}),
         status: () => {
           const integrations = options.integrations ?? { github: Boolean(options.github), linear: false, slack: false };
           if (!devGithubToken) return { localMode: options.localMode ?? false, integrations, localSetup: null };

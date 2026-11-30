@@ -41,7 +41,7 @@ export interface FactoryLinearRouteDeps {
   actors?: LinearActorResolver;
   /** The signed-in Matrix owner from the Clerk session; never a runtime token. */
   resolveOwner(c: Context): Promise<string | null>;
-  /** `MATRIX_FACTORY_INTERNAL_OWNERS`. */
+  /** The `software-factory` flag for this owner (factory/access.ts). */
   ownerAllowed(ownerId: string): boolean | Promise<boolean>;
   /** The owner of the calling computer when it is that owner's primary (main) computer; else null. */
   authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
