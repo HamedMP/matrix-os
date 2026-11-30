@@ -106,6 +106,13 @@ describe("Owner organization member lookup by email", () => {
       isCurrentMember: async () => true,
     });
     expect(await ambiguous({ ownerId: OWNER, email: "shared@example.com" })).toBeNull();
+    // A search that hit its bound may have missed a second person with the same email.
+    const truncated = createOwnerOrganizationMemberLookup({
+      listOrganizationIds: organizations,
+      findMembersByEmail: async ({ limit }) => Array.from({ length: limit }, (_, index) => ({ organizationId: `org_${index}`, actorId: "user_one" })),
+      isCurrentMember: async () => true,
+    });
+    expect(await truncated({ ownerId: OWNER, email: "shared@example.com" })).toBeNull();
     const none = createOwnerOrganizationMemberLookup({
       listOrganizationIds: async () => [], findMembersByEmail: vi.fn(async () => []), isCurrentMember: async () => true,
     });
