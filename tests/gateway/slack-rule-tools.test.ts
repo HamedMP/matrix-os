@@ -1,3 +1,6 @@
+import {
+    CanonicalChatMessageSchema, SLACK_RULE_DRAFT_HEADER, SlackRuleDraftPreviewSchema, slackRuleDraftReply,
+} from "@matrix-os/contracts";
 import { afterEach,expect,it } from "vitest";
 import { ownerRuleHarness } from "./slack-rule-tools-support.js";
 const clean: Array<() => Promise<void>> = [];
@@ -70,4 +73,92 @@ it("updates by CAS, resumes only future messages and keeps the exact new report 
  const envelope={ownerId:first.ownerId,botId:first.botId,chatId:first.chatId,runtimeId:"preview_runtime",grantId:"a".repeat(64),event:{appId:"A123",teamId:"T123",channelId:"C123",threadTs:"1795161600.000001",ts:`${Math.floor(clock.getTime()/1000)-10}.000001`,eventId:"EvOld",userId:"U456",text},source:{version:1 as const,ownerMention:false,textDigest:createHash("sha256").update(text).digest("hex"),proof:"b".repeat(64)}};
  const submitted:unknown[]=[];service.attach(async record=>{submitted.push(record);return {runId:"run_future"};});await context.receive(envelope);await service.drain();expect(submitted).toHaveLength(0);
  await context.receive({...envelope,event:{...envelope.event,eventId:"EvFuture",ts:`${Math.floor(clock.getTime()/1000)+1}.000001`}});await service.drain();expect(submitted).toHaveLength(1);
+});
+
+async function preview(f: Awaited<ReturnType<typeof setup>>, ownerInstruction = "Keep me posted on release risks from #tech.") {
+    const binding = await f.turn(ownerInstruction);
+    const args = { operation: "preview" as const, sourceId: f.sourceId, definition, ownerInstruction };
+    const result = await f.call(binding, args);
+    expect(result).toMatchObject({ saved: false, draft: { source: "#tech", definition, destination: "This private Matrix Chat" } });
+    return { binding, args, draft: result.draft };
+}
+
+it("shows the interpreted rule in the existing Chat, then saves only on an exact new HTTP owner turn", async () => {
+    const f = await setup();
+    const { binding, args, draft } = await preview(f);
+    expect(await f.call(binding, args)).toMatchObject({ saved: false, replayed: true, draft });
+    const messages = await f.db.selectFrom("chat_messages").selectAll().where("role", "=", "system").execute();
+    expect(messages).toHaveLength(1);
+    const persisted = messages[0]!;
+    const notice = CanonicalChatMessageSchema.parse({
+        id: persisted.id, chatId: persisted.chat_id, seq: Number(persisted.seq), role: persisted.role,
+        purpose: persisted.purpose, state: persisted.state, parts: persisted.parts, createdAt: new Date(persisted.created_at).toISOString(),
+    });
+    expect(notice).toMatchObject({ chatId: binding.chatId, purpose: "system", state: "committed" });
+    const [part] = notice.parts;
+    expect(part).toMatchObject({ type: "text", text: expect.stringContaining(SLACK_RULE_DRAFT_HEADER) });
+    if (part?.type !== "text") throw new Error("expected the persisted Slack draft notice");
+    const payload = SlackRuleDraftPreviewSchema.parse(JSON.parse(part.text.slice(SLACK_RULE_DRAFT_HEADER.length)));
+    expect(payload).toMatchObject({ source: "#tech", definition });
+    expect(slackRuleDraftReply(payload.draftId, "save")).toBe(draft.saveCommand);
+    const confirm = { operation: "confirm" as const, draftId: draft.draftId, ownerInstruction: draft.saveCommand };
+    expect(await f.call(binding, confirm)).toMatchObject({ saved: false });
+    expect(await f.call(await f.turn("Looks interesting."), confirm)).toMatchObject({ saved: false });
+    const internal = await f.turn(draft.saveCommand, false);
+    await expect(f.tools.execute(internal, confirm, AbortSignal.timeout(5000))).rejects.toMatchObject({ code: "denied" });
+    const owner = await f.turn(draft.saveCommand);
+    expect((await f.call(owner, { operation: "list" })).rules).toEqual([]);
+    const saved = await f.call(owner, confirm);
+    expect(saved).toMatchObject({ saved: true, receipt: { revision: 1, state: "active", source: "#tech", focus: "release risks" } });
+    expect(await f.call(owner, confirm)).toMatchObject({ saved: true, replayed: true });
+    expect((await f.call(owner, { operation: "list" })).rules).toHaveLength(1);
+});
+
+it("cannot save a canceled, expired, or superseded draft", async () => {
+    let clock = new Date();
+    const f = await ownerRuleHarness({ now: () => clock });
+    clean.push(f.destroy);
+    const lateInstruction = "Create a draft for #tech reports.";
+    const oldRun = await f.turn(lateInstruction);
+    const first = await preview(f);
+    const second = await preview(f, "Let me know every time there's a new #tech update about release risks.");
+    const confirm = async (draft: typeof first.draft) => f.call(await f.turn(draft.saveCommand),
+        { operation: "confirm", draftId: draft.draftId, ownerInstruction: draft.saveCommand });
+    expect(await confirm(first.draft)).toMatchObject({ saved: false });
+    expect(await f.call(first.binding, first.args)).toMatchObject({ saved: false, superseded: true });
+    expect(await f.call(await f.turn(second.draft.cancelCommand),
+        { operation: "cancel_draft", draftId: second.draft.draftId, ownerInstruction: second.draft.cancelCommand }))
+        .toMatchObject({ saved: false, canceled: true });
+    expect(await confirm(second.draft)).toMatchObject({ saved: false });
+    expect(await f.call(oldRun, { operation: "preview", sourceId: f.sourceId, definition, ownerInstruction: lateInstruction }))
+        .toMatchObject({ saved: false, superseded: true });
+    const third = await preview(f);
+    clock = new Date(clock.getTime() + 60 * 60_000);
+    expect(await confirm(third.draft)).toMatchObject({ saved: false, reason: "draft_expired" });
+    expect((await f.call(await f.turn("List Slack rules."), { operation: "list" })).rules).toEqual([]);
+});
+
+it("rechecks the exact enrollment and revision before committing a reviewed edit", async () => {
+    const f = await setup();
+    const created = await f.call(await f.turn(instruction), { operation: "create", sourceId: f.sourceId, definition, ownerInstruction: instruction });
+    const edit = "Change the rule’s focus to open decisions.";
+    const args = { operation: "preview" as const, sourceId: f.sourceId, ruleId: created.receipt.ruleId, baseRevision: 1,
+        definition: { ...definition, focus: "open decisions" }, ownerInstruction: edit };
+    const { draft } = await f.call(await f.turn(edit), args);
+    const pause = "Please pause my Slack summary rule.";
+    expect(await f.call(await f.turn(pause), { operation: "pause", ruleId: created.receipt.ruleId, baseRevision: 1,
+        ownerInstruction: pause })).toMatchObject({ saved: true });
+    const confirm = async (pending: typeof draft) => f.call(await f.turn(pending.saveCommand),
+        { operation: "confirm", draftId: pending.draftId, ownerInstruction: pending.saveCommand });
+    expect(await confirm(draft)).toMatchObject({ saved: false, reason: "revision_conflict" });
+    const fresh = await f.call(await f.turn(edit), { ...args, baseRevision: 2 });
+    const wrongSource = await f.turn(edit);
+    await expect(f.tools.execute(wrongSource, { ...args, baseRevision: 2, sourceId: `slack_enrolled_${"0".repeat(32)}` },
+        AbortSignal.timeout(5000))).rejects.toMatchObject({ code: "not_granted" });
+    expect(await confirm(fresh.draft)).toMatchObject({ saved: true, receipt: { revision: 3, state: "paused", focus: "open decisions" } });
+    const next = await f.call(await f.turn(edit), { ...args, baseRevision: 3, definition: { ...definition, focus: "other decisions" } });
+    f.revoke();
+    expect(await confirm(next.draft)).toMatchObject({ saved: false, reason: "source_unavailable" });
+    expect((await f.call(await f.turn("List Slack rules."), { operation: "list" })).rules)
+        .toMatchObject([{ revision: 3, status: "paused", definition: { ...definition, focus: "open decisions" } }]);
 });

@@ -83,6 +83,7 @@ export interface ConversationNoticePresentation {
   failureCode?: import("@matrix-os/contracts").CanonicalChatSafeError["code"];
   tone: "neutral" | "info" | "success" | "warning" | "stopped" | "failed";
   label: string;
+  bodyFormat?: "plain";
   markdown: string;
   timestamp: number;
   actions?: ConversationActionPresentation[];
