@@ -17,7 +17,7 @@ export const FreeUpgradeObjectName = z.union([
 ]);
 export const FreeUpgradeOperation = z.enum([
   "capture_warm", "restore_warm", "quiesce", "capture_final", "restore_final",
-  "verify", "probe", "activate", "resume_source", "discard", "capture_rollback", "thaw_rollback",
+  "verify", "probe", "activate", "resume_source", "discard", "capture_rollback", "thaw_rollback", "refresh_source_tokens",
 ]);
 export type FreeUpgradeOperation = z.infer<typeof FreeUpgradeOperation>;
 
@@ -29,13 +29,19 @@ export const FreeUpgradeCommand = z.strictObject({
   expiresAt: z.number().int().positive(),
   storageToken: FreeUpgradeDigest.optional(),
   dataKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
-});
+  runtimeTokens: z.strictObject({
+    epoch: z.number().int().min(2).max(2_147_483_647),
+    tokens: z.strictObject({ sync: FreeUpgradeDigest, fundedAi: FreeUpgradeDigest, speech: FreeUpgradeDigest }),
+  }).optional(),
+}).refine(command => (command.operation === "refresh_source_tokens") === (command.runtimeTokens !== undefined));
 export type FreeUpgradeCommand = z.infer<typeof FreeUpgradeCommand>;
 
 export function freeUpgradeCommandProofInput(command: FreeUpgradeCommand): string {
   return JSON.stringify([
     "matrix-free-upgrade-v1", command.id, command.owner, command.machine, command.operation,
     command.expiresAt, command.storageToken ?? null, command.dataKey ?? null,
+    ...(command.runtimeTokens ? [[command.runtimeTokens.epoch, command.runtimeTokens.tokens.sync,
+      command.runtimeTokens.tokens.fundedAi, command.runtimeTokens.tokens.speech]] : []),
   ]);
 }
 

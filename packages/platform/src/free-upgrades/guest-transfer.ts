@@ -5,7 +5,10 @@ import {
   FREE_UPGRADE_CONTROL_PATH, freeUpgradeCommandProofInput, type FreeUpgradeCommand, type FreeUpgradeOperation,
 } from '@matrix-os/contracts/free-upgrade-transfer';
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
-import { buildPlatformVerificationToken } from '../platform-token.js';
+import {
+  buildPlatformRuntimeVerificationToken, buildPlatformSpeechRuntimeVerificationToken,
+  buildPlatformSyncVerificationToken, buildPlatformVerificationToken,
+} from '../platform-token.js';
 import type { R2Client } from '../r2-client.js';
 import type { SubstrateRegistry } from '../substrates/registry.js';
 import type { OnDemandRuntimeSubstrate } from '../substrates/types.js';
@@ -36,6 +39,7 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
     operation: FreeUpgradeOperation,
     signal: AbortSignal,
     role?: 'source' | 'target' | 'rollback',
+    runtimeTokens?: FreeUpgradeCommand['runtimeTokens'],
   ) {
     const route = substrates.resolveUpstream(machine, { path: FREE_UPGRADE_CONTROL_PATH });
     if (route.kind !== 'upstream') return false;
@@ -46,6 +50,7 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         storageToken: freeUpgradeStorageToken(secret, id, machine.machineId, role),
         ...(operation !== 'quiesce' ? { dataKey: await getFreeUpgradeDataKey(db, id, secret) } : {}),
       } : {}),
+      ...(runtimeTokens ? { runtimeTokens } : {}),
     };
     const hmac = (part: string) => createHmac('sha256', token).update(part).digest('hex');
     const headers = new Headers({
@@ -114,7 +119,16 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
       if (!lookup.ok) return false;
       const signal = AbortSignal.timeout(25_000);
       if ((await lookup.substrate.ensureRunning(ref(machine), signal)).state !== 'running') return false;
-      return guest({ ...machine, status: 'running' }, upgradeId, 'probe', signal);
+      const identity = { handle: machine.handle, machineId: machine.machineId, runtimeSlot: 'primary' };
+      const epoch = machine.runtimeTokenEpoch;
+      return guest({ ...machine, status: 'running' }, upgradeId, 'refresh_source_tokens', signal, undefined, {
+        epoch,
+        tokens: {
+          sync: buildPlatformSyncVerificationToken(identity, secret, epoch),
+          fundedAi: buildPlatformRuntimeVerificationToken(identity, secret, epoch),
+          speech: buildPlatformSpeechRuntimeVerificationToken(identity, secret, epoch),
+        },
+      });
     },
     retrieveStripeSubscription: options.retrieveStripeSubscription,
     async suspendSource(source) {

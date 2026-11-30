@@ -57,15 +57,18 @@ async function result(command: FreeUpgradeCommand): Promise<"complete" | "failed
   }
 }
 
-function schedule(command: FreeUpgradeCommand): Promise<void> {
+function sendHostCommand(command: FreeUpgradeCommand): Promise<void> {
+  const runtimeTokens = command.runtimeTokens;
+  const args = runtimeTokens ? [command.operation, command.id] : ["queue", command.id, command.operation];
+  const payload = runtimeTokens ? { machineId: command.machine, runtimeSlot: "primary", ...runtimeTokens } : command;
   return new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/sudo", ["-n", "/opt/matrix/bin/matrix-free-upgrade-host", "queue", command.id, command.operation], {
+    const child = spawn("/usr/bin/sudo", ["-n", "/opt/matrix/bin/matrix-free-upgrade-host", ...args], {
       stdio: ["pipe", "ignore", "ignore"], signal: AbortSignal.timeout(8_000),
     });
     child.once("error", reject);
     child.once("close", code => code === 0 ? resolve() : reject(new Error("upgrade_queue_failed")));
     child.stdin.once("error", reject);
-    child.stdin.end(JSON.stringify(command));
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
@@ -103,7 +106,7 @@ export function createGuestUpgradeControl(options: {
     if (!parsed.success || !authorized(c, parsed.data)) return c.json({ code: "unavailable" }, 401);
     const command = parsed.data;
     const staged = process.env.MATRIX_FREE_UPGRADE_STAGED === "true";
-    if (["capture_warm", "capture_final", "quiesce", "resume_source", "capture_rollback", "thaw_rollback"].includes(command.operation) && staged) {
+    if (["capture_warm", "capture_final", "quiesce", "resume_source", "capture_rollback", "thaw_rollback", "refresh_source_tokens"].includes(command.operation) && staged) {
       return c.json({ code: "unavailable" }, 409);
     }
     if (["restore_warm", "restore_final", "verify"].includes(command.operation) && !staged) {
@@ -112,6 +115,10 @@ export function createGuestUpgradeControl(options: {
     try {
       if (command.operation === "probe") {
         await runHostControl("probe", command.id, AbortSignal.timeout(5_000));
+        return c.json({ state: "complete" });
+      }
+      if (command.operation === "refresh_source_tokens") {
+        await sendHostCommand(command);
         return c.json({ state: "complete" });
       }
       const state = await result(command);
@@ -138,7 +145,7 @@ export function createGuestUpgradeControl(options: {
           return c.json({ state: "working" }, 202);
         }
       }
-      await schedule(command);
+      await sendHostCommand(command);
       return c.json({ state: "working" }, 202);
     } catch (error: unknown) {
       console.warn("[free-upgrade] guest command unavailable", error instanceof Error ? error.name : typeof error);

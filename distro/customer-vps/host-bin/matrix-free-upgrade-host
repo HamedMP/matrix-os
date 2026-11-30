@@ -71,6 +71,14 @@ resume_writers() {
   rm -f -- "$control/services"
 }
 
+restart_source_gateway() {
+  if [[ -f $control/rollback-credentials ]]; then
+    systemctl try-restart --no-block matrix-sync-agent.service
+  fi
+  systemctl restart --no-block matrix-gateway.service
+  rm -f -- "$control/rollback-credentials"
+}
+
 verify_temp_path() {
   [[ $arg =~ ^/tmp/matrix-free-upgrade-$id-[A-Za-z0-9]+$ && -d $arg && ! -L $arg ]] || exit 2
 }
@@ -128,8 +136,19 @@ case "$action" in
     systemctl is-enabled --quiet "$boot_fence_unit"
     findmnt --noheadings --mountpoint "$home" -o VFS-OPTIONS | grep -Eq '(^|,)ro(,|$)'
     ;;
+  refresh_source_tokens)
+    [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]] || exit 2
+    timeout 6 "$bin/matrix-rotate-runtime-tokens.py" apply-free-rollback
+    install -m 0600 /dev/null "$control/rollback-credentials"
+    ;;
   resume_source)
-    if [[ ! -e $fence ]]; then exit 0; fi
+    if [[ ! -e $fence ]]; then
+      if [[ -f $control/rollback-credentials ]]; then
+        resume_writers
+        restart_source_gateway
+      fi
+      exit 0
+    fi
     [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]] || exit 2
     source /opt/matrix/env/postgres.env
     db="${POSTGRES_DB:-matrix}"
@@ -140,7 +159,7 @@ case "$action" in
     systemctl stop --no-block "matrix-free-upgrade-$id-recover.timer"
     runuser -u matrix -- rm -f -- "$job/recovery.json"
     resume_writers
-    systemctl restart --no-block matrix-gateway.service
+    restart_source_gateway
     ;;
   begin_restore)
     staged
