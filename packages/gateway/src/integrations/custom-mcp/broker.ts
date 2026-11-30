@@ -263,11 +263,16 @@ export class CustomMcpBroker {
       tools.some((tool) => tool.name === name))) {
       throw new CustomMcpBrokerError("upstream", "Curated MCP tool contract is unavailable");
     }
+    const now = this.options.now?.() ?? new Date();
+    // OAuth reauthorization keeps the row ID, so the catalog activation time
+    // also lets Settings distinguish a completed reconnect from its snapshot.
+    const previousDiscovery = row.discovered_at?.getTime() ?? 0;
+    const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
     const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
       tools,
       enabled: true,
       status: "ready",
-      discoveredAt: this.options.now?.() ?? new Date(),
+      discoveredAt,
     });
     if (!updated) throw new CustomMcpBrokerError("conflict");
     await this.options.projection.upsert(input.userId, toProjection(updated));
