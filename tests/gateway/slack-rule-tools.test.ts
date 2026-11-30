@@ -1,7 +1,14 @@
+import { sql } from "kysely";
+import type { SlackRuleOperation } from "@matrix-os/contracts";
+import type { SlackWorkspaceSourceResponse } from "@matrix-os/contracts/slack-bridge";
+import { createBotCheckpointsRepository } from "../../packages/gateway/src/bots/repositories/checkpoints.js";
+import { createBotTasksRepository } from "../../packages/gateway/src/bots/repositories/tasks.js";
+import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
+import { createBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import {
     CanonicalChatMessageSchema, SLACK_RULE_DRAFT_HEADER, SlackRuleDraftPreviewSchema, slackRuleDraftReply,
 } from "@matrix-os/contracts";
-import { afterEach,expect,it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownerRuleHarness } from "./slack-rule-tools-support.js";
 const clean: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of clean.splice(0).reverse())
@@ -161,4 +168,130 @@ it("rechecks the exact enrollment and revision before committing a reviewed edit
     expect(await confirm(next.draft)).toMatchObject({ saved: false, reason: "source_unavailable" });
     expect((await f.call(await f.turn("List Slack rules."), { operation: "list" })).rules)
         .toMatchObject([{ revision: 3, status: "paused", definition: { ...definition, focus: "open decisions" } }]);
+});
+
+describe("Slack workspace scope preview", () => {
+  type WorkspaceLookup = NonNullable<NonNullable<Parameters<typeof ownerRuleHarness>[0]>["workspaceSource"]>;
+
+  const ownerId = "user_rules", botId = "bot_0123456789abcdef", chatId = "chat_rules", runtimeId = "preview_runtime";
+  const social = { id: "C123", name: "social" };
+  const releases = { id: "G456", name: "releases" };
+  const ownerInstruction = "Summarize Slack releases in every eligible channel except #social.";
+  const preview = {
+    operation: "preview_workspace_scope", ownerInstruction,
+    selection: { kind: "all_eligible", exclude: ["social"] },
+  } satisfies SlackRuleOperation;
+  const unavailable = { saved: false, activationAvailable: false, reason: "workspace_scope_unavailable" };
+  const source = {
+    ownerId, runtimeId, appId: "A123", teamId: "T123", organizationId: "org_fixture",
+    installationGeneration: 2, linkCreatedAt: "2026-11-30T03:00:00.000Z", slackUserId: "U123",
+    channels: [social],
+  };
+  function verified(channels: typeof source.channels): SlackWorkspaceSourceResponse {
+    return { available: true, source: { ...source, channels } };
+  }
+
+  async function setupWorkspaceScope(workspaceSource: WorkspaceLookup) {
+    const fixture = await createBotStateDatabase();
+    clean.push(fixture.destroy);
+    await insertChat(fixture.db, chatId, ownerId);
+    await fixture.db.insertInto("bot_chat_bindings").values({
+      owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: new Date(), removed_at: null,
+    }).execute();
+    return ownerRuleHarness({ fixture, workspaceSource });
+  }
+
+  it("checks exact exclusions and named channels through the existing native tool without creating standing work", async () => {
+    const lookup = vi.fn<WorkspaceLookup>()
+      .mockResolvedValueOnce(verified([social]))
+      .mockResolvedValueOnce(verified([releases]))
+      .mockResolvedValueOnce(verified([]));
+    const f = await setupWorkspaceScope(lookup);
+    const service = await createSlackMentionSummaries({
+      db: f.db, ownerId, runtimeId, authorize: async () => false, readThread: async () => null,
+    });
+    clean.push(service.close);
+
+    expect(await f.call(await f.turn(ownerInstruction), preview)).toEqual({
+      saved: false, activationAvailable: false,
+      scope: { kind: "all_eligible", exclude: [social] }, destination: "This private Matrix Chat",
+    });
+    const selectedInstruction = "Summarize only #releases in Slack workspace T123.";
+    expect(await f.call(await f.turn(selectedInstruction), {
+      operation: "preview_workspace_scope", teamId: "T123", ownerInstruction: selectedInstruction,
+      selection: { kind: "selected", channels: ["releases"] },
+    })).toEqual({
+      saved: false, activationAvailable: false,
+      scope: { kind: "selected", channels: [releases] }, destination: "This private Matrix Chat",
+    });
+    const workspaceInstruction = "Summarize all eligible channels.";
+    expect(await f.call(await f.turn(workspaceInstruction), {
+      operation: "preview_workspace_scope", ownerInstruction: workspaceInstruction,
+      selection: { kind: "all_eligible", exclude: [] },
+    })).toMatchObject({ saved: false, activationAvailable: false, scope: { kind: "all_eligible", exclude: [] } });
+    expect(lookup.mock.calls.map(([request]) => request)).toEqual([
+      { channelNames: ["social"] }, { teamId: "T123", channelNames: ["releases"] }, {},
+    ]);
+    const { rows } = await sql`SELECT
+      (SELECT count(*)::int FROM slack_summary_rules) AS rules,
+      (SELECT count(*)::int FROM slack_summary_rule_drafts) AS drafts,
+      (SELECT count(*)::int FROM slack_summary_rule_intents) AS intents,
+      (SELECT count(*)::int FROM slack_mention_summary_jobs) AS jobs`.execute(f.db);
+    expect(rows).toEqual([{ rules: 0, drafts: 0, intents: 0, jobs: 0 }]);
+  });
+
+  it("does not look up workspace metadata using internal, non-owner, imported, or mismatched input", async () => {
+    const lookup = vi.fn(async () => verified([social]));
+    const f = await setupWorkspaceScope(lookup);
+    expect(await f.call(await f.turn(ownerInstruction, false), preview)).toEqual(unavailable);
+
+    const ordinary = "Summarize only #social-archive.";
+    const binding = await f.turn(ordinary);
+    expect(await f.call(binding, preview)).toEqual(unavailable);
+    expect(await f.call(binding, { ...preview, ownerInstruction: ordinary })).toEqual(unavailable);
+    await expect(f.tools.execute({ ...binding, ownerId: "user_other" }, preview, AbortSignal.timeout(5000)))
+      .rejects.toMatchObject({ code: "not_granted" });
+
+    const imported = await f.turn(ownerInstruction);
+    const now = new Date().toISOString();
+    const task = await createBotTasksRepository(f.db).create({ ownerId, botId, chatId, now });
+    await createBotCheckpointsRepository(f.db).prepare({
+      ownerId, taskId: task.taskId, runId: imported.runId, toolCallId: "call_imported",
+      action: { capability: "integration.call", argsHash: "a".repeat(64) }, effectClass: "read", now,
+    });
+    expect(await f.call(imported, preview)).toEqual(unavailable);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it("withholds unverified, drifted, and ambiguous results with the same private error receipt", async () => {
+    const lookup = vi.fn<WorkspaceLookup>()
+      .mockResolvedValueOnce({ available: false })
+      .mockResolvedValueOnce({ available: true, source: { ...source, ownerId: "user_other" } })
+      .mockResolvedValueOnce({ available: true, source: { ...source, runtimeId: "other_runtime" } })
+      .mockResolvedValueOnce({ available: true, source: { ...source, teamId: "T456" } })
+      .mockResolvedValueOnce(verified([{ ...social, name: "social-new" }]))
+      .mockResolvedValueOnce(verified([social, { id: "C456", name: "social" }]));
+    const f = await setupWorkspaceScope(lookup);
+    const instruction = "Summarize Slack workspace T123 except #social.";
+    const binding = await f.turn(instruction);
+    const request = { ...preview, teamId: "T123", ownerInstruction: instruction };
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      expect(await f.call(binding, request)).toEqual(unavailable);
+    }
+    expect(lookup).toHaveBeenCalledTimes(6);
+  });
+
+  it("checks the original direct-chat binding again after a successful workspace lookup", async () => {
+    const lookup = vi.fn<WorkspaceLookup>();
+    const f = await setupWorkspaceScope(lookup);
+    lookup.mockImplementation(async () => {
+      await f.db.updateTable("bot_chat_bindings").set({ removed_at: new Date() })
+        .where("owner_id", "=", ownerId).where("chat_id", "=", chatId).where("bot_id", "=", botId).execute();
+      return verified([social]);
+    });
+    expect(await f.call(await f.turn(ownerInstruction), preview)).toEqual(unavailable);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(await f.db.selectFrom("bot_chat_bindings").select("removed_at").where("chat_id", "=", chatId).executeTakeFirstOrThrow())
+      .toMatchObject({ removed_at: expect.anything() });
+  });
 });

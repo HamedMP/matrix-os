@@ -5,6 +5,7 @@ import {
     SLACK_RULE_DRAFT_HEADER, SLACK_RULE_DRAFT_TTL_MINUTES, SlackRuleDraftPreviewSchema, SlackRuleOperationSchema, slackRuleDraftReply,
     type BotToolResult, type SlackRuleOperation,
 } from "@matrix-os/contracts";
+import type { SlackWorkspaceSourceRequest, SlackWorkspaceSourceResponse } from "@matrix-os/contracts/slack-bridge";
 import type { Kysely, Transaction } from "kysely";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotRuntimeBinding } from "../bots/runtime-registry.js";
@@ -38,6 +39,7 @@ export function createSlackRuleTools(options: {
     context: Pick<PrivateSlackThreadContext, "enrollment">;
     now?: () => Date;
     afterCommit?(chatId: string): Promise<void>;
+    workspaceSource?(input: SlackWorkspaceSourceRequest, signal: AbortSignal): Promise<SlackWorkspaceSourceResponse>;
 }) {
     const repository = createSlackRulesRepository(options.db);
     const now = options.now ?? (() => new Date());
@@ -53,12 +55,58 @@ export function createSlackRuleTools(options: {
             return undefined;
         return { id: row.id, seq: Number(row.seq), text: parts.map(part => part.text).join("\n") };
     }
+    async function consumedImportedContent(tx: Transaction<OwnerBotDatabase>, binding: BotRuntimeBinding) {
+        const imported = await createBotCheckpointsRepository(tx).listForRun({ ownerId: binding.ownerId, runId: binding.runId }, tx);
+        return imported.some(item => ["integration.call", "artifact.read", "jev.inbox", "mcp.call", "browser.action", "agent.task"].includes(String(item.action.capability)));
+    }
+    async function previewWorkspaceScope(
+        binding: BotRuntimeBinding, target: SlackRuleTarget,
+        args: Extract<SlackRuleOperation, { operation: "preview_workspace_scope" }>, signal: AbortSignal,
+    ) {
+        const unavailable = () => result({ saved: false, activationAvailable: false, reason: "workspace_scope_unavailable" });
+        if (!options.workspaceSource) return unavailable();
+        const names = args.selection.kind === "all_eligible" ? args.selection.exclude : args.selection.channels;
+        const instructionWords = new Set(args.ownerInstruction.toLowerCase().match(/[\p{L}\p{N}_-]+/gu));
+        if (names.some(name => !instructionWords.has(name.toLowerCase()))
+            || args.teamId && !instructionWords.has(args.teamId.toLowerCase())) return unavailable();
+        const authorize = () => options.db.transaction().execute(async tx => {
+            await lockSlackRuleChat(tx, target);
+            const origin = await ownerMessage(tx, binding);
+            return origin?.text === args.ownerInstruction && !await consumedImportedContent(tx, binding);
+        });
+        if (!await authorize() || signal.aborted) return unavailable();
+        const response = await options.workspaceSource({
+            ...(args.teamId ? { teamId: args.teamId } : {}),
+            ...(names.length ? { channelNames: names } : {}),
+        }, signal);
+        if (!response.available || signal.aborted) return unavailable();
+        const { source } = response;
+        if (source.ownerId !== target.ownerId || source.runtimeId !== target.runtimeId
+            || args.teamId && args.teamId !== source.teamId || source.channels.length !== names.length
+            || new Set(source.channels.map(channel => channel.id)).size !== names.length) return unavailable();
+        const verified = new Map(source.channels.map(channel => [channel.name.toLowerCase(), channel]));
+        const channels = names.map(name => verified.get(name.toLowerCase()));
+        if (channels.some(channel => channel === undefined) || !await authorize() || signal.aborted) return unavailable();
+        const scope = args.selection.kind === "all_eligible"
+            ? { kind: "all_eligible", exclude: channels }
+            : { kind: "selected", channels };
+        return result({ saved: false, activationAvailable: false, scope, destination: "This private Matrix Chat" });
+    }
     return {
         async execute(binding: BotRuntimeBinding, raw: SlackRuleOperation, signal: AbortSignal): Promise<BotToolResult> {
             const args = SlackRuleOperationSchema.parse(raw);
             if (signal.aborted || binding.ownerId !== options.ownerId || binding.group || binding.readonlySummary || binding.requestClass !== "interactive")
                 throw new BotBrokerActionError("not_granted");
             const target: SlackRuleTarget = { ownerId: binding.ownerId, botId: binding.botId, chatId: binding.chatId, runtimeId: options.runtimeId };
+            if (args.operation === "preview_workspace_scope") {
+                try {
+                    return await previewWorkspaceScope(binding, target, args, signal);
+                } catch (error: unknown) {
+                    if (error instanceof BotStateError)
+                        return result({ saved: false, activationAvailable: false, reason: "workspace_scope_unavailable" });
+                    throw error;
+                }
+            }
             // Verify a real owner's exact Save before performing the live enrollment lookup.
             if (args.operation === "confirm") {
                 const origin = await ownerMessage(options.db, binding);
@@ -104,8 +152,7 @@ export function createSlackRuleTools(options: {
                         return existing ? result({ rule: existing }) : result({ found: false });
                     if (args.ownerInstruction !== origin.text)
                         return clarification(args.operation);
-                    const imported = await createBotCheckpointsRepository(tx).listForRun({ ownerId: binding.ownerId, runId: binding.runId }, tx);
-                    if (imported.some(item => ["integration.call", "artifact.read", "jev.inbox", "mcp.call", "browser.action", "agent.task"].includes(String(item.action.capability))))
+                    if (await consumedImportedContent(tx, binding))
                         return result({ saved: false, clarification: "This run already consumed imported content. Repeat the complete standing rule instruction in a fresh message in this private Matrix Chat. No rule was changed." });
                     const argsDigest = createHash("sha256").update(JSON.stringify(args)).digest("hex");
                     const prior = (await sql<{ args_digest: string; receipt: Record<string, unknown> }>`
