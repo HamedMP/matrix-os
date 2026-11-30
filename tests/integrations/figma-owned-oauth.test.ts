@@ -34,8 +34,8 @@ describe("Matrix-owned Figma", () => {
       redirectUri: callback, fetcher, now: () => now });
     const broker = createFigmaPresetBroker({ db, oauth, fetcher });
     const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker });
-    const connect = () => routes.request("/connect", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ service: "figma" }) });
+    const connect = (label?: string) => routes.request("/connect", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ service: "figma", ...(label ? { label } : {}) }) });
     return { oauth, broker, routes, connect };
   }
 
@@ -48,7 +48,7 @@ describe("Matrix-owned Figma", () => {
 
   it("opens Figma consent, claims state once, uses exact owned credentials, and disconnects", async () => {
     const { oauth, routes, connect } = fixture();
-    const consent = new URL((await (await connect()).json()).url);
+    const consent = new URL((await (await connect("Work designs")).json()).url);
     expect(consent.origin + consent.pathname).toBe("https://www.figma.com/oauth");
     expect(consent.searchParams.get("redirect_uri")).toBe(callback);
     expect(consent.searchParams.get("code_challenge_method")).toBe("S256");
@@ -63,11 +63,14 @@ describe("Matrix-owned Figma", () => {
     expect(String(token[0])).toBe("https://api.figma.com/v1/oauth/token");
     expect(new URLSearchParams(String(token[1]?.body)).get("code_verifier")).toBeTruthy();
     await expect(oauth.complete(state, "test-code")).rejects.toThrow();
-    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, service: "figma", status: "active" }]);
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, service: "figma", status: "active", account_label: "Work designs" }]);
 
+    const rename = await routes.request(`/${serverId}`, { method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "Design team" }) });
+    expect(await rename.json()).toEqual({ id: serverId, account_label: "Design team", service: "figma" });
     fetcher.mockResolvedValueOnce(json({ name: "Scoped file" }));
     const read = await routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1", depth: 2 } }) });
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Design team", params: { fileKey: "design_1", depth: 2 } }) });
     expect(await read.json()).toMatchObject({ data: { name: "Scoped file" } });
     expect(String(fetcher.mock.calls[1][0])).toBe("https://api.figma.com/v1/files/design_1?depth=2");
     expect(new Headers(fetcher.mock.calls[1][1]?.headers).get("authorization")).toBe("Bearer access-token");
@@ -107,6 +110,21 @@ describe("Matrix-owned Figma", () => {
       expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ message: "Can we ship this?" });
       await expect(core.callTool(client, { ...comment, approvalId: pending.approvalId })).rejects.toThrow();
       expect(fetcher).toHaveBeenCalledTimes(2);
+      const cancelledComment = { ...comment, arguments: { ...comment.arguments, message: "Cancel this comment" } };
+      const secondApproval = await core.callTool(client, cancelledComment);
+      if (secondApproval.status !== "pending_approval") throw new Error("Expected a pending comment");
+      await db.decideExternalCustomMcpToolApproval({ userId, approvalId: secondApproval.approvalId, decision: "approve" });
+      const controller = new AbortController();
+      now = new Date(now.getTime() + 610_000);
+      fetcher.mockImplementationOnce(async () => {
+        controller.abort();
+        return json({ access_token: "refreshed-token", expires_in: 600, token_type: "bearer" });
+      });
+      fetcher.mockResolvedValueOnce(json({ id: "unexpected-comment" }));
+      await expect(core.callTool(client, {
+        ...cancelledComment, approvalId: secondApproval.approvalId, signal: controller.signal,
+      })).rejects.toThrow();
+      expect(fetcher).toHaveBeenCalledTimes(3);
       expect(projection.upsert).not.toHaveBeenCalled();
     } finally {
       await raw.shutdown();

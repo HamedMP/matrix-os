@@ -639,14 +639,16 @@ async function startPlatformServerWithCleanup(
       Boolean(managedMcpPresetBroker && (managedMcpPresetBroker.isServiceAvailable?.(serviceId) ?? true)),
     refresh: (userId: string, connectionId: string) =>
       managedMcpPresetBroker?.refresh?.(userId, connectionId) ?? Promise.resolve(null),
+    rename: (userId: string, connectionId: string, label: string) =>
+      managedMcpPresetBroker?.rename?.(userId, connectionId, label) ?? Promise.resolve(null),
     listConnections: (userId: string) => managedMcpPresetBroker?.listConnections(userId) ?? Promise.resolve([]),
     listAvailableActions: (userId: string, serviceId: string) =>
       managedMcpPresetBroker?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
     listAvailableActionParams: (userId: string, serviceId: string) =>
       managedMcpPresetBroker?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
-    connect: (userId: string, service: any) => {
+    connect: (userId: string, service: any, label?: string) => {
       if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.connect(userId, service);
+      return managedMcpPresetBroker.connect(userId, service, label);
     },
     call: (input: { userId: string; service: any; actionId: string; params?: Record<string, unknown> }) => {
       if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');

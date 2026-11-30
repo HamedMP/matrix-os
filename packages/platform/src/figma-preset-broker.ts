@@ -4,7 +4,7 @@ import { FigmaConnectionError, requestFigma } from "./figma-rest.js";
 import type { ManagedMcpPresetBroker } from "./granola-preset-broker.js";
 
 type ActionId = keyof typeof FIGMA_ACTIONS;
-type FigmaActionCall = { userId: string; actionId: string; params?: Record<string, unknown>; connectionId?: string };
+type FigmaActionCall = { userId: string; actionId: string; params?: Record<string, unknown>; connectionId?: string; signal?: AbortSignal };
 
 function requireFigma(service: unknown) {
   if (!service || typeof service !== "object" || !("id" in service) || service.id !== FIGMA_SERVICE_ID) {
@@ -42,7 +42,7 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
   fetcher?: typeof fetch;
 }): ManagedMcpPresetBroker & { callApproved(input: FigmaActionCall, expectedRevision?: number): Promise<unknown> } {
   const rowForOwner = (userId: string) => db.getCustomMcpPresetForBroker(FIGMA_REST_PRESET.id, userId);
-  async function callApproved({ userId, actionId, params, connectionId }: FigmaActionCall, expectedRevision?: number) {
+  async function callApproved({ userId, actionId, params, connectionId, signal }: FigmaActionCall, expectedRevision?: number) {
     const plan = planAction(actionId, params);
     const row = await rowForOwner(userId);
     if (!row || (connectionId && row.id !== connectionId) || !oauth.grantedScopes(row).includes(plan.scope)) {
@@ -53,6 +53,9 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
     if (!current || current.id !== row.id || current.status !== "ready" || current.revision !== grant.revision || !grant.scopes.includes(plan.scope)) {
       throw new FigmaConnectionError("unavailable");
     }
+    // A caller cancellation can settle before admission. After the provider
+    // request starts, let the independently bounded write report its result.
+    signal?.throwIfAborted();
     return requestFigma({ ...plan, fetcher, maxBytes: 4 * 1024 * 1024,
       headers: { Authorization: `Bearer ${grant.accessToken}`, ...(plan.body ? { "Content-Type": "application/json" } : {}) } });
   }
@@ -62,7 +65,7 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
       const row = await rowForOwner(userId);
       if (!row) return [];
       const scopes = [...oauth.grantedScopes(row)];
-      return [{ id: row.id, service: FIGMA_SERVICE_ID, account_label: FIGMA_REST_PRESET.name,
+      return [{ id: row.id, service: FIGMA_SERVICE_ID, account_label: row.name,
         account_email: null, scopes, status: row.status === "ready" ? scopes.length ? "active" : "action_required" : row.status,
         connected_at: row.created_at, last_used_at: null }];
     },
@@ -73,15 +76,21 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
       const granted = row ? oauth.grantedScopes(row) : [];
       return Object.entries(FIGMA_ACTIONS).filter(([, action]) => granted.includes(action.scope)).map(([id]) => id);
     },
-    connect: async (userId, service) => {
+    connect: async (userId, service, label) => {
       requireFigma(service);
-      return { url: await oauth.start(userId) };
+      return { url: await oauth.start(userId, label) };
     },
     call: (input) => {
       requireFigma(input.service);
       return callApproved(input);
     },
     callApproved,
+    rename: async (userId, connectionId, label) => {
+      const row = await rowForOwner(userId);
+      if (!row || row.id !== connectionId) return null;
+      await oauth.rename(userId, row.id, label);
+      return FIGMA_SERVICE_ID;
+    },
     refresh: async (userId, connectionId) => {
       const row = await rowForOwner(userId);
       if (!row || row.id !== connectionId) return null;

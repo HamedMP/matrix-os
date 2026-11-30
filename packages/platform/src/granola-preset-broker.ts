@@ -47,6 +47,7 @@ export interface GranolaOAuthRuntime {
 export interface ManagedMcpPresetBroker {
   isServiceAvailable?(serviceId: string): boolean;
   refresh?(userId: string, connectionId: string): Promise<string | null>;
+  rename?(userId: string, connectionId: string, label: string): Promise<string | null>;
   listConnections(userId: string): Promise<Array<{
     id: string;
     service: string;
@@ -60,7 +61,7 @@ export interface ManagedMcpPresetBroker {
   listActionCapabilities?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
   listAvailableActions(userId: string, serviceId: string): Promise<readonly string[] | null>;
   listAvailableActionParams(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
-  connect(userId: string, service: unknown): Promise<{ url: string }>;
+  connect(userId: string, service: unknown, label?: string): Promise<{ url: string }>;
   call(input: {
     userId: string;
     service: unknown;

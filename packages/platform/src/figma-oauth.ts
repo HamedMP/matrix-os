@@ -5,11 +5,12 @@ import type { BokioCredentialCrypto, BokioCredentialRow, BokioCredentialStore } 
 import { FigmaConnectionError, requestFigma } from "./figma-rest.js";
 
 const token = z.string().min(1).max(8192).regex(/^[^\s\x00-\x1f\x7f]+$/);
+const labelSchema = z.string().trim().min(1).max(100);
 const scopes = z.array(z.enum(FIGMA_SCOPES)).max(FIGMA_SCOPES.length);
 const grantSchema = z.strictObject({ accessToken: token, refreshToken: token, expiresAt: z.number().int(), scopes });
 const credentialSchema = z.strictObject({
   kind: z.literal("figma_rest"),
-  pending: z.strictObject({ state: token, verifier: token, expiresAt: z.number().int() }).optional(),
+  pending: z.strictObject({ state: token, verifier: token, expiresAt: z.number().int(), label: labelSchema.optional() }).optional(),
   grant: grantSchema.optional(),
   lockedUntil: z.number().int().optional(),
 });
@@ -24,8 +25,11 @@ const ATTEMPT_TTL_MS = 10 * 60 * 1000;
 const LOCK_TTL_MS = 30_000;
 type Credential = z.infer<typeof credentialSchema>;
 type FigmaTool = { name: string; description: string; inputSchema: Record<string, unknown>; enabled: boolean; approval: "allow" | "always_ask" };
-type UpdateCredential = Parameters<BokioCredentialStore["updateCustomMcpServer"]>[3] & { tools: FigmaTool[] };
-export type FigmaCredentialStore = Omit<BokioCredentialStore, "updateCustomMcpServer"> & {
+type FigmaRow = BokioCredentialRow & { name: string };
+type UpdateCredential = Parameters<BokioCredentialStore["updateCustomMcpServer"]>[3] & { tools?: FigmaTool[]; name?: string };
+export type FigmaCredentialStore = Omit<BokioCredentialStore, "updateCustomMcpServer" | "getCustomMcpServerForBroker" | "getCustomMcpPresetForBroker"> & {
+  getCustomMcpServerForBroker(id: string, userId: string): Promise<FigmaRow | null>;
+  getCustomMcpPresetForBroker(presetId: string, userId: string): Promise<FigmaRow | null>;
   updateCustomMcpServer(id: string, userId: string, revision: number, update: UpdateCredential): Promise<{ id: string; revision: number } | null>;
 };
 
@@ -63,10 +67,11 @@ export function createFigmaOAuthManager(options: {
     }
     return row;
   }
-  async function persist(row: BokioCredentialRow, credential: Credential, status: "auth_required" | "ready" | "action_required") {
+  async function persist(row: BokioCredentialRow, credential: Credential, status: "auth_required" | "ready" | "action_required", label?: string) {
     const binding = { userId: row.user_id, serverId: row.id };
     const updated = await db.updateCustomMcpServer(row.id, row.user_id, row.revision, {
       status,
+      ...(label !== undefined ? { name: label } : {}),
       enabled: status === "ready" && Boolean(credential.grant?.scopes.length),
       tools: Object.entries(FIGMA_ACTIONS).map(([name, action]) => ({
         name, description: action.description, inputSchema: z.toJSONSchema(action.schema, { io: "input" }),
@@ -110,7 +115,7 @@ export function createFigmaOAuthManager(options: {
     grantedScopes(row: BokioCredentialRow): readonly string[] {
       return configured && row.status === "ready" ? decrypt(row).grant?.scopes ?? [] : [];
     },
-    async start(userId: string): Promise<string> {
+    async start(userId: string, label?: string): Promise<string> {
       requireConfigured();
       let row = await db.getCustomMcpPresetForBroker(FIGMA_REST_PRESET.id, userId);
       if (!row) {
@@ -130,7 +135,7 @@ export function createFigmaOAuthManager(options: {
         kind: "figma_rest", userId, serverId: row.id, nonce: randomBytes(24).toString("base64url"),
       }, encryptionKey);
       const verifier = randomBytes(32).toString("base64url");
-      const pending = { state, verifier, expiresAt: now() + ATTEMPT_TTL_MS };
+      const pending = { state, verifier, expiresAt: now() + ATTEMPT_TTL_MS, label: labelSchema.optional().parse(label) };
       await persist(row, { kind: "figma_rest", grant: existing.grant, pending }, "auth_required");
       const url = new URL("https://www.figma.com/oauth");
       url.search = new URLSearchParams({
@@ -153,7 +158,7 @@ export function createFigmaOAuthManager(options: {
       try {
         const value = await exchange("token", { code, redirect_uri: redirect.href,
           grant_type: "authorization_code", code_verifier: pending.verifier });
-        await persist(claimed, { kind: "figma_rest", grant: grantFromProvider(value) }, "ready");
+        await persist(claimed, { kind: "figma_rest", grant: grantFromProvider(value) }, "ready", pending.label);
         return { serverId: row.id };
       } catch (error: unknown) {
         return recover(claimed, error);
@@ -181,6 +186,13 @@ export function createFigmaOAuthManager(options: {
         // Figma refresh tokens can be reused after a transient failure.
         await persist(claimed, { kind: "figma_rest", grant }, "ready");
         throw new FigmaConnectionError("provider");
+      }
+    },
+    async rename(userId: string, serverId: string, label: string): Promise<void> {
+      const row = await requireRow(userId, serverId);
+      if ((decrypt(row).lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
+      if (!await db.updateCustomMcpServer(row.id, userId, row.revision, { name: labelSchema.parse(label) })) {
+        throw new FigmaConnectionError("conflict");
       }
     },
     async disconnect(userId: string, row: BokioCredentialRow): Promise<void> {

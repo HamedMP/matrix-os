@@ -150,7 +150,7 @@ export class CustomMcpBroker {
     removeManagedPreset?: (userId: string, row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>, runtimeDestroyed: boolean) => Promise<boolean>;
     figmaRest?: {
       configured: boolean;
-      call(input: { userId: string; connectionId: string; actionId: string; params?: Record<string, unknown> }, revision: number): Promise<unknown>;
+      call(input: { userId: string; connectionId: string; actionId: string; params?: Record<string, unknown>; signal?: AbortSignal }, revision: number): Promise<unknown>;
     };
     resolveOAuthAuthorization?: (
       userId: string,
@@ -517,7 +517,7 @@ export class CustomMcpBroker {
     }
     if (figma) {
       input.signal?.throwIfAborted();
-      return figma.call({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments }, row.revision);
+      return figma.call({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments, signal: input.signal }, row.revision);
     }
     const authorization = await this.readAuthorization(input.userId, row);
     // Authorization may rotate a token and await remote I/O. Owner policy is
