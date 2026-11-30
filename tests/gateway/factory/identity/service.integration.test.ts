@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FactoryAvatarType } from "@matrix-os/contracts/factory";
 import { FactorySlackPostRequestSchema } from "@matrix-os/contracts/factory";
 import type { FactoryAvatarFiles } from "../../../../packages/gateway/src/factory/identity/avatar-files.js";
-import { createEmployeeIdentityService } from "../../../../packages/gateway/src/factory/identity/service.js";
+import { avatarEtag, createEmployeeIdentityService } from "../../../../packages/gateway/src/factory/identity/service.js";
 import { createCoordinatorFixture, type CoordinatorFixture } from "../coordinator/helpers.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 9, 9]);
+const PNG_2 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5, 6, 7, 8]);
 
 /**
  * Avatar files with the real write shape (rename into place, then remove the
@@ -60,6 +61,19 @@ describe("employee identity service", () => {
     const row = (await fx.store.getEmployee("emp_ada000001"))!;
     expect(await identity.readAvatar(row)).not.toBeNull();
     expect(avatars.files.size).toBe(1);
+  });
+
+  // Fault detected: a GET that read the row before an upload finished served the new image under the old ETag,
+  // or a 404 when the upload changed the image type.
+  it("serves the stored image with its own ETag when an upload lands between the row read and the file read", async () => {
+    await fx.hire("emp_ada000001", "ada", ["engineer"]);
+    const identity = createEmployeeIdentityService({ store: fx.store, avatars: yieldingAvatarFiles(), platform: null, log: () => undefined });
+    await identity.uploadAvatar("emp_ada000001", PNG);
+    const stale = (await fx.store.getEmployee("emp_ada000001"))!;
+    await identity.uploadAvatar("emp_ada000001", PNG_2);
+    expect(await identity.readAvatar(stale)).toEqual({ bytes: Buffer.from(PNG_2), type: "png", etag: avatarEtag(PNG_2) });
+    await identity.uploadAvatar("emp_ada000001", WEBP);
+    expect(await identity.readAvatar(stale)).toEqual({ bytes: Buffer.from(WEBP), type: "webp", etag: avatarEtag(WEBP) });
   });
 
   // Fault detected: a saved name with characters Slack's persona field refuses made every post fail permanently.

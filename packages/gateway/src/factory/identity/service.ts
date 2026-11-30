@@ -104,11 +104,20 @@ export function createEmployeeIdentityService(options: {
     return synced ?? row;
   }
 
+  /**
+   * The stored image with an ETag and type taken from the bytes themselves, so an upload that lands
+   * between the caller's row read and this file read never pairs new bytes with the old ETag. When a
+   * type change removed the file meanwhile, the current row is read once more.
+   */
   async function readAvatar(row: EmployeeRow) {
-    if (!row.avatar_type || !row.avatar_etag) return null;
-    const type = row.avatar_type as FactoryAvatarType;
-    const bytes = await options.avatars.read(row.id, type);
-    return bytes ? { bytes, type, etag: row.avatar_etag } : null;
+    let current: EmployeeRow | undefined = row;
+    for (let attempt = 0; attempt < 2 && current; attempt += 1) {
+      if (!current.avatar_type || !current.avatar_etag) return null;
+      const bytes = await options.avatars.read(current.id, current.avatar_type as FactoryAvatarType);
+      if (bytes) return { bytes, type: sniffAvatarType(bytes) ?? (current.avatar_type as FactoryAvatarType), etag: avatarEtag(bytes) };
+      if (attempt === 0) current = await options.store.getEmployee(row.id);
+    }
+    return null;
   }
 
   function resyncLater(row: EmployeeRow): void {
