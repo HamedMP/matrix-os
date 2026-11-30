@@ -97,7 +97,6 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
     const { fresh } = await inbox.receive(message, origin);
     // A repeat of the same stage run (lost reply, redelivery) changes nothing.
     if (!fresh) return { status: 200, body: { accepted: true, duplicate: true } };
-    await inbox.emit(message.stageRunId, { kind: "accepted" });
     track(message, () => executor.execute(message), cwdFor(message));
     return { status: 202, body: { accepted: true, duplicate: false } };
   }
