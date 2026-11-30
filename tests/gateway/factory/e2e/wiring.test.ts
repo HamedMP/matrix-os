@@ -63,18 +63,10 @@ describe("coordinator GitHub reader", () => {
   });
 
   it("reports pending until every check completes, and none without checks", async () => {
-    const pending = createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined,
-      fetchImpl: github({
-        "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } },
-        "/check-runs": { check_runs: [{ name: "unit", status: "in_progress", conclusion: null }] },
-      }),
-    });
-    expect(await pending.pullRequest("acme/demo", 3)).toMatchObject({ checks: "pending" });
-    const none = createFactoryGithubReader({
-      tokens, apiBase: "https://api.github.test", log: () => undefined,
-      fetchImpl: github({ "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } }, "/check-runs": { check_runs: [] } }),
-    });
-    expect(await none.pullRequest("acme/demo", 3)).toMatchObject({ checks: "none" });
+    const read = (check_runs: unknown[]) => createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: github({ "/pulls/3": { state: "open", merged_at: null, head: { sha: SHA } }, "/check-runs": { check_runs } }) }).pullRequest("acme/demo", 3);
+    expect(await read([{ name: "unit", status: "in_progress", conclusion: null }])).toMatchObject({ checks: "pending" });
+    expect(await read([])).toMatchObject({ checks: "none" });
   });
 
   // Faults: CI that reports through commit statuses read as `none`; an unreadable check-runs page plus a green status released as success.
@@ -90,28 +82,11 @@ describe("coordinator GitHub reader", () => {
 
   // Fault: a provider 5xx or an invalid repo leaks out as a raw error instead of the stable code.
   it("maps provider failures to github_unavailable and refuses invalid repos", async () => {
-    const reader = createFactoryGithubReader({
-      tokens, apiBase: "https://api.github.test", log: () => undefined,
-      fetchImpl: github({ "/pulls/4": new Response("boom", { status: 502 }) }),
-    });
+    const reader = createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined, fetchImpl: github({ "/pulls/4": new Response("boom", { status: 502 }) }) });
     await expect(reader.pullRequest("acme/demo", 4)).rejects.toMatchObject({ code: "github_unavailable" });
     await expect(reader.pullRequest("../etc", 4)).rejects.toThrow();
     const error = await reader.pullRequest("acme/demo", 4).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(FactoryError);
-  });
-
-  // Fault: in local test mode the dev token's commits count as rework, so every run reads `merged_rework`.
-  it("counts the development token's own login as the factory in local test mode", async () => {
-    const reader = createFactoryGithubReader({
-      tokens: { get: async () => ({ token: "ghp_dev", expiresAt: Date.now() + 3_600_000, botLogin: "dev" }), clear: () => undefined },
-      resolveTokenLogin: true, apiBase: "https://api.github.test", log: () => undefined,
-      fetchImpl: github({
-        "/user": { login: "Hamed-Dev" },
-        "/pulls/5/commits": [{ author: { login: "hamed-dev" }, commit: { committer: { date: "2026-11-29T10:00:00Z" } } }],
-      }),
-    });
-    expect(await reader.commits("acme/demo", 5)).toEqual([{ authorLogin: "hamed-dev", committedAt: "2026-11-29T10:00:00Z" }]);
-    expect(reader.appLogins).toEqual(["hamed-dev"]);
   });
 
   // Fault: only the first 100 check runs were read, so a red check on page 2 let waiting_ci release as success.
@@ -124,5 +99,18 @@ describe("coordinator GitHub reader", () => {
     expect(await read(101, [runs(100), [run("e2e", "failure")]])).toMatchObject({ checks: "failure", checksSummary: "Failing checks: e2e" });
     expect(await read(101, [runs(100), [run("e2e")]])).toMatchObject({ checks: "success" });
     expect(await read(600, Array.from({ length: 5 }, () => runs(100)))).toMatchObject({ checks: "pending" });
+  });
+
+  // Faults: only the first page of commits was read, so a person's fixes after commit 100 saved `merged_clean` (an unreadable list read as none);
+  // in local test mode the dev token's commits counted as rework, so every run read `merged_rework`.
+  it("reads every page of a pull request's commits, refuses an unreadable list, and counts the dev token's login as the factory", async () => {
+    const commit = (login: string) => ({ author: { login }, commit: { committer: { date: "2026-11-29T10:00:00Z" } } });
+    const reader = (pages: unknown[]) => createFactoryGithubReader({ tokens: { get: async () => ({ token: "ghp_dev", expiresAt: Date.now() + 3_600_000, botLogin: "dev" }), clear: () => undefined },
+      resolveTokenLogin: true, apiBase: "https://api.github.test", log: () => undefined, fetchImpl: (async (url: string | URL) => { const href = new URL(String(url));
+        return Response.json(href.pathname === "/user" ? { login: "Hamed-Dev" } : pages[Number(href.searchParams.get("page")) - 1] ?? []); }) as typeof fetch });
+    const paged = reader([Array.from({ length: 100 }, () => commit("matrix-factory[bot]")), [commit("hamed-dev")]]);
+    expect((await paged.commits("acme/demo", 5)).slice(99)).toEqual([{ authorLogin: "matrix-factory[bot]", committedAt: "2026-11-29T10:00:00Z" }, { authorLogin: "hamed-dev", committedAt: "2026-11-29T10:00:00Z" }]);
+    expect(paged.appLogins).toEqual(["hamed-dev"]);
+    await expect(reader([{ message: "rate limited" }]).commits("acme/demo", 5)).rejects.toMatchObject({ code: "github_unavailable" });
   });
 });
