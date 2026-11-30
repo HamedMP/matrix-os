@@ -7,7 +7,7 @@ import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../../..
 import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tasks/repository.js";
 import { ProjectTaskCommentRepository } from "../../../packages/gateway/src/project-tasks/comments.js";
 import { ProjectTaskService } from "../../../packages/gateway/src/project-tasks/service.js";
-import { createProjectTaskRoutes } from "../../../packages/gateway/src/project-tasks/routes.js";
+import { createProjectTaskAdmission, createProjectTaskRoutes } from "../../../packages/gateway/src/project-tasks/routes.js";
 import type { TaskRecord } from "../../../packages/gateway/src/task-manager.js";
 
 const OWNER = { type: "user" as const, id: "user_owner" };
@@ -110,5 +110,37 @@ describe("board review fixes", () => {
     await repository.deleteTask(SCOPE, parent.row.id, "user:user_owner");
     expect(lock).toHaveBeenCalledTimes(1);
     lock.mockRestore();
+  });
+
+  // Fault detected: the route held the project's write admission while preparing the board
+  // asked for it again, so a first write on a shared project waited on itself forever.
+  it("prepares a new board inside a write that already holds the project's admission", async () => {
+    let held = false;
+    const waiting: Array<() => void> = [];
+    const fence = {
+      async withLegacyAdmission<T>(_input: unknown, operation: () => Promise<T>): Promise<T> {
+        while (held) await new Promise<void>((resolve) => waiting.push(resolve));
+        held = true;
+        try { return await operation(); } finally { held = false; waiting.shift()?.(); }
+      },
+    };
+    const admit = createProjectTaskAdmission(fence as never);
+    const fenced = new ProjectTaskService({
+      repository, comments: new ProjectTaskCommentRepository(db), members: async () => [],
+      projects: { getProject: async (slug: string) => ({ ok: true as const, project: { id: "proj_demo", slug } as never }) },
+      legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
+      publish: async () => {},
+      admit: (caller, project, write) => admit(caller, project.id, write),
+    });
+    const fencedApp = new Hono();
+    fencedApp.route("/", createProjectTaskRoutes({ service: fenced, getOwnerScope: () => OWNER, projectOperationAdmission: fence as never }));
+    const response = await Promise.race([
+      fencedApp.request("/api/projects/board-demo/tasks", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "First", clientRequestId: "req_first" }),
+      }),
+      new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 2_000)),
+    ]);
+    expect(response).not.toBe("hung");
+    expect((response as Response).status).toBe(201);
   });
 });

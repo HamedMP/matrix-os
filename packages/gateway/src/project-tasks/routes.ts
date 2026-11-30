@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 /**
  * Board routes under `/api/projects/:slug` (spec 2699 section 2). Params,
  * queries and bodies are validated here with the contract's Zod schemas; every
@@ -68,15 +69,26 @@ function query<T>(c: Context, schema: z.ZodType<T>): T {
 }
 
 /** The shared-project fence for one write; callers outside shared projects run directly. */
+/** Projects whose write admission this async call chain already holds. */
+const heldAdmissions = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Runs a board write behind the shared-project fence. Admission is reentrant
+ * within one request: preparing the board inside a write that already holds the
+ * project's admission runs directly instead of waiting on itself.
+ */
 export function createProjectTaskAdmission(admission: LegacyProjectOperationAdmission | undefined) {
   return async <T>(who: TaskCaller, projectId: string, run: () => Promise<T>): Promise<T> => {
     if (!admission) return run();
+    const key = `${who.ownerScope.type}\u0000${who.ownerScope.id}\u0000${projectId}`;
+    const held = heldAdmissions.getStore();
+    if (held?.has(key)) return run();
     return admission.withLegacyAdmission({
       ownerType: who.ownerScope.type === "org" ? "organization" : "personal",
       ownerId: who.ownerScope.id,
       projectId,
       kind: "write",
-    }, run);
+    }, () => heldAdmissions.run(new Set([...(held ?? []), key]), run));
   };
 }
 
