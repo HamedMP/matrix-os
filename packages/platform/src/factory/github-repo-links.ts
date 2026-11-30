@@ -89,11 +89,22 @@ export function createFactoryGithubRepoLinkStore(db: PlatformDB, options: { env?
     async seed(sources, now) {
       if (sources.length === 0) return 0;
       await db.ready;
-      const rows = await links(db).insertInto("factory_github_repo_links").values(sources.map((source) => ({
-        owner_clerk_user_id: source.ownerClerkUserId, repo: source.repo, repo_key: source.repo.toLowerCase(),
-        installation_id: source.installationId, created_by: FACTORY_REPO_LINK_SEED_ACTOR, created_at: now.toISOString(),
-      }))).onConflict((oc) => oc.doNothing()).returning("repo").execute();
-      return rows.length;
+      const byOwner = new Map<string, FactoryGithubSource[]>();
+      for (const source of sources) byOwner.set(source.ownerClerkUserId, [...(byOwner.get(source.ownerClerkUserId) ?? []), source]);
+      let written = 0;
+      for (const [owner, owned] of byOwner) {
+        // Under the account-deletion fence too: a restart must not restore an erased owner's repo claims.
+        try {
+          written += await withAccountDeletionAdmission(db, owner, async (trx) => (await links(trx).insertInto("factory_github_repo_links")
+            .values(owned.map((source) => ({
+              owner_clerk_user_id: source.ownerClerkUserId, repo: source.repo, repo_key: source.repo.toLowerCase(),
+              installation_id: source.installationId, created_by: FACTORY_REPO_LINK_SEED_ACTOR, created_at: now.toISOString(),
+            }))).onConflict((oc) => oc.doNothing()).returning("repo").execute()).length, env);
+        } catch (error: unknown) {
+          if (!(error instanceof AccountDeletionAdmissionError)) throw error;
+        }
+      }
+      return written;
     },
   };
 }
