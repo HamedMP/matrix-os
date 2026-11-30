@@ -28,4 +28,6 @@ The direct-owner route suite uses PostgreSQL 16 and signed proof-of-possession s
 
 The signed Chromium fixture opens the browser shared editor with the real scoped browser adapter and fixture directory transport. It verifies view-only controls and the rendered image. An editor state test proves a revision notification reloads a clean board and preserves local edits if they begin while the refresh is in flight. Test the signed platform launch and live updates with two actual accounts before review readiness.
 
-Native sharing launch, automatic reconciliation of simultaneous edits, integration with owner deletion, and live per-surface qualification remain open in the project plan.
+The save queue retries once when a stale shared revision has non-overlapping edits. It shows the merged scene and preserves a local draft in the editor when the same element changed in both revisions. Tests cover both outcomes and a staged retry that replaces an unfinished upload from the same participant.
+
+Native sharing launch, integration with owner deletion, and live per-surface qualification remain open in the project plan.

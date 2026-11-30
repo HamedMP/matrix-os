@@ -48,7 +48,8 @@ export async function handleWhiteboardEditStage(
       if (current.digest !== request.sha256 || current.size !== request.size) throw conflict();
       return { received: current.revision ? current.size : current.body.byteLength, changed: false };
     }
-    if (current && !current.revision) throw conflict();
+    // A new revision from the same actor replaces their earlier staged edit.
+    // An older sender still has to match the stage ID before appending or committing.
     // Share stage admission serializes across scopes in the same owner database.
     await sql`SELECT pg_advisory_xact_lock(hashtext('matrix:whiteboard:edit-stages'))`.execute(db);
     const { rows: [capacity] } = await sql<{ count: number }>`SELECT count(*)::int AS count

@@ -142,3 +142,40 @@ it("applies a shared revision notice that arrives before the local save reply", 
   await act(async () => { pending.resolve({ ...board, revision: "own-save" }); await saving; });
   await waitFor(() => expect(result.current.board?.revision).toBe("remote-after-save"));
 });
+
+function shape(id: string, version = 1, versionNonce = 1): BoardDraft["elements"][number] {
+  return { id, type: "rectangle", version, versionNonce, index: null, isDeleted: false } as BoardDraft["elements"][number];
+}
+
+it.each([false, true])("only reconciles a stale shared save when the actors edited different elements (overlap=%s)", async (overlap) => {
+  const db = { onChange: () => () => undefined } as unknown as Parameters<typeof useBoardWorkspace>[0];
+  const initial = { ...board, initialData: { elements: [shape("original")] } };
+  database.loadBoard.mockResolvedValue(initial);
+  const { result } = renderHook(() => useBoardWorkspace(db, undefined, true));
+  await waitFor(() => expect(result.current.board?.revision).toBe("initial"));
+  const oldEditor = result.current.board?.editorId;
+  const local = overlap ? [shape("original", 2, 14)] : [shape("original"), shape("local")];
+  const remote = overlap ? [shape("original", 2, 11)] : [shape("original"), shape("remote")];
+  database.loadBoard.mockResolvedValue({ ...initial, revision: "remote-revision", initialData: { elements: remote } });
+  database.saveBoard.mockRejectedValueOnce(Object.assign(new Error("Stale save"), { reason: "conflict" }))
+    .mockResolvedValue({ ...initial, revision: "new-revision" });
+  await act(async () => {
+    result.current.change(board.id, "render", edits);
+    result.current.change(board.id, "local", { ...edits, elements: local });
+    await expect(result.current.retry()).resolves.toBe(!overlap);
+  });
+  if (overlap) {
+    expect(database.saveBoard).toHaveBeenCalledTimes(1);
+    expect(result.current.conflict).toBe(true);
+    expect(result.current.board?.revision).toBe("initial");
+    return;
+  }
+  const [, base, merged, options] = database.saveBoard.mock.calls[1];
+  expect(base.revision).toBe("remote-revision");
+  expect(merged.elements.map(({ id }: { id: string }) => id)).toEqual(["original", "remote", "local"]);
+  expect(options.revision).not.toBe(database.saveBoard.mock.calls[0][3].revision);
+  expect(result.current.board?.initialData.elements?.map(({ id }) => id)).toEqual(["original", "remote", "local"]);
+  expect(result.current.status).toBe("saved");
+  act(() => result.current.change(board.id, "late-canvas-event", { ...edits, elements: local }, oldEditor));
+  expect(result.current.status).toBe("saved");
+});

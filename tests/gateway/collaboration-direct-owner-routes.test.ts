@@ -248,7 +248,10 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
     const stageId = randomUUID();
     const begin = { action: "begin", stageId, size: payload.length, sha256: sha256Hex(payload) };
     const stage = (data: unknown) => signedRequestAs(ownerSession, "POST", `${path}/whiteboard/edits`, data);
+    const earlierStage = randomUUID();
+    expect((await stage({ ...begin, stageId: earlierStage })).status).toBe(200);
     expect((await stage(begin)).status).toBe(200);
+    expect((await stage({ action: "finish", stageId: earlierStage })).status).toBe(409);
     expect((await stage({ action: "finish", stageId })).status).toBe(409);
     for (let offset = 0; offset < payload.length; offset += 48 * 1024) {
       const data = payload.subarray(offset, offset + 48 * 1024).toString("base64");
