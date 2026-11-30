@@ -321,7 +321,7 @@ describe("stage engine recovery (round 3)", () => {
     const checks = await activeStage(run.id);
     expect(checks.stage_kind).toBe("checks");
     const goTo = vi.spyOn(fx.engine, "goTo").mockRejectedValueOnce(new Error("coordinator stopped"));
-    await finish(checks.id, { passed: false, exitCode: 1, outputTail: "FAIL" }).catch(() => undefined);
+    await finish(checks.id, { passed: false, exitCode: 1, outputTail: "FAIL" }).catch((error: unknown) => expect(error).toMatchObject({ message: "coordinator stopped" }));
     expect(await fx.store.activeStageRunForRun(run.id)).toBeUndefined();
     goTo.mockRestore();
 
