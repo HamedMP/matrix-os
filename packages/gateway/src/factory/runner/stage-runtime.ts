@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { TerminalRef } from "@matrix-os/contracts";
 import {
-  FactoryError, type FactoryErrorCode, type FactoryHarness, type RelayThreadMessage, type StageEventBody,
+  FactoryError, type AccessSource, type FactoryErrorCode, type FactoryHarness, type RelayThreadMessage, type StageEventBody,
 } from "@matrix-os/contracts/factory";
 import { startStageMonitor, type StageMonitor, type StageOutcome } from "./completion.js";
 import { stageEnvUnsets } from "./child-env.js";
@@ -18,8 +18,7 @@ import { buildStageCommand, factoryTemplateName, renderFactoryTemplate, writeFac
 import { createStageMessageQueue, type StageMessageQueue } from "./messages.js";
 import { STAGE_TOKEN_FILE, pointerMessage, type StageOutput } from "./stage-inputs.js";
 import { FACTORY_STAGE_RUN_LABEL, type FactoryTerminalPort } from "./terminal-port.js";
-import { createStageUsageMeter, type FactoryUsageSource } from "./usage.js";
-import type { AccessSource } from "@matrix-os/contracts/factory";
+import { createStageUsageMeter, readReportedUsage, saveReportedUsage, type FactoryUsageSource } from "./usage.js";
 
 const USAGE_EVERY_MS = 60_000;
 const MAX_EARLY_MESSAGES = 100;
@@ -117,6 +116,7 @@ export async function readStageToken(stageDir: string): Promise<string | null> {
 export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps): Promise<StageOutcome> {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((message: string) => console.warn(`[factory-runner] ${message}`));
+  const reported = input.reattach ? await readReportedUsage(input.stageDir) : null;
   let ref: TerminalRef;
   if (input.reattach) {
     ref = input.reattach;
@@ -153,16 +153,14 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   monitor.onIdle(() => { if (queue.pending() > 0) void queue.drain(); });
   deps.active.set({ stageRunId: input.stageRunId, token: input.token, stageDir: input.stageDir, output: input.output, ref, monitor, queue });
 
-  const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness });
-  const reportUsage = async () => {
-    try {
-      const { total, delta } = await meter.sample(now());
-      if (delta) await deps.emit({ kind: "usage", ...delta });
-      if (total.costUsd > input.budgets.maxCostUsd) monitor.fail("budget_exceeded");
-    } catch (error: unknown) {
-      log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`);
-    }
-  };
+  const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness, reported });
+  // One sample at a time: the baseline moves only after its delta is queued (then saved for a reattach).
+  let sampling: Promise<void> = Promise.resolve();
+  const reportUsage = () => (sampling = sampling.then(() => meter.sample(now(), async (delta, total) => {
+    if (total.costUsd > input.budgets.maxCostUsd) monitor.fail("budget_exceeded");
+    await deps.emit({ kind: "usage", ...delta });
+    await saveReportedUsage(input.stageDir, total).catch((error: unknown) => { log(`usage baseline save failed: ${error instanceof Error ? error.name : "unknown"}`); });
+  })).then(() => undefined, (error: unknown) => { log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`); }));
   const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS);
   usageTimer.unref?.();
   try {
