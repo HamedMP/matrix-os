@@ -5,6 +5,8 @@ import { isTerminalControlCommand } from "@matrix-os/contracts/herdr-terminals";
 import { isManagedTerminalRef, ManagedTerminalRuntimeSchema } from "@matrix-os/contracts/managed-terminal-control";
 import { managedTerminalBodyDigest } from "@matrix-os/contracts/managed-terminal-proof";
 import type { UserMachineRecord } from "./db.js";
+import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
+import { managedTerminalControlRolledOut } from "./managed-terminal-switch.js";
 import { readRoutineProofProxyBody } from "./routine-proof-proxy-body.js";
 import type { AppDomainIdentity } from "./session-routing-identity.js";
 
@@ -75,6 +77,7 @@ export async function authenticatedManagedTerminalProxyProof(input: {
   machine: SourceMachine;
   identity: AppDomainIdentity;
   platformSecret: string;
+  serverFlags?: ServerFeatureFlags;
   now?: number;
   timeoutMs?: number;
 }): Promise<string | null | { status: 400 | 408 | 413 | 503 }> {
@@ -86,6 +89,7 @@ export async function authenticatedManagedTerminalProxyProof(input: {
     || sessionExpiry === null
     || input.request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
     || new URL(input.request.url).searchParams.has("token")) return null;
+  if (!await managedTerminalControlRolledOut(input.serverFlags, input.identity.userId)) return null;
 
   const raw = await readRoutineProofProxyBody(input.request, MAX_BODY_BYTES, input.timeoutMs);
   if (typeof raw !== "string") return raw;

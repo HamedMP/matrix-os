@@ -2,12 +2,19 @@ import { describe, expect, it } from "vitest";
 import { canonicalPreviewDriveTurnBody } from "@matrix-os/contracts";
 import { TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
 import { managedTerminalBodyDigest } from "@matrix-os/contracts/managed-terminal-proof";
+import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 import {
   authenticatedManagedTerminalProxyProof,
   verifyManagedTerminalOwnerProof,
 } from "../../packages/platform/src/managed-terminal-owner-proof.js";
 
 const ownerId = "user_terminal_owner";
+const serverFlags: ServerFeatureFlags = {
+  configured: true,
+  evaluate: async (flag, subject) => flag === "managed-terminal-control" && subject.distinctId === ownerId,
+  onFlagChange: () => () => undefined,
+  shutdown: async () => undefined,
+};
 const machine = {
   machineId: "source_machine", runtimeSlot: "dev", clerkUserId: ownerId, runtimeTokenEpoch: 7,
   status: "running" as const, activationState: "authorized" as const, accessClerkUserIds: [],
@@ -43,11 +50,17 @@ function request(body: unknown, route = path, options: RequestInit = {}) {
 
 async function mint(body: unknown = turn, extra: Partial<Parameters<typeof authenticatedManagedTerminalProxyProof>[0]> = {}) {
   return authenticatedManagedTerminalProxyProof({
-    request: request(body), method: "POST", path, machine, identity, platformSecret, now, ...extra,
+    request: request(body), method: "POST", path, machine, identity, platformSecret, now, serverFlags, ...extra,
   });
 }
 
 describe("managed terminal owner proof from the authenticated Chat proxy", () => {
+  it("refuses to mint before reading a body if rollout is unavailable", async () => {
+    const body = request(turn);
+    expect(await mint(turn, { serverFlags: undefined, request: body })).toBeNull();
+    expect(body.bodyUsed).toBe(false);
+  });
+
   it("authorizes the exact source, browser turn and selected target with bounded activation", async () => {
     const proof = await mint();
     expect(typeof proof).toBe("string");
