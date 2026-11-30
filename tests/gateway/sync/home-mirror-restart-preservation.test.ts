@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,6 +88,42 @@ describe("home mirror restart preserves local boot state", () => {
     await writeFile(join(root, path), "owner edit after restore");
     await make().start();
     expect(await readFile(join(root, path), "utf8")).toBe("owner edit after restore");
+  });
+
+  it("restores files and directories that changed type from the fresh template", async () => {
+    const directory = "apps/calculator";
+    const oldChild = directory + "/prior.txt";
+    const file = "system/profile.md";
+    const newChild = file + "/owner.txt";
+    const { root: sourceRoot, make, r2, manifestDb } = await fixture("system/soul.md", "owner soul");
+    const source = make();
+    await source.start();
+    await mkdir(join(sourceRoot, directory), { recursive: true });
+    await writeFile(join(sourceRoot, oldChild), "old child");
+    await source.pushLocalFile(oldChild);
+    await rm(join(sourceRoot, oldChild));
+    await source.pushLocalDelete(oldChild);
+    await rm(join(sourceRoot, directory), { recursive: true });
+    await writeFile(join(sourceRoot, directory), "owner replaced the app folder");
+    await source.pushLocalFile(directory);
+    await mkdir(join(sourceRoot, file));
+    await writeFile(join(sourceRoot, newChild), "owner replaced the profile file");
+    await source.pushLocalFile(newChild);
+    await source.stop();
+
+    const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-types-"));
+    roots.push(target);
+    const root = join(target, "home");
+    ensureHome(root);
+    expect((await stat(join(root, directory))).isDirectory()).toBe(true);
+    expect((await stat(join(root, file))).isFile()).toBe(true);
+    const restoring = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: join(target, "restored"),
+      userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
+      logger: { info: () => {}, error: () => {} } });
+    mirrors.push(restoring);
+    await restoring.start();
+    expect(await readFile(join(root, directory), "utf8")).toBe("owner replaced the app folder");
+    expect(await readFile(join(root, newChild), "utf8")).toBe("owner replaced the profile file");
   });
   it("flushes an immediate owner edit on graceful stop before the watcher debounce", async () => {
     const { root, make } = await fixture("system/soul.md", "original soul");

@@ -41,7 +41,7 @@ import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
 import { resolveSyncScope, syncScopeRegistryKey } from "./runtime-scope.js";
 import { finalizeStagedObject } from "./blob-publication.js";
-import { beginPaidHomeRestore } from "./paid-backup-restore-mode.js";
+import { beginPaidHomeRestore, makePaidHomePathWritable } from "./paid-backup-restore-mode.js";
 import { HomeMirrorState } from "./home-mirror-state.js";
 import { HomeMirrorReconciliation } from "./home-mirror-reconciliation.js";
 import { awaitMirrorOperation } from "./home-mirror-abort.js";
@@ -373,20 +373,23 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     });
   }
 
-  async function isLocalMissing(safeRelPath: string): Promise<boolean> {
+  async function isLocalMissing(safeRelPath: string, restoringBackup = false): Promise<boolean> {
     const absPath = join(config.homeRoot, safeRelPath);
     let parent = dirname(absPath);
     for (;;) {
       try { assertWithinResolvedHomeRoot(await realpath(parent)); break; }
       catch (error: unknown) {
-        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+        if (!(error instanceof Error) || !("code" in error)) throw error;
+        if (restoringBackup && error.code === "ENOTDIR") return true;
+        if (error.code !== "ENOENT") throw error;
         if (parent === config.homeRoot) throw error;
         parent = dirname(parent);
       }
     }
     try { await lstat(absPath); return false; }
     catch (error: unknown) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+      if (error instanceof Error && "code" in error
+        && (error.code === "ENOENT" || (restoringBackup && error.code === "ENOTDIR"))) return true;
       throw error;
     }
   }
@@ -471,7 +474,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
         }
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && !(restoringBackup && code === "ENOTDIR")) throw err;
       if (!restoringBackup && localState.hash(safeRelPath) !== undefined) {
         await reconcileLocalDeletion(safeRelPath);
         return;
@@ -499,6 +503,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       throw new Error("downloaded blob hash did not match manifest entry");
     }
     validateRemoteBody(safeRelPath, buf);
+    if (restoringBackup) {
+      lifecycle.signal.throwIfAborted();
+      await makePaidHomePathWritable(resolvedHomeRoot, safeRelPath);
+    }
     await ensureWritableParent(absPath);
     const tmpPath = `${absPath}.matrixos-${randomUUID()}.tmp`;
     try {
@@ -558,14 +566,14 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
 
     const path = normalizeRelativePath(config.userId, relPath);
-    if (await isLocalMissing(path)) return;
+    if (await isLocalMissing(path, true)) return;
     const local = await readLocalFileForPush(join(config.homeRoot, path), maxPushBytes);
     if (local.kind !== "file") throw new Error("unsafe local backup deletion target");
     // On the unrouted host the existing file is a boot default. Record its
     // hash so normal guarded deletion still detects a concurrent edit.
     await localState.remember(path, local.hash);
     await pullDelete(path);
-    if (!await isLocalMissing(path)) throw new Error("local file changed during backup deletion");
+    if (!await isLocalMissing(path, true)) throw new Error("local file changed during backup deletion");
   }
 
   async function initialPull(restoringBackup: boolean): Promise<void> {
@@ -588,6 +596,14 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (relPath === SYNCIGNORE_PATH) continue;
       if (!entry.hash || (entry.deleted && !restoringBackup) || ignored(relPath)) continue;
       try {
+        if (restoringBackup && !entry.deleted) {
+          for (let slash = relPath.lastIndexOf("/"); slash > 0; slash = relPath.lastIndexOf("/", slash - 1)) {
+            const parent = relPath.slice(0, slash);
+            if (Object.hasOwn(files, parent) && !files[parent]?.deleted && !ignored(parent)) {
+              throw new Error("paid backup contains a file and its descendants");
+            }
+          }
+        }
         await pullInitialEntry(relPath, entry, restoringBackup);
         pulled++;
       } catch (err: unknown) {
