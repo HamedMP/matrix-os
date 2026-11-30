@@ -71,6 +71,35 @@ export const SlackChannelMetadataSchema = z.object({
   name: z.string().min(1).max(80).regex(/^[^\s\p{C}#<>&]+$/u),
 }).strict();
 export type SlackChannelMetadata = z.infer<typeof SlackChannelMetadataSchema>;
+
+const WORKSPACE_SOURCE_CHANNEL_LIMIT = 12;
+export const SlackWorkspaceChannelSchema = SlackChannelMetadataSchema.extend({
+  id: z.string().regex(/^[CG][A-Z0-9]{2,63}$/),
+});
+export type SlackWorkspaceChannel = z.infer<typeof SlackWorkspaceChannelSchema>;
+
+export const SlackWorkspaceSourceRequestSchema = z.strictObject({
+  teamId: Provenance.shape.teamId.optional(),
+  channelNames: z.array(SlackWorkspaceChannelSchema.shape.name).max(WORKSPACE_SOURCE_CHANNEL_LIMIT)
+    .refine(names => new Set(names.map(name => name.toLowerCase())).size === names.length).optional(),
+});
+export type SlackWorkspaceSourceRequest = z.infer<typeof SlackWorkspaceSourceRequestSchema>;
+
+export const SlackWorkspaceSourceResponseSchema = z.discriminatedUnion("available", [
+  z.strictObject({ available: z.literal(false) }),
+  z.strictObject({
+    available: z.literal(true),
+    source: z.strictObject({
+      ownerId: Actor, runtimeId: PrivateThread.shape.runtimeId,
+      appId: Provenance.shape.appId, teamId: Provenance.shape.teamId, organizationId: Organization,
+      installationGeneration: z.number().int().positive(), linkCreatedAt: z.iso.datetime(),
+      slackUserId: Provenance.shape.userId,
+      channels: z.array(SlackWorkspaceChannelSchema).max(WORKSPACE_SOURCE_CHANNEL_LIMIT),
+    }),
+  }),
+]);
+export type SlackWorkspaceSourceResponse = z.infer<typeof SlackWorkspaceSourceResponseSchema>;
+
 export const SlackThreadContextAccessRequestSchema = SlackThreadContextAccessSchema.extend({
   includeChannelMetadata: z.literal(true).optional(),
   summary: SlackMentionSummarySourceSchema.optional(),

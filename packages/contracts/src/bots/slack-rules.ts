@@ -36,6 +36,12 @@ export function slackRuleDraftReply(draftId: string, decision: "save" | "cancel"
 }
 const instruction = canonicalBoundedText(8000, 16000);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const channelNames = z.array(z.string().regex(/^[\p{L}\p{N}_-]{1,80}$/u)).max(12)
+    .refine(names => new Set(names.map(name => name.toLowerCase())).size === names.length, "Use distinct channel names");
+const workspaceSelection = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("all_eligible"), exclude: channelNames }),
+    z.strictObject({ kind: z.literal("selected"), channels: channelNames.refine(names => names.length > 0, "Select at least one channel") }),
+]);
 export const SlackRuleOperationSchema = z.discriminatedUnion("operation", [
     z.object({ operation: z.literal("list") }).strict(),
     z.object({ operation: z.literal("get"), ruleId: id }).strict(),
@@ -45,6 +51,12 @@ export const SlackRuleOperationSchema = z.discriminatedUnion("operation", [
         operation: z.literal("preview"), sourceId, ruleId: id.optional(), baseRevision: revision.optional(),
         definition: SlackRuleDefinitionSchema, ownerInstruction: instruction,
     }).strict().refine(value => (value.ruleId === undefined) === (value.baseRevision === undefined), "Supply ruleId and baseRevision together"),
+    z.strictObject({
+        operation: z.literal("preview_workspace_scope"),
+        teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/).optional(),
+        selection: workspaceSelection,
+        ownerInstruction: instruction,
+    }),
     z.strictObject({ operation: z.literal("confirm"), draftId: SlackRuleDraftIdSchema, ownerInstruction: instruction }),
     z.strictObject({ operation: z.literal("cancel_draft"), draftId: SlackRuleDraftIdSchema, ownerInstruction: instruction }),
     ...(["pause", "resume", "delete"] as const).map(operation => z.object({ operation: z.literal(operation), ruleId: id, baseRevision: revision, ownerInstruction: instruction }).strict()),

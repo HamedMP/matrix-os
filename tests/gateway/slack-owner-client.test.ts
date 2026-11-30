@@ -34,6 +34,70 @@ describe("Slack owner client",()=>{
     expect(await client.readThreadContextAccess(access, signal)).toEqual({ allowed: true });
   });
 
+  it("uses the existing authenticated transport for a read-only workspace scope check and rejects malformed replies", async () => {
+    const source = {
+      ownerId: "user_owner", runtimeId: "runtime_owner", appId: "A123", teamId: "T123",
+      organizationId: "org_company", installationGeneration: 2, linkCreatedAt: "2026-11-30T00:00:00.000Z",
+      slackUserId: "U123", channels: [{ id: "G123", name: "release" }],
+    };
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ available: true, source }))
+      .mockResolvedValueOnce(Response.json({ available: true, source: { ...source, channels: [{ id: "D123", name: "direct" }] } }));
+    const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), fetchImpl });
+    const signal = AbortSignal.timeout(5_000);
+    expect(await client.discoverWorkspaceSource({ channelNames: ["release"] }, signal)).toEqual({ available: true, source });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://platform.example/internal/slack/workspace-source");
+    expect(init).toMatchObject({ method: "POST", redirect: "error", headers: { "x-matrix-handle": "alice" } });
+    expect(JSON.parse(String(init?.body))).toEqual({ channelNames: ["release"] });
+    expect(await client.discoverWorkspaceSource({ teamId: "T123", channelNames: ["direct"] }, signal)).toEqual({ available: false });
+  });
+
+  it("resolves a verified linked workspace through the actual Platform route and owner transport", async () => {
+    const instance = await KyselyPGlite.create();
+    const db = new Kysely<SlackDatabase>({ dialect: instance.dialect });
+    const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32),
+      tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.example" };
+    const token = "a".repeat(64);
+    const channel = { id: "G123", name: "release" };
+    const history = vi.fn();
+    const postMessage = vi.fn();
+    const listWorkspaceChannels = vi.fn().mockResolvedValue({ channels: [channel, { id: "C321", name: "unrequested" }] });
+    const hasChannelMember = vi.fn().mockResolvedValue(true);
+    await bootstrapSlackDatabase(db);
+    const repository = new SlackRepository(db);
+    const platform = createSlackAppRoutes({
+      config, repository,
+      api: { exchangeCode: vi.fn(), postMessage, replies: vi.fn(), history, addReaction: vi.fn(), listWorkspaceChannels,
+        hasChannelMember, conversationInfo: vi.fn().mockResolvedValue({ canAccess: true, isExternalShared: false, workspaceChannel: channel }) },
+      resolveActor: async () => null, requireOrgAdmin: async () => false, isCurrentMember: async () => true,
+      authorizeChannelBinding: async () => false, resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_owner" }),
+      dispatch: async () => ({ ownerId: "user_employee" }),
+      authenticateRuntime: async c => c.req.header("authorization") === `Bearer ${token}` && c.req.header("x-matrix-handle") === "alice"
+        ? { ownerId: "user_employee", runtimeId: "runtime_owner" } : null,
+    });
+    try {
+      await repository.saveInstallation({ appId: "A123", teamId: "T123", organizationId: "org_company", installedBy: "user_admin", botUserId: "UBOT",
+        encryptedBotToken: encryptSlackToken("xoxb-synthetic", config.tokenEncryptionKey, "A123:T123") });
+      await repository.createChallenge({ hash: "f".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
+      await repository.completeLink({ hash: "f".repeat(64), actorId: "user_employee", organizationId: "org_company" });
+      const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "alice", token,
+        fetchImpl: async (url, init) => platform.fetch(new Request(url, init)) });
+      const signal = AbortSignal.timeout(10_000);
+      expect(await client.discoverWorkspaceSource({ channelNames: ["release"] }, signal)).toMatchObject({ available: true,
+        source: { ownerId: "user_employee", runtimeId: "runtime_owner", teamId: "T123", slackUserId: "U123", channels: [channel] } });
+      expect(hasChannelMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: "G123", userId: "U123" }));
+      await repository.removeLink("A123", "T123", "user_employee");
+      expect(await client.discoverWorkspaceSource({ channelNames: ["release"] }, signal)).toEqual({ available: false });
+      expect(listWorkspaceChannels).toHaveBeenCalledOnce();
+      expect(history).not.toHaveBeenCalled();
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      await platform.shutdownSlack();
+      await db.destroy();
+    }
+  });
+
   it.each([
     { allowed: false, channel: { id: "C123", name: "tech" } },
     { allowed: true, channel: { id: "C123", name: "x".repeat(81) } },
