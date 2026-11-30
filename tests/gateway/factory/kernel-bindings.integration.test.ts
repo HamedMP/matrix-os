@@ -121,6 +121,17 @@ describe("factory designer binding", () => {
     expect([served.version, served.content]).toEqual([3, shipped.content]);
   });
 
+  // Fault detected: a save landing between factory_propose(restore) and factory_restore was overwritten.
+  it("refuses a confirmed restore when the file changed since the proposal", async () => {
+    const shipped = (await registry.getRole("reviewer"))!;
+    await registry.saveRole("reviewer", `${shipped.content}\nv2\n`, { message: "v2", author: "user:user_owner" });
+    const proposed = await (await turn())("factory_propose", { restore: { kind: "role", id: "reviewer", version: 1 } });
+    await registry.saveRole("reviewer", `${shipped.content}\nv3\n`, { message: "v3", author: "user:user_owner" });
+    const restored = await (await turn())("factory_restore", { confirmationToken: token(proposed.text) });
+    expect([restored.isError, restored.text]).toEqual([true, expect.stringContaining("changed since")]);
+    expect((await registry.getRole("reviewer"))!.content).toBe(`${shipped.content}\nv3\n`);
+  });
+
   it("moves an employee's pin to an existing role version and refuses a missing one", async () => {
     await registry.getRole("engineer");
     await fx.store.createEmployee(employeeInput("emp_rex000001", "rex"));
