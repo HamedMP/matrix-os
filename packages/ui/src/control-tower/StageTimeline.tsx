@@ -1,12 +1,12 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 import { PHASE1_STAGE_KINDS, type FactoryEmployee, type FactoryRun, type FactoryStageRun, type Phase1StageKind } from "@matrix-os/contracts/factory/client";
 import { costText, formatMinutes, isRunEnded, minutesBetween } from "./model.js";
 import { EmployeeAvatar } from "./primitives.js";
 
 const KIND_LABEL: Record<Phase1StageKind, string> = { implement: "Implement", review: "Review", checks: "Checks", ship: "Ship gate" };
-type StepState = "done" | "current" | "failed" | "upcoming";
+type StepState = "done" | "current" | "failed" | "cancelled" | "upcoming";
 
 export interface TimelineStep {
   kind: Phase1StageKind;
@@ -17,6 +17,13 @@ export interface TimelineStep {
 
 function kindOf(value: string | null): Phase1StageKind | null {
   return value && (PHASE1_STAGE_KINDS as readonly string[]).includes(value) ? value as Phase1StageKind : null;
+}
+
+/** How the current stage of an ended run ended: a stopped run's unfinished stage is cancelled, not done. */
+function endedState(run: Pick<FactoryRun, "status" | "outcome">): StepState {
+  if (run.status === "failed") return "failed";
+  if (run.status === "cancelled" || run.outcome === "cancelled") return "cancelled";
+  return "done";
 }
 
 /** Implement, review, checks, ship gate with what each has done so far: done before the current stage, upcoming after it. */
@@ -31,7 +38,7 @@ export function timelineSteps(run: Pick<FactoryRun, "currentStage" | "status" | 
     const latest = ofKind.at(-1) ?? null;
     let state: StepState = "upcoming";
     if (merged || index < currentIndex) state = "done";
-    else if (index === currentIndex) state = isRunEnded(run) ? (run.status === "failed" ? "failed" : "done") : "current";
+    else if (index === currentIndex) state = isRunEnded(run) ? endedState(run) : "current";
     else if (latest?.status === "finished") state = "done";
     if (latest?.status === "failed" && state !== "done") state = "failed";
     return { kind, state, stage: latest, attempts: ofKind.length };
@@ -47,7 +54,8 @@ export function StageTimeline({ run, stages, employees, nowMs }: {
       const minutes = step.stage ? minutesBetween(step.stage.startedAt, step.stage.finishedAt, nowMs) : null;
       return <li key={step.kind} className="ct-stage" data-state={step.state}>
         <span className="ct-stage__dot" aria-hidden>
-          {step.state === "done" ? <Check size={12} strokeWidth={3} /> : step.state === "failed" ? <X size={12} strokeWidth={3} /> : null}
+          {step.state === "done" ? <Check size={12} strokeWidth={3} /> : step.state === "failed" ? <X size={12} strokeWidth={3} />
+            : step.state === "cancelled" ? <Minus size={12} strokeWidth={3} /> : null}
         </span>
         <span className="ct-section" style={{ gap: 2, minWidth: 0 }}>
           <span className="ct-stage__name">{KIND_LABEL[step.kind]}{step.attempts > 1 ? ` · round ${step.attempts}` : ""}

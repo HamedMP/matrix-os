@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, Check, ChevronDown, ChevronUp } from "lucide-react";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { FactoryDevGithubTokenSchema } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import type { ChecklistStep, ChecklistStepId } from "./team-model.js";
 
 const STEP_COPY: Record<ChecklistStepId, { title: string; todo: string; done: string }> = {
@@ -12,6 +13,11 @@ const STEP_COPY: Record<ChecklistStepId, { title: string; todo: string; done: st
   hire: { title: "Hire an employee", todo: "Pick a role, give them a name and a computer to work on.", done: "Your team has started." },
   assign: { title: "Assign your first card", todo: "Give the factory a card and watch it move through the stages.", done: "The first run has started." },
 };
+
+// Outside local mode `/status` only says the Matrix GitHub app is available on this computer, not that the
+// owner's repository is installed or reachable, so the done copy says exactly that.
+const GITHUB_APP_TODO = "Install the Matrix GitHub app on the factory's repository.";
+const GITHUB_APP_AVAILABLE = "The Matrix GitHub app is available. Install it on each factory's repository so employees can open pull requests.";
 
 export interface SetupChecklistProps {
   steps: readonly ChecklistStep[];
@@ -54,7 +60,7 @@ export function SetupChecklist({ steps, next, localMode, onSaveToken, onDescribe
           const copy = STEP_COPY[step.id];
           const action = actions[step.id];
           const isNext = step.id === next;
-          const text = step.id === "github" && !step.done && !localMode ? "Install the Matrix GitHub app on the factory's repository." : step.done ? copy.done : copy.todo;
+          const text = step.id === "github" && !localMode ? (step.done ? GITHUB_APP_AVAILABLE : GITHUB_APP_TODO) : step.done ? copy.done : copy.todo;
           return <li key={step.id} className="ct-step" data-done={step.done ? "" : undefined} data-next={isNext ? "" : undefined}
             aria-current={isNext ? "step" : undefined}>
             <span className="ct-step__mark" aria-hidden>{step.done ? <Check size={13} strokeWidth={3} /> : index + 1}</span>
@@ -108,13 +114,9 @@ export function DevTokenForm({ onSave }: { onSave(token: string): Promise<boolea
       pull requests and issues. It is saved only on this computer and never shown again.
     </p>
     <div className="ct-token__row">
-      <label htmlFor="control-tower-dev-github-token">Fine-grained token
-        <input id="control-tower-dev-github-token" className="ct-field" type="password" autoComplete="off" spellCheck={false} placeholder="github_pat_…"
-          value={token} onChange={(event) => setToken(event.target.value)} aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "control-tower-dev-github-token-error" : undefined} />
-      </label>
+      <Input label="Fine-grained token" id="control-tower-dev-github-token" type="password" autoComplete="off" spellCheck={false} placeholder="github_pat_…"
+        value={token} onChange={(event) => setToken(event.target.value)} error={error} />
       <Button type="submit" disabled={saving || !token}>{saving ? "Saving…" : "Save token"}</Button>
     </div>
-    {error ? <p id="control-tower-dev-github-token-error" className="ct-error" role="alert"><AlertCircle size={14} aria-hidden />{error}</p> : null}
   </form>;
 }

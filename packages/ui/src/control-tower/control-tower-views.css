@@ -39,8 +39,7 @@
 .ct-step__action { margin-top: 4px; align-self: flex-start; }
 .ct-token { display: flex; flex-direction: column; gap: 8px; margin: 0 6px 6px; padding: 14px; border-radius: 12px; background: var(--ct-fill); }
 .ct-token__row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.ct-token__row > label { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ct-ink-2); }
-.ct-token .ct-field { background: var(--ct-canvas); font-family: var(--ct-mono); font-size: 13px; }
+.ct-token__row > .matrix-input-wrapper { flex: 1; min-width: 220px; }
 @container ct (max-width: 760px) { .ct-setup__steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container ct (max-width: 440px) { .ct-setup__steps { grid-template-columns: 1fr; } }
 
@@ -114,6 +113,7 @@
 .ct-stage[data-state="done"] .ct-stage__dot { background: var(--ct-success); box-shadow: none; }
 .ct-stage[data-state="current"] .ct-stage__dot { box-shadow: inset 0 0 0 6px var(--ct-info); }
 .ct-stage[data-state="failed"] .ct-stage__dot { background: var(--ct-danger); box-shadow: none; }
+.ct-stage[data-state="cancelled"] .ct-stage__dot { background: var(--ct-ink-3); box-shadow: none; }
 .ct-stage__name { font-size: 14px; line-height: 20px; font-weight: 500; }
 .ct-stage[data-state="upcoming"] .ct-stage__name { color: var(--ct-ink-3); font-weight: 400; }
 .ct-stage__who { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ct-ink-2); }
