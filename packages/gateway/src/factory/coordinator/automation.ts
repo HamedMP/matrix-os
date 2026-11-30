@@ -1,0 +1,96 @@
+/**
+ * Card status automation (spec 2730 "Card status and the run"). The rules are
+ * evaluated against the card as it is now, so they are restart-safe:
+ *
+ * | Card                                                  | Run action                         |
+ * | ----------------------------------------------------- | ---------------------------------- |
+ * | deleted, archived, `canceled`, or factory unassigned   | cancel the active stage; keep PR   |
+ * | `done` without a merge                                 | end `closed_by_person`             |
+ * | back to `in_progress` while the run waits at the gate  | rework with the newest comments    |
+ *
+ * The factory's own moves (start → In progress, gate → In review, rework →
+ * In progress, merge → Done) are made by the engine and the ship poller with
+ * the `factory:<id>` actor, as 2699 automation rules registered below.
+ */
+import { parseFactoryAssignee } from "@matrix-os/contracts/factory";
+import type { TaskAutomationRule, TaskAutomationRules } from "../../project-tasks/automation-rules.js";
+import type { RunRow } from "../store/repository.js";
+import type { CoordinatorContext } from "./context.js";
+import type { FactoryEngine } from "./engine.js";
+import { cancelActiveStage, finishRun, isActiveRun } from "./run-ops.js";
+import type { FactoryCard, FactoryMoveRule } from "./types.js";
+
+/** The factory's card moves; none moves a card out of `done` or `canceled` (a person's move wins). */
+export const FACTORY_AUTOMATION_RULES: Readonly<Record<FactoryMoveRule, TaskAutomationRule>> = {
+  start: { id: "factory.start", label: "Factory started work", actorKinds: ["factory"], from: ["backlog", "todo"], to: "in_progress" },
+  ship_gate: { id: "factory.ship_gate", label: "Factory is ready to merge", actorKinds: ["factory"], from: ["backlog", "todo", "in_progress"], to: "in_review" },
+  rework: { id: "factory.rework", label: "Factory is reworking", actorKinds: ["factory"], from: ["in_review"], to: "in_progress" },
+  merged: { id: "factory.merged", label: "Factory change merged", actorKinds: ["factory"], from: ["backlog", "todo", "in_progress", "in_review"], to: "done" },
+};
+
+/** Register the factory's moves with the board's automation rules (idempotent). */
+export function registerFactoryAutomationRules(rules: TaskAutomationRules): TaskAutomationRules {
+  for (const rule of Object.values(FACTORY_AUTOMATION_RULES)) if (!rules.get(rule.id)) rules.register(rule);
+  return rules;
+}
+
+export type CardDecision =
+  | { action: "none" }
+  | { action: "cancel"; reason: "card_removed" | "card_canceled" | "unassigned" }
+  | { action: "closed_by_person" }
+  | { action: "rework" };
+
+/** What a card's current state means for its active run (pure; `atShipGate` from the engine). */
+export function decideCardChange(run: Pick<RunRow, "factory_id" | "status">, card: FactoryCard | null, atShipGate: boolean): CardDecision {
+  if (!card || card.archived) return { action: "cancel", reason: "card_removed" };
+  if (card.status === "canceled") return { action: "cancel", reason: "card_canceled" };
+  const assignee = parseFactoryAssignee(card.assignee);
+  const ours = assignee?.kind === "employee" || (assignee?.kind === "factory" && assignee.factoryId === run.factory_id);
+  if (!ours) return { action: "cancel", reason: "unassigned" };
+  if (card.status === "done") return { action: "closed_by_person" };
+  if (card.status === "in_progress" && atShipGate) return { action: "rework" };
+  return { action: "none" };
+}
+
+export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEngine, ship?: { pollRun(run: RunRow): Promise<void> }) {
+  /** Apply the rules to one active run; returns the decision taken. */
+  async function reconcileRun(run: RunRow): Promise<CardDecision> {
+    if (!isActiveRun(run)) return { action: "none" };
+    const card = await ctx.board.getCard(run.task_id);
+    const decision = decideCardChange(run, card, await engine.atShipGate(run));
+    switch (decision.action) {
+      case "cancel":
+        await cancelActiveStage(ctx, run, "cancelled");
+        await finishRun(ctx, run.id, {
+          status: "cancelled", outcome: "cancelled", failureCode: null,
+          message: decision.reason === "unassigned" ? "The card was unassigned from the factory; the run stopped. The branch and PR are kept."
+            : "The card was cancelled or removed; the run stopped. The branch and PR are kept.",
+        });
+        break;
+      case "closed_by_person": {
+        // Board PR automation may mark the card Done on merge before the poller sees it: check the PR first.
+        if (run.pr_number && ship) {
+          await ship.pollRun(run);
+          const current = await ctx.store.getRun(run.id);
+          if (!current || !isActiveRun(current)) return { action: "none" };
+        }
+        await cancelActiveStage(ctx, run, "cancelled");
+        await finishRun(ctx, run.id, { status: "done", outcome: "closed_by_person", message: "The card was closed by a person; the run ended." });
+        break;
+      }
+      case "rework": {
+        const comments = await ctx.board.recentComments(run.task_id, 10);
+        await engine.rework(run.id, {
+          reason: "card_moved",
+          messages: comments.map((comment) => ({ authorName: comment.author, body: comment.body, channel: "board" as const })),
+        });
+        break;
+      }
+      default:
+        break;
+    }
+    return decision;
+  }
+
+  return { reconcileRun };
+}
