@@ -1,3 +1,7 @@
+import { createProjectSetupRoutes } from "../chat/project-setup-routes.js";
+import { ProjectSetupService } from "../chat/project-setup-service.js";
+import { openProjectSetupWorkspace } from "../chat/project-setup-workspace.js";
+import type { LoadProjectSetupMcpServices } from "../chat/project-setup-interview-context.js";
 import { createRoutineActionOwnerRoutes } from "../bots/routine-action-routes.js";
 import { registerRoutineOriginHttp } from "./routine-origin-routes.js";
 import { createRoutineCliExecutionRoutes } from "../bots/routine-cli-routes.js";
@@ -32,6 +36,8 @@ import { createChatProviderRoutes } from "../chat/provider-routes.js";
 import { createGatewayChatProviderCatalog } from "../chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "../chat/runtime.js";
 import { createCanonicalChatRoutes } from "../chat/routes.js";
+import { createChatUsageRoutes, type ChatUsageRuntime } from "../chat-usage-routes.js";
+import { withChatUsageDeletion } from "../chat-usage-deletion.js";
 import { createCanonicalChatService, createUnavailableCanonicalChatService } from "../chat/service.js";
 import { ChatSharing } from "../chat/sharing.js";
 import { createChatSharingRoutes } from "../chat/sharing-routes.js";
@@ -61,6 +67,7 @@ export interface CollaborationChatRouteOptions {
   collaborationFailClosedReason: GatewayCollaborationConfigurationFailure | null;
   canonicalChatOrchestrator: CanonicalChatOrchestrator | null;
   canonicalChatExecutionRoots: ChatExecutionRootResolver | null;
+  listProjectSetupMcpServices?: LoadProjectSetupMcpServices;
   canonicalChatCollaborationGuard: ReturnType<typeof createDiscussionOnlyChatExecutionGuard> | null;
   projectOwnerToolOutput: OwnerToolOutputProjection;
   canonicalChatRuntime: Awaited<ReturnType<typeof createCanonicalChatRuntime>> | null;
@@ -74,6 +81,7 @@ export interface CollaborationChatRouteOptions {
   runtimeOwnerIds: readonly string[];
   listGmailAccounts?: (ownerId: string) => Promise<readonly GmailAccountRow[]>;
   botServices?: BotServices;
+  chatUsage?: ChatUsageRuntime;
 }
 
 export function registerCollaborationChatRoutes(options: CollaborationChatRouteOptions): { close(): Promise<void> } {
@@ -116,8 +124,18 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   app.route("/", createBrowserGrantRoutes({ control: options.browserApprovals, getPrincipal: c => requireRequestPrincipal(c) }));
   // Ahead of the canonical routes so their `/api/chats/*` wire-version middleware never applies to it.
   app.route("/", createAgentThreadChatRoutes({ database: chatRepository?.kysely ?? null, getPrincipal: c => requireRequestPrincipal(c) }));
-  app.route("/", createCanonicalChatRoutes({
-    service: chatRepository
+  const homePath = options.homePath;
+  app.route("/", createProjectSetupRoutes({
+    service: chatRepository && canonicalChatExecutionRoots && homePath
+      ? new ProjectSetupService({ repository: chatRepository, executionRoots: canonicalChatExecutionRoots, homePath,
+        openWorkspace: (owner, projectId) => openProjectSetupWorkspace(canonicalChatExecutionRoots, homePath, owner, projectId, options.listProjectSetupMcpServices),
+        ...(canonicalChatOrchestrator ? { generation: { repository: chatRepository, orchestrator: canonicalChatOrchestrator, catalog: canonicalChatProviderCatalog } } : {}) })
+      : null,
+    getPrincipal: c => requireRequestPrincipal(c),
+  }));
+  app.route("/", createChatUsageRoutes({ ownerId: options.runtimeOwnerId ?? null,
+    getPrincipal: c => requireRequestPrincipal(c), getRuntime: () => options.chatUsage }));
+  const chatService = chatRepository
         ? createCanonicalChatService(chatRepository, {
           ...(botServices ? { navigation: createChatNavigationRepository(chatRepository.kysely) } : {}),
           projectOwnerToolOutput,
@@ -128,7 +146,9 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
             ? { projectAssignments: gatewayCollaboration.projectChatAssignments }
             : {}),
         })
-      : createUnavailableCanonicalChatService(),
+      : createUnavailableCanonicalChatService();
+  app.route("/", createCanonicalChatRoutes({
+    service: options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
   registerRoutineOriginHttp({ app, bots: botServices, repository: chatRepository, orchestrator: canonicalChatOrchestrator });

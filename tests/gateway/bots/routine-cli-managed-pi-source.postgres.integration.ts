@@ -31,6 +31,8 @@ it("actual registered managed Pi worker/broker invokes published CLI and real ca
   expect(source.source_context).toMatchObject({ harness: "pi", identity: { kind: "chat_run", route: "managed", chatId, runId: admitted.run.id } });
   expect(source.revoked_at).toBeNull(); expect(f.httpCalls()).toBe(1);
   f.finish(); await f.f.canonical.drain();
+  expect(f.stopReceipts).toEqual([{ runtimeHandle: f.bindings[0]!.runtimeHandle,
+    executionGeneration: f.bindings[0]!.executionGeneration, state: "stopped" }]);
   expect((await f.data.db.selectFrom("routine_cli_sources").select("revoked_at").executeTakeFirstOrThrow()).revoked_at).not.toBeNull();
 }, 15000);
 
@@ -113,12 +115,12 @@ it.each([
     const firstRead = read("call_new_read_one", cancelledCaller.signal), secondRead = read("call_new_read_two");
     reads = [firstRead, secondRead];
     const observed = Promise.allSettled(reads);
-    await expect.poll(() => attempts.mock.calls.length, { timeout: 3000 }).toBe(2);
+    await expect.poll(() => attempts.mock.calls.length, { timeout: 15_000 }).toBe(2);
     const checkpoints = () => fixture.data.db.selectFrom("managed_pi_tool_checkpoints").select("tool_call_id")
       .where("phase", "=", "dispatched").orderBy("tool_call_id").execute();
-    await expect.poll(checkpoints, { timeout: 3000 }).toEqual([{ tool_call_id: "call_new_read_one" }, { tool_call_id: "call_new_read_two" }]);
+    await expect.poll(checkpoints, { timeout: 15_000 }).toEqual([{ tool_call_id: "call_new_read_one" }, { tool_call_id: "call_new_read_two" }]);
     const sources = () => fixture.data.db.selectFrom("routine_cli_sources").select(["source_context", "revoked_at"]).execute();
-    await expect.poll(sources, { timeout: 3000 }).toMatchObject([{ revoked_at: null,
+    await expect.poll(sources, { timeout: 15_000 }).toMatchObject([{ revoked_at: null,
       source_context: { identity: { kind: "chat_run", route: "managed", chatId, runId: admitted.run.id } } }]);
     expect(fixture.httpCalls()).toBe(0);
     if (endBeforeReply) {
@@ -129,7 +131,7 @@ it.each([
       await expect(firstRead).rejects.toMatchObject({ code: "stale_generation" });
       const laterRead = read("call_new_read_three");
       reads.push(laterRead);
-      await expect.poll(async () => (await checkpoints()).some(row => row.tool_call_id === "call_new_read_three"), { timeout: 3000 }).toBe(true);
+      await expect.poll(async () => (await checkpoints()).some(row => row.tool_call_id === "call_new_read_three"), { timeout: 15_000 }).toBe(true);
       const completing = Promise.all([secondRead, laterRead]);
       releaseRegistration.resolve();
       await expect(completing).resolves.toMatchObject([

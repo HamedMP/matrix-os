@@ -138,6 +138,7 @@ describe('onboarding journey on the free plan', () => {
     resolveEntitlement?: () => Promise<BillingEntitlement | null>;
     stripeEnabled?: boolean;
     metalUnavailable?: boolean;
+    maxRuntimes?: number;
   } = {}) {
     const unused = async () => { throw new Error('unexpected hostd call'); };
     const client = {
@@ -157,7 +158,7 @@ describe('onboarding journey on the free plan', () => {
       postgresPasswordFactory: () => 'postgres-secret', log: () => {},
     });
     const freeTier = createFreeTierRuntime({
-      db, config: { maxRuntimes: 10, inviteRequired: true },
+      db, config: { maxRuntimes: options.maxRuntimes ?? 10, inviteRequired: true },
       metal: options.metalUnavailable ? undefined : metal, env: {}, log: () => {},
     });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
@@ -245,6 +246,19 @@ describe('onboarding journey on the free plan', () => {
     // The guest registers: the journey moves on to the normal first-run state.
     await db.executor.updateTable('user_machines').set({ status: 'running' }).where('clerk_user_id', '=', OWNER).execute();
     expect((await journey(app)).phase).toBe('first_run');
+  });
+
+  it('answers a full free plan with the capacity code so clients can say so (ENG-520)', async () => {
+    await addFreeTierInvite(db, { clerkUserId: 'user_someoneelse', invitedBy: 'ops' });
+    await upsertBillingEntitlement(db, { ...buildFreeEntitlement('user_someoneelse', NOW) });
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const { app } = journeyApp({ maxRuntimes: 1 });
+
+    const result = await retry(app);
+    expect(result.status).toBe(503);
+    expect(result.headers.get('retry-after')).toBe('60');
+    expect(await result.json()).toEqual({ error: 'busy' });
+    expect(createVm).not.toHaveBeenCalled();
   });
 
   it('a first build whose guest never registers turns retryable on the journey, with no maintenance worker', async () => {

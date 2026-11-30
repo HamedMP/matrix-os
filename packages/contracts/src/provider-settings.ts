@@ -1,3 +1,4 @@
+import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
@@ -406,6 +407,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   contractVersion: z.literal(1),
   /** Returned only to clients opting into extended runtime capabilities. */
   atomicConnectSupported: z.boolean().optional(),
+  matrixOpenAiConnection: MatrixOpenAiConnectionSchema.optional(),
   matrixAnthropicConnection: MatrixAnthropicConnectionSchema.optional(),
   projectionOf: z.object({
     contract: z.literal("AiProviderSnapshotV3"),
@@ -762,4 +764,13 @@ export function isLocallyObservedNativeHarnessRoute(
   const checkedAt = Date.parse(source.localObservation.checkedAt ?? "");
   const staleAfter = Date.parse(source.localObservation.staleAfter ?? "");
   return Number.isFinite(checkedAt) && Number.isFinite(staleAfter) && checkedAt <= now.getTime() && staleAfter > now.getTime();
+}
+
+/** Discovery hint only. Connecting the account requires private native proof. */
+export function hasFreshCodexLocalSignIn(source: ProviderAccessSource | undefined, now: number): boolean {
+  const observation = source?.localObservation;
+  return source?.id === "owner_openai_profile" && source.kind === "provider_account"
+    && source.providerId === "openai" && source.fundingKind === "owner_account"
+    && source.accountId === "owner_codex" && observation?.state === "present_unverified"
+    && Date.parse(observation.checkedAt ?? "") <= now && Date.parse(observation.staleAfter ?? "") > now;
 }

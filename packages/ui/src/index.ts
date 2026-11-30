@@ -1,6 +1,9 @@
 export { createChatDriveProjectClient, type ChatDriveProjectClient } from "./organization-drive/chat-project-client.js";
 export { useChatDriveProjects } from "./organization-drive/use-chat-drive-projects.js";
 export { Button } from "./Button.js";
+export { ChatUsagePanel } from "./chat-usage/ChatUsagePanel.js";
+export { createChatUsageClient, ChatUsageUnavailable, chatUsageGroups } from "./chat-usage/client.js";
+export type { ChatUsageClient, ChatUsagePolicy, ChatUsageSummary, ChatUsageGroup, ChatUsageMutation, ChatUsageRequest } from "./chat-usage/client.js";
 export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button.js";
 
 export { Card, CardHeader, CardTitle, CardContent, CardFooter } from "./Card.js";
@@ -423,3 +426,14 @@ export { DiscordIcon } from "./discord-icon.js";
 export { AgentLogo } from "./agent-logo.js";
 export { isAgentLogoKind, type AgentLogoKind } from "./agent-logo-kind.js";
 export { archiveRestoreLocation } from "./chat/ArchivedChatsPage.js";
+
+export { useProjectSetup, type ProjectSetupController, type ProjectSetupTransport } from "./chat/use-project-setup.js";
+export { ProjectSetupEntry, ProjectSetupIntroduction, ProjectSetupControls } from "./chat/ProjectSetupControls.js";
+export { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS, ProjectSetupProgress, ProjectSetupAcceptedNote, projectSetupAnswerPlaceholder } from "./chat/ProjectSetupProgress.js";
+export { ProjectSetupLaunchProvider, useProjectSetupLaunch } from "./chat/ProjectSetupLaunch.js";
+export { projectSetupGenerationText, projectSetupGenerationResultId, projectSetupControlsMessageId, projectSetupDetailPresentation } from "./chat/project-setup-presentation.js";
+
+export { useProjectSetupMarkdownEdits, type ProjectSetupMarkdownState } from "./chat/ProjectSetupMarkdown.js";
+
+export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
+export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
