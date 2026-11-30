@@ -4,7 +4,8 @@ import {
   type CreateFactoryTaskBodySchema, type DiffResponseSchema, type FactoryCommandName, type FactoryComputerRequestSchema,
   type FactoryComputerResponseSchema, type FactoryEmployee, type FactoryErrorCode, type FactoryFileDetail, type FactoryFileKind,
   type FactoryFileSummary, type FactoryLiveEvent, type FactoryMetrics, type FactoryQuestion, type FactoryRun, type FactoryStatusResponseSchema,
-  type FactoryThreadMessage, type FileVersionSummary, type HireEmployeeBodySchema, type ListRunsQuerySchema, type RunDetailResponseSchema,
+  type FactoryThreadMessage, type FileVersionSummary, type HireEmployeeBodySchema, type LinkedAccountsResponse, type LinkedPerson,
+  type ListRunsQuerySchema, type RunDetailResponseSchema, type UpdateEmployeeIdentityBodySchema,
 } from "@matrix-os/contracts/factory/client";
 
 export type FactoryStatus = z.infer<typeof FactoryStatusResponseSchema>;
@@ -15,6 +16,7 @@ export type CreateFactoryTaskInput = Omit<z.input<typeof CreateFactoryTaskBodySc
 export type HireEmployeeInput = Omit<z.input<typeof HireEmployeeBodySchema>, "clientRequestId" | "runtimeSlot">;
 export type ProvisionComputerInput = z.input<typeof FactoryComputerRequestSchema>;
 export type ProvisionedComputer = z.infer<typeof FactoryComputerResponseSchema>;
+export type UpdateEmployeeIdentityInput = Omit<z.input<typeof UpdateEmployeeIdentityBodySchema>, "baseRevision">;
 
 /**
  * The coordinator's `/api/factory/*` paths as Control Tower calls them. The
@@ -42,6 +44,10 @@ export const CONTROL_TOWER_PATHS = {
   fileDiff: (kind: FactoryFileKind, id: string) => `${CONTROL_TOWER_PATHS.file(kind, id)}/diff`,
   fileRestore: (kind: FactoryFileKind, id: string) => `${CONTROL_TOWER_PATHS.file(kind, id)}/restore`,
   devGithubToken: "/api/factory/setup/dev-github-token",
+  employeeIdentity: (employeeId: string) => `/api/factory/employees/${encodeURIComponent(employeeId)}/identity`,
+  employeeAvatar: (employeeId: string) => `/api/factory/employees/${encodeURIComponent(employeeId)}/avatar`,
+  linkedAccounts: "/api/factory/linked-accounts",
+  linkedAccount: (userId: string, provider: "github" | "linear") => `/api/factory/linked-accounts/${encodeURIComponent(userId)}/${provider}`,
 } as const;
 
 /** The platform route a surface calls to provision a factory computer (Clerk session or Electron device bearer). */
@@ -121,6 +127,20 @@ export interface ControlTowerClient {
   hireEmployee(input: HireEmployeeInput): Promise<FactoryEmployee>;
   pinRole(employeeId: string, input: { roleId: string; roleVersion: number; baseRevision: number }): Promise<FactoryEmployee>;
   retireEmployee(employeeId: string, baseRevision: number): Promise<FactoryEmployee>;
+  /** Owner: name, title, bio and signature style, guarded by the employee's revision. */
+  updateEmployeeIdentity(employeeId: string, baseRevision: number, input: UpdateEmployeeIdentityInput): Promise<FactoryEmployee>;
+  /** Owner: replace the avatar with a PNG, JPEG or WebP of at most 512 KiB (sent as the raw body). */
+  uploadEmployeeAvatar(employeeId: string, image: Blob): Promise<FactoryEmployee>;
+  /** Owner: back to the generated avatar. */
+  removeEmployeeAvatar(employeeId: string): Promise<FactoryEmployee>;
+  /** An uploaded avatar's image (owner and members), fetched with the surface's credentials. */
+  loadEmployeeAvatar(employeeId: string, etag: string): Promise<Blob>;
+  /** Who in the factory's projects can steer from Slack, Linear and GitHub. */
+  getLinkedAccounts(): Promise<LinkedAccountsResponse>;
+  /** The person (or the owner) sets a GitHub login; null removes it. */
+  setGithubLink(userId: string, login: string | null): Promise<LinkedPerson>;
+  /** Owner: a member's Linear user by email; null removes the override. */
+  setLinearLink(userId: string, email: string | null): Promise<LinkedPerson>;
   listFiles(kind: FactoryFileKind): Promise<readonly FactoryFileSummary[]>;
   getFile(kind: FactoryFileKind, id: string, version?: number): Promise<FactoryFileDetail>;
   listVersions(kind: FactoryFileKind, id: string): Promise<readonly FileVersionSummary[]>;
