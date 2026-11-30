@@ -41,6 +41,15 @@ describe("factory channel binding", () => {
     fx.api.conversationInfo.mockResolvedValueOnce({ isExternalShared: false, canAccess: false });
     expect((await bind({ channel: FACTORY_CHANNEL, factoryId: "matrix-os" })).status).toBe(403);
   });
+
+  // Fault detected: an admin could not switch off a binding once the bot had lost access to the channel.
+  it("lets an admin disable a binding after the bot lost access to the channel", async () => {
+    await fx.bindFactoryChannel();
+    fx.api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: false });
+    expect((await bind({ channel: FACTORY_CHANNEL, factoryId: "matrix-os", enabled: false })).status).toBe(200);
+    expect(await fx.factorySlack.repository.findEnabledChannel(config.appId, TEAM, FACTORY_CHANNEL)).toBeNull();
+    expect((await bind({ channel: FACTORY_CHANNEL, factoryId: "matrix-os" })).status).toBe(403);
+  });
 });
 
 describe("factory Slack publish", () => {
