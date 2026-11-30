@@ -78,6 +78,16 @@ describe("harness spike", () => {
     expect(harnessSpikeFailure(observation)).toBeNull();
     expect(harness.stopped()).toBe(true);
   });
+  // Fault detected: the terminal runtime reports a completed turn as `done`, and a healthy harness failed qualification.
+  it("treats a completed turn reported as done like idle", async () => {
+    const harness = fakeHarness("queues");
+    const port: HarnessSpikePort = {
+      ...harness.port,
+      async status(ref) { const status = await harness.port.status(ref); return status === "idle" ? "done" : status; },
+    };
+    const observation = await runHarnessSpike({ port, harness: "claude", ...clock(), pollMs: 10, phaseTimeoutMs: 1_000 });
+    expect(harnessPassesSpike(observation)).toBe(true);
+  });
   it("fails a harness that drops input typed while working", async () => {
     const observation = await runHarnessSpike({ port: fakeHarness("drops").port, harness: "codex", ...clock(), pollMs: 10, phaseTimeoutMs: 500 });
     expect(observation.reportedIdle).toBe(true);
