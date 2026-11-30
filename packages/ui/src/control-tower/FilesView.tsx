@@ -54,12 +54,18 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
   const [versions, setVersions] = useState<readonly FileVersionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
+  // After a refused restore, the newest version the reloaded history shows, for the overview version it replaced.
+  const [refusedHead, setRefusedHead] = useState<{ from: number | null; head: number } | null>(null);
+  const head = refusedHead && refusedHead.from === file.version ? refusedHead.head : file.version;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<readonly FileVersionSummary[] | null> => {
     try {
-      setVersions(await client.listVersions(file.kind, file.id));
+      const loaded = await client.listVersions(file.kind, file.id);
+      setVersions(loaded);
+      return loaded;
     } catch (failure: unknown) {
       setError(controlTowerErrorText(failure));
+      return null;
     }
   }, [client, file.kind, file.id]);
   useEffect(() => {
@@ -73,10 +79,14 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
       setError(controlTowerErrorText(failure));
     }
   };
-  // The base is the version the owner sees; after a refusal (a newer save) the history reloads to show it.
+  // The base is the version the owner sees. After a refusal (a newer save) the history reloads to show it,
+  // and a deliberate retry uses that newest version even before the overview refreshes.
   const restore = async (version: number) => {
-    await runAction(() => client.restore(file.kind, file.id, version, file.version ?? undefined));
-    void load();
+    const restored = await runAction(() => client.restore(file.kind, file.id, version, head ?? undefined));
+    const loaded = await load();
+    if (restored === null && loaded && loaded.length > 0) {
+      setRefusedHead({ from: file.version, head: Math.max(...loaded.map((item) => item.version)) });
+    }
   };
 
   return <section aria-label={`${KIND_LABEL[file.kind]} ${file.id}`} className="flex min-w-0 flex-col gap-3 rounded-2xl border p-4" style={panelStyle}>
@@ -100,7 +110,7 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
           <span className="ml-auto flex gap-1.5">
             {version.parentVersion !== null ? <button type="button" className={secondaryButtonClass}
               onClick={() => void showDiff(version.parentVersion!, version.version)}>Diff v{version.parentVersion} → v{version.version}</button> : null}
-            {version.version !== file.version || !file.valid ? <button type="button" className={secondaryButtonClass}
+            {version.version !== head || !file.valid ? <button type="button" className={secondaryButtonClass}
               onClick={() => void restore(version.version)}>Restore v{version.version}</button> : null}
           </span>
         </li>)}
