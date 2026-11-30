@@ -23,15 +23,24 @@ describe("Electron Desktop Control Tower", () => {
 
   it("talks to the main computer whichever computer is selected", async () => {
     const { api, forRuntime, fetchGateway } = fakeApi();
-    const client = createDesktopControlTowerClient(api);
+    const client = createDesktopControlTowerClient(api, { handle: "hamed", runtimeSlot: "primary" });
     await expect(client.getStatus()).resolves.toMatchObject({ role: "owner" });
     expect(forRuntime).toHaveBeenCalledWith("primary");
     expect(fetchGateway.mock.calls[0]![0]).toBe(`${BASE}/api/factory/status`);
   });
 
+  // Fault detected: after switching Electron Desktop to an employee's computer, the bearer is bound
+  // to that employee, so an unrouted primary request reached the employee instead of the coordinator.
+  it("pins coordinator calls to the main computer's explicit route while an employee computer is selected", async () => {
+    const { api, fetchGateway } = fakeApi();
+    const client = createDesktopControlTowerClient(api, { handle: "hamed", runtimeSlot: "factory-ada" });
+    await expect(client.getStatus()).resolves.toMatchObject({ role: "owner" });
+    expect(fetchGateway.mock.calls[0]![0]).toBe(`${BASE}/vm/hamed/~runtime/primary/api/factory/status`);
+  });
+
   it("provisions through the platform with the injected device credential, not a cookie", async () => {
     const { api, fetchGateway } = fakeApi();
-    const client = createDesktopControlTowerClient(api);
+    const client = createDesktopControlTowerClient(api, { handle: "hamed", runtimeSlot: "factory-ada" });
     // The fake gateway answers the registration with an invalid body, so the hire itself is refused after provisioning.
     await expect(client.hireEmployee({ name: "Ada", accessSource: "own_login", roles: [{ roleId: "engineer" }] })).rejects.toMatchObject({ name: "ControlTowerRequestError" });
     const [url, init] = fetchGateway.mock.calls[0]! as unknown as [string, RequestInit];

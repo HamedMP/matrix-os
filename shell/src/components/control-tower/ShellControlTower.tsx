@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import type { FactoryEmployee } from "@matrix-os/contracts/factory/client";
+import type { FactoryEmployee, FactoryRun } from "@matrix-os/contracts/factory/client";
 import { ControlTower, controlTowerSelectionKey, type SelectionStorage } from "@matrix-os/ui/control-tower";
-import { createShellControlTowerClient } from "./shell-control-tower-client";
+import { createShellControlTowerClient, openEmployeeComputer, openRunCardChat } from "./shell-control-tower-client";
 
 const SELECTION_KEY = controlTowerSelectionKey("web");
 
@@ -22,11 +22,9 @@ function openExternal(url: string): void {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** Opens an employee's computer in a new tab through session routing (`?runtime=<slot>`). */
+/** Opens an employee's computer in a new tab on its explicit computer route. */
 function openComputer(employee: FactoryEmployee): void {
-  const target = new URL(window.location.origin);
-  target.searchParams.set("runtime", employee.runtimeSlot);
-  window.open(target.toString(), "_blank", "noopener,noreferrer");
+  void openEmployeeComputer(employee.runtimeSlot);
 }
 
 /**
@@ -34,17 +32,19 @@ function openComputer(employee: FactoryEmployee): void {
  * presentations share one remembered selection, so switching keeps the same
  * tab and run open.
  */
-export function ShellControlTower({ active = true, onOpenChat, onOpenWindow }: {
+export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }: {
   active?: boolean;
   /** Opens Chat with a starting draft for the factory designer. */
   onOpenChat?: (prompt: string) => void;
-  onOpenWindow?: (name: string, path: string) => void;
+  /** Selects a run's card chat, then opens Chat; omitted, Open card is disabled. */
+  onOpenCardChat?: (chatId: string) => void;
 }) {
   const [client] = useState(() => createShellControlTowerClient());
+  const onOpenCard = onOpenCardChat ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
   const [storage] = useState(() => shellSelectionStorage());
   return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
     <ControlTower client={client} storage={storage} selectionKey={SELECTION_KEY} active={active}
       onOpenChat={onOpenChat} onOpenComputer={openComputer} onOpenUrl={openExternal}
-      onOpenCard={onOpenWindow ? () => onOpenWindow("Chat", "__chat__") : undefined} />
+      onOpenCard={onOpenCard} />
   </div>;
 }

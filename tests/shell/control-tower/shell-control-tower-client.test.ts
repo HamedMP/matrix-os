@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createClerkSessionProvisioner } from "../../../shell/src/components/control-tower/shell-control-tower-client";
+import { createClerkSessionProvisioner, openEmployeeComputer, resolveEmployeeComputerPath } from "../../../shell/src/components/control-tower/shell-control-tower-client";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -30,5 +30,48 @@ describe("shell Control Tower provisioner", () => {
     await expect(provisioner.provisionComputer(input)).rejects.toMatchObject({ message: "You have reached the factory computer limit." });
     await expect(provisioner.provisionComputer(input)).rejects.toMatchObject({ message: "Something went wrong in the factory." });
     await expect(provisioner.provisionComputer(input)).rejects.toMatchObject({ message: "Something went wrong in the factory." });
+  });
+});
+
+function computer(runtimeSlot: string) {
+  return {
+    handle: "hamed", runtimeSlot, label: runtimeSlot === "primary" ? "Main Computer" : "Additional Computer",
+    availability: "available", kind: "customer", capabilities: [],
+    gatewayPath: runtimeSlot === "primary" ? "/vm/hamed" : `/vm/hamed?runtime=${runtimeSlot}`,
+  };
+}
+const inventory = { items: [computer("primary"), computer("factory-ada")], hasMore: false, limit: 20, selectedSlot: "primary" };
+
+// Fault detected: Open computer used `/?runtime=<slot>`, which only routes the first page load;
+// the new tab's API, file, and terminal calls then went back to the main computer.
+describe("opening an employee's computer from Web Control Tower", () => {
+  it("resolves the employee's explicit computer route from the account inventory", async () => {
+    const fetch = vi.fn(async () => json(inventory));
+    await expect(resolveEmployeeComputerPath("factory-ada", { fetch })).resolves.toBe("/vm/hamed?runtime=factory-ada");
+    const [url, init] = fetch.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(url).toBe("/api/auth/computers");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("returns null for a slot the inventory does not list or an invalid inventory", async () => {
+    await expect(resolveEmployeeComputerPath("factory-bob", { fetch: vi.fn(async () => json(inventory)) })).resolves.toBeNull();
+    await expect(resolveEmployeeComputerPath("factory-ada", { fetch: vi.fn(async () => json({ items: 1 })) })).resolves.toBeNull();
+    await expect(resolveEmployeeComputerPath("factory-ada", { fetch: vi.fn(async () => json({}, 503)) })).resolves.toBeNull();
+  });
+
+  it("opens the tab within the click and navigates it to the explicit route", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.fn(() => tab as unknown as Window);
+    await openEmployeeComputer("factory-ada", { fetch: vi.fn(async () => json(inventory)), open });
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(tab.location.href).toBe("/vm/hamed?runtime=factory-ada");
+  });
+
+  it("closes the placeholder tab when the computer cannot be resolved", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    await openEmployeeComputer("factory-bob", { fetch: vi.fn(async () => json(inventory)), open: () => tab as unknown as Window });
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe("about:blank");
   });
 });
