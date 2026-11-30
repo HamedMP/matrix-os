@@ -26,7 +26,6 @@ import { JWT_SECRET, stubOrchestrator } from "./proxy-routing-test-utils.js";
 
 const platformSecret = "fixture-only-platform-signing-key";
 const ownerId = "user_terminal_owner";
-const now = Date.parse("2026-11-28T00:00:00.000Z");
 const source = { machineId: "managed-source", ownerId, runtimeSlot: "primary" };
 const target = { machineId: "managed-target", ownerId, runtimeSlot: "dev" };
 const terminal = { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: "tt_00000000000000000000000000000042" };
@@ -48,6 +47,7 @@ const env = { MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED: "1" };
 const bodyDigest = managedTerminalBodyDigest(canonicalPreviewDriveTurnBody(CanonicalCreateChatTurnRequestSchema.parse(turn)));
 let db: PlatformDB;
 let action: typeof targetAction & { authority: ManagedTerminalTurnAuthority };
+let now: number;
 
 async function ownerGrant(epoch: number) {
   const proof = await authenticatedManagedTerminalProxyProof({
@@ -61,7 +61,7 @@ async function ownerGrant(epoch: number) {
     },
     identity: {
       userId: ownerId, handle: "main-computer", source: "auth", sessionProvenance: "clerk-browser",
-      verifiedHumanBrowserExpiresAt: now / 1000 + 3600,
+      verifiedHumanBrowserExpiresAt: Math.floor(now / 1000) + 3600,
     },
   });
   if (typeof proof !== "string") throw new Error("Fixture owner grant missing");
@@ -115,6 +115,8 @@ function request(app: Pick<ReturnType<typeof routes>, "request">, input: unknown
 describe("same-owner managed terminal broker", () => {
   beforeEach(async () => {
     ({ db } = await createTestPlatformDb());
+    // Grant claims use PostgreSQL's clock, so anchor the fixture after setup.
+    now = Date.now();
     await insertUserMachine(db, machine({ ...source, handle: "main-computer" }));
     await insertUserMachine(db, machine({ ...target, handle: "development-computer", publicIPv4: "203.0.113.21" }));
     action = { ...targetAction, authority: await ownerGrant(1) };
