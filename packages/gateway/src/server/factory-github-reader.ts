@@ -1,0 +1,125 @@
+/**
+ * The coordinator's GitHub read port (spec 2730 "Stage engine" ship gate and
+ * outcome): pull request state, combined checks on the head commit, and the
+ * PR's commits, read with a one-repo `read` token (platform-minted, or the
+ * development token in local test mode). Every call has a 10 s deadline;
+ * failures are logged by name and surface as `github_unavailable`.
+ */
+import { z } from "zod/v4";
+import { FACTORY_LIMITS, FactoryError, GithubRepoSchema } from "@matrix-os/contracts/factory";
+import type {
+  FactoryGithubReader, FactoryPullRequestCommit, FactoryPullRequestState,
+} from "../factory/coordinator/types.js";
+import type { FactoryGithubTokens } from "../factory/runner/github-api.js";
+
+const PullSchema = z.object({
+  state: z.enum(["open", "closed"]),
+  draft: z.boolean().optional(),
+  merged_at: z.string().max(64).nullable().optional(),
+  head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }).loose(),
+}).loose();
+const CheckRunsSchema = z.object({
+  check_runs: z.array(z.object({
+    name: z.string().max(200),
+    status: z.string().max(40),
+    conclusion: z.string().max(40).nullable().optional(),
+  }).loose()).max(500),
+}).loose();
+const CommitsSchema = z.array(z.object({
+  author: z.object({ login: z.string().max(100) }).loose().nullable().optional(),
+  commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose(),
+}).loose()).max(250);
+const UserSchema = z.object({ login: z.string().min(1).max(100) }).loose();
+
+const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
+const SUMMARY_BYTES = 8 * 1024;
+
+export interface FactoryGithubReaderOptions {
+  tokens: FactoryGithubTokens;
+  /** Logins that count as the factory (the app's bot login). The token's bot login is added once known. */
+  appLogins?: readonly string[];
+  /** Local test mode: the development token's own login counts as the factory. */
+  resolveTokenLogin?: boolean;
+  apiBase?: string;
+  fetchImpl?: typeof fetch;
+  log?: (message: string) => void;
+}
+
+export function createFactoryGithubReader(options: FactoryGithubReaderOptions): FactoryGithubReader {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const apiBase = (options.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
+  const log = options.log ?? ((message: string) => console.warn(`[factory-github-reader] ${message}`));
+  const logins = new Set((options.appLogins ?? []).map((login) => login.toLowerCase()));
+  let tokenLoginResolved = !options.resolveTokenLogin;
+
+  async function get(repo: string, path: string): Promise<unknown> {
+    GithubRepoSchema.parse(repo);
+    const token = await options.tokens.get(repo, "read");
+    if (token.botLogin && token.botLogin !== "dev" && logins.size < 8) logins.add(token.botLogin.toLowerCase());
+    if (!tokenLoginResolved) {
+      tokenLoginResolved = true;
+      const user = UserSchema.safeParse(await call(token.token, "/user"));
+      if (user.success && logins.size < 8) logins.add(user.data.login.toLowerCase());
+    }
+    return call(token.token, `/repos/${repo}${path}`);
+  }
+
+  async function call(token: string, path: string): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${apiBase}${path}`, {
+        headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" },
+        redirect: "error",
+        signal: AbortSignal.timeout(FACTORY_LIMITS.providerApiTimeoutMs),
+      });
+    } catch (error: unknown) {
+      log(`request failed: ${error instanceof Error ? error.name : "unknown"}`);
+      throw new FactoryError("github_unavailable", 503);
+    }
+    if (response.status === 404) {
+      await response.body?.cancel().catch((error: unknown) => log(`body cancel failed: ${error instanceof Error ? error.name : "unknown"}`));
+      return null;
+    }
+    if (!response.ok) {
+      log(`request returned ${response.status}`);
+      await response.body?.cancel().catch((error: unknown) => log(`body cancel failed: ${error instanceof Error ? error.name : "unknown"}`));
+      throw new FactoryError("github_unavailable", 503);
+    }
+    return response.json().catch((error: unknown) => {
+      log(`response unreadable: ${error instanceof Error ? error.name : "unknown"}`);
+      throw new FactoryError("github_unavailable", 503);
+    });
+  }
+
+  return {
+    get appLogins() {
+      return [...logins];
+    },
+    async pullRequest(repo, prNumber): Promise<FactoryPullRequestState | null> {
+      const raw = await get(repo, `/pulls/${prNumber}`);
+      if (raw === null) return null;
+      const pull = PullSchema.safeParse(raw);
+      if (!pull.success) throw new FactoryError("github_unavailable", 503);
+      const runs = CheckRunsSchema.safeParse(await get(repo, `/commits/${pull.data.head.sha}/check-runs?per_page=100`));
+      const list = runs.success ? runs.data.check_runs : [];
+      const failing = list.filter((run) => run.conclusion && FAILED.has(run.conclusion)).map((run) => run.name);
+      const checks: FactoryPullRequestState["checks"] = list.length === 0 ? "none"
+        : failing.length > 0 ? "failure"
+        : list.some((run) => run.status !== "completed") ? "pending" : "success";
+      const state: FactoryPullRequestState["state"] = pull.data.merged_at ? "merged"
+        : pull.data.state === "closed" ? "closed" : pull.data.draft ? "draft" : "open";
+      return {
+        state, mergedAt: pull.data.merged_at ?? null, checks,
+        ...(failing.length ? { checksSummary: Buffer.from(`Failing checks: ${failing.join(", ")}`).subarray(0, SUMMARY_BYTES).toString("utf8") } : {}),
+      };
+    },
+    async commits(repo, prNumber): Promise<FactoryPullRequestCommit[]> {
+      const parsed = CommitsSchema.safeParse(await get(repo, `/pulls/${prNumber}/commits?per_page=250`));
+      if (!parsed.success) return [];
+      return parsed.data.map((entry) => ({
+        authorLogin: entry.author?.login ?? null,
+        committedAt: entry.commit.committer?.date ?? new Date(0).toISOString(),
+      }));
+    },
+  };
+}

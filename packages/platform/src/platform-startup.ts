@@ -135,6 +135,7 @@ import {
 } from './r2-capability.js';
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
+import { bootstrapPlatformFactory } from './factory-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
 import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
 import { createSpeechRuntimeRoutes } from './speech/routes.js';
@@ -307,6 +308,7 @@ type CreatePlatformApp = (deps: {
   fundedModelProbes?: FundedModelProbeService;
   collaboration?: PlatformCollaborationComposition;
   slackRoutes?: Hono<any>;
+  factoryRoutes?: Hono<any>;
   customerVpsService?: CustomerVpsService;
   previewPairs?: PreviewPairRoutesDeps;
   activateManagedFeatures?: ManagedFeatureActivator;
@@ -1314,6 +1316,12 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
+  // Spec 2730: factory routes mount only when configured; unconfigured groups answer 503 factory_unavailable.
+  const factory = await bootstrapPlatformFactory({ env: process.env, db, platformJwtSecret, substrates: substrateRegistry, clerkAuth, collaboration,
+    legacyContainerRoutingEnabled: appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService, customerVpsProxyDispatcher,
+    ...(customerVpsDependencies && customerVpsService ? { customerVps: { config: customerVpsDependencies.config, dispatchJobs: () => customerVpsService!.dispatchProvisioningJobs() } } : {}),
+    slack, startCleanup: backgroundWorkersEnabled });
+  registerCustomMcpStartupCleanup(() => factory.close());
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1341,7 +1349,8 @@ async function startPlatformServerWithCleanup(
     fundedAiRepository,
     fundedModelProbes,
     collaboration,
-    slackRoutes: slack.routes,
+    slackRoutes: factory.slackRoutes,
+    factoryRoutes: factory.routes,
     customerVpsService,
     previewPairs: previewPairRuntime?.routes,
     activateManagedFeatures,
