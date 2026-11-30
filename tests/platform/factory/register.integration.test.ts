@@ -1,10 +1,13 @@
 /** registerPlatformFactory (spec 2730 D6): configured groups mount their routes; the rest answer 503 factory_unavailable once-logged. */
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CustomerVpsConfig } from "../../../packages/platform/src/customer-vps-config.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { registerPlatformFactory } from "../../../packages/platform/src/factory/register.js";
 import { createSubstrateRegistry } from "../../../packages/platform/src/substrates/registry.js";
-import { ADA, MAIN, SECRET, STAGE_EVENT, createFactoryPlatformDb, destroyTestPlatformDb, insertMachine, runtimeHeaders, runtimeTokenFor } from "./fixtures.js";
+import {
+  ADA, MAIN, SECRET, STAGE_EVENT, createFactoryPlatformDb, destroyTestPlatformDb, flagAccess, insertMachine, runtimeHeaders, runtimeTokenFor,
+} from "./fixtures.js";
 
 let db: PlatformDB | undefined;
 afterEach(async () => destroyTestPlatformDb(db));
@@ -49,6 +52,24 @@ describe("registerPlatformFactory", () => {
     expect(await response.json()).toEqual({ status: 202 });
     expect(fetchUpstream).toHaveBeenCalledTimes(1);
     expect((await app.request("/internal/factory/github-token", { method: "POST" })).status).toBe(503);
+    factory.shutdown();
+  });
+
+  // Fault: with FACTORY_ENABLED=false (only PLATFORM_SECRET bound) a flag-enabled owner can still hire paid factory computers.
+  it("keeps hiring off and denies access until the factory capability is installed", async () => {
+    db = await createFactoryPlatformDb();
+    const app = new Hono();
+    const dispatch = vi.fn(async () => {});
+    const factory = registerPlatformFactory(app, {
+      env: { PLATFORM_SECRET: SECRET }, db, substrates: createSubstrateRegistry([]), platformJwtSecret: "", legacyContainerRoutingEnabled: false,
+      log: () => {}, access: flagAccess(["user_owner"]), authenticate: async () => ({ clerkUserId: "user_owner" }),
+      customerVps: { config: {} as CustomerVpsConfig, dispatch },
+    });
+    const hire = await app.request("/api/auth/factory/computers", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(hire.status).toBe(503);
+    expect(await hire.json()).toEqual({ error: { code: "factory_unavailable" } });
+    expect(await factory.access.allowed("user_owner")).toBe(false);
+    expect(dispatch).not.toHaveBeenCalled();
     factory.shutdown();
   });
 });
