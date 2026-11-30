@@ -1,0 +1,185 @@
+/**
+ * One agent stage in a tab (spec 2730 "Runner" 3, 4, 6, 7): write the derived
+ * template, start the tab with the short pointer, then watch it until
+ * `matrix-factory done` (or a failure), typing thread messages as they come
+ * and reporting usage every minute. The active stage is registered so the
+ * local CLI routes and `stage.message` deliveries can reach it; one stage or
+ * respond step runs per computer.
+ */
+import { readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import type { TerminalRef } from "@matrix-os/contracts";
+import {
+  FactoryError, type FactoryErrorCode, type FactoryHarness, type RelayThreadMessage, type StageEventBody,
+} from "@matrix-os/contracts/factory";
+import { startStageMonitor, type StageMonitor, type StageOutcome } from "./completion.js";
+import { stageEnvUnsets } from "./child-env.js";
+import { buildStageCommand, factoryTemplateName, renderFactoryTemplate, writeFactoryTemplate, type FactoryCommandMode } from "./harness-commands.js";
+import { createStageMessageQueue, type StageMessageQueue } from "./messages.js";
+import { STAGE_TOKEN_FILE, pointerMessage, type StageOutput } from "./stage-inputs.js";
+import { FACTORY_STAGE_RUN_LABEL, type FactoryTerminalPort } from "./terminal-port.js";
+import { createStageUsageMeter, type FactoryUsageSource } from "./usage.js";
+import type { AccessSource } from "@matrix-os/contracts/factory";
+
+const USAGE_EVERY_MS = 60_000;
+const MAX_EARLY_MESSAGES = 100;
+
+export interface ActiveStage {
+  stageRunId: string;
+  token: string;
+  stageDir: string;
+  output: StageOutput;
+  ref: TerminalRef;
+  monitor: StageMonitor;
+  queue: StageMessageQueue;
+}
+
+/** The one active agent stage on this computer, plus messages that arrived before its tab started. */
+export function createActiveStages() {
+  let active: ActiveStage | null = null;
+  const early = new Map<string, RelayThreadMessage[]>();
+  return {
+    get: (stageRunId: string) => (active?.stageRunId === stageRunId ? active : null),
+    current: () => active,
+    set(stage: ActiveStage) {
+      active = stage;
+      const waiting = early.get(stage.stageRunId);
+      early.delete(stage.stageRunId);
+      if (waiting?.length) {
+        stage.queue.enqueue(waiting);
+        void stage.queue.drain();
+      }
+    },
+    clear(stageRunId: string) {
+      if (active?.stageRunId === stageRunId) active = null;
+      early.delete(stageRunId);
+    },
+    /** Hold messages for a stage that is still preparing (bounded). */
+    hold(stageRunId: string, messages: readonly RelayThreadMessage[]) {
+      if (!early.has(stageRunId) && early.size >= 8) early.delete(early.keys().next().value!);
+      const list = early.get(stageRunId) ?? [];
+      list.push(...messages);
+      early.set(stageRunId, list.slice(-MAX_EARLY_MESSAGES));
+    },
+  };
+}
+export type ActiveStages = ReturnType<typeof createActiveStages>;
+
+export interface AgentStageInput {
+  homePath: string;
+  stageRunId: string;
+  stageId: string;
+  roleId: string;
+  roleName: string;
+  harness: FactoryHarness;
+  model: string | null;
+  mode: FactoryCommandMode;
+  accessSource: AccessSource;
+  cwd: string;
+  stageDir: string;
+  relativeStageDir: string;
+  token: string;
+  output: StageOutput;
+  budgets: { maxStageMinutes: number; maxCostUsd: number; maxTurns: number; stallMinutes: number };
+  /** Reattach to this tab instead of starting one (runner restart). */
+  reattach?: TerminalRef;
+  startedAt?: Date;
+}
+
+export interface AgentStageDeps {
+  terminal: FactoryTerminalPort;
+  active: ActiveStages;
+  usage: FactoryUsageSource | null;
+  emit: (event: StageEventBody) => Promise<void>;
+  onStarted: (ref: TerminalRef) => Promise<void>;
+  now?: () => Date;
+  monitorOptions?: { pollMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number };
+  log?: (message: string) => void;
+}
+
+/** A path under the home folder, as terminal tabs take it (owner-home relative). */
+export function homeRelative(homePath: string, path: string): string {
+  const rel = relative(homePath, path);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith("/")) throw new FactoryError("invalid_request", 400);
+  return rel === "" ? "" : rel.split(sep).join("/");
+}
+
+export async function readStageToken(stageDir: string): Promise<string | null> {
+  try {
+    const token = (await readFile(join(stageDir, STAGE_TOKEN_FILE), "utf8")).trim();
+    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  } catch (error: unknown) {
+    if ((error as { code?: unknown }).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps): Promise<StageOutcome> {
+  const now = deps.now ?? (() => new Date());
+  const log = deps.log ?? ((message: string) => console.warn(`[factory-runner] ${message}`));
+  let ref: TerminalRef;
+  if (input.reattach) {
+    ref = input.reattach;
+  } else {
+    const command = buildStageCommand({ harness: input.harness, model: input.model, mode: input.mode, stageRunId: input.stageRunId, stageDir: input.stageDir, unset: stageEnvUnsets(process.env) });
+    await writeFactoryTemplate(input.homePath, input.roleId, renderFactoryTemplate({ roleId: input.roleId, roleName: input.roleName, command }));
+    const started = await deps.terminal.start({
+      name: `factory ${input.stageId} ${input.stageRunId.slice(-6)}`,
+      cwd: homeRelative(input.homePath, input.cwd),
+      template: factoryTemplateName(input.roleId),
+      task: pointerMessage(input.relativeStageDir),
+      labels: { [FACTORY_STAGE_RUN_LABEL]: input.stageRunId },
+    });
+    ref = started.ref;
+    if (!started.firstMessageSent) log("stage first message was not confirmed; the watch nudges if the agent stays idle");
+  }
+  await deps.onStarted(ref);
+
+  const monitor = startStageMonitor({
+    terminal: deps.terminal, ref,
+    maxTurns: input.budgets.maxTurns, stallMinutes: input.budgets.stallMinutes, maxStageMinutes: input.budgets.maxStageMinutes,
+    ...deps.monitorOptions,
+  });
+  const queue = createStageMessageQueue({
+    terminal: deps.terminal, ref,
+    onQueued: (count) => {
+      void deps.emit({ kind: "progress", summary: `${count} message(s) are queued for the agent's next idle moment.` }).catch((error: unknown) => {
+        log(`queued notice failed: ${error instanceof Error ? error.name : "unknown"}`);
+      });
+    },
+  });
+  monitor.onIdle(() => { if (queue.pending() > 0) void queue.drain(); });
+  deps.active.set({ stageRunId: input.stageRunId, token: input.token, stageDir: input.stageDir, output: input.output, ref, monitor, queue });
+
+  const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness });
+  const reportUsage = async () => {
+    try {
+      const { total, delta } = await meter.sample(now());
+      if (delta) await deps.emit({ kind: "usage", ...delta });
+      if (total.costUsd > input.budgets.maxCostUsd) monitor.fail("budget_exceeded");
+    } catch (error: unknown) {
+      log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`);
+    }
+  };
+  const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS);
+  usageTimer.unref?.();
+  try {
+    const outcome = await monitor.outcome;
+    await reportUsage();
+    if (outcome.kind === "failed" && outcome.code === "budget_exceeded") {
+      await deps.terminal.interrupt(ref).catch((error: unknown) => { log(`interrupt failed: ${error instanceof Error ? error.name : "unknown"}`); });
+    }
+    if (outcome.kind === "done" || outcome.code === "cancelled") {
+      await deps.terminal.terminate(ref).catch((error: unknown) => { log(`tab end failed: ${error instanceof Error ? error.name : "unknown"}`); });
+    }
+    return outcome;
+  } finally {
+    clearInterval(usageTimer);
+    queue.close();
+    deps.active.clear(input.stageRunId);
+  }
+}
+
+export function failure(code: FactoryErrorCode, retryable = false): StageOutcome {
+  return { kind: "failed", code, retryable };
+}
