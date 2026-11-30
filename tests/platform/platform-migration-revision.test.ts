@@ -16,6 +16,11 @@ describe("platform schema revision", () => {
     const source = await readFile("packages/platform/src/database/funded-probe-cache-migration.ts");
     expect(FUNDED_PROBE_CACHE_REVISION.fingerprint).toBe(createHash("sha256").update(source).digest("hex"));
   });
+  it("keeps the probe cache generation above the one production recorded with an older migration", () => {
+    // Production recorded generation 3 with fingerprint 6374c420... before #3803 reused generation 3
+    // for a changed migration, so every new revision failed startup with conflicting fingerprints.
+    expect(FUNDED_PROBE_CACHE_REVISION.generation).toBeGreaterThan(3);
+  });
   it("binds the independent pricing review schema to its own revision", async () => {
     const source = await readFile("packages/platform/src/database/funded-pricing-review-migration.ts");
     expect(FUNDED_PRICING_REVIEW_REVISION.fingerprint).toBe(createHash("sha256").update(source).digest("hex"));
