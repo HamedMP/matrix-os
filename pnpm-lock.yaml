@@ -339,6 +339,12 @@ importers:
       expo-web-browser:
         specifier: ~58.0.7
         version: 58.0.7(expo@58.0.23)(react-native@0.88.1(@babel/core@7.29.7)(@react-native/metro-config@0.88.1(@babel/core@7.29.7)(bufferutil@4.1.0)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@6.0.6))
+      micromark:
+        specifier: ^4.0.2
+        version: 4.0.2
+      micromark-extension-gfm-table:
+        specifier: ^2.1.1
+        version: 2.1.1
       posthog-react-native:
         specifier: 4.54.4
         version: 4.54.4(ee275b635578d7f1278c7d12a88bb20b)
