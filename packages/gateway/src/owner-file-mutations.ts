@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { withOwnerFileLock, type OwnerFileLockOptions } from "@matrix-os/contracts/owner-file-lock";
+import { withOwnerFileLock, type OwnerFileLockHandle, type OwnerFileLockOptions } from "@matrix-os/contracts/owner-file-lock";
 
-export { OwnerFileLockBusyError } from "@matrix-os/contracts/owner-file-lock";
+export { OwnerFileLockBusyError, OwnerFileLockLostError, type OwnerFileLockHandle } from "@matrix-os/contracts/owner-file-lock";
 
 const MAX_ACTIVE_HOMES = 64;
 const MAX_PENDING_PER_HOME = 32;
@@ -46,12 +46,15 @@ export async function withOwnerFileMutation<T>(homePath: string, operation: () =
  * a stat and a rename: no network calls or large I/O. Throws
  * `OwnerFileLockBusyError` without running it when the lock stays busy; the
  * caller must answer a retryable busy error, never write unlocked.
- * `absolutePath` is the file's location inside `homePath`.
+ * The operation calls `lock.assertHeld()` immediately before its rename,
+ * link or unlink; it throws `OwnerFileLockLostError` (a busy error) when
+ * another writer has taken the lock over, and the operation must then not
+ * publish. `absolutePath` is the file's location inside `homePath`.
  */
 export function withOwnerFilePublishLock<T>(
   homePath: string,
   absolutePath: string,
-  operation: () => Promise<T>,
+  operation: (lock: OwnerFileLockHandle) => Promise<T>,
   options?: OwnerFileLockOptions,
 ): Promise<T> {
   return withOwnerFileLock(homePath, absolutePath, operation, options);

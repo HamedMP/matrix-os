@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   OWNER_FILE_LOCK_DIR,
   OwnerFileLockBusyError,
+  OwnerFileLockLostError,
   ownerFileLockLocation,
   sweepStaleOwnerFileLocks,
   withOwnerFileLock,
@@ -125,10 +126,54 @@ describe("withOwnerFileLock", () => {
     expect(await withOwnerFileLock(root, target, async () => "ran", { timeoutMs: 500 })).toBe("ran");
   });
 
-  it("reclaims a lock older than the stale age even when its pid is alive", async () => {
+  it("never reclaims a lock whose owner process is alive, however old it is", async () => {
     const target = join(root, "a.txt");
-    await plantLock(target, process.pid, 60_000);
+    const lockPath = await plantLock(target, process.pid, 60_000);
+    let ran = false;
+    await expect(withOwnerFileLock(root, target, async () => { ran = true; }, { timeoutMs: 150, staleMs: 30_000 }))
+      .rejects.toBeInstanceOf(OwnerFileLockBusyError);
+    expect(ran).toBe(false);
+    expect(await exists(lockPath)).toBe(true);
+  });
+
+  it("reclaims an unreadable lock only once it is older than the stale age", async () => {
+    const target = join(root, "a.txt");
+    const { lockPath, lockDir } = await ownerFileLockLocation(root, target);
+    await mkdir(lockDir, { recursive: true });
+    await writeFile(lockPath, "{\"pid\":", { mode: 0o600 });
+    await expect(withOwnerFileLock(root, target, async () => "ran", { timeoutMs: 100, staleMs: 30_000 }))
+      .rejects.toBeInstanceOf(OwnerFileLockBusyError);
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lockPath, old, old);
     expect(await withOwnerFileLock(root, target, async () => "ran", { timeoutMs: 500, staleMs: 30_000 })).toBe("ran");
+  });
+
+  it("tells the holder it still owns the lock", async () => {
+    const target = join(root, "a.txt");
+    const held = await withOwnerFileLock(root, target, async lock => {
+      await lock.assertHeld();
+      return lock.stillHeld();
+    });
+    expect(held).toBe(true);
+  });
+
+  it("tells a holder whose lock was taken over that it no longer owns it, and leaves the new lock alone", async () => {
+    const target = join(root, "a.txt");
+    const { lockPath } = await ownerFileLockLocation(root, target);
+    const taken = JSON.stringify({ pid: process.pid, token: "someone-else", at: Date.now() });
+    let published = false;
+    await expect(withOwnerFileLock(root, target, async lock => {
+      await writeFile(lockPath, taken);
+      expect(await lock.stillHeld()).toBe(false);
+      await lock.assertHeld();
+      published = true;
+    })).rejects.toBeInstanceOf(OwnerFileLockLostError);
+    expect(published).toBe(false);
+    expect(await readFile(lockPath, "utf8")).toBe(taken);
+  });
+
+  it("answers a lost lock with the retryable busy error", () => {
+    expect(new OwnerFileLockLostError()).toBeInstanceOf(OwnerFileLockBusyError);
   });
 
   it("refuses a lock directory that is a symlink", async () => {
@@ -143,11 +188,14 @@ describe("withOwnerFileLock", () => {
 });
 
 describe("sweepStaleOwnerFileLocks", () => {
-  it("removes dead and expired locks, keeps live ones and skips symlinks", async () => {
+  it("removes dead and expired unreadable locks, keeps live ones however old and skips symlinks", async () => {
     const dead = await plantLock(join(root, "dead.txt"), deadPid());
-    const expired = await plantLock(join(root, "old.txt"), process.pid, 120_000);
     const live = await plantLock(join(root, "live.txt"), process.pid);
-    const { lockDir } = await ownerFileLockLocation(root, join(root, "x"));
+    const oldLive = await plantLock(join(root, "old-live.txt"), process.pid, 120_000);
+    const { lockDir, lockPath: expired } = await ownerFileLockLocation(root, join(root, "old.txt"));
+    await writeFile(expired, "not json", { mode: 0o600 });
+    const long = new Date(Date.now() - 120_000);
+    await utimes(expired, long, long);
     const decoy = join(root, "decoy");
     await writeFile(decoy, "keep");
     const old = new Date(Date.now() - 120_000);
@@ -160,6 +208,7 @@ describe("sweepStaleOwnerFileLocks", () => {
     expect(await exists(dead)).toBe(false);
     expect(await exists(expired)).toBe(false);
     expect(await exists(live)).toBe(true);
+    expect(await exists(oldLive)).toBe(true);
     expect(await exists(join(lockDir, `${"f".repeat(64)}.lock`))).toBe(true);
     expect(await exists(decoy)).toBe(true);
   });

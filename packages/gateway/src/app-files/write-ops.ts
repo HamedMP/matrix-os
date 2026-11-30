@@ -63,7 +63,8 @@ async function removeTemp(path: string): Promise<void> {
  * same version in this process cannot both succeed. The publish runs under
  * the cross-process owner file lock and re-checks the target there, so a copy
  * another process saved during the temp write is a conflict rather than
- * overwritten, and a lock that stays busy answers `unavailable` unwritten. `ifVersion: null`
+ * overwritten, and a lock that stays busy, or is lost before the publish,
+ * answers `unavailable` unwritten. `ifVersion: null`
  * publishes with an exclusive `link`, so a file created by anyone in the
  * meantime is a conflict.
  * `guard` is the collaboration project fence; it is held inside the mutation
@@ -98,8 +99,9 @@ export async function writeAppFile(
       // lock around their own check and replace. Holding it, check the
       // target again and publish, so a copy they saved meanwhile wins and
       // one arriving now waits and sees this save.
-      await withOwnerFilePublishLock(homePath, target, async () => {
+      await withOwnerFilePublishLock(homePath, target, async lock => {
         if (request.ifVersion === null) {
+          await lock.assertHeld();
           try { await appFileIo.link(temp, target); }
           catch (error: unknown) {
             if (errnoCode(error) === "EEXIST") throw new AppFileError("version_conflict", "file created concurrently");
@@ -107,6 +109,7 @@ export async function writeAppFile(
           }
         } else {
           if (!current || !sameFile(current, await lstatOrNull(target, true))) throw new AppFileError("version_conflict", "file changed during write");
+          await lock.assertHeld();
           await appFileIo.rename(temp, target);
           renamed = true;
         }

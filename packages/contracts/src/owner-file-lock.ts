@@ -14,14 +14,22 @@
  *   ignored by both sync engines and refused by the app file API.
  * - The critical section must stay short (a stat and a rename): no network
  *   calls and no large I/O while holding it.
- * - A lock is stale when its pid is dead or its file is older than `staleMs`.
+ * - A lock is stale when its pid is dead. A holder whose process is alive on
+ *   this machine is never reclaimed, however long it takes: reclaiming it
+ *   would let a second writer publish while the first can still publish
+ *   over it. Only a lock whose holder cannot be read (malformed, or a pid
+ *   that cannot be checked) falls back to expiring after `staleMs`.
+ * - Every holder confirms it still owns the lock (its token is still in the
+ *   lock file) right before it publishes, with the handle `withOwnerFileLock`
+ *   passes to the operation. A holder that lost it does not publish.
  *   Removing a lock file, to reclaim a stale one or to release one's own,
  *   happens only under that lock's `.guard` file, also created exclusively,
  *   after re-reading that the content is still the one judged. While the
  *   guard is held nobody else can remove the lock file and nobody can create
  *   one (it still exists), so a fresh lock is never removed by mistake.
  * - Waiting is bounded: past `timeoutMs` the caller gets
- *   `OwnerFileLockBusyError` and must not write unlocked.
+ *   `OwnerFileLockBusyError` and must not write unlocked. A waiter times out
+ *   rather than take a live holder's lock.
  */
 import { randomBytes, createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -49,11 +57,31 @@ export class OwnerFileLockBusyError extends Error {
   }
 }
 
+/**
+ * The holder no longer owns its lock: another writer reclaimed it. It must
+ * not publish. A busy error, so callers answer it as retryable.
+ */
+export class OwnerFileLockLostError extends OwnerFileLockBusyError {
+  constructor() {
+    super();
+    this.message = "Owner file lock was lost before publishing";
+    this.name = "OwnerFileLockLostError";
+  }
+}
+
 export interface OwnerFileLockOptions {
   /** Longest wait for the lock before `OwnerFileLockBusyError`. */
   timeoutMs?: number;
-  /** Age after which a lock is reclaimed even when its pid looks alive. */
+  /** Age after which a lock whose holder cannot be read or checked is reclaimed. A live holder never expires. */
   staleMs?: number;
+}
+
+/** Passed to the operation run under the lock. */
+export interface OwnerFileLockHandle {
+  /** True while this holder's token is still in the lock file. */
+  stillHeld(): Promise<boolean>;
+  /** Throws `OwnerFileLockLostError` unless still held. Call right before the rename, link or unlink that publishes. */
+  assertHeld(): Promise<void>;
 }
 
 interface Holder { pid: number; token: string }
@@ -76,18 +104,29 @@ function parseHolder(text: string): Holder | null {
   }
 }
 
-function isAlive(pid: number): boolean {
+/** "unknown" when the pid cannot be checked. */
+function liveness(pid: number): "alive" | "dead" | "unknown" {
   try {
     process.kill(pid, 0);
-    return true;
+    return "alive";
   } catch (error: unknown) {
+    const code = errno(error);
+    if (code === "ESRCH") return "dead";
     // EPERM: the process exists but belongs to another user.
-    return errno(error) !== "ESRCH";
+    return code === "EPERM" ? "alive" : "unknown";
   }
 }
 
-function isStale(seen: Seen, staleMs: number): boolean {
-  return (seen.holder !== null && !isAlive(seen.holder.pid)) || Date.now() - seen.mtimeMs > staleMs;
+/** A live holder is never stale; the age only decides for a holder that cannot be read or checked. */
+function isLockStale(seen: Seen, staleMs: number): boolean {
+  const state = seen.holder === null ? "unknown" : liveness(seen.holder.pid);
+  if (state !== "unknown") return state === "dead";
+  return Date.now() - seen.mtimeMs > staleMs;
+}
+
+/** A guard section lasts microseconds, so an old guard is reclaimed even from a live (hung) writer. */
+function isGuardStale(seen: Seen): boolean {
+  return (seen.holder !== null && liveness(seen.holder.pid) === "dead") || Date.now() - seen.mtimeMs > GUARD_STALE_MS;
 }
 
 async function readSeen(path: string): Promise<Seen | null> {
@@ -184,7 +223,7 @@ async function removeIfUnchanged(lockPath: string, expected: string, deadline: n
   let delay = 2;
   while (!await createExclusive(guardPath, mine)) {
     const guard = await readSeen(guardPath);
-    if (guard !== null && isStale(guard, GUARD_STALE_MS)) {
+    if (guard !== null && isGuardStale(guard)) {
       // The guard's writer died inside a microsecond section; only another
       // reclaimer of that same dead guard can race this removal.
       const again = await readSeen(guardPath);
@@ -228,12 +267,13 @@ function sweepSoon(lockRoot: string, staleMs: number): void {
 /**
  * Runs `operation` while holding the cross-process lock for `targetPath`
  * under `lockRoot` (the owner's home). Throws `OwnerFileLockBusyError`
- * without running it when the lock stays held past the timeout.
+ * without running it when the lock stays held past the timeout. The
+ * operation calls `lock.assertHeld()` immediately before it publishes.
  */
 export async function withOwnerFileLock<T>(
   lockRoot: string,
   targetPath: string,
-  operation: () => Promise<T>,
+  operation: (lock: OwnerFileLockHandle) => Promise<T>,
   options: OwnerFileLockOptions = {},
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? OWNER_FILE_LOCK_TIMEOUT_MS;
@@ -245,15 +285,22 @@ export async function withOwnerFileLock<T>(
   let delay = 5;
   while (!await createExclusive(lockPath, mine)) {
     const seen = await readSeen(lockPath);
-    if (seen !== null && isStale(seen, staleMs) && await removeIfUnchanged(lockPath, seen.text, deadline) !== "busy") continue;
+    if (seen !== null && isLockStale(seen, staleMs) && await removeIfUnchanged(lockPath, seen.text, deadline) !== "busy") continue;
     if (Date.now() >= deadline) throw new OwnerFileLockBusyError();
     if (seen === null) continue;
     await sleep(Math.min(delay, deadline - Date.now()));
     delay = Math.min(delay * 2, 50);
   }
   sweepSoon(lockRoot, staleMs);
+  const stillHeld = async () => (await readSeen(lockPath))?.text === mine;
+  const handle: OwnerFileLockHandle = {
+    stillHeld,
+    assertHeld: async () => {
+      if (!await stillHeld()) throw new OwnerFileLockLostError();
+    },
+  };
   try {
-    return await operation();
+    return await operation(handle);
   } finally {
     try {
       if (await removeIfUnchanged(lockPath, mine, Date.now() + timeoutMs) === "busy") {
@@ -266,7 +313,8 @@ export async function withOwnerFileLock<T>(
 }
 
 /**
- * Removes stale lock and guard files left by writers that died. Only regular
+ * Removes stale lock and guard files left by writers that died; a live
+ * holder's lock is kept however old it is. Only regular
  * files with a lock name are considered; symlinks are skipped. Returns how
  * many lock files were removed.
  */
@@ -297,10 +345,10 @@ export async function sweepStaleOwnerFileLocks(lockRoot: string, options: { stal
     const seen = await readSeen(path);
     if (seen === null) continue;
     if (match[1] === "guard") {
-      if (isStale(seen, GUARD_STALE_MS) && (await readSeen(path))?.text === seen.text) await removeFile(path);
+      if (isGuardStale(seen) && (await readSeen(path))?.text === seen.text) await removeFile(path);
       continue;
     }
-    if (isStale(seen, staleMs) && await removeIfUnchanged(path, seen.text, Date.now() + 1_000) === "removed") removed++;
+    if (isLockStale(seen, staleMs) && await removeIfUnchanged(path, seen.text, Date.now() + 1_000) === "removed") removed++;
   }
   return removed;
 }
