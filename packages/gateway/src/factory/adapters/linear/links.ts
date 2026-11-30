@@ -83,3 +83,34 @@ export class KeyedSerializer {
     return this.tails.size;
   }
 }
+
+/** Keys remembered for a while (LRU cap plus TTL). */
+export class BoundedRecentSet {
+  private readonly entries = new Map<string, number>();
+
+  constructor(private readonly maxEntries: number, private readonly ttlMs: number, private readonly now: () => number = Date.now) {}
+
+  add(key: string): void {
+    this.entries.delete(key);
+    this.entries.set(key, this.now());
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  has(key: string): boolean {
+    const at = this.entries.get(key);
+    if (at === undefined) return false;
+    if (this.now() - at > this.ttlMs) {
+      this.entries.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+}
