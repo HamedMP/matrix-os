@@ -1,15 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { ExternalLink, X } from "lucide-react";
+import { ExternalLink, MessageSquare, Monitor } from "lucide-react";
 import type { FactoryCommandName, FactoryEmployee, FactoryRun, FactoryStageRun } from "@matrix-os/contracts/factory/client";
 import { factoryErrorCopy } from "@matrix-os/contracts/factory/client";
 import type { ControlTowerClient, RunDetail } from "./client.js";
 import {
-  RUN_OUTCOME_LABEL, RUN_STATUS_LABEL, costText, formatMinutes, formatTokens, minutesBetween, runSemantic, threadChannelsText, usageTokens,
+  COST_BASIS_LABEL, RUN_OUTCOME_LABEL, RUN_STATUS_LABEL, formatTokens, formatUsd, runSemantic, threadChannelsText, usageTokens,
 } from "./model.js";
-import { ActionButton, StatusPill } from "./primitives.js";
-import { focusRing, panelStyle, tone } from "./style.js";
+import { ActionButton, PanelClose, Skeleton, StatusPill } from "./primitives.js";
+import { StageTimeline } from "./StageTimeline.js";
 import { MessageBox, QuestionCard, ThreadMessages } from "./ThreadView.js";
 import { useRunDetail, useThread } from "./use-thread.js";
 
@@ -33,79 +32,96 @@ function activeStage(stages: readonly FactoryStageRun[]): FactoryStageRun | null
   return [...stages].reverse().find((stage) => stage.finishedAt === null) ?? stages.at(-1) ?? null;
 }
 
-/** One run: current stage, versions, the thread with question cards and message box, cost with its basis, and links out. */
+/** One run, in the side panel: stages, open questions, the thread and message box, cost with its basis, and links out. */
 export function RunPage({ client, runId, employees, nowMs, onClose, runAction, onOpenComputer, onOpenCard, onOpenUrl, onOpenLinear }: RunPageProps) {
   const { detail, phase, error } = useRunDetail(client, runId);
-  const thread = useThread(client, detail?.thread ? { threadId: detail.thread.id } : null);
-  // A command's reply (/status) is returned, not written to the thread.
-  const [reply, setReply] = useState<string | null>(null);
-  if (phase === "loading" && !detail) return <p role="status" className="px-4 py-6 text-[13px]" style={tone.muted}>Loading the run…</p>;
-  if (!detail) return <p role="alert" className="px-4 py-6 text-[13px]" style={tone.secondary}>{error ?? factoryErrorCopy("internal_error")}</p>;
+  if (phase === "loading" && !detail) {
+    return <div className="ct-panel__body" role="status" aria-label="Loading the run">
+      <Skeleton width="60%" height={24} /><Skeleton height={140} radius={14} /><Skeleton height={200} radius={14} />
+    </div>;
+  }
+  if (!detail) {
+    return <>
+      <div className="ct-panel__head"><span style={{ flex: 1 }} /><PanelClose label="Close run" onClose={onClose} /></div>
+      <p role="alert" className="ct-alert">{error ?? factoryErrorCopy("internal_error")}</p>
+    </>;
+  }
+  return <RunDetailView detail={detail} client={client} employees={employees} nowMs={nowMs} onClose={onClose} runAction={runAction}
+    onOpenComputer={onOpenComputer} onOpenCard={onOpenCard} onOpenUrl={onOpenUrl} onOpenLinear={onOpenLinear} />;
+}
 
+function RunDetailView({ detail, client, employees, nowMs, onClose, runAction, onOpenComputer, onOpenCard, onOpenUrl, onOpenLinear }: Omit<RunPageProps, "runId"> & { detail: RunDetail }) {
+  const thread = useThread(client, detail.thread ? { threadId: detail.thread.id } : null);
   const { run, stages, questions, roleVersions } = detail;
   const stage = activeStage(stages);
   const worker = stage?.employeeId ? employees.find((employee) => employee.id === stage.employeeId) ?? null : null;
   const openQuestions = questions.filter((question) => question.status === "open");
   const key = run.taskKey ?? run.title.slice(0, 24);
-  const stageMinutes = stage ? minutesBetween(stage.startedAt, stage.finishedAt, nowMs) : null;
-  const command = async (name: FactoryCommandName) => setReply((await runAction(() => client.runCommand(run.id, name)))?.reply ?? null);
+  const command = (name: FactoryCommandName) => void runAction(() => client.runCommand(run.id, name));
 
-  return <section aria-label={`Run ${key}`} className="mx-4 mb-4 flex flex-col gap-3 rounded-2xl border p-4" style={panelStyle} data-slot="control-tower-run">
-    <RunHeader run={run} runKey={key} stage={stage} worker={worker} stageMinutes={stageMinutes} roleVersions={roleVersions} onClose={onClose} />
+  return <section aria-label={`Run ${key}`} data-slot="control-tower-run" style={{ display: "contents" }}>
+    <RunHeader run={run} runKey={key} roleVersions={roleVersions} onClose={onClose} />
 
-    <div className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-semibold" style={tone.secondary}>
-        Thread{detail.thread ? ` (${threadChannelsText(detail.thread.channels)})` : ""}
-      </h3>
-      <ThreadMessages messages={thread.messages} employees={employees} empty="No messages yet." />
+    <div className="ct-panel__body">
       {openQuestions.map((question) => <QuestionCard key={question.id} question={question}
         onAnswer={async (answer) => { await runAction(() => client.answerQuestion(question.id, answer)); }} />)}
-      {detail.thread ? <MessageBox label={`Message ${worker?.name ?? "the factory"}`} sending={thread.sending} error={thread.error}
-        onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => void command(name as FactoryCommandName)} /> : null}
-      {reply ? <p role="status" className="whitespace-pre-wrap text-[12.5px]" style={tone.secondary}>{reply}</p> : null}
+
+      <div className="ct-facts">
+        <div className="ct-fact">
+          <span className="ct-fact__value">{run.usage.costBasis === "unknown" ? "Unknown" : formatUsd(run.usage.costUsd)}</span>
+          <span className="ct-fact__label">{run.usage.costBasis === "unknown" ? "Cost" : `Cost, ${COST_BASIS_LABEL[run.usage.costBasis]}`}</span>
+        </div>
+        <div className="ct-fact"><span className="ct-fact__value">{formatTokens(usageTokens(run.usage))}</span><span className="ct-fact__label">Tokens</span></div>
+        <div className="ct-fact"><span className="ct-fact__value">{run.interventions}</span>
+          <span className="ct-fact__label">{run.interventions === 1 ? "Intervention" : "Interventions"}</span></div>
+      </div>
+
+      <div className="ct-section">
+        <h3 className="ct-section__label">Stages</h3>
+        <StageTimeline run={run} stages={stages} employees={employees} nowMs={nowMs} />
+      </div>
+
+      <div className="ct-section">
+        <h3 className="ct-section__label">Thread{detail.thread ? ` (${threadChannelsText(detail.thread.channels)})` : ""}</h3>
+        <ThreadMessages messages={thread.messages} employees={employees} empty="No messages yet. Anything you write here reaches the employee working the run." />
+        {detail.thread ? <MessageBox label={`Message ${worker?.name ?? "the factory"}`} sending={thread.sending} error={thread.error}
+          onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => command(name as FactoryCommandName)} /> : null}
+      </div>
     </div>
 
-    <p className="text-[12.5px]" style={tone.secondary}>
-      Tokens {formatTokens(usageTokens(run.usage))} · {costText(run.usage)} · {run.interventions} {run.interventions === 1 ? "intervention" : "interventions"}
-    </p>
-
-    <RunActions run={run} worker={worker} onOpenComputer={onOpenComputer} onOpenCard={onOpenCard} onOpenUrl={onOpenUrl} onOpenLinear={onOpenLinear} />
+    <RunLinks run={run} worker={worker} onOpenComputer={onOpenComputer} onOpenCard={onOpenCard} onOpenUrl={onOpenUrl} onOpenLinear={onOpenLinear} />
   </section>;
 }
 
-function RunHeader({ run, runKey, stage, worker, stageMinutes, roleVersions, onClose }: {
-  run: FactoryRun; runKey: string; stage: FactoryStageRun | null; worker: FactoryEmployee | null; stageMinutes: number | null;
-  roleVersions: RunDetail["roleVersions"]; onClose(): void;
-}) {
-  const stageText = stage ? [stage.stageId, worker?.name, stageMinutes !== null ? formatMinutes(stageMinutes) : null].filter(Boolean).join(" · ") : "No stage yet";
-  return <>
-    <header className="flex flex-wrap items-center gap-2">
-      <h2 className="text-[14px] font-semibold" style={tone.primary}>{runKey} · {run.title}</h2>
-      <StatusPill semantic={runSemantic(run)}>{run.outcome ? RUN_OUTCOME_LABEL[run.outcome] : RUN_STATUS_LABEL[run.status]}</StatusPill>
-      {run.failureCode ? <span className="text-[12px]" style={tone.secondary}>{factoryErrorCopy(run.failureCode)}</span> : null}
-      <button type="button" aria-label="Close run" onClick={onClose} className={`ml-auto grid size-7 place-items-center rounded-md hover:bg-[var(--bg-hover)] ${focusRing}`} style={tone.secondary}>
-        <X size={14} aria-hidden />
-      </button>
-    </header>
-    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]" style={tone.secondary}>
-      <span>{stageText}</span>
-      <span>{[`${run.factoryId} v${run.factoryVersion}`, ...roleVersions.map((role) => `${role.roleId} v${role.version}`)].join(" · ")}</span>
-    </p>
-  </>;
+function RunHeader({ run, runKey: key, roleVersions, onClose }: { run: FactoryRun; runKey: string; roleVersions: RunDetail["roleVersions"]; onClose(): void }) {
+  return <header className="ct-panel__head">
+      <span className="ct-section" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+        <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <span className="ct-mono ct-quiet">{key}</span>
+          <StatusPill semantic={runSemantic(run)}>{run.outcome ? RUN_OUTCOME_LABEL[run.outcome] : RUN_STATUS_LABEL[run.status]}</StatusPill>
+        </span>
+        <h2 className="ct-panel__title">{run.title}</h2>
+        <span className="ct-muted" style={{ fontSize: 12 }}>
+          {[`${run.factoryId} v${run.factoryVersion}`, ...roleVersions.map((role) => `${role.roleId} v${role.version}`)].join(", ")}
+        </span>
+        {run.failureCode ? <span className="ct-error">{factoryErrorCopy(run.failureCode)}</span> : null}
+      </span>
+      <PanelClose label="Close run" onClose={onClose} />
+    </header>;
 }
 
-function RunActions({ run, worker, onOpenComputer, onOpenCard, onOpenUrl, onOpenLinear }: Pick<RunPageProps, "onOpenComputer" | "onOpenCard" | "onOpenUrl" | "onOpenLinear"> & {
+function RunLinks({ run, worker, onOpenComputer, onOpenCard, onOpenUrl, onOpenLinear }: Pick<RunPageProps, "onOpenComputer" | "onOpenCard" | "onOpenUrl" | "onOpenLinear"> & {
   run: FactoryRun; worker: FactoryEmployee | null;
 }) {
   const prUrl = run.prUrl;
-  return <div className="flex flex-wrap gap-2">
-    <ActionButton onClick={worker && onOpenComputer ? () => onOpenComputer(worker) : undefined}>Open computer</ActionButton>
-    <ActionButton onClick={onOpenCard ? () => onOpenCard(run) : undefined}>Open card</ActionButton>
-    {prUrl ? <ActionButton onClick={onOpenUrl ? () => onOpenUrl(prUrl) : undefined} label={`PR #${run.prNumber ?? ""}`}>
-      PR #{run.prNumber}<ExternalLink size={12} aria-hidden />
-    </ActionButton> : null}
-    {run.source === "linear" ? <ActionButton onClick={onOpenLinear ? () => onOpenLinear(run) : undefined} label="Linear">
-      Linear<ExternalLink size={12} aria-hidden />
-    </ActionButton> : null}
-  </div>;
+  return <footer className="ct-panel__foot">
+      <ActionButton onClick={worker && onOpenComputer ? () => onOpenComputer(worker) : undefined}><Monitor size={14} aria-hidden />Open computer</ActionButton>
+      <ActionButton onClick={onOpenCard ? () => onOpenCard(run) : undefined}><MessageSquare size={14} aria-hidden />Open card</ActionButton>
+      {prUrl ? <ActionButton onClick={onOpenUrl ? () => onOpenUrl(prUrl) : undefined} label={`PR #${run.prNumber ?? ""}`}>
+        PR #{run.prNumber}<ExternalLink size={12} aria-hidden />
+      </ActionButton> : null}
+      {run.source === "linear" ? <ActionButton onClick={onOpenLinear ? () => onOpenLinear(run) : undefined} label="Linear">
+        Linear<ExternalLink size={12} aria-hidden />
+      </ActionButton> : null}
+    </footer>;
 }
