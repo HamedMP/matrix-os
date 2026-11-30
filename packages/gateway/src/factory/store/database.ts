@@ -69,6 +69,13 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       PRIMARY KEY (source, event_id)
     )`,
     `CREATE INDEX idx_factory_triggers_seen_age ON factory_triggers_seen(received_at)`,
+    // One card per Linear issue, keyed by workspace and issue id, so an edited card title cannot unlink it.
+    `CREATE TABLE factory_linear_issue_cards (
+      linear_organization_id TEXT NOT NULL CHECK (char_length(linear_organization_id) BETWEEN 1 AND 128),
+      linear_issue_id TEXT NOT NULL CHECK (char_length(linear_issue_id) BETWEEN 1 AND 128),
+      task_id TEXT NOT NULL CHECK (task_id ~ '^task_[A-Za-z0-9_-]{1,128}$'),
+      PRIMARY KEY (linear_organization_id, linear_issue_id)
+    )`,
     `CREATE TABLE factory_runs (
       ${ID("id", "run")} PRIMARY KEY,
       task_id TEXT NOT NULL CHECK (task_id ~ '^task_[A-Za-z0-9_-]{1,128}$'),
@@ -80,6 +87,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       source TEXT NOT NULL CHECK (source IN ('board', 'linear', 'slack', 'control_tower')),
       status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'waiting_human', 'waiting_ci', 'paused', 'done', 'failed', 'cancelled')),
       current_stage TEXT CHECK (current_stage ~ '^[a-z][a-z0-9-]{0,31}$'),
+      current_stage_kind TEXT CHECK (current_stage_kind ~ '^[a-z][a-z_]{0,31}$'),
       failure_code TEXT CHECK (failure_code ~ '^[a-z][a-z0-9_]{0,63}$'),
       ${ID("pinned_employee_id", "emp", true)},
       card_revision INTEGER NOT NULL CHECK (card_revision > 0),
