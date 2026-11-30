@@ -108,9 +108,10 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
       stage.monitor.fail(message.reason);
       return { status: 202, body: { cancelled: true } };
     }
+    // A running checks command: stop its process group; the executor reports the cancel.
+    if (executor.abortChecks(message.stageRunId, message.reason)) return { status: 202, body: { cancelled: true } };
     // Not started yet (or already ended): close the inbox row; the executor checks it before starting a tab.
-    const closedRow = await inbox.transition(message.stageRunId, ["received", "running"], { status: "cancelled" });
-    if (closedRow) await inbox.emit(message.stageRunId, { kind: "failed", code: message.reason, retryable: false });
+    const closedRow = await inbox.end(message.stageRunId, ["received", "running"], "cancelled", { kind: "failed", code: message.reason, retryable: false });
     return { status: 200, body: { cancelled: closedRow } };
   }
 
@@ -207,10 +208,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
           track(message, () => executor.execute(message, { ref, state }), cwdFor(message));
           continue;
         }
-        if (await inbox.transition(message.stageRunId, ["received", "running"], { status: "failed" })) {
-          await inbox.emit(message.stageRunId, { kind: "failed", code: "runner_restarted", retryable: true });
-          failed += 1;
-        }
+        if (await inbox.end(message.stageRunId, ["received", "running"], "failed", { kind: "failed", code: "runner_restarted", retryable: true })) failed += 1;
       }
       void sweepWorktrees();
       return { reattached, failed };
@@ -228,6 +226,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
       clearInterval(sweepTimer);
       // Live tabs keep running; the watch stops here and the next start reattaches them by label.
       active.current()?.monitor.stop();
+      executor.abortChecks(null, "runner_restarted");
       await Promise.race([
         Promise.allSettled([...running.values()].map((entry) => entry.done)),
         new Promise((resolve) => { setTimeout(resolve, 5_000).unref?.(); }),

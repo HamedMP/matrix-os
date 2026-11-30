@@ -14,7 +14,7 @@ import {
 } from "@matrix-os/contracts/factory";
 import { parseRoleFile } from "../files/parse.js";
 import { reviewSummaryComment, runReviewRound } from "../review-executor/executor.js";
-import { CHECKS_RESULT_TAIL_BYTES, runChecksCommand, tailBytes } from "./checks.js";
+import { CHECKS_RESULT_TAIL_BYTES, jsonTailBytes, runChecksCommand } from "./checks.js";
 import type { StageOutcome } from "./completion.js";
 import { FactoryGitError, type FactoryGit } from "./git.js";
 import type { FactoryGithubApi, FactoryGithubTokens } from "./github-api.js";
@@ -202,21 +202,40 @@ export function createStageExecutor(deps: StageExecutorDeps) {
     return { kind: "done" as const, result: outcome.result };
   }
 
+  /** The running checks command (one stage per computer), so cancel and shutdown can stop its process group. */
+  let checksRun: { stageRunId: string; controller: AbortController } | null = null;
+
   async function checks(message: Extract<InboxMessage, { type: "stage.dispatch" }>, state: StageState) {
     const command = message.options.command;
     if (!command) return failure("invalid_request");
-    await deps.inbox.transition(message.stageRunId, ["received"], { status: "running" });
-    await deps.inbox.emit(message.stageRunId, { kind: "started", terminalRef: null });
-    const run = await runChecksCommand({ command, cwd: state.cwd, timeoutMs: message.budgets.maxStageMinutes * 60_000 });
-    const stageDir = await ensureStageDir(state.cwd, message.stageRunId);
-    await writePrivateFile(join(stageDir, "checks-output.log"), run.tail);
-    return {
-      kind: "done" as const,
-      result: {
-        passed: run.exitCode === 0 && !run.timedOut, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs,
-        outputTail: tailBytes(run.tail, CHECKS_RESULT_TAIL_BYTES),
-      },
-    };
+    const controller = new AbortController();
+    checksRun = { stageRunId: message.stageRunId, controller };
+    try {
+      // A cancel may have arrived while the worktree was being prepared.
+      if (!await deps.inbox.transition(message.stageRunId, ["received"], { status: "running" })) return failure("cancelled");
+      await deps.inbox.emit(message.stageRunId, { kind: "started", terminalRef: null });
+      if (controller.signal.aborted) return failure(controller.signal.reason as FactoryErrorCode);
+      const run = await runChecksCommand({ command, cwd: state.cwd, timeoutMs: message.budgets.maxStageMinutes * 60_000, signal: controller.signal });
+      if (controller.signal.aborted) return failure(controller.signal.reason as FactoryErrorCode);
+      const stageDir = await ensureStageDir(state.cwd, message.stageRunId);
+      await writePrivateFile(join(stageDir, "checks-output.log"), run.tail);
+      return {
+        kind: "done" as const,
+        result: {
+          passed: run.exitCode === 0 && !run.timedOut, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs,
+          outputTail: jsonTailBytes(run.tail, CHECKS_RESULT_TAIL_BYTES),
+        },
+      };
+    } finally {
+      if (checksRun?.controller === controller) checksRun = null;
+    }
+  }
+
+  /** Stop a running checks command (`stageRunId` null: any, on shutdown). True when one was running. */
+  function abortChecks(stageRunId: string | null, reason: FactoryErrorCode): boolean {
+    if (!checksRun || (stageRunId !== null && checksRun.stageRunId !== stageRunId)) return false;
+    checksRun.controller.abort(reason);
+    return true;
   }
 
   async function respond(message: Extract<InboxMessage, { type: "respond.dispatch" }>, state: StageState, reattach?: TerminalRef) {
@@ -241,16 +260,14 @@ export function createStageExecutor(deps: StageExecutorDeps) {
       outcome = failure(code);
     }
     if (deps.closing?.()) return;
-    const ended = await deps.inbox.transition(message.stageRunId, ["received", "running"], {
-      status: outcome.kind === "done" ? "finished" : outcome.code === "cancelled" ? "cancelled" : "failed",
-    });
-    if (!ended) return;
-    await deps.inbox.emit(message.stageRunId, outcome.kind === "done"
-      ? { kind: "finished", result: outcome.result }
-      : { kind: "failed", code: outcome.code, retryable: outcome.retryable });
+    await deps.inbox.end(
+      message.stageRunId, ["received", "running"],
+      outcome.kind === "done" ? "finished" : outcome.code === "cancelled" ? "cancelled" : "failed",
+      outcome.kind === "done" ? { kind: "finished", result: outcome.result } : { kind: "failed", code: outcome.code, retryable: outcome.retryable },
+    );
   }
 
-  return { execute };
+  return { execute, abortChecks };
 }
 
 export type StageExecutor = ReturnType<typeof createStageExecutor>;
