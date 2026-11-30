@@ -47,7 +47,7 @@ export interface PushAdapterOptions {
 
 export interface PushAdapter extends ChannelAdapter {
   sendAttention(notification: AttentionPush, badge?: number, canSend?: () => Promise<boolean>): Promise<void | false>;
-  sendDismiss(ownerId: string, deliveries: readonly NotificationDismissal[], badge: number): Promise<void>;
+  sendDismiss(ownerId: string, deliveries: readonly NotificationDismissal[], badge: number): Promise<readonly string[]>;
   registerToken(token: string, platform: string, ownerId: string, identity?: string): Promise<void>;
   registerLegacyToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
   refreshToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
@@ -73,6 +73,7 @@ const ExpoTicketsSchema = z.object({
   })).max(DEFAULT_MAX_FANOUT_TOKENS * 8),
 });
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+const PERMANENT_DISMISS_ERRORS = ["DeviceNotRegistered", "MessageTooBig", "MismatchSenderId", "InvalidCredentials"];
 
 function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
   if (!Number.isFinite(value) || value === undefined) return fallback;
@@ -250,24 +251,26 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       if (isRateLimited(dismissTimestamps)) throw new NotificationDeferredError(dismissTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
       const store = requireTokens();
       const recipients = await store.listRecent({ ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens });
-      const messages = recipients.flatMap(to => {
+      const jobs = recipients.flatMap(to => {
         const hash = tokenHash(to);
         const notificationIds = deliveries.filter(delivery => delivery.tokenHash === hash).map(delivery => delivery.notificationId);
         if (!notificationIds.length) return [];
-        return [{ to, contentAvailable: true, priority: "normal", ttl: 120,
-          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, notificationIds, badge }) }];
+        // Expo prefers contentAvailable and still accepts the compatibility alias.
+        return [{ hash, message: { to, contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
+          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, notificationIds, badge }) } }];
       });
-      if (!messages.length) return;
+      if (!jobs.length) return [];
       dismissTimestamps.push(now());
-      const response = await postExpo(messages);
+      const response = await postExpo(jobs.map(job => job.message));
       if (!response.ok) throw new Error("Push transport unavailable");
       const tickets: unknown = await response.json();
-      await removeUnregisteredDevices(store, messages.map(message => message.to), tickets);
       const parsed = ExpoTicketsSchema.safeParse(tickets);
-      if (!parsed.success || parsed.data.data.length !== messages.length ||
-        parsed.data.data.some(ticket => ticket.status !== "ok" && ticket.details?.error !== "DeviceNotRegistered")) {
-        throw new Error("Push transport unavailable");
-      }
+      if (!parsed.success || parsed.data.data.length !== jobs.length) throw new Error("Push transport unavailable");
+      await removeUnregisteredDevices(store, jobs.map(job => job.message.to), tickets);
+      return jobs.filter((_, index) => {
+        const ticket = parsed.data.data[index]!;
+        return ticket.status !== "ok" && !PERMANENT_DISMISS_ERRORS.includes(ticket.details?.error ?? "");
+      }).map(job => job.hash);
     },
 
     async registerToken(token: string, platform: string, ownerId: string, identity = token) {

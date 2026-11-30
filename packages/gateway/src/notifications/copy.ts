@@ -18,7 +18,8 @@ export const AttentionPhoneDataSchema = z.object({ v: z.literal(1), notification
 export interface NotificationTransport {
   /** false signals a claim or expiry fence prevented the provider call. */
   send(notification: AttentionPush, canSend: () => Promise<boolean>): Promise<void | false>;
-  dismiss?(deliveries: readonly NotificationDismissal[]): Promise<void>;
+  /** Return only device hashes that need retry after a definitive ticket response. */
+  dismiss?(deliveries: readonly NotificationDismissal[]): Promise<readonly string[]>;
 }
 /** Local capacity deferral is not a failed provider attempt. */
 export class NotificationDeferredError extends Error {

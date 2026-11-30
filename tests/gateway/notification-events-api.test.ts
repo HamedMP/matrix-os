@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
@@ -213,7 +214,7 @@ describe("owner notification reconciliation HTTP API", () => {
       expect(batches.map(batch => batch.map(message => (message.data as { type?: string }).type ?? "alert")))
         .toEqual([["alert"], ["dismiss"]]);
       expect(batches[1]).toEqual([{
-        to: "owner_accepted_device", contentAvailable: true, priority: "normal", ttl: 120,
+        to: "owner_accepted_device", contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
         data: { v: 1, type: "dismiss", handle, notificationIds: [id], badge: 0 },
       }]);
       expect(await (await request("?state=open")).json()).toEqual({ handle, badge: 0, notifications: [], nextCursor: null });
@@ -266,6 +267,58 @@ describe("owner notification reconciliation HTTP API", () => {
       stream.shutdown();
       await first.close();
       await recovered.close();
+      push.dispose();
+    }
+  });
+
+  it("retries only the phone with a retryable dismissal ticket after restart", async () => {
+    const receipts = createPushDeliveryReceipts(db);
+    const push = createPushAdapter({ tokens: createPushTokenStore(db), ownerId: owner.ownerId, handle,
+      attentionReceipts: receipts, now: () => now });
+    const options = { db, ownerId: owner.ownerId, transport: createExpoNotificationTransport({ db, ownerId: owner.ownerId, push }),
+      preferences: async () => DEFAULT_NOTIFICATION_PREFERENCES, logger: { warn: vi.fn() }, now: () => now };
+    const first = createNotificationRouter(options);
+    const restarted = createNotificationRouter(options);
+    const stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: first.onChatEvent });
+    const devices = { accepted: "phone_accepted", retryable: "phone_retryable", gone: "phone_gone", oversized: "phone_oversized" };
+    const errorByToken = { [devices.retryable]: "MessageRateExceeded", [devices.gone]: "DeviceNotRegistered",
+      [devices.oversized]: "MessageTooBig" };
+    const dismissals: string[][] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const batch = JSON.parse(String(init?.body)) as { to: string; data: { type?: string } }[];
+      if (batch[0]?.data.type === "dismiss") dismissals.push(batch.map(message => message.to).sort());
+      const hasMixedResult = batch[0]?.data.type === "dismiss" && dismissals.length === 1;
+      return Response.json({ data: batch.map(({ to }) => {
+        const error = hasMixedResult ? errorByToken[to] : undefined;
+        return error ? { status: "error", details: { error } } : { status: "ok" };
+      }) });
+    });
+    try {
+      for (const token of Object.values(devices)) await push.registerToken(token, "ios", owner.ownerId);
+      await requestApproval();
+      await first.flush(); now += 15_000; await first.tick();
+      const { id } = await db.selectFrom("notification_events").select("id").executeTakeFirstOrThrow();
+      expect((await request(`/${id}/opened`, "synthetic-owner", { method: "POST" })).status).toBe(204);
+      await first.tick();
+      expect(dismissals).toEqual([Object.values(devices).sort()]);
+      const records = await db.selectFrom("notification_attempts").select(["device_id", "dismissed_at", "dismiss_after"])
+        .where("event_id", "=", id).where("device_id", "is not", null).execute();
+      for (const [status, token] of Object.entries(devices)) {
+        const receipt = records.find(row => row.device_id === createHash("sha256").update(token).digest("hex"));
+        expect(receipt).toMatchObject(status === "retryable"
+          ? { dismissed_at: null, dismiss_after: new Date(now + 8000) }
+          : { dismissed_at: expect.any(Date), dismiss_after: null });
+      }
+      await first.close();
+      now += 7_999; await restarted.tick();
+      expect(dismissals).toHaveLength(1);
+      now++; await restarted.tick(); await restarted.tick();
+      expect(dismissals).toEqual([Object.values(devices).sort(), [devices.retryable]]);
+      expect(await push.getRegistrationStatus(devices.gone, owner.ownerId)).toEqual({ enabled: true, registered: false });
+    } finally {
+      stream.shutdown();
+      await first.close();
+      await restarted.close();
       push.dispose();
     }
   });

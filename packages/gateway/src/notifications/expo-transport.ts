@@ -16,6 +16,6 @@ export function createExpoNotificationTransport(options: {
   });
   return {
     async send(notification, canSend) { return push.sendAttention(notification, await badge(), canSend); },
-    async dismiss(deliveries) { await push.sendDismiss(ownerId, deliveries, await badge()); },
+    async dismiss(deliveries) { return push.sendDismiss(ownerId, deliveries, await badge()); },
   };
 }

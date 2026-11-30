@@ -23,7 +23,7 @@ export function createNotificationDismissalWorker(options: {
   db: Kysely<NotificationDatabase>;
   ownerId: string;
   now: () => number;
-  send(deliveries: readonly NotificationDismissal[]): Promise<void>;
+  send(deliveries: readonly NotificationDismissal[]): Promise<readonly string[]>;
   warn(error: unknown): void;
 }) {
   const { db, ownerId, now, send, warn } = options;
@@ -57,8 +57,9 @@ export function createNotificationDismissalWorker(options: {
     if (!deliveries.length) return;
     const claimed = db.updateTable("notification_attempts").where("id", "in", receipts.map(row => row.id))
       .where("dismiss_claim_token", "=", token);
+    let retryableHashes: readonly string[];
     try {
-      await send(deliveries);
+      retryableHashes = await send(deliveries);
     } catch (error: unknown) {
       if (error instanceof NotificationDeferredError) {
         await claimed.set({ dismiss_claim_token: null, dismiss_after: new Date(error.retryAt),
@@ -69,6 +70,13 @@ export function createNotificationDismissalWorker(options: {
       }
       return;
     }
-    await claimed.set({ dismiss_claim_token: null, dismiss_after: null, dismissed_at: new Date(now()) }).execute();
+    const finishedAt = now();
+    const retryable = retryableHashes.length
+      ? sql<boolean>`device_id IN (${sql.join(retryableHashes)})`
+      : sql<boolean>`FALSE`;
+    await claimed.set({ dismiss_claim_token: null,
+      dismiss_after: sql`CASE WHEN ${retryable} THEN ${new Date(finishedAt + 8000)}::timestamptz ELSE NULL END`,
+      dismissed_at: sql`CASE WHEN ${retryable} THEN NULL ELSE ${new Date(finishedAt)}::timestamptz END`,
+    }).execute();
   };
 }
