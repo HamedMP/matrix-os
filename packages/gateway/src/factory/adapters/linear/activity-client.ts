@@ -7,6 +7,7 @@
 import {
   FACTORY_RUNTIME_HEADERS, FactoryLinearActivityResponseSchema, PLATFORM_FACTORY_PATHS,
 } from "@matrix-os/contracts/factory";
+import { cancelBody, readBoundedText } from "../bounded-body.js";
 
 export type LinearActivityKind = "thought" | "action" | "elicitation" | "response" | "error";
 
@@ -29,6 +30,7 @@ export interface LinearActivityClient {
 
 export const LINEAR_ACTIVITY_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 16 * 1024;
+const warn = (message: string) => console.warn(`[factory-linear] ${message}`);
 
 export function createLinearActivityClient(options: {
   platformUrl: string; runtimeToken: string; machineId: string; slot: string; fetchImpl?: typeof fetch;
@@ -59,11 +61,18 @@ export function createLinearActivityClient(options: {
         return { ok: false, transient: true };
       }
       if (!response.ok) {
-        await response.body?.cancel().catch((error: unknown) => console.warn("[factory-linear] body cancel failed", error instanceof Error ? error.name : "unknown"));
+        await cancelBody(response, warn);
         return { ok: false, transient: response.status === 429 || response.status >= 500 };
       }
-      const text = await response.text();
-      if (text.length > MAX_RESPONSE_BYTES) return { ok: false, transient: false };
+      let text: string | null;
+      try {
+        text = await readBoundedText(response, MAX_RESPONSE_BYTES, warn);
+      } catch (error) {
+        // The body stream broke (timeout or reset) after the platform answered.
+        warn(`activity response unreadable: ${error instanceof Error ? error.name : "unknown"}`);
+        return { ok: false, transient: true };
+      }
+      if (text === null) return { ok: false, transient: false };
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
