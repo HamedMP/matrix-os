@@ -314,9 +314,11 @@ export async function withOwnerFileLock<T>(
   try {
     return await operation(handle);
   } finally {
-    // Not active from here on: even if the removal below fails, this process may reclaim the lock.
+    const released = await releaseOnce(lockPath, mine, timeoutMs);
+    // Inactive only after the release attempt, so the background sweep never races this
+    // release; if it failed, this process may reclaim the lock from now on.
     ACTIVE_TOKENS.delete(token);
-    if (!await releaseOnce(lockPath, mine, timeoutMs)) retryRelease(lockPath, mine, timeoutMs, 0);
+    if (!released) retryRelease(lockPath, mine, timeoutMs, 0);
   }
 }
 
