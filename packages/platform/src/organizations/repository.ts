@@ -343,6 +343,16 @@ export class PlatformOrganizationRepository {
     return rows.length > limit ? { members, nextActorId: members[members.length - 1]!.actorId } : { members };
   }
 
+  /** Active memberships in these organizations whose Clerk email matches, case-insensitively (bounded). */
+  async findActiveMembersByEmail(input: { organizationIds: readonly string[]; email: string; limit: number }): Promise<Array<{ organizationId: string; actorId: string }>> {
+    if (input.organizationIds.length === 0) return [];
+    const rows = await this.db.selectFrom("organization_memberships").select(["organization_id", "actor_id"])
+      .where("organization_id", "in", [...input.organizationIds].slice(0, ORGANIZATION_LIST_LIMIT)).where("state", "=", "active")
+      .where(sql<string>`lower(email)`, "=", input.email.trim().toLowerCase())
+      .orderBy("organization_id").orderBy("actor_id").limit(Math.min(Math.max(input.limit, 1), 32)).execute();
+    return rows.map((row) => ({ organizationId: row.organization_id, actorId: row.actor_id }));
+  }
+
   async listMemberCounts(organizationIds: readonly string[]): Promise<Map<string, number>> {
     if (organizationIds.length === 0) return new Map();
     const rows = await this.db.selectFrom("organization_memberships")
