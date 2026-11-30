@@ -23,7 +23,7 @@ import type { ReceiveMessageInput } from "../../threads/types.js";
 import type { FactoryDeliverHandler, FactoryRelayResult } from "../../relay/types.js";
 import type { LinearActivityClient } from "./activity-client.js";
 import type { LinearBoardPort } from "./board-port.js";
-import { BoundedRecentSet, KeyedSerializer, replayQueued, type PendingLinearLinks, type QueuedLinearMessage } from "./links.js";
+import { BoundedRecentSet, KeyedSerializer, drainQueued, type PendingLinearLinks, type QueuedLinearMessage } from "./links.js";
 import { parseLinearEventPayload, type LinearAuthor, type ParsedLinearEvent } from "./payloads.js";
 
 export type LinearEventMessage = FactoryRelayMessageOf<"linear.event">;
@@ -96,20 +96,32 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     if (!result.ok) log(`intake reply failed (${result.transient ? "transient" : "refused"})`);
   }
 
-  /** The thread an event belongs to: its session's thread, else the issue's newest thread (an active run first). */
-  async function threadFor(event: ParsedLinearEvent): Promise<ThreadRow | null> {
+  /**
+   * The thread an event belongs to: its session's thread, else the issue's newest thread (an active run first).
+   * With `activeOnly`, only a thread whose run is still active counts (a newer delegation is waiting for its run).
+   */
+  async function threadFor(event: ParsedLinearEvent, activeOnly = false): Promise<ThreadRow | null> {
     // Issue keys such as ENG-600 repeat across Linear workspaces: only this workspace's threads count.
     const sameWorkspace = (thread: ThreadRow) => thread.linear_organization_id === event.organizationId;
+    const isActive = async (thread: ThreadRow) => {
+      const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
+      return Boolean(run && active(run.status));
+    };
     if (event.payload.sessionId) {
       const bySession = await deps.store.findThreadByLinearSession(event.payload.sessionId);
-      if (bySession && sameWorkspace(bySession)) return bySession;
+      if (bySession && sameWorkspace(bySession) && (!activeOnly || await isActive(bySession))) return bySession;
     }
     const threads = (await deps.store.findThreadsByLinearIssue(event.payload.issue.identifier)).filter(sameWorkspace);
     for (const thread of threads) {
-      const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
-      if (run && active(run.status)) return thread;
+      if (await isActive(thread)) return thread;
     }
-    return threads[0] ?? null;
+    return activeOnly ? null : threads[0] ?? null;
+  }
+
+  /** The card of this workspace's delegation that is still waiting for its run (kept in `pending`), if any. */
+  async function waitingTask(event: ParsedLinearEvent): Promise<string | null> {
+    const taskId = await deps.store.linearIssueTask(event.organizationId, event.payload.issue.id);
+    return taskId && deps.pending.peek(taskId)?.organizationId === event.organizationId ? taskId : null;
   }
 
   async function link(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent): Promise<void> {
@@ -191,8 +203,7 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     if (!run) return ok({ taskId: card.taskId, queued: true });
     const thread = (await deps.store.threadForRun(run.id)) ?? { id: (await deps.threads.openRunThread(run, null)).threadId };
     await link(thread, event);
-    const pending = deps.pending.peek(card.taskId);
-    if (pending) await replayQueued(pending, thread.id, deps.threads.receiveMessage);
+    await drainQueued(deps.pending, card.taskId, thread.id, deps.threads.receiveMessage);
     deps.pending.delete(card.taskId);
     return ok({ taskId: card.taskId, runId: run.id });
   }
@@ -210,17 +221,21 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     const sourceId = event.kind === "comment.created" ? `comment:${event.payload.commentId}`
       : event.kind === "session.stop" ? `stop:${event.payload.activityId ?? event.payload.sessionId}`
         : `activity:${event.payload.activityId}`;
-    const thread = await threadFor(event);
-    if (!thread) {
-      // A delegated card waiting for a run: keep the prompt or stop for the run's thread instead of dropping it.
-      const taskId = await deps.store.linearIssueTask(event.organizationId, event.payload.issue.id);
-      if (!taskId || deps.pending.peek(taskId)?.organizationId !== event.organizationId) return ok({ ignored: "no_thread" });
+    // A delegation waiting for its run (behind maxActiveRuns) owns the issue's follow-ups, not an earlier finished run.
+    const waiting = await waitingTask(event);
+    let thread = await threadFor(event, Boolean(waiting));
+    if (!thread && waiting) {
       if (!event.payload.body.trim()) return ok({ ignored: "empty" });
-      // The queued card was created in the serving factory's project by `intake`.
-      if (deps.pending.queue(taskId, await inbound(event, factory?.projectSlug ?? "", sourceId))) return ok({ taskId, queued: true });
-      log("queued Linear messages full");
-      return ok({ ignored: "queue_full" });
+      // Kept for the run's thread instead of dropped; the queued card was created in the serving factory's project by `intake`.
+      if (deps.pending.queue(waiting, await inbound(event, factory?.projectSlug ?? "", sourceId))) return ok({ taskId: waiting, queued: true });
+      if (deps.pending.peek(waiting)) {
+        log("queued Linear messages full");
+        return ok({ ignored: "queue_full" });
+      }
+      // The run's thread saved the link meanwhile (it does so before dropping the pending entry): deliver there.
+      thread = await threadFor(event);
     }
+    if (!thread) return ok({ ignored: "no_thread" });
     if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
     if (!event.payload.body.trim()) return ok({ ignored: "empty" });
     const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
