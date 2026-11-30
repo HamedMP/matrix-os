@@ -46,7 +46,8 @@ describe("Matrix-owned connection lifecycle", () => {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service }),
       });
       expect(await (await connect("posthog_oauth")).json()).toMatchObject({ url: "https://oauth.posthog.com/oauth/authorize/" });
-      expect((await connect("posthog")).status).toBe(503);
+      expect((await connect("posthog")).status).toBe(400);
+      expect((await connect("stripe")).status).toBe(503);
       expect(await (await routes.request("/sync", { method: "POST" })).json()).toMatchObject({
         synced: 0, services: [{ id: connectionId, service: "posthog_oauth" }],
       });

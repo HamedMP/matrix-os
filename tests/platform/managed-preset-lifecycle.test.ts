@@ -23,7 +23,7 @@ describe("managed preset startup lifecycle", () => {
   });
   it("uses reviewed read scopes on raw PostHog reconnect", async () => {
     const f = fixture(); await f.lifecycle.oauth.start("owner", "server");
-    expect(f.oauth.start).toHaveBeenCalledWith("owner", "server", { scopes: ["project:read", "organization:read", "insight:read"] });
+    expect(f.oauth.start).toHaveBeenCalledWith("owner", "server", { scopes: ["project:read", "organization:read", "insight:read", "query:read"] });
   });
   it("keeps generic reconnect and encrypted state dispatcher behavior", async () => {
     const f = fixture(null); await f.lifecycle.oauth.start("owner", "server");
