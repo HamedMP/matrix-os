@@ -99,6 +99,31 @@ describe("factory route guards", () => {
     expect(employee.status).toBe("provisioning");
   });
 
+  // Fault detected: a remote hire whose computer was unreachable at hire time stayed provisioning forever.
+  it("asks a still-provisioning employee for its status again on the next reconcile tick", async () => {
+    fx.relay.reply = () => ({ status: 503 });
+    const hire = { clientRequestId: "hire-later1", name: "Lin", runtimeSlot: "lin", accessSource: "own_login", roles: [{ roleId: "engineer" }] };
+    const { employee } = await (await call("/employees", { body: hire })).json() as { employee: { id: string; status: string } };
+    expect(employee.status).toBe("provisioning");
+    fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? {
+      status: 200,
+      body: {
+        type: "employee.status", employeeId: message.employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [],
+        at: fx.clock.now.toISOString(),
+      },
+    } : { status: 202 });
+    await fx.coordinator.tick();
+    expect((await fx.store.getEmployee(employee.id))?.status).toBe("ready");
+  });
+
+  // Fault detected: an authenticated caller with no project access watched employee updates on the live stream.
+  it("refuses the live event stream to a caller with no project access", async () => {
+    const stranger = await call("/events", { user: "user_stranger" });
+    expect(stranger.status).toBe(403);
+    expect(await stranger.json()).toEqual({ error: { code: "forbidden" } });
+    expect(fx.coordinator.events.size()).toBe(0);
+  });
+
   // Fault detected: a hire committed the employee without its direct thread, and retries never created it.
   it("creates the employee and its direct thread together, and a retry completes the hire", async () => {
     const hire = { clientRequestId: "hire-atomic1", name: "Lin", runtimeSlot: "lin", accessSource: "own_login", roles: [{ roleId: "engineer" }] };
