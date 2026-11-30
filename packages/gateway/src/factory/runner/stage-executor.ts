@@ -145,8 +145,9 @@ export function createStageExecutor(deps: StageExecutorDeps) {
     }, {
       terminal: deps.terminal, active: deps.active, usage: deps.usage, emit: emit(message.stageRunId),
       onStarted: async (ref) => {
-        await deps.inbox.transition(message.stageRunId, ["received", "running"], { status: "running", terminalRef: `${ref.workspaceId}:${ref.tabId}` });
+        if (!await deps.inbox.transition(message.stageRunId, ["received", "running"], { status: "running", terminalRef: `${ref.workspaceId}:${ref.tabId}` })) return false;
         if (!reattach) await deps.inbox.emit(message.stageRunId, { kind: "started", terminalRef: `${ref.workspaceId}:${ref.tabId}` });
+        return true;
       },
       ...(deps.monitorOptions ? { monitorOptions: deps.monitorOptions } : {}),
       now,

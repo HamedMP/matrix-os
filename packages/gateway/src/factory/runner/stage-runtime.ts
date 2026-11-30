@@ -90,7 +90,8 @@ export interface AgentStageDeps {
   active: ActiveStages;
   usage: FactoryUsageSource | null;
   emit: (event: StageEventBody) => Promise<void>;
-  onStarted: (ref: TerminalRef) => Promise<void>;
+  /** False when the stage was cancelled while its tab started: the stage then ends as cancelled. */
+  onStarted: (ref: TerminalRef) => Promise<boolean>;
   now?: () => Date;
   monitorOptions?: { pollMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number };
   log?: (message: string) => void;
@@ -133,7 +134,6 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     ref = started.ref;
     if (!started.firstMessageSent) log("stage first message was not confirmed; the watch nudges if the agent stays idle");
   }
-  await deps.onStarted(ref);
 
   const monitor = startStageMonitor({
     terminal: deps.terminal, ref,
@@ -164,6 +164,7 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS);
   usageTimer.unref?.();
   try {
+    if (!await deps.onStarted(ref)) monitor.fail("cancelled");
     const outcome = await monitor.outcome;
     await reportUsage();
     if (outcome.kind === "failed" && outcome.code === "budget_exceeded") {
@@ -177,7 +178,7 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     return outcome;
   } finally {
     clearInterval(usageTimer);
-    queue.close();
+    queue.close(); monitor.stop(); // no-op once settled; ends the watch if onStarted threw
     deps.active.clear(input.stageRunId);
   }
 }
