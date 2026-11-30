@@ -100,6 +100,15 @@ describe("matrix factory CLI", () => {
   });
 });
 
+describe("matrix CLI entry point", () => {
+  // Fault: `matrix factory` was not registered, so every stage command failed before reaching the gateway.
+  it("routes `factory` to the stage commands", async () => {
+    const out = await promisify(execFile)(process.execPath, ["--import", "tsx", "packages/sync-client/src/cli/index.ts", "factory", "reply", "hi"], {
+      timeout: 20_000, env: { ...process.env, MATRIX_NO_TELEMETRY: "1", MATRIX_FACTORY_STAGE_RUN: "", MATRIX_FACTORY_STAGE_DIR: "" } }).catch((error: { stdout: string; stderr: string }) => error);
+    expect(`${out.stdout}${out.stderr}`).toMatch(/inside a factory stage tab/);
+  }, 30_000);
+});
+
 describe("matrix-factory host wrapper", () => {
   it("runs the bundled CLI's factory command with the arguments unchanged", async () => {
     const { stdout } = await promisify(execFile)("sh", ["distro/customer-vps/host-bin/matrix-factory", "reply", "it's; done"], {
