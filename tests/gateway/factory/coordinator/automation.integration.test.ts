@@ -33,7 +33,6 @@ describe("card automation rules", () => {
     await fx.hire("emp_ada000001", "ada", ["engineer"]);
     await fx.hire("emp_rex000001", "rex", ["reviewer"]);
   });
-
   it("assignment in todo starts a run and the first stage moves the card to In progress", async () => {
     await fx.card("task_start");
     expect(await cardStatus("task_start")).toBe("todo");
@@ -43,7 +42,6 @@ describe("card automation rules", () => {
     const activity = await fx.tasks.listActivity(SCOPE, "task_start", 0, 50);
     expect(activity.rows.some((row) => row.actor === "factory:matrix-os" && row.kind === "moved")).toBe(true);
   });
-
   it("the ship gate moves the card to In review and asks whether to merge", async () => {
     const run = await toShipGate("task_gate");
     expect(run).toMatchObject({ status: "waiting_human", current_stage: "ship" });
@@ -52,7 +50,6 @@ describe("card automation rules", () => {
     const messages = await fx.store.listMessages(thread!.id);
     expect(messages.map((message) => message.body)).toContain("Ready to merge? https://github.com/HamedMP/matrix-os/pull/41");
   });
-
   // Fault detected: moving a card back from In review was ignored, or reworked without the newest comments.
   it("a person moving the card back to In progress re-runs implement with the newest comments", async () => {
     const run = await toShipGate("task_back");
@@ -67,7 +64,6 @@ describe("card automation rules", () => {
     });
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "running", interventions: 1 });
   });
-
   it("a merge moves the card to Done and ends the run with its outcome", async () => {
     const run = await toShipGate("task_merge");
     fx.github.prs.set(41, { state: "merged", mergedAt: "2026-11-29T11:00:00.000Z", checks: "success" });
@@ -83,7 +79,6 @@ describe("card automation rules", () => {
       ["factory:matrix-os", "Automation · In review → Done"],
     ]);
   });
-
   // Fault detected: a factory move pulled back a card a person had already closed or cancelled.
   it("registers the factory's moves as board automation rules that never move a closed card", () => {
     const rules = registerFactoryAutomationRules(new TaskAutomationRules());
@@ -96,7 +91,6 @@ describe("card automation rules", () => {
       expect(rule.from).not.toContain("canceled");
     }
   });
-
   // Fault detected: a cancelled card kept its agent running and spending.
   it("a cancelled card cancels the active stage and keeps the branch and PR", async () => {
     await fx.card("task_cancel");
@@ -109,7 +103,6 @@ describe("card automation rules", () => {
     expect(run).toMatchObject({ status: "cancelled", outcome: "cancelled", branch: "factory/run-a", pr_number: 41 });
     expect(fx.relay.ofType("stage.cancel")).toEqual([expect.objectContaining({ stageRunId: implement.stageRunId, slot: "ada" })]);
   });
-
   it("archiving or unassigning the card cancels the run", async () => {
     await fx.hire("emp_lin000001", "lin", ["engineer"]);
     await fx.card("task_archive");
@@ -123,7 +116,6 @@ describe("card automation rules", () => {
       expect((await fx.store.listRuns({ taskId })).rows[0]).toMatchObject({ status: "cancelled", outcome: "cancelled" });
     }
   });
-
   // Fault detected: a card handed to an employee outside the factory kept the old run spending money.
   it("reassigning the card to an employee outside the factory cancels the run; to one inside keeps it", async () => {
     await fx.hire("emp_lin000001", "lin", ["engineer"]);
@@ -139,7 +131,6 @@ describe("card automation rules", () => {
     expect((await fx.store.listRuns({ taskId: "task_away" })).rows[0]).toMatchObject({ status: "cancelled", outcome: "cancelled" });
     expect(await fx.activeRun("task_stay")).toMatchObject({ status: "running" });
   });
-
   // Fault detected: the employee list is capped, so a factory employee hired after 200 others read as an outsider.
   it("reassigning the card to a factory employee beyond the employee list cap keeps the run", async () => {
     for (let index = 0; index < 200; index += 1) await fx.hire(`emp_fill${String(index).padStart(4, "0")}`, `fill${index}`, []);
@@ -151,7 +142,6 @@ describe("card automation rules", () => {
     await fx.coordinator.tick();
     expect(await fx.activeRun("task_late")).toMatchObject({ status: "running" });
   });
-
   // Fault detected: a person closing the card was recorded as a merge, or left the run running.
   it("a person moving the card to Done without a merge ends the run closed_by_person", async () => {
     await toShipGate("task_close");
@@ -160,7 +150,6 @@ describe("card automation rules", () => {
     await fx.coordinator.tick();
     expect((await fx.store.listRuns({ taskId: "task_close" })).rows[0]).toMatchObject({ status: "done", outcome: "closed_by_person" });
   });
-
   it("a card marked Done by PR automation before the poll still records the merge", async () => {
     await toShipGate("task_raced");
     fx.github.prs.set(41, { state: "merged", mergedAt: "2026-11-29T11:00:00.000Z", checks: "success" });
