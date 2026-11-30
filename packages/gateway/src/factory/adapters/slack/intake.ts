@@ -28,9 +28,13 @@ export interface SlackIntakeOptions {
   threads: SlackIntakeThreads;
   /** Project membership (spec 2689) for the factory's project, or the thread's run. Null actor = not a member. */
   isMember(input: { actorId: string | null; factoryId: string; threadId?: string }): Promise<boolean>;
-  /** Create (idempotently, on `retryKey`) a card assigned to the factory and try to claim it. */
+  /**
+   * Create (idempotently, on `retryKey`) a card assigned to the factory and try to claim it. `onCreated` must be
+   * called with the card id after the create and before the claim, so the run's Slack thread is known when it starts.
+   */
   createCard(input: {
     factoryId: string; title: string; description: string; retryKey: string; createdBy: string; source: "slack";
+    onCreated?: (taskId: string) => void;
   }): Promise<{ taskId: string; runId: string | null }>;
   client?: Pick<FactorySlackClient, "react">;
   adapter?: Pick<SlackThreadAdapter, "rememberOrigin">;
@@ -80,8 +84,9 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
     const direct = await matchEmployee(body);
     if (direct) {
       const { threadId } = await options.threads.openEmployeeThread({ id: direct.employeeId });
-      await options.store.updateThreadLinks(threadId, { slackChannel: incoming.channel, slackThreadTs: payload.threadTs ?? payload.ts });
       const member = await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId, threadId });
+      // The employee thread is shared: only a project member may move where its replies go.
+      if (member) await options.store.updateThreadLinks(threadId, { slackChannel: incoming.channel, slackThreadTs: payload.threadTs ?? payload.ts });
       const received = await options.threads.receiveMessage({ threadId, employeeId: direct.employeeId, channel: "slack", sourceId, author, member, body: direct.rest });
       if (!received.ok) return ok("dropped", { code: received.code });
       await ack(incoming.channel, payload.ts);
@@ -90,11 +95,13 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
 
     // Starting work is for project members only.
     if (!payload.actorId || !await options.isMember({ actorId: payload.actorId, factoryId: payload.factoryId })) return ok("ignored");
+    const origin = { channel: incoming.channel, ts: payload.threadTs ?? payload.ts };
     const card = await options.createCard({
       factoryId: payload.factoryId, title: cardTitle(body), description: cardDescription(body, payload), source: "slack",
       retryKey: `slack:${incoming.teamId}:${incoming.channel}:${payload.ts}`, createdBy: `user:${payload.actorId}`,
+      // Before the claim: the run's first post must already find the mention as its Slack thread.
+      onCreated: (taskId) => options.adapter?.rememberOrigin(taskId, origin),
     });
-    const origin = { channel: incoming.channel, ts: payload.threadTs ?? payload.ts };
     const runThread = card.runId ? await options.store.threadForRun(card.runId) : undefined;
     if (runThread && !runThread.slack_thread_ts) {
       await options.store.updateThreadLinks(runThread.id, { slackChannel: origin.channel, slackThreadTs: origin.ts });
