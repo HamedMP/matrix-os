@@ -2,8 +2,8 @@
  * Employee identity and linked-account routes (spec 2730 "Employees", "Who
  * can do what"):
  * - `PATCH /employees/:id/identity`, `PUT|DELETE /employees/:id/avatar`: owner only.
- * - `GET /employees/:id/avatar`: owner and members (anyone with a principal may
- *   list employees), with the image's etag for caching.
+ * - `GET /employees/:id/avatar`: owner and members of at least one project (the
+ *   same check as listing employees), with the image's etag for caching.
  * - `GET /linked-accounts`: owner and members of the factory's projects.
  * - `PUT /linked-accounts/:userId/github`: the person themselves, or the owner.
  * - `PUT /linked-accounts/:userId/linear`: owner only (a manual Linear user).
@@ -18,6 +18,7 @@ import type { LinkedAccountsService } from "../identity/linked-accounts.js";
 import type { EmployeeRow } from "../store/repository.js";
 import { toFactoryEmployee } from "../store/mappers.js";
 import type { CoordinatorContext } from "./context.js";
+import type { FactoryAccessPort } from "./types.js";
 import { body, caller, fail, limit, params, requireOwner } from "./routes-shared.js";
 
 /** A little room over the image cap so an oversized upload answers 413 from the check, not a cut body. */
@@ -25,6 +26,8 @@ const AVATAR_BODY_LIMIT = FACTORY_AVATAR_MAX_BYTES + 1;
 
 export interface IdentityRouteDeps {
   ctx: CoordinatorContext;
+  /** Members with project access may read avatars, as they may list employees; others are refused. */
+  access: FactoryAccessPort;
   identity: EmployeeIdentityService | null;
   linkedAccounts: LinkedAccountsService | null;
 }
@@ -72,7 +75,11 @@ export function registerIdentityRoutes(app: Hono, deps: IdentityRouteDeps): void
   });
 
   app.get("/employees/:employeeId/avatar", async (c) => {
-    caller(c);
+    const who = caller(c);
+    if (!who.owner) {
+      const projects = await deps.access.projectIds(who);
+      if (projects !== "all" && projects.length === 0) fail("forbidden", 403);
+    }
     const { employeeId } = params(c, EmployeeParamsSchema);
     const row = await ctx.store.getEmployee(employeeId);
     if (!row) fail("not_found", 404);
