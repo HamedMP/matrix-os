@@ -2,7 +2,8 @@
 
 - Ticket: [ENG-623](https://linear.app/matrix-os/issue/ENG-623) (assignee: Hamed)
 - Related: [spec 2691 runtime substrates / free tier](../2691-runtime-substrates-free-tier/), ENG-520, [spec 2689 collaborative app sharing](../2689-collaborative-app-sharing/spec.md)
-- Status: draft for review. Spec only; no product code.
+- Status: draft for review. Spec only; no product code. Hamed answered the
+  open questions on 2026-11-30 (§17).
 
 ## 1. Goal
 
@@ -36,15 +37,24 @@ SSH. The existing endpoints do not cover it:
    staff member (Clerk browser or device session), then checks fresh membership
    in the internal Clerk org (`MATRIX_INTERNAL_CLERK_ORG_ID`) and a
    platform-stored fleet role. Every external secret stays on the platform.
-2. **First-party Matrix app.** `home/apps/fleet-admin` is a Vite default app.
-   The app bridge gives this one app identity a narrow, exact-path capability
-   that calls the admin API with the viewer's own session. The launcher shows
-   the app only to staff.
-3. **Sharing is role granting.** A staff `owner` grants `viewer`, `operator`
-   or `billing` to an internal-org member from inside the panel. That member
-   opens the same app on their own Matrix and sees only what their role allows.
-   A 2689 share is not used, because 2689 has no roles and gives guests full use
-   (2689 FR-007).
+2. **Hamed's own app, shared with 2689** (decided by Hamed, 2026-11-30).
+   - The source lives in the repo at `apps/fleet-admin/`. It is not in
+     `home/apps`, so it never ships to customers.
+   - It is installed onto Hamed's Matrix computer, and Hamed shares it with the
+     internal org using collaborative app sharing.
+   - The app declares a new 2689 platform capability, `fleet_admin.v1`. An
+     owner-role staff member approves each exact build digest on the platform.
+   - The viewer's shell, not the app, makes each admin call. It sends the call
+     to the platform with the viewer's own session and a binding to the
+     viewer's launch. The app owner's authority is never used.
+3. **A share opens the UI; roles gate data and actions.**
+   - A 2689 share gives the viewer the app's UI and nothing more.
+   - Every admin request is authorized on the viewer's identity: current
+     internal-org membership (not a guest) plus a fleet grant.
+   - Shares that carry `fleet_admin.v1` are listed only to viewers who hold a
+     grant.
+   - Every action is confirmed in a shell-rendered sheet that the app cannot
+     draw over or skip.
 4. **Metrics.** hostd adds `GET /v1/metrics`. A platform worker samples each
    metal host every 60 s (and each VM every 5 min) into bounded tables kept for
    14 days (hosts) and 7 days (VMs). Hetzner VPS metrics are read on demand from
@@ -80,8 +90,18 @@ by both the routes and the session response. They are never stored.
 membership one role. Internal-org `org:admin` already carries `org:mcp_admin`
 (`packages/platform/src/organizations/roles.ts:12-20`). Reusing Clerk roles
 would either make every org admin a refund-capable fleet owner or remove their
-admin role. A grant table keeps the two separate and audits every change. See
-open question Q1.
+admin role. A grant table keeps the two separate and audits every change.
+Decided (Q1, Hamed, 2026-11-30).
+
+**Guests are excluded.** 2689 lets internal-org guests open shared apps. The
+fleet check requires membership role `org:admin` or `org:member`, and
+`staff.grant` refuses guests. A guest who opens the shared panel sees
+"No fleet access" and gets 403 on every route.
+
+**A share is not a grant.** Sharing the app with the org lets members open the
+UI. Only a grant lets them read or act. Revoking a grant takes effect on the
+next request. Stopping the share closes the UI for everyone, but grants stay in
+place for when the app is shared again.
 
 **Bootstrap.** `POST /internal/fleet-admin/grants` uses the existing operator
 bearer pattern (`packages/platform/src/free-tier/invites.ts:149-160`) to create
@@ -132,13 +152,21 @@ no unbounded scroll.
 4. **Hosts.** Host detail with its VM list and 14-day series.
 5. **Audit.** All actions with filters for actor, action, target and status.
    Owners see every actor; other roles see their own actions.
-6. **Team.** Owners only: current grants, plus grant and revoke.
-7. **Action dialog.** Shared by every action. A typed reason code and a free
-   text reason (1 to 500 characters) are required. The dialog shows the server
-   summary from prepare (for example, "Refund $19.00 of charge
-   `ch_…3f2` (paid 2026-11-02) to owner h***@x.com"). Destroy and ban also
-   require typing the handle. Money, destroy, ban and grant actions show the
-   step-up prompt when it is required (§8.4).
+6. **Team.** Owners only: current grants, plus grant and revoke. It also lists
+   approved app builds, with approve and revoke for a build digest (§8.1).
+7. **Action form (inside the app).** Collects the action's inputs, a typed
+   reason code and a free text reason (1 to 500 characters), then calls
+   prepare.
+8. **Confirmation sheet (rendered by the viewer's shell, not the app).** When
+   the app asks to execute, the shell shows a modal above the app iframe. The
+   sheet is built only from the platform's prepare `summary` (for example,
+   "Refund $19.00 of charge `ch_…3f2` (paid 2026-11-02) to owner
+   h***@x.com"), the actor and the reason.
+   - Destroy and ban also require typing the handle in the sheet.
+   - Money, destroy, ban and grant actions start Clerk step-up from the sheet
+     when it is required (§8.4).
+   - The shell sends execute only after a click in the sheet. The app never
+     sees the idempotency key or step-up state, and cannot draw over the sheet.
 
 **Fleet state** is derived once, in the SQL helper `fleetStateSql` and its pure
 twin `deriveFleetState`, which share tests:
@@ -157,14 +185,14 @@ Rows with `deleted_at` set are excluded unless the filter is `deleted`.
 
 Base path: `/api/admin/fleet`. JSON only. `Cache-Control: no-store`. Shared Zod
 4 schemas live in `packages/contracts/src/fleet-admin.ts` and are used by the
-platform routes, the app and the Electron gateway policy. Every response is
+platform routes, the app, the shared-app bridge in the shell and the Electron embed allowlist. Every response is
 validated before it is returned.
 
 ### 5.1 Read routes
 
 | Route | Permission | Notes |
 |---|---|---|
-| `GET /session` | Authenticated | Returns `{ actorId, role, permissions[], features: { panel, money } }`. Returns 403 `not_staff` (no detail) for non-staff. The app uses this response for launcher gating. |
+| `GET /session` | Authenticated, app context | Returns `{ actorId, role, permissions[], features: { panel, money } }`. Returns 403 `not_staff` (no detail) for non-staff. The app uses this response to show only what the role allows. |
 | `GET /overview` | `fleet:read` | Aggregates from the database only, so it costs a fixed number of indexed queries. |
 | `GET /hosts` / `GET /hosts/:hostId?range=1h\|24h\|14d` | `fleet:read` | Samples from the database. Ranges above 24 h are downsampled to at most 500 points in SQL. |
 | `GET /vms?substrate&state&hostId&plan&class&q&cursor&limit` | `fleet:read` | Keyset cursor on `(provisioned_at DESC, machine_id)`. `limit` is 1 to 100, default 50. `q` is at most 254 characters. |
@@ -179,7 +207,8 @@ validated before it is returned.
 | Route | Permission | Notes |
 |---|---|---|
 | `POST /actions/prepare` | Per action (table below) | Body: `{ action }`. Returns `{ actionId, summary, expiresAt, requiresStepUp, confirmText? }`. |
-| `POST /actions/:actionId/execute` | Same actor as prepare | Body: `{ idempotencyKey: uuid, confirmText? }`. Returns 202 `{ actionId, status }`. |
+| `POST /actions/:actionId/execute` | Same actor as prepare | Body: `{ idempotencyKey: uuid, confirmText? }`. Returns 202 `{ actionId, status }`. Only the shell's confirmation sheet sends this request; the app's bridge cannot reach this path (§8.1). |
+| `GET /app-builds` | `fleet:grants` | Lists approved and pending builds. A pending build is one whose share has been projected but not yet approved. |
 
 `action` is a Zod discriminated union keyed by `type`, with one strict schema per type:
 
@@ -195,7 +224,8 @@ validated before it is returned.
 | `billing.refund` | `{ clerkUserId, chargeId, amountMinor, stripeReason }` | billing, step-up | See §7.2. |
 | `user.ban` / `user.unban` | `{ clerkUserId }` | owner, step-up, typed handle | Clerk `POST /v1/users/{id}/ban` or `/unban`. |
 | `free.invite_add` / `free.invite_remove` | `{ clerkUserId }` | operator | Reuses `addFreeTierInvite` and `removeFreeTierInvite` (`packages/platform/src/free-tier/invites.ts:50-80`). |
-| `staff.grant` / `staff.revoke` | `{ clerkUserId, role }` | owner, step-up | The target must be a current internal-org member. The last active owner cannot be revoked. |
+| `staff.grant` / `staff.revoke` | `{ clerkUserId, role }` | owner, step-up | The target must be a current internal-org member and not a guest. The last active owner cannot be revoked. |
+| `app.approve_build` / `app.revoke_build` | `{ ownerClerkUserId, appId, buildId }` | owner, step-up | Allows or stops one exact build digest of an app declaring `fleet_admin.v1` (§8.1). The app's owner must hold an active `owner` grant. |
 
 Every action also carries `reasonCode` (an enum: `customer_request`,
 `support_incident`, `billing_error`, `abuse`, `capacity`, `maintenance`,
@@ -206,6 +236,7 @@ Every action also carries `reasonCode` (an enum: `customer_request`,
 | Route | Auth | Notes |
 |---|---|---|
 | `POST /internal/fleet-admin/grants` | Platform operator bearer | Bootstrap of the first owner only. |
+| `POST /internal/fleet-admin/app-builds` | Platform operator bearer | Bootstrap approval of the first build only, while no build is approved. Without this, the panel would be needed to approve its own first build. |
 
 ### 5.4 Errors
 
@@ -237,7 +268,8 @@ fleet_admin_actions (                      -- action state machine
   action_id TEXT PRIMARY KEY,              -- server-generated
   actor_clerk_user_id TEXT NOT NULL, actor_role TEXT NOT NULL,
   idempotency_key UUID,                    -- set at execute
-  type TEXT NOT NULL, target_kind TEXT NOT NULL CHECK (target_kind IN ('machine','user','grant')),
+  type TEXT NOT NULL, target_kind TEXT NOT NULL CHECK (target_kind IN ('machine','user','grant','app_build')),
+  app_context JSONB NOT NULL,              -- {kind:'shared',scopeId,buildId,launchId} | {kind:'owner',appId,buildId}
   target_id TEXT NOT NULL, target_owner_clerk_user_id TEXT,  -- NULL after redaction
   reason_code TEXT NOT NULL, reason TEXT NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
   params JSONB NOT NULL CHECK (octet_length(params::text) <= 4096),
@@ -260,6 +292,15 @@ fleet_admin_action_events (                -- append-only audit
   status TEXT NOT NULL, result_code TEXT, external_ref TEXT, at TIMESTAMPTZ NOT NULL)
   -- BEFORE UPDATE/DELETE trigger raises, except an UPDATE that only sets
   -- target_owner_clerk_user_id to NULL (account-deletion redaction).
+
+fleet_admin_app_builds (                   -- builds allowed to carry fleet_admin.v1
+  owner_clerk_user_id TEXT NOT NULL, app_id TEXT NOT NULL,
+  build_id TEXT NOT NULL CHECK (build_id ~ '^[a-f0-9]{64}$'),
+  approved_by TEXT NOT NULL, approved_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ, revoked_by TEXT,
+  PRIMARY KEY (owner_clerk_user_id, app_id, build_id))
+  UNIQUE INDEX (owner_clerk_user_id, app_id) WHERE revoked_at IS NULL  -- one live build per app
+  -- approving a new build revokes the previous one in the same transaction
 
 fleet_admin_detail_views (                 -- PII access log, 90-day retention
   actor_clerk_user_id TEXT, machine_id TEXT, panel TEXT, at TIMESTAMPTZ) INDEX (at)
@@ -444,83 +485,222 @@ call.
 
 ## 8. Security architecture
 
-### 8.1 How the app reaches the API (what exists, what is missing)
+### 8.1 How the shared app reaches the API (what exists, what is missing)
 
-A Matrix app runs in a sandboxed `srcdoc` iframe with origin `null`. It reaches
-anything only through the parent shell's bridge. `gatewayFetch` posts
-`os:bridge-fetch` to the parent (`shell/src/lib/os-bridge.ts:299-330`,
-`shell/src/lib/os-bridge.ts:596-598`). The parent checks
-`isAllowedBridgeFetchUrl(appName, url, method)` and then fetches with the
-viewer's credentials (`shell/src/components/AppViewer.tsx:85-103`,
-`shell/src/components/app-viewer-bridge-policy.ts:13-47`).
+Decided by Hamed (2026-11-30): the panel is an app Hamed owns, shared with
+2689. The design rule is that **a share opens the UI and nothing else.** Every
+admin call is made by the viewer's own shell, with the viewer's own
+credentials, and the platform authorizes it on the viewer's identity. Hamed's
+session, machine token and app-owner status never authorize a fleet request.
 
-Two precedents already give one app identity an exact-path capability:
+#### What exists today
 
-- `resource-manager` can read `/api/system/activity`
-  (`shell/src/components/app-viewer-bridge-policy.ts:44-45`).
-- App Gallery identities can reach `/api/integrations`, which is resolved
-  against the platform origin, not the VPS
-  (`shell/src/components/app-viewer-bridge-request.ts:4-9`,
-  `packages/contracts/src/app-gallery-bridge-policy.ts:4-26`).
+**Owner-local apps** run in a sandboxed `srcdoc` iframe (origin `null`). They
+reach anything only through the parent shell:
 
-On the platform side, the app-domain session middleware decides which paths
-the platform serves itself and which it proxies to the owner's VPS. For
-example, `/api/auth/computers` and the integration paths are served by the
-platform (`packages/platform/src/session-routing-middleware.ts:494-527`,
-`packages/platform/src/session-routing-middleware.ts:923-927`).
-`/api/auth/computers` resolves a principal-only identity from either a Clerk
-browser session or a device sync JWT (`packages/platform/src/computer-routes.ts:140-160`,
-`packages/platform/src/session-routing-identity.ts:270-300`,
-`packages/platform/src/session-routing-identity.ts:398-417`).
+- `gatewayFetch` posts `os:bridge-fetch` to the parent
+  (`shell/src/lib/os-bridge.ts:299-330`, `shell/src/lib/os-bridge.ts:597`).
+- The parent checks `isAllowedBridgeFetchUrl(appName, url, method)` and then
+  fetches with the viewer's credentials
+  (`shell/src/components/AppViewer.tsx:85-103`,
+  `shell/src/components/app-viewer-bridge-policy.ts:13-47`).
+- Exact-path capabilities exist only for slugs: `resource-manager`
+  (`shell/src/components/app-viewer-bridge-policy.ts:44-45`) and the App
+  Gallery identities (`packages/contracts/src/app-gallery-bridge-policy.ts:4-26`).
 
-`proxyFetch` is not usable here: it allows GET requests only, to a fixed
-external host list (`packages/gateway/src/server/bridge-routes.ts:182-226`).
-The `integrations` and `service` bridges run Pipedream actions and are also
-unsuitable.
+**2689 shared apps** take a different path:
 
-**Missing pieces, all added by this spec:**
+- The recipient's shell renders `SharedAppViewer`
+  (`shell/src/components/AppViewer.tsx:169`, `:180-222`).
+- The platform launches it: `POST /api/collaboration/shared-apps/:scopeId/launch`
+  checks share and membership and creates a launch session
+  `{ actorId, scopeId, buildId, shareRevision, launchId }` with a 4-minute
+  TTL, at most 8 per actor
+  (`packages/platform/src/collaboration/routes.ts:239-284`,
+  `packages/platform/src/collaboration/app-launch-sessions.ts:8-11`).
+- `resolve(launchId, actorId, scopeId)` already verifies a launch belongs to
+  the caller (`packages/platform/src/collaboration/app-launch-sessions.ts:222`).
+- The platform serves the owner's built assets same-origin, under
+  `/api/collaboration/shared-apps/:scopeId/runtime/:launchId/`, into an iframe
+  sandboxed without `allow-same-origin`
+  (`packages/ui/src/collaboration/SharedAppViewer.tsx:218-220`).
+- The platform injects a bridge shim (`collaborativeAppBridgeBootstrap`,
+  `packages/platform/src/collaboration/app-bridge-bootstrap.ts:20`,
+  `packages/platform/src/collaboration/routes.ts:796`). That shim exposes only
+  `matrix:shared-app:{query, mutate, retry, read-data, ready, view-only}`,
+  which reach the owner's app database
+  (`packages/ui/src/collaboration/SharedAppViewer.tsx:12-41`, `:236-246`).
+- A shared app has no way to call any platform API. `gatewayFetch` and
+  `proxyFetch` do not exist in the shared shim, and `proxyFetch` is GET-only
+  to a fixed host list anyway
+  (`packages/gateway/src/server/bridge-routes.ts:182-226`).
+- Electron Desktop loads the same web shared-app page in a `WebContentsView`.
+  Its network allowlist permits only the collaboration paths, and Electron
+  attaches the device bearer at the network boundary
+  (`desktop/src/main/embeds/web-contents-view.ts:25-57`).
+- The capability declaration is a frozen `version: 1` object with no platform
+  capabilities (`packages/contracts/src/collaboration-capabilities.ts:18-37`).
+  The owner's gateway computes readiness from it
+  (`packages/gateway/src/collaboration/collaborative-app-readiness.ts:187-195`),
+  and the platform directory stores only `app_build_id` and `app_readiness_id`
+  (`packages/platform/src/collaboration/database.ts:194-198`).
+- 2689 has no per-share audience or role. Every current member, guests
+  included, gets full use (2689 FR-004, FR-007).
 
-1. **Session middleware passthrough.** On the app domain, `/api/admin/fleet/*`
-   goes to `next()` before VPS proxying, as `/api/auth/computers` does. The
-   route group resolves identity itself with `clerkPrincipalOnly: true` and
-   `allowUnroutedClerkIdentity: true`, so staff without a computer can still
-   be identified.
-2. **Web bridge capability.** A `fleet-admin` identity rule in
-   `app-viewer-bridge-policy.ts`:
-   - Exact path patterns from the contracts package, with GET for the read
-     routes and POST for prepare and execute.
-   - `resolveBridgeFetchUrl` sends these paths to the platform origin.
-   - The JSON body limit is 4 KiB.
-   - Only the first-party identity `fleet-admin` at `apps/fleet-admin`
-     qualifies. Copies at other paths get nothing, like the gallery rule.
-3. **Electron bridge capability.** The native app gateway accepts only empty
-   JSON bodies and fixed paths today (`desktop/src/shared/native-app-gateway.ts:40-62`).
-   Add `isNativeFleetAdminIdentity` and an `/api/admin/fleet` request schema
-   that allows bodies up to 4 KiB, validated against the contracts schemas.
-   Requests go to the platform with the desktop's device credential
-   (`clerk-device` provenance).
-4. **Launcher audience.** `matrix.json` gains `"audience": "matrix-staff"`.
-   The launcher hides an app with this audience unless `GET /session`
-   returned 200. The result is cached for 5 minutes and a 403 is cached too.
-   Hiding is cosmetic only; the platform enforces access.
+**Platform routing.** The app-domain session middleware serves
+`/api/auth/computers` and the integration paths on the platform rather than
+proxying them to the VPS
+(`packages/platform/src/session-routing-middleware.ts:494-527`,
+`:923-927`). Those routes resolve a principal-only identity from a Clerk
+browser session or a device sync JWT
+(`packages/platform/src/computer-routes.ts:140-160`,
+`packages/platform/src/session-routing-identity.ts:270-300`, `:398-417`).
+
+#### What is missing (added by PR 5 unless noted)
+
+1. **A platform-capability declaration (2689 contract).**
+   - Add an optional `platformCapabilities: ["fleet_admin.v1"]` (an enum, at
+     most 4 entries) to the collaborative app declaration in `matrix.json`.
+     Builds without it keep today's behavior.
+   - The owner's readiness check validates the field and binds it to the build
+     digest.
+   - The directory outbox projects it to a new platform column,
+     `collaboration_directory.app_platform_capabilities TEXT[]`.
+   - The share dialog states it in plain words: "This app can show and act on
+     Matrix fleet data for teammates who have fleet access. Each person's own
+     access decides what they see."
+2. **Exact-build approval (this spec, PR 1).**
+   - A `fleet_admin.v1` request is honored only when the share's current
+     `app_build_id` is the live row in `fleet_admin_app_builds` for that owner
+     and app, and the owner holds an active `owner` grant.
+   - Any rebuild changes the digest, and access stops until an owner approves
+     the new build (`app.approve_build`).
+   - So no other member's app, and no unreviewed edit of this app, can drive
+     the admin API through a staff viewer's session.
+3. **Per-share audience (2689 directory).**
+   - A share that carries `fleet_admin.v1` must target
+     `MATRIX_INTERNAL_CLERK_ORG_ID`. The platform refuses it for any other org.
+   - `GET /api/collaboration/shared-apps`
+     (`packages/platform/src/collaboration/routes.ts:159-175`) lists such a
+     share only to viewers with an active fleet grant and a non-guest
+     membership.
+   - This is a listing filter. The authorization is still item 5.
+4. **A viewer-identity bridge call: `matrix:shared-app:platform-request`.**
+   - The shared shim gains `MatrixOS.platform.request(capability, method, path, body?)`.
+     The parent `SharedAppViewer` accepts a new message,
+     `{ type: 'matrix:shared-app:platform-request', requestId, capability, method, path, body? }`.
+   - The viewer checks four things:
+     - the capability is declared for the target;
+     - `method` and `path` match the capability's exact-path table in
+       `packages/contracts/src/fleet-admin.ts` (the read routes, plus
+       `POST /actions/prepare`);
+     - the body is at most 4 KiB and matches the contract schema;
+     - the viewer has at most 8 requests in flight.
+   - It then fetches the platform path with the **viewer's own** credentials
+     (`credentials: 'same-origin'`, cookie on web, device bearer on Electron).
+     It adds `X-Matrix-App-Context: shared;<scopeId>;<launchId>` and
+     `X-Matrix-Admin: 1`. The timeout is 10 s and redirects are errors.
+   - `execute` is not in the app's path table. Only the shell's confirmation
+     sheet (§4, item 8) sends it, after a user click in the shell.
+   - Responses are returned already parsed with the contract schema. Errors
+     come back as stable codes only.
+5. **Platform app-context check (this spec, PR 1).** Every `/api/admin/fleet/*`
+   route requires `X-Matrix-App-Context` and verifies it after authenticating
+   the viewer:
+   - **Shared context.**
+     - `launchSessions.resolve(launchId, viewerId, scopeId)` must return an
+       unexpired launch.
+     - The share must still be active and admitted for the viewer, the same
+       check as launch: `admitCollaborativeApp`,
+       `packages/platform/src/collaboration/routes.ts:709`.
+     - The launch's `buildId` must equal the live approved build for that
+       share's owner and app.
+     - The share's org must be the internal org.
+     - An expired launch returns `expired`. The viewer relaunches through the
+       existing idempotent launch path and retries once.
+   - **Owner context** (Hamed opening his own copy):
+     `owner;<appId>;<buildId>`. The actor must equal the build's owner and the
+     build must be approved.
+     - The owner's shell takes `buildId` from the owner gateway's readiness for
+       that app.
+     - `os-bridge.ts` gains the same `MatrixOS.platform.request`, routed by
+       `AppViewer` through the same exact-path table and confirmation sheet.
+   - **Then the fleet checks:** non-guest internal-org membership, a fleet
+     grant, and the flag (§3). Role always comes from the viewer.
+   - **What this does and doesn't protect.** The context header is not a
+     secret: script running on the app origin could forge it. It confines
+     which app UI may use a staff session for admin calls. It does not defend
+     against a compromised shell. §8.4 step-up, the shell-rendered
+     confirmation, the caps and PII logging are what bound a compromised
+     origin.
+6. **Session middleware passthrough (PR 1).** On the app domain,
+   `/api/admin/fleet/*` goes to `next()` before VPS proxying, like
+   `/api/auth/computers`. The route group resolves identity itself with
+   `clerkPrincipalOnly: true` and `allowUnroutedClerkIdentity: true`, so staff
+   without a computer can still be identified.
+7. **Electron allowlist.**
+   - `web-contents-view.ts` adds the exact `/api/admin/fleet` read paths and
+     `POST /actions/prepare` for shared-app frames.
+   - `POST /actions/:actionId/execute` is allowed only from the main frame
+     (the shell's confirmation sheet), never from the app frame. The
+     embed-request authorizer already distinguishes main-frame requests.
+   - Electron attaches the device bearer, as it does for collaboration paths.
+
+#### Where the source lives and how updates reach Hamed's computer
+
+Recommended: **in the repo, at `apps/fleet-admin/`.**
+
+- It is a Vite app with `matrix.json` (runtime `vite`, `platformCapabilities`),
+  tests and react-doctor in CI.
+- It is installed onto Hamed's computer, not authored there.
+
+Update flow:
+
+1. A PR merges to `main`.
+2. On his computer, Hamed (or his agent) runs
+   `scripts/fleet-admin/install.sh <checkout>`. The script copies
+   `apps/fleet-admin` into `~/apps/fleet-admin` and triggers the gateway's
+   normal Vite build.
+3. The owner readiness check passes, and the share now points at the new
+   `buildId`.
+4. Until an owner approves the new digest in **Team, then Builds** (one
+   step-up click), the panel shows "Waiting for build approval" to everyone,
+   and the old build cannot be used because its launch build no longer
+   matches.
+5. After approval, viewers relaunch automatically.
+
+Why the repo and not authoring on his computer: the app drives money and
+destroy actions for staff, so its code gets PR review, Greptile and CI. Hamed
+can still prototype on his computer; a local edit is simply a new digest that
+needs his own approval before teammates can use it.
+
+Availability: guests load assets from Hamed's runtime, so the panel is down
+when his computer is offline (2689 FR-012). His computer must be a paid,
+non-sleeping runtime. A free metal runtime would sleep after an idle hour.
 
 ### 8.2 Auth matrix
 
+Every `/api/admin/fleet/*` request needs three things: viewer authentication, a
+valid app context (§8.1, item 5), and a non-guest internal-org membership plus
+fleet grant.
+
 | Caller | Credential | Reads | `operator` actions | Step-up actions |
 |---|---|---|---|---|
-| Web Desktop or Web Canvas (fleet-admin app) | Clerk browser session (cookie), human-verified | Yes (by role) | Yes | Yes, with a fresh Clerk reverification (§8.4) |
-| Electron Desktop (fleet-admin app) | Device sync JWT, `clerk-device` | Yes (by role) | Yes | No in v1: returns `step_up_required`, and the UI offers "Continue in browser" (recorded platform limitation) |
-| Any other app or bridge path | n/a | Blocked by the bridge policy, and by role at the platform | No | No |
-| Machine bearer, runtime token or `PLATFORM_SECRET` | Not accepted on `/api/admin/fleet/*` | No | No | No |
-| Operator script | `PLATFORM_SECRET` bearer | `/internal/fleet-admin/grants` bootstrap only | No | No |
-| Non-staff signed-in user | Clerk session | 403 `not_staff` | No | No |
+| Staff viewer, shared app on Web Desktop or Web Canvas | Viewer's Clerk browser session (cookie), human-verified, plus shared app context | Yes (by role) | Yes, through the shell confirmation sheet | Yes, with a fresh Clerk reverification (§8.4) |
+| Staff viewer, shared app on Electron Desktop | Viewer's device sync JWT (`clerk-device`), plus shared app context | Yes (by role) | Yes, through the shell confirmation sheet | No in v1: returns `step_up_required`, and the sheet offers "Continue in browser" (recorded platform limitation) |
+| Hamed opening his own copy (owner context) | Hamed's own session plus owner app context | Yes (by Hamed's grant) | Yes | Yes (web) |
+| Internal-org guest, or member without a grant | Their own session | 403 `not_staff`, and the share is not listed | No | No |
+| Unapproved build, other member's app, or any other app | Any | 403 `forbidden` (app context refused) | No | No |
+| Any call where the app owner's identity stands in for the viewer (owner's gateway, machine bearer, runtime token, `PLATFORM_SECRET`) | Not accepted on `/api/admin/fleet/*` | No | No | No |
+| Operator script | `PLATFORM_SECRET` bearer | Bootstrap routes only (§5.3) | No | No |
 
 ### 8.3 Other rules
 
 **CSRF and origin.** A cookie-authenticated POST must carry
-`Origin` equal to the app origin, `Content-Type: application/json`, and
-`X-Matrix-Admin: 1`. The bridge sets the header. Device-JWT requests carry no
-cookie.
+`Origin` equal to the app origin, `Content-Type: application/json`,
+`X-Matrix-Admin: 1` and `X-Matrix-App-Context`. Only the viewer's shell sets
+these headers; the sandboxed app frame (origin `null`) cannot make
+credentialed same-origin requests itself. Device-JWT requests carry no cookie.
 
 **Input validation.** Every path param, query and body is parsed with Zod at
 the route boundary:
@@ -556,6 +736,12 @@ returned, logged, sent to a runtime, or placed in the app:
 **PII minimization.**
 
 - Masked email for viewers.
+- The owner's runtime never sees fleet data. Admin responses go straight from
+  the platform to the viewer's shell and into the app frame. They never pass
+  through Hamed's gateway or the 2689 direct-session relay. The approved app
+  keeps no owner-side tables, and a test in `apps/fleet-admin` fails if any
+  `MatrixOS.db` or `writeData` write appears. Build approval plus PR review
+  keeps fleet data out of Hamed's app database.
 - Every `clerk`, `stripe` or `posthog` panel read is logged to
   `fleet_admin_detail_views`.
 - No raw Stripe objects are returned, only projected fields.
@@ -573,13 +759,15 @@ VPS serves that origin's shell. A compromised staff computer could otherwise
 use the staff cookie for money actions.
 
 PR 1 spikes `fva` availability on our Clerk token verification
-(`packages/platform/src/clerk-auth.ts:7-16` exposes no `fva` today). See Q3.
+(`packages/platform/src/clerk-auth.ts:7-16` exposes no `fva` today). Step-up
+is decided (Q3, Hamed, 2026-11-30). On the shared-app path, step-up is
+started from the shell's confirmation sheet, never by the app.
 
 ## 9. Integration wiring
 
 **Contracts.** `packages/contracts/src/fleet-admin.ts` holds the route
 schemas, the action union, the panel schemas, `fleetPermissions`,
-`deriveFleetState` and the bridge path policy. The platform, the shell, the
+`deriveFleetState` and the exact-path table for the `fleet_admin.v1` capability. The platform, the shell, the
 Electron desktop and the app all import it.
 
 **Startup** (`packages/platform/src/platform-startup.ts`, next to
@@ -615,10 +803,31 @@ call time and never `undefined` in a handler.
 **hostd.** `GET /v1/metrics` plus the controller's bounded last-sample map,
 and the client method `metrics()`.
 
-**Shell and Electron.** The bridge policy and launcher audience from §8.1.
-The app itself is `home/apps/fleet-admin`: Vite, `listingTrust: first_party`,
-and a shipped icon in `home/system/icons/`, per the default-app rules in
-CLAUDE.md.
+**2689 pieces** (§8.1, "What is missing"):
+
+- Declaration field in `packages/contracts/src/collaboration-capabilities.ts`.
+- Readiness validation in
+  `packages/gateway/src/collaboration/collaborative-app-readiness.ts`.
+- The directory outbox and the platform column
+  `app_platform_capabilities`.
+- The audience filter in `listCurrentMembershipAppsForActorPage`.
+- `MatrixOS.platform.request` in `collaborativeAppBridgeBootstrap` and
+  `os-bridge.ts`.
+- `platform-request` handling plus the confirmation sheet in
+  `SharedAppViewer` and `AppViewer`.
+- The Electron embed allowlist.
+
+**App-context verifier.** `createFleetAppContextVerifier({ launchSessions, admit, store, internalOrganizationId })`
+is built at startup from the existing collaboration composition
+(`packages/platform/src/collaboration/wiring.ts:90-102`). It is passed into
+`createFleetAdminAuth`. When collaboration is not composed, admin routes return
+503 `unavailable`.
+
+**The app.** `apps/fleet-admin/` in the repo: Vite, `matrix.json` with the
+collaborative declaration and `platformCapabilities: ["fleet_admin.v1"]`, and
+its own icon. It is not in `home/apps`, so template sync never installs it on
+customer homes. `scripts/fleet-admin/install.sh` installs it onto the
+operator's computer.
 
 ## 10. Failure modes
 
@@ -633,6 +842,10 @@ CLAUDE.md.
 | Role revoked or membership lost between prepare and execute | Execute re-authorizes and returns 403. The action becomes `refused`, with an event. |
 | Flag off mid-session | `/session` reports `features.panel = false`. Every route returns 403 `not_staff`, which deliberately does not reveal the feature. Executing actions still reconcile. |
 | Sampler on two worker instances | The advisory lock means only one samples. |
+| Hamed's computer offline or asleep | The shared viewer shows the existing "Owner computer offline" state (2689 FR-012). Admin data is not cached in the app. Fleet actions already executing still finish and reconcile on the platform. |
+| New build not yet approved | Launch still works, but every admin request returns `forbidden`. The app shows "Waiting for build approval". Owners approve in Team, then Builds. |
+| Launch session expired (4 min TTL) | Admin requests return `expired`. The viewer relaunches through the idempotent launch path and retries once. A confirmation sheet left open past expiry fails `expired` at execute, and the action can be prepared again. |
+| Share stopped, or viewer left the org | Launch admission fails, and so does every following admin request. Grants stay, but are unusable without a share and membership. |
 | Shutdown | Workers stop their timers and abort in-flight hostd calls through a shared `AbortController`. Routes drain with the app. No subscriber registries exist; polling only. |
 
 ## 11. Resource management
@@ -645,7 +858,9 @@ CLAUDE.md.
     `(panel, machineId)`. Stripe and Clerk panels are cached per role-visible
     projection only.
   - hostd last-sample map: bounded by its VM store, at most 512.
-  - Launcher session probe: one entry.
+  - Shared-app platform requests: at most 8 in flight per viewer frame.
+  - Launch sessions keep their existing caps: 512 total, 8 per actor, 4 min
+    TTL.
 - Table growth:
   - Samples are bounded by retention (§7.1).
   - Detail-view log is kept 90 days.
@@ -668,15 +883,19 @@ CLAUDE.md.
   1. Ship read-only with the panel flag on for Hamed only.
   2. Add operator actions.
   3. Turn on money actions for Hamed, then for billing staff.
-- This needs a platform deploy, because the routes are platform-served, and a
-  host bundle, because the app and the shell bridge ship in the bundle. hostd
+- This needs a platform deploy (admin routes and the 2689 platform-side
+  pieces) and a host bundle (the shell bridge, `SharedAppViewer` and the
+  gateway readiness change). The app itself does not ship in the bundle; it is
+  installed onto Hamed's computer, shared to the internal org, and its build
+  is approved through the operator bootstrap the first time. hostd
   `/v1/metrics` ships with the next metal host update. The sampler tolerates
   404 from older hostd by recording capacity-only samples.
 
 ## 13. Acceptance checks
 
-1. A non-staff signed-in user calling any `/api/admin/fleet/*` route gets 403
-   `not_staff`. The app is not in their launcher.
+1. A non-staff signed-in user, an internal-org guest, or a member without a
+   grant who calls any `/api/admin/fleet/*` route gets 403 `not_staff`. The
+   shared panel is not in their launcher.
 2. A staff viewer sees the overview with every active metal host. Host
    capacity numbers match `GET /v1/capacity` within one sample interval.
    Running and sleeping counts match a direct `user_machines` count.
@@ -685,26 +904,48 @@ CLAUDE.md.
 4. VM detail shows the Clerk, Stripe, PostHog and usage panels for an operator
    or billing role. With Stripe forced to time out, only the Stripe panel
    shows unavailable.
-5. An operator wakes a sleeping metal VM. It reaches `running` and the audit
-   log shows `prepared`, then `executing`, then `succeeded`, with actor, reason
-   and target.
+5. An operator wakes a sleeping metal VM. The confirmation is the
+   shell-rendered sheet. The VM reaches `running`, and the audit log shows
+   `prepared`, then `executing`, then `succeeded`, with actor, reason, target
+   and shared app context.
 6. Billing refunds part of a charge owned by the user, and Stripe shows one
    refund carrying `matrix_admin_action_id`.
    - Repeating execute with the same key creates no second refund.
    - A charge from another customer is refused at prepare.
-   - An amount over the cap returns `limit`.
+   - An amount over $500, or over $1,000 in a rolling 24 h for that actor,
+     returns `limit`.
 7. Billing adds a month to an active subscriber. Stripe shows one negative
    balance transaction equal to the period price, and the subscription status
-   is unchanged.
-8. An owner grants `viewer` to an internal-org member. The member opens the
-   app on their own Matrix, sees masked emails, has no Stripe panel and no
-   action buttons, and gets 403 from the action routes.
+   is unchanged. For a lapsed paid owner, a 30-day override appears instead.
+   For a free metal owner, the action is refused.
+8. Hamed shares the app with the internal org, and an owner grants `viewer` to
+   a member.
+   - The member opens the shared app from **Shared with me** on their own
+     Matrix.
+   - Every admin request carries the member's identity, as the audit and
+     access logs show. Hamed's identity never appears.
+   - The member sees masked emails, no Stripe panel and no action buttons, and
+     gets 403 from prepare.
 9. Removing the member from the internal org revokes their access within 60 s
-   with no grant change.
-10. A fault injection that kills the platform between the Stripe call and the
+   with no grant change. Stopping the share ends launch and admin access for
+   everyone.
+10. **Build approval.**
+    - Rebuilding the app (new digest) makes every admin request return
+      `forbidden` until an owner approves the new build.
+    - A different member's app that declares `fleet_admin.v1` is refused, and
+      the platform does not list it to non-grant holders.
+11. **The app cannot execute an action.**
+    - The app's `platform.request` to `/actions/:id/execute` is refused by the
+      viewer's shell (web) and by the Electron embed allowlist.
+    - Execute is sent only from the shell confirmation sheet.
+12. **Launch binding.**
+    - An admin request with an expired launch returns `expired`, and the
+      viewer relaunches and retries.
+    - A launch id belonging to another actor returns `forbidden`.
+13. A fault injection that kills the platform between the Stripe call and the
     final write results in exactly one Stripe refund and a `succeeded` action
     after the reconciler runs.
-11. The same journeys pass on Web Desktop, Web Canvas and Electron Desktop.
+14. The same journeys pass on Web Desktop, Web Canvas and Electron Desktop.
     On Electron, step-up actions show "Continue in browser".
 
 ## 14. Surface matrix
@@ -717,61 +958,83 @@ CLAUDE.md.
 | Web Mobile | N/A | N/A | N/A | N/A | N/A |
 | Native Mobile | N/A | N/A | N/A | N/A | N/A |
 
-**Mobile N/A rationale:** this is an internal staff operations tool whose
+**Mobile N/A rationale.** This is an internal staff operations tool whose
 destructive and money actions need a wide confirmation surface, and it has no
-customer-facing capability. The `matrix-staff` audience hides it from mobile
-launchers in v1. The API stays surface-agnostic, so a later mobile client needs
-no platform change. Reviewer approval is requested in the PR.
+customer-facing capability. 2689 does open shared apps on Web Mobile, so in v1
+the platform-request bridge refuses a `fleet_admin.v1` capability call there.
+The app shows "Open on desktop". Native Mobile has no 2689 shared-app viewer
+(2689 assumptions). The API stays surface-agnostic, so a later mobile client
+needs no platform change. Reviewer approval is requested in the PR.
 
 ## 15. Suggested PR stack (GitHub native stack, shared ticket ENG-623)
 
 | # | Layer | Ships | Tests | Est. lines |
 |---|---|---|---|---|
-| 1 | `feat(platform): fleet admin foundation` | Contracts module, `fleet-admin` migration with the append-only trigger, grants store, staff auth (identity, internal-org membership, grant, flag), `GET /session`, session-middleware passthrough, operator bootstrap route, account-deletion redaction, `fva` spike notes | Auth matrix per caller kind, membership staleness, trigger refuses update/delete, redaction allowed, bootstrap only while no owner, flag off returns 403 | ~1,800 |
+| 1 | `feat(platform): fleet admin foundation` | Contracts (`fleet-admin.ts` with route schemas, action union, exact-path table, `fleetPermissions`), `fleet-admin` migration (grants, actions, append-only events trigger, app builds, detail views, samples), staff auth (viewer identity, non-guest internal-org membership, grant, flag), app-context verifier (shared launch and owner), `GET /session`, session-middleware passthrough, both operator bootstrap routes, account-deletion redaction, `fva` spike | Auth matrix per caller kind; guest refused; membership staleness; app-context: expired or foreign launch, unapproved build, owner-context actor mismatch; trigger refuses update/delete; bootstrap only while empty; flag off returns 403 | ~2,300 |
 | 2 | `feat(hostd): expose host and VM metrics` + sampler | hostd `GET /v1/metrics` with the bounded last-sample map, client `metrics()`, `fleet-metrics-sampler` with advisory lock, retention sweeper | hostd route auth, validation and bounds; sampler single-runner and miss recording against a fake hostd; sweeper batch delete | ~1,400 |
-| 3 | `feat(platform): fleet admin read API` | `fleetStateSql` and `deriveFleetState`, overview, hosts, VM list with keyset and filters, VM detail, panel adapters (Clerk, Stripe read, PostHog, Hetzner metrics, hostd live) with timeouts and LRU, detail-view log | Fleet state parity between SQL and TS; pagination bounds; role-based field masking; per-panel timeout isolation; generic errors | ~2,500 |
-| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union, lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition | ~2,800 |
-| 5 | `feat(apps): fleet admin app and bridge capability` | `home/apps/fleet-admin` (overview, list, detail, hosts, audit, team, action dialog), web bridge policy, Electron gateway policy, launcher `audience`, icon | Bridge policy exact-path tests (web and Electron) including denial for copies at other paths; app store and derivation tests; react-doctor; live evidence on three surfaces | ~2,600 |
-| 6 | `docs: fleet admin runbook and rollout` | `docs/dev/fleet-admin.md` (roles, bootstrap, flags, caps, reconciler), CLAUDE.md pointer | Docs checks | ~300 |
+| 3 | `feat(platform): fleet admin read API` | `fleetStateSql` and `deriveFleetState`, overview, hosts, VM list with keyset and filters, VM detail, panel adapters (Clerk, Stripe read, PostHog, Hetzner metrics, hostd live) with timeouts and LRU, detail-view log, `GET /app-builds` | Fleet state parity between SQL and TS; pagination bounds; role-based masking; per-panel timeout isolation; generic errors | ~2,500 |
+| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically | ~2,800 |
+| 5 | `feat(collaboration): platform capabilities for shared apps` (the 2689 pieces) | Declaration `platformCapabilities` and readiness validation (gateway); directory projection and `app_platform_capabilities` column; internal-org-only share rule and grant-holder listing filter; `MatrixOS.platform.request` in the shared shim and `os-bridge.ts`; `platform-request` handling and the shell confirmation sheet in `SharedAppViewer` and `AppViewer`; Electron embed allowlist (execute main-frame only) | Declaration and readiness binding to build digest; listing filter (grant holder, non-holder, guest); bridge refuses undeclared capability, off-table path, oversize body, execute from app frame; credentials are the viewer's (web cookie, Electron bearer); Web Mobile refusal; react-doctor | ~2,600 |
+| 6 | `feat(apps): fleet admin app, install and runbook` | `apps/fleet-admin/` (overview, VM list and detail, hosts, audit, team and builds, action forms), `scripts/fleet-admin/install.sh`, `docs/dev/fleet-admin.md` (roles, bootstrap, build approval, flags, caps, reconciler), CLAUDE.md pointer | App derivation and store tests; a test that the app makes no owner-db writes; install script into a temp home; react-doctor; live two-account evidence (owner and staff viewer) on Web Desktop, Web Canvas and Electron Desktop | ~2,800 |
 
-Layers 2 and 3 depend only on 1. Layer 5 can be built against a mocked API but
-merges after 4.
+Layers 2 and 3 depend only on 1. Layer 5 depends on 1 (contracts and
+app-context verifier). Layer 6 needs 3 to 5. The stack has six layers, each
+under 3,000 lines.
 
 ## 16. Risks
 
-- **The shell origin is staff-VPS-served.** Step-up (§8.4) and caps bound the
-  damage. Reads remain exposed to a compromised staff computer, which is why
-  viewers see masked emails and every PII read is logged.
+- **The shell origin is served by each staff member's own VPS.** Step-up
+  (§8.4), the shell-rendered confirmation, caps, masked emails and PII-read
+  logging bound what a compromised staff computer can do. Reads remain
+  exposed to such a computer.
+- **Owner availability.** The shared panel depends on Hamed's computer being
+  online (2689 FR-012). His computer must stay a paid, non-sleeping runtime.
+- **A malicious or buggy app build.** Exact-digest approval by an owner, PR
+  review of `apps/fleet-admin`, the app's lack of access to execute, and the
+  no-owner-db-writes test limit what an app build can do with a staff
+  viewer's session.
+- **2689 contract change.** Adding `platformCapabilities` is the first
+  extension of the frozen v1 declaration. It is optional, so every existing
+  build and readiness result keeps its behavior. PR 5 must keep the 2689
+  qualification journeys green.
 - **Clerk `fva` may not be available** with our token verification. The
   fallback is a platform re-auth page on the platform-owned auth shell that
   sets a 10-minute step-up claim.
 - **PostHog distinct id.** PR 3 confirms that it equals the Clerk id for
   shell events.
 
-## 17. Open questions (Hamed)
+## 17. Decisions (Hamed, 2026-11-30)
 
-1. **Q1. Where do fleet roles live?** Recommended: a platform
-   `fleet_admin_grants` table gated by internal-org membership. The
-   alternative is Clerk custom roles, which conflict with `org:admin`.
-2. **Q2. What does "add a month" mean?** Recommended: a Stripe balance credit
-   of one period's price for live subscribers, and a 30-day comp override of
-   their last paid plan for lapsed paid owners. It is not offered to free
-   metal owners: a paid override would stop their sleeping and needs the 2726
-   or 2727 upgrade path.
-3. **Q3. Is step-up required for money, destroy, ban and grant actions?**
-   Recommended: yes, with Clerk reverification at most 10 minutes old. In v1,
-   Electron hands these actions off to the browser.
-4. **Q4. How is the app distributed?** Recommended: a first-party
-   `home/apps/fleet-admin` that ships to every Matrix and is hidden unless the
-   viewer is staff. Alternative: an app Hamed owns and shares through 2689.
-   That alternative is rejected for v1 because 2689 has no roles, its guests
-   get full use, and the panel would be down whenever Hamed's computer is.
-5. **Q5. What are the refund caps?** Recommended: $500 per action and $1,000
-   per actor per 24 h, set in env.
-6. **Q6. Is destroy soft only?** Recommended: yes. It uses the existing soft
-   delete and teardown, with no hard purge from the panel.
-7. **Q7. Are ban and unban in v1?** Recommended: yes, owner only, with
-   step-up.
-8. **Q8. Which PostHog key?** Recommended: a new personal key restricted to
-   `query:read` on project 127225, stored in Secret Manager as
-   `POSTHOG_FLEET_QUERY_KEY`.
+1. **Q1. Roles:** a platform `fleet_admin_grants` table gated by non-guest
+   internal-org membership. Decided as recommended.
+2. **Q2. Add a month:** a Stripe customer balance credit of one period's price
+   for live subscribers, a 30-day comp override of the last paid plan for
+   lapsed paid owners, and not offered to free metal owners. Decided as
+   recommended.
+3. **Q3. Step-up:** required for money, destroy, ban, grant and build-approval
+   actions, with Clerk reverification at most 10 minutes old. In v1, Electron
+   hands these off to the browser. Decided as recommended.
+4. **Q4. Distribution:** an app Hamed owns on his Matrix computer, shared to
+   the org through 2689. Decided by Hamed, overriding the first-party
+   recommendation. §8.1 designs the viewer-identity path and the missing 2689
+   pieces; the source lives in the repo at `apps/fleet-admin/` (§8.1).
+5. **Q5. Refund caps:** $500 per action and $1,000 per actor per rolling 24 h.
+   Decided as recommended.
+6. **Q6. Destroy:** soft only, using the existing soft delete and teardown.
+   Decided as recommended.
+7. **Q7. Ban and unban:** in v1, owner only, with step-up. Decided as
+   recommended.
+8. **Q8. PostHog key:** a new personal key restricted to `query:read` on
+   project 127225 (`POSTHOG_FLEET_QUERY_KEY`). Decided as recommended.
+
+### Still open (recommendations, not blocking PR 1)
+
+- **O1. Source location** (§8.1): repo `apps/fleet-admin/` with the install
+  script, rather than authored only on Hamed's computer. This is the
+  recommendation; confirm.
+- **O2. Build approval cadence:** every new digest needs an owner's step-up
+  approval, Hamed included. The alternative is to auto-approve builds
+  installed by `install.sh` from a `main` commit. Recommended: manual
+  approval, because it is one click per release and keeps a human gate.
+- **O3. Hamed's computer tier:** it must not be a free metal runtime, which
+  sleeps. Confirm it stays on a paid plan.
