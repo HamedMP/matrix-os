@@ -34,25 +34,22 @@ export interface FactoryMachineDeliveryOptions {
   substrates: SubstrateRegistry;
   /** Re-reads the target after a wake so its address is current. */
   loadMachine: (machineId: string) => Promise<FactoryMachineRow | undefined>;
-  /**
-   * Bound by the integrator to `dispatcherForUpstream(upstream, customerVpsProxyDispatcher)`, so a
-   * metal upstream gets its verified TLS transport; global fetch (verified when required) otherwise.
-   */
+  /** The integrator binds `dispatcherForUpstream(upstream, customerVpsProxyDispatcher)`; global fetch otherwise. */
   fetchUpstream?: (url: string, init: RequestInit, upstream: RuntimeUpstream) => Promise<Response>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
 }
 
+const withUpstreamCredentials = (upstream: RuntimeUpstream, init: Record<string, string>): Headers => {
+  const headers = new Headers(init); applyUpstreamCredentials(headers, upstream); return headers; }; // metal ingress auth, VM target
 const unreachable = (): FactoryDeliveryResult => ({ status: 503, body: factoryErrorBody("dispatch_unreachable") });
 
 export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOptions): FactoryMachineDelivery {
   // Callers always pass a deadline; the fallback keeps an unbounded call impossible.
   const fetchUpstream = options.fetchUpstream
-    ?? ((url, init, upstream) => fetch(url, {
-      ...init, signal: init.signal ?? AbortSignal.timeout(FACTORY_LIMITS.relayWakeTimeoutMs),
-      ...(needsVerifiedTransport(upstream) ? { dispatcher: verifiedDispatcher(upstream) } : {}),
-    } as RequestInit));
+    ?? ((url, init, upstream) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(FACTORY_LIMITS.relayWakeTimeoutMs),
+      ...(needsVerifiedTransport(upstream) ? { dispatcher: verifiedDispatcher(upstream) } : {}) } as RequestInit));
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? ((message: string) => console.warn(`[platform-factory] ${message}`));
@@ -80,25 +77,15 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
     }
   }
 
-  /** Counts bytes as they arrive and cancels the stream once it passes the cap, whatever Content-Length says. */
   async function readCapped(response: Response): Promise<{ ok: true; text: string } | { ok: false }> {
     if (Number(response.headers.get("content-length") ?? "0") > MAX_RESPONSE_BYTES) {
       await response.body?.cancel();
       return { ok: false };
     }
-    if (!response.body) return { ok: true, text: "" };
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        return { ok: false };
-      }
-      chunks.push(value);
+    const reader = response.body?.getReader(), chunks: Uint8Array[] = []; // counted as it streams: chunked bodies lack Content-Length
+    for (let next = await reader?.read(), total = 0; reader && next && !next.done; next = await reader.read()) {
+      if ((total += next.value.byteLength) > MAX_RESPONSE_BYTES) { await reader.cancel(); return { ok: false }; }
+      chunks.push(next.value);
     }
     return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
   }
@@ -130,24 +117,20 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
       const envelope = signFactoryEnvelope({
         targetMachineId: target.machineId, originSlot: deliverOptions.originSlot, type: message.type, body, secret: relaySecret, now: now(),
       });
-      const { upstream } = resolution;
-      const headers = new Headers({
-        host: "app.matrix-os.com",
-        authorization: `Bearer ${upstreamBearerForMachine(target, options.platformSecret)}`,
-        "content-type": "application/json",
-        [FACTORY_ENVELOPE_HEADER]: encodeFactoryEnvelopeHeader(envelope),
-      });
-      // Metal ingress auth and VM target; nothing for a plain VPS upstream.
-      applyUpstreamCredentials(headers, upstream);
       let response: Response;
       try {
-        response = await fetchUpstream(upstream.url, {
+        response = await fetchUpstream(resolution.upstream.url, {
           method: "POST",
-          headers,
+          headers: withUpstreamCredentials(resolution.upstream, {
+            host: "app.matrix-os.com",
+            authorization: `Bearer ${upstreamBearerForMachine(target, options.platformSecret)}`,
+            "content-type": "application/json",
+            [FACTORY_ENVELOPE_HEADER]: encodeFactoryEnvelopeHeader(envelope),
+          }),
           body,
           redirect: "error",
           signal: AbortSignal.timeout(Math.max(1_000, deadline - now())),
-        }, upstream);
+        }, resolution.upstream);
       } catch (error: unknown) {
         log(`delivery of ${message.type} to ${target.machineId} failed: ${error instanceof Error ? error.name : "unknown"}`);
         return unreachable();
