@@ -169,7 +169,7 @@ describe("signed delivery", () => {
     const target = (await getFactoryMachineById(db, ADA.machineId))!;
     expect(await delivery.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary" })).toMatchObject({ status: 503 });
     expect(await delivery.deliver(target, STAGE_DISPATCH as never, { originSlot: "primary", wake: true })).toEqual({ status: 202 });
-    expect(fetchUpstream).toHaveBeenCalledWith("https://203.0.113.20:443/api/internal/factory/deliver", expect.anything());
+    expect(fetchUpstream).toHaveBeenCalledWith("https://203.0.113.20:443/api/internal/factory/deliver", expect.anything(), expect.objectContaining({ url: "https://203.0.113.20:443/api/internal/factory/deliver" }));
 
     const failing = createFactoryMachineDelivery({
       platformSecret: SECRET, loadMachine: (id) => getFactoryMachineById(db, id), fetchUpstream,

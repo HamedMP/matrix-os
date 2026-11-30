@@ -1,5 +1,5 @@
 import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FactoryRelayMessage } from "@matrix-os/contracts/factory";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapFactoryDatabase, type FactoryDatabase } from "../../../../packages/gateway/src/factory/store/database.js";
@@ -47,6 +47,25 @@ describe("runner outbox", () => {
       expect(delivered.map((message) => message.type === "stage.event" ? [message.seq, message.event.kind] : null)).toEqual([[1, "accepted"], [2, "started"]]);
       expect(await store.outboxCount()).toBe(0);
       expect(backoffMs(20)).toBe(10 * 60_000);
+    } finally {
+      await inbox.close();
+    }
+  });
+
+  // Fault detected: the final status committed before its event, so a failed append left an ended row whose result never left.
+  it("ends a stage run and queues its terminal event together", async () => {
+    const inbox = createFactoryInbox({ store, now: () => now, flushMs: 60_000, log: () => undefined, relay: { send: async () => ({ status: 503 }) } });
+    try {
+      await inbox.receive(dispatchMessage(), { slot: "primary" });
+      const append = vi.spyOn(FactoryRepository.prototype, "outboxAppend").mockRejectedValueOnce(new Error("database went away"));
+      await expect(inbox.end("stg_implement001", ["received", "running"], "finished", { kind: "finished", result: { summary: "ok", testsRun: [] } })).rejects.toThrow();
+      append.mockRestore();
+      expect(await inbox.isOpen("stg_implement001")).toBe(true);
+      expect(await inbox.end("stg_implement001", ["received", "running"], "finished", { kind: "finished", result: { summary: "ok", testsRun: [] } })).toBe(true);
+      expect(await inbox.isOpen("stg_implement001")).toBe(false);
+      expect(await store.outboxCount()).toBe(1);
+      expect(await inbox.end("stg_implement001", ["received", "running"], "failed", { kind: "failed", code: "cancelled", retryable: false })).toBe(false);
+      expect(await store.outboxCount()).toBe(1);
     } finally {
       await inbox.close();
     }

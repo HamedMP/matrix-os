@@ -93,6 +93,29 @@ describe("factory usage", () => {
       await db.insertInto("ai_usage_observations").values({ owner_id: "other", source_id: "src", event_id: "x", event: JSON.stringify(event("x", "2026-11-29T10:00:40.000Z")) }).execute();
     });
     afterEach(async () => { await db.destroy(); });
+    // Fault detected: Codex response and cumulative records covering the same tokens were both charged to the stage.
+    it("removes the overlap between Codex response and cumulative records like the usage history", async () => {
+      const codex = (id: string, timestamp: string, sourceKind: "response" | "cumulative", tokens: { input: number; output: number }) => ({
+        ...event(id, timestamp, { session: "cx", agent: "codex", model: "gpt-5", input: tokens.input, cachedInput: 0, cacheWrite: 0, cacheWrite5m: 0, output: tokens.output }),
+        sourceKind, cumulative: { input: tokens.input, cached: 0, output: tokens.output },
+      });
+      const rows = [
+        codex("cx-response", "2026-11-29T10:00:40.000Z", "response", { input: 500, output: 50 }),
+        codex("cx-cumulative", "2026-11-29T10:00:41.000Z", "cumulative", { input: 500, output: 50 }),
+      ];
+      for (const row of rows) {
+        await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "src", event_id: row.id, event: JSON.stringify(row) }).execute();
+      }
+      const charged = await new UsageHistoryRepository(db).withSnapshot(async (repo) => {
+        const seen: UsageEvent[] = [];
+        await repo.visitEvents("owner", (visited) => { if (visited.agent === "codex") seen.push(visited); });
+        return seen;
+      });
+      const source = createUsageHistoryWindow({ db, ownerId: "owner" });
+      const windowed = (await source.between(new Date("2026-11-29T10:00:00Z"), new Date("2026-11-29T10:05:00Z"))).filter((row) => row.agent === "codex");
+      expect(summarizeUsage(windowed, "api_equivalent").inputTokens).toBe(summarizeUsage(charged, "api_equivalent").inputTokens);
+      expect(summarizeUsage(windowed, "api_equivalent").outputTokens).toBe(50);
+    });
     it("charges a stage the usage inside its window and reports deltas", async () => {
       const source = createUsageHistoryWindow({ db, ownerId: "owner" });
       expect((await source.between(new Date("2026-11-29T10:00:00Z"), new Date("2026-11-29T10:05:00Z"))).map((row) => row.id).sort()).toEqual(["in1", "in2"]);

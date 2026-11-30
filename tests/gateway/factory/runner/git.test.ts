@@ -10,6 +10,19 @@ describe("factory git", () => {
   let fx: Awaited<ReturnType<typeof createBareRemote>>;
   beforeEach(async () => { fx = await createBareRemote(); });
   afterEach(async () => { await fx.destroy(); });
+  // Fault detected: `c/b__app` held `projects/b__app`, and `b/app` reused that clone as its fallback folder.
+  it("never reuses a fallback clone folder that belongs to another repo", async () => {
+    const origins = new Map([
+      [join(fx.home, "projects", "app"), "https://github.com/a/app.git"],
+      [join(fx.home, "projects", "b__app"), "https://github.com/c/b__app.git"],
+    ]);
+    for (const path of origins.keys()) await mkdir(path, { recursive: true });
+    const runGit: GitRunner = async (_args, { cwd }) => ({ stdout: origins.get(cwd) ?? "", stderr: "" });
+    const factoryGit = createFactoryGit({ homePath: fx.home, runGit });
+    expect(await factoryGit.clonePath("a/app")).toBe(join(fx.home, "projects", "app"));
+    expect(await factoryGit.clonePath("c/b__app")).toBe(join(fx.home, "projects", "b__app"));
+    await expect(factoryGit.clonePath("b/app")).rejects.toMatchObject({ name: "FactoryGitError" });
+  });
   it("names branches from the run and a safe slug of the title", () => {
     expect(factoryBranchName(RUN, "Fix login: `$(rm -rf /)` & more!")).toBe("factory/run_abcdef123456-fix-login-rm-rf-more");
     expect(branchSlug("!!!")).toBe("change");

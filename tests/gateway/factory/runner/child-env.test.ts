@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runChecksCommand } from "../../../../packages/gateway/src/factory/runner/checks.js";
+import { jsonTailBytes, runChecksCommand } from "../../../../packages/gateway/src/factory/runner/checks.js";
 import { stageEnvUnsets, withoutPlatformCredentials } from "../../../../packages/gateway/src/factory/runner/child-env.js";
 import { buildStageCommand } from "../../../../packages/gateway/src/factory/runner/harness-commands.js";
 import { createFactoryGit, type GitRunner } from "../../../../packages/gateway/src/factory/runner/git.js";
@@ -60,5 +60,14 @@ describe("factory child environments", () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("checks result tail", () => {
+  // Fault detected: a tail of quotes and newlines doubled under JSON escaping, so the relay rejected the finished event.
+  it("keeps the tail within its byte budget after JSON escaping", () => {
+    const tail = jsonTailBytes(`${"\"\n".repeat(20_000)}last line`, 24 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(tail))).toBeLessThanOrEqual(24 * 1024);
+    expect(tail.endsWith("last line")).toBe(true);
   });
 });
