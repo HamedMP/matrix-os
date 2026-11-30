@@ -27,11 +27,15 @@ export async function requestEmployeeStatus(ctx: CoordinatorContext, row: Employ
 }
 
 const PROBE_CONCURRENCY = 4;
-/** Probe every remote employee still provisioning, a few at a time; one failure never stops the others. */
+const PROBE_PAGE = 200;
+/** Probe every remote employee still provisioning, page by page, a few at a time; one failure never stops the others. */
 export async function probeProvisioningEmployees(ctx: CoordinatorContext, apply: ApplyEmployeeStatus): Promise<void> {
-  const queue = (await ctx.store.listEmployees()).filter((row) => !row.local && !row.retired_at && row.status === "provisioning");
-  const worker = async () => {
-    for (let row = queue.shift(); row; row = queue.shift()) await requestEmployeeStatus(ctx, row, apply).catch((error: unknown) => ctx.log("employee status probe failed", error));
-  };
-  await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, queue.length) }, worker));
+  for (let page = await ctx.store.listProvisioningEmployees("", PROBE_PAGE); page.length > 0;) {
+    const queue = [...page];
+    const worker = async () => {
+      for (let row = queue.shift(); row; row = queue.shift()) await requestEmployeeStatus(ctx, row, apply).catch((error: unknown) => ctx.log("employee status probe failed", error));
+    };
+    await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, queue.length) }, worker));
+    page = page.length < PROBE_PAGE ? [] : await ctx.store.listProvisioningEmployees(page[page.length - 1]!.id, PROBE_PAGE);
+  }
 }

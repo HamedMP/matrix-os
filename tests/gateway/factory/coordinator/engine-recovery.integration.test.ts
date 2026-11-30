@@ -40,7 +40,6 @@ describe("stage engine recovery (default factory)", () => {
     await fx.hire("emp_engineer01", "slot-eng", ["engineer"]);
     await fx.hire("emp_reviewer01", "slot-rev", ["reviewer"]);
   });
-
   // Fault: a crash between creating the dispatched stage run and sending it left no retry deadline, stranding the run.
   it("keeps a retry deadline on a fresh dispatch so a crash before the send is resent", async () => {
     fx.relay.reply = (_slot, message) => {
@@ -60,7 +59,6 @@ describe("stage engine recovery (default factory)", () => {
     expect(fx.lastDispatch().stageRunId).toBe(stranded.id);
     expect((await fx.store.getStageRun(stranded.id))!.next_attempt_at).toBeNull();
   });
-
   // Fault: a queued stage handed to an employee had the same gap before its send.
   it("keeps a retry deadline when a queued stage is dispatched", async () => {
     await fx.store.setEmployeeStatus("emp_engineer01", { status: "unreachable" });
@@ -76,7 +74,6 @@ describe("stage engine recovery (default factory)", () => {
     expect(stage.status).toBe("dispatched");
     expect(stage.next_attempt_at).not.toBeNull();
   });
-
   // Fault: an accepted `ask` committed its seq, then failed to create the question; the resend was dropped as a duplicate.
   it("rolls an ask back when its question cannot be saved, so the resend creates it", async () => {
     const run = await startRun();
@@ -101,7 +98,6 @@ describe("stage engine recovery (default factory)", () => {
     expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
     expect((await fx.store.getRun(run.id))!.status).toBe("waiting_human");
   });
-
   // Fault: a stage reply dropped its replyTo, so an answer to a GitHub comment never went back to GitHub.
   it("passes a stage reply's replyTo to the thread port", async () => {
     const stage = await activeStage((await startRun()).id);
@@ -112,7 +108,6 @@ describe("stage engine recovery (default factory)", () => {
     await fx.emit(stage.id, { kind: "reply", body: "Fixed the login page.", replyTo });
     expect(post).toHaveBeenCalledWith(expect.any(String), "Fixed the login page.", expect.objectContaining({ replyToMessageId: replyTo }));
   });
-
   // Fault: an answer sent while the employee computer was unreachable was lost for good.
   it("redelivers an answer that did not reach the employee", async () => {
     const run = await startRun();
@@ -135,7 +130,6 @@ describe("stage engine recovery (default factory)", () => {
     expect((await fx.store.getStageRun(stage.id))!.status).toBe("running");
     expect((await fx.store.getRun(run.id))!.status).toBe("running");
   });
-
   // Fault: a question left open by /pause expired later and cancelled the stage /resume started.
   it("does not let a cancelled stage's question cancel the resumed stage", async () => {
     const run = await startRun();
@@ -155,7 +149,6 @@ describe("stage engine recovery (default factory)", () => {
     expect(current.status).toBe("running");
     expect(current.failure_code).toBeNull();
   });
-
   // Fault: 500 older assigned cards hid a newer todo card from the claim pass.
   it("lists claimable cards before applying the card cap", async () => {
     for (let index = 0; index < 501; index += 1) {
@@ -169,7 +162,6 @@ describe("stage engine recovery (default factory)", () => {
     const cards = await fx.board.listAssignedCards("proj_demo", ["factory:matrix-os"]);
     expect(cards.map((card) => card.id)).toContain("task_new");
   });
-
   // Fault: rework read the oldest comments page, so the latest instructions on a busy card were missing.
   it("returns the newest card comments", async () => {
     await fx.card("task_talk");
@@ -180,7 +172,6 @@ describe("stage engine recovery (default factory)", () => {
     const comments = await fx.board.recentComments("task_talk", 10);
     expect(comments.map((comment) => comment.body)).toEqual(Array.from({ length: 10 }, (_, index) => `comment ${12 - index}`));
   });
-
   // Fault: a PR merged during review ended the run while its employee kept working.
   it("cancels the active stage when the PR is merged or closed mid-run", async () => {
     const run = await startRun();
@@ -200,7 +191,6 @@ describe("stage engine recovery (default factory)", () => {
     expect((await fx.store.getStageRun(review.id))!.status).toBe("cancelled");
     expect(fx.relay.ofType("stage.cancel").map((message) => message.stageRunId)).toContain(review.id);
   });
-
   // Fault: resuming a run paused at its ship gate re-ran the last worker stage.
   it("restores the ship gate when a run paused there resumes", async () => {
     const run = await startRun();
