@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, opendir, readlink, rename, rm, symlink, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { z } from "zod/v4";
 import { FREE_UPGRADE_DATA_LIMIT, FREE_UPGRADE_MAX_OBJECTS } from "@matrix-os/contracts/free-upgrade-transfer";
 import { resolveWithinPrefix } from "../sync/path-validation.js";
@@ -134,7 +132,14 @@ export async function replaceOwnerFile(
   const temp = access(fd, `.matrix-move-${randomUUID()}`);
   const file = await open(temp, "wx", 0o600);
   try {
-    await pipeline(Readable.from(contents), file.createWriteStream({ autoClose: false }), { signal });
+    for await (const chunk of contents) {
+      for (let offset = 0; offset < chunk.length;) {
+        signal.throwIfAborted();
+        const { bytesWritten } = await file.write(chunk, offset, chunk.length - offset);
+        if (bytesWritten === 0) throw new Error("upgrade_file_write_incomplete");
+        offset += bytesWritten;
+      }
+    }
     await file.chmod(mode);
     await file.sync();
     await rename(temp, access(fd, name));
@@ -164,21 +169,41 @@ export async function restoreHome(
     const prior = priorByPath.get(entry.path);
     await inOwnerDirectory(root, entry.path, true, async (fd, name) => {
       const file = access(fd, name);
-      if (prior && prior.type !== entry.type) await rm(file, { force: true, recursive: prior.type === "directory" });
+      const current = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      const currentType = current?.isDirectory() ? "directory" : current?.isSymbolicLink() ? "link" : current?.isFile() ? "file" : null;
+      if (current && currentType !== entry.type) await rm(file, { force: true, recursive: current.isDirectory() });
       if (entry.type === "directory") {
         await mkdir(file, { mode: entry.mode | 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "EEXIST") throw error;
         });
         const child = await open(file, DIR_FLAGS);
-        await child.close();
+        try {
+          await child.chmod(entry.mode | 0o700);
+        } finally {
+          await child.close();
+        }
       } else if (entry.type === "link") {
         if (!validLink(root, entry.path, entry.destination)) throw new Error("unsafe_upgrade_symlink");
         await rm(file, { force: true });
         await symlink(entry.destination, file);
       } else {
-        const identical = prior?.type === "file" && prior.mode === entry.mode
+        const identical = currentType === "file" && prior?.type === "file" && prior.mode === entry.mode
           && JSON.stringify(prior.parts) === JSON.stringify(entry.parts);
         if (!identical) await replaceOwnerFile(fd, name, store.read(entry.parts, FREE_UPGRADE_DATA_LIMIT), entry.mode, signal);
+      }
+    });
+  }
+  for (const entry of [...next].reverse()) {
+    if (entry.type !== "directory") continue;
+    await inOwnerDirectory(root, entry.path, false, async (fd, name) => {
+      const directory = await open(access(fd, name), DIR_FLAGS);
+      try {
+        await directory.chmod(entry.mode);
+      } finally {
+        await directory.close();
       }
     });
   }
@@ -191,7 +216,11 @@ export async function verifyHome(root: string, entries: HomeEntry[], signal: Abo
       const file = access(fd, name);
       if (entry.type === "directory") {
         const handle = await open(file, DIR_FLAGS);
-        await handle.close();
+        try {
+          if (((await handle.stat()).mode & 0o777) !== entry.mode) throw new Error("upgrade_directory_mismatch");
+        } finally {
+          await handle.close();
+        }
       } else if (entry.type === "link") {
         if (await readlink(file) !== entry.destination) throw new Error("upgrade_symlink_mismatch");
       } else {
@@ -202,9 +231,14 @@ export async function verifyHome(root: string, entries: HomeEntry[], signal: Abo
           if (!stats.isFile() || stats.size !== size || (stats.mode & 0o777) !== entry.mode) throw new Error("upgrade_file_mismatch");
           for (const part of entry.parts) {
             signal.throwIfAborted();
-            const check = await handle.read(Buffer.alloc(part.size), 0, part.size, null);
-            if (check.bytesRead !== part.size) throw new Error("upgrade_file_truncated");
-            if (digest(check.buffer) !== part.hash) throw new Error("upgrade_file_hash_mismatch");
+            const bytes = Buffer.alloc(part.size);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const check = await handle.read(bytes, offset, bytes.length - offset, null);
+              if (check.bytesRead === 0) throw new Error("upgrade_file_truncated");
+              offset += check.bytesRead;
+            }
+            if (digest(bytes) !== part.hash) throw new Error("upgrade_file_hash_mismatch");
           }
         } finally {
           await handle.close();

@@ -222,6 +222,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
     logBestEffortFailure("Channel startup failed", err);
   });
   started.then(() => {
+    if (options.paused) return;
     channelManager.replay().catch((err: unknown) => {
       logBestEffortFailure("Failed to replay queued channel messages", err);
     });
