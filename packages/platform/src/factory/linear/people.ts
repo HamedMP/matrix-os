@@ -11,6 +11,9 @@
  * `unknown` until a later load fills the cache. A listing answers within
  * `LINEAR_PEOPLE_LISTING_DEADLINE_MS` (under the gateway's 10 s request
  * timeout): lookups still running then answer `unknown` and only fill the cache.
+ * The owner's manual lookup (token refresh plus user query) answers within
+ * `LINEAR_PEOPLE_LOOKUP_DEADLINE_MS`, also under that timeout: past it the
+ * answer is `unavailable` and a late result only fills the cache for a retry.
  */
 import type { LinearAgentApi } from "./api.js";
 import type { FactoryLinearRepository, LinearInstallationRow } from "./repository.js";
@@ -20,6 +23,7 @@ export const LINEAR_PEOPLE_CACHE_MAX = 512;
 export const LINEAR_PEOPLE_CACHE_TTL_MS = 10 * 60 * 1000;
 export const LINEAR_PEOPLE_LOOKUPS_PER_LISTING = 40;
 export const LINEAR_PEOPLE_LISTING_DEADLINE_MS = 5_000;
+export const LINEAR_PEOPLE_LOOKUP_DEADLINE_MS = 7_000;
 const CONCURRENCY = 4;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
@@ -47,8 +51,11 @@ export function createLinearPeople(options: {
   log?: (message: string) => void;
   /** Shared deadline for one `statusFor` listing (tests shorten it). */
   listingDeadlineMs?: number;
+  /** Deadline for one manual `lookup`, refresh and query together (tests shorten it). */
+  lookupDeadlineMs?: number;
 }): LinearPeople {
   const listingDeadlineMs = options.listingDeadlineMs ?? LINEAR_PEOPLE_LISTING_DEADLINE_MS;
+  const lookupDeadlineMs = options.lookupDeadlineMs ?? LINEAR_PEOPLE_LOOKUP_DEADLINE_MS;
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string) => console.warn(`[factory-linear] ${message}`));
   const cache = new Map<string, { user: Found; expiresAt: number }>();
@@ -133,12 +140,24 @@ export function createLinearPeople(options: {
       if (!email) return { kind: "not_found" };
       const installation = await installationOf(ownerId);
       if (!installation) return { kind: "not_connected" };
+      const lookupTimedOut = Symbol("lookupTimedOut");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<typeof lookupTimedOut>((resolve) => { timer = setTimeout(() => resolve(lookupTimedOut), lookupDeadlineMs); });
+      // A lookup still running at the deadline keeps going and fills the cache for the owner's retry.
+      const running = find(installation, email);
       try {
-        const user = await find(installation, email);
+        const user = await Promise.race([running, deadline]);
+        if (user === lookupTimedOut) {
+          running.catch((error: unknown) => log(`late manual Linear lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`));
+          log("manual Linear lookup timed out");
+          return { kind: "unavailable" };
+        }
         return user ? { kind: "found", organizationId: installation.organization_id, linearUserId: user.id, displayName: user.name } : { kind: "not_found" };
       } catch (error) {
         log(`manual Linear lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
         return { kind: "unavailable" };
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

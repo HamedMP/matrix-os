@@ -4,12 +4,17 @@ import type { LinearInstallationRow } from "../../../../packages/platform/src/fa
 
 const INSTALLATION = { organization_id: "org-1", owner_id: "user_owner" } as unknown as LinearInstallationRow;
 
-function people(userForEmail: (input: { email: string }) => Promise<{ id: string; name: string } | null>, listingDeadlineMs: number) {
+function people(
+  userForEmail: (input: { email: string }) => Promise<{ id: string; name: string } | null>,
+  listingDeadlineMs: number,
+  extra: { lookupDeadlineMs?: number; accessToken?: () => Promise<string> } = {},
+) {
   return createLinearPeople({
     api: { userForEmail: ({ email }) => userForEmail({ email }) },
-    tokens: { accessToken: async () => "tok" } as never,
+    tokens: { accessToken: extra.accessToken ?? (async () => "tok") } as never,
     repository: { listOwnerInstallations: async () => [INSTALLATION] },
     listingDeadlineMs,
+    lookupDeadlineMs: extra.lookupDeadlineMs,
     log: () => undefined,
   });
 }
@@ -50,5 +55,29 @@ describe("createLinearPeople listing deadline", () => {
     const again = await late.statusFor("user_owner", [{ actorId: "user_late", email: "late@example.com" }]);
     expect(again.get("user_late")).toEqual({ status: "matched", displayName: "Late" });
     expect(lookups).toBe(1);
+  });
+});
+
+describe("createLinearPeople manual lookup deadline", () => {
+  // Fault detected: a token refresh plus a user query (each with its own 10 s timeout) ran past the gateway's
+  // 10 s budget for the whole manual link, so the gateway gave up while the platform was still waiting.
+  it("answers unavailable at its own deadline even when the refresh and the query are each slow but succeed", async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const slow = people(async () => { await wait(40); return { id: "lin-1", name: "Ada" }; }, 1000, {
+      lookupDeadlineMs: 50,
+      accessToken: async () => { await wait(40); return "tok"; },
+    });
+    const started = Date.now();
+    expect(await slow.lookup("user_owner", "ada@example.com")).toEqual({ kind: "unavailable" });
+    expect(Date.now() - started).toBeLessThan(80);
+    // The late answer still fills the cache, so the owner's retry answers at once.
+    await wait(60);
+    expect((await slow.statusFor("user_owner", [{ actorId: "user_ada", email: "ada@example.com" }])).get("user_ada"))
+      .toEqual({ status: "matched", displayName: "Ada" });
+  });
+
+  it("keeps the default manual lookup budget under the gateway's 10 s request timeout", async () => {
+    const { LINEAR_PEOPLE_LOOKUP_DEADLINE_MS } = await import("../../../../packages/platform/src/factory/linear/people.js");
+    expect(LINEAR_PEOPLE_LOOKUP_DEADLINE_MS).toBeLessThan(10_000);
   });
 });
