@@ -99,6 +99,8 @@ export interface FactoryMessageOptions {
   questionId?: string | null;
   /** Dedupe key; defaults to a fresh id. */
   sourceId?: string;
+  /** The message this answers ("reply where it was written"). */
+  replyToMessageId?: string | null;
 }
 
 export interface FactoryIncomingMessage {
