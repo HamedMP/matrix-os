@@ -1,13 +1,12 @@
 /**
- * Relay through the platform (`POST /internal/factory/relay`) with this
- * computer's runtime token and identity headers. The platform's own deadline
- * (15 s, 60 s when waking the target) plus a margin, so this side never times
- * out while the platform is still delivering. Network failures and timeouts come back as a 503
- * `dispatch_unreachable` result, never as throws; bodies are never logged.
+ * Relay through the platform (`POST /internal/factory/relay`) with this computer's runtime token and identity headers,
+ * timing out past the platform's own deadline. Network failures and timeouts return a 503 `dispatch_unreachable`
+ * result instead of throwing; bodies are never logged.
  */
 import {
   FACTORY_LIMITS, FACTORY_RUNTIME_HEADERS, PLATFORM_FACTORY_PATHS, factoryErrorBody, type FactoryRelayMessage,
 } from "@matrix-os/contracts/factory";
+import { readBoundedBody } from "../../collaboration/scope-runtime-broker.js";
 import type { FactoryRelay, FactoryRelayResult, FactoryRelaySendOptions } from "./types.js";
 
 export interface PlatformFactoryRelayOptions {
@@ -57,12 +56,12 @@ export function createPlatformFactoryRelay(options: PlatformFactoryRelayOptions)
       }
       let text: string;
       try {
-        text = await response.text();
+        text = await readBoundedBody(response, MAX_RESPONSE_BYTES); // counts bytes and cancels the stream past the cap
       } catch (error) {
         log(`relay response for ${message.type} could not be read: ${error instanceof Error ? error.name : "unknown"}`);
+        if (error instanceof RangeError) return { status: 502, body: factoryErrorBody("internal_error") };
         return { status: 503, body: factoryErrorBody("dispatch_unreachable") };
       }
-      if (text.length > MAX_RESPONSE_BYTES) return { status: 502, body: factoryErrorBody("internal_error") };
       let parsed: unknown;
       try {
         parsed = text ? JSON.parse(text) : undefined;
