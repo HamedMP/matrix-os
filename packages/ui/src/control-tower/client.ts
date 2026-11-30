@@ -125,7 +125,8 @@ export interface ControlTowerClient {
   getFile(kind: FactoryFileKind, id: string, version?: number): Promise<FactoryFileDetail>;
   listVersions(kind: FactoryFileKind, id: string): Promise<readonly FileVersionSummary[]>;
   diff(kind: FactoryFileKind, id: string, a: number, b: number): Promise<FileDiff>;
-  restore(kind: FactoryFileKind, id: string, version: number): Promise<{ version: number; summary: FactoryFileSummary }>;
+  /** `baseVersion` is the latest version the owner saw; a newer save makes the restore fail with revision_conflict. */
+  restore(kind: FactoryFileKind, id: string, version: number, baseVersion?: number): Promise<{ version: number; summary: FactoryFileSummary }>;
   /** Local test mode, owner only: save the development GitHub token. Nothing about the token comes back. */
   saveDevGithubToken(token: string): Promise<void>;
   /** Returns an unsubscribe function. */

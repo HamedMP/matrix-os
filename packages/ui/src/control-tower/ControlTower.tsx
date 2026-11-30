@@ -80,12 +80,14 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
   const owner = status.role === "owner";
   const tabs = CONTROL_TOWER_TABS.filter((tab) => owner || !OWNER_TABS.has(tab.id));
   const tab = tabs.some((candidate) => candidate.id === selection.tab) ? selection.tab : "runs";
-  const factoryId = selection.factoryId ?? factories[0]?.id ?? runs[0]?.factoryId ?? null;
+  // With several factories the picker chooses one (or all, with no New task target); otherwise the only one is used.
+  const factoryId = selection.factoryId ?? (factories.length > 1 ? null : factories[0]?.id ?? runs[0]?.factoryId ?? null);
   const factoryName = factories.find((file) => file.id === factoryId)?.name ?? factoryId;
   const noFactory = owner && factories.length === 0;
 
   return <div className="relative flex min-h-0 flex-1 flex-col" style={{ isolation: "isolate" }} data-slot="control-tower">
-    <ControlTowerHeader factoryName={factoryName} owner={owner} metrics={metrics} integrations={status.integrations} onConnect={onConnect}
+    <ControlTowerHeader factoryName={factoryName} factories={factories} factoryId={selection.factoryId}
+      onSelectFactory={(id) => select({ factoryId: id, runId: null })} owner={owner} metrics={metrics} integrations={status.integrations} onConnect={onConnect}
       onNewTask={factoryId ? () => setDialog("task") : undefined} onHire={() => setDialog("hire")} />
     {owner && status.localSetup && !status.localSetup.githubToken
       ? <DevGithubTokenNotice onSave={async (token) => Boolean(await tower.run(async () => {

@@ -73,8 +73,10 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
       setError(controlTowerErrorText(failure));
     }
   };
+  // The base is the version the owner sees; after a refusal (a newer save) the history reloads to show it.
   const restore = async (version: number) => {
-    if (await runAction(() => client.restore(file.kind, file.id, version))) void load();
+    await runAction(() => client.restore(file.kind, file.id, version, file.version));
+    void load();
   };
 
   return <section aria-label={`${KIND_LABEL[file.kind]} ${file.id}`} className="flex min-w-0 flex-col gap-3 rounded-2xl border p-4" style={panelStyle}>
@@ -98,7 +100,7 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
           <span className="ml-auto flex gap-1.5">
             {version.parentVersion !== null ? <button type="button" className={secondaryButtonClass}
               onClick={() => void showDiff(version.parentVersion!, version.version)}>Diff v{version.parentVersion} → v{version.version}</button> : null}
-            {version.version !== file.version ? <button type="button" className={secondaryButtonClass}
+            {version.version !== file.version || !file.valid ? <button type="button" className={secondaryButtonClass}
               onClick={() => void restore(version.version)}>Restore v{version.version}</button> : null}
           </span>
         </li>)}
