@@ -49,6 +49,25 @@ export interface FactoryDatabase {
     created_at: Timestamp;
     retired_at: NullableTimestamp;
     revision: Counter;
+    title: ColumnType<string | null, string | null | undefined, string | null>;
+    bio: ColumnType<string | null, string | null | undefined, string | null>;
+    signature_style: ColumnType<string, string | undefined, string>;
+    avatar_type: ColumnType<string | null, string | null | undefined, string | null>;
+    avatar_etag: ColumnType<string | null, string | null | undefined, string | null>;
+    avatar_public_url: ColumnType<string | null, string | null | undefined, string | null>;
+  };
+  /** Manual links of a Matrix person to a GitHub login and a Linear user (owner's computer only). */
+  factory_person_links: {
+    user_id: string;
+    github_login: string | null;
+    github_permission: string | null;
+    github_writer: ColumnType<boolean, boolean | undefined, boolean>;
+    github_verified_at: NullableTimestamp;
+    linear_organization_id: string | null;
+    linear_user_id: string | null;
+    linear_display_name: string | null;
+    updated_by: string;
+    updated_at: Timestamp;
   };
   factory_employee_roles: { employee_id: string; role_id: string; role_version: number };
   factory_triggers_seen: { source: string; event_id: string; received_at: Timestamp };
