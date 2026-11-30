@@ -13,9 +13,9 @@
  */
 import { FACTORY_ERROR_COPY } from "@matrix-os/contracts/factory";
 import type { FactoryRepository, MessageRow, ThreadRow } from "../../store/repository.js";
-import type { DeliveryState, ThreadChannelAdapter } from "../../threads/types.js";
+import type { DeliveryState, ReceiveMessageInput, ThreadChannelAdapter } from "../../threads/types.js";
 import type { LinearActivityClient, LinearActivityKind } from "./activity-client.js";
-import { KeyedSerializer, KeyedSerializerSaturatedError, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
+import { KeyedSerializer, KeyedSerializerSaturatedError, replayQueued, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
 
 export type LinearAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks">;
 
@@ -43,6 +43,8 @@ export function createLinearThreadAdapter(deps: {
   store: LinearAdapterStore;
   activities: LinearActivityClient;
   pending: PendingLinearLinks;
+  /** `FactoryThreads.receiveMessage`: replays Linear messages that arrived before the run's thread existed. */
+  receive?: (input: ReceiveMessageInput) => Promise<unknown>;
 }): ThreadChannelAdapter {
   /** One delivery per thread at a time, so two messages never both open a Linear session. */
   const serializer = new KeyedSerializer();
@@ -59,10 +61,10 @@ export function createLinearThreadAdapter(deps: {
   async function linked(threadId: string, given: ThreadRow): Promise<ThreadRow> {
     // Re-read: an earlier delivery may have just bound the link or opened the session.
     const thread = (await deps.store.getThread(threadId)) ?? given;
-    if (thread.linear_organization_id) return thread;
     const pending = await pendingFor(thread);
     if (!pending) return thread;
-    const saved = await deps.store.updateThreadLinks(thread.id, {
+    if (deps.receive) await replayQueued(pending.link, thread.id, deps.receive);
+    const saved = thread.linear_organization_id ? thread : await deps.store.updateThreadLinks(thread.id, {
       linearOrganizationId: pending.link.organizationId, linearIssueId: pending.link.issueIdentifier,
       ...(pending.link.sessionId ? { linearSessionId: pending.link.sessionId } : {}),
     });
