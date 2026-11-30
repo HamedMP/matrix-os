@@ -13,10 +13,10 @@
  * `stage_already_active`, `card_not_eligible`, `not_found`, `payload_too_large`).
  */
 import type { FactoryStoreOptions } from "./base.js";
-import { FactoryRunnerStore } from "./runner-store.js";
+import { FactoryPeopleStore } from "./people-store.js";
 import type { FactoryExecutor } from "./schema.js";
 
-export class FactoryRepository extends FactoryRunnerStore {
+export class FactoryRepository extends FactoryPeopleStore {
   constructor(db: FactoryExecutor, options: FactoryStoreOptions = {}) {
     super(db, options);
   }
@@ -29,7 +29,8 @@ export class FactoryRepository extends FactoryRunnerStore {
 
 export type { FactoryStoreOptions } from "./base.js";
 export { contentSha, toFileVersionSummary, type AppendFileVersionInput, type FileVersionAuthor, type FileVersionRow } from "./files-store.js";
-export type { CreateEmployeeInput, EmployeeRoleRow, EmployeeRow, EmployeeStatusPatch } from "./employees-store.js";
+export type { CreateEmployeeInput, EmployeeIdentityPatch, EmployeeRoleRow, EmployeeRow, EmployeeStatusPatch } from "./employees-store.js";
+export type { GithubLinkInput, LinearLinkInput, PersonLinkRow } from "./people-store.js";
 export {
   CLAIMABLE_CARD_STATUSES, boundedEventData,
   type ClaimRunInput, type ListRunsQuery, type RunEventInput, type RunEventRow, type RunPatch, type RunRow, type UsageDelta,
