@@ -5,7 +5,7 @@
  * only. A new runtime slot of class `factory` on a ≥ 16 GB size class with
  * `claude-code` and `codex`. The owner lock, the idempotency record, the cap
  * (`MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT`, separate from `maxRuntimeSlots`)
- * and the inserts share one transaction.
+ * and the inserts share one transaction, behind the account-deletion admission check.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -17,6 +17,7 @@ import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import {
   insertUserMachine, lockUserMachineProvisioning, type PlatformDB, type UserMachineProvisioningClass,
 } from "../db.js";
+import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from "../account-deletion/admission.js";
 import type { ClerkAuth } from "../clerk-auth.js";
 import { createRegistrationToken } from "../customer-vps-auth.js";
 import type { CustomerVpsConfig } from "../customer-vps-config.js";
@@ -169,7 +170,8 @@ export function createFactoryProvisioningRoutes(deps: FactoryProvisioningDeps): 
       const fresh = { machineId: machineIdFactory(), runtimeSlot: factoryRuntimeSlot(request.employeeName, deps.slotSuffix?.()) };
       let outcome: { duplicate: true; record: { machineId: string; runtimeSlot: string } } | { duplicate: false; jobId: string };
       try {
-        outcome = await deps.db.transaction(async (trx) => {
+        // The deletion admission owner lock and check share this transaction with the inserts.
+        outcome = await withAccountDeletionAdmission(deps.db, owner, async (trx) => {
           await lockUserMachineProvisioning(trx, owner);
           const existing = await findFactoryComputerRequest(trx, owner, request.clientRequestId);
           if (existing) return { duplicate: true as const, record: existing };
@@ -192,6 +194,7 @@ export function createFactoryProvisioningRoutes(deps: FactoryProvisioningDeps): 
         });
       } catch (error: unknown) {
         if (error instanceof FactoryProvisioningError) return c.json(factoryErrorBody(error.code), error.status);
+        if (error instanceof AccountDeletionAdmissionError) return c.json(factoryErrorBody("provisioning_refused"), 409);
         log("hire transaction failed", error);
         return c.json(factoryErrorBody("internal_error"), 500);
       }
