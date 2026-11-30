@@ -13,6 +13,7 @@ export function createStagedUpgradeApp() {
     fence: createExecutionAdmissionFence(),
     idle: () => true,
     onFence: () => undefined,
+    onResume: () => undefined,
     cancelRuns: () => undefined,
   });
   app.get("/health", (c) => c.json({ status: "ok" }));

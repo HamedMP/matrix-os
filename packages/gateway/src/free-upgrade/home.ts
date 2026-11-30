@@ -179,7 +179,7 @@ export async function restoreHome(
     await inOwnerDirectory(root, entry.path, false, (fd, name) =>
       rm(access(fd, name), { force: true, recursive: entry.type === "directory" }),
     ).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
+      if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code ?? "")) throw error;
     });
   }
   const priorByPath = new Map(previous.map(entry => [entry.path, entry]));

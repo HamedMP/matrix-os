@@ -73,6 +73,7 @@ export function createGuestUpgradeControl(options: {
   fence: ExecutionAdmissionFence;
   idle(): boolean;
   onFence(): void;
+  onResume(): void;
   cancelRuns(): void;
 }) {
   const app = new Hono();
@@ -119,6 +120,7 @@ export function createGuestUpgradeControl(options: {
           release?.();
           release = null;
           operationId = null;
+          options.onResume();
         }
         return c.json({ state });
       }

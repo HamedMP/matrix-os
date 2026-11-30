@@ -1222,6 +1222,11 @@ export async function createGateway(config: GatewayConfig) {
   const hostUpgrade = createGuestUpgradeControl({
     fence: executionAdmissionFence, idle: isManagedFeatureRestartIdle,
     onFence: () => { cronService.stop(); proactiveHeartbeat.stop(); closeForFreeUpgrade(clients); },
+    onResume: () => {
+      if (upgradePaused || executionAdmissionFence.blocked) return;
+      cronService.start();
+      proactiveHeartbeat.start();
+    },
     cancelRuns: () => drainReconnectableAbortEntries(reconnectableAbortControllers),
   });
   app.use("*", hostUpgrade.middleware);
