@@ -1,11 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import type { FactoryEmployee, FactoryRun } from "@matrix-os/contracts/factory/client";
 import { ControlTower, controlTowerSelectionKey, type SelectionStorage } from "@matrix-os/ui/control-tower";
 import { createShellControlTowerClient, isEmployeeComputerRoute, openEmployeeComputer, openRunCardChat } from "./shell-control-tower-client";
 
 const SELECTION_KEY = controlTowerSelectionKey("web");
+
+/** Development only: `?ct-demo=1` shows sample data. The import sits behind the build-time NODE_ENV check, so production bundles drop it. */
+const ControlTowerDemo = process.env.NODE_ENV !== "production" ? lazy(() => import("./ControlTowerDemo")) : null;
+
+function demoRequested(): boolean {
+  return ControlTowerDemo !== null && new URLSearchParams(window.location.search).get("ct-demo") === "1";
+}
+const noSubscription = () => () => {};
+/** The server render never shows demo data, so hydration matches; the client reads the flag after. */
+const serverDemo = () => false;
 
 /** localStorage throws in sandboxed or private contexts; selection then lasts for this mount only. */
 function shellSelectionStorage(): SelectionStorage | undefined {
@@ -52,6 +62,14 @@ export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }:
   const openChat = onMainComputer ? onOpenChat : undefined;
   const onOpenCard = onOpenCardChat && onMainComputer ? (run: FactoryRun) => { void openRunCardChat(client, run, onOpenCardChat); } : undefined;
   const [storage] = useState(() => shellSelectionStorage());
+  const demo = useSyncExternalStore(noSubscription, demoRequested, serverDemo);
+  if (demo && ControlTowerDemo) {
+    return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
+      <Suspense fallback={null}>
+        <ControlTowerDemo active={active} onOpenChat={onOpenChat} onOpenComputer={openComputer} onOpenUrl={openExternal} onOpenCard={onOpenCard} />
+      </Suspense>
+    </div>;
+  }
   return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
     <ControlTower client={client} storage={storage} selectionKey={SELECTION_KEY} active={active}
       onOpenChat={openChat} onOpenComputer={openComputer} onOpenUrl={openExternal}

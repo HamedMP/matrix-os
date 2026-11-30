@@ -3,7 +3,6 @@
 import { Wrench } from "lucide-react";
 import { factoryErrorCopy, type FactoryErrorCode } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
-import { tone } from "./style.js";
 
 const SETUP_STEPS: Partial<Record<FactoryErrorCode, readonly string[]>> = {
   factory_unavailable: [
@@ -17,13 +16,15 @@ const SETUP_STEPS: Partial<Record<FactoryErrorCode, readonly string[]>> = {
 /** Shown when the coordinator is not available: fixed copy for the code plus the next steps. */
 export function SetupNotice({ code, onOpenChat }: { code: FactoryErrorCode; onOpenChat?(prompt: string): void }) {
   const steps = SETUP_STEPS[code] ?? [];
-  return <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-14 text-center" data-slot="control-tower-setup">
-    <div className="grid size-11 place-items-center rounded-2xl" style={{ ...tone.secondary, background: "var(--bg-hover, var(--muted))" }} aria-hidden><Wrench size={20} /></div>
-    <p className="text-[15px] font-semibold" style={tone.primary}>{factoryErrorCopy(code)}</p>
-    {steps.length ? <ol className="max-w-[400px] list-decimal pl-5 text-left text-[13px]" style={tone.secondary}>
-      {steps.map((step) => <li key={step}>{step}</li>)}
+  return <div role="status" className="ct-empty" data-slot="control-tower-setup">
+    <div className="ct-empty__icon" aria-hidden><Wrench size={20} /></div>
+    <p className="ct-empty__title">{factoryErrorCopy(code)}</p>
+    {steps.length ? <ol className="ct-section" style={{ gap: 6, maxWidth: 420, textAlign: "left", marginTop: 4 }}>
+      {steps.map((step, index) => <li key={step} style={{ display: "flex", gap: 10 }} className="ct-quiet">
+        <span className="ct-step__mark" aria-hidden>{index + 1}</span>{step}
+      </li>)}
     </ol> : null}
     {code === "factory_unavailable" && onOpenChat
-      ? <Button size="sm" className="mt-2" onClick={() => onOpenChat("Set up a software factory for my project.")}>Open Chat</Button> : null}
+      ? <div className="ct-empty__actions"><Button onClick={() => onOpenChat("Set up a software factory for my project.")}>Open Chat</Button></div> : null}
   </div>;
 }
