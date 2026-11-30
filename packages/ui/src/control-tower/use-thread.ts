@@ -60,7 +60,9 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
       }
       const newest = loaded.at(-1)?.seq;
       if (newest !== undefined) fetchedSeq.current = Math.max(fetchedSeq.current, newest);
-      setMessages((current) => mergeMessages(afterSeq === undefined ? [] : current, loaded));
+      // A full load replaces the list but keeps anything newer that arrived while it ran (a message just sent).
+      const loadedSeq = newest ?? 0;
+      setMessages((current) => mergeMessages(afterSeq === undefined ? current.filter((message) => message.seq > loadedSeq) : current, loaded));
       setPhase("ready");
     } catch (failure: unknown) {
       if (!alive.current) return;
