@@ -10,23 +10,27 @@ function ownerHolds(db: PlatformDB, owner: string) {
   return db.executor.selectFrom('free_upgrades')
     .innerJoin('upgrade_holds', 'upgrade_holds.upgrade_id', 'free_upgrades.id')
     .where('free_upgrades.clerk_user_id', '=', owner)
-    .where('free_upgrades.state', '<>', 'abandoned');
+    .where('free_upgrades.state', 'not in', ['abandoned', 'source_retired']);
 }
 
 export async function getFreeUpgradeStatus(db: PlatformDB, owner: string, now: Date): Promise<UpgradeStatus> {
   await db.ready;
-  const active = await ownerHolds(db, owner)
-    .where((eb) => eb.or([
-      eb('free_upgrades.state', '<>', 'held'),
-      eb('upgrade_holds.expires_at', '>', now.toISOString()),
-    ]))
-    .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout'])
+  const latest = await db.executor.selectFrom('free_upgrades')
+    .leftJoin('upgrade_holds', 'upgrade_holds.upgrade_id', 'free_upgrades.id')
+    .where('free_upgrades.clerk_user_id', '=', owner)
+    .orderBy('free_upgrades.created_at', 'desc')
+    .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout',
+      'free_upgrades.failed_at', 'upgrade_holds.expires_at'])
     .executeTakeFirst();
-  if (!active) return { status: 'idle' };
-  return {
-    status: active.state === 'paid' ? 'moving' : active.stripe_checkout ? 'confirming_payment' : 'awaiting_payment',
-    planSlug: active.quote.planSlug,
-  };
+  if (!latest) return { status: 'idle' };
+  const { state, quote: { planSlug } } = latest;
+  if (state === 'verified' || state === 'source_retired') return { status: 'complete', planSlug };
+  if (state === 'abandoned') return latest.failed_at ? { status: 'failed', planSlug } : { status: 'idle' };
+  if (state === 'held' && (!latest.expires_at || latest.expires_at <= now.toISOString())) return { status: 'idle' };
+  if (state === 'held' || state === 'checkout_pending') {
+    return { status: latest.stripe_checkout ? 'confirming_payment' : 'awaiting_payment', planSlug };
+  }
+  return { status: 'moving', planSlug };
 }
 
 async function releaseQuote(db: PlatformDB, quote: { id: string; generation: number }): Promise<void> {
@@ -51,7 +55,7 @@ function matchQuote(
   existing: NonNullable<Awaited<ReturnType<typeof existingQuote>>>, requested: FreeUpgradeQuote['quote'],
 ): HoldResult {
   const sameSelection = existing.quote.planSlug === requested.planSlug && existing.quote.regionSlug === requested.regionSlug;
-  if (existing.state === 'paid' || !sameSelection) return { outcome: 'checkout_pending' };
+  if ((existing.state !== 'held' && existing.state !== 'checkout_pending') || !sameSelection) return { outcome: 'checkout_pending' };
   return { outcome: 'existing', hold: { upgradeId: existing.id, expiresAt: existing.expires_at, quote: existing.quote } };
 }
 

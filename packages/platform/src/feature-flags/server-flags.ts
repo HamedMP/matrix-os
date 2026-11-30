@@ -23,6 +23,7 @@ export const PLATFORM_FEATURE_FLAGS = {
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
   freeTierEnabled: 'free-tier-enabled',
+  freeUpgradeEnabled: 'free-upgrade-enabled',
   /** Gates the idle sleeper's suspends; scheduled wakes keep running (ENG-520 P6). */
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */

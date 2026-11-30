@@ -1,9 +1,11 @@
+import { describeFreeUpgrade } from "@matrix-os/contracts";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 import { ActivityIndicator, Alert, Linking } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
+import { FreeUpgradeWebRows } from "@/components/settings/FreeUpgradeWebRows";
 import { Icon } from "@/components/ui";
 import { useSettingsBilling } from "@/lib/queries/use-settings-billing";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
@@ -19,8 +21,9 @@ const PLAN_NAMES: Record<string, string> = {
 
 export default function BillingSettingsScreen() {
   const { theme } = useUnistyles();
-  const { billing, isPending, isError, openPortal, isOpeningPortal } = useSettingsBilling();
+  const { billing, upgrade, isPending, isError, openPortal, isOpeningPortal } = useSettingsBilling();
   const entitlement = billing?.entitlement;
+  const upgradeMessage = describeFreeUpgrade(upgrade);
   const plan = entitlement
     ? PLAN_NAMES[entitlement.planSlug] ?? entitlement.planSlug
     : isPending ? "Loading…" : isError ? "Unavailable" : "No active plan";
@@ -33,9 +36,11 @@ export default function BillingSettingsScreen() {
     <SettingsPage>
       <SettingsCardStack>
         <SettingsRow card title="Current plan" detail={planDetail} />
+        {upgradeMessage ? <SettingsRow card title="Computer move" detail={upgradeMessage} /> : null}
         {/* Free plan (spec 2691): the sleep rule and a neutral note; self-serve upgrade does not exist yet, so no plan action. */}
         {freePlan ? <SettingsRow card title="Sleep and wake" detail={FREE_PLAN_COPY.sleep} /> : null}
-        {freePlan ? <SettingsRow card title="More plans" detail={FREE_PLAN_COPY.morePlans} /> : null}
+        {freePlan && !allowsExternalPurchaseLinks() ? <SettingsRow card title="More plans" detail={FREE_PLAN_COPY.morePlans} /> : null}
+        {freePlan && allowsExternalPurchaseLinks() && !upgradeMessage ? <FreeUpgradeWebRows /> : null}
         {/* Store builds stay read-only: no pricing page or billing portal link. */}
         {allowsExternalPurchaseLinks() && !freePlan ? (
           <SettingsRow

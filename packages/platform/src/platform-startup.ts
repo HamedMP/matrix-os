@@ -1,3 +1,5 @@
+import { createFreeUpgradeRuntime, type FreeUpgradeRuntime } from './free-upgrades/runtime.js';
+import type { UpgradeGuestTransfer } from './free-upgrades/runner.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -320,10 +322,12 @@ type CreatePlatformApp = (deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  freeUpgrade?: FreeUpgradeRuntime;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
 export interface StartPlatformServerOptions {
+  freeUpgradeTransfer?: UpgradeGuestTransfer;
   port: number;
   platformSecret: string;
   platformJwtSecret: string;
@@ -1314,6 +1318,11 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
+  const freeUpgrade = createFreeUpgradeRuntime({
+    db, env: appEnv, flags: serverFlags, provisioner: customerVpsService,
+    transfer: opts.freeUpgradeTransfer, backgroundWorkersEnabled,
+  });
+  if (freeUpgrade) registerCustomMcpStartupCleanup(freeUpgrade.shutdown);
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1355,6 +1364,7 @@ async function startPlatformServerWithCleanup(
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
     freeTier,
+    freeUpgrade,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
@@ -1423,6 +1433,7 @@ async function startPlatformServerWithCleanup(
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
           freeOwnerBilling.stop(),
+          freeUpgrade?.shutdown(),
           collaboration?.shutdown(),
           slack.close(),
           whatsappRuntime?.shutdown(),

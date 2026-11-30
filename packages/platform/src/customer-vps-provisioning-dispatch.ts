@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_TARGET_SLOT } from './free-upgrades/slots.js';
 import { markPairCreateIntent, releasePairProvisioningPass, clearRejectedPairCreateIntent } from "./customer-vps-pair-jobs.js";
 import { withAccountDeletionAdmission } from './account-deletion/admission.js';
 import { PAIR_PREVIEW_HANDLE_PATTERN } from '@matrix-os/clerk-sync';
@@ -290,6 +291,8 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
           snapshotSourceVersion: imageDecision.imageSource === 'snapshot' ? imageDecision.sourceBundleVersion : '',
         },
       );
+      const upgradeLabels: Record<string, string> = row.runtimeSlot === FREE_UPGRADE_TARGET_SLOT && row.prebillingIntentId
+        ? { free_upgrade_id: row.prebillingIntentId } : {};
       let existingServers = deps.hetzner.listServersByLabel
         ? (await deps.hetzner.listServersByLabel(`machine_id=${row.machineId}`))
           .toSorted((left, right) => left.id - right.id)
@@ -348,6 +351,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
             clerk_user_id: row.clerkUserId,
             runtime_slot: row.runtimeSlot,
             machine_id: row.machineId,
+            ...upgradeLabels,
             image_source: imageDecision.imageSource,
             ...(imageDecision.imageSource === 'snapshot' ? { snapshot_id: imageDecision.snapshotId } : {}),
           },
@@ -464,7 +468,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
               ),
               labels: {
                 app: 'matrix-os', clerk_user_id: row.clerkUserId, runtime_slot: row.runtimeSlot,
-                machine_id: row.machineId, image_source: 'clean_image',
+                machine_id: row.machineId, image_source: 'clean_image', ...upgradeLabels,
               },
             });
           } catch (fallbackCreateErr: unknown) {

@@ -40,7 +40,7 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,
   });
   await runPlatformMigration(db, migrateFreeUpgrades, {
-    scope: 'free-upgrades', revision: { generation: 1, fingerprint: 'free-upgrade-checkout-v1' }, deadlockAttempts: 12,
+    scope: 'free-upgrades', revision: { generation: 2, fingerprint: 'free-upgrade-runner-v2' }, deadlockAttempts: 12,
   });
   // A preview may have recorded a newer core generation without this channel.
   // Keep its core marker intact while independently ensuring our channel schema.

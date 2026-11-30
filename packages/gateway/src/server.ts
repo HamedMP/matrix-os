@@ -906,7 +906,7 @@ export async function createGateway(config: GatewayConfig) {
 
 
   const homeMirrorLifecycle = createGatewayHomeMirrorLifecycle({
-    enabled: process.env.MATRIX_HOME_MIRROR === "true",
+    enabled: process.env.MATRIX_HOME_MIRROR === "true" && process.env.MATRIX_FREE_UPGRADE_STAGED !== "true",
     homeRoot: homePath,
     syncR2,
     kyselyInstance,

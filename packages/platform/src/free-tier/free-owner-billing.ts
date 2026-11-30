@@ -30,7 +30,7 @@ const notUpgradeCheckout = sql<boolean>`NOT EXISTS (
   SELECT 1 FROM free_upgrades
   WHERE free_upgrades.id = billing_checkout_attempts.id
     AND free_upgrades.clerk_user_id = billing_checkout_attempts.clerk_user_id
-    AND free_upgrades.state IN ('checkout_pending', 'paid')
+    AND free_upgrades.state NOT IN ('held', 'abandoned', 'source_retired')
 )`;
 
 export interface FreeOwnerBillingDeps {

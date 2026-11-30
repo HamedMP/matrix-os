@@ -4,6 +4,7 @@ import { CLERK_USER_ID_PATTERN } from '../billing/checkout-schemas.js';
 import type { StripeWebhookEvent } from '../billing/stripe-client.js';
 import { resolveCheckoutAttempt, type PlatformDB } from '../db.js';
 import { cleanupExpiredPrebillingCheckout, getPrebillingIntentByCheckoutAttempt } from '../prebilling-provisioning-store.js';
+import { FREE_UPGRADE_TARGET_SLOT } from './slots.js';
 import { FREE_UPGRADE_HOLD_LIFETIME_MS } from './holds.js';
 import type { UpgradeInvoicePayment, UpgradePaymentIdentity } from './schema.js';
 
@@ -90,7 +91,11 @@ export async function processFreeUpgradePaymentEvent(options: {
     const upgrade = await trx.executor.selectFrom('free_upgrades')
       .selectAll().where('id', '=', upgradeId).where('clerk_user_id', '=', owner).executeTakeFirst();
     // Reserved metadata never grants normal billing entitlement before cutover.
-    if (!upgrade || !admission.newWorkAllowed || upgrade.state !== 'checkout_pending') return true;
+    if (!upgrade) return true;
+    if (['switched', 'verified', 'source_retired'].includes(upgrade.state)) {
+      return event.type.startsWith('checkout.session.');
+    }
+    if (!admission.newWorkAllowed || upgrade.state !== 'checkout_pending') return true;
     if (event.type !== 'invoice.paid' && event.type !== 'checkout.session.completed'
       && event.type !== 'checkout.session.expired') return true;
 
@@ -108,9 +113,10 @@ export async function processFreeUpgradePaymentEvent(options: {
         .select(['stripe_session_id', 'status']).where('id', '=', upgradeId).where('clerk_user_id', '=', owner)
         .executeTakeFirst();
       if (attempt?.status === 'creating') throw new Error('free_upgrade_checkout_unattached');
-      if (attempt?.status !== 'open' || attempt.stripe_session_id !== session.data.id) return true;
+      if (!attempt || attempt.stripe_session_id !== session.data.id) return true;
 
-      if (event.type === 'checkout.session.expired' && session.data.status === 'expired' && !checkout) {
+      if (event.type === 'checkout.session.expired' && session.data.status === 'expired'
+        && (attempt.status === 'open' || attempt.status === 'expired') && !checkout) {
         const intent = await getPrebillingIntentByCheckoutAttempt(trx, upgradeId);
         if (intent) {
           if (intent.clerkUserId !== owner || (intent.stripeSessionId && intent.stripeSessionId !== session.data.id)) {
@@ -128,7 +134,7 @@ export async function processFreeUpgradePaymentEvent(options: {
           .returning('id').executeTakeFirstOrThrow();
         return true;
       }
-      if (event.type !== 'checkout.session.completed') return true;
+      if (event.type !== 'checkout.session.completed' || attempt.status !== 'open') return true;
       const { invoice, subscription, customer, status, payment_status: paymentStatus } = session.data;
       if (status !== 'complete' || paymentStatus !== 'paid' || !invoice || !subscription || !customer
         || (upgrade.checkout_customer_id && customer !== upgrade.checkout_customer_id) || checkout) return true;
@@ -150,6 +156,11 @@ export async function processFreeUpgradePaymentEvent(options: {
       if (!attempt.stripe_session_id || !await resolveCheckoutAttempt(trx, attempt.stripe_session_id, 'paid', at, true)) {
         throw new Error('free_upgrade_checkout_settlement_conflict');
       }
+      await trx.executor.updateTable('prebilling_provisioning_intents')
+        .set({ payment_confirmed_at: verified.paidAt })
+        .where('checkout_attempt_id', '=', upgradeId).where('clerk_user_id', '=', owner)
+        .where('runtime_slot', '=', FREE_UPGRADE_TARGET_SLOT).where('payment_confirmed_at', 'is', null)
+        .execute();
       await trx.executor.updateTable('upgrade_holds')
         .set({ expires_at: new Date(options.at.getTime() + FREE_UPGRADE_HOLD_LIFETIME_MS).toISOString() })
         .where('upgrade_id', '=', upgradeId).where('expires_at', '<=', at).execute();

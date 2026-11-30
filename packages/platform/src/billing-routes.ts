@@ -599,6 +599,9 @@ export function createBillingRoutes(options: {
       if (session.clerkUserId !== clerkUserId) throw new Error('checkout_session_owner_mismatch');
       const resolvedAt = now().toISOString();
       if (session.status === 'complete') {
+        const upgrade = await options.db.executor.selectFrom('free_upgrades').select('id')
+          .where('id', '=', activeAttempt.id).where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+        if (upgrade) return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
         await resolveCheckoutAttempt(
           options.db,
           activeAttempt.stripeSessionId,

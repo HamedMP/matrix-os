@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT } from '../free-upgrades/slots.js';
 import { sql } from 'kysely';
 import type { SubstrateKind } from '@matrix-os/contracts';
 import { ordinaryMachinePredicate } from '../customer-vps-ordinary-machines.js';
@@ -105,6 +106,7 @@ export async function getActiveUserMachineByHandle(
     .selectFrom('user_machines')
     .selectAll()
     .where('handle', '=', handle)
+    .where('runtime_slot', 'not in', [FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT])
     .where('deleted_at', 'is', null);
   if (runtimeSlot) {
     query = query.where('runtime_slot', '=', runtimeSlot);

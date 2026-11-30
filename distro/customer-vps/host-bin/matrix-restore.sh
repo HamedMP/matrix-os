@@ -80,6 +80,11 @@ check_r2_exists() {
   exit 1
 }
 
+if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ ! -f /opt/matrix/free-upgrade-promoted ]; then
+  mark_restore_complete
+  exit 0
+fi
+
 vps_meta_status=44
 latest_pointer_status=0
 if [ "$runtime_slot" = "primary" ]; then

@@ -13,6 +13,11 @@ export interface UpgradeInvoicePayment extends UpgradePaymentIdentity {
   paidAt: string;
 }
 
+export type FreeUpgradeState =
+  | 'held' | 'checkout_pending' | 'paid' | 'target_building' | 'warm_synced'
+  | 'read_only' | 'final_synced' | 'restored' | 'verified_target' | 'switched'
+  | 'verified' | 'source_retired' | 'aborting' | 'abandoned';
+
 export interface FreeUpgradesTable {
   id: string;
   clerk_user_id: string;
@@ -20,7 +25,14 @@ export interface FreeUpgradesTable {
   source_generation: number;
   quote: ColumnType<FreeUpgradeQuote['quote'], string>;
   stripe_price_id: string;
-  state: 'held' | 'checkout_pending' | 'paid' | 'abandoned';
+  state: FreeUpgradeState;
+  target_machine_id: Generated<string | null>;
+  lease_id: Generated<string | null>;
+  lease_until: Generated<string | null>;
+  read_only_at: Generated<string | null>;
+  verified_at: Generated<string | null>;
+  failed_at: Generated<string | null>;
+  next_attempt_at: Generated<string | null>;
   stripe_checkout: ColumnType<UpgradePaymentIdentity | null, string | null | undefined, string | null>;
   stripe_payment: ColumnType<UpgradeInvoicePayment | null, string | null | undefined, string | null>;
   checkout_customer_id: Generated<string | null>;
@@ -45,7 +57,7 @@ export async function migrateFreeUpgrades(db: PlatformMigrationExecutor): Promis
       source_generation INTEGER NOT NULL CHECK (source_generation >= 1),
       quote JSONB NOT NULL,
       stripe_price_id TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('held', 'checkout_pending', 'paid', 'abandoned')),
+      state TEXT NOT NULL,
       stripe_checkout JSONB,
       stripe_payment JSONB,
       checkout_customer_id TEXT,
@@ -56,9 +68,24 @@ export async function migrateFreeUpgrades(db: PlatformMigrationExecutor): Promis
       created_at TEXT NOT NULL
     )
   `.execute(db);
+  await sql`ALTER TABLE free_upgrades
+    ADD COLUMN IF NOT EXISTS target_machine_id TEXT,
+    ADD COLUMN IF NOT EXISTS lease_id TEXT,
+    ADD COLUMN IF NOT EXISTS lease_until TEXT,
+    ADD COLUMN IF NOT EXISTS read_only_at TEXT,
+    ADD COLUMN IF NOT EXISTS verified_at TEXT,
+    ADD COLUMN IF NOT EXISTS failed_at TEXT,
+    ADD COLUMN IF NOT EXISTS next_attempt_at TEXT,
+    DROP CONSTRAINT IF EXISTS free_upgrades_state_check,
+    ADD CONSTRAINT free_upgrades_state_check CHECK (state IN (
+      'held', 'checkout_pending', 'paid', 'target_building', 'warm_synced', 'read_only', 'final_synced',
+      'restored', 'verified_target', 'switched', 'verified', 'source_retired', 'aborting', 'abandoned'
+    ))
+  `.execute(db);
+  await sql`DROP INDEX IF EXISTS idx_free_upgrades_active_owner`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_free_upgrades_active_owner
-    ON free_upgrades(clerk_user_id) WHERE state <> 'abandoned'
+    ON free_upgrades(clerk_user_id) WHERE state NOT IN ('abandoned', 'source_retired')
   `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS upgrade_holds (

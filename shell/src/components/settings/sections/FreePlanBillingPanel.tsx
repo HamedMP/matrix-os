@@ -10,9 +10,10 @@ import { MoonIcon, ReceiptTextIcon } from "@/lib/hugeicons";
  * cancellation, and self-serve upgrade does not exist yet, so no plan action
  * is shown.
  */
-export function FreePlanBillingPanel({ receipts = null }: {
+export function FreePlanBillingPanel({ receipts = null, showMorePlans = true }: {
   /** The receipts link for a former paid owner whose billing customer remains; null hides the section. */
   receipts?: ReactNode;
+  showMorePlans?: boolean;
 }) {
   return (
     <div className="space-y-3">
@@ -20,7 +21,7 @@ export function FreePlanBillingPanel({ receipts = null }: {
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-forest/55">Current plan</p>
         <h3 className="mt-2 text-2xl font-semibold tracking-tight text-deep">{FREE_PLAN_COPY.planName}</h3>
         <p className="mt-1 text-sm leading-6 text-forest/65">{FREE_PLAN_COPY.summary}</p>
-        <p className="mt-1 text-sm leading-6 text-forest/65">{FREE_PLAN_COPY.morePlans}</p>
+        {showMorePlans ? <p className="mt-1 text-sm leading-6 text-forest/65">{FREE_PLAN_COPY.morePlans}</p> : null}
       </section>
 
       <section className="rounded-[22px] border border-forest/12 bg-white p-4">

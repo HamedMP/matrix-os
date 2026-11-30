@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_TARGET_SLOT } from './free-upgrades/slots.js';
 import {PAIR_PREVIEW_HANDLE_PATTERN} from "@matrix-os/clerk-sync";
 import {previewPairHostBinding} from "./preview-pair/host-binding.js";
 import type { CustomerVpsConfig } from './customer-vps-config.js';
@@ -37,6 +38,7 @@ export const DEFAULT_CLOUD_INIT_TEMPLATE = [
   '      {{updateManifestBaseUrlEnv}}',
   '      {{collaborationDisabledEnv}}',
   '      {{previewRuntimeEnv}}',
+  '      {{freeUpgradeStagedEnv}}',
   '      {{collaborationPairEnv}}',
   '      UPGRADE_TOKEN={{platformVerificationToken}}',
   '      MATRIX_AUTH_TOKEN={{platformVerificationToken}}',
@@ -89,17 +91,19 @@ export function buildHostConfig(
   const privatePreview = input.provisioningClass === 'private-preview';
   const pair = input.provisioningClass === 'preview' && PAIR_PREVIEW_HANDLE_PATTERN.test(input.handle)
     ? previewPairHostBinding(input.handle,input.runtimeSlot??'primary',platformInternalUrl,pairBinding?.browserOrigin) : undefined;
+  const stagedUpgrade = input.runtimeSlot === FREE_UPGRADE_TARGET_SLOT;
+  const runtimeSlot = stagedUpgrade ? 'primary' : input.runtimeSlot;
   const runtimeIdentity = {
     handle: input.handle,
     machineId,
-    runtimeSlot: input.runtimeSlot,
+    runtimeSlot,
   };
   return {
     supportPublicKey: validateSupportPublicKey(config.supportPublicKey ?? ''),
     machineId,
     clerkUserId: input.clerkUserId,
     handle: input.handle,
-    runtimeSlot: input.runtimeSlot,
+    runtimeSlot,
     runtimeTokenEpoch: String(runtimeTokenEpoch),
     developerTools: developerToolsShellList(input.developerTools ?? DEFAULT_DEVELOPER_TOOLS),
     imageVersion: bundleRef.imageVersion,
@@ -127,6 +131,7 @@ export function buildHostConfig(
     updateManifestBaseUrlEnv: pair?.updateManifestBaseUrlEnv ?? (privatePreview
       ? `MATRIX_UPDATE_MANIFEST_BASE_URL=${platformInternalUrl}/private-preview-updates/${input.handle}`
       : ''),
+    freeUpgradeStagedEnv: stagedUpgrade ? 'MATRIX_FREE_UPGRADE_STAGED=true' : '',
     collaborationPairEnv: pair?.collaborationPairEnv ?? '',
     collaborationDisabledEnv: privatePreview ? 'MATRIX_COLLABORATION_DISABLED=1' : '',
     previewRuntimeEnv: input.provisioningClass === 'preview' || input.provisioningClass === 'private-preview'

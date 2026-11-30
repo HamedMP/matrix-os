@@ -5,7 +5,7 @@ import { z } from 'zod/v4';
 import { CheckoutBillingRegionSlugSchema } from '../billing/checkout-schemas.js';
 import { resolvePriceId } from '../billing/checkout-support.js';
 import type { PlatformDB } from '../db.js';
-import { getFreeUpgradeStatus, holdFreeUpgrade } from './holds.js';
+import { activeFreeSource, getFreeUpgradeStatus, holdFreeUpgrade } from './holds.js';
 
 const HoldRequest = z.strictObject({
   planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
@@ -20,6 +20,19 @@ export function createFreeUpgradeRoutes(options: {
   admission?: (owner: string) => Promise<boolean>;
 }): Hono {
   const app = new Hono();
+
+  app.get('/availability', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const owner = await options.resolveOwner(c);
+    if (!owner) return c.json({ code: 'unauthorized' }, 401);
+    try {
+      const admitted = await options.admission?.(owner);
+      return c.json({ available: Boolean(admitted && await activeFreeSource(options.db, owner)) });
+    } catch (error: unknown) {
+      console.error('[billing] free upgrade availability failed:', error instanceof Error ? error.name : typeof error);
+      return c.json({ code: 'unavailable' }, 503);
+    }
+  });
 
   app.post('/hold', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
     c.header('Cache-Control', 'no-store');
