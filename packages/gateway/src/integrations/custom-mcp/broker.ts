@@ -1,3 +1,4 @@
+import { FIGMA_ACTIONS, FIGMA_REST_PRESET } from "@matrix-os/contracts/figma-integration";
 import { MANAGED_INTEGRATIONS, managedToolWriteRequirements } from "@matrix-os/contracts/managed-integrations";
 import { randomUUID } from "node:crypto";
 import type { PlatformDb } from "../../platform-db.js";
@@ -147,6 +148,10 @@ export class CustomMcpBroker {
     revokeOAuth?: (credential: CustomMcpCredential) => Promise<void>;
     /** Provider-specific REST presets must revoke their own grant before deletion. */
     removeManagedPreset?: (userId: string, row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>, runtimeDestroyed: boolean) => Promise<boolean>;
+    figmaRest?: {
+      configured: boolean;
+      call(input: { userId: string; connectionId: string; actionId: string; params?: Record<string, unknown> }, revision: number): Promise<unknown>;
+    };
     resolveOAuthAuthorization?: (
       userId: string,
       row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
@@ -161,6 +166,14 @@ export class CustomMcpBroker {
 
   async list(userId: string): Promise<CustomMcpServer[]> {
     return this.options.db.listCustomMcpServers(userId);
+  }
+
+  async listCoreServers(userId: string): Promise<CustomMcpServer[]> {
+    const servers = await this.list(userId);
+    if (!this.options.figmaRest?.configured) return servers;
+    const row = await this.getPreset(userId, FIGMA_REST_PRESET.id);
+    if (!row?.enabled || row.status !== "ready" || row.url !== FIGMA_REST_PRESET.url) return servers;
+    return [...servers, this.publicServer(row)];
   }
 
   async sweepPending(): Promise<number> {
@@ -283,6 +296,10 @@ export class CustomMcpBroker {
   async describe(userId: string, serverId: string): Promise<CustomMcpServer> {
     const server = await this.options.db.getCustomMcpServerForBroker(serverId, userId);
     if (!server) throw new CustomMcpBrokerError("not_found");
+    return this.publicServer(server);
+  }
+
+  private publicServer(server: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>): CustomMcpServer {
     return {
       id: server.id,
       name: server.name,
@@ -332,6 +349,7 @@ export class CustomMcpBroker {
 
   async discover(userId: string, serverId: string): Promise<CustomMcpServer> {
     const row = await this.requirePrivate(userId, serverId);
+    if (row.preset_id === FIGMA_REST_PRESET.id) throw new CustomMcpBrokerError("forbidden");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
     if (row.tools.length > MAX_CUSTOM_MCP_TOOLS) throw new CustomMcpBrokerError("invalid");
     const discovered = await this.client.discover({
@@ -366,6 +384,7 @@ export class CustomMcpBroker {
     const row = await this.requirePrivate(userId, serverId);
     if (row.revision !== input.revision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
+    if (row.preset_id === FIGMA_REST_PRESET.id) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id === "bokio") {
       // Bokio is a fixed REST integration, not an MCP server. Its OAuth state
       // owns readiness; the false MCP-enabled flag deliberately exposes no tools.
@@ -449,7 +468,11 @@ export class CustomMcpBroker {
     const row = await this.requirePrivate(input.userId, input.serverId);
     // Managed meta-tools may reach write APIs. Only the reviewed action planner
     // can invoke these rows; raw Custom MCP endpoints cannot bypass that planner.
-    if (row.preset_id ? row.preset_id !== managedPresetId : managedPresetId !== undefined) {
+    const figma = row.preset_id === FIGMA_REST_PRESET.id ? this.options.figmaRest : undefined;
+    if (figma && (!figma.configured || row.url !== FIGMA_REST_PRESET.url || managedPresetId !== undefined)) {
+      throw new CustomMcpBrokerError("forbidden");
+    }
+    if (!figma && (row.preset_id ? row.preset_id !== managedPresetId : managedPresetId !== undefined)) {
       throw new CustomMcpBrokerError("forbidden");
     }
     if (!row.enabled || row.status !== "ready") throw new CustomMcpBrokerError("forbidden");
@@ -463,11 +486,16 @@ export class CustomMcpBroker {
     };
     enforceGrant(row);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
-    const localTool = input.localProjection?.tools.find((candidate) => candidate.name === input.toolName);
+    const projection = figma ? toProjection(this.publicServer(row)) : input.localProjection;
+    const localTool = projection?.tools.find((candidate) => candidate.name === input.toolName);
     if (!tool?.enabled
       || !localTool?.enabled
-      || input.localProjection?.revision !== row.revision) {
+      || projection?.revision !== row.revision) {
       throw new CustomMcpBrokerError("forbidden");
+    }
+    if (figma) {
+      const action = FIGMA_ACTIONS[input.toolName as keyof typeof FIGMA_ACTIONS];
+      if (!action || !action.schema.safeParse(input.arguments ?? {}).success) throw new CustomMcpBrokerError("invalid");
     }
     if (tool.approval === "always_ask" || localTool.approval === "always_ask") {
       if (!input.actorId || !input.runId || (!input.approvalReceipt && !input.externalApprovalId)
@@ -486,6 +514,10 @@ export class CustomMcpBroker {
         ? await this.options.db.consumeExternalCustomMcpToolApproval({ ...binding, approvalId: input.externalApprovalId })
         : await this.options.db.consumeCustomMcpToolApproval({ ...binding, receipt: input.approvalReceipt! });
       if (!consumed) throw new CustomMcpBrokerError("forbidden", "Tool approval is required");
+    }
+    if (figma) {
+      input.signal?.throwIfAborted();
+      return figma.call({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments }, row.revision);
     }
     const authorization = await this.readAuthorization(input.userId, row);
     // Authorization may rotate a token and await remote I/O. Owner policy is
@@ -556,8 +588,9 @@ export class CustomMcpBroker {
     arguments?: Record<string, unknown>;
   }): Promise<{ kind: "allow" } | { kind: "pending"; approvalId: string; expiresAt: string }> {
     const row = await this.requirePrivate(input.userId, input.serverId);
-    const local = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId) : null;
+    const isFigma = row.preset_id === FIGMA_REST_PRESET.id;
+    if (isFigma && (!this.options.figmaRest?.configured || row.url !== FIGMA_REST_PRESET.url)) throw new CustomMcpBrokerError("forbidden");
+    const local = isFigma ? toProjection(this.publicServer(row)) : await this.options.projection.read?.(input.userId, input.serverId);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
     const localTool = local?.tools.find((candidate) => candidate.name === input.toolName);
     if (!row.enabled || row.status !== "ready" || !tool?.enabled || !localTool?.enabled

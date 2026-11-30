@@ -146,6 +146,8 @@ export interface IntegrationRoutesOpts {
   broadcast?: IntegrationBroadcast;
   verifiedConnectedWebhook?: VerifiedConnectedWebhookAdmission;
   mcpPresetBroker?: {
+    isServiceAvailable?(serviceId: string): boolean;
+    refresh?(userId: string, connectionId: string): Promise<string | null>;
     listConnections(userId: string): Promise<Array<{
       id: string;
       service: string;
@@ -548,7 +550,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     }
 
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
-      if (!mcpPresetBroker) return c.json({ error: "Service connection unavailable" }, 503);
+      if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false) return c.json({ error: "Service connection unavailable" }, 503);
       try {
         const result = await mcpPresetBroker.connect(uid, def);
         return c.json({ url: result.url, service });
@@ -722,15 +724,23 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /:id/refresh -- force token refresh
   // -----------------------------------------------------------------------
 
-  app.post("/:id/refresh", async (c) => {
+  app.post("/:id/refresh", bodyLimit({ maxSize: 1024 }), async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
     const id = c.req.param("id");
     const result = await requireOwnedService(c, id, uid);
     if (result === "invalid") return c.json({ error: "Invalid ID" }, 400);
-    if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
+    if (result === null) {
+      try {
+        const service = await mcpPresetBroker?.refresh?.(uid, id);
+        return service ? c.json({ id, status: "active", service }) : c.json({ error: "Not found" }, 404);
+      } catch (error: unknown) {
+        console.warn("[integrations] managed refresh failed", error instanceof Error ? error.name : "unknown");
+        return c.json({ error: "Connection unavailable" }, 502);
+      }
+    }
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
 
     if (requiresMatrixReconnect(result)) return c.json({ error: "Reconnect with Matrix" }, 409);

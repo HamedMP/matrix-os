@@ -64,8 +64,8 @@ describe("platform Matrix Core MCP composition", () => {
   it("composes Connect Apps into Core over the platform Pipedream client when it is configured", async () => {
     // Fault: the platform builds Core without the Connect Apps source, so external clients never see them.
     await fixture.db.updatePipedreamExternalId(fixture.userId, "pd-ext");
-    const connection = await fixture.db.connectService({ userId: fixture.userId, service: "figma", pipedreamAccountId: "apn_1",
-      accountLabel: "figma", scopes: [] });
+    const connection = await fixture.db.connectService({ userId: fixture.userId, service: "google_docs", pipedreamAccountId: "apn_1",
+      accountLabel: "google_docs", scopes: [] });
     const proxied: string[] = [];
     const pipedream = { proxyGet: async (input: { url: string }) => { proxied.push(input.url); return { ok: true }; } };
     const db = new Kysely<McpUsageDatabase>({ dialect: fixture.pglite.dialect });
@@ -75,13 +75,13 @@ describe("platform Matrix Core MCP composition", () => {
     const service = (await runtime.serviceSlugs(fixture.userId)).get(connection.id)!;
     expect((await core.listServices(fixture.userId)).map(entry => entry.source).sort()).toEqual(["connect_apps", "mcp"]);
     await core.callTool({ userId: fixture.userId, actorId: fixture.actorId, entryPoint: "stdio" },
-      { service, tool: "list_comments", arguments: { fileKey: "F1" } });
-    expect(proxied).toEqual(["https://api.figma.com/v1/files/F1/comments"]);
+      { service, tool: "get_document", arguments: { documentId: "F1" } });
+    expect(proxied).toEqual(["https://docs.googleapis.com/v1/documents/F1"]);
     await runtime.shutdown();
 
     const source = await readFile("packages/platform/src/platform-startup.ts", "utf8");
     expect(source).toContain("../../gateway/dist/integrations/custom-mcp/core-connected-apps.js");
-    expect(source).toMatch(/coreConnectedAppDeps = \{ db: trustedPlatformDb, pipedream: legacyPipedream \}/);
+    expect(source).toMatch(/coreConnectedAppDeps = legacyPipedream && \{ db: trustedPlatformDb, pipedream: legacyPipedream \}/);
     expect(source).toMatch(/connectedApps: \{ module: connectedAppsModule, \.\.\.coreConnectedAppDeps \}/);
     expect(source).toMatch(/ownerApprovals: customDb,\s*coreServiceSlugs: coreMcp\.serviceSlugs,/);
   });

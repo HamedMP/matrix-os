@@ -7,6 +7,14 @@ export function createManagedPresetRouter(brokers: Readonly<Record<string, Manag
   };
   const unique = [...new Set(Object.values(brokers))];
   return {
+    isServiceAvailable: serviceId => brokers[serviceId]?.isServiceAvailable?.(serviceId) ?? true,
+    refresh: async (userId, connectionId) => {
+      for (const broker of unique) {
+        const serviceId = await broker.refresh?.(userId, connectionId);
+        if (serviceId) return serviceId;
+      }
+      return null;
+    },
     listConnections: async userId => (await Promise.all(unique.map(b => b.listConnections(userId)))).flat(),
     listActionCapabilities: async (userId, serviceId) => brokers[serviceId]?.listActionCapabilities?.(userId, serviceId) ?? null,
     listAvailableActions: async (userId, serviceId) => brokers[serviceId]?.listAvailableActions(userId, serviceId) ?? null,

@@ -1,3 +1,4 @@
+import { FIGMA_ACTIONS, FIGMA_REST_PRESET, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { JIRA_ACTIONS } from "./missing-managed-actions.js";
 import { NOTION_DEPTH_ACTIONS, STRIPE_DEPTH_ACTIONS, NOTION_SEARCH_SCHEMA, NOTION_DATABASE_QUERY_SCHEMA } from "./finance-notion-depth.js";
 import type { IntegrationActionRisk, ServiceAction, ServiceDefinition } from "./types.js";
@@ -155,55 +156,16 @@ export const EXPANSION_SERVICE_REGISTRY: Record<string, ExpansionService> = {
   },
 
   figma: {
-    id: "figma",
-    name: "Figma",
+    id: FIGMA_SERVICE_ID,
+    name: FIGMA_REST_PRESET.name,
     category: "design",
-    pipedreamApp: "figma",
+    connectorKind: "managed_oauth",
+    authType: "oauth",
     icon: "figma",
-    logoUrl: `${LOGO_BASE}/figma/logo/48`,
-    actions: {
-      get_file: {
-        description: "Get a Figma file",
-        risk: "read",
-        params: { fileKey: { type: "string", required: true }, depth: { type: "number" } },
-        directApi: {
-          method: "GET",
-          url: (p) => `https://api.figma.com/v1/files/${encodeURIComponent(String(p.fileKey))}`,
-          mapParams: (p): Record<string, string> => p.depth
-            ? { depth: String(cappedPositiveInt(p.depth, 1, 10)) }
-            : {},
-        },
-      },
-      get_nodes: {
-        description: "Get selected nodes from a Figma file",
-        risk: "read",
-        params: { fileKey: { type: "string", required: true }, ids: { type: "array", required: true } },
-        directApi: {
-          method: "GET",
-          url: (p) => `https://api.figma.com/v1/files/${encodeURIComponent(String(p.fileKey))}/nodes`,
-          mapParams: (p) => ({ ids: (p.ids as unknown[]).map(String).join(",") }),
-        },
-      },
-      list_comments: {
-        description: "List comments on a Figma file",
-        risk: "read",
-        params: { fileKey: { type: "string", required: true } },
-        directApi: {
-          method: "GET",
-          url: (p) => `https://api.figma.com/v1/files/${encodeURIComponent(String(p.fileKey))}/comments`,
-        },
-      },
-      post_comment: {
-        description: "Post a comment on a Figma file",
-        risk: "write",
-        params: { fileKey: { type: "string", required: true }, message: { type: "string", required: true }, clientMeta: { type: "object" } },
-        directApi: {
-          method: "POST",
-          url: (p) => `https://api.figma.com/v1/files/${encodeURIComponent(String(p.fileKey))}/comments`,
-          mapBody: (p) => ({ message: String(p.message), ...(p.clientMeta ? { client_meta: p.clientMeta } : {}) }),
-        },
-      },
-    },
+    logoUrl: "https://www.figma.com/favicon.ico",
+    actions: Object.fromEntries(Object.entries(FIGMA_ACTIONS).map(([actionId, action]) => [actionId, {
+      description: action.description, risk: action.risk, params: action.params, paramsSchema: action.schema,
+    }])),
   },
 
   jira: {

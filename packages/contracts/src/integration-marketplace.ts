@@ -20,7 +20,7 @@ export const POSTHOG_OAUTH_SERVICE_ID = "posthog_oauth";
 
 /** Use the owned account inventory during consent for apps backed by the direct broker. */
 export function directIntegrationSyncService(serviceId?: string | null): string | undefined {
-  return serviceId && [POSTHOG_OAUTH_SERVICE_ID, "granola", "loops", "lemlist", "bokio"].includes(serviceId)
+  return serviceId && [POSTHOG_OAUTH_SERVICE_ID, "figma", "granola", "loops", "lemlist", "bokio"].includes(serviceId)
     ? serviceId : undefined;
 }
 

@@ -45,6 +45,8 @@ export interface GranolaOAuthRuntime {
 }
 
 export interface ManagedMcpPresetBroker {
+  isServiceAvailable?(serviceId: string): boolean;
+  refresh?(userId: string, connectionId: string): Promise<string | null>;
   listConnections(userId: string): Promise<Array<{
     id: string;
     service: string;

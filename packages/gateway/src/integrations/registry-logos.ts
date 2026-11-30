@@ -7,7 +7,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "clickup": "https://pipedream.com/s.v0/app_1NohVg/logo/96",
   "discord": "https://pipedream.com/s.v0/app_13GhGn/logo/96",
   "dropbox": "https://pipedream.com/s.v0/app_XGehk1/logo/96",
-  "figma": "https://pipedream.com/s.v0/app_OkrhRR/logo/96",
+  "figma": "https://www.figma.com/favicon.ico",
   "github": "https://pipedream.com/s.v0/app_OrZhaO/logo/96",
   "gmail": "https://pipedream.com/s.v0/app_OQYhq7/logo/96",
   "google_calendar": "https://pipedream.com/s.v0/app_13Gh2V/logo/96",

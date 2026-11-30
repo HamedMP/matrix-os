@@ -21,7 +21,7 @@ export function connectedAccountMethod(account: Pick<ConnectedAccountSource, "se
 }
 
 export function requiresMatrixReconnect(account: Pick<ConnectedAccountSource, "service" | "pipedream_account_id" | "status">): boolean {
-  return account.service === "posthog" && Boolean(account.pipedream_account_id) && account.status !== "revoked";
+  return (account.service === "posthog" || account.service === "figma") && Boolean(account.pipedream_account_id) && account.status !== "revoked";
 }
 
 /** The list and sync routes share the same display-safe response boundary. */
