@@ -7,7 +7,6 @@ import { createFactoryGithubApi, createFactoryGithubTokens } from "../../../../p
 import {
   costBasisFor, createStageUsageMeter, createUsageHistoryWindow, summarizeUsage,
 } from "../../../../packages/gateway/src/factory/runner/usage.js";
-
 describe("factory GitHub tokens", () => {
   it("mints one-repo tokens through the platform with the runtime headers and a 10 s timeout, and caches them", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
@@ -32,7 +31,6 @@ describe("factory GitHub tokens", () => {
     now += 56 * 60_000;
     expect(await tokens.get("acme/demo", "push")).toMatchObject({ token: "ghs_2" });
   });
-
   it("bounds the cache at 64 tokens and maps failures to github_unavailable", async () => {
     let count = 0;
     const tokens = createFactoryGithubTokens({
@@ -50,7 +48,6 @@ describe("factory GitHub tokens", () => {
     const dev = createFactoryGithubTokens({ source: { kind: "dev", token: "ghp_dev" } });
     expect((await dev.get("acme/demo", "push")).token).toBe("ghp_dev");
   });
-
   it("calls the GitHub API with a timeout and never surfaces GitHub's messages", async () => {
     const seen: RequestInit[] = [];
     const api = createFactoryGithubApi({
@@ -70,7 +67,6 @@ describe("factory GitHub tokens", () => {
 const event = (id: string, timestamp: string, overrides: Partial<UsageEvent> = {}): UsageEvent => ({
   id, session: "s1", agent: "claude", model: "claude-opus-5", timestamp, input: 1000, cachedInput: 100, cacheWrite: 10, cacheWrite5m: 10, output: 200, ...overrides,
 });
-
 describe("factory usage", () => {
   it("picks the cost basis from the access source and harness", () => {
     expect(costBasisFor("matrix_ai", "claude")).toBe("estimated");
@@ -78,7 +74,6 @@ describe("factory usage", () => {
     expect(costBasisFor("own_login", "pi")).toBe("unknown");
     expect(summarizeUsage([event("a", "2026-11-29T10:00:00Z", { model: "nobody-knows" })], "api_equivalent").costBasis).toBe("unknown");
   });
-
   describe("history window", () => {
     let db: Kysely<any>;
     beforeEach(async () => {
@@ -100,7 +95,6 @@ describe("factory usage", () => {
       await db.insertInto("ai_usage_observations").values({ owner_id: "other", source_id: "src", event_id: "x", event: JSON.stringify(event("x", "2026-11-29T10:00:40.000Z")) }).execute();
     });
     afterEach(async () => { await db.destroy(); });
-
     it("charges a stage the usage inside its window and reports deltas", async () => {
       const source = createUsageHistoryWindow({ db, ownerId: "owner" });
       expect((await source.between(new Date("2026-11-29T10:00:00Z"), new Date("2026-11-29T10:05:00Z"))).map((row) => row.id).sort()).toEqual(["in1", "in2"]);

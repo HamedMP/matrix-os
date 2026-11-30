@@ -51,7 +51,6 @@ describe("factory runner: review, checks and respond", () => {
   let fx: RunnerFixture;
   beforeEach(async () => { fx = await createRunnerFixture(); });
   afterEach(async () => { await fx.destroy(); });
-
   it("runs a review round through the review state machine and posts one summary on the last round", async () => {
     await pushBranch(fx.remote.remote);
     fx.setAgent(async ({ cwd, stageDir, done }) => {
@@ -79,7 +78,6 @@ describe("factory runner: review, checks and respond", () => {
     expect((comments[0]!.body as { body: string }).body).toContain("round 1 of 1");
     expect(await readFile(join(fx.remote.home, fx.starts[0]!.cwd, ".matrix", "factory", message.stageRunId, "contract.md"), "utf8")).toContain(".matrix/review-round-1.md");
   });
-
   it("runs the owner's checks command in the worktree with an output tail, and no agent", async () => {
     await pushBranch(fx.remote.remote);
     const message = dispatchMessage({
@@ -98,7 +96,6 @@ describe("factory runner: review, checks and respond", () => {
     expect(Buffer.byteLength(log)).toBeLessThanOrEqual(64 * 1024);
     expect(log).not.toContain("a.ts");
   });
-
   it("runs a respond step with labelled messages and returns its reply and action", async () => {
     fx.setAgent(async ({ stageDir, done }) => {
       const thread = await readFile(join(stageDir, "thread.md"), "utf8");
@@ -113,12 +110,10 @@ describe("factory runner: review, checks and respond", () => {
     expect(fx.starts[0]!.cwd).toBe("factory/respond/stg_respond0001");
   });
 });
-
 describe("factory runner: messages, cancel and restart", () => {
   let fx: RunnerFixture;
   beforeEach(async () => { fx = await createRunnerFixture(); });
   afterEach(async () => { await fx.destroy(); });
-
   it("types stage messages into the live session", async () => {
     fx.setAgent(async ({ cwd, stageDir, done }) => {
       await waitFor(() => fx.sent.length > 0);
@@ -139,7 +134,6 @@ describe("factory runner: messages, cancel and restart", () => {
       messages: [{ messageId: "msg_member000002", authorName: "Hamed", channel: "chat", member: true, body: "late", at: "2026-11-29T10:00:00.000Z" }],
     })).toEqual({ status: 409, body: { error: { code: "run_not_active" } } });
   });
-
   it("cancels a running stage", async () => {
     fx.setAgent(async () => { await new Promise(() => undefined); });
     await fx.dispatch(dispatchMessage());
@@ -149,7 +143,6 @@ describe("factory runner: messages, cancel and restart", () => {
     expect(fx.events("stg_implement001").at(-1)).toEqual({ kind: "failed", code: "cancelled", retryable: false });
     expect(fx.liveTabs.size).toBe(0);
   });
-
   it("reattaches a live stage tab after a restart and finishes the stage", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -169,7 +162,6 @@ describe("factory runner: messages, cancel and restart", () => {
     expect(kinds.filter((kind) => kind === "started")).toHaveLength(1);
     expect(kinds.at(-1)).toBe("finished");
   });
-
   it("fails a stage whose tab is gone after a restart with runner_restarted", async () => {
     fx.setAgent(async () => { await new Promise(() => undefined); });
     await fx.dispatch(dispatchMessage());
@@ -180,7 +172,6 @@ describe("factory runner: messages, cancel and restart", () => {
     await runner.idle();
     expect(fx.events("stg_implement001").at(-1)).toEqual({ kind: "failed", code: "runner_restarted", retryable: true });
   });
-
   it("attaches evidence from the stage folder and refuses paths that lead outside it", async () => {
     fx.setAgent(async ({ cwd, stageDir, call, done }) => {
       await mkdir(join(stageDir, "shots"));
@@ -197,13 +188,11 @@ describe("factory runner: messages, cancel and restart", () => {
     await fx.runner.idle();
     expect(fx.events("stg_implement001")).toContainEqual({ kind: "progress", summary: "Evidence (screenshot) shots/login.png: Login" });
   });
-
   it("answers an employee status request", async () => {
     const reply = await fx.dispatch({ type: "employee.status.request", employeeId: "emp_abcdef123456" });
     expect(reply).toMatchObject({ status: 200, body: { type: "employee.status", slot: "ada", status: "ready", activeStageRunId: null } });
   });
 });
-
 describe("factory runner: worktree sweep", () => {
   it("removes worktrees of runs that ended more than 7 days ago", async () => {
     let now = new Date("2026-11-01T10:00:00Z");
