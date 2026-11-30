@@ -26,7 +26,6 @@ describe("factory event hub", () => {
     expect(outsider.received).toHaveLength(0);
     expect(owner.received).toHaveLength(2);
   });
-
   // Fault detected: one broken connection stopped delivery to everyone after it, and stayed registered.
   it("isolates a failing subscriber, keeps delivering to the rest, and evicts it", () => {
     const hub = createFactoryEventHub({ log: () => undefined });
@@ -40,7 +39,6 @@ describe("factory event hub", () => {
     expect(broken.closed()).toBe(1);
     expect(hub.size()).toBe(1);
   });
-
   it("caps subscribers at 256, evicting stale ones first, and drains on shutdown", () => {
     let now = 0;
     const hub = createFactoryEventHub({ now: () => now, staleMs: 1000, log: () => undefined });
