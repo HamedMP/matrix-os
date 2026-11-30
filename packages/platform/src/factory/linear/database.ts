@@ -22,6 +22,8 @@ export interface FactoryLinearDatabase {
     encrypted_refresh_token: string | null;
     access_expires_at: Timestamp | null;
     state: "active" | "revoked";
+    /** When the owner last (re)installed; token refreshes never move it, so it alone orders revocations. */
+    installed_at: ColumnType<Timestamp | null, Timestamp | null | undefined, Timestamp | null>;
     updated_at: Timestamp;
   };
   factory_linear_oauth_states: {
@@ -66,6 +68,7 @@ export async function bootstrapFactoryLinearDatabase(db: Kysely<FactoryLinearDat
     )`.execute(trx);
     await sql`ALTER TABLE factory_linear_installations ADD COLUMN IF NOT EXISTS owner_linear_user_id TEXT
       CHECK (owner_linear_user_id IS NULL OR char_length(owner_linear_user_id) <= 128)`.execute(trx);
+    await sql`ALTER TABLE factory_linear_installations ADD COLUMN IF NOT EXISTS installed_at TIMESTAMPTZ`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS factory_linear_installations_owner ON factory_linear_installations(owner_id)`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS factory_linear_oauth_states (
       hash TEXT PRIMARY KEY CHECK (char_length(hash) = 64),
