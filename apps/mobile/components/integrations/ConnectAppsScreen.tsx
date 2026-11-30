@@ -1,6 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Linking,
   Pressable,
@@ -12,17 +11,12 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
-import { buildIntegrationSections, groupPostHogMarketplaceEntries, integrationDescription, integrationAuthType, POSTHOG_OAUTH_SERVICE_ID, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
+import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import { SettingsRow } from "@/components/settings/SettingsSurface";
 import { GmailConnectionChoice, type GmailChoiceState } from "@/components/integrations/GmailConnectionChoice";
 import { IntegrationLogo } from "@/components/integrations/IntegrationLogo";
-import {
-  SearchField,
-  ListRow,
-  ListRowSkeletonStack,
-  ListRowStack,
-} from "@/components/shell/Controls";
+import { ConnectAppsCatalog } from "@/components/integrations/ConnectAppsCatalog";
 import { Page } from "@/components/shell/Page";
 import { Icon, Spacer } from "@/components/ui";
 import { noteConnectAppsSignIn, type ConnectAppsOrigin } from "@/lib/connect-apps-return";
@@ -37,11 +31,6 @@ interface ConnectAppsScreenProps {
 
 /** Connect Apps: the apps Matrix can work with, and the accounts already connected. Opened from Apps and from Settings. */
 export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
-  const [query, setQuery] = useState("");
-  const [oauthOnly, setOauthOnly] = useState(false);
-  const [expandedSections, setExpandedSections] = useState<string[]>([]);
-  const [connectedOnly, setConnectedOnly] = useState(false);
-  const [showPostHogApiKey, setShowPostHogApiKey] = useState(false);
   const router = useRouter();
   const { theme } = useUnistyles();
   const {
@@ -85,13 +74,6 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
   }, [connectionContextKey]);
   syncConnectionsRef.current = syncConnections;
   const servicesById = new Map(available.map((service) => [service.id, service]));
-  const connectedIds = connected.map(connection => connection.service);
-  const connectedServices = new Set(connectedIds);
-  const catalog = groupPostHogMarketplaceEntries(available, connectedIds);
-  const catalogSections = buildIntegrationSections(catalog.services, {
-    query, oauthOnly, connectedOnly, connectedIds: oauthOnly ? connectedIds : catalog.connectedIds,
-    postHogApiKey: catalog.postHogApiKey,
-  });
   const connectedLabel = isPending
     ? "Loading connected accounts…"
     : `${connected.length} connected ${connected.length === 1 ? "account" : "accounts"}`;
@@ -219,21 +201,6 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     };
   }, [connectingServiceId]);
 
-  function renderService(service: IntegrationService) {
-    const auth = integrationAuthType(service);
-    const authLabel = auth === "keys" ? "API key required" : auth === "oauth" ? "Sign in securely" : "Connect your account";
-    const connecting = startingServiceId === service.id || connectingServiceId === service.id;
-    return (
-      <ListRow title={service.name} detail={`${integrationDescription(service)} · ${authLabel}`}
-        leading={<IntegrationLogo service={service} />}
-        action={<View style={styles.filter}>
-          {connecting ? <ActivityIndicator color={theme.v2.appColors.muted} size="small" testID={`integration-connect-spinner-${service.id}`} />
-            : <Text style={styles.statusText}>{connectedServices.has(service.id) ? "Add account" : "Connect"}</Text>}
-        </View>}
-        accessibilityLabel={`Connect ${service.name} integration`} onPress={startingServiceId || connectingServiceId || gmailChoice ? undefined : () => void requestConnection(service)} />
-    );
-  }
-
   return (
     <Page
       title={openedFrom === "apps" ? "Connect Apps" : undefined}
@@ -274,59 +241,11 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
       <SettingsRow card title="GitHub Developer" detail="Private repositories, SSH, and commit identity"
         icon={GithubIcon} onPress={() => router.push("/settings-detail/developer-access" as never)} />
       <Spacer size="2xl" />
-      <SearchField placeholder="Search apps" value={query} onChangeText={setQuery} />
-      <Spacer size="md" />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: !connectedOnly }} onPress={() => setConnectedOnly(false)} style={styles.filter}><Text style={styles.statusText}>All apps</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: connectedOnly }} onPress={() => setConnectedOnly(true)} style={styles.filter}><Text style={styles.statusText}>Connected</Text></Pressable>
-        <Pressable accessibilityRole="checkbox" accessibilityLabel="Sign in without API keys" accessibilityState={{ checked: oauthOnly }} onPress={() => setOauthOnly(value => !value)} style={styles.filter}><Text style={styles.statusText}>{oauthOnly ? "✓ " : ""}Sign in without API keys</Text></Pressable>
-      </View>
-      <Spacer size="md" />
-      {isPending ? <ListRowSkeletonStack testID="integration-row-skeleton" /> : null}
-      {isError ? <Text style={styles.statusText}>Integrations unavailable. Try again.</Text> : null}
-      {connectionError ? (
-        <>
-          <Text style={styles.errorText}>{connectionError}</Text>
-          <Spacer size="md" />
-        </>
-      ) : null}
-      {!isPending && !isError && available.length === 0 ? (
-        <Text style={styles.statusText}>No integrations available.</Text>
-      ) : null}
-      {!isPending && !isError && available.length > 0 ? (
-        <View>
-          {catalogSections.map(section => (
-            <View key={section.title}>
-              <Spacer size="xl" />
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.sectionLabel}>{section.title}</Text>
-                {!query.trim() && !connectedOnly && !oauthOnly && !expandedSections.includes(section.title) && section.services.length > 4 ? <Pressable accessibilityRole="button" accessibilityLabel={`View all ${section.title} apps`} onPress={() => setExpandedSections(previous => [...previous, section.title])}><Text style={styles.statusText}>View all</Text></Pressable> : null}
-              </View>
-              <Spacer size="md" />
-              <ListRowStack>
-                {(query.trim() || connectedOnly || oauthOnly || expandedSections.includes(section.title) ? section.services : section.services.slice(0, 4)).map(service => {
-                  const apiKey = service.id === POSTHOG_OAUTH_SERVICE_ID && !oauthOnly ? catalog.postHogApiKey : undefined;
-                  if (!apiKey) return <Fragment key={service.id}>{renderService(service)}</Fragment>;
-                  return (
-                    <View key={service.id}>
-                      {renderService(service)}
-                      <View style={styles.advancedOptions}>
-                        <Pressable accessibilityRole="button" accessibilityLabel="Advanced options for PostHog"
-                          accessibilityState={{ expanded: showPostHogApiKey }} onPress={() => setShowPostHogApiKey(open => !open)}
-                          style={[styles.filter, styles.advancedButton]}>
-                          <Text style={styles.statusText}>{connectedServices.has(apiKey.id) ? "Advanced options · API key connected" : "Advanced options"}</Text>
-                        </Pressable>
-                        {showPostHogApiKey ? renderService(apiKey) : null}
-                      </View>
-                    </View>
-                  );
-                })}
-              </ListRowStack>
-            </View>
-          ))}
-          {catalogSections.length === 0 ? <Text style={styles.statusText}>No integrations found. Try another search or change the filters.</Text> : null}
-        </View>
-      ) : null}
+      <ConnectAppsCatalog available={available} connected={connected}
+        isPending={isPending} isError={isError} connectionError={connectionError}
+        connectingId={startingServiceId ?? connectingServiceId}
+        connectDisabled={Boolean(startingServiceId || connectingServiceId || gmailChoice)}
+        onConnect={service => { void requestConnection(service); }} />
       <GmailConnectionChoice choice={gmailChoice} onCancel={cancelGmailChoice}
         onRetry={() => { const service = available.find(item => item.id === "gmail"); if (service) void requestConnection(service); }}
         onChoose={method => {
@@ -348,9 +267,6 @@ function titleCase(value: string): string {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  filter: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: theme.v2.appColors.surface },
-  advancedOptions: { marginLeft: 16, gap: 8 },
-  advancedButton: { alignSelf: "flex-start" },
   installedCard: {
     borderWidth: 1,
     borderColor: theme.v2.appColors.line,
@@ -379,24 +295,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   stackedIcon: {
     marginLeft: -7,
-  },
-  sectionLabel: {
-    fontFamily: theme.v2.fonts.semibold,
-    fontSize: 11,
-    letterSpacing: 1.1,
-    color: theme.v2.appColors.muted,
-  },
-  statusText: {
-    fontFamily: theme.v2.fonts.body,
-    fontSize: 14,
-    color: theme.v2.appColors.muted,
-  },
-  errorText: {
-    fontFamily: theme.v2.fonts.body,
-    fontSize: 14,
-    color: theme.v2.palette.coral[600],
-  },
-  pressed: {
-    opacity: 0.7,
   },
 }));
