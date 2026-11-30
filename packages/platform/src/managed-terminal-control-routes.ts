@@ -28,8 +28,10 @@ import { HerdrSessionListSchema } from "@matrix-os/contracts/herdr-terminals";
 import { getAccountDeletionAdmission } from "./account-deletion/admission.js";
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from "./db.js";
 import { mapUserMachine } from "./database/user-machine-records.js";
+import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { createManagedTerminalGrantClaims } from "./managed-terminal-grant-claims.js";
 import { verifyManagedTerminalOwnerProof } from "./managed-terminal-owner-proof.js";
+import { managedTerminalControlRolledOut } from "./managed-terminal-switch.js";
 import { buildPlatformSyncVerificationToken } from "./platform-token.js";
 import type { PrivatePreviewEligibility } from "./private-preview-eligibility.js";
 import { getRuntimeEntitlementDecisionForUser } from "./runtime-entitlement.js";
@@ -43,6 +45,7 @@ interface ManagedTerminalControlOptions {
   db: PlatformDB;
   platformSecret: string;
   env: NodeJS.ProcessEnv;
+  serverFlags?: ServerFeatureFlags;
   privatePreviewEligibility?: PrivatePreviewEligibility;
   substrates?: SubstrateRegistry;
   dispatcher?: Agent;
@@ -52,7 +55,7 @@ interface ManagedTerminalControlOptions {
 /** Only Platform's current machine record supplies the destination and authority. */
 export function createManagedTerminalControlRoutes(options: ManagedTerminalControlOptions) {
   const app = new Hono();
-  const { db, platformSecret, env, dispatcher, privatePreviewEligibility, now = Date.now } = options;
+  const { db, platformSecret, env, serverFlags, dispatcher, privatePreviewEligibility, now = Date.now } = options;
   const substrates = options.substrates ?? createPlatformSubstrateRegistry(db, env);
   const verify = createManagedTerminalVerifier({ direction: "source", now });
   const grants = createManagedTerminalGrantClaims(db, now);
@@ -164,6 +167,9 @@ export function createManagedTerminalControlRoutes(options: ManagedTerminalContr
       }
       const proof = verify(c.req.raw, key(source), raw);
       if (!proof) return c.json({ error: "unauthorized" }, 401);
+      if (!await managedTerminalControlRolledOut(serverFlags, source.clerkUserId)) {
+        return c.json({ error: "unavailable" }, 404);
+      }
       const signal = AbortSignal.any([proof, c.req.raw.signal]);
       if (!(await getAccountDeletionAdmission(db, source.clerkUserId, env, new Date(now()))).newWorkAllowed
         || !await eligible(source) || signal.aborted) {

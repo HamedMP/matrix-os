@@ -19,6 +19,7 @@ import { browserApprovalProofHeader } from './browser-chat-approval-proof.js';
 import { authenticatedPreviewDriveProxyProof } from './preview-drive-proxy-proof.js';
 import { PREVIEW_DRIVE_TURN_PROOF_HEADER } from './preview-drive-turn-proof.js';
 import { createManagedTerminalOwnerProxy } from './managed-terminal-owner-proxy.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { parseChatShareRoute, proxyChatShare } from './chat-share-proxy.js';
 import { fetchRuntimeProxy, shouldReleaseRuntimeProxyTimeout } from "./runtime-proxy-fetch.js";
 export { fetchRuntimeProxy } from "./runtime-proxy-fetch.js";
@@ -157,6 +158,7 @@ interface CreateSessionRoutingMiddlewareOpts {
   orchestrator: Orchestrator;
   clerkAuth?: ClerkAuth;
   appEnv: NodeJS.ProcessEnv;
+  serverFlags?: ServerFeatureFlags;
   browserApprovals: { policy: BrowserApprovalPolicy; lookup?: BrowserApprovalMachineLookup };
   platformSecret: string;
   platformJwtSecret: string;
@@ -281,7 +283,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     logRouteError,
     substrates,
   } = opts;
-  const managedTerminalOwner = createManagedTerminalOwnerProxy({ db, env: appEnv, platformSecret });
+  const managedTerminalOwner = createManagedTerminalOwnerProxy({ db, env: appEnv, platformSecret, serverFlags: opts.serverFlags });
   const browserProofOptions = {
     browserApprovalsEnabled: browserApprovals.policy.kind === 'global',
     browserApprovalDevScope: browserApprovals.policy.kind === 'scoped' ? browserApprovals.policy.scope : undefined,

@@ -23,6 +23,7 @@ import { createPrivatePreviewEligibility } from "../../packages/platform/src/pri
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import { issueSyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { JWT_SECRET, stubOrchestrator } from "./proxy-routing-test-utils.js";
+import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 
 const platformSecret = "fixture-only-platform-signing-key";
 const ownerId = "user_terminal_owner";
@@ -44,6 +45,16 @@ const turn = {
       label: "Test terminal", kind: "terminal_session", revision: targetAction.revision } }],
 };
 const env = { MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED: "1" };
+function terminalFlags(value: () => boolean | undefined, configured = true): ServerFeatureFlags {
+  return {
+    configured,
+    evaluate: async (key, subject) => key === "managed-terminal-control" && subject.distinctId === ownerId ? value() : false,
+    onFlagChange: () => () => undefined,
+    shutdown: async () => undefined,
+  };
+}
+
+const enabledFlags = terminalFlags(() => true);
 const bodyDigest = managedTerminalBodyDigest(canonicalPreviewDriveTurnBody(CanonicalCreateChatTurnRequestSchema.parse(turn)));
 let db: PlatformDB;
 let action: typeof targetAction & { authority: ManagedTerminalTurnAuthority };
@@ -54,7 +65,7 @@ async function ownerGrant(epoch: number) {
     request: new Request("https://app.matrix-os.com" + turnPath, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(turn),
     }),
-    path: turnPath, method: "POST", platformSecret, now,
+    path: turnPath, method: "POST", platformSecret, now, serverFlags: enabledFlags,
     machine: {
       machineId: source.machineId, runtimeSlot: source.runtimeSlot, clerkUserId: ownerId, runtimeTokenEpoch: epoch,
       status: "running", activationState: "authorized", provisioningClass: "customer", deletedAt: null, accessClerkUserIds: [],
@@ -93,7 +104,7 @@ function targetReply(init: RequestInit, value: unknown, status = 200) {
 function routes(options: { privatePreviewEligibility?: NonNullable<
   Parameters<typeof createManagedTerminalControlRoutes>[0]["privatePreviewEligibility"]
 > } = {}) {
-  return createManagedTerminalControlRoutes({ db, platformSecret, env, now: () => now, ...options });
+  return createManagedTerminalControlRoutes({ db, platformSecret, env, serverFlags: enabledFlags, now: () => now, ...options });
 }
 
 function request(app: Pick<ReturnType<typeof routes>, "request">, input: unknown, options: {
@@ -147,21 +158,28 @@ describe("same-owner managed terminal broker", () => {
   });
 
   it("runs through the composed Platform route and stays disabled without explicit opt-in", async () => {
-    const app = (settings: NodeJS.ProcessEnv) => createApp({
-      db, platformSecret, env: settings, orchestrator: stubOrchestrator(),
+    const app = (settings: NodeJS.ProcessEnv, serverFlags?: ServerFeatureFlags) => createApp({
+      db, platformSecret, env: settings, serverFlags, orchestrator: stubOrchestrator(),
     });
     const proof = { issuedAt: Date.now() };
-    const response = await request(app(env), { kind: "computers" }, proof).response;
+    const response = await request(app(env, enabledFlags), { kind: "computers" }, proof).response;
     expect(response.status).toBe(200);
-    expect((await request(app({}), { kind: "computers" }).response).status).toBe(404);
-    expect((await request(app({ ...env, MATRIX_PAID_BETA_ENTITLEMENT_STATUS: "disabled" }),
+    expect((await request(app({}, enabledFlags), { kind: "computers" }, proof).response).status).toBe(404);
+    for (const flags of [undefined, terminalFlags(() => true, false), terminalFlags(() => undefined), terminalFlags(() => false)]) {
+      const disabled = app(env, flags);
+      expect((await request(disabled, { kind: "computers" }, proof).response).status).toBe(404);
+      expect((await request(disabled, action, proof).response).status).toBe(404);
+    }
+    expect((await request(app({ ...env, MATRIX_PAID_BETA_ENTITLEMENT_STATUS: "disabled" }, enabledFlags),
       { kind: "computers" }, proof).response).status).toBe(403);
   });
 
   it("mints only from the real Web proxy and cancels the same run even before its first tool request", async () => {
     vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
+    let rollout: boolean | undefined;
     const app = createApp({
       db, platformSecret, env: { ...env, PLATFORM_JWT_SECRET: JWT_SECRET }, orchestrator: stubOrchestrator(),
+      serverFlags: terminalFlags(() => rollout),
     });
     let forwarded: string | null = null;
     const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
@@ -181,6 +199,12 @@ describe("same-owner managed terminal broker", () => {
           [MANAGED_TERMINAL_OWNER_GRANT_HEADER]: "caller_provided_forgery" },
       });
     };
+    expect((await browserRequest(turnPath, turn, true)).status).toBe(200);
+    expect(forwarded).toBeNull();
+    rollout = false;
+    expect((await browserRequest(turnPath, turn, true)).status).toBe(200);
+    expect(forwarded).toBeNull();
+    rollout = true;
     expect((await browserRequest(turnPath, turn, false)).status).toBe(200);
     expect(forwarded).toBeNull();
     const response = await browserRequest(turnPath, turn, true);
@@ -188,11 +212,13 @@ describe("same-owner managed terminal broker", () => {
     expect(response.headers.has(MANAGED_TERMINAL_OWNER_GRANT_HEADER)).toBe(false);
     expect(forwarded).toMatch(/^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/);
     const authority = { proof: forwarded!, clientRequestId, bodyDigest };
+    rollout = false;
     const cancel = await browserRequest("/api/chats/chat_test/runs/run_test/cancel", { clientRequestId: "req_stop" }, true);
     expect(cancel.status).toBe(200);
+    rollout = true;
     const denied = await request(app, { ...targetAction, authority }, { issuedAt: Date.now() }).response;
     expect(denied.status).toBe(403);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
   it("re-signs the exact operation for the resolved target without relaying either credential", async () => {

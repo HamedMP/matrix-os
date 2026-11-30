@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { sql } from "kysely";
 import { createManagedTerminalGrantClaims } from "../../packages/platform/src/managed-terminal-grant-claims.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
@@ -10,10 +11,17 @@ const turn = {
   bodyDigest: "d".repeat(64),
   workspaceId: "tws_6d6774" + "0".repeat(26), tabId: "tt_" + "a".repeat(32), revision: "b".repeat(64),
 };
-const now = 1_800_000_000_000;
-const input = { ...turn, activateBefore: now + 30_000, expiresAt: now + 120_000 };
+let now: number;
+let input: typeof turn & { activateBefore: number; expiresAt: number };
 let db: PlatformDB;
-beforeAll(async () => { ({ db } = await createTestPlatformDb()); });
+beforeAll(async () => {
+  ({ db } = await createTestPlatformDb());
+  const { rows } = await sql<{ now: number }>`
+    SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::double precision AS now
+  `.execute(db.executor);
+  now = rows[0]!.now;
+  input = { ...turn, activateBefore: now + 30_000, expiresAt: now + 120_000 };
+});
 afterAll(async () => { await destroyTestPlatformDb(db); });
 
 describe("durable managed terminal owner grant run claim", () => {
