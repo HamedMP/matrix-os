@@ -102,6 +102,29 @@ describe("factory Slack publish", () => {
     expect(fx.api.postMessage).toHaveBeenCalledTimes(2);
   });
 
+  // Fault detected: a channel that became Slack Connect shared after it was enabled kept receiving run output.
+  it("refuses posts and reactions once the channel is externally shared or the bot lost access", async () => {
+    const react = () => json("/internal/factory/slack/react", { channel: FACTORY_CHANNEL, ts: "1712345678.000100", emoji: "eyes" });
+    fx.api.conversationInfo.mockResolvedValue({ isExternalShared: true, canAccess: false });
+    expect((await publish({})).status).toBe(403);
+    expect((await react()).status).toBe(403);
+    fx.api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: false });
+    expect((await publish({})).status).toBe(403);
+    expect(fx.api.postMessage).not.toHaveBeenCalled();
+    expect(fx.api.addReaction).not.toHaveBeenCalled();
+    fx.api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true });
+    expect(await (await publish({})).json()).toEqual({ ts: "1712345699.000100", duplicate: false });
+  });
+
+  it("asks the caller to retry when Slack rate-limits the channel check", async () => {
+    fx.api.conversationInfo.mockRejectedValueOnce(new SlackApiRateLimitError("7"));
+    const limited = await publish({});
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("7");
+    expect(fx.api.postMessage).not.toHaveBeenCalled();
+    expect((await publish({})).status).toBe(200);
+  });
+
   it("marks a failed send uncertain and never replays it", async () => {
     fx.api.postMessage.mockRejectedValueOnce(new SlackApiError());
     const failed = await publish({});
@@ -114,7 +137,8 @@ describe("factory Slack publish", () => {
 
   it("escapes Slack markup exactly once on the wire", async () => {
     const bodies: string[] = [];
-    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/conversations.info")) return new Response(JSON.stringify({ ok: true, channel: { is_member: true, is_ext_shared: false } }), { status: 200 });
       bodies.push(String(init?.body));
       return new Response(JSON.stringify({ ok: true, ts: "1712345700.000100" }), { status: 200 });
     }) as unknown as typeof fetch;
