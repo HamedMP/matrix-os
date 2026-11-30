@@ -133,10 +133,10 @@ it.each([
     await expect.poll(() => runtime.modelRequests.length, { timeout: 10_000 }).toBe(1);
     const delivery = () => sql<{
         agent_id: string; chat_id: string; event_id: string; rule_id: string;
-        job_id: string; run_id: string; message_id: string; result: string;
+        job_id: string; run_id: string; message_id: string; result: string; source: string;
     }>`
         SELECT rule.bot_id AS agent_id, message.chat_id, event.event_id, rule.rule_id, job.id AS job_id,
-               run.id AS run_id, message.id AS message_id, message.search_text AS result
+               run.id AS run_id, message.id AS message_id, message.parts->0->>'text' AS result, message.parts->1->>'text' AS source
         FROM slack_mention_summary_jobs job
         JOIN slack_summary_rules rule ON rule.owner_id = job.owner_id AND rule.bot_id = job.bot_id
           AND rule.chat_id = job.chat_id AND rule.rule_id = job.policy->>'ruleId'
@@ -150,6 +150,7 @@ it.each([
         agent_id: botId, chat_id: chatId, event_id: "EvTrigger", rule_id: receipt.receipt.ruleId,
         job_id: expect.stringMatching(/^req_slack_summary_/), run_id: expect.stringMatching(/^run_/),
         message_id: expect.stringMatching(/^msg_/), result: reply,
+        source: `\n\n[View Slack message](https://app.slack.com/client/${teamId}/${channelId}/thread/${channelId}-${root}/${triggerTs})`,
     }];
     await expect.poll(delivery, { timeout: 10_000 }).toEqual(expectedDelivery);
     if (trigger === "new_message") {
