@@ -16,6 +16,18 @@ import type { FactoryIdentityPlatform } from "./platform-client.js";
 
 export const AVATAR_RESYNC_INTERVAL_MS = 10 * 60 * 1000;
 const RESYNC_MAX = 256;
+/** Employees with an avatar change in flight; beyond this, new changes are refused rather than queued. */
+const AVATAR_LOCKS_MAX = 256;
+const SLACK_USERNAME_MAX = 80;
+
+/**
+ * The name Slack accepts as a post's `username` (the platform refuses line
+ * breaks, tabs and angle brackets); null when nothing printable is left.
+ */
+export function slackUsername(name: string): string | null {
+  const cleaned = name.replace(/[\r\n\t<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SLACK_USERNAME_MAX).trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
 
 export interface SlackPersona {
   username: string;
@@ -51,6 +63,25 @@ export function createEmployeeIdentityService(options: {
   const log = options.log ?? ((message: string) => console.warn(`[factory-identity] ${message}`));
   /** Employee id → last sync attempt, so posts do not retry a failing sync on every message. */
   const attempts = new Map<string, number>();
+  /**
+   * Employee id → the tail of its avatar changes. Uploads, removals and
+   * background syncs for one employee run one at a time through completion,
+   * so overlapping changes cannot delete each other's files. Entries leave
+   * the map when their last change settles.
+   */
+  const locks = new Map<string, Promise<unknown>>();
+
+  function serialized<T>(employeeId: string, task: () => Promise<T>): Promise<T> {
+    const previous = locks.get(employeeId);
+    if (!previous && locks.size >= AVATAR_LOCKS_MAX) return Promise.reject(new FactoryError("rate_limited", 429));
+    const run = (previous ?? Promise.resolve()).then(task, task);
+    const tail = run.then(() => undefined, () => undefined);
+    locks.set(employeeId, tail);
+    void tail.then(() => {
+      if (locks.get(employeeId) === tail) locks.delete(employeeId);
+    });
+    return run;
+  }
 
   async function liveEmployee(employeeId: string): Promise<EmployeeRow> {
     const row = await options.store.getEmployee(employeeId);
@@ -84,10 +115,13 @@ export function createEmployeeIdentityService(options: {
     if (!options.platform || row.avatar_public_url || !row.avatar_type) return;
     const last = attempts.get(row.id);
     if (last !== undefined && now() - last < AVATAR_RESYNC_INTERVAL_MS) return;
-    void (async () => {
-      const stored = await readAvatar(row);
-      if (stored) await sync(row, stored.bytes);
-    })().catch((error: unknown) => log(`avatar resync failed: ${error instanceof Error ? error.name : "UnknownError"}`));
+    // Re-read under the lock: a change that finished meanwhile may have replaced or removed the avatar.
+    void serialized(row.id, async () => {
+      const current = await options.store.getEmployee(row.id);
+      if (!current || current.avatar_public_url || current.avatar_etag !== row.avatar_etag) return;
+      const stored = await readAvatar(current);
+      if (stored) await sync(current, stored.bytes);
+    }).catch((error: unknown) => log(`avatar resync failed: ${error instanceof Error ? error.name : "UnknownError"}`));
   }
 
   return {
@@ -96,27 +130,33 @@ export function createEmployeeIdentityService(options: {
       if (bytes.byteLength > FACTORY_AVATAR_MAX_BYTES) throw new FactoryError("payload_too_large", 413);
       const type = sniffAvatarType(bytes);
       if (!type) throw new FactoryError("avatar_invalid", 400);
-      await liveEmployee(employeeId);
-      await options.avatars.write(employeeId, type, bytes);
-      const row = await options.store.setEmployeeAvatar(employeeId, { type, etag: avatarEtag(bytes) });
-      options.onChange?.(row);
-      return sync(row, bytes);
+      return serialized(employeeId, async () => {
+        await liveEmployee(employeeId);
+        await options.avatars.write(employeeId, type, bytes);
+        const row = await options.store.setEmployeeAvatar(employeeId, { type, etag: avatarEtag(bytes) });
+        options.onChange?.(row);
+        return sync(row, bytes);
+      });
     },
-    async removeAvatar(employeeId) {
-      await liveEmployee(employeeId);
-      const row = await options.store.setEmployeeAvatar(employeeId, null);
-      await options.avatars.remove(employeeId);
-      attempts.delete(employeeId);
-      if (options.platform && !(await options.platform.deleteAvatar(employeeId))) log("platform avatar copy not removed; it is replaced on the next upload");
-      options.onChange?.(row);
-      return row;
+    removeAvatar(employeeId) {
+      return serialized(employeeId, async () => {
+        await liveEmployee(employeeId);
+        const row = await options.store.setEmployeeAvatar(employeeId, null);
+        await options.avatars.remove(employeeId);
+        attempts.delete(employeeId);
+        if (options.platform && !(await options.platform.deleteAvatar(employeeId))) log("platform avatar copy not removed; it is replaced on the next upload");
+        options.onChange?.(row);
+        return row;
+      });
     },
     readAvatar,
     async persona(employeeId) {
       const row = await options.store.getEmployee(employeeId);
       if (!row) return null;
+      const username = slackUsername(row.name);
+      if (!username) return null;
       resyncLater(row);
-      return { username: row.name, ...(row.avatar_public_url ? { iconUrl: row.avatar_public_url } : {}) };
+      return { username, ...(row.avatar_public_url ? { iconUrl: row.avatar_public_url } : {}) };
     },
     async signature(employeeId) {
       const row = await options.store.getEmployee(employeeId);
