@@ -1,5 +1,6 @@
 import { CanonicalCancelChatRunRequestSchema, CanonicalChatIdSchema, CanonicalChatRunIdSchema } from "@matrix-os/contracts";
 import type { PlatformDB, UserMachineRecord } from "./db.js";
+import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { createManagedTerminalGrantClaims } from "./managed-terminal-grant-claims.js";
 import { authenticatedManagedTerminalProxyProof } from "./managed-terminal-owner-proof.js";
 import { readRoutineProofProxyBody } from "./routine-proof-proxy-body.js";
@@ -8,14 +9,19 @@ import type { AppDomainIdentity } from "./session-routing-identity.js";
 const CANCEL = /^\/api\/chats\/([^/]+)\/runs\/([^/]+)\/cancel$/;
 
 /** Platform participates only in the existing Web Chat send and Stop surface. */
-export function createManagedTerminalOwnerProxy(options: { db: PlatformDB; env: NodeJS.ProcessEnv; platformSecret: string }) {
+export function createManagedTerminalOwnerProxy(options: {
+  db: PlatformDB; env: NodeJS.ProcessEnv; platformSecret: string; serverFlags?: ServerFeatureFlags;
+}) {
   const grants = createManagedTerminalGrantClaims(options.db);
   return async (input: {
     request: Request; method: string; path: string; machine: UserMachineRecord; identity: AppDomainIdentity;
   }): Promise<string | null | { status: 400 | 408 | 413 | 503 }> => {
     if (options.env.MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED !== "1" || input.method !== "POST") return null;
     const cancel = CANCEL.exec(input.path);
-    if (!cancel) return authenticatedManagedTerminalProxyProof({ ...input, platformSecret: options.platformSecret });
+    if (!cancel) return authenticatedManagedTerminalProxyProof({
+      ...input, platformSecret: options.platformSecret, serverFlags: options.serverFlags,
+    });
+    // Record authorized Stop even while rollout is off, so a paused grant cannot resume later.
     const { identity, machine } = input;
     if (identity.source !== "auth" || identity.sessionProvenance !== "clerk-browser"
       || (identity.verifiedHumanBrowserExpiresAt ?? 0) * 1000 <= Date.now()

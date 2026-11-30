@@ -64,7 +64,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
@@ -320,6 +320,7 @@ type CreatePlatformApp = (deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
+  serverFlags?: ServerFeatureFlags;
   freeTier?: FreeTierRuntime;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
@@ -1359,6 +1360,7 @@ async function startPlatformServerWithCleanup(
     assertPrimaryStorageReady: primaryStorageGate?.assertReady,
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
+    serverFlags,
     freeTier,
     env: appEnv,
   });

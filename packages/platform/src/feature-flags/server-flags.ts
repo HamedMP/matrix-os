@@ -13,8 +13,8 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
  * key, so a request never waits on PostHog. Until definitions first load, and
  * for a flag missing from the project, a switch takes its `whenUnknown` value
  * (fail closed). During a PostHog outage the last loaded definitions stay in
- * use. With no key configured at all, a switch takes `whenUnconfigured`, which
- * callers set to today's env behavior. See docs/dev/feature-flags.md.
+ * use. With no key configured at all, a switch takes its `whenUnconfigured`
+ * default. See docs/dev/feature-flags.md.
  */
 
 /** Every platform flag key. Add a key here to adopt a new flag. Values never carry secrets or limits. */
@@ -27,6 +27,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
   freeTierInviteRequired: 'free-tier-invite-required',
+  /** Gates owner-selected terminal control across managed Computers (ENG-495). */
+  managedTerminalControl: 'managed-terminal-control',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
@@ -41,7 +43,7 @@ export interface FlagSubject {
 }
 
 export interface ServerFeatureFlags {
-  /** False when no feature-flags key is configured; callers then fall back to env behavior. */
+  /** False when no feature-flags key is configured. */
   readonly configured: boolean;
   /**
    * The flag's value from the loaded definitions, or undefined when definitions
@@ -61,7 +63,7 @@ export interface ServerFeatureFlags {
 
 export interface RuntimeSwitch {
   flag: PlatformFeatureFlag;
-  /** Value when the flag client is not configured (no key): today's env behavior. */
+  /** Value when the flag client is not configured (no key). */
   whenUnconfigured: boolean;
   /** Value on cold start, for a missing flag, or when evaluation fails: the safe (closed) side. */
   whenUnknown: boolean;
@@ -295,7 +297,7 @@ export function createServerFeatureFlagsFromClient(
 }
 
 /**
- * Startup composition. Returns an unconfigured client (env fallback) when
+ * Startup composition. Returns an unconfigured client when
  * `POSTHOG_FEATURE_FLAGS_SECURE_API_KEY` is unset, and a fail-closed one when
  * the key is set but its companion settings are invalid.
  */

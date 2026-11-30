@@ -38,13 +38,22 @@ limits, email addresses or other personal data in a flag.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `POSTHOG_FEATURE_FLAGS_SECURE_API_KEY` | Secret Manager `posthog-feature-flags-secure-api-key` | Feature-flags secure API key (`phs_...`). Unset: flags are unconfigured and every switch keeps its env behavior. |
+| `POSTHOG_FEATURE_FLAGS_SECURE_API_KEY` | Secret Manager `posthog-feature-flags-secure-api-key` | Feature-flags secure API key (`phs_...`). Unset: each switch uses its documented default for a missing key. |
 | `POSTHOG_PROJECT_TOKEN` (or `POSTHOG_TOKEN`) | existing secret | Public project token the definitions request names. |
 | `POSTHOG_FEATURE_FLAGS_HOST` | optional env | Private API host for definitions. Defaults to `POSTHOG_API_HOST`, then `POSTHOG_HOST`, then `https://eu.i.posthog.com`. Must be an absolute `https` origin (never the `/relay` client path). |
 | `POSTHOG_SERVER_FLAGS_ENABLED` | GitHub variable for `platform-cloud-run.yml` | `true` preflights and binds the secret on the Cloud Run service (and the worker, whose manifest is copied from it). Default `false`. |
 
 A key with an invalid companion setting fails closed (every flag unknown) and
 logs the setting name only.
+
+### Managed Terminal Control (ENG-495)
+
+`MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED=1` installs the capability on Platform
+and the qualifying Gateways. Platform also requires the `managed-terminal-control`
+flag to be on for the authenticated owner before serving discovery or actions or
+minting a Chat selection grant. The feature stays off if the flag client is
+unconfigured, the flag is missing, or evaluation is unknown. Authorized Stop
+still revokes an existing grant when the rollout is paused.
 
 ### Using a switch
 
