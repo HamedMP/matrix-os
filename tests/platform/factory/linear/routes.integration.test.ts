@@ -7,6 +7,10 @@ import {
   LINEAR_COPY, registerPlatformFactoryLinear, type FactoryLinearDatabase, type LinearAgentApi, type LinearEventMessage, type PlatformFactoryLinear,
 } from "../../../../packages/platform/src/factory/linear/index.js";
 import { LinearApiError } from "../../../../packages/platform/src/factory/linear/api.js";
+import { eraseFactoryLinearOwnerData } from "../../../../packages/platform/src/factory/linear/database.js";
+import type { LinearForwarder } from "../../../../packages/platform/src/factory/linear/forwarder.js";
+import { createFactoryLinearRoutes } from "../../../../packages/platform/src/factory/linear/routes.js";
+import { createLinearTokenSource } from "../../../../packages/platform/src/factory/linear/tokens.js";
 import { APP_USER, ISSUE, ORG, WEBHOOK_SECRET, commentCreated, sessionCreated, sessionPrompted, sign } from "./fixtures.js";
 
 const ORIGIN = "https://app.matrix-os.com";
@@ -18,13 +22,19 @@ const LINEAR_EMAILS: Record<string, string> = { [OWNER_LINEAR]: "hamed@example.c
 
 interface Call { op: string; [key: string]: unknown }
 
-function fakeApi(calls: Call[], options: { failActivity?: boolean } = {}): LinearAgentApi {
+function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?: Promise<void> } = {}): LinearAgentApi {
   let sessions = 0;
   return {
     async exchangeCode({ code }) { calls.push({ op: "exchange", code }); return { accessToken: `tok-${code}`, refreshToken: "refresh-1", expiresAt: null }; },
     async refresh() { calls.push({ op: "refresh" }); return { accessToken: "tok-refreshed", refreshToken: null, expiresAt: null }; },
     async identity({ accessToken }) { calls.push({ op: "identity", accessToken }); return { appUserId: APP_USER, organizationId: ORG, organizationName: "Finna" }; },
-    async createSessionOnIssue({ issueId }) { sessions += 1; calls.push({ op: "session", issueId }); return { sessionId: `sess-new-${sessions}` }; },
+    async createSessionOnIssue({ issueId }) {
+      sessions += 1;
+      const sessionId = `sess-new-${sessions}`;
+      calls.push({ op: "session", issueId });
+      await options.sessionGate;
+      return { sessionId };
+    },
     async createActivity(input) {
       calls.push({ op: "activity", ...input });
       if (options.failActivity) throw new LinearApiError("unavailable");
@@ -207,6 +217,40 @@ describe("Linear webhook", () => {
     expect(relayed).toEqual([]);
   });
 
+  it("ignores a stale or pre-reinstall revocation, so an old signed event cannot disconnect a new install", async () => {
+    expect((await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: clock - 120_000 })).status).toBe(401);
+    const installedAt = clock;
+    clock += 30_000;
+    expect((await install("user_owner", "code-again")).status).toBe(200);
+    // Signed within the freshness window but before the reinstall it would undo.
+    expect((await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: installedAt })).status).toBe(200);
+    const row = await db.selectFrom("factory_linear_installations").selectAll().executeTakeFirstOrThrow();
+    expect(row.state).toBe("active");
+  });
+
+  it("releases the event receipt when the forwarder refuses it, so Linear's retry is forwarded", async () => {
+    let acceptCalls = 0;
+    const accepted: string[] = [];
+    const forwarder: LinearForwarder = {
+      accept: (event) => { acceptCalls += 1; if (acceptCalls === 1) return false; accepted.push(event.eventId); return true; },
+      hasCapacity: () => true, close: async () => {}, idle: async () => {},
+    };
+    const api = fakeApi(calls);
+    const tokens = createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) });
+    const routes = createFactoryLinearRoutes({
+      config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
+      repository: linear.repository, api, tokens, forwarder, now: () => new Date(clock),
+      resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
+    });
+    const body = JSON.stringify(sessionCreated(clock));
+    const send = () => routes.request("/webhooks/factory/linear", { method: "POST", headers: { "content-type": "application/json", "linear-signature": sign(body) }, body });
+    expect((await send()).status).toBe(503);
+    const retry = await send();
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ ok: true });
+    expect(accepted).toEqual(["session:sess-0001:created"]);
+  });
+
   it("stops serving a workspace after Linear reports the app revoked", async () => {
     await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: clock });
     expect((await webhook(sessionCreated(clock))).status).toBe(200);
@@ -239,6 +283,38 @@ describe("Linear activity proxy", () => {
     expect(calls.map((call) => call.op)).toEqual(["session", "activity"]);
   });
 
+  it("lets only one of two concurrent requests with the same clientMessageId open a session", async () => {
+    await linear.close();
+    calls.length = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    await setup(fakeApi(calls, { sessionGate: gate }));
+    const body = { clientMessageId: "msg_dddddddd:linear", organizationId: ORG, issueIdentifier: "ENG-600", kind: "thought", body: "Starting" };
+    const first = activity(body);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await activity(body);
+    // The loser is told to retry; it never opens its own session.
+    expect(second.status).toBe(429);
+    open();
+    const result = (await (await first).json()) as { sessionId: string };
+    expect(result.sessionId).toBe("sess-new-1");
+    expect(calls.filter((call) => call.op === "session")).toHaveLength(1);
+    // The retry returns the recorded result.
+    expect(await (await activity(body)).json()).toEqual({ sessionId: "sess-new-1", activityId: expect.any(String) });
+    expect(calls.filter((call) => call.op === "session")).toHaveLength(1);
+  });
+
+  it("records a supplied session, so a completed request is answered without Linear", async () => {
+    const body = { clientMessageId: "msg_eeeeeeee:linear", organizationId: ORG, sessionId: "sess-0001", kind: "response", body: "Done" };
+    const first = (await (await activity(body)).json()) as { sessionId: string; activityId: string };
+    expect(first.sessionId).toBe("sess-0001");
+    const row = await db.selectFrom("factory_linear_activity_intents").selectAll().where("client_message_id", "=", body.clientMessageId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ state: "sent", session_id: "sess-0001" });
+    calls.length = 0;
+    expect(await (await activity(body)).json()).toEqual(first);
+    expect(calls).toEqual([]);
+  });
+
   it("returns a generic code when Linear fails, and the retry reuses the session and activity id", async () => {
     await linear.close();
     calls.length = 0;
@@ -252,5 +328,20 @@ describe("Linear activity proxy", () => {
     expect(calls.filter((call) => call.op === "session")).toHaveLength(1);
     expect(sent[0]!.activityId).toBe(sent[1]!.activityId);
     expect(sent[1]!.sessionId).toBe("sess-new-1");
+  });
+});
+
+describe("Linear owner erasure", () => {
+  it("removes the owner's installation, sealed tokens, states, receipts and intents, and leaves other owners alone", async () => {
+    await install();
+    await webhook(sessionCreated(clock));
+    await linear.idle();
+    await activity({ clientMessageId: "msg_ffffffff:linear", organizationId: ORG, sessionId: "sess-0001", kind: "response", body: "Done" });
+    await db.insertInto("factory_linear_oauth_states").values({ hash: "b".repeat(64), owner_id: "user_other", expires_at: new Date(clock + 60_000), consumed_at: null }).execute();
+    await eraseFactoryLinearOwnerData(db, "user_owner");
+    expect(await db.selectFrom("factory_linear_installations").selectAll().execute()).toEqual([]);
+    expect(await db.selectFrom("factory_linear_event_receipts").selectAll().execute()).toEqual([]);
+    expect(await db.selectFrom("factory_linear_activity_intents").selectAll().execute()).toEqual([]);
+    expect((await db.selectFrom("factory_linear_oauth_states").select("owner_id").execute()).map((row) => row.owner_id)).toEqual(["user_other"]);
   });
 });

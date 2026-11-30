@@ -11,6 +11,8 @@ export type LinearActivityIntentRow = Selectable<FactoryLinearDatabase["factory_
 
 export const LINEAR_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const LINEAR_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+/** Covers a token refresh plus two Linear calls at their 10 s timeouts, with margin. */
+export const LINEAR_ACTIVITY_LEASE_MS = 60 * 1000;
 /** Outstanding install attempts per owner. */
 export const LINEAR_OAUTH_STATES_PER_OWNER = 10;
 
@@ -113,9 +115,12 @@ export class FactoryLinearRepository {
       .execute();
   }
 
-  async revokeInstallation(organizationId: string): Promise<void> {
-    await this.db.updateTable("factory_linear_installations").set({ state: "revoked", updated_at: this.now() })
-      .where("organization_id", "=", organizationId).execute();
+  /** Revoke unless the installation was saved after `signedAt` (an older revocation never undoes a reinstall). */
+  async revokeInstallation(organizationId: string, signedAt: Date): Promise<boolean> {
+    const row = await this.db.updateTable("factory_linear_installations").set({ state: "revoked", updated_at: this.now() })
+      .where("organization_id", "=", organizationId).where("updated_at", "<=", signedAt)
+      .returning("organization_id").executeTakeFirst();
+    return Boolean(row);
   }
 
   /** True only for the first delivery of an event id. */
@@ -125,6 +130,12 @@ export class FactoryLinearRepository {
       .onConflict((conflict) => conflict.columns(["organization_id", "event_id"]).doNothing())
       .returning("event_id").executeTakeFirst();
     return Boolean(row);
+  }
+
+  /** Forget a receipt whose event was not accepted, so Linear's retry is forwarded. */
+  async forgetEvent(organizationId: string, eventId: string): Promise<void> {
+    await this.db.deleteFrom("factory_linear_event_receipts")
+      .where("organization_id", "=", organizationId).where("event_id", "=", eventId).execute();
   }
 
   /** Reserve an activity intent; returns the existing row on a retry with the same key. */
@@ -140,13 +151,37 @@ export class FactoryLinearRepository {
     return { row, fresh: false };
   }
 
+  /**
+   * Give one request exclusive use of a prepared intent until the lease ends.
+   * Undefined means another request holds it, or it was already sent.
+   */
+  async claimActivity(organizationId: string, clientMessageId: string, ownerId: string): Promise<LinearActivityIntentRow | undefined> {
+    const now = this.now();
+    return this.db.updateTable("factory_linear_activity_intents")
+      .set({ claimed_until: new Date(now.getTime() + LINEAR_ACTIVITY_LEASE_MS) })
+      .where("organization_id", "=", organizationId).where("client_message_id", "=", clientMessageId)
+      .where("owner_id", "=", ownerId).where("state", "=", "prepared")
+      .where((eb) => eb.or([eb("claimed_until", "is", null), eb("claimed_until", "<", now)]))
+      .returningAll().executeTakeFirst();
+  }
+
+  async releaseActivity(organizationId: string, clientMessageId: string): Promise<void> {
+    await this.db.updateTable("factory_linear_activity_intents").set({ claimed_until: null })
+      .where("organization_id", "=", organizationId).where("client_message_id", "=", clientMessageId).where("state", "=", "prepared").execute();
+  }
+
+  async getActivity(organizationId: string, clientMessageId: string): Promise<LinearActivityIntentRow | undefined> {
+    return this.db.selectFrom("factory_linear_activity_intents").selectAll()
+      .where("organization_id", "=", organizationId).where("client_message_id", "=", clientMessageId).executeTakeFirst();
+  }
+
   async recordActivitySession(organizationId: string, clientMessageId: string, sessionId: string): Promise<void> {
     await this.db.updateTable("factory_linear_activity_intents").set({ session_id: sessionId })
       .where("organization_id", "=", organizationId).where("client_message_id", "=", clientMessageId).where("session_id", "is", null).execute();
   }
 
   async completeActivity(organizationId: string, clientMessageId: string, activityId: string | null): Promise<void> {
-    await this.db.updateTable("factory_linear_activity_intents").set({ state: "sent", activity_id: activityId })
+    await this.db.updateTable("factory_linear_activity_intents").set({ state: "sent", activity_id: activityId, claimed_until: null })
       .where("organization_id", "=", organizationId).where("client_message_id", "=", clientMessageId).execute();
   }
 
