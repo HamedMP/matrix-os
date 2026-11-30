@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { newFactoryId } from "@matrix-os/contracts/factory";
 import { createFactoryMembership } from "../../../../packages/gateway/src/factory/threads/membership.js";
 import { createThreadsFixture, member, outsider, type ThreadsFixture } from "./helpers.js";
@@ -89,6 +89,19 @@ describe("member commands and answers", () => {
     });
     expect(late.ok && late.reply).toBe("This question was already answered.");
     expect((await fx.store.getQuestion(question.id))?.answer).toBe("the settings toggle");
+  });
+
+  // Fault detected: a raced redelivery passed the duplicate pre-check and committed an answer to the next open question.
+  it("does not answer another question when a raced redelivery of an answer is a duplicate", async () => {
+    fx = await createThreadsFixture();
+    const [q1, q2] = [await fx.store.createQuestion({ id: newFactoryId("q"), runId: fx.run.id, kind: "answer", prompt: "One?" }),
+      await fx.store.createQuestion({ id: newFactoryId("q"), runId: fx.run.id, kind: "answer", prompt: "Two?" })];
+    const input = { runId: fx.run.id, channel: "slack" as const, sourceId: "1732870003.000100", body: "yes", ...member() };
+    expect((await fx.threads.receiveMessage(input)).ok).toBe(true);
+    vi.spyOn(fx.store, "findMessageBySource").mockResolvedValueOnce(undefined);
+    const raced = await fx.threads.receiveMessage(input);
+    expect(raced.ok && raced.handling).toBe("duplicate");
+    expect([(await fx.store.getQuestion(q1.id))?.status, (await fx.store.getQuestion(q2.id))?.status]).toEqual(["answered", "open"]);
   });
 
   it("answers the open approval with a member's /approve", async () => {

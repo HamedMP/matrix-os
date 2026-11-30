@@ -70,6 +70,13 @@ export interface FactoryThreads {
   };
 }
 
+/** Thrown inside a transaction to roll it back when the message was already stored. */
+class DuplicateMessage extends Error {
+  constructor(readonly existing: MessageRow) {
+    super("duplicate message");
+  }
+}
+
 function normalizeOutcome(value: DeliveryState): DeliveryOutcome {
   return typeof value === "string" ? { state: value } : value;
 }
@@ -295,19 +302,26 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     }
 
     // A member's plain message may answer an open question; the answer and the message commit together.
-    const stored = await store.transaction(async (tx) => {
-      const answer = input.member && thread.run_id
-        ? await answerFromMessage(tx, { thread, message: { author: input.author, body, channel: input.channel }, questionId: input.questionId })
-        : { kind: "none" as const };
-      const appended = await appendWithDeliveries(tx, {
-        ...base,
-        questionId: answer.kind === "none" ? input.questionId ?? null : answer.question.id,
-        agentDelivery: answer.kind === "answered" || input.skipAgentDelivery ? "handled" : "pending",
-      }, targets);
-      return { answer, ...appended };
-    });
-    const { message, duplicate, answer } = stored;
-    if (duplicate) return { ok: true, message, duplicate: true, handling: "duplicate", reply: null };
+    // A raced redelivery that turns out to be a duplicate rolls back, so it never answers a second question.
+    let stored;
+    try {
+      stored = await store.transaction(async (tx) => {
+        const answer = input.member && thread.run_id
+          ? await answerFromMessage(tx, { thread, message: { author: input.author, body, channel: input.channel }, questionId: input.questionId })
+          : { kind: "none" as const };
+        const appended = await appendWithDeliveries(tx, {
+          ...base,
+          questionId: answer.kind === "none" ? input.questionId ?? null : answer.question.id,
+          agentDelivery: answer.kind === "answered" || input.skipAgentDelivery ? "handled" : "pending",
+        }, targets);
+        if (appended.duplicate) throw new DuplicateMessage(appended.message);
+        return { answer, message: appended.message };
+      });
+    } catch (error) {
+      if (!(error instanceof DuplicateMessage)) throw error;
+      return { ok: true, message: error.existing, duplicate: true, handling: "duplicate", reply: null };
+    }
+    const { message, answer } = stored;
     dispatch(message, thread, context, targets);
     publish(message);
     if (answer.kind === "answered") {
