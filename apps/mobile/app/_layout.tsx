@@ -41,6 +41,7 @@ import { ROOT_SCREEN_OPTIONS } from "@/lib/root-screens";
 import { forgetJourneyConnectable } from "@/lib/journey-cache";
 import { getSelectedGatewayConnection, isHostedGatewayUrl, type GatewayConnection } from "@/lib/storage";
 import { authenticateBiometric } from "@/lib/auth";
+import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
 import { AppStatusBar } from "@/components/AppStatusBar";
@@ -412,6 +413,7 @@ function GatewayShell() {
             <ToastHost />
             <NotificationRouter connected={gateway !== null} setGateway={setGateway} />
             <PushRegistrationSync />
+            <NativeNotificationSync />
             <OtaUpdatePrompt />
             <AnalyticsScreenTracker />
           </CanonicalChatSessionProvider>

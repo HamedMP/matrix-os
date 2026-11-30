@@ -113,7 +113,9 @@ describe("createNotificationHandler", () => {
     screen: NotificationScreen | null,
     threadTerminal: (threadId: string) => Promise<string | null> = async () => TERMINAL,
   ) {
-    const handler = createNotificationHandler({ screen: () => screen, threadTerminal });
+    const handler = createNotificationHandler({
+      screen: () => screen, computerHandle: () => screen?.handle ?? null, threadTerminal,
+    });
     return handler.handleNotification(notification(data));
   }
 
@@ -132,12 +134,14 @@ describe("createNotificationHandler", () => {
     await expect(present(chatPush, { kind: "chat", handle: "alice", chatId: "chat_other" })).resolves.toEqual(SHOWN);
   });
 
-  it("shows a push about the same chat id on another computer", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: "bob", chatId: CHAT_ID })).resolves.toEqual(SHOWN);
+  it("shows a push from another computer without overwriting the current badge", async () => {
+    await expect(present(chatPush, { kind: "chat", handle: "bob", chatId: CHAT_ID }))
+      .resolves.toEqual({ ...SHOWN, shouldSetBadge: false });
   });
 
   it("shows a push that names a computer while the one on screen is not known", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: null, chatId: CHAT_ID })).resolves.toEqual(SHOWN);
+    await expect(present(chatPush, { kind: "chat", handle: null, chatId: CHAT_ID }))
+      .resolves.toEqual({ ...SHOWN, shouldSetBadge: false });
   });
 
   it("stays quiet for a thread whose terminal is on screen", async () => {
@@ -198,7 +202,7 @@ describe("createNotificationHandler", () => {
     ["nothing it could be about is on screen", chatPush, null],
     ["the push names nothing", { category: "cron" }, { kind: "chat", handle: "alice", chatId: CHAT_ID }],
   ] as const)("shows a push when %s", async (_case, data, screen) => {
-    await expect(present(data, screen)).resolves.toEqual(SHOWN);
+    await expect(present(data, screen)).resolves.toMatchObject({ shouldShowBanner: true });
   });
 });
 

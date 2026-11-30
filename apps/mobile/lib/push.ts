@@ -4,19 +4,16 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
+import { parseNotificationAlert, type NotificationTarget } from "@/lib/notifications/wire";
 
-import { fetchPushRegistrationStatus, refreshPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
+import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
 import { ensureNotificationChannels } from "@/lib/notification-channels";
 import type { RequestToken } from "@/lib/requests/http";
 
 const PUSH_TOKEN_KEY = "matrix_os_expo_push_token";
 const PUSH_IDENTITY_KEY = "matrix_os_push_identity";
 
-export const NotificationTargetSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }),
-  z.object({ type: z.literal("thread"), threadId: ThreadIdSchema }),
-]);
-export type NotificationTarget = z.infer<typeof NotificationTargetSchema>;
+export type { NotificationTarget } from "@/lib/notifications/wire";
 
 /**
  * Where tapping a notification leads: the chat or coding-agent thread it is
@@ -27,14 +24,6 @@ export interface NotificationDestination {
   handle: string | null;
   target: NotificationTarget | null;
 }
-
-// Spec 652's payload carries ids only, never a URL to open.
-const NotificationPayloadV1Schema = z.object({
-  v: z.literal(1),
-  notificationId: z.uuid(),
-  handle: MatrixComputerHandleSchema,
-  target: NotificationTargetSchema,
-});
 
 // What gateways send until the notifications router: coding-agent pushes carry
 // `{ category: "agent", threadId, chatId: "coding-agents" }`, where `chatId`
@@ -50,8 +39,8 @@ const CHAT_LIST: NotificationDestination = { handle: null, target: null };
 
 export function parseNotificationDestination(data: unknown): NotificationDestination {
   if (typeof data === "object" && data !== null && "v" in data) {
-    const payload = NotificationPayloadV1Schema.safeParse(data);
-    return payload.success ? { handle: payload.data.handle, target: payload.data.target } : CHAT_LIST;
+    const alert = parseNotificationAlert(data);
+    return alert ? { handle: alert.handle, target: alert.target } : CHAT_LIST;
   }
   const payload = PreRouterPayloadSchema.safeParse(data);
   if (!payload.success) return CHAT_LIST;
@@ -79,6 +68,7 @@ const SHOWN: Notifications.NotificationBehavior = {
   shouldPlaySound: true,
   shouldSetBadge: true,
 };
+const SHOWN_WITHOUT_BADGE: Notifications.NotificationBehavior = { ...SHOWN, shouldSetBadge: false };
 const QUIET: Notifications.NotificationBehavior = {
   shouldShowBanner: false,
   shouldShowList: false,
@@ -86,8 +76,17 @@ const QUIET: Notifications.NotificationBehavior = {
   shouldSetBadge: false,
 };
 
+function isSilentDismissData(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "v" in data && data.v === 1
+    && "type" in data && data.type === "dismiss";
+}
+
 export const defaultNotificationHandler: Notifications.NotificationHandler = {
-  handleNotification: async () => SHOWN,
+  handleNotification: async (notification) => {
+    const data = notification.request.content.data;
+    if (isSilentDismissData(data)) return QUIET;
+    return parseNotificationAlert(data) ? SHOWN_WITHOUT_BADGE : SHOWN;
+  },
 };
 
 // Until the shell's notification router takes over, every notification shows.
@@ -131,12 +130,17 @@ async function expoPushToken(
  */
 export function createNotificationHandler(input: {
   screen: () => NotificationScreen | null;
+  computerHandle: () => string | null;
   threadTerminal: (threadId: string) => Promise<string | null>;
 }): Notifications.NotificationHandler {
   return {
     handleNotification: async (notification) => {
-      const destination = parseNotificationDestination(notification.request.content.data);
-      return (await within(FOREGROUND_DECISION_MS, isOnScreen(destination, input), false)) ? QUIET : SHOWN;
+      const data = notification.request.content.data;
+      if (isSilentDismissData(data)) return QUIET;
+      const destination = parseNotificationDestination(data);
+      if (await within(FOREGROUND_DECISION_MS, isOnScreen(destination, input), false)) return QUIET;
+      const alert = parseNotificationAlert(data);
+      return alert && alert.handle !== input.computerHandle() ? SHOWN_WITHOUT_BADGE : SHOWN;
     },
   };
 }
@@ -258,4 +262,17 @@ export async function disablePushNotifications(input: PushRegistrationSession): 
   });
   // The identity is shared across computers, but this gateway records the
   // explicit opt-out and removes all delivery tokens linked to it.
+}
+
+
+export async function unregisterPushDelivery(input: PushRegistrationSession & { signal: AbortSignal }): Promise<void> {
+  const identity = await SecureStore.getItemAsync(PUSH_IDENTITY_KEY);
+  const cached = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+  const retained = identity ?? cached;
+  if (!retained || input.signal.aborted) return;
+  await unregisterPushRegistration({
+    ...input,
+    identity: retained,
+    deliveryToken: cached && cached !== retained ? cached : undefined,
+  });
 }

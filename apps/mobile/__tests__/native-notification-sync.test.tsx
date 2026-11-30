@@ -1,0 +1,212 @@
+import { act, render, waitFor } from "@testing-library/react-native";
+import { AppState, type AppStateStatus } from "react-native";
+import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
+import * as TaskManager from "expo-task-manager";
+
+import { NativeNotificationSync } from "../components/NativeNotificationSync";
+import { signOutWithNotifications } from "../lib/notifications/sign-out";
+import { jsonResponse } from "./mobile-shell-test-utils";
+
+const ALICE = "https://app.matrix-os.com/vm/alice";
+const BOB = "https://app.matrix-os.com/vm/bob?runtime=preview-1";
+const EVENT = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7a";
+const OPEN = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7b";
+const ARRIVING = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7c";
+const SCOPE_KEY = "matrix_os_native_notification_scope";
+const mockClerk = { isLoaded: true, isSignedIn: true, userId: "user_A" };
+const mockComputer = { url: ALICE, client: { getAuthToken: jest.fn(async () => "clerk-a") } };
+jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockClerk }));
+jest.mock("@/lib/use-notification-computer", () => ({ useNotificationComputer: () => mockComputer }));
+
+let stored: Record<string, string>;
+let presented: Notifications.Notification[];
+let appStateChange: (state: AppStateStatus) => void;
+let request: jest.SpiedFunction<typeof fetch>;
+let oldAppState: typeof AppState.currentState;
+const notifications = jest.mocked(Notifications);
+const tasks = jest.mocked(TaskManager);
+
+function alert(handle: string, notificationId: string, identifier: string) {
+  return localNotification(identifier, { v: 1, handle, notificationId, target: { type: "chat", chatId: "chat_old" } });
+}
+function localNotification(identifier: string, data: unknown) {
+  return { request: { identifier, content: { data } } } as unknown as Notifications.Notification;
+}
+
+function openPage(handle: string, ids: string[], badge: number, nextCursor: string | null = null) {
+  return jsonResponse({ handle, notifications: ids.map((id) => ({ id })), badge, nextCursor });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => { resolve = finish; });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockClerk.userId = "user_A";
+  mockComputer.url = ALICE;
+  mockComputer.client.getAuthToken.mockResolvedValue("clerk-a");
+  presented = [
+    alert("alice", EVENT, "ios-resolved"),
+    alert("alice", OPEN, "ios-open"),
+    alert("bob", EVENT, "ios-different-computer"),
+    localNotification("ios-legacy", { handle: "alice", chatId: "chat_old" }),
+  ];
+  stored = {};
+  jest.mocked(SecureStore.getItemAsync).mockImplementation(async (key) => stored[key] ?? null);
+  jest.mocked(SecureStore.setItemAsync).mockImplementation(async (key, value) => { stored[key] = value; });
+  jest.mocked(SecureStore.deleteItemAsync).mockImplementation(async (key) => { delete stored[key]; });
+  notifications.getPresentedNotificationsAsync.mockImplementation(async () => [...presented]);
+  notifications.dismissNotificationAsync.mockImplementation(async (id) => {
+    presented = presented.filter((notification) => notification.request.identifier !== id);
+  });
+  oldAppState = AppState.currentState;
+  AppState.currentState = "active";
+  jest.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
+    appStateChange = (next) => { AppState.currentState = next; listener(next); };
+    return { remove: jest.fn() };
+  });
+  tasks.isAvailableAsync.mockResolvedValue(true);
+  tasks.isTaskRegisteredAsync.mockResolvedValue(false);
+  request = jest.spyOn(global, "fetch");
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(() => { AppState.currentState = oldAppState; jest.restoreAllMocks(); });
+
+describe("the app foreground and account lifecycle", () => {
+  it("waits for all pages and only clears observed, resolved alerts on the selected computer", async () => {
+    const finalPage = deferred<Response>();
+    request.mockResolvedValueOnce(openPage("alice", [], 5, "opaque / next")).mockReturnValueOnce(finalPage.promise);
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request).toHaveBeenNthCalledWith(2,
+      ALICE + "/api/notifications?state=open&limit=100&cursor=opaque+%2F+next",
+      expect.objectContaining({ headers: { Authorization: "Bearer clerk-a" } }));
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.setBadgeCountAsync).not.toHaveBeenCalled();
+
+    presented.push(alert("alice", ARRIVING, "ios-new"));
+    await act(async () => finalPage.resolve(openPage("alice", [OPEN], 2)));
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledTimes(1);
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledWith("ios-resolved");
+    expect(presented.map(({ request }) => request.identifier))
+      .toEqual(["ios-open", "ios-different-computer", "ios-legacy", "ios-new"]);
+    expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(2);
+    expect(notifications.registerTaskAsync).toHaveBeenCalledWith("matrix-os-dismiss-notifications");
+
+    request.mockResolvedValueOnce(openPage("alice", [ARRIVING], 0));
+    await act(async () => appStateChange("background"));
+    await act(async () => appStateChange("active"));
+    expect(notifications.dismissNotificationAsync).toHaveBeenLastCalledWith("ios-open");
+    expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(0);
+  });
+
+  it.each([
+    ["an older gateway", jsonResponse({}, { status: 404, ok: false })],
+    ["a transient server failure", jsonResponse({}, { status: 503, ok: false })],
+    ["an invalid page", jsonResponse({ handle: "alice", notifications: [], nextCursor: null })],
+    ["a different computer", openPage("bob", [], 2)],
+    ["a repeated cursor", openPage("alice", [], 2, "same")],
+  ])("keeps alerts and the badge if pagination ends with %s", async (_reason, failedPage) => {
+    request.mockResolvedValueOnce(openPage("alice", [], 2, "same")).mockResolvedValueOnce(failedPage);
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.setBadgeCountAsync).not.toHaveBeenCalled();
+  });
+
+  it("updates a validated badge even when a native dismissal fails", async () => {
+    notifications.dismissNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    request.mockResolvedValueOnce(openPage("alice", [], 4));
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(4));
+    expect(notifications.dismissNotificationAsync).toHaveBeenNthCalledWith(1, "ios-resolved");
+    expect(notifications.dismissNotificationAsync).toHaveBeenNthCalledWith(2, "ios-open");
+  });
+
+  it("sets the badge but leaves alerts alone when a custom server claims a hosted handle", async () => {
+    mockComputer.url = "https://matrix.example.test";
+    request.mockResolvedValueOnce(openPage("alice", [], 6));
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(6));
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.registerTaskAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not remove a replacement delivered with the same OS identifier", async () => {
+    const page = deferred<Response>();
+    request.mockReturnValueOnce(page.promise);
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    presented[0] = alert("alice", ARRIVING, "ios-resolved");
+    await act(async () => page.resolve(openPage("alice", [OPEN], 1)));
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(1);
+  });
+
+  it("ignores a former account's delayed reconciliation and clears only its recognized alerts", async () => {
+    const oldPage = deferred<Response>();
+    request.mockResolvedValueOnce(openPage("alice", [EVENT, OPEN], 4)).mockReturnValueOnce(oldPage.promise);
+    const screen = render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(4));
+    await act(async () => appStateChange("background"));
+    await act(async () => appStateChange("active"));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+
+    mockClerk.userId = "user_B";
+    mockComputer.url = BOB;
+    mockComputer.client.getAuthToken.mockResolvedValue("clerk-b");
+    request.mockResolvedValueOnce(openPage("bob", [EVENT], 1));
+    screen.rerender(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(1));
+    await act(async () => oldPage.resolve(openPage("alice", [], 42)));
+
+    expect(notifications.setBadgeCountAsync.mock.calls.map(([badge]) => badge)).toEqual([4, 0, 1]);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
+    expect(request).toHaveBeenNthCalledWith(3, "https://app.matrix-os.com/vm/bob/api/notifications?runtime=preview-1&state=open&limit=100",
+      expect.objectContaining({ headers: { Authorization: "Bearer clerk-b" } }));
+  });
+});
+
+describe("the account sign-out action", () => {
+  it("detaches retained delivery with credentials before signing out without revoking consent", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
+    stored.matrix_os_push_identity = "private-retained-id";
+    stored.matrix_os_expo_push_token = "ExponentPushToken[recent]";
+    tasks.isTaskRegisteredAsync.mockResolvedValue(true);
+    request.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    const signOut = jest.fn(async () => {});
+
+    await signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut });
+
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(ALICE + "/api/push/register", expect.objectContaining({
+      method: "DELETE",
+      body: JSON.stringify({ mode: "unregister", token: "private-retained-id", deliveryToken: "ExponentPushToken[recent]" }),
+      headers: { Authorization: "Bearer clerk-a", "Content-Type": "application/json" },
+    }));
+    expect(request.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
+    expect(stored[SCOPE_KEY]).toBeUndefined();
+    expect(notifications.unregisterTaskAsync).toHaveBeenCalled();
+    expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(0);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
+  });
+
+  it("still clears the local scope and signs out if the gateway lacks unregister support", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
+    stored.matrix_os_push_identity = "private-retained-id";
+    request.mockResolvedValueOnce(jsonResponse({}, { status: 400, ok: false }));
+    const signOut = jest.fn(async () => {});
+
+    await signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut });
+
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(stored[SCOPE_KEY]).toBeUndefined();
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+});

@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts";
 
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
-import { buildGatewayRequestUrl, fetchAuthenticatedJson, type RequestToken } from "./http";
+import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
 export const MobileSystemInfoSchema = z.looseObject({
   version: z.string(),
@@ -114,4 +114,32 @@ export async function fetchPushRegistrationStatus(input: {
     body: JSON.stringify({ token: input.expoPushToken }),
   });
   return response.enabled;
+}
+
+
+/** Detaches delivery on sign-out while preserving this computer's opt-in. */
+export async function unregisterPushRegistration(input: {
+  clerkToken: RequestToken;
+  gatewayUrl: string;
+  identity: string;
+  deliveryToken?: string;
+  signal: AbortSignal;
+}): Promise<void> {
+  await fetchAuthenticatedResponse({
+    url: buildGatewayRequestUrl(input.gatewayUrl, "/api/push/register"),
+    token: input.clerkToken,
+    method: "DELETE",
+    errorMessage: "Push delivery unavailable.",
+    signal: input.signal,
+    timeoutMs: 5_000,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "unregister",
+      token: input.identity,
+      ...(input.deliveryToken ? { deliveryToken: input.deliveryToken } : {}),
+    }),
+    expectedStatuses: [400, 404, 405, 501],
+  }, async (response) => {
+    if (response.ok) OkResponseSchema.parse(await response.json());
+  });
 }

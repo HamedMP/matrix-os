@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import { parseNotificationAlert, parseNotificationDismiss } from "../../apps/mobile/lib/notifications/wire.js";
 import { createPushAdapter } from "../../packages/gateway/src/channels/push.js";
 import { createGatewayChatEventStream } from "../../packages/gateway/src/chat/gateway-event-stream.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -269,6 +270,14 @@ describe("owner notification reconciliation HTTP API", () => {
         to: "owner_accepted_device", contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
         data: { v: 1, type: "dismiss", handle, notificationIds: [id], badge: 0 },
       }]);
+      const delivered = parseNotificationAlert(batches[0]?.[0]?.data);
+      const dismiss = parseNotificationDismiss({
+        notification: null,
+        data: { dataString: JSON.stringify(batches[1]?.[0]?.data) },
+      });
+      // Expo SDK 58's iOS bridge passes the APNs body as data.dataString.
+      expect(delivered?.handle).toBe(dismiss?.handle);
+      expect(dismiss?.notificationIds).toEqual([delivered?.notificationId]);
       expect(await (await request("?state=open")).json()).toEqual({ handle, badge: 0, notifications: [], nextCursor: null });
     } finally {
       releaseVisible();

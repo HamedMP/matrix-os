@@ -88,6 +88,7 @@ const NOTIFICATION_ID = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7a";
 
 const notifications = Notifications as jest.Mocked<typeof Notifications>;
 const setGateway = jest.fn();
+let openedRequest: jest.SpyInstance;
 let connected = true;
 
 function tap(data: unknown, identifier = "n1", actionIdentifier = Notifications.DEFAULT_ACTION_IDENTIFIER) {
@@ -125,6 +126,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  openedRequest = jest.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 204 } as Response);
   connected = true;
   mockSegments = CHAT_SCREEN;
   mockSearchParams = {};
@@ -144,6 +146,28 @@ beforeEach(() => {
   mockFetchTerminalSessions.mockResolvedValue([{ id: TERMINAL }]);
   mockFetchThreadTerminalSession.mockResolvedValue(TERMINAL);
   mockChatExists.mockResolvedValue(true);
+});
+
+afterEach(() => { openedRequest.mockRestore(); });
+
+describe("a notification acknowledged on the gateway", () => {
+  it("sends the exact authenticated event acknowledgment after routing a cold-start tap", async () => {
+    notifications.getLastNotificationResponse.mockReturnValue(chatTap("alice"));
+    renderRouter();
+    await waitFor(() => expect(openedRequest).toHaveBeenCalledWith(
+      "https://app.matrix-os.com/vm/alice/api/notifications/" + NOTIFICATION_ID + "/opened",
+      expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer clerk-token" } }),
+    ));
+    expect(mockShowChatScreen.mock.invocationCallOrder[0]).toBeLessThan(openedRequest.mock.invocationCallOrder[0]);
+  });
+
+  it("does not acknowledge when the target could not be confirmed", async () => {
+    mockChatExists.mockResolvedValue(false);
+    renderRouter();
+    tapWhileRunning(chatTap("alice"));
+    await waitFor(() => expect(mockShowChatList).toHaveBeenCalled());
+    expect(openedRequest).not.toHaveBeenCalled();
+  });
 });
 
 describe("tapping a notification while the app runs", () => {
