@@ -197,6 +197,39 @@ describe("the account sign-out action", () => {
     expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
   });
 
+  it("makes both callers wait for a single device detach and Clerk sign-out", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
+    stored.matrix_os_push_identity = "private-retained-id";
+    request.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    const release = deferred<void>();
+    const signOut = jest.fn(() => release.promise);
+    const input = { ownerId: "user_A", getToken: async () => "clerk-a", signOut };
+    const first = signOutWithNotifications(input);
+    const secondFinished = jest.fn();
+    const second = signOutWithNotifications(input).then(secondFinished);
+
+    try {
+      await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(secondFinished).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await Promise.all([first, second]);
+    }
+    expect(secondFinished).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares a Clerk failure with concurrent callers and permits a later retry", async () => {
+    const signOut = jest.fn().mockRejectedValueOnce(new Error("Clerk sign-out failed")).mockResolvedValueOnce(undefined);
+    const input = { ownerId: "user_A", getToken: async () => "clerk-a", signOut };
+    const results = await Promise.allSettled([signOutWithNotifications(input), signOutWithNotifications(input)]);
+
+    expect(results.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    await expect(signOutWithNotifications(input)).resolves.toBeUndefined();
+    expect(signOut).toHaveBeenCalledTimes(2);
+  });
+
   it("still clears the local scope and signs out if the gateway lacks unregister support", async () => {
     stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
     stored.matrix_os_push_identity = "private-retained-id";
