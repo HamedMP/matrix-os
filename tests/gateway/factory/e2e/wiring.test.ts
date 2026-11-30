@@ -92,6 +92,22 @@ describe("coordinator GitHub reader", () => {
     const error = await reader.pullRequest("acme/demo", 4).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(FactoryError);
   });
+
+  // Fault: after the owner saved a different development token, its commits still counted as rework.
+  it("re-reads the development token's login when the token changes", async () => {
+    let token = "ghp_one";
+    const reader = createFactoryGithubReader({
+      tokens: { get: async () => ({ token, expiresAt: Date.now() + 3_600_000, botLogin: "dev" }), clear: () => undefined },
+      resolveTokenLogin: true, apiBase: "https://api.github.test", log: () => undefined,
+      fetchImpl: (async (url: string | URL) => new Response(JSON.stringify(String(url).endsWith("/user") ? { login: `${token}-dev` } : []), { status: 200 })) as typeof fetch,
+    });
+    await reader.commits("acme/demo", 5);
+    expect(reader.appLogins).toEqual(["ghp_one-dev"]);
+    token = "ghp_two";
+    await reader.commits("acme/demo", 5);
+    expect(reader.appLogins).toEqual(["ghp_two-dev"]);
+  });
+
   // Fault: only the first 100 check runs were read, so a red check on page 2 let waiting_ci release as success.
   it("reads every page of checks and never reports success on an incomplete read", async () => {
     const run = (name: string, conclusion = "success") => ({ name, status: "completed", conclusion }), runs = (n: number) => Array.from({ length: n }, (_, i) => run(`u${i}`));
