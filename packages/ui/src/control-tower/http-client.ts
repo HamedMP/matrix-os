@@ -184,8 +184,8 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
     getFile: async (kind, id, version) => request(CONTROL_TOWER_PATHS.file(kind, fileId(id)), { query: { version }, schema: FactoryFileDetailSchema }),
     listVersions: async (kind, id) => (await request(CONTROL_TOWER_PATHS.fileVersions(kind, fileId(id)), { schema: ListVersionsResponseSchema })).versions,
     diff: async (kind, id, a, b) => request(CONTROL_TOWER_PATHS.fileDiff(kind, fileId(id)), { query: { a, b }, schema: DiffResponseSchema }),
-    restore: async (kind, id, version) => request(CONTROL_TOWER_PATHS.fileRestore(kind, fileId(id)), {
-      method: "POST", body: { version }, schema: SaveFactoryFileResponseSchema,
+    restore: async (kind, id, version, baseVersion) => request(CONTROL_TOWER_PATHS.fileRestore(kind, fileId(id)), {
+      method: "POST", body: baseVersion === undefined ? { version } : { version, baseVersion }, schema: SaveFactoryFileResponseSchema,
     }),
     subscribe: (listener: (event: ControlTowerEvent) => void) => events.subscribe(listener),
   };
