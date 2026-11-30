@@ -132,6 +132,8 @@ export async function cancelActiveStage(ctx: CoordinatorContext, run: RunRow, re
     throw error;
   }
   publishStage(ctx, run, cancelled.id);
+  // The cancelled stage's questions close now, not when they expire.
+  await ctx.store.cancelOpenQuestions(run.id, { stageRunId: active.id });
   if (active.status !== "queued" && active.employee_id) {
     const employee = await ctx.store.getEmployee(active.employee_id);
     if (employee) {
