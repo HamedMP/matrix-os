@@ -83,7 +83,9 @@ export async function resolveTaskCliContext(
   // A project chat's agent: its run token is bounded by the gateway to the chat's project and task.
   const runToken = env.MATRIX_AGENT_INTEGRATIONS_TOKEN;
   const runGateway = gatewayUrlFrom(env.GATEWAY_URL);
-  if (runToken && runToken.length <= 4_096 && runGateway && typeof flags.profile !== "string") {
+  // Any explicit connection flag means the caller picked a gateway or login: the chat's own token is not used.
+  const explicitConnection = ["profile", "gateway", "token", "dev"].some((flag) => flags[flag] !== undefined && flags[flag] !== false && flags[flag] !== "");
+  if (runToken && runToken.length <= 4_096 && runGateway && !explicitConnection) {
     const client = createProjectTaskHttpClient({ baseUrl: runGateway, headers: () => ({ Authorization: `Bearer ${runToken}` }) });
     const session = await client.getSession().catch((error: unknown) => {
       if (error instanceof ProjectTaskClientError && error.code === "task_forbidden") throw cliError("chat_unbound");
