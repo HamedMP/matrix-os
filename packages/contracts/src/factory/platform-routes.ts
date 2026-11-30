@@ -31,7 +31,21 @@ export const PLATFORM_FACTORY_PATHS = {
   githubRepos: "/api/auth/factory/github/repos",
   /** Clerk session: unlink one repo (DELETE). Build with `factoryGithubRepoPath`. */
   githubRepo: "/api/auth/factory/github/repos/:owner/:name",
+  /** Main computer (runtime token): put (PUT) or remove (DELETE) an employee's avatar for Slack. */
+  employeeAvatar: "/internal/factory/employee-avatars/:employeeId",
+  /** Public: an employee avatar by its unguessable token (long-cached, never listed). */
+  employeeAvatarPublic: "/factory/avatars/:token",
+  /** Main computer: Slack and Linear link status of the owner and the owner's organization members. */
+  linkedAccounts: "/internal/factory/linked-accounts",
+  /** Main computer: one Linear user in the owner's workspace by email (manual link). */
+  linearUserLookup: "/internal/factory/linear/user-lookup",
+  /** Main computer: a GitHub login's permission on one of the owner's linked repos. */
+  githubPermission: "/internal/factory/github/permission",
 } as const;
+
+export function factoryEmployeeAvatarPlatformPath(employeeId: string): string {
+  return PLATFORM_FACTORY_PATHS.employeeAvatar.replace(":employeeId", encodeURIComponent(employeeId));
+}
 
 /** Headers a gateway sends on runtime-token platform calls. */
 export const FACTORY_RUNTIME_HEADERS = {
@@ -76,6 +90,8 @@ export const FactoryLinearActivityRequestSchema = z.strictObject({
   issueIdentifier: LinearIdentifierSchema.optional(),
   kind: LinearActivityKindSchema,
   body: boundedText(8 * 1024, 1),
+  /** The run in Control Tower, shown on the Linear session (best effort). */
+  externalUrl: z.url({ protocol: /^https$/ }).max(500).optional(),
 }).refine((value) => value.sessionId || value.issueIdentifier, "Give a session or an issue");
 export const FactoryLinearActivityResponseSchema = z.strictObject({
   sessionId: z.string().max(128),
@@ -89,6 +105,10 @@ export const FactorySlackPostRequestSchema = z.strictObject({
   threadTs: SlackTsSchema.optional(),
   /** Plain text ≤ 4 KiB; the platform escapes Slack markup once. */
   text: boundedText(4 * 1024, 1),
+  /** Post as an AI Employee (`chat:write.customize`): its display name. Factory messages omit it. */
+  username: z.string().trim().min(1).max(80).regex(/^[^\r\n\t<>]+$/).optional(),
+  /** The employee's public avatar URL on the platform (only that path is accepted). */
+  iconUrl: z.url({ protocol: /^https$/ }).max(500).optional(),
 });
 export const FactorySlackPostResponseSchema = z.strictObject({ ts: SlackTsSchema, duplicate: z.boolean() });
 

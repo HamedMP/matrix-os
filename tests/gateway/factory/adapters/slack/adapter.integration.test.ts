@@ -44,6 +44,49 @@ async function say(body: string) {
 const state = async (messageId: string) => (await fx.store.getDelivery(messageId, "slack"))?.state;
 const linkThread = () => fx.store.updateThreadLinks(threadId, { slackChannel: CHANNEL, slackThreadTs: "1712345600.000100" });
 
+describe("Slack employee persona", () => {
+  // Fault detected: employee replies posted as the Matrix bot, or factory messages borrowed an employee's identity.
+  it("posts employee replies under the employee's name and avatar and keeps the bot for factory messages", async () => {
+    adapter.close();
+    const persona = vi.fn(async (employeeId: string) => (employeeId === "emp_ada000001"
+      ? { username: "Ada Lovelace", iconUrl: "https://app.example.com/factory/avatars/abc" } : null));
+    const personaAdapter = createSlackThreadAdapter({
+      store: fx.store, client: { post, react: async () => true }, resolveChannel: async () => channelForThread, persona,
+    });
+    const personaThreads = createFactoryThreads({ store: fx.store, now: () => clock, log: () => undefined });
+    personaThreads.registerAdapter(personaAdapter);
+    await linkThread();
+    await personaThreads.postFactoryMessage(threadId, "Starting implement", { author: "employee:emp_ada000001", authorName: "Ada" });
+    await personaThreads.postFactoryMessage(threadId, "Run queued", { author: "factory:matrix-os", authorName: "Factory" });
+    await personaThreads.idle();
+    const [employee, factory] = post.mock.calls.map(([input]) => input);
+    expect(employee).toMatchObject({ text: "Starting implement", username: "Ada Lovelace", iconUrl: "https://app.example.com/factory/avatars/abc" });
+    expect(factory).toMatchObject({ text: "Factory: Run queued" });
+    expect(factory).not.toHaveProperty("username");
+    expect(persona).toHaveBeenCalledTimes(1);
+    await personaThreads.stop();
+    personaAdapter.close();
+  });
+
+  it("keeps the bot identity and the name prefix when the persona lookup fails", async () => {
+    adapter.close();
+    const failing = createSlackThreadAdapter({
+      store: fx.store, client: { post, react: async () => true }, resolveChannel: async () => channelForThread,
+      persona: async () => { throw new Error("StoreDown"); },
+    });
+    const failingThreads = createFactoryThreads({ store: fx.store, now: () => clock, log: () => undefined });
+    failingThreads.registerAdapter(failing);
+    await linkThread();
+    const posted = await failingThreads.postFactoryMessage(threadId, "hello", { author: "employee:emp_ada000001", authorName: "Ada" });
+    await failingThreads.idle();
+    expect(post.mock.calls[0]![0]).toMatchObject({ text: "Ada: hello" });
+    expect(post.mock.calls[0]![0]).not.toHaveProperty("username");
+    expect(await state(posted!.messageId)).toBe("delivered");
+    await failingThreads.stop();
+    failing.close();
+  });
+});
+
 describe("Slack thread adapter", () => {
   it("posts the run's root once, then each message as a reply", async () => {
     const first = await say("Starting implement");
