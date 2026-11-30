@@ -31,9 +31,23 @@ describe("member commands and answers", () => {
     expect(fx.coordinator.applyCommand).toHaveBeenCalledWith(fx.run.id, "stop", { actor: "user:hamed", member: true, channel: "chat" }, undefined);
     if (result.ok) {
       expect(result.message.command).toBe("stop");
-      expect(result.message.agent_delivery).toBeNull();
+      expect(result.message.agent_delivery).toBe("handled");
     }
     expect(fx.relay.sent).toHaveLength(0);
+  });
+
+  // Fault detected: a /stop stored before its apply failed was answered as a duplicate on retry and never applied.
+  it("applies a stored member command on a retry when the first apply failed", async () => {
+    fx = await createThreadsFixture();
+    fx.coordinator.applyCommand.mockRejectedValueOnce(new Error("connection reset"));
+    const input = { runId: fx.run.id, channel: "chat" as const, sourceId: "req_stop0002", body: "/stop", ...member() };
+    await expect(fx.threads.receiveMessage(input)).rejects.toThrow("connection reset");
+    const retry = await fx.threads.receiveMessage(input);
+    expect(retry.ok && retry.handling).toBe("command");
+    expect(fx.coordinator.applyCommand).toHaveBeenCalledTimes(2);
+    const again = await fx.threads.receiveMessage(input);
+    expect(again.ok && again.handling).toBe("duplicate");
+    expect(fx.coordinator.applyCommand).toHaveBeenCalledTimes(2);
   });
 
   it("posts the coordinator's /status reply in the thread", async () => {
