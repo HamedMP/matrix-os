@@ -21,9 +21,17 @@ export interface PendingLinearLink {
 const MAX_ENTRIES = 1024;
 const MAX_QUEUED = 20;
 
-/** Hands a pending link's queued messages to the run's thread; the thread stores each once per source id. */
-export async function replayQueued(link: PendingLinearLink, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<void> {
-  for (const message of link.queued ?? []) await receive({ ...message, threadId });
+/**
+ * Hands the messages queued for `taskId` to the run's thread, including any queued while earlier ones were
+ * being handed over (the queue only appends). The thread stores each once per source id. The caller deletes
+ * the pending entry right after this resolves, with no await in between, so nothing queued is lost.
+ */
+export async function drainQueued(pending: PendingLinearLinks, taskId: string, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<void> {
+  for (let handed = 0; ; handed += 1) {
+    const message = pending.peek(taskId)?.queued?.[handed];
+    if (!message) return;
+    await receive({ ...message, threadId });
+  }
 }
 const TTL_MS = 24 * 60 * 60 * 1000;
 

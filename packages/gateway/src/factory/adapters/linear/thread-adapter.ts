@@ -15,7 +15,7 @@ import { FACTORY_ERROR_COPY } from "@matrix-os/contracts/factory";
 import type { FactoryRepository, MessageRow, ThreadRow } from "../../store/repository.js";
 import type { DeliveryState, ReceiveMessageInput, ThreadChannelAdapter } from "../../threads/types.js";
 import type { LinearActivityClient, LinearActivityKind } from "./activity-client.js";
-import { KeyedSerializer, KeyedSerializerSaturatedError, replayQueued, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
+import { KeyedSerializer, KeyedSerializerSaturatedError, drainQueued, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
 
 export type LinearAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks">;
 
@@ -63,12 +63,13 @@ export function createLinearThreadAdapter(deps: {
     const thread = (await deps.store.getThread(threadId)) ?? given;
     const pending = await pendingFor(thread);
     if (!pending) return thread;
-    if (deps.receive) await replayQueued(pending.link, thread.id, deps.receive);
+    // Saved first, so intake delivers new follow-ups to this thread instead of queuing them behind the replay.
     const saved = thread.linear_organization_id ? thread : await deps.store.updateThreadLinks(thread.id, {
       linearOrganizationId: pending.link.organizationId, linearIssueId: pending.link.issueIdentifier,
       ...(pending.link.sessionId ? { linearSessionId: pending.link.sessionId } : {}),
     });
-    // Dropped only once the thread holds it: a failed write leaves it for the next delivery.
+    if (deps.receive) await drainQueued(deps.pending, pending.taskId, thread.id, deps.receive);
+    // Dropped only once the thread holds it and every queued message was handed over: a failure leaves it for the next delivery.
     deps.pending.delete(pending.taskId);
     return saved;
   }
