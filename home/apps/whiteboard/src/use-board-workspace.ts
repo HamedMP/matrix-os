@@ -1,33 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BoardSaveError, listBoards, loadBoard, newDocument, saveBoard, type BoardDraft, type BoardSession } from "./board-data";
+import type { WhiteboardDraftApi, WhiteboardDraftHeader } from "@matrix-os/contracts/whiteboard-drafts";
+import { encodeDeviceDraft, listDeviceDrafts, readDeviceDraft } from "./device-drafts";
 import { normalizeBoardName, type BoardMeta } from "./whiteboard-model";
 
 type Database = NonNullable<NonNullable<Window["MatrixOS"]>["db"]>;
-type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
+type SaveStatus = "idle" | "pending" | "saving" | "saved" | "local" | "error";
 type WorkingBoard = {
   saved: BoardSession;
   fingerprint: string | null;
   draft: { data: BoardDraft; revision: string } | null;
   flight: Promise<boolean> | null;
   deleting: boolean;
+  draftId: string;
+  name: string;
+  cached: { revision: string; baseRevision: string | null } | null;
+  cacheFlight: Promise<boolean> | null;
+  restoredFrom: WhiteboardDraftHeader | null;
 };
 
 const AUTOSAVE_MS = 650;
+const DRAFT_CHECKPOINT_MS = 120;
 
-export function useBoardWorkspace(db: Database) {
+export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi) {
   const [boards, setBoards] = useState<BoardMeta[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [board, setBoard] = useState<BoardSession | null>(null);
+  const [board, setBoard] = useState<(BoardSession & { editorId: string }) | null>(null);
+  const [boardName, setBoardName] = useState("Untitled board");
   const [busy, setBusy] = useState(true);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
+  const [deviceDrafts, setDeviceDrafts] = useState<WhiteboardDraftHeader[]>([]);
 
   const operation = useRef(false);
   const mounted = useRef(false);
   const working = useRef<WorkingBoard | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listGeneration = useRef(0);
+  const checkpointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -50,13 +61,72 @@ export function useBoardWorkspace(db: Database) {
     if (mounted.current) setError(message);
   }, []);
 
-  const activate = useCallback((next: BoardSession | null) => {
-    working.current = next ? { saved: next, draft: null, flight: null, fingerprint: null, deleting: false } : null;
-    setBoard(next);
+  const activate = useCallback((next: BoardSession | null, name = "Untitled board") => {
+    const editorId = crypto.randomUUID();
+    working.current = next ? {
+      saved: next, name, draft: null, flight: null, fingerprint: null, deleting: false,
+      draftId: editorId, cacheFlight: null, cached: null, restoredFrom: null,
+    } : null;
+    setBoard(next ? { ...next, editorId } : null);
+    setBoardName(name);
     setStatus("idle");
     setConflict(false);
     setError(null);
   }, []);
+
+  const refreshDeviceDrafts = useCallback(async () => {
+    if (!draftApi) return;
+    try {
+      const drafts = await listDeviceDrafts(draftApi);
+      if (mounted.current) setDeviceDrafts(drafts);
+    } catch (cause) {
+      console.warn("[whiteboard] device draft list unavailable", cause instanceof Error ? cause.name : "UnknownError");
+    }
+  }, [draftApi]);
+
+  const checkpoint = useCallback((current: WorkingBoard): Promise<boolean> => {
+    if (!draftApi) return Promise.resolve(false);
+    if (current.cacheFlight) return current.cacheFlight;
+    async function storeLatest(api: WhiteboardDraftApi) {
+      while (current.draft && !current.deleting) {
+        const draft = current.draft;
+        const baseRevision = current.saved.revision;
+        if (current.cached?.revision === draft.revision && current.cached.baseRevision === baseRevision) return true;
+        try {
+          const value = encodeDeviceDraft({
+            draftId: current.draftId, boardId: current.saved.id, name: current.name,
+            baseRevision, revision: draft.revision,
+          }, draft.data);
+          const reply = await api.request({ action: "put", draft: value }) as { ok?: boolean };
+          if (reply?.ok !== true) return false;
+          current.cached = { revision: draft.revision, baseRevision };
+        } catch (cause) {
+          console.warn("[whiteboard] device draft unavailable", cause instanceof Error ? cause.name : "UnknownError");
+          return false;
+        }
+      }
+      return !current.draft;
+    }
+    current.cacheFlight = storeLatest(draftApi).finally(() => { current.cacheFlight = null; });
+    return current.cacheFlight;
+  }, [draftApi]);
+
+  const removeCheckpoint = useCallback(async (current: WorkingBoard, revision: string) => {
+    if (!draftApi) return;
+    try {
+      if (current.cacheFlight) await current.cacheFlight;
+      await draftApi.request({ action: "remove", draftId: current.draftId, revision });
+      if (current.cached?.revision === revision) current.cached = null;
+      if (current.restoredFrom) {
+        const origin = current.restoredFrom;
+        await draftApi.request({ action: "remove", draftId: origin.draftId, revision: origin.revision });
+        current.restoredFrom = null;
+      }
+      void refreshDeviceDrafts();
+    } catch (cause) {
+      console.warn("[whiteboard] saved draft cleanup unavailable", cause instanceof Error ? cause.name : "UnknownError");
+    }
+  }, [draftApi, refreshDeviceDrafts]);
 
   const flush = useCallback((): Promise<boolean> => {
     clearTimer();
@@ -69,9 +139,12 @@ export function useBoardWorkspace(db: Database) {
         const draft = current.draft;
         if (mounted.current) setStatus("saving");
         try {
+          if (draftApi) await checkpoint(current);
+          if (current.deleting || working.current !== current) return false;
           const saved = await saveBoard(db, current.saved, draft.data, { revision: draft.revision });
           current.saved = saved;
           if (current.draft === draft) current.draft = null;
+          void removeCheckpoint(current, draft.revision);
           if (mounted.current && working.current === current) {
             setStatus(current.draft ? "pending" : "saved");
             setError(null);
@@ -84,7 +157,9 @@ export function useBoardWorkspace(db: Database) {
           }
         } catch (cause: unknown) {
           if (mounted.current && working.current === current) {
-            setStatus("error");
+            const cached = Boolean(current.cached && current.cached.revision === current.draft?.revision);
+            setStatus(cached ? "local" : "error");
+            if (cached) void refreshDeviceDrafts();
             setConflict(cause instanceof BoardSaveError && cause.reason === "conflict");
             showError(cause, cause instanceof BoardSaveError ? cause.message : "Could not save this board. Your edits are still here.");
           }
@@ -96,7 +171,7 @@ export function useBoardWorkspace(db: Database) {
 
     current.flight = drain().finally(() => { current.flight = null; });
     return current.flight;
-  }, [clearTimer, db, showError]);
+  }, [checkpoint, clearTimer, db, draftApi, refreshDeviceDrafts, removeCheckpoint, showError]);
 
   const scheduleSave = useCallback(() => {
     clearTimer();
@@ -113,18 +188,25 @@ export function useBoardWorkspace(db: Database) {
     current.fingerprint = fingerprint;
     current.draft = { data: draft, revision: crypto.randomUUID() };
     setStatus("pending");
+    if (draftApi && checkpointTimer.current === null) {
+      checkpointTimer.current = setTimeout(() => {
+        checkpointTimer.current = null;
+        void checkpoint(current);
+      }, DRAFT_CHECKPOINT_MS);
+    }
     scheduleSave();
-  }, [scheduleSave]);
+  }, [checkpoint, draftApi, scheduleSave]);
 
   useEffect(() => {
     mounted.current = true;
     let settled = false;
+    void refreshDeviceDrafts();
     void (async () => {
       try {
         const entries = await refresh();
         if (settled || !entries[0]) return;
         const selected = await loadBoard(db, entries[0].id);
-        if (!settled) activate(selected);
+        if (!settled) activate(selected, entries[0].name);
       } catch (cause) {
         if (!settled) showError(cause, "Could not open your Whiteboard boards.");
       } finally {
@@ -144,9 +226,11 @@ export function useBoardWorkspace(db: Database) {
       mounted.current = false;
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
+      if (checkpointTimer.current !== null) clearTimeout(checkpointTimer.current);
+      checkpointTimer.current = null;
       void flush();
     };
-  }, [activate, db, flush, refresh, showError]);
+  }, [activate, db, flush, refresh, refreshDeviceDrafts, showError]);
 
   const run = useCallback(async (action: () => Promise<void>, message: string, saveFirst = true) => {
     if (operation.current) return false;
@@ -167,7 +251,7 @@ export function useBoardWorkspace(db: Database) {
 
   function open(id: string) {
     if (working.current?.saved.id === id) return;
-    void run(async () => activate(await loadBoard(db, id)), "Could not open that board.");
+    void run(async () => activate(await loadBoard(db, id), boards.find((item) => item.id === id)?.name), "Could not open that board.");
   }
 
   async function addBoard(name: string, draft?: BoardDraft) {
@@ -179,11 +263,11 @@ export function useBoardWorkspace(db: Database) {
           appState: { viewBackgroundColor: draft.background },
         },
       };
-      activate(await saveBoard(db, session, draft, { createName: name }));
+      activate(await saveBoard(db, session, draft, { createName: name }), name);
     } else {
       const created = await db.insert("scenes", { name, doc: newDocument() });
       if (!created?.id) throw new Error("Board was not created");
-      activate(await loadBoard(db, created.id));
+      activate(await loadBoard(db, created.id), name);
     }
     await refresh();
   }
@@ -196,10 +280,36 @@ export function useBoardWorkspace(db: Database) {
   }
 
   function recoverCopy() {
-    const draft = working.current?.draft;
-    if (!draft) return;
-    const name = boards.find(({ id }) => id === working.current?.saved.id)?.name ?? "Board";
-    void run(() => addBoard(normalizeBoardName(`${name} (recovered)`), draft.data), "Could not save a recovered copy. Your edits are still here.", false);
+    const current = working.current;
+    const draft = current?.draft;
+    if (!draft || !current) return;
+    void run(async () => {
+      await addBoard(normalizeBoardName(`${current.name} (recovered)`), draft.data);
+      await removeCheckpoint(current, draft.revision);
+    }, "Could not save a recovered copy. Your edits are still here.", false);
+  }
+
+  function restoreDeviceDraft(draftId: string) {
+    if (!draftApi) return;
+    void run(async () => {
+      const current = working.current;
+      if (current?.draft && !await checkpoint(current)) throw new Error("The current draft could not be stored");
+      const { record, session, draft } = await readDeviceDraft(draftApi, draftId);
+      activate(session, record.name);
+      const restored = working.current;
+      if (!restored) return;
+      restored.draft = { data: draft, revision: record.revision };
+      restored.restoredFrom = record;
+      setStatus("local");
+    }, "Could not open that draft. Your current edits are still here.", false);
+  }
+
+  function discardDeviceDraft(draft: WhiteboardDraftHeader) {
+    if (!draftApi) return Promise.resolve(false);
+    return run(async () => {
+      await draftApi.request({ action: "remove", draftId: draft.draftId, revision: draft.revision });
+      await refreshDeviceDrafts();
+    }, "Could not remove that draft.", false);
   }
 
   function importBoard(name: string, draft: BoardDraft) {
@@ -211,6 +321,10 @@ export function useBoardWorkspace(db: Database) {
     return run(async () => {
       const result = await db.update("scenes", id, { name });
       if (!result?.ok) throw new Error("Board was not renamed");
+      if (working.current?.saved.id === id) {
+        working.current.name = name;
+        setBoardName(name);
+      }
       setBoards((items) => items.map((entry) => entry.id === id ? { ...entry, name } : entry));
       setError(null);
     }, "Could not rename the board.", false);
@@ -222,15 +336,22 @@ export function useBoardWorkspace(db: Database) {
       const interrupted = current && (timer.current !== null || current.flight !== null);
       if (current) {
         clearTimer();
+        if (checkpointTimer.current !== null) clearTimeout(checkpointTimer.current);
+        checkpointTimer.current = null;
         current.deleting = true;
       }
       try {
-        // An explicit delete may discard pending edits. Let an already sent
-        // write settle before deleting, and keep the draft if deletion fails.
+        // The explicit delete confirm authorizes discarding pending edits after
+        // the server accepts the deletion. An already sent write settles first.
         await current?.flight;
         const result = await db.delete("scenes", id);
         if (!result?.ok) throw new Error("Board was not deleted");
-        if (current && working.current === current) activate(null);
+        if (current && working.current === current) {
+          activate(null);
+          if (current.cacheFlight) await current.cacheFlight;
+          const revision = current.cached?.revision ?? current.draft?.revision;
+          if (revision) void removeCheckpoint(current, revision);
+        }
       } finally {
         if (current) {
           current.deleting = false;
@@ -239,7 +360,7 @@ export function useBoardWorkspace(db: Database) {
       }
       try {
         const remaining = await refresh();
-        if (!working.current && remaining[0]) activate(await loadBoard(db, remaining[0].id));
+        if (!working.current && remaining[0]) activate(await loadBoard(db, remaining[0].id), remaining[0].name);
       } catch (cause) {
         showError(cause, "Board deleted. Could not refresh your boards.");
       }
@@ -253,5 +374,6 @@ export function useBoardWorkspace(db: Database) {
   return {
     board, boards, busy, error, status, conflict, hasMore, open, create, rename, remove,
     loadMore, recoverCopy, importBoard, change, retry: flush, reportError: setError,
+    boardName, deviceDrafts, restoreDeviceDraft, discardDeviceDraft,
   };
 }

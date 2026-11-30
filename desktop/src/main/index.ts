@@ -1,3 +1,4 @@
+import { createNativeWhiteboardDraftStore } from "./embeds/whiteboard-draft-store";
 import { claimPreviewProfile } from "./preview-pair-profile-lease";
 import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack";
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
@@ -511,7 +512,16 @@ if (!gotLock) {
       const nativeAppQuery = createNativeAppQueryRequester({
         getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
       });
+      const nativeWhiteboardDrafts = createNativeWhiteboardDraftStore(userData);
       const nativeAppBridge = new NativeAppBridge({
+        whiteboardDraftRequest: (input) => {
+          const status = auth.getStatus();
+          if (!status.signedIn) return Promise.reject(new Error("Draft owner unavailable"));
+          const scope = createHash("sha256").update(JSON.stringify([
+            status.platformHost, status.userId, status.handle, status.runtimeSlot,
+          ])).digest("hex");
+          return nativeWhiteboardDrafts(scope, input);
+        },
         getSenderLifecycle: (senderId) => webContents.fromId(senderId) ?? undefined,
         resolveApp: createNativeAppOpenResolver({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken() }),
         openApp: (app) => {

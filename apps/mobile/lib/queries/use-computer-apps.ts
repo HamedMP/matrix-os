@@ -144,6 +144,8 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
 
   return {
     requestAppBridge,
+    whiteboardDraftScope: authEnabled && gatewayUrl && session.data?.appIdentity === "whiteboard"
+      ? JSON.stringify([userId, gatewayUrl]) : undefined,
     appIdentity: session.data?.appIdentity,
     runtimeSlug: session.data?.runtimeSlug,
     launchUrl: gatewayUrl && session.data

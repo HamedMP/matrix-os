@@ -1,3 +1,4 @@
+import { MAX_WHITEBOARD_DRAFT_REQUEST_BYTES, WHITEBOARD_DRAFT_PATH } from "@matrix-os/contracts/whiteboard-drafts";
 import { isAppGalleryInventoryIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
 import {
   CollaborationParticipantSchema,
@@ -296,7 +297,7 @@ export function buildBridgeScript(
 
 	  function parentFetch(url, init, timeoutMs) {
 	    return new Promise(function(resolve, reject) {
-        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : 0;
+        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : url === ${JSON.stringify(WHITEBOARD_DRAFT_PATH)} ? ${MAX_WHITEBOARD_DRAFT_REQUEST_BYTES} : 0;
         var frame = JSON.stringify({url:url, init:init || {}});
 	      if (pendingFetches.length >= 32 || (dataLimit
           ? !init || typeof init.body !== "string" || utf8Bytes(init.body) > dataLimit || utf8Bytes(frame) > dataLimit * 2 + ${MAX_APP_CAPABILITY_BYTES}
@@ -600,6 +601,14 @@ export function buildBridgeScript(
 	          throw new Error(d && d.error ? d.error : "proxy request failed");
 	        });
 	    },
+
+    whiteboardDrafts: app === "whiteboard" ? {
+      request: function(input) {
+        return parentFetch(${JSON.stringify(WHITEBOARD_DRAFT_PATH)}, {
+          method: "POST", body: JSON.stringify(input)
+        }, 10000).then(function(reply) { return reply.json(); });
+      }
+    } : undefined,
 
 	    db: {
 	      find: function(table, opts) {

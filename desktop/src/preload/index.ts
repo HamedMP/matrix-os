@@ -1,3 +1,4 @@
+import { WhiteboardDraftRequestSchema } from "@matrix-os/contracts/whiteboard-drafts";
 import { APP_GENERATE_CHANNEL, createAppGenerateClient, APP_AI_CHANNEL, APP_AI_ROUTES_CHANNEL, createAppAiClient } from "@matrix-os/contracts";
 // The only bridge between renderer and trusted core. Exposes exactly the
 // typed contract — payloads are validated here AND in main (defense in depth,
@@ -9,6 +10,8 @@ import { createOperatorBridge } from "../shared/operator-bridge";
 import { TERMINAL_WINDOW_ARG } from "../shared/terminal-window";
 import {
   NATIVE_APP_QUERY_CHANNEL,
+  NATIVE_APP_WHITEBOARD_DRAFT_CHANNEL,
+  NATIVE_APP_WHITEBOARD_DRAFT_ARG,
   createNativeAppDatabase,
   type NativeAppQuery,
 } from "../shared/native-app-bridge";
@@ -66,6 +69,11 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
   );
   contextBridge.exposeInMainWorld("__matrixNativeBridge", Object.freeze({
     db: database,
+    ...(process.argv.includes(NATIVE_APP_WHITEBOARD_DRAFT_ARG) ? {
+      whiteboardDrafts: {
+        request: (input: unknown) => ipcRenderer.invoke(NATIVE_APP_WHITEBOARD_DRAFT_CHANNEL, WhiteboardDraftRequestSchema.parse(input)),
+      },
+    } : {}),
     collaboration,
     ...createNativeAppCapabilityClient((input) => ipcRenderer.invoke(APP_CAPABILITY_CHANNEL, input)),
     openApp: createNativeAppOpenClient((request) => ipcRenderer.invoke(NATIVE_APP_OPEN_CHANNEL, request)),

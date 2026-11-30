@@ -90,3 +90,8 @@
   .wb-studio__bar { flex-wrap: wrap; }
   .wb-studio__status { max-inline-size: 100%; }
 }
+
+.wb-studio__drafts { border-block-start: 1px solid var(--app-border); margin-block-start: 4px; }
+.wb-studio__drafts h2 { font-size: 13px; margin: 8px; }
+.wb-studio__drafts > div { display: flex; justify-content: space-between; align-items: center; }
+.wb-studio__drafts > div > button:first-child { min-inline-size: 0; }

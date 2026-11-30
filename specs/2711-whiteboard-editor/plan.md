@@ -22,7 +22,7 @@ Whiteboard is a Vite React app in an opaque-origin iframe on Web Canvas, Web Des
 | Owner scene save | Existing Matrix principal and owner app scope. Check the expected revision inside the write and report a conflict without replacing the working scene. |
 | Image upload and read | Resolve the owning board on the server, validate declared type against decoded content and cap bytes and pixels. Use time-limited staged writes where the write spans requests. |
 | Shared board, assets, and live updates | A signed Matrix recipient session bound to one board with a view or edit grant. Validate the grant on reads, mutations, event subscriptions, and reconnects. Invalidate the grant on revocation. |
-| Draft recovery | Resolve owner, runtime, app, and board identities in the trusted host. Retain only bounded pending drafts and clear a draft after confirming the matching save. |
+| Draft recovery | Resolve owner, runtime, app, and board identities in the trusted host. Confirm the Whiteboard frame, native sender, or WebView document before dispatch. Each account and computer has up to eight pending drafts with an 8 MiB limit per draft. Clear only the revision acknowledged by the server. |
 
 App startup mounts the owner bridge, loads a board descriptor, and restores the editor and its referenced images. A focused user action changes the editor and schedules a durable save. The writer serializes saves for each board. A host-backed draft covers interruptions and conflicts. Realtime messages carry bounded revision hints and participants reread the authorized scene. Never rely on origin-null browser storage or direct app fetches. Document route-specific limits, cleanup, and timeout values with each implementation layer.
 

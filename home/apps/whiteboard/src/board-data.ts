@@ -8,6 +8,7 @@ import { boardIndexFromRows } from "./whiteboard-model";
 const BOARD_PAGE_SIZE = 100;
 const FILE_PAGE_SIZE = 6;
 export const MAX_BOARD_FILES = 32;
+export const MAX_BOARD_ELEMENTS = 5000;
 const MAX_REQUEST_BYTES = 940_000;
 const MAX_ASSET_URL_LENGTH = 750_000;
 const RASTER_IMAGE_URL = /^data:(image\/(?:png|jpeg|gif|webp));base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -124,7 +125,7 @@ export async function saveBoard(
   if (!db.saveWhiteboardScene) throw new BoardSaveError("unavailable");
   const elements = currentElements(draft.elements);
   const ids = imageIds(elements);
-  if (ids.length > MAX_BOARD_FILES || elements.length > 5000) throw new BoardSaveError("size");
+  if (ids.length > MAX_BOARD_FILES || elements.length > MAX_BOARD_ELEMENTS) throw new BoardSaveError("size");
   const additions = ids.filter((id) => !board.persistedAssets.has(id));
   const revision = options.revision ?? crypto.randomUUID();
   const input = {

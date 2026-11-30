@@ -19,7 +19,7 @@ const db = window.MatrixOS?.db;
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Suspense fallback={<p className="wb-studio__empty">Opening Whiteboard…</p>}>
-      {db?.saveWhiteboardScene ? <BoardWorkspace db={db} /> : <App />}
+      {db?.saveWhiteboardScene ? <BoardWorkspace db={db} draftApi={window.MatrixOS?.whiteboardDrafts} /> : <App />}
     </Suspense>
   </StrictMode>,
 );

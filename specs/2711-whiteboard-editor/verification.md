@@ -12,4 +12,8 @@ Database tests prove that a stale revision leaves the saved scene and assets int
 | Web Mobile | Preview and recording pending |
 | Native Mobile | Device and recording pending |
 
-Board-scoped collaboration and host-backed offline recovery remain open in the project plan. The owner editor retains a failed draft in its active window and offers a recovered copy for revision conflicts.
+## Device recovery
+
+The signed browser fixture rejects writes to the owner database, then confirms that screenshot edits survive a reload in IndexedDB. It finds the draft in the board chooser, retries to the real gateway route, checks the saved revision, and verifies that the local record is removed. The draft bridge is restricted to Whiteboard. Electron tests cover an app reload, a stale acknowledgment, and an account change against the native file store. Native Mobile tests cover verified-document dispatch to the device store. Native device restart evidence remains pending.
+
+Board-scoped collaboration remains open in the project plan.
