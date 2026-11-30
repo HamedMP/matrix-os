@@ -44,4 +44,30 @@ describe("factory identity platform client", () => {
     expect(await client(() => new Response("", { status: 404 })).platform.githubPermission("HamedMP/matrix-os", "nima")).toEqual({ ok: true, permission: null });
     expect(await client(() => new Response("", { status: 503 })).platform.githubPermission("HamedMP/matrix-os", "nima")).toEqual({ ok: false });
   });
+
+  // Fault detected: an oversized or endless platform answer was buffered whole before the size cap applied.
+  it("stops reading at the response cap and never buffers error or delete bodies", async () => {
+    let pulled = 0;
+    let cancelled = 0;
+    const endless = () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(16 * 1024).fill(0x20)); },
+      cancel() { cancelled += 1; },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    expect(await client(endless).platform.linkedAccounts()).toBeNull();
+    expect(cancelled).toBe(1);
+    expect(pulled).toBeLessThan(20);
+
+    pulled = 0;
+    const errorBody = () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(16 * 1024)); },
+      cancel() { cancelled += 1; },
+    }), { status: 503 });
+    expect(await client(errorBody).platform.linearUserLookup("a@b.example")).toEqual({ ok: false, code: "linear_unavailable" });
+    expect(await client(errorBody).platform.deleteAvatar("emp_ada000001")).toBe(false);
+    expect(cancelled).toBe(3);
+    expect(pulled).toBeLessThan(3);
+
+    const declared = () => new Response("{}", { headers: { "content-length": String(10 * 1024 * 1024) } });
+    expect(await client(declared).platform.linkedAccounts()).toBeNull();
+  });
 });
