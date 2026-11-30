@@ -94,7 +94,7 @@ export async function prepareAiCreditCheckoutClaim(
       throw new AiCreditCheckoutStoreError("rate_limited");
     }
     await trx.executor.insertInto("ai_credit_checkout_claims").values({
-      request_id: input.requestId, owner_id: input.ownerId, machine_id: input.machineId,
+      request_id: input.requestId, owner_id: input.ownerId, machine_id: input.machineId, funding_machine_id: null,
       runtime_slot: input.runtimeSlot, package_id: input.packageId, stripe_price_id: input.priceId,
       amount_microusd: input.amountMicrousd, amount_cents: input.amountCents, currency: input.currency,
       automatic_tax: input.automaticTax, idempotency_key: input.idempotencyKey,
@@ -180,13 +180,14 @@ export async function reverseClaimCredit(
   at: string,
   freeze: boolean,
 ) {
+  const machineId = claim.funding_machine_id ?? claim.machine_id;
   if (Number(claim.granted_microusd) <= 0) return claim;
   if (Number(claim.reversed_microusd) > 0) {
     if (freeze) {
       // A refund may have already reversed the grant without freezing the
       // runtime. A later dispute must still apply its restriction atomically.
       await trx.executor.insertInto("ai_funded_credit_restrictions").values({
-        machine_id: claim.machine_id,
+        machine_id: machineId,
         owner_id: claim.owner_id,
         runtime_slot: claim.runtime_slot,
         debt_microusd: 0,
@@ -200,7 +201,7 @@ export async function reverseClaimCredit(
     return claim;
   }
   const balance = await trx.executor.selectFrom("ai_funded_runtime_balances").selectAll()
-    .where("machine_id", "=", claim.machine_id).forUpdate().executeTakeFirstOrThrow();
+    .where("machine_id", "=", machineId).forUpdate().executeTakeFirstOrThrow();
   const removable = Math.min(
     Number(claim.granted_microusd), Number(balance.addon_balance_microusd),
     Math.max(0, Number(balance.credit_balance_microusd) - Number(balance.reserved_microusd)),
@@ -210,7 +211,7 @@ export async function reverseClaimCredit(
     const reversalId = createHash("sha256").update(sourceReference).digest("hex").slice(0, 16);
     const inserted = await trx.executor.insertInto("ai_funded_credit_ledger").values({
       entry_id: `addon-reversal:${claim.request_id}:${reversalId}`, owner_id: claim.owner_id,
-      machine_id: claim.machine_id, runtime_slot: claim.runtime_slot, kind: "addon_reversal",
+      machine_id: machineId, runtime_slot: claim.runtime_slot, kind: "addon_reversal",
       amount_microusd: -removable, source_reference: sourceReference, reservation_id: null,
       period_start: null, expires_at: null, created_at: at,
     }).onConflict((conflict) => conflict.column("entry_id").doNothing())
@@ -220,11 +221,11 @@ export async function reverseClaimCredit(
         credit_balance_microusd: sql<number>`credit_balance_microusd - ${removable}`,
         addon_balance_microusd: sql<number>`addon_balance_microusd - ${removable}`,
         updated_at: at,
-      }).where("machine_id", "=", claim.machine_id).execute();
+      }).where("machine_id", "=", machineId).execute();
     }
   }
   await trx.executor.insertInto("ai_funded_credit_restrictions").values({
-    machine_id: claim.machine_id, owner_id: claim.owner_id, runtime_slot: claim.runtime_slot,
+    machine_id: machineId, owner_id: claim.owner_id, runtime_slot: claim.runtime_slot,
     debt_microusd: debt, frozen: freeze || debt > 0, updated_at: at,
   }).onConflict((conflict) => conflict.column("machine_id").doUpdateSet({
     debt_microusd: sql<number>`ai_funded_credit_restrictions.debt_microusd + ${debt}`,
@@ -242,6 +243,7 @@ export async function settleWonDisputeCredit(
   claim: PlatformDatabase["ai_credit_checkout_claims"],
   at: string,
 ) {
+  const machineId = claim.funding_machine_id ?? claim.machine_id;
   const shouldRestore = claim.refunded_at === null && Number(claim.reversed_microusd) > 0;
   const restoreToBalance = shouldRestore
     ? Number(claim.reversed_microusd) - Number(claim.reversal_debt_microusd)
@@ -249,7 +251,7 @@ export async function settleWonDisputeCredit(
   if (restoreToBalance > 0) {
     const restoreId = createHash("sha256").update(claim.charge_id ?? claim.request_id).digest("hex").slice(0, 16);
     const inserted = await trx.executor.insertInto("ai_funded_credit_ledger").values({
-      entry_id: `addon-restore:${claim.request_id}:${restoreId}`, owner_id: claim.owner_id, machine_id: claim.machine_id,
+      entry_id: `addon-restore:${claim.request_id}:${restoreId}`, owner_id: claim.owner_id, machine_id: machineId,
       runtime_slot: claim.runtime_slot, kind: "addon_grant", amount_microusd: restoreToBalance,
       source_reference: claim.charge_id ?? claim.payment_intent_id ?? claim.request_id,
       reservation_id: null, period_start: null, expires_at: null, created_at: at,
@@ -260,7 +262,7 @@ export async function settleWonDisputeCredit(
         credit_balance_microusd: sql<number>`credit_balance_microusd + ${restoreToBalance}`,
         addon_balance_microusd: sql<number>`addon_balance_microusd + ${restoreToBalance}`,
         updated_at: at,
-      }).where("machine_id", "=", claim.machine_id)
+      }).where("machine_id", "=", machineId)
         .where(sql<boolean>`credit_balance_microusd <= ${Number.MAX_SAFE_INTEGER - restoreToBalance}`)
         .where(sql<boolean>`addon_balance_microusd <= ${Number.MAX_SAFE_INTEGER - restoreToBalance}`)
         .returning("machine_id").executeTakeFirst();
@@ -279,10 +281,10 @@ export async function settleWonDisputeCredit(
       GREATEST(0, debt_microusd - ${clearedDebt}) > 0
       OR EXISTS (
         SELECT 1 FROM ai_credit_checkout_claims adverse
-        WHERE adverse.machine_id = ${claim.machine_id}
+        WHERE COALESCE(adverse.funding_machine_id, adverse.machine_id) = ${machineId}
           AND adverse.dispute_status IN ('open', 'lost')
       )
     `,
     updated_at: at,
-  }).where("machine_id", "=", claim.machine_id).execute();
+  }).where("machine_id", "=", machineId).execute();
 }

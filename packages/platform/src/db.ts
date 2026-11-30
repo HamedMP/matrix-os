@@ -337,6 +337,7 @@ export interface AiCreditCheckoutClaimsTable {
   request_id: string;
   owner_id: string;
   machine_id: string;
+  funding_machine_id: string | null;
   runtime_slot: string;
   package_id: string;
   stripe_price_id: string;

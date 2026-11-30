@@ -14,6 +14,10 @@ export async function transferFreeUpgradeFunding(db: PlatformDB, owner: string, 
     .where('status', 'in', ['reserved', 'starting', 'in_flight', 'settling']).limit(1).executeTakeFirst();
   if (active) throw new Error('upgrade_funding_still_settling');
 
+  // Keep the Stripe-bound machine ID immutable. Refunds lock the claim before
+  // the balance, so move the credit destination in the same order.
+  await db.executor.updateTable('ai_credit_checkout_claims').set({ funding_machine_id: targetId, updated_at: now })
+    .where('owner_id', '=', owner).where(sql<boolean>`COALESCE(funding_machine_id, machine_id) = ${sourceId}`).execute();
   await db.executor.updateTable('ai_runtime_credentials').set({ revoked_at: now })
     .where('machine_id', '=', sourceId).where('revoked_at', 'is', null).execute();
   await db.executor.updateTable('ai_funded_runtime_policies')

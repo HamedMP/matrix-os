@@ -117,7 +117,8 @@ async function processSessionEvent(options: {
     status: "paid", at: options.at,
   });
   await options.repository.grantCreditInTransaction(options.trx, {
-    entryId: `addon:${session.sessionId}`, identity: session.identity, kind: "addon_grant",
+    entryId: `addon:${session.sessionId}`,
+    identity: { ...session.identity, machineId: claim.funding_machine_id ?? claim.machine_id }, kind: "addon_grant",
     amountMicrousd: session.amountMicrousd, sourceReference: session.sessionId, expiresAt: null,
   }, options.at);
   const granted = await options.trx.executor.updateTable("ai_credit_checkout_claims").set({

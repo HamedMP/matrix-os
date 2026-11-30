@@ -107,5 +107,7 @@ export async function migrateFreeUpgrades(db: PlatformMigrationExecutor): Promis
       expires_at TEXT NOT NULL
     )
   `.execute(db);
+  await sql`ALTER TABLE ai_credit_checkout_claims ADD COLUMN IF NOT EXISTS funding_machine_id TEXT
+    REFERENCES user_machines(machine_id) ON UPDATE CASCADE`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_upgrade_holds_expiry ON upgrade_holds(expires_at, upgrade_id)`.execute(db);
 }

@@ -9,6 +9,7 @@ import {
 } from "../../packages/platform/src/billing-routes.js";
 import { loadAiCreditCheckoutConfig } from "../../packages/platform/src/ai-credit-checkout.js";
 import { getBillingWebhookEvent, insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
+import { transferFreeUpgradeFunding } from "../../packages/platform/src/free-upgrades/cutover.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./native-platform-db-test-helper.js";
 
 const checkoutEnv = {
@@ -437,6 +438,35 @@ describe("funded AI add-on checkout", () => {
       modelId: "anthropic/claude-sonnet-5",
       maxCostMicrousd: 1,
     })).rejects.toMatchObject({ code: "access_disabled" });
+  });
+
+  it.each([true, false])("keeps signed AI credit grants and reversals attached to the moved balance (paid before move: %s)", async (paidBeforeMove) => {
+    expect((await createCheckout()).status).toBe(200);
+    if (paidBeforeMove) expect((await deliver(completedEvent())).status).toBe(200);
+    const newMachineId = "machine_moved";
+    await insertUserMachine(db, {
+      machineId: newMachineId, clerkUserId: identity.ownerId, handle: "alice",
+      runtimeSlot: "upgrade-source", status: "running", activationState: "awaiting_billing",
+      provisionedAt: "2026-08-31T10:00:00.000Z",
+    });
+    await db.transaction(async trx => {
+      await trx.executor.updateTable("user_machines").set({ runtime_slot: "upgrade-target", activation_state: "awaiting_billing" })
+        .where("machine_id", "=", identity.machineId).execute();
+      await trx.executor.updateTable("user_machines").set({ runtime_slot: "primary", activation_state: "authorized" })
+        .where("machine_id", "=", newMachineId).execute();
+      await transferFreeUpgradeFunding(trx, identity.ownerId, identity.machineId, newMachineId, "2026-08-31T10:00:00.000Z");
+    });
+    if (!paidBeforeMove) expect((await deliver(completedEvent())).status).toBe(200);
+    const balance = () => repository.getFundingSummary({ ...identity, machineId: newMachineId });
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 5_000_000 });
+    const dispute = disputeEvent("charge.dispute.created", "under_review", "evt_moved_dispute");
+    expect((await deliver({ ...dispute, data: { object: { ...dispute.data.object as object, metadata: completedMetadata() } } })).status).toBe(200);
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 0 });
+    expect((await deliver(disputeEvent("charge.dispute.closed", "won", "evt_moved_won"))).status).toBe(200);
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 5_000_000 });
+    const refund = refundedEvent();
+    expect((await deliver({ ...refund, data: { object: { ...refund.data.object as object, metadata: completedMetadata() } } })).status).toBe(200);
+    await expect(balance()).resolves.toMatchObject({ addonBalanceMicrousd: 0 });
   });
 
   it("ignores unrelated Stripe refunds without trapping subscription webhook delivery", async () => {
