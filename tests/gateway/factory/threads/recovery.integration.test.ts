@@ -195,21 +195,15 @@ describe("factory conversation recovery", () => {
     await chats.bootstrap();
     await chats.create(owner, { id: "chat_card00009", clientRequestId: "req_chatcreate9", title: "Card chat" });
     await fx.threads.openRunThread(fx.run, { chatId: "chat_card00009" });
-    let failOnce = true;
-    const chatDb = fx.db as unknown as Kysely<ChatDatabase>;
-    const failingDb = new Proxy(chatDb, {
-      get(target, property) {
-        if (property === "transaction" && failOnce) { failOnce = false; return () => ({ execute: async () => { throw new Error("chat database unavailable"); } }); }
-        const value = Reflect.get(target, property, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
+    // The chat write and its outbox event commit together, so a failed outbox write fails the whole chat write.
+    const failing = vi.spyOn(ChatRepository.prototype, "appendOutboxEvent").mockRejectedValueOnce(new Error("chat database unavailable"));
     const mode = createFactoryChatMode({
-      store: fx.store, threads: fx.threads, chatDb: failingDb, chatOutbox: chats,
+      store: fx.store, threads: fx.threads, chatDb: fx.db as unknown as Kysely<ChatDatabase>, chatOutbox: chats,
       membership: createFactoryMembership({ isProjectMember: async () => true }), log: () => undefined,
     });
     const input = { userId: "user_owner", chatId: "chat_card00009", clientRequestId: "req_turn00099", text: "use the toggle" };
     await expect(mode.routeTurn(input)).rejects.toThrow("chat database unavailable");
+    failing.mockRestore();
     const retried = await mode.routeTurn(input);
     expect(retried.routed && retried.chatMessageId).toBeTruthy();
     const texts = (await chats.getMessages(owner, "chat_card00009", { afterSeq: 0, limit: 10 }))
