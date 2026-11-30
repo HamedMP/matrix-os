@@ -66,6 +66,14 @@ describe("factory git", () => {
     expect(push.args).toContain("--force-with-lease=refs/heads/factory/run_abcdef123456-x:");
     expect(push.env.GIT_TERMINAL_PROMPT).toBe("0");
   });
+  // Fault detected: a reply on a repository whose default branch is not main started from a missing main.
+  it("starts a worktree with no branch from the remote default branch", async () => {
+    await git(fx.remote, "branch", "-m", "main", "trunk");
+    await git(fx.remote, "symbolic-ref", "HEAD", "refs/heads/trunk");
+    const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
+    const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "reply", branch: null, baseRef: "HEAD" });
+    expect(prepared.startSha).toBe(await git(fx.remote, "rev-parse", "trunk"));
+  });
   it("removes a run's worktree", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "x", branch: null, baseRef: "main" });
