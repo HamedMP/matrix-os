@@ -114,6 +114,14 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     await trx.executor.deleteFrom('metal_vm_deletions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_create_intents').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_leases').where('machine_id','in',machineIds).execute();
+    // Spec 2730: hire records name the owner and employee; settings are keyed by the owner's machines.
+    if (await hasTable(trx, 'factory_computer_settings')) {
+      await sql`DELETE FROM factory_computer_settings WHERE machine_id IN
+        (SELECT machine_id FROM user_machines WHERE clerk_user_id = ${owner})`.execute(trx.executor);
+    }
+    if (await hasTable(trx, 'factory_computer_requests')) {
+      await sql`DELETE FROM factory_computer_requests WHERE clerk_user_id = ${owner}`.execute(trx.executor);
+    }
     // Maintain counts on other people's surviving content before deleting this owner's edges.
     await sql`UPDATE social_posts p SET likes_count = GREATEST(0, likes_count -
       (SELECT count(*)::integer FROM social_likes l WHERE l.post_id = p.id AND l.user_id IN (${ids}))),
