@@ -134,15 +134,19 @@ describe("ControlTower", () => {
 
   it("hires an employee through the Hire dialog", async () => {
     const client = createFixtureControlTowerClient();
+    const hire = vi.spyOn(client, "hireEmployee");
     render(<ControlTower client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Hire" }));
     const dialog = await screen.findByRole("dialog", { name: "Hire an employee" });
     const name = within(dialog).getByLabelText("Name");
     expect(name.className).toContain("matrix-input");
     fireEvent.change(name, { target: { value: "Kai" } });
+    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Access source" }), { key: "Enter" });
+    fireEvent.keyDown(within(dialog).getByRole("option", { name: "Matrix AI credits" }), { key: "Enter" }); // a modal <dialog> makes menus outside it inert
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Engineer/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Hire" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
+    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "matrix_ai" }));
     openTab("Employees");
     expect(await screen.findByRole("button", { name: /^Kai/ })).toBeTruthy();
   });
