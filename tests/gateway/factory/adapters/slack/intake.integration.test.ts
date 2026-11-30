@@ -134,6 +134,25 @@ describe("Slack intake on the coordinator", () => {
     expect(receiveMessage).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: thread!.id, body: "thanks" }));
   });
 
+  // Fault detected: a non-member's `@Matrix Ada …` moved Ada's replies into their own Slack thread.
+  it("never lets a non-member's direct mention move an employee thread's Slack destination", async () => {
+    await deliver(directToAda);
+    const stranger = { ...directToAda, eventId: "Ev07TQ3M1R2K", payload: { ...directToAda.payload, user: "U0STRANGER", actorId: null, ts: "1712345790.000900" } };
+    await deliver(stranger);
+    expect(await fx.store.threadForEmployee("emp_ada000001")).toMatchObject({ slack_channel: CHANNEL, slack_thread_ts: "1712345730.000700" });
+  });
+
+  // Fault detected: the run's first Slack post raced the mention's origin and started a separate thread.
+  it("records the mention as the run's Slack origin before the card is claimed", async () => {
+    createCard.mockImplementationOnce(async (input) => {
+      input.onCreated?.("task_early");
+      // The coordinator claims here and may post progress straight away.
+      expect(rememberOrigin).toHaveBeenCalledWith("task_early", { channel: CHANNEL, ts: "1712345700.000400" });
+      return { taskId: "task_early", runId: null };
+    });
+    expect((await deliver(memberTopLevelMention)).body).toMatchObject({ action: "card_created", taskId: "task_early" });
+  });
+
   it("ignores plain messages outside factory threads and the bot's own events", async () => {
     const topLevel = { ...memberThreadReply, payload: { ...memberThreadReply.payload, threadTs: undefined } };
     delete (topLevel.payload as { threadTs?: string }).threadTs;
