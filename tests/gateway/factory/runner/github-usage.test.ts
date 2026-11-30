@@ -80,7 +80,10 @@ describe("factory usage", () => {
       db = new Kysely<any>({ dialect: (await createTestPGlite()).dialect });
       const history = new UsageHistoryRepository(db);
       await history.bootstrap();
-      await db.insertInto("ai_usage_sources").values({ owner_id: "owner", source_id: "src", machine: "ada", checkpoint: "{}", status: "ok" }).execute();
+      await db.insertInto("ai_usage_sources").values([{ owner_id: "owner", source_id: "src", machine: "Matrix computer", checkpoint: "{}", status: "ok" },
+        { owner_id: "owner", source_id: "imported", machine: "ada-laptop", checkpoint: "{}", status: "ok" }]).execute();
+      // Usage imported from the owner's other machine in the same window is not this stage's.
+      await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "imported", event_id: "laptop", event: JSON.stringify(event("laptop", "2026-11-29T10:00:45.000Z")) }).execute();
       const rows = [
         event("before", "2026-11-29T09:59:59.000Z"),
         event("in1", "2026-11-29T10:00:30.000Z"),
