@@ -300,6 +300,28 @@ export class FactoryThreadsStore extends FactoryStagesStore {
     return row?.task_id ?? null;
   }
 
+  /** Remember the Slack mention that created a card; the first one wins. */
+  async rememberSlackCardOrigin(taskId: string, origin: { channel: string; ts: string }): Promise<void> {
+    await this.db.insertInto("factory_slack_card_origins")
+      .values({ task_id: taskId, slack_channel: origin.channel, slack_thread_ts: origin.ts, created_at: this.now() })
+      .onConflict((conflict) => conflict.column("task_id").doNothing()).execute();
+  }
+
+  async slackCardOrigin(taskId: string): Promise<{ channel: string; ts: string } | null> {
+    const row = await this.db.selectFrom("factory_slack_card_origins").select(["slack_channel", "slack_thread_ts"])
+      .where("task_id", "=", taskId).executeTakeFirst();
+    return row ? { channel: row.slack_channel, ts: row.slack_thread_ts } : null;
+  }
+
+  /** Link a run thread that has no Slack thread yet to its card's origin, and forget the origin, in one transaction. */
+  async adoptSlackCardOrigin(threadId: string, taskId: string, origin: { channel: string; ts: string }): Promise<void> {
+    await this.tx(async (trx) => {
+      await trx.updateTable("factory_threads").set({ slack_channel: origin.channel, slack_thread_ts: origin.ts })
+        .where("id", "=", threadId).where("slack_thread_ts", "is", null).execute();
+      await trx.deleteFrom("factory_slack_card_origins").where("task_id", "=", taskId).execute();
+    });
+  }
+
   /** Drop dedupe rows older than 7 days. */
   async pruneTriggersSeen(): Promise<number> {
     const cutoff = new Date(this.now().getTime() - FACTORY_LIMITS.triggersSeenDays * 86_400_000);
