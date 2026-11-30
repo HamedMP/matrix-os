@@ -76,6 +76,14 @@ and `posthog-project-token-preview` from its own PostHog project. The Preview
 runtime service account needs access to those two Secret Manager entries. The
 deployment checks the references on the tagged revision before reporting success.
 
+## Free-to-paid upgrade rollout (ENG-606)
+
+`free-upgrade-enabled` controls admission for the owner cohort. A missing flag,
+missing key, or cold start keeps admission closed. Turning it off closes new
+admission while confirmed moves and recovery continue. The platform requires the
+installed Stripe, VPS, and storage dependencies for admission. Enable the
+production cohort after staging acceptance and publication of the Billing docs.
+
 ## Free tier flags (ENG-520)
 
 | Flag | Gates | Flag known | Cold start / missing | No key configured |
