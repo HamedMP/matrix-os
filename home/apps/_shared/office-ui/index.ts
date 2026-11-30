@@ -91,6 +91,18 @@ export {
   type LocalFileErrorCode,
   type LocalFileOptions,
 } from "./local-files";
+export {
+  LOCAL_COPY_FOLDER,
+  MAX_LOCAL_COPY_ATTEMPTS,
+  importLocalFile,
+  localCopyName,
+  numberedName,
+  saveLocalCopy,
+  type ImportLocalFileSteps,
+  type ImportOutcome,
+  type LocalCopyFiles,
+  type LocalCopyResult,
+} from "./local-copy";
 export { FileDropZone, type FileDropZoneProps } from "./FileDropZone";
 export { cx } from "./internal";
 export { watchLeave, type LeaveGuard } from "./leave-guard";

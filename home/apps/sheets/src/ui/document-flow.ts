@@ -1,6 +1,7 @@
 /**
- * Moving between documents: opening from Matrix or from this computer,
- * starting a new workbook, going back to the start screen, and the two
+ * Moving between documents: opening from Matrix or from this computer (a
+ * file from this computer is saved as a copy to Documents and opened from
+ * there; see `importLocalFile`), starting a new workbook, going back to the start screen, and the two
  * questions that can come up on the way (edits that are not saved, and
  * where in Matrix to save).
  *
@@ -12,8 +13,8 @@
  * shown (see `useSessionBound`).
  */
 import { useCallback } from "react";
-import { LocalFileError, type LocalFile, pickLocalFile, useToast } from "../../../_shared/office-ui";
-import { type RecentFiles, type SessionHost, fileName } from "../session";
+import { LocalFileError, type LocalCopyFiles, type LocalFile, importLocalFile, pickLocalFile, useToast } from "../../../_shared/office-ui";
+import { type RecentFiles, type SessionHost, checkLocalSheetFile, fileName } from "../session";
 import type { Workbook } from "../session/engine";
 import { logFailure } from "./bridge";
 import { type Download, describeSave, saveDocument } from "./file-actions";
@@ -49,6 +50,7 @@ export interface DocumentFlow {
   submitSaveAs(path: string): Promise<string | null>;
   /** Opens the system file chooser; call from a click or key handler. */
   openFromComputer(): void;
+  /** Saves a copy of the file to Documents and opens it there; opens it from this computer only when the copy fails. */
   openLocalFile(file: LocalFile): void;
   rejectLocalFile(error: LocalFileError): void;
 }
@@ -61,7 +63,7 @@ function newWorkbookOptions(action: { rows?: string[][]; template?: SheetsTempla
   return { name: template.name, template: () => buildTemplate(template.id) };
 }
 
-export function useDocumentFlow(host: SessionHost, recents: RecentFiles, download: Download): DocumentFlow {
+export function useDocumentFlow(host: SessionHost, recents: RecentFiles, download: Download, files: LocalCopyFiles): DocumentFlow {
   const toast = useToast();
   const { value: pending, set: setPending, current: currentPending } = useSessionBound<DocumentAction>(host);
   const { value: saveAs, set: setSaveAs, current: currentSaveAs } = useSessionBound<SaveAsRequest>(host);
@@ -149,7 +151,17 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
 
   const requestSaveAs = useCallback((purpose: "save" | "copy") => setSaveAs({ purpose, then: null }), [setSaveAs]);
   const rejectLocalFile = useCallback((error: LocalFileError) => notify(error.message, "danger"), [notify]);
-  const openLocalFile = useCallback((file: LocalFile) => void run({ kind: "local", name: file.name, bytes: file.bytes }), [run]);
+  const openLocalFile = useCallback(
+    (file: LocalFile) =>
+      void importLocalFile(files, file, {
+        check: (local) => checkLocalSheetFile(local.name, local.bytes),
+        openPath: (path) => run({ kind: "open", path }),
+        openLocal: (local) => run({ kind: "local", name: local.name, bytes: local.bytes }),
+        notify: (options) => void toast.show(options),
+        log: logFailure,
+      }),
+    [files, run, toast],
+  );
 
   const openFromComputer = useCallback(() => {
     pickLocalFile({ accept: LOCAL_ACCEPT }).then(

@@ -26,13 +26,27 @@ function cleanName(name: string): string {
   return fileName(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f<>:"|?*]/g, "_").slice(-MAX_NAME);
 }
 
-/** Opens the bytes of a file chosen on this computer. Throws {@link SheetSessionError}. */
-export async function openLocalSheetSession(deps: SessionDeps, name: string, bytes: Uint8Array): Promise<SheetSession> {
+/** Reads the bytes of a file chosen on this computer as a workbook. Throws {@link SheetSessionError}. */
+async function loadLocal(name: string, bytes: Uint8Array): Promise<{ clean: string; format: SheetFileFormat; loaded: LoadedWorkbook }> {
   const clean = cleanName(name);
   const format = formatOfPath(clean);
   if (format === null || clean.startsWith(".")) throw new SheetSessionError("unsupported");
-  const loaded: LoadedWorkbook = await loadWorkbook(bytes, format);
+  return { clean, format, loaded: await loadWorkbook(bytes, format) };
+}
+
+/** Opens the bytes of a file chosen on this computer. Throws {@link SheetSessionError}. */
+export async function openLocalSheetSession(deps: SessionDeps, name: string, bytes: Uint8Array): Promise<SheetSession> {
+  const { clean, format, loaded } = await loadLocal(name, bytes);
   return new SheetSession(deps, loaded, { path: null, format, version: null }, { name: clean, source: "local" });
+}
+
+/**
+ * Resolves when a file chosen on this computer opens as a workbook, the same
+ * way `openLocalSheetSession` reads it; throws {@link SheetSessionError} when
+ * it does not (wrong type, damaged, not UTF-8, too large). Opens nothing.
+ */
+export async function checkLocalSheetFile(name: string, bytes: Uint8Array): Promise<void> {
+  await loadLocal(name, bytes);
 }
 
 /** True while proposed changes wait for review: a CSV or TSV file has no place for them, so they would land as ordinary values. */

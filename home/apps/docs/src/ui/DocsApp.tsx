@@ -1,13 +1,28 @@
 /**
  * The Docs app: one document session, the start screen or the open
  * document, the Open and Save dialogs, opening files from the computer (the
- * chooser or a drop on the window), and "Open with" requests from Files.
+ * chooser or a drop on the window; a copy is saved to Documents and opened
+ * from there), and "Open with" requests from Files.
  */
 
 import { FileText } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { MatrixOSBridge, MatrixOSFiles } from "../../../_shared/matrix-os";
-import { AppFrame, EmptyState, FileDropZone, LocalFileError, Spinner, createStartFolderMemory, pickLocalFile, useToast, type StartFolderMemory } from "../../../_shared/office-ui";
+// The Word module alone: the root index would pull the workbook and formula engine into Docs.
+import { openDocx } from "../../../_shared/office-engine/docx/index";
+import {
+  AppFrame,
+  EmptyState,
+  FileDropZone,
+  LocalFileError,
+  Spinner,
+  createStartFolderMemory,
+  importLocalFile,
+  pickLocalFile,
+  useToast,
+  type StartFolderMemory,
+} from "../../../_shared/office-ui";
+import { type LocalFileInput, downloadName } from "../session/index";
 import { useSessionState } from "../editor/index";
 import { MarkdownDialog, SaveAsDialog, UnsavedDialog } from "./dialogs";
 import { useDocumentBound } from "./document-bound";
@@ -104,14 +119,26 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
     },
     [toast],
   );
+  /** Saves a copy to Documents (named `.docx`) and opens it there; a file Docs cannot open writes nothing and shows the usual error. */
+  const importFile = useCallback(
+    (file: LocalFileInput) =>
+      importLocalFile(files, { name: downloadName(file.name), bytes: file.bytes }, {
+        check: async (local) => void (await openDocx(local.bytes)),
+        openPath,
+        openLocal: openLocalFile,
+        notify: (options) => void toast.show(options),
+        log: (message, error) => console.warn(`[docs] ${message}`, error instanceof Error ? error.name : error),
+      }),
+    [files, openPath, openLocalFile, toast],
+  );
   const openFromComputer = useCallback(async () => {
     try {
       const file = await pickLocalFile({ accept: DOCS_ACCEPT });
-      if (file !== null) await openLocalFile(file);
+      if (file !== null) await importFile(file);
     } catch (error) {
       rejectLocal(error);
     }
-  }, [openLocalFile, rejectLocal]);
+  }, [importFile, rejectLocal]);
 
   useOpenRequests(files, (path) => void openPath(path));
 
@@ -149,7 +176,7 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
         accept={DOCS_ACCEPT}
         label="Drop a Word document to open it"
         disabled={state.status === "loading"}
-        onFile={(file) => void openLocalFile(file)}
+        onFile={(file) => void importFile(file)}
         onReject={rejectLocal}
       />
       <FilePickerDialog open={pickerTitle !== null} title={pickerTitle ?? undefined} files={files} memory={folderMemory} onPick={finishPicker} onClose={() => finishPicker(null)} />
