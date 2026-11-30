@@ -58,11 +58,13 @@ async function writeState(path: string, bytes: Buffer | string) {
 }
 
 async function captureMessaging(id: string, tmp: string, store: UpgradeBlobStore, signal: AbortSignal) {
-  const enabled = await lstat("/etc/matrix/messaging.env").catch((error: NodeJS.ErrnoException) => {
+  const [settings, stateRoot] = await Promise.all([
+    "/etc/matrix/messaging.env", "/var/lib/matrix-messaging",
+  ].map(path => lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
-  });
-  if (!enabled?.isFile()) return [];
+  })));
+  if (!settings?.isFile() && !stateRoot?.isDirectory()) return [];
   await runHostControl("capture_messaging", id, signal, tmp);
   const versions = await readdir(join(tmp, "messaging"));
   if (versions.length !== 1 || !/^\d{8}T\d{6}Z$/.test(versions[0])) throw new Error("upgrade_messaging_snapshot_missing");

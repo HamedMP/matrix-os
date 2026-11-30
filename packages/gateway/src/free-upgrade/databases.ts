@@ -124,7 +124,7 @@ export async function restoreKernel(root: string, parts: BlobRef | null, store: 
 
 export async function runHostControl(operation: string, id: string, signal: AbortSignal, directory?: string) {
   await execute("/usr/bin/sudo", ["-n", `${TOOLS}/matrix-free-upgrade-host`, operation, id, ...(directory ? [directory] : [])], {
-    signal, timeout: 120_000, maxBuffer: 4096,
+    signal, timeout: operation === "restore_messaging" ? 9 * 60_000 : 120_000, maxBuffer: 4096,
   });
 }
 

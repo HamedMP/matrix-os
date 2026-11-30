@@ -48,7 +48,11 @@ dump_database() {
   if [ -z "$url" ]; then
     return 0
   fi
-  pg_dump "$url" --clean --if-exists --file="$DEST/$label.sql"
+  if [ "${MATRIX_MESSAGING_UPGRADE:-}" = true ]; then
+    pg_dump "$url" --clean --if-exists --no-owner --no-acl --file="$DEST/$label.sql"
+  else
+    pg_dump "$url" --clean --if-exists --file="$DEST/$label.sql"
+  fi
 }
 
 if command -v pg_dump >/dev/null 2>&1; then

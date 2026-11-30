@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
@@ -59,6 +60,28 @@ describe("customer VPS messaging backup and restore helpers", () => {
     expect(restore).toContain("restore_database synapse-db");
     expect(restore).toContain("restore_database mautrix-telegram-db");
     expect(restore).toContain("restore_database mautrix-whatsapp-db");
+  });
+
+  it("rebinds restored bridge database settings to the destination and preserves other configuration", () => {
+    const run = spawnSync("python3", ["-B", "-c", [
+      "import json, runpy",
+      "rewrite = runpy.run_path('distro/customer-vps/host-bin/matrix-messaging-prepare-upgrade')['localize_database']",
+      "common = ('matrix', 'new/password', 'matrix_upgrade_bridge')",
+      "synapse = {'server_name': 'owner.example', 'database': {'name':'psycopg2', 'args': {'host':'source.example', 'user':'source', 'password':'old', 'database':'old', 'cp_min':2}}}",
+      "telegram = {'appservice': {'database': 'postgresql://source:old@source.example/old', 'as_token':'existing'}}",
+      "whatsapp = {'database': {'type': 'postgres', 'uri': 'postgresql://source:old@source.example/old'}}",
+      "for name, config in [('synapse', synapse), ('mautrix-telegram', telegram), ('mautrix-whatsapp', whatsapp)]: rewrite(name, config, *common)",
+      "print(json.dumps([synapse, telegram, whatsapp]))",
+    ].join("\n")], { encoding: "utf8", timeout: 5000 });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual([
+      { server_name: "owner.example", database: { name: "psycopg2", args: {
+        user: "matrix", password: "new/password", host: "127.0.0.1", port: 5432, database: "matrix_upgrade_bridge", cp_min: 2,
+      } } },
+      { appservice: { as_token: "existing", database: "postgresql://matrix:new%2Fpassword@127.0.0.1:5432/matrix_upgrade_bridge?sslmode=disable" } },
+      { database: { type: "postgres", uri: "postgresql://matrix:new%2Fpassword@127.0.0.1:5432/matrix_upgrade_bridge?sslmode=disable" } },
+    ]);
   });
 
   it("documents the generic data root default and volume override", async () => {

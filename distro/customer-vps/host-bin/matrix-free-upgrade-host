@@ -208,7 +208,7 @@ case "$action" in
     verify_temp_path
     snapshot="$(mktemp -d "$control/bridge.XXXXXX")"
     trap 'rm -rf -- "$snapshot"' EXIT
-    MATRIX_MESSAGING_SKIP_OWNER_DB=true MATRIX_MESSAGING_KEEP_STOPPED="$([[ -e $fence ]] && echo true || echo false)" MATRIX_MESSAGING_BACKUP_ROOT="$snapshot" "$bin/matrix-messaging-backup" >/dev/null
+    MATRIX_MESSAGING_UPGRADE=true MATRIX_MESSAGING_SKIP_OWNER_DB=true MATRIX_MESSAGING_KEEP_STOPPED="$([[ -e $fence ]] && echo true || echo false)" MATRIX_MESSAGING_BACKUP_ROOT="$snapshot" "$bin/matrix-messaging-backup" >/dev/null
     chown -R -h matrix:matrix "$snapshot"
     chmod 0755 "$control" "$private_state"
     trap 'chmod 0700 "$control" "$private_state"; rm -rf -- "$snapshot"' EXIT
@@ -237,14 +237,12 @@ for archive in Path(sys.argv[1]).glob("*.tar.gz"):
             if not (checked.isfile() or checked.isdir()):
                 raise ValueError("Unsupported messaging archive member")
 PY
-    if compgen -G "$snapshot/*.sql" >/dev/null; then
-      [[ -f /etc/matrix/messaging.env && ! -L /etc/matrix/messaging.env ]]
-      source /etc/matrix/messaging.env
-      [[ ! -f $snapshot/synapse-db.sql || -n ${SYNAPSE_DATABASE_URL:-} ]]
-      [[ ! -f $snapshot/mautrix-telegram-db.sql || -n ${MAUTRIX_TELEGRAM_DATABASE_URL:-} ]]
-      [[ ! -f $snapshot/mautrix-whatsapp-db.sql || -n ${MAUTRIX_WHATSAPP_DATABASE_URL:-} ]]
-    fi
+    set -a
+    source /opt/matrix/env/postgres.env
+    set +a
+    "$bin/matrix-messaging-prepare-upgrade" prepare "$snapshot"
     MATRIX_MESSAGING_KEEP_STOPPED=true "$bin/matrix-messaging-restore" "$snapshot"
+    "$bin/matrix-messaging-prepare-upgrade" rebind "$snapshot"
     {
       if [[ -f $snapshot/synapse.tar.gz ]]; then
         [[ -x /opt/matrix/messaging/bin/synapse ]]
