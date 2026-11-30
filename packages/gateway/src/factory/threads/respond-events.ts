@@ -30,8 +30,6 @@ export interface RespondEventHandler {
   /** True when the stage run is a respond step this handler owns. */
   owns(stageRunId: string): Promise<boolean>;
   handle(message: StageEventMessage): Promise<RespondEventResult>;
-  /** An agent reply during a stage (`stage.event` kind `reply`), posted as the employee. */
-  postAgentReply(stage: StageRunRow, body: string, replyTo: string | null): Promise<{ messageId: string } | null>;
 }
 
 export function createRespondEventHandler(threads: FactoryThreads, options: { now?: () => Date } = {}): RespondEventHandler {
@@ -189,12 +187,6 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
         await fail(stage, thread, event.retryable, event.code);
       }
       return { status: 200, applied: true };
-    },
-    async postAgentReply(stage, body, replyTo) {
-      if (!stage.thread_id && !stage.run_id) return null;
-      const thread = stage.thread_id ? await store.getThread(stage.thread_id) : await store.threadForRun(stage.run_id!);
-      if (!thread) return null;
-      return threads.postFactoryMessage(thread.id, body, { ...(await employeeAuthor(stage)), replyToMessageId: replyTo });
     },
   };
 }
