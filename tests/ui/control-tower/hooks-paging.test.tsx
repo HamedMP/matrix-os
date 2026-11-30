@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FactoryRun } from "@matrix-os/contracts/factory/client";
 import type { ControlTowerClient, ListRunsQuery } from "../../../packages/ui/src/control-tower/client";
@@ -25,6 +25,30 @@ describe("useThread paging", () => {
     await waitFor(() => expect(result.current.messages.at(-1)?.seq).toBe(450));
     expect(listMessages.mock.calls.map((call) => call[1])).toEqual([undefined, 200, 400]);
     expect(result.current.messages[0]!.seq).toBe(1);
+  });
+});
+
+describe("useThread send", () => {
+  // Fault detected: posting a message moved the read cursor past a message someone else posted first, hiding it.
+  it("still shows a message posted by someone else just before the user's own message", async () => {
+    const client = createFixtureControlTowerClient();
+    const stored = Array.from({ length: 10 }, (_, index) => fixtureMessage(THREAD, index + 1, { id: `msg_send${index + 1}` }));
+    vi.spyOn(client, "listMessages").mockImplementation(async (_target, afterSeq = 0) => ({
+      messages: stored.filter((message) => message.seq > afterSeq), nextAfterSeq: null,
+    }));
+    vi.spyOn(client, "postMessage").mockImplementation(async (_target, input) => {
+      const message = fixtureMessage(THREAD, stored.length + 1, { id: `msg_send${stored.length + 1}`, body: input.body });
+      stored.push(message);
+      return { message } as Awaited<ReturnType<ControlTowerClient["postMessage"]>>;
+    });
+    const { result } = renderHook(() => useThread(client, { threadId: THREAD }));
+    await waitFor(() => expect(result.current.messages.at(-1)?.seq).toBe(10));
+    // Someone else posts seq 11; its change signal is still debouncing when the user sends seq 12.
+    stored.push(fixtureMessage(THREAD, 11, { id: "msg_send11", body: "from someone else" }));
+    client.emit({ type: "message.created", threadId: THREAD, messageId: "msg_send11", seq: 11, at: stored[10]!.createdAt });
+    await act(async () => { await result.current.send("mine"); });
+    await waitFor(() => expect(result.current.messages.map((message) => message.seq)).toContain(11));
+    expect(result.current.messages.map((message) => message.seq).slice(-2)).toEqual([11, 12]);
   });
 });
 
