@@ -23,6 +23,14 @@ export const PLATFORM_FACTORY_PATHS = {
   slackFactoryChannels: "/api/organizations/:orgId/slack/factory-channels",
   computers: "/api/auth/factory/computers",
   coordinatorSecrets: "/internal/factory/coordinator-secrets",
+  /** Main computer (runtime token): whether its owner may use the factory (the software-factory flag). */
+  access: "/internal/factory/access",
+  /** Clerk session: installations of the Matrix Factory GitHub app the owner may link repos from. */
+  githubInstallations: "/api/auth/factory/github/installations",
+  /** Clerk session: the owner's linked repos (GET) and linking one (POST). */
+  githubRepos: "/api/auth/factory/github/repos",
+  /** Clerk session: unlink one repo (DELETE). Build with `factoryGithubRepoPath`. */
+  githubRepo: "/api/auth/factory/github/repos/:owner/:name",
 } as const;
 
 /** Headers a gateway sends on runtime-token platform calls. */
@@ -126,3 +134,56 @@ export const FactoryComputerResponseSchema = z.strictObject({
   status: z.enum(["provisioning", "running"]),
   duplicate: z.boolean(),
 });
+
+/** `GET /internal/factory/access` (main computer only): the owner's software-factory flag, evaluated on the platform. */
+export const FactoryAccessResponseSchema = z.strictObject({ enabled: z.boolean() });
+export type FactoryAccessResponse = z.infer<typeof FactoryAccessResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Connecting GitHub repos (Control Tower "Connect GitHub repo"). Clerk session
+// of a factory-enabled owner only. A repo is linked to at most one owner.
+
+/** Most installations and repos per installation one listing returns (the first page of each). */
+export const FACTORY_GITHUB_LISTING_LIMITS = { installations: 20, reposPerInstallation: 100, linkedRepos: 64 } as const;
+
+export const FactoryGithubInstallationRepoSchema = z.strictObject({
+  repo: GithubRepoSchema,
+  private: z.boolean(),
+  /** True when this owner already linked it. */
+  linked: z.boolean(),
+});
+export const FactoryGithubInstallationSchema = z.strictObject({
+  installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  account: z.string().min(1).max(39),
+  accountType: z.enum(["User", "Organization"]),
+  repositories: z.array(FactoryGithubInstallationRepoSchema).max(FACTORY_GITHUB_LISTING_LIMITS.reposPerInstallation),
+  /** True when the installation has more repos than this listing shows. */
+  truncated: z.boolean(),
+});
+export type FactoryGithubInstallation = z.infer<typeof FactoryGithubInstallationSchema>;
+/** `GET /api/auth/factory/github/installations`. */
+export const FactoryGithubInstallationsResponseSchema = z.strictObject({
+  installations: z.array(FactoryGithubInstallationSchema).max(FACTORY_GITHUB_LISTING_LIMITS.installations),
+});
+
+export const FactoryGithubRepoLinkSchema = z.strictObject({
+  repo: GithubRepoSchema,
+  installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  createdAt: IsoTimestampSchema,
+});
+export type FactoryGithubRepoLink = z.infer<typeof FactoryGithubRepoLinkSchema>;
+/** `GET /api/auth/factory/github/repos`. */
+export const FactoryGithubRepoLinksResponseSchema = z.strictObject({
+  repos: z.array(FactoryGithubRepoLinkSchema).max(FACTORY_GITHUB_LISTING_LIMITS.linkedRepos),
+});
+/** `POST /api/auth/factory/github/repos`: the platform finds the repo's installation itself. */
+export const LinkFactoryGithubRepoRequestSchema = z.strictObject({ repo: GithubRepoSchema });
+export const LinkFactoryGithubRepoResponseSchema = z.strictObject({ link: FactoryGithubRepoLinkSchema, duplicate: z.boolean() });
+/** `DELETE /api/auth/factory/github/repos/:owner/:name`. */
+export const UnlinkFactoryGithubRepoResponseSchema = z.strictObject({ removed: z.boolean() });
+
+/** The unlink path for one repo (`owner/name`). */
+export function factoryGithubRepoPath(repo: string): string {
+  const [owner, name] = GithubRepoSchema.parse(repo).split("/");
+  return PLATFORM_FACTORY_PATHS.githubRepo.replace(":owner", encodeURIComponent(owner!)).replace(":name", encodeURIComponent(name!));
+}

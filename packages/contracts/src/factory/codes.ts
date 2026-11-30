@@ -66,6 +66,10 @@ export const FACTORY_ERROR_COPY = {
   // Platform
   provisioning_refused: "Factory computers are not available for this account.",
   factory_computer_limit: "You have reached the factory computer limit.",
+  factory_not_enabled: "The software factory is not enabled for this account yet.",
+  github_repo_unavailable: "The Matrix Factory GitHub app cannot reach that repository.",
+  github_repo_taken: "That repository is already connected to another factory.",
+  factory_repo_limit: "You have reached the connected repository limit.",
   local_mode_refused: "Local factory employees are only for development.",
 } as const;
 

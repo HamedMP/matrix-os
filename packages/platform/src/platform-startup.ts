@@ -1318,6 +1318,7 @@ async function startPlatformServerWithCleanup(
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   // Spec 2730: factory routes mount only when configured; unconfigured groups answer 503 factory_unavailable.
   const factory = await bootstrapPlatformFactory({ env: process.env, db, platformJwtSecret, substrates: substrateRegistry, clerkAuth, collaboration,
+    flags: serverFlags,
     legacyContainerRoutingEnabled: appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService, customerVpsProxyDispatcher,
     ...(customerVpsDependencies && customerVpsService ? { customerVps: { config: customerVpsDependencies.config, dispatchJobs: () => customerVpsService!.dispatchProvisioningJobs() } } : {}),
     slack, startCleanup: backgroundWorkersEnabled });

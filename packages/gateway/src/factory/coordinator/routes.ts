@@ -37,6 +37,7 @@ export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
   });
   registerMemberRoutes(api, {
     ctx: options.ctx, access: options.access, commands: options.commands, claims: options.claims, status: options.status,
+    ...(options.platformAccess ? { platformAccess: options.platformAccess } : {}),
   });
   api.notFound((c) => c.json(factoryErrorBody("not_found"), 404));
   app.route(FACTORY_API_BASE, api);

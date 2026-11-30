@@ -54,6 +54,8 @@ export interface FactoryCoordinatorServicesInput {
   localMode: boolean;
   /** Local test mode: the owner's development GitHub token (Control Tower setup notice). */
   devGithubToken?: FactoryDevGithubTokenPort | null;
+  /** The platform's software-factory flag for the owner (outside local test mode). */
+  platformAccess?: () => Promise<boolean | null>;
   /** Spec 2689 project access; null or omitted (no collaboration on this computer) leaves the owner the only member. */
   collaboration?: FactoryCollaborationAccess | null;
   shippedRolesDir?: string;
@@ -106,6 +108,7 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
     github: input.github?.reader ?? null,
     boardEvents: input.boardSignals.events,
     isPrimary: true, localMode: input.localMode, devGithubToken: input.devGithubToken ?? null,
+    ...(input.platformAccess ? { platformAccess: input.platformAccess } : {}),
     integrations: { github: Boolean(input.github), linear: Boolean(input.platform && input.taskService), slack: Boolean(input.platform && input.taskService) },
     ...(input.runUrl ? { runUrl: input.runUrl } : {}),
     ...(input.now ? { now: input.now } : {}),

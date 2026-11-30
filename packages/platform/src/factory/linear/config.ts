@@ -1,9 +1,13 @@
 /**
- * Linear agent configuration (spec 2730 "Platform pieces" 4). All variables
- * unset means the Linear factory routes are not mounted; a partial or invalid
- * set throws at startup so a misconfiguration is never silent.
+ * Linear agent configuration (spec 2730 "Platform pieces" 4). The four secrets
+ * come from Secret Manager (scripts/ci/platform-factory-env.sh). All unset
+ * means the Linear factory routes are not mounted; a partial or invalid set
+ * throws at startup so a misconfiguration is never silent. The public origin
+ * is the platform's app origin (`MATRIX_APP_ORIGIN` / `NEXT_PUBLIC_MATRIX_APP_URL`);
+ * `MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL` optionally overrides it.
  */
 import { z } from "zod/v4";
+import { appOrigin } from "../../origins.js";
 import { assertSealingKey } from "./secret-box.js";
 
 export interface FactoryLinearConfig {
@@ -20,7 +24,6 @@ const NAMES = [
   "MATRIX_FACTORY_LINEAR_CLIENT_SECRET",
   "MATRIX_FACTORY_LINEAR_WEBHOOK_SECRET",
   "MATRIX_FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY",
-  "MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL",
 ] as const;
 
 const Secret = z.string().min(16).max(512);
@@ -34,7 +37,7 @@ export function loadFactoryLinearConfig(env: Record<string, string | undefined>)
     clientSecret: Secret.parse(env.MATRIX_FACTORY_LINEAR_CLIENT_SECRET),
     webhookSecret: Secret.parse(env.MATRIX_FACTORY_LINEAR_WEBHOOK_SECRET),
     tokenEncryptionKey: z.string().min(1).parse(env.MATRIX_FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY),
-    publicBaseUrl: z.url().parse(env.MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL),
+    publicBaseUrl: z.url().parse(env.MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL?.trim() || `${appOrigin(env as NodeJS.ProcessEnv)}/`),
   };
   assertPublicOrigin(config.publicBaseUrl);
   assertSealingKey(config.tokenEncryptionKey);

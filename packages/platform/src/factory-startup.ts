@@ -14,6 +14,7 @@ import type { ClerkAuth } from "./clerk-auth.js";
 import type { PlatformCollaborationComposition } from "./collaboration/wiring.js";
 import type { CustomerVpsConfig } from "./customer-vps-config.js";
 import type { PlatformDB } from "./db.js";
+import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { getFactoryCoordinatorMachine } from "./factory/database.js";
 import type { FactoryMachineDelivery } from "./factory/delivery.js";
 import { FACTORY_PLATFORM_ORIGIN_SLOT } from "./factory/github-webhook.js";
@@ -47,6 +48,8 @@ export interface PlatformFactoryStartupOptions {
   customerVps?: { config: CustomerVpsConfig; dispatchJobs(): Promise<unknown> };
   /** The company Slack app and its parsed config (from `bootstrapPlatformSlack`), when it is configured. */
   slack: { routes: Hono<any>; repository?: SlackRepository; api?: SlackApi; config?: SlackAppConfig };
+  /** Server-side PostHog flags; `software-factory` decides who may use the factory. */
+  flags?: ServerFeatureFlags;
   startCleanup: boolean;
 }
 
@@ -74,12 +77,13 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
     legacyContainerRoutingEnabled: options.legacyContainerRoutingEnabled, ...(fetchUpstream ? { fetchUpstream } : {}),
     ...(options.clerkAuth ? { clerkAuth: options.clerkAuth } : {}),
     ...(options.customerVps ? { customerVps: { config: options.customerVps.config, dispatch: async () => { await options.customerVps!.dispatchJobs(); } } } : {}),
+    ...(options.flags ? { flags: options.flags } : {}),
     log,
   });
+  await core.start();
   const closers: Array<() => Promise<void> | void> = [() => core.shutdown()];
   const platformSecret = core.config.relay?.platformSecret;
   const delivery: FactoryMachineDelivery | null = core.delivery;
-  const internalOwners = core.config.provisioning?.internalOwners ?? new Set<string>();
   const resolveActor = createJourneyUserResolver({ clerkAuth: options.clerkAuth, syncJwtSecret: options.platformJwtSecret });
 
   async function mainComputer(c: Context, route: FactoryScopeRoute): Promise<{ ownerId: string } | null> {
@@ -100,7 +104,7 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
     const linear = await registerPlatformFactoryLinear({
       db: options.db.kysely as unknown as Kysely<FactoryLinearDatabase>, config: linearConfig,
       resolveOwner: resolveActor,
-      ownerAllowed: (ownerId) => internalOwners.has(ownerId),
+      ownerAllowed: (ownerId) => core.access.allowed(ownerId),
       authenticateMainComputer: (c) => mainComputer(c, "linear-activity"),
       relayToMain: ({ ownerId, message }) => toOwner(ownerId, message),
       directory: linearActorDirectory(options.env, organizations),
@@ -122,8 +126,8 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
         const membership = await organizations.repository.getMembership(input);
         return membership?.state === "active" && membership.role === "org:admin";
       },
-      // Phase 1: the binding admin is the factory owner and must be on the factory allowlist.
-      authorizeFactoryChannel: async ({ actorId }) => (internalOwners.has(actorId) ? { ownerId: actorId } : null),
+      // Phase 1: the binding admin is the factory owner and must be allowed the factory (the software-factory flag).
+      authorizeFactoryChannel: async ({ actorId }) => ((await core.access.allowed(actorId)) ? { ownerId: actorId } : null),
       authenticateMainComputer: (c) => mainComputer(c, "slack-post"),
       forwardToOwner: ({ ownerId, message }) => toOwner(ownerId, message),
       startCleanup: options.startCleanup,
