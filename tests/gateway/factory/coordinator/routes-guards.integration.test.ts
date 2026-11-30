@@ -31,6 +31,11 @@ async function startRun() {
   return (await fx.activeRun("task_route"))!;
 }
 
+/** A runner's reply reporting the employee on `slot` ready. */
+function statusReply(slot: string, employeeId: string) {
+  return { status: 200, body: { type: "employee.status", employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [], at: fx.clock.now.toISOString() } };
+}
+
 /** A run with an open question in a project user_member cannot see. */
 async function otherProjectQuestion() {
   const scope = { ownerId: OWNER_ID, projectId: OTHER_PROJECT };
@@ -71,13 +76,7 @@ describe("factory route guards", () => {
 
   // Fault detected: the hire route dropped the runner's status reply, so remote hires stayed provisioning.
   it("applies the runner's status reply to a new remote hire", async () => {
-    fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? {
-      status: 200,
-      body: {
-        type: "employee.status", employeeId: message.employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [],
-        at: fx.clock.now.toISOString(),
-      },
-    } : { status: 202 });
+    fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? statusReply(slot, message.employeeId) : { status: 202 });
     const hire = { clientRequestId: "hire-ready01", name: "Lin", runtimeSlot: "lin", accessSource: "own_login", roles: [{ roleId: "engineer" }] };
     const response = await call("/employees", { body: hire });
     expect(response.status).toBe(201);
@@ -87,13 +86,7 @@ describe("factory route guards", () => {
   });
 
   it("ignores a status reply for a different employee or slot", async () => {
-    fx.relay.reply = (_slot, message) => (message.type === "employee.status.request" ? {
-      status: 200,
-      body: {
-        type: "employee.status", employeeId: "emp_ada000001", slot: "ada", status: "ready", activeStageRunId: null, harnesses: [],
-        at: fx.clock.now.toISOString(),
-      },
-    } : { status: 202 });
+    fx.relay.reply = (_slot, message) => (message.type === "employee.status.request" ? statusReply("ada", "emp_ada000001") : { status: 202 });
     const hire = { clientRequestId: "hire-wrong1", name: "Lin", runtimeSlot: "lin", accessSource: "own_login", roles: [{ roleId: "engineer" }] };
     const { employee } = await (await call("/employees", { body: hire })).json() as { employee: { status: string } };
     expect(employee.status).toBe("provisioning");
@@ -107,13 +100,20 @@ describe("factory route guards", () => {
     expect(employee.status).toBe("provisioning");
     let wake!: () => void;
     const reachable = new Promise<void>((resolve) => { wake = resolve; });
-    fx.relay.reply = ((slot, message) => (message.type === "employee.status.request" ? reachable.then(() => ({
-      status: 200,
-      body: { type: "employee.status", employeeId: message.employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [], at: fx.clock.now.toISOString() },
-    })) : { status: 202 })) as typeof fx.relay.reply;
+    fx.relay.reply = ((slot, message) => (message.type === "employee.status.request" ? reachable.then(() => statusReply(slot, message.employeeId)) : { status: 202 })) as typeof fx.relay.reply;
     expect((await startRun()).status).not.toBe("queued");
     wake();
     await vi.waitFor(async () => expect((await fx.store.getEmployee(employee.id))?.status).toBe("ready"));
+  });
+
+  // Fault detected: probes read the capped employee list, so a remote hire after 200 others stayed provisioning forever.
+  it("probes every provisioning employee, page by page, beyond the employee list cap", async () => {
+    const remote = { local: false, accessSource: "own_login", status: "provisioning", roles: [] } as const;
+    for (let index = 0; index < 200; index += 1) await fx.store.createEmployee({ ...remote, id: `emp_fill${String(index).padStart(4, "0")}`, name: `F${index}`, runtimeSlot: `fill${index}` });
+    await fx.store.createEmployee({ ...remote, id: "emp_zed000001", name: "Zed", runtimeSlot: "zed" });
+    fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? statusReply(slot, message.employeeId) : { status: 202 });
+    await fx.coordinator.tick();
+    await vi.waitFor(async () => expect((await fx.store.getEmployee("emp_zed000001"))?.status).toBe("ready"), { timeout: 5_000 });
   });
 
   // Fault detected: an authenticated caller with no project access watched employee updates on the live stream.

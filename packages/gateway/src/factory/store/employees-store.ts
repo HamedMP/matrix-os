@@ -61,6 +61,12 @@ export class FactoryEmployeesStore extends FactoryFilesStore {
     return query.execute();
   }
 
+  /** One keyset page (by id) of remote employees still provisioning; the status filter runs before the limit. */
+  async listProvisioningEmployees(afterId = "", limit = 200): Promise<EmployeeRow[]> {
+    return this.db.selectFrom("factory_employees").selectAll().where("status", "=", "provisioning").where("local", "=", false)
+      .where("retired_at", "is", null).where("id", ">", afterId).orderBy("id").limit(limit).execute();
+  }
+
   async listEmployeeRoles(employeeIds: readonly string[]): Promise<EmployeeRoleRow[]> {
     if (employeeIds.length === 0) return [];
     return this.db.selectFrom("factory_employee_roles").selectAll()
