@@ -8,9 +8,9 @@
 import { FactoryError, type FactoryCommandName, type ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow } from "../store/repository.js";
 import { deliverAnswer } from "./answers.js";
-import type { CoordinatorContext } from "./context.js";
+import { publishRun, type CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { cancelActiveStage, finishRun, isActiveRun, note, patchRun } from "./run-ops.js";
+import { cancelActiveStage, finishRun, isActiveRun, note, patchRun, patchRunIn } from "./run-ops.js";
 import type { FactoryCommandActor, FactoryCommandResult } from "./types.js";
 
 const REOPENABLE_FAILURES = new Set(["checks_failed", "human_timeout"]);
@@ -28,12 +28,15 @@ export function describeRun(run: RunRow): string {
 export function createFactoryCommands(ctx: CoordinatorContext, engine: FactoryEngine) {
   async function answerQuestion(questionId: string, answer: string, actor: FactoryCommandActor & { authorName?: string }): Promise<QuestionRow> {
     if (!actor.member) throw new FactoryError("not_a_member", 403);
-    const result = await ctx.store.answerQuestion(questionId, { answer, via: actor.channel ?? "control_tower", by: actor.actor });
-    if (!result.ok) throw new FactoryError(result.code, result.code === "not_found" ? 404 : 409);
-    const run = await ctx.store.getRun(result.question.run_id);
+    // The answer and its intervention count commit together.
+    const { result, run } = await ctx.store.transaction(async (store) => {
+      const saved = await store.answerQuestion(questionId, { answer, via: actor.channel ?? "control_tower", by: actor.actor });
+      if (!saved.ok) throw new FactoryError(saved.code, saved.code === "not_found" ? 404 : 409);
+      return { result: saved, run: await patchRunIn(store, saved.question.run_id, () => ({ patch: { interventionsDelta: 1 } })) };
+    });
     if (run) {
       ctx.events.publish({ event: { type: "question.updated", runId: run.id, questionId, at: ctx.now().toISOString() }, projectId: run.project_id });
-      await patchRun(ctx, run.id, () => ({ patch: { interventionsDelta: 1 } }));
+      publishRun(ctx, run);
     }
     await deliverAnswer(ctx, engine, result.question, answer, { authorName: actor.authorName ?? actor.actor, channel: actor.channel ?? "control_tower" });
     return result.question;
