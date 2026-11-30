@@ -54,8 +54,9 @@ export function createRunnerTokens(source: FactoryGithubTokenSource): FactoryGit
   return createFactoryGithubTokens({ source });
 }
 
-export function createRunnerUsage(db: Kysely<any> | null, ownerId: string | null): FactoryUsageSource | null {
-  return db && ownerId ? createUsageHistoryWindow({ db, ownerId }) : null;
+/** `refresh` indexes new usage before a stage's final sample (bounded by the history service). */
+export function createRunnerUsage(db: Kysely<any> | null, ownerId: string | null, refresh?: () => Promise<void>): FactoryUsageSource | null {
+  return db && ownerId ? { ...createUsageHistoryWindow({ db, ownerId }), ...(refresh ? { refresh } : {}) } : null;
 }
 
 export function buildFactoryRunner(deps: FactoryRunnerDeps, slot: string, relay: FactoryRelay): FactoryRunner {

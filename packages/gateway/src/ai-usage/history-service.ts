@@ -188,6 +188,20 @@ export function startUsageHistory(options: {
       await ready;
       return reports.read(timeZone);
     },
+    /** Index now so the next read sees fresh records. Bounded by `timeoutMs`; does nothing after dispose. */
+    async refresh(timeoutMs = 30_000) {
+      if (controller.signal.aborted) return;
+      const indexed = (async () => {
+        await pending;
+        if (controller.signal.aborted) return;
+        if (timer) clearTimeout(timer);
+        if (!pending) run();
+        await pending;
+      })();
+      let bound: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([indexed, new Promise<void>((resolve) => { bound = setTimeout(resolve, timeoutMs); bound.unref?.(); })]);
+      clearTimeout(bound);
+    },
     async dispose() {
       controller.abort();
       if (timer) clearTimeout(timer);
