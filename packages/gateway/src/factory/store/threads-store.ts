@@ -8,7 +8,7 @@ import {
   FACTORY_LIMITS,
   type AgentDelivery, type ChannelDeliveryState, type FactoryCommandName, type ThreadChannel,
 } from "@matrix-os/contracts/factory";
-import { isUniqueViolation, json, storeError } from "./base.js";
+import { json, storeError } from "./base.js";
 import type { FactoryDatabase } from "./schema.js";
 import { FactoryStagesStore } from "./stages-store.js";
 
@@ -137,25 +137,24 @@ export class FactoryThreadsStore extends FactoryStagesStore {
     if (Buffer.byteLength(input.body, "utf8") > FACTORY_LIMITS.messageBytes) throw storeError("payload_too_large", 413);
     const existing = await this.findMessageBySource(input.channel, input.sourceId);
     if (existing) return { message: existing, duplicate: true };
-    try {
-      return await this.tx(async (trx) => {
-        const next = await trx.updateTable("factory_threads").set((eb) => ({ next_seq: eb("next_seq", "+", 1) }))
-          .where("id", "=", input.threadId).returning("next_seq").executeTakeFirst();
-        if (!next) throw storeError("not_found", 404);
-        const message = await trx.insertInto("factory_thread_messages").values({
-          id: input.id, thread_id: input.threadId, seq: Number(next.next_seq), author: input.author, author_name: input.authorName ?? null,
-          member: input.member, channel: input.channel, source_id: input.sourceId, body: input.body, command: input.command ?? null,
-          question_id: input.questionId ?? null, agent_delivery: input.agentDelivery ?? null, deliveries: json(input.deliveries ?? {}),
-          created_at: this.now(),
-        }).returningAll().executeTakeFirstOrThrow();
-        return { message, duplicate: false };
-      });
-    } catch (error) {
-      if (!isUniqueViolation(error, "factory_thread_messages_channel_source_id_key")) throw error;
-      const raced = await this.findMessageBySource(input.channel, input.sourceId);
-      if (!raced) throw error;
+    // ON CONFLICT keeps a raced redelivery from aborting the caller's transaction. The thread row lock
+    // taken by the seq bump is held until commit, so handing the seq back keeps numbering gapless.
+    return this.tx(async (trx) => {
+      const next = await trx.updateTable("factory_threads").set((eb) => ({ next_seq: eb("next_seq", "+", 1) }))
+        .where("id", "=", input.threadId).returning("next_seq").executeTakeFirst();
+      if (!next) throw storeError("not_found", 404);
+      const message = await trx.insertInto("factory_thread_messages").values({
+        id: input.id, thread_id: input.threadId, seq: Number(next.next_seq), author: input.author, author_name: input.authorName ?? null,
+        member: input.member, channel: input.channel, source_id: input.sourceId, body: input.body, command: input.command ?? null,
+        question_id: input.questionId ?? null, agent_delivery: input.agentDelivery ?? null, deliveries: json(input.deliveries ?? {}),
+        created_at: this.now(),
+      }).onConflict((conflict) => conflict.columns(["channel", "source_id"]).doNothing()).returningAll().executeTakeFirst();
+      if (message) return { message, duplicate: false };
+      await trx.updateTable("factory_threads").set((eb) => ({ next_seq: eb("next_seq", "-", 1) })).where("id", "=", input.threadId).execute();
+      const raced = await trx.selectFrom("factory_thread_messages").selectAll()
+        .where("channel", "=", input.channel).where("source_id", "=", input.sourceId).executeTakeFirstOrThrow();
       return { message: raced, duplicate: true };
-    }
+    });
   }
 
   async findMessageBySource(channel: ThreadChannel, sourceId: string): Promise<MessageRow | undefined> {

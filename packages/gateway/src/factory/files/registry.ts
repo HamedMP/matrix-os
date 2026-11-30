@@ -123,8 +123,11 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
     return path;
   }
 
-  /** Read a regular file (never a symlink) within the size limit; null when absent. */
-  async function readBounded(path: string, max: number, cacheKey?: string): Promise<{ content: string; unchanged: boolean } | { tooLarge: true } | null> {
+  /**
+   * Read a regular file (never a symlink) within the size limit; null when absent.
+   * `unchanged` compares against stats cached by `markSynced`, which callers run only after the content is recorded.
+   */
+  async function readBounded(path: string, max: number, cacheKey?: string): Promise<{ content: string; unchanged: boolean; markSynced: () => void } | { tooLarge: true } | null> {
     let info;
     try {
       info = await lstat(path);
@@ -136,8 +139,8 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
     if (info.size > max) return { tooLarge: true };
     const previous = cacheKey ? stats.get(cacheKey) : undefined;
     const unchanged = Boolean(previous && previous.mtimeMs === info.mtimeMs && previous.size === info.size);
-    if (cacheKey) remember(stats, cacheKey, { mtimeMs: info.mtimeMs, size: info.size });
-    return { content: await readFile(path, "utf8"), unchanged };
+    const markSynced = () => { if (cacheKey) remember(stats, cacheKey, { mtimeMs: info.mtimeMs, size: info.size }); };
+    return { content: await readFile(path, "utf8"), unchanged, markSynced };
   }
 
   async function listIds(dir: string, ext: string): Promise<string[]> {
@@ -202,6 +205,7 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
       }
       if (read) {
         if (!read.unchanged || invalid.has(key) || !(await store.latestFileVersion(kind, id))) await syncContent(kind, id, read.content, "Edited on disk");
+        read.markSynced();
         return;
       }
       invalid.delete(key);
@@ -278,7 +282,10 @@ export function createFactoryRegistry(options: FactoryRegistryOptions): FactoryR
       if (!checked.ok) return { ok: false, issues: checked.issues };
       // A disk edit made after the editor opened becomes its own version first, so the base check sees it.
       const disk = await readBounded(ownerPath(kind, id), DIRS[kind].max, `${kind}:${id}`);
-      if (disk && "content" in disk) await syncContent(kind, id, disk.content, "Edited on disk");
+      if (disk && "content" in disk) {
+        await syncContent(kind, id, disk.content, "Edited on disk");
+        disk.markSynced();
+      }
       const latest = await store.latestFileVersion(kind, id);
       if (opts.baseVersion !== undefined && (latest?.version ?? null) !== opts.baseVersion) {
         return { ok: false, issues: [], code: "revision_conflict" };

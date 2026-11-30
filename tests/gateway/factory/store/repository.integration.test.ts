@@ -133,6 +133,26 @@ describe("factory store", () => {
     expect((await fx.store.getMessage("msg_jjjjjjjj1"))!.deliveries).toEqual({ linear: "delivered" });
   });
 
+  // Fault detected: a redelivery that raced past the first lookup hit the unique constraint, which aborts
+  // the caller's transaction, so the duplicate could not be returned and the whole transaction failed.
+  it("returns a raced duplicate message inside a caller transaction without aborting it", async () => {
+    const card = await fx.card("task_r");
+    const run = await fx.store.claimRun(claimInput(card.id, card.revision, "run_rrrrrrrr1"));
+    const thread = await fx.store.createThread({ id: "thr_rrrrrrrr1", kind: "run", runId: run.id });
+    const message = (id: string) => ({
+      id, threadId: thread.id, author: "user:user_owner", member: true, channel: "slack" as const, sourceId: "1712345678.000900", body: "hi",
+    });
+    await fx.store.appendMessage(message("msg_rrrrrrrr1"));
+    const result = await fx.store.transaction(async (store) => {
+      // Simulate the race: the pre-check ran before the other delivery committed.
+      store.findMessageBySource = async () => undefined;
+      const raced = await store.appendMessage(message("msg_rrrrrrrr2"));
+      const next = await store.appendMessage({ ...message("msg_rrrrrrrr3"), sourceId: "1712345678.001000" });
+      return { raced, next };
+    });
+    expect([result.raced.duplicate, result.raced.message.id, result.next.duplicate, result.next.message.seq]).toEqual([true, "msg_rrrrrrrr1", false, 2]);
+  });
+
   it("lets the first answer win", async () => {
     const card = await fx.card("task_k");
     const run = await fx.store.claimRun(claimInput(card.id, card.revision, "run_kkkkkkkk1"));
