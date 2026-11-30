@@ -15,7 +15,7 @@ vi.mock("@matrix-os/contracts/owner-file-lock", async importOriginal => {
     withOwnerFileLock: ((lockRoot, targetPath, operation, options) =>
       original.withOwnerFileLock(lockRoot, targetPath, async lock => {
         const { lockPath } = await original.ownerFileLockLocation(lockRoot, targetPath);
-        await writeFile(lockPath, JSON.stringify({ pid: process.pid, token: "another-writer", at: Date.now() }));
+        await writeFile(lockPath, JSON.stringify({ pid: process.ppid, token: "another-writer", at: Date.now() }));
         return operation(lock);
       }, options)) as typeof original.withOwnerFileLock,
   };

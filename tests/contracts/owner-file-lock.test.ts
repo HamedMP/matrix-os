@@ -110,7 +110,7 @@ describe("withOwnerFileLock", () => {
 
   it("times out with a busy error while a live holder keeps the lock, and never runs the operation", async () => {
     const target = join(root, "a.txt");
-    const lockPath = await plantLock(target, process.pid);
+    const lockPath = await plantLock(target, process.ppid);
     let ran = false;
     const started = Date.now();
     await expect(withOwnerFileLock(root, target, async () => { ran = true; }, { timeoutMs: 150 }))
@@ -128,12 +128,29 @@ describe("withOwnerFileLock", () => {
 
   it("never reclaims a lock whose owner process is alive, however old it is", async () => {
     const target = join(root, "a.txt");
-    const lockPath = await plantLock(target, process.pid, 60_000);
+    // Another live process: the test runner's parent.
+    const lockPath = await plantLock(target, process.ppid, 60_000);
     let ran = false;
     await expect(withOwnerFileLock(root, target, async () => { ran = true; }, { timeoutMs: 150, staleMs: 30_000 }))
       .rejects.toBeInstanceOf(OwnerFileLockBusyError);
     expect(ran).toBe(false);
     expect(await exists(lockPath)).toBe(true);
+  });
+
+  // Fault: a release that failed once left a lock this live process no longer uses, and every later save timed out.
+  it("reclaims a lock this process left behind after a failed release", async () => {
+    const target = join(root, "a.txt");
+    await plantLock(target, process.pid);
+    await expect(withOwnerFileLock(root, target, async () => "ran", { timeoutMs: 150, staleMs: 30_000 })).resolves.toBe("ran");
+  });
+
+  it("keeps a lock this process is still holding", async () => {
+    const target = join(root, "a.txt");
+    let inner: unknown = null;
+    await withOwnerFileLock(root, target, async () => {
+      inner = await withOwnerFileLock(root, target, async () => "nested", { timeoutMs: 150, staleMs: 30_000 }).catch((error: unknown) => error);
+    }, { timeoutMs: 1_000, staleMs: 30_000 });
+    expect(inner).toBeInstanceOf(OwnerFileLockBusyError);
   });
 
   it("reclaims an unreadable lock only once it is older than the stale age", async () => {
@@ -160,7 +177,7 @@ describe("withOwnerFileLock", () => {
   it("tells a holder whose lock was taken over that it no longer owns it, and leaves the new lock alone", async () => {
     const target = join(root, "a.txt");
     const { lockPath } = await ownerFileLockLocation(root, target);
-    const taken = JSON.stringify({ pid: process.pid, token: "someone-else", at: Date.now() });
+    const taken = JSON.stringify({ pid: process.ppid, token: "someone-else", at: Date.now() });
     let published = false;
     await expect(withOwnerFileLock(root, target, async lock => {
       await writeFile(lockPath, taken);
@@ -190,8 +207,8 @@ describe("withOwnerFileLock", () => {
 describe("sweepStaleOwnerFileLocks", () => {
   it("removes dead and expired unreadable locks, keeps live ones however old and skips symlinks", async () => {
     const dead = await plantLock(join(root, "dead.txt"), deadPid());
-    const live = await plantLock(join(root, "live.txt"), process.pid);
-    const oldLive = await plantLock(join(root, "old-live.txt"), process.pid, 120_000);
+    const live = await plantLock(join(root, "live.txt"), process.ppid);
+    const oldLive = await plantLock(join(root, "old-live.txt"), process.ppid, 120_000);
     const { lockDir, lockPath: expired } = await ownerFileLockLocation(root, join(root, "old.txt"));
     await writeFile(expired, "not json", { mode: 0o600 });
     const long = new Date(Date.now() - 120_000);

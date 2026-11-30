@@ -117,8 +117,18 @@ function liveness(pid: number): "alive" | "dead" | "unknown" {
   }
 }
 
+/**
+ * Tokens of the locks this process holds right now. A lock with this process's
+ * pid but a token not in this set was left behind by a release that failed,
+ * so this process can reclaim it even though its pid is alive.
+ */
+const ACTIVE_TOKENS = new Set<string>();
+/** Failed releases retried in the background, so other processes are not blocked until this one exits. */
+const RELEASE_RETRY_DELAYS_MS = [250, 1_000, 5_000, 30_000];
+
 /** A live holder is never stale; the age only decides for a holder that cannot be read or checked. */
 function isLockStale(seen: Seen, staleMs: number): boolean {
+  if (seen.holder !== null && seen.holder.pid === process.pid && !ACTIVE_TOKENS.has(seen.holder.token)) return true;
   const state = seen.holder === null ? "unknown" : liveness(seen.holder.pid);
   if (state !== "unknown") return state === "dead";
   return Date.now() - seen.mtimeMs > staleMs;
@@ -291,6 +301,8 @@ export async function withOwnerFileLock<T>(
     await sleep(Math.min(delay, deadline - Date.now()));
     delay = Math.min(delay * 2, 50);
   }
+  const token = (JSON.parse(mine) as Holder).token;
+  ACTIVE_TOKENS.add(token);
   sweepSoon(lockRoot, staleMs);
   const stillHeld = async () => (await readSeen(lockPath))?.text === mine;
   const handle: OwnerFileLockHandle = {
@@ -302,14 +314,35 @@ export async function withOwnerFileLock<T>(
   try {
     return await operation(handle);
   } finally {
-    try {
-      if (await removeIfUnchanged(lockPath, mine, Date.now() + timeoutMs) === "busy") {
-        console.warn("[owner-file-lock] release left the lock for stale recovery");
-      }
-    } catch (error: unknown) {
-      console.warn("[owner-file-lock] release failed", { name: error instanceof Error ? error.name : "UnknownError", errno: errno(error) });
-    }
+    // Not active from here on: even if the removal below fails, this process may reclaim the lock.
+    ACTIVE_TOKENS.delete(token);
+    if (!await releaseOnce(lockPath, mine, timeoutMs)) retryRelease(lockPath, mine, timeoutMs, 0);
   }
+}
+
+/** True when the lock is gone or no longer this holder's. */
+async function releaseOnce(lockPath: string, mine: string, timeoutMs: number): Promise<boolean> {
+  try {
+    return await removeIfUnchanged(lockPath, mine, Date.now() + timeoutMs) !== "busy";
+  } catch (error: unknown) {
+    console.warn("[owner-file-lock] release failed", { name: error instanceof Error ? error.name : "UnknownError", errno: errno(error) });
+    return false;
+  }
+}
+
+/** Retries a failed release a few times in the background; the timer never keeps the process alive. */
+function retryRelease(lockPath: string, mine: string, timeoutMs: number, attempt: number): void {
+  const delay = RELEASE_RETRY_DELAYS_MS[attempt];
+  if (delay === undefined) {
+    console.warn("[owner-file-lock] release gave up; the lock is reclaimed when this process next needs it or exits");
+    return;
+  }
+  const timer = setTimeout(() => {
+    void releaseOnce(lockPath, mine, timeoutMs).then((done) => {
+      if (!done) retryRelease(lockPath, mine, timeoutMs, attempt + 1);
+    });
+  }, delay);
+  timer.unref?.();
 }
 
 /**

@@ -108,7 +108,7 @@ describe("app file saves and sync downloads of the same file", () => {
     const base = await versionOf(target);
     const { lockDir, lockPath } = await ownerFileLockLocation(harness.home, target);
     await mkdir(lockDir, { recursive: true });
-    await writeFile(lockPath, JSON.stringify({ pid: process.pid, token: "sync", at: Date.now() }));
+    await writeFile(lockPath, JSON.stringify({ pid: process.ppid, token: "sync", at: Date.now() }));
     appFileIo.appFileIo.publishLockTimeoutMs = 100;
 
     const response = await harness.post({ kind: "files.write", path: "report.docx", contentBase64: b64("from app"), ifVersion: base });
