@@ -124,6 +124,22 @@ describe("card automation rules", () => {
     }
   });
 
+  // Fault detected: a card handed to an employee outside the factory kept the old run spending money.
+  it("reassigning the card to an employee outside the factory cancels the run; to one inside keeps it", async () => {
+    await fx.hire("emp_lin000001", "lin", ["engineer"]);
+    await fx.hire("emp_dee000001", "dee", []);
+    await fx.card("task_away");
+    await fx.card("task_stay");
+    await fx.coordinator.tick();
+    for (const [taskId, assignee] of [["task_away", "employee:emp_dee000001"], ["task_stay", "employee:emp_rex000001"]]) {
+      const card = (await fx.tasks.getTask(SCOPE, taskId))!;
+      await fx.tasks.updateTask(SCOPE, taskId, Number(card.revision), { assignee }, "user:user_owner");
+    }
+    await fx.coordinator.tick();
+    expect((await fx.store.listRuns({ taskId: "task_away" })).rows[0]).toMatchObject({ status: "cancelled", outcome: "cancelled" });
+    expect(await fx.activeRun("task_stay")).not.toBeNull();
+  });
+
   // Fault detected: a person closing the card was recorded as a merge, or left the run running.
   it("a person moving the card to Done without a merge ends the run closed_by_person", async () => {
     await toShipGate("task_close");
