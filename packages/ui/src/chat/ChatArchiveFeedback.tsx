@@ -1,15 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../Button.js";
 import { ChatArchiveUndoShortcut } from "./ChatArchiveUndoShortcut.js";
+import { ChatWindowPortal } from "./ChatWindowPortal.js";
 
 /** Escape a clipped sidebar while keeping feedback inside the owning Chat window. */
 export function ChatLifecycleToast({ children }: { children: ReactNode }) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<Element | null>(null);
-  useLayoutEffect(() => { setHost(anchor.current?.closest("[data-chat-notification-host]") ?? null); }, []);
-  const toast = <div role="status" className="desktop-chat-design chat-lifecycle-toast">{children}</div>;
-  return <><span ref={anchor} hidden />{host ? createPortal(toast, host) : toast}</>;
+  return <ChatWindowPortal><div role="status" className="desktop-chat-design chat-lifecycle-toast">{children}</div></ChatWindowPortal>;
 }
 
 export interface ChatArchiveNotice {

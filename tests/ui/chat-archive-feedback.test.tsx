@@ -43,3 +43,12 @@ it("names a bulk archive, cancels with Escape, and ignores an inactive Chat wind
   expect(screen.queryByRole("dialog",{name:"Undo archive?"})).toBeNull();
   expect(onUndo).not.toHaveBeenCalled();
 });
+
+it("shows the confirmation in the Chat window when its sidebar is collapsed", () => {
+  const {container} = render(<div data-chat-notification-host><div hidden>
+    <ChatArchiveFeedback notice={notice} onUndo={vi.fn()}/>
+  </div></div>);
+  fireEvent.keyDown(window,{key:"z",metaKey:true});
+  const dialog = screen.getByRole("dialog",{name:"Undo archive?"});
+  expect(dialog.parentElement).toBe(container.querySelector("[data-chat-notification-host]"));
+});

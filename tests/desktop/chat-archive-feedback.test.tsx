@@ -151,7 +151,7 @@ async function archiveProject() {
   fireEvent.click(await screen.findByRole("menuitem",{name:"Archive project chats"}));
   fireEvent.click(screen.getByRole("button",{name:"Archive chats",exact:true}));
   await screen.findByText("Archived 2 chats in Design");
-  return {updateLifecycle};
+  return {updateLifecycle, archiveProjectChats: vi.mocked(client.archiveProjectChats)};
 }
 
 it("retries only the uncompleted chats after a partial project restore", async () => {
@@ -179,4 +179,21 @@ it("stops a project Undo before the next request if the account changes", async 
   await act(async()=>finish(record));
   expect(updateLifecycle).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog",{name:"Undo archive?"})).toBeNull();
+});
+
+it("replaces an older project archive when a separate archive action completes", async () => {
+  const timer = vi.spyOn(window,"setTimeout");
+  const {updateLifecycle,archiveProjectChats} = await archiveProject();
+  const expire = timer.mock.calls.find(([,delay])=>delay===6000)?.[0];
+  await act(async()=>{if(typeof expire==="function")expire();});
+  archiveProjectChats.mockResolvedValueOnce({archived:[{chatId:"chat_new_batch",revision:2}],archivedCount:1,skippedCount:0});
+  fireEvent.contextMenu(screen.getByRole("button",{name:"Design",exact:true}));
+  fireEvent.click(await screen.findByRole("menuitem",{name:"Archive project chats"}));
+  fireEvent.click(screen.getByRole("button",{name:"Archive chats",exact:true}));
+  await screen.findByText("Archived 1 chats in Design");
+  updateLifecycle.mockResolvedValueOnce({...record,chat:{...record.chat,id:"chat_new_batch"}});
+  fireEvent.keyDown(window,{key:"z",ctrlKey:true});
+  fireEvent.click(await screen.findByRole("button",{name:"Undo archive",exact:true}));
+  await waitFor(()=>expect(updateLifecycle).toHaveBeenCalledOnce());
+  expect(updateLifecycle).toHaveBeenCalledWith("chat_new_batch",{baseRevision:2,lifecycle:"active"});
 });

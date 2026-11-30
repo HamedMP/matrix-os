@@ -53,6 +53,7 @@ import type { CanonicalChatTitleProjection } from "./WorkSurfaceRuntime";
 import { DesktopProjectSharingHost, useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { DesktopSharedWithMeDialog } from "../chat/DesktopChatCollaboration";
 import { Dialog } from "../../design/primitives";
+import { mergeProjectArchiveUndo, type WorkArchiveUndo } from "./work-rail/archive-undo";
 
 type SectionKey = WorkRailSectionKey;
 
@@ -186,12 +187,12 @@ export function WorkRail({
   const [deleteChatError, setDeleteChatError] = useState<string | null>(null);
   const [archivePendingId, setArchivePendingId] = useState<string | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  const [archiveUndo, setArchiveUndo] = useState<{ chats: Array<{ chatId: string; revision: number }>; label: string; chatTitle?: string; projectId?: string; lifecycle?: "active" | "archived" } | null>(null);
+  const [archiveUndo, setArchiveUndo] = useState<WorkArchiveUndo | null>(null);
   const archiveUndoRef = useRef(archiveUndo);
   useLayoutEffect(() => { archiveUndoRef.current = archiveUndo; }, [archiveUndo]);
   const archiveUndoLock = useRef<typeof routeScopeRef.current | null>(null);
   const [archiveUndoPending, setArchiveUndoPending] = useState(false);
-  const [archiveProjectTarget, setArchiveProjectTarget] = useState<Project | null>(null);
+  const [archiveProjectTarget, setArchiveProjectTarget] = useState<{ project: Project; actionId: string } | null>(null);
   const [bulkArchivePending, setBulkArchivePending] = useState(false);
   const [bulkArchiveError, setBulkArchiveError] = useState<string | null>(null);
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
@@ -514,7 +515,7 @@ export function WorkRail({
   const archiveProject = async () => {
     if (!client || !archiveProjectTarget || bulkArchivePending || !isCurrentScope(routeScopeRef.current)) return;
     const scope = routeScopeRef.current;
-    const project = archiveProjectTarget;
+    const { project, actionId } = archiveProjectTarget;
     setBulkArchivePending(true);
     setBulkArchiveError(null);
     try {
@@ -527,14 +528,12 @@ export function WorkRail({
       const skippedCount = completed.reduce((count, result) => count + result.skippedCount, 0);
       setRecords(current => current.filter(record => !archivedIds.has(record.chat.id)));
       if (isCurrentScope(scope) && activeChatId && archivedIds.has(activeChatId)) onChatDeleted?.(activeChatId, project);
-      if (archived.length) setArchiveUndo(current => {
-        const chats = [...new Map([...(current && current.projectId === project.id ? current.chats : []), ...archived]
-          .map(chat => [chat.chatId, chat])).values()];
-        return { chats, projectId: project.id,
-          label: `Archived ${chats.length} chats in ${project.name}${skippedCount ? `; ${skippedCount} running skipped` : ""}` };
-      });
+      if (archived.length) setArchiveUndo(current => mergeProjectArchiveUndo(current, {
+        actionId, projectId: project.id ?? project.slug,
+        projectName: project.name, archived, skippedCount,
+      }));
       else if (skippedCount) setArchiveError(`${skippedCount} running chats were skipped.`);
-      if (completed.length === results.length) setArchiveProjectTarget(null);
+      if (completed.length === results.length) setArchiveProjectTarget(current => current?.actionId === actionId ? null : current);
       else setBulkArchiveError("Some project chats could not be archived. Retry or use Undo for archived chats.");
       void navigation.store?.refresh();
     } catch (error: unknown) {
@@ -628,7 +627,7 @@ export function WorkRail({
         onSelectChat={onSelectChat}
         onPinChat={updatePinned}
         onArchiveChat={(record) => { void archiveChat(record); }}
-        onArchiveProject={setArchiveProjectTarget}
+        onArchiveProject={project => setArchiveProjectTarget({ project, actionId: canonicalChatRequestId() })}
         onDeleteChat={(record) => {
           setDeleteChatError(null);
           setDeleteChatTarget(record);
@@ -732,7 +731,7 @@ export function WorkRail({
           onClose={() => setDeleteProjectTarget(null)}
         />
       ) : null}
-      <Dialog open={archiveProjectTarget !== null} onClose={() => { if (!bulkArchivePending) setArchiveProjectTarget(null); }} title={`Archive chats in ${archiveProjectTarget?.name ?? "project"}?`} width={420}>
+      <Dialog open={archiveProjectTarget !== null} onClose={() => { if (!bulkArchivePending) setArchiveProjectTarget(null); }} title={`Archive chats in ${archiveProjectTarget?.project.name ?? "project"}?`} width={420}>
         <div className="desktop-chat-design p-4 text-sm">
           <p>Archive all idle chats in this project? Running chats will be skipped.</p>
           {bulkArchiveError ? <p role="alert" className="mt-2" style={{ color: "var(--danger-text)" }}>{bulkArchiveError}</p> : null}
