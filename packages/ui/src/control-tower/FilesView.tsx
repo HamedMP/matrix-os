@@ -79,8 +79,10 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
       setError(controlTowerErrorText(failure));
     }
   };
+  // The base is the version the owner sees; after a refusal (a newer save) the history reloads to show it.
   const restore = async (version: number) => {
-    if (await runAction(() => client.restore(file.kind, file.id, version))) void load();
+    await runAction(() => client.restore(file.kind, file.id, version, file.version ?? undefined));
+    void load();
   };
 
   return <section aria-label={`${KIND_LABEL[file.kind]} ${file.id}`} className="ct-file-detail">
@@ -120,7 +122,7 @@ function FileDetail({ client, file, runAction, onOpenChat }: {
                 {version.parentVersion !== null ? <ActionButton onClick={() => void showDiff(version.parentVersion!, version.version)}>
                   {open ? "Hide diff" : `Diff v${version.parentVersion} → v${version.version}`}
                 </ActionButton> : null}
-                {!current ? <ActionButton onClick={() => void restore(version.version)}>Restore v{version.version}</ActionButton> : null}
+                {!current || !file.valid ? <ActionButton onClick={() => void restore(version.version)}>Restore v{version.version}</ActionButton> : null}
               </span>
               {open ? <DiffView diff={diff} /> : null}
             </span>
