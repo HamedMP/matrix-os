@@ -116,6 +116,15 @@ export function integrationActionFailure(c: Context, err: unknown, _service: str
       { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }
+  if (service === "figma" && upstreamStatus === 403) {
+    // A forbidden response can mean missing scopes, inaccessible files, or an
+    // invalid/expired provider token. Status alone cannot identify the cause.
+    console.error("[integrations] permission denied for figma action");
+    return c.json({
+      error: "Integration access was denied. Check account permissions or reconnect the integration.",
+      code: "integration_permission_required",
+    }, 403);
+  }
   if (isTimeoutError(err)) {
     logFailure("action", "timeout");
     return c.json({ error: "Integration call timed out" }, 504);
