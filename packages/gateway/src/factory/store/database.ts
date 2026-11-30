@@ -2,7 +2,8 @@
  * Owner Postgres schema for the software factory (spec 2730 "Data model").
  * Versioned migrations run once each, in order, inside a transaction holding
  * the `matrix-factory-schema` advisory lock, so concurrent gateways apply a
- * version exactly once. CHECK constraints mirror the contract's Zod bounds.
+ * version exactly once. CHECK constraints mirror the contract's Zod bounds; JSONB
+ * bounds are twice the compact JSON limit because `jsonb::text` adds spaces.
  * Never edit a released version; add a new one.
  */
 import { sql, type Transaction } from "kysely";
@@ -138,7 +139,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       access_source TEXT CHECK (access_source IN ('matrix_ai', 'own_login')),
       status TEXT NOT NULL CHECK (status IN ('queued', 'dispatched', 'accepted', 'running', 'waiting_human', 'finished', 'failed', 'cancelled')),
       failure_code TEXT CHECK (failure_code ~ '^[a-z][a-z0-9_]{0,63}$'),
-      result JSONB CHECK (result IS NULL OR octet_length(result::text) <= 32768),
+      result JSONB CHECK (result IS NULL OR octet_length(result::text) <= 65536),
       terminal_ref TEXT CHECK (char_length(terminal_ref) <= 300),
       ${USAGE},
       last_event_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_event_seq >= 0),
@@ -157,7 +158,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       ${ID("stage_run_id", "stg", true)},
       type TEXT NOT NULL CHECK (type ~ '^[a-z][a-z0-9_.]{0,63}$'),
       at TIMESTAMPTZ NOT NULL,
-      data JSONB NOT NULL CHECK (octet_length(data::text) <= 8192),
+      data JSONB NOT NULL CHECK (octet_length(data::text) <= 16384),
       PRIMARY KEY (run_id, seq)
     )`,
     `CREATE TABLE factory_questions (
@@ -213,7 +214,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
     `CREATE TABLE factory_inbox (
       ${ID("stage_run_id", "stg")} PRIMARY KEY,
       kind TEXT NOT NULL CHECK (kind IN ('stage', 'respond')),
-      message JSONB NOT NULL CHECK (octet_length(message::text) <= 65536),
+      message JSONB NOT NULL CHECK (octet_length(message::text) <= 131072),
       status TEXT NOT NULL CHECK (status IN ('received', 'running', 'finished', 'failed', 'cancelled')),
       terminal_ref TEXT CHECK (char_length(terminal_ref) <= 300),
       next_seq INTEGER NOT NULL DEFAULT 0 CHECK (next_seq >= 0),
@@ -228,7 +229,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       seq INTEGER NOT NULL CHECK (seq > 0),
       event_kind TEXT NOT NULL CHECK (event_kind ~ '^[a-z][a-z0-9_.]{0,63}$'),
       terminal BOOLEAN NOT NULL,
-      message JSONB NOT NULL CHECK (octet_length(message::text) <= 65536),
+      message JSONB NOT NULL CHECK (octet_length(message::text) <= 131072),
       attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
       next_attempt_at TIMESTAMPTZ NOT NULL,
       created_at TIMESTAMPTZ NOT NULL,

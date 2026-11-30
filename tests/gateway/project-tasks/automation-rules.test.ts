@@ -56,6 +56,14 @@ describe("task automation rules", () => {
     expect((await tasks.getTask(SCOPE, "task_c"))?.status).toBe("todo");
   });
 
+  // Fault detected: automation moves threw rank_exhausted where a person's move rebalances the column.
+  it("rebalances the target column when the top has no rank room left", async () => {
+    await card("task_d", "in_progress");
+    await card("task_e");
+    await db.updateTable("project_tasks").set({ rank: `${"0".repeat(127)}1` }).where("id", "=", "task_d").execute();
+    expect(await applyAutomationMove(db, SCOPE, "task_e", START, "factory:matrix-os")).toMatchObject({ moved: true });
+  });
+
   it("returns null for a missing card", async () => {
     expect(await applyAutomationMove(db, SCOPE, "task_missing", START, "factory:matrix-os")).toBeNull();
   });

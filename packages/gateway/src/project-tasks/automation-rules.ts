@@ -8,9 +8,9 @@
  * `Automation · …` so the board shows the move as automation.
  */
 import { sql, type Selectable } from "kysely";
-import { rankBetween, type ActorRef, type TaskStatus } from "@matrix-os/contracts/project-tasks";
+import type { ActorRef, TaskStatus } from "@matrix-os/contracts/project-tasks";
 import type { ProjectTaskDatabase, ProjectTaskDb } from "./database.js";
-import { TASK_STATUS_LABEL, type TaskScope } from "./repository.js";
+import { ProjectTaskRepository, TASK_STATUS_LABEL, type TaskScope } from "./repository.js";
 
 type TaskRow = Selectable<ProjectTaskDatabase["project_tasks"]>;
 type ActorKind = ActorRef extends `${infer Kind}:${string}` ? Kind : never;
@@ -68,13 +68,11 @@ export async function applyAutomationMove(
     if (!current) return null;
     const from = current.status as TaskStatus;
     if (!rule.from.includes(from)) return { row: current, moved: false };
-    const top = await trx.selectFrom("project_tasks").select("rank")
-      .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId)
-      .where("status", "=", rule.to).where("deleted_at", "is", null).where("id", "<>", taskId)
-      .orderBy("rank", "asc").limit(1).executeTakeFirst();
+    // The top of the target column, rebalancing it when ranks run out, like a person's move.
+    const rank = await new ProjectTaskRepository(trx, now).topRankInside(trx, scope, rule.to, taskId);
     const at = now();
     const row = await trx.updateTable("project_tasks")
-      .set({ status: rule.to, rank: rankBetween(null, top?.rank ?? null), updated_at: at, revision: sql<number>`revision + 1` })
+      .set({ status: rule.to, rank, updated_at: at, revision: sql<number>`revision + 1` })
       .where("owner_id", "=", scope.ownerId).where("id", "=", taskId).returningAll().executeTakeFirstOrThrow();
     await trx.insertInto("project_task_activity").values({
       owner_id: scope.ownerId, project_id: scope.projectId, task_id: taskId, actor, kind: "moved",
