@@ -1,5 +1,5 @@
 /**
- * Hiring factory computers (spec 2730 D5): allowlisted owners only, never a
+ * Hiring factory computers (spec 2730 D5): owners the software-factory flag allows only, never a
  * runtime token, the cap enforced inside the slot-insert transaction,
  * idempotent per client request, class `factory`, ≥ 16 GB, developer tools.
  */
@@ -16,14 +16,14 @@ import { AccountDeletionRepository } from "../../../packages/platform/src/accoun
 import { SUPPORT_PUBLIC_KEY_FIXTURE } from "../support-public-key-fixture.js";
 import { createTestPlatformDb } from "../platform-db-test-helper.js";
 import { createPreviewPairPostgresFixture } from "../preview-pair-postgres-support.js";
-import { ADA, MAIN, SECRET, destroyTestPlatformDb, handleToken, insertMachine, runtimeHeaders, runtimeTokenFor } from "./fixtures.js";
+import { ADA, MAIN, SECRET, destroyTestPlatformDb, flagAccess, handleToken, insertMachine, runtimeHeaders, runtimeTokenFor } from "./fixtures.js";
 
 const customerVps = loadCustomerVpsConfig({
   MATRIX_SUPPORT_SSH_PUBLIC_KEY: SUPPORT_PUBLIC_KEY_FIXTURE, PLATFORM_PORT: "9000", PLATFORM_SECRET: SECRET, HETZNER_API_TOKEN: "token",
   S3_ACCESS_KEY_ID: "a", S3_SECRET_ACCESS_KEY: "b", S3_ENDPOINT: "https://r2.example", R2_BUCKET: "matrixos-sync",
 });
 const provisioning = (limit = "2") => parsePlatformFactoryConfig({
-  PLATFORM_SECRET: SECRET, MATRIX_FACTORY_INTERNAL_OWNERS: "user_owner", MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT: limit,
+  PLATFORM_SECRET: SECRET, MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT: limit,
 }).provisioning as FactoryProvisioningConfig;
 
 let db: PlatformDB | undefined;
@@ -39,7 +39,7 @@ async function setup(options: { limit?: string; realPostgres?: boolean } = {}) {
   const dispatch = vi.fn(async () => {});
   let n = 0;
   const app = createFactoryProvisioningRoutes({
-    db, config: provisioning(options.limit), dispatch,
+    db, config: provisioning(options.limit), dispatch, access: flagAccess(["user_owner"]),
     authenticate: async (c: Context) => {
       const who = c.req.header("x-test-user");
       return who ? { clerkUserId: who } : null;
