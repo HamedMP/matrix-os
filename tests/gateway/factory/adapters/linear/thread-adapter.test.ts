@@ -72,6 +72,17 @@ describe("Linear employee signature", () => {
     expect(posts[0]!.body).toBe("Ada: Switching to SettingsToggle.");
     expect(posts[0]).not.toHaveProperty("externalUrl");
   });
+
+  // Fault detected: the signature was added before the 8 KiB cut, so a long reply lost its author entirely.
+  it("keeps the full signature and author name on a reply cut to Linear's 8 KiB limit", async () => {
+    const signed = setup(thread(), undefined, { signature: async () => "Ada · Engineer" });
+    await signed.adapter.deliver(msg({ body: "é".repeat(8000) }), signed.row, ctx);
+    expect(Buffer.byteLength(signed.posts[0]!.body, "utf8")).toBeLessThanOrEqual(8 * 1024);
+    expect(signed.posts[0]!.body.endsWith("...\n\n— Ada · Engineer")).toBe(true);
+    const named = setup(thread());
+    await named.adapter.deliver(msg({ body: "é".repeat(8000) }), named.row, ctx);
+    expect(named.posts[0]!.body.startsWith("Ada: é")).toBe(true);
+  });
 });
 
 describe("Linear thread adapter", () => {

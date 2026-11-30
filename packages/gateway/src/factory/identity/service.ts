@@ -18,6 +18,8 @@ export const AVATAR_RESYNC_INTERVAL_MS = 10 * 60 * 1000;
 const RESYNC_MAX = 256;
 /** Employees with an avatar change in flight; beyond this, new changes are refused rather than queued. */
 const AVATAR_LOCKS_MAX = 256;
+/** Changes queued or running for one employee; beyond this, new changes are refused so queued image bytes stay bounded. */
+export const AVATAR_PENDING_PER_EMPLOYEE_MAX = 4;
 const SLACK_USERNAME_MAX = 80;
 
 /**
@@ -69,16 +71,21 @@ export function createEmployeeIdentityService(options: {
    * so overlapping changes cannot delete each other's files. Entries leave
    * the map when their last change settles.
    */
-  const locks = new Map<string, Promise<unknown>>();
+  const locks = new Map<string, { tail: Promise<unknown>; pending: number }>();
 
   function serialized<T>(employeeId: string, task: () => Promise<T>): Promise<T> {
     const previous = locks.get(employeeId);
     if (!previous && locks.size >= AVATAR_LOCKS_MAX) return Promise.reject(new FactoryError("rate_limited", 429));
-    const run = (previous ?? Promise.resolve()).then(task, task);
+    if (previous && previous.pending >= AVATAR_PENDING_PER_EMPLOYEE_MAX) return Promise.reject(new FactoryError("rate_limited", 429));
+    const run = (previous?.tail ?? Promise.resolve()).then(task, task);
     const tail = run.then(() => undefined, () => undefined);
-    locks.set(employeeId, tail);
+    const entry = { tail, pending: (previous?.pending ?? 0) + 1 };
+    locks.set(employeeId, entry);
     void tail.then(() => {
-      if (locks.get(employeeId) === tail) locks.delete(employeeId);
+      const current = locks.get(employeeId);
+      if (!current) return;
+      current.pending -= 1;
+      if (current.tail === tail) locks.delete(employeeId);
     });
     return run;
   }

@@ -36,12 +36,22 @@ export function linearActivityKindFor(message: Pick<MessageRow, "author" | "body
  * author's name as before. Factory messages are unsigned.
  */
 function bodyFor(message: Pick<MessageRow, "author_name" | "body">, kind: LinearActivityKind, signature: string | null = null): string {
-  const named = signature ? `${message.body}\n\n— ${signature}`
-    : kind === "response" && message.author_name ? `${message.author_name}: ${message.body}` : message.body;
-  if (Buffer.byteLength(named, "utf8") <= BODY_LIMIT) return named;
-  let end = Math.min(named.length, BODY_LIMIT - 3);
-  while (end > 0 && Buffer.byteLength(named.slice(0, end), "utf8") > BODY_LIMIT - 3) end -= 1;
-  return `${named.slice(0, end)}...`;
+  // The signature and name prefix are kept whole; only the message body is cut to fit the 8 KiB limit.
+  const prefix = !signature && kind === "response" && message.author_name ? `${message.author_name}: ` : "";
+  const suffix = signature ? `\n\n— ${signature}` : "";
+  const full = `${prefix}${message.body}${suffix}`;
+  if (Buffer.byteLength(full, "utf8") <= BODY_LIMIT) return full;
+  const budget = BODY_LIMIT - 3 - Buffer.byteLength(prefix + suffix, "utf8");
+  if (budget <= 0) return cut(full, BODY_LIMIT - 3) + "...";
+  return `${prefix}${cut(message.body, budget)}...${suffix}`;
+}
+
+/** The longest prefix of `text` within `maxBytes` of UTF-8, never splitting a surrogate pair. */
+function cut(text: string, maxBytes: number): string {
+  let end = Math.min(text.length, maxBytes);
+  while (end > 0 && Buffer.byteLength(text.slice(0, end), "utf8") > maxBytes) end -= 1;
+  if (end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
 }
 
 export interface LinearIdentityPort {

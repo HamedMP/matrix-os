@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FactoryAvatarType } from "@matrix-os/contracts/factory";
 import { FactorySlackPostRequestSchema } from "@matrix-os/contracts/factory";
 import type { FactoryAvatarFiles } from "../../../../packages/gateway/src/factory/identity/avatar-files.js";
-import { avatarEtag, createEmployeeIdentityService } from "../../../../packages/gateway/src/factory/identity/service.js";
+import { AVATAR_PENDING_PER_EMPLOYEE_MAX, avatarEtag, createEmployeeIdentityService } from "../../../../packages/gateway/src/factory/identity/service.js";
 import { createCoordinatorFixture, type CoordinatorFixture } from "../coordinator/helpers.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -61,6 +61,24 @@ describe("employee identity service", () => {
     const row = (await fx.store.getEmployee("emp_ada000001"))!;
     expect(await identity.readAvatar(row)).not.toBeNull();
     expect(avatars.files.size).toBe(1);
+  });
+
+  // Fault detected: uploads queued behind a slow platform copy for one employee were unbounded, each holding its image bytes.
+  it("refuses avatar changes beyond the per-employee queue limit while earlier ones wait", async () => {
+    await fx.hire("emp_ada000001", "ada", ["engineer"]);
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const platform = {
+      putAvatar: async () => { await blocked; return { ok: false as const }; },
+      deleteAvatar: async () => true,
+    };
+    const identity = createEmployeeIdentityService({ store: fx.store, avatars: yieldingAvatarFiles(), platform: platform as never, log: () => undefined });
+    const accepted = Array.from({ length: AVATAR_PENDING_PER_EMPLOYEE_MAX }, () => identity.uploadAvatar("emp_ada000001", PNG));
+    await expect(identity.uploadAvatar("emp_ada000001", PNG)).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(identity.removeAvatar("emp_ada000001")).rejects.toMatchObject({ code: "rate_limited" });
+    release();
+    await Promise.all(accepted);
+    await expect(identity.uploadAvatar("emp_ada000001", PNG)).resolves.toMatchObject({ id: "emp_ada000001" });
   });
 
   // Fault detected: a GET that read the row before an upload finished served the new image under the old ETag,
