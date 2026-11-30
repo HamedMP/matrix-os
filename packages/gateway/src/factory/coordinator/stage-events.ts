@@ -1,21 +1,30 @@
 /**
  * Runner events (`stage.event`, spec 2730 "Stage engine" 3–5): each seq is
- * applied once and in order, the status change commits with it, and side
- * effects (advance, failure rules, replies, questions, usage and budgets) run
- * after commit. A crash between commit and side effect is repaired by the
- * startup reconcile, which advances a run whose latest stage finished.
+ * applied once and in order. The status change and the event's own records
+ * (usage, PR details, an `ask`'s question and the run waiting on it) commit
+ * with the seq in one transaction, so a failed write rolls the seq back and
+ * the runner's resend applies it again. Side effects (advance, failure rules,
+ * thread posts, budgets) run after commit; a crash between commit and side
+ * effect is repaired by the reconcile, which advances a run whose latest
+ * stage finished.
  */
 import {
   ACTIVE_STAGE_RUN_STATUSES, FactoryError, RespondResultSchema, factoryErrorBody,
   type FactoryRelayMessageOf, type StageEventBody, type StageRunStatus,
 } from "@matrix-os/contracts/factory";
 import type { FactoryRelayResult } from "../relay/types.js";
-import type { StageRunPatch, StageRunRow } from "../store/repository.js";
-import { publishStage, type CoordinatorContext } from "./context.js";
+import type { FactoryRepository, QuestionRow, RunRow, StageRunPatch, StageRunRow } from "../store/repository.js";
+import { publishRun, publishStage, type CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { isActiveRun, note, patchRun } from "./run-ops.js";
+import { isActiveRun, note, patchRunIn } from "./run-ops.js";
 
 type StageEventMessage = FactoryRelayMessageOf<"stage.event">;
+
+/** What an event recorded in its transaction: the question an `ask` opened and the run it changed. */
+interface Recorded {
+  question: QuestionRow | null;
+  run: RunRow | null;
+}
 
 const LIVE: readonly StageRunStatus[] = ACTIVE_STAGE_RUN_STATUSES;
 
@@ -57,9 +66,45 @@ function eventData(event: StageEventBody): Record<string, unknown> {
 }
 
 export function createStageEventHandler(ctx: CoordinatorContext, engine: FactoryEngine, hooks: StageEventHooks = {}) {
-  /** Apply the seq and the status change in one transaction; `changed` is false when the stage had already ended. */
+  /** The event's own records, written in the seq's transaction; returns the question an `ask` opened. */
+  async function record(store: FactoryRepository, message: StageEventMessage, row: StageRunRow, changed: boolean): Promise<Recorded> {
+    const event = message.event;
+    switch (event.kind) {
+      case "usage":
+        await store.addStageUsage(row.id, {
+          inputTokens: event.inputTokens, outputTokens: event.outputTokens, cacheReadTokens: event.cacheReadTokens,
+          cacheWriteTokens: event.cacheWriteTokens, costUsd: event.costUsd, costBasis: event.costBasis,
+        });
+        return { question: null, run: null };
+      case "pr_opened": {
+        if (!row.run_id) return { question: null, run: null };
+        const run = await patchRunIn(store, row.run_id, (current) => ({
+          patch: {
+            branch: event.branch, prNumber: event.prNumber, prUrl: event.prUrl, prState: "open",
+            ...(current.pr_opened_at ? {} : { prOpenedAt: ctx.now() }),
+          },
+        }));
+        return { question: null, run };
+      }
+      case "ask": {
+        if (!row.run_id || !changed) return { question: null, run: null };
+        const question = await store.createQuestion({
+          id: ctx.newId("q"), runId: row.run_id, stageRunId: row.id, kind: event.questionKind, prompt: event.prompt, options: event.options,
+        });
+        const run = await patchRunIn(store, row.run_id, (current) => (isActiveRun(current) ? {
+          patch: { status: "waiting_human" }, event: { type: "question.opened", stageRunId: row.id, data: { questionId: question.id } },
+        } : null));
+        return { question, run };
+      }
+      default:
+        return { question: null, run: null };
+    }
+  }
+
+  /** Apply the seq, the status change and the event's records in one transaction; `changed` is false when the stage had already ended. */
   async function apply(message: StageEventMessage): Promise<
-    { kind: "applied"; row: StageRunRow; changed: boolean } | { kind: "duplicate" } | { kind: "gap" } | { kind: "not_found" }
+    | ({ kind: "applied"; row: StageRunRow; changed: boolean } & Recorded)
+    | { kind: "duplicate" } | { kind: "gap" } | { kind: "not_found" }
   > {
     const change = statusPatch(message.event, ctx.now());
     return ctx.store.transaction(async (store) => {
@@ -67,38 +112,28 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         type: `stage.${message.event.kind}`, data: eventData(message.event),
       });
       if (!applied.applied) return { kind: applied.reason };
-      if (!change) return { kind: "applied", row: applied.row, changed: false };
-      try {
-        const row = await store.updateStageRun(message.stageRunId, change.from, change.patch);
-        return { kind: "applied", row, changed: true };
-      } catch (error) {
-        if (error instanceof FactoryError && error.code === "revision_conflict") return { kind: "applied", row: applied.row, changed: false };
-        throw error;
+      let row = applied.row;
+      let changed = false;
+      if (change) {
+        try {
+          row = await store.updateStageRun(message.stageRunId, change.from, change.patch);
+          changed = true;
+        } catch (error) {
+          if (!(error instanceof FactoryError && error.code === "revision_conflict")) throw error;
+        }
       }
+      return { kind: "applied", row, changed, ...(await record(store, message, row, changed)) };
     });
   }
 
-  async function sideEffects(message: StageEventMessage, row: StageRunRow, changed: boolean): Promise<void> {
+  async function sideEffects(message: StageEventMessage, row: StageRunRow, changed: boolean, recorded: Recorded): Promise<void> {
     const event = message.event;
     const run = row.run_id ? await ctx.store.getRun(row.run_id) : undefined;
     const threadId = row.thread_id ?? (run ? (await ctx.store.threadForRun(run.id))?.id ?? null : null);
     const employee = row.employee_id ? await ctx.store.getEmployee(row.employee_id) : undefined;
     switch (event.kind) {
       case "usage":
-        await ctx.store.addStageUsage(row.id, {
-          inputTokens: event.inputTokens, outputTokens: event.outputTokens, cacheReadTokens: event.cacheReadTokens,
-          cacheWriteTokens: event.cacheWriteTokens, costUsd: event.costUsd, costBasis: event.costBasis,
-        });
         if (run) await engine.checkBudgets(run.id);
-        return;
-      case "pr_opened":
-        if (!run) return;
-        await patchRun(ctx, run.id, (current) => ({
-          patch: {
-            branch: event.branch, prNumber: event.prNumber, prUrl: event.prUrl, prState: "open",
-            ...(current.pr_opened_at ? {} : { prOpenedAt: ctx.now() }),
-          },
-        }));
         return;
       case "reply":
         if (!threadId) return;
@@ -107,13 +142,8 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         });
         return;
       case "ask": {
-        if (!run || !changed) return;
-        const question = await ctx.store.createQuestion({
-          id: ctx.newId("q"), runId: run.id, stageRunId: row.id, kind: event.questionKind, prompt: event.prompt, options: event.options,
-        });
-        await patchRun(ctx, run.id, (current) => (isActiveRun(current) ? {
-          patch: { status: "waiting_human" }, event: { type: "question.opened", stageRunId: row.id, data: { questionId: question.id } },
-        } : null));
+        const question = recorded.question;
+        if (!run || !question) return;
         ctx.events.publish({ event: { type: "question.updated", runId: run.id, questionId: question.id, at: ctx.now().toISOString() }, projectId: run.project_id });
         if (threadId) {
           await ctx.threads.postFactoryMessage(threadId, event.prompt, {
@@ -190,9 +220,10 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
     // A gap asks the runner to resend from its oldest unacknowledged event.
     if (result.kind === "gap") return { status: 409, body: factoryErrorBody("revision_conflict") };
     const run = result.row.run_id ? await ctx.store.getRun(result.row.run_id) : null;
+    if (result.run) publishRun(ctx, result.run);
     publishStage(ctx, run ?? null, result.row.id);
     try {
-      await sideEffects(message, result.row, result.changed);
+      await sideEffects(message, result.row, result.changed, { question: result.question, run: result.run });
     } catch (error) {
       // The event is recorded; the reconcile tick and startup repair a missed advance.
       ctx.log(`stage event side effect failed (${message.event.kind})`, error);

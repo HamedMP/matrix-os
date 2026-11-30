@@ -37,7 +37,7 @@ export type FactoryMoveRule = "start" | "ship_gate" | "rework" | "merged";
 export interface FactoryBoardPort {
   /** The project id and task key prefix for a project slug, or null when the owner has no such project. */
   resolveProject(slug: string): Promise<{ projectId: string; taskKey: string } | null>;
-  /** Non-deleted, non-archived cards on a project assigned to one of `assignees` (≤ 500). */
+  /** Claimable (backlog, todo), non-deleted, non-archived cards on a project assigned to one of `assignees`, priority then age (≤ 500). */
   listAssignedCards(projectId: string, assignees: readonly string[]): Promise<FactoryCard[]>;
   /** A card by id; null when it is deleted or unknown. Archived cards are returned with `archived: true`. */
   getCard(taskId: string): Promise<FactoryCard | null>;
