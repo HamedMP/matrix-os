@@ -8,7 +8,7 @@ import {
 } from "@matrix-os/contracts/factory/client";
 import {
   CONTROL_TOWER_PATHS, ControlTowerRequestError, controlTowerRequestId,
-  type ControlTowerClient, type ControlTowerEvent, type ControlTowerProvisioner, type MessageTarget,
+  type ControlTowerClient, type ControlTowerEvent, type ControlTowerProvisioner, type HireEmployeeInput, type MessageTarget,
 } from "./client.js";
 import { createControlTowerEventFeed } from "./event-feed.js";
 
@@ -23,6 +23,17 @@ export interface HttpControlTowerClientOptions {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** A run detail with 1000 events of 8 KiB each stays under this. */
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+const MAX_PENDING_HIRES = 16;
+
+interface PendingHire {
+  clientRequestId: string;
+  runtimeSlot?: string;
+}
+
+function hireKey(input: HireEmployeeInput): string {
+  return JSON.stringify([input.name.trim().toLowerCase(), input.accessSource, input.local === true]);
+}
 
 interface RequestOptions<T> {
   method?: "GET" | "POST" | "PUT" | "DELETE";
@@ -97,6 +108,14 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
     throw new ControlTowerRequestError("invalid_request", 400);
   }
 
+  // Unfinished hires by name, access source and placement; bounded, oldest dropped first.
+  const pendingHires = new Map<string, PendingHire>();
+  function rememberHire(key: string, hire: PendingHire): void {
+    pendingHires.delete(key);
+    pendingHires.set(key, hire);
+    while (pendingHires.size > MAX_PENDING_HIRES) pendingHires.delete(pendingHires.keys().next().value!);
+  }
+
   const fileId = (id: string) => checked(FactorySlugSchema, id);
   const events = createControlTowerEventFeed({ url: `${gateway}${CONTROL_TOWER_PATHS.events}`, fetch: fetcher });
 
@@ -130,9 +149,13 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
     })).metrics,
     listEmployees: async () => (await request(CONTROL_TOWER_PATHS.employees, { schema: ListEmployeesResponseSchema })).employees,
     hireEmployee: async (input) => {
-      const clientRequestId = controlTowerRequestId("hire");
-      let runtimeSlot: string | undefined;
-      if (!input.local) {
+      // A retry of the same hire keeps its request id and provisioned slot, so it never asks for a second computer.
+      const key = hireKey(input);
+      const pending = pendingHires.get(key);
+      const clientRequestId = pending?.clientRequestId ?? controlTowerRequestId("hire");
+      let runtimeSlot: string | undefined = pending?.runtimeSlot;
+      if (!pending) rememberHire(key, { clientRequestId });
+      if (!input.local && !runtimeSlot) {
         if (!options.provisioner) throw new ControlTowerRequestError("provisioning_refused", 403);
         let computer;
         try {
@@ -143,10 +166,13 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
           throw new ControlTowerRequestError();
         }
         runtimeSlot = computer.runtimeSlot;
+        rememberHire(key, { clientRequestId, runtimeSlot });
       }
-      return (await request(CONTROL_TOWER_PATHS.employees, {
+      const employee = (await request(CONTROL_TOWER_PATHS.employees, {
         method: "POST", body: { clientRequestId, ...input, ...(runtimeSlot ? { runtimeSlot } : {}) }, schema: EmployeeResponseSchema,
       })).employee;
+      pendingHires.delete(key);
+      return employee;
     },
     pinRole: async (employeeId, input) => (await request(CONTROL_TOWER_PATHS.employeePins(checked(EmployeeIdSchema, employeeId)), {
       method: "POST", body: { roleId: fileId(input.roleId), roleVersion: input.roleVersion, baseRevision: input.baseRevision }, schema: EmployeeResponseSchema,

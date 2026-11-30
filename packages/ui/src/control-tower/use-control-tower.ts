@@ -29,14 +29,33 @@ async function loadAll(client: ControlTowerClient, factoryId: string | null): Pr
   const status = await client.getStatus();
   if (!status.available) return { status, runs: [], employees: [], factories: [], roles: [], metrics: null };
   const owner = status.role === "owner";
-  const [runs, employees, factories, roles, metrics] = await Promise.all([
-    client.listRuns(factoryId ? { factoryId } : {}),
+  const scope = factoryId ? { factoryId } : {};
+  const [recent, active, employees, factories, roles, metrics] = await Promise.all([
+    client.listRuns(scope),
+    listActiveRuns(client, scope),
     client.listEmployees(),
     owner ? client.listFiles("factory") : Promise.resolve([]),
     owner ? client.listFiles("role") : Promise.resolve([]),
     client.getMetrics(factoryId ? { factoryId } : {}),
   ]);
-  return { status, runs: runs.runs, employees, factories, roles, metrics };
+  const runs = new Map<string, FactoryRun>();
+  for (const item of [...active, ...recent.runs]) if (!runs.has(item.id)) runs.set(item.id, item);
+  return { status, runs: [...runs.values()], employees, factories, roles, metrics };
+}
+
+/** Ongoing runs page by page, so finished work never pushes them off the board. */
+const MAX_ACTIVE_RUN_PAGES = 10;
+
+async function listActiveRuns(client: ControlTowerClient, scope: { factoryId?: string }): Promise<FactoryRun[]> {
+  const runs: FactoryRun[] = [];
+  let cursor: string | undefined;
+  for (let pages = 0; pages < MAX_ACTIVE_RUN_PAGES; pages += 1) {
+    const page = await client.listRuns({ ...scope, active: "true", ...(cursor ? { cursor } : {}) });
+    runs.push(...page.runs);
+    if (!page.nextCursor || page.nextCursor === cursor) break;
+    cursor = page.nextCursor;
+  }
+  return runs;
 }
 
 /**

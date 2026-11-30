@@ -24,7 +24,7 @@ export interface EmployeesViewProps {
 
 const ACCESS_LABEL = { matrix_ai: "Matrix AI credits", own_login: "Own login" } as const;
 
-/** Employees: status, current stage, role versions (owner pins), access source, direct messages, Open computer. */
+/** Employees: status, current stage, role versions (owner pins), access source, direct messages (owner), Open computer. */
 export function EmployeesView({ client, employees, roles, owner, selectedId, onSelect, onHire, runAction, onOpenComputer }: EmployeesViewProps) {
   const active = employees.filter((employee) => employee.status !== "retired");
   if (active.length === 0) {
@@ -52,7 +52,6 @@ function EmployeeDetail({ client, employee, employees, roles, owner, runAction, 
   client: ControlTowerClient; employee: FactoryEmployee; employees: readonly FactoryEmployee[]; roles: readonly FactoryFileSummary[];
   owner: boolean; runAction<T>(action: () => Promise<T>): Promise<T | null>; onOpenComputer?(employee: FactoryEmployee): void;
 }) {
-  const thread = useThread(client, { employeeId: employee.id });
   return <section aria-label={`Employee ${employee.name}`} className="flex flex-col gap-3 rounded-2xl border p-4" style={panelStyle}>
     <header className="flex flex-wrap items-center gap-2">
       <h2 className="text-[14px] font-semibold" style={tone.primary}>{employee.name}</h2>
@@ -78,11 +77,7 @@ function EmployeeDetail({ client, employee, employees, roles, owner, runAction, 
       })}
     </ul>
 
-    <div className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-semibold" style={tone.secondary}>Direct thread</h3>
-      <ThreadMessages messages={thread.messages} employees={employees} empty={`No messages with ${employee.name} yet.`} />
-      <MessageBox label={`Message ${employee.name}`} sending={thread.sending} error={thread.error} onSend={(body) => thread.send(body)} />
-    </div>
+    {owner ? <DirectThread client={client} employee={employee} employees={employees} /> : null}
 
     <div className="flex flex-wrap gap-2">
       <ActionButton onClick={onOpenComputer ? () => onOpenComputer(employee) : undefined}>Open computer</ActionButton>
@@ -90,4 +85,14 @@ function EmployeeDetail({ client, employee, employees, roles, owner, runAction, 
         onClick={() => void runAction(() => client.retireEmployee(employee.id, employee.revision))}>Retire {employee.name}</button> : null}
     </div>
   </section>;
+}
+
+/** An employee's direct thread is the owner's alone; members steer employees through run threads. */
+function DirectThread({ client, employee, employees }: { client: ControlTowerClient; employee: FactoryEmployee; employees: readonly FactoryEmployee[] }) {
+  const thread = useThread(client, { employeeId: employee.id });
+  return <div className="flex flex-col gap-2">
+    <h3 className="text-[12px] font-semibold" style={tone.secondary}>Direct thread</h3>
+    <ThreadMessages messages={thread.messages} employees={employees} empty={`No messages with ${employee.name} yet.`} />
+    <MessageBox label={`Message ${employee.name}`} sending={thread.sending} error={thread.error} onSend={(body) => thread.send(body)} />
+  </div>;
 }

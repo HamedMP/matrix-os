@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { FactoryEmployee, FactoryQuestion, FactoryThreadMessage } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { CHANNEL_LABEL, authorLabel } from "./model.js";
 import { fieldClass, focusRing, panelStyle, secondaryButtonClass, tone } from "./style.js";
 
@@ -81,7 +82,7 @@ export function QuestionCard({ question, onAnswer }: { question: FactoryQuestion
             onClick={() => void answer(option)}>{option}</button>)}
         </div> : null}
         <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void answer(text); }}>
-          <input aria-label="Answer" value={text} maxLength={4096} className={fieldClass} style={tone.border} onChange={(event) => setText(event.target.value)} />
+          <Input aria-label="Answer" value={text} maxLength={4096} className="flex-1" onChange={(event) => setText(event.target.value)} />
           <Button type="submit" size="sm" disabled={busy || !text.trim()}>Answer</Button>
         </form>
       </>}

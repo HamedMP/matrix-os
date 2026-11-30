@@ -2,14 +2,14 @@
 
 import { useMemo, useState } from "react";
 import type { AccessSource, FactoryFileSummary } from "@matrix-os/contracts/factory/client";
-import { LinearIdentifierSchema } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
 import { DialogFooter } from "../DialogFooter.js";
 import { DialogTitle } from "../DialogTitle.js";
+import { Input } from "../Input.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { CreateFactoryTaskInput, HireEmployeeInput } from "./client.js";
-import { dialogStyle, fieldClass, tone } from "./style.js";
+import { dialogStyle, tone } from "./style.js";
 
 export function HireDialog({ open, roles, localMode, onClose, onHire }: {
   open: boolean;
@@ -53,10 +53,7 @@ function HireForm({ roles, localMode, onClose, onHire }: {
     <p className="text-[12.5px]" style={tone.secondary}>
       {local ? "A local employee runs on this computer, for development." : "The employee gets its own isolated factory computer. After it starts, log it into its harness from Open computer."}
     </p>
-    <label className="flex flex-col gap-1 text-[12.5px]" style={tone.secondary}>
-      Name
-      <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} className={fieldClass} style={tone.border} />
-    </label>
+    <Input id="ct-hire-name" label="Name" value={name} maxLength={60} autoComplete="off" onChange={(event) => setName(event.target.value)} />
     <fieldset className="flex flex-col gap-1">
       <legend className="mb-1 text-[12.5px]" style={tone.secondary}>Roles</legend>
       {usable.length === 0 ? <p className="text-[12.5px]" style={tone.muted}>No valid roles yet. Describe one in Chat first.</p> : null}
@@ -97,18 +94,15 @@ export function NewFactoryTaskDialog({ open, factoryId, onClose, onCreate }: {
 
 function NewTaskForm({ factoryId, onClose, onCreate }: { factoryId: string; onClose(): void; onCreate(input: CreateFactoryTaskInput): Promise<boolean> }) {
   const [title, setTitle] = useState("");
-  const [linear, setLinear] = useState("");
   const [busy, setBusy] = useState(false);
-  const linearValid = linear === "" || LinearIdentifierSchema.safeParse(linear.trim().toUpperCase()).success;
-  const ready = (title.trim() !== "" || linear.trim() !== "") && linearValid && !busy;
+  // The task route needs a title; Linear issues reach the factory through Linear intake, not this form.
+  const ready = title.trim() !== "" && !busy;
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
     let created = false;
     try {
-      created = await onCreate({
-        factoryId, ...(title.trim() ? { title: title.trim() } : {}), ...(linear.trim() ? { linearIdentifier: linear.trim().toUpperCase() } : {}),
-      });
+      created = await onCreate({ factoryId, title: title.trim() });
     } finally {
       setBusy(false);
     }
@@ -117,14 +111,7 @@ function NewTaskForm({ factoryId, onClose, onCreate }: { factoryId: string; onCl
   return <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="flex flex-col gap-3">
     <DialogTitle style={{ fontSize: 16 }}>New factory task</DialogTitle>
     <p className="text-[12.5px]" style={tone.secondary}>Creates a card on the factory's board, assigned to the factory.</p>
-    <label className="flex flex-col gap-1 text-[12.5px]" style={tone.secondary}>
-      Title
-      <input value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)} className={fieldClass} style={tone.border} />
-    </label>
-    <label className="flex flex-col gap-1 text-[12.5px]" style={tone.secondary}>
-      Or a Linear issue (for example ENG-600)
-      <input value={linear} maxLength={18} onChange={(event) => setLinear(event.target.value)} className={fieldClass} style={tone.border} aria-invalid={!linearValid} />
-    </label>
+    <Input id="ct-task-title" label="Title" value={title} maxLength={160} autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
     <DialogFooter style={{ marginTop: 8 }}>
       <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
       <Button type="submit" size="sm" disabled={!ready}>Create</Button>

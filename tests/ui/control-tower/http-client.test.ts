@@ -109,6 +109,25 @@ describe("createHttpControlTowerClient", () => {
     expect(provisionComputer).toHaveBeenCalledWith(expect.objectContaining({ employeeName: "Rex", accessSource: "matrix_ai" }));
   });
 
+  // Fault detected: a retry after the computer was provisioned but registration failed asked the platform for a second paid computer.
+  it("retries a failed hire with the same request id and provisioned slot, and starts fresh after it succeeds", async () => {
+    const employee = fixtureEmployee({ id: "emp_ada0001", name: "Ada", runtimeSlot: "factory-ada" });
+    const { calls, fetch } = recorder([json({ error: { code: "generic" } }, 500), json({ employee }), json({ employee })]);
+    let slot = 0;
+    const provisionComputer = vi.fn(async () => ({ machineId: `m_${slot}`, runtimeSlot: `factory-ada${(slot += 1)}`, status: "provisioning" as const, duplicate: false }));
+    const client = createHttpControlTowerClient({ gatewayUrl: GATEWAY, fetch, provisioner: { provisionComputer } });
+    const input = { name: "Ada", accessSource: "own_login" as const, roles: [{ roleId: "engineer" }] };
+    await expect(client.hireEmployee(input)).rejects.toBeInstanceOf(ControlTowerRequestError);
+    await client.hireEmployee(input);
+    const [failed, retried] = calls.map((call) => JSON.parse(String(call.init.body)));
+    expect(provisionComputer).toHaveBeenCalledTimes(1);
+    expect(retried.clientRequestId).toBe(failed.clientRequestId);
+    expect(retried.runtimeSlot).toBe(failed.runtimeSlot);
+    await client.hireEmployee(input);
+    expect(provisionComputer).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(calls[2]!.init.body)).clientRequestId).not.toBe(failed.clientRequestId);
+  });
+
   it("hires a local employee without provisioning, and refuses a platform hire without an adapter", async () => {
     const employee = fixtureEmployee({ id: "emp_lin0001", name: "Lin", local: true });
     const { calls, fetch } = recorder([json({ employee })]);

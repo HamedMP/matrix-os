@@ -7,6 +7,8 @@ import { useDebouncedSignal } from "./use-signal.js";
 
 /** The thread view keeps the newest messages; older ones stay in the card chat. */
 const MAX_SHOWN_MESSAGES = 500;
+/** Pages of 200 followed per load; a longer thread keeps loading on its next signal. */
+const MAX_PAGES_PER_LOAD = 50;
 
 export interface ThreadState {
   messages: readonly FactoryThreadMessage[];
@@ -44,9 +46,17 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
   const load = useCallback(async (afterSeq: number | undefined) => {
     if (!stableTarget) return;
     try {
-      const page = await client.listMessages(stableTarget, afterSeq);
-      if (!alive.current) return;
-      setMessages((current) => mergeMessages(afterSeq === undefined ? [] : current, page.messages));
+      // Follow the pages to the newest message, keeping only the newest window.
+      let loaded: FactoryThreadMessage[] = [];
+      let cursor = afterSeq;
+      for (let pages = 0; pages < MAX_PAGES_PER_LOAD; pages += 1) {
+        const page = await client.listMessages(stableTarget, cursor);
+        if (!alive.current) return;
+        loaded = mergeMessages(loaded, page.messages);
+        if (page.nextAfterSeq === null || (cursor !== undefined && page.nextAfterSeq <= cursor)) break;
+        cursor = page.nextAfterSeq;
+      }
+      setMessages((current) => mergeMessages(afterSeq === undefined ? [] : current, loaded));
       setPhase("ready");
     } catch (failure: unknown) {
       if (!alive.current) return;
