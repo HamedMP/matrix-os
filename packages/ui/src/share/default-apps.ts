@@ -20,6 +20,7 @@ export const MATRIX_DEFAULT_APP_SLUGS: ReadonlySet<string> = new Set([
   "pomodoro",
   "profile",
   "resource-manager",
+  "sheets",
   "snake",
   "social",
   "solitaire",
