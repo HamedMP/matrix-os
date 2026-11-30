@@ -53,6 +53,36 @@ describe("ControlTower", () => {
     expect(screen.queryByRole("combobox", { name: /version/i })).toBeNull();
   });
 
+  // Fault detected: members saw a direct-thread composer whose sends always failed (direct threads are owner-only).
+  it("shows members the roster without the owner-only direct thread", async () => {
+    const client = createFixtureControlTowerClient({ role: "member" });
+    const listMessages = vi.spyOn(client, "listMessages");
+    render(<ControlTower client={client} />);
+    await screen.findByRole("region", { name: /^Implement/ });
+    openTab("Employees");
+    await screen.findByRole("heading", { name: "Ada" });
+    expect(screen.queryByRole("textbox", { name: /Message Ada/ })).toBeNull();
+    expect(listMessages.mock.calls.some(([target]) => target.employeeId !== undefined)).toBe(false);
+  });
+
+  // Fault detected: a Linear-only task was offered but the task route always refused it; the fields bypassed the shared Input.
+  it("creates a task from a title only, with the shared Input", async () => {
+    const client = createFixtureControlTowerClient();
+    const createTask = vi.spyOn(client, "createTask");
+    render(<ControlTower client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New task" }));
+    const dialog = await screen.findByRole("dialog", { name: "New factory task" });
+    expect(within(dialog).queryByLabelText(/Linear issue/)).toBeNull();
+    const title = within(dialog).getByLabelText("Title");
+    expect(title.className).toContain("matrix-input");
+    const create = within(dialog).getByRole("button", { name: "Create" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.change(title, { target: { value: "Add dark mode" } });
+    fireEvent.click(create);
+    await waitFor(() => expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ title: "Add dark mode" })));
+    expect(createTask.mock.calls[0]![0]).not.toHaveProperty("linearIdentifier");
+  });
+
   it("opens Chat from the no-factory empty state", async () => {
     const onOpenChat = vi.fn();
     render(<ControlTower client={createFixtureControlTowerClient({ empty: true })} onOpenChat={onOpenChat} />);
@@ -107,7 +137,9 @@ describe("ControlTower", () => {
     render(<ControlTower client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Hire" }));
     const dialog = await screen.findByRole("dialog", { name: "Hire an employee" });
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Kai" } });
+    const name = within(dialog).getByLabelText("Name");
+    expect(name.className).toContain("matrix-input");
+    fireEvent.change(name, { target: { value: "Kai" } });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Engineer/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Hire" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
