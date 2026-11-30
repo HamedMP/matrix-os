@@ -14,6 +14,7 @@ import { PreviewWindow } from "../preview-window/PreviewWindow";
 import { ChatApp } from "../ChatApp";
 import { ActivityMonitorApp } from "../system-activity/ActivityMonitorApp";
 import { ShellControlTower } from "../control-tower/ShellControlTower";
+import { startControlTowerChat } from "../control-tower/shell-control-tower-client";
 import { AppSiteButton } from "../app-sites/AppSiteButton";
 import { publishingAppSlugFromPath } from "../app-viewer-helpers";
 import { useChatContext } from "@/stores/chat-context";
@@ -576,7 +577,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
       ) : win.path === "__control-tower__" ? (
         <ShellControlTower active={isFocused && !win.minimized && !hidden}
           onOpenCardChat={(chatId) => { chatState?.switchConversation(chatId); openCanvasWindow("Chat", "__chat__"); }}
-          onOpenChat={(prompt) => { chatState?.requestComposerDraft(prompt); openCanvasWindow("Chat", "__chat__"); }} />
+          onOpenChat={(prompt) => { void startControlTowerChat(chatState, prompt, () => openCanvasWindow("Chat", "__chat__")); }} />
       ) : deferAppContent ? (
         <div
           className="h-full w-full flex items-center justify-center bg-card"
