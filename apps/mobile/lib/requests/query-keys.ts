@@ -141,7 +141,6 @@ export const mobileQueryKeys = {
     userId,
     computerKey,
   ] as const,
-  upgrade: (userId: string) => ["mobile", "billing", "upgrade", userId] as const,
   billing: (userId: string, runtimeSlot: string) => [
     "mobile",
     "settings",
