@@ -65,7 +65,8 @@ export function BoardWorkspace({ db, draftApi, shared = false }: { db: Database;
       </div>}
     </nav>}
     {board ? <BoardEditor ref={editor} key={board.editorId} board={board} name={name} busy={busy} shared={shared}
-      onChange={workspace.change} onImport={workspace.importBoard} onError={workspace.reportError} />
+      onChange={(id, fingerprint, draft) => workspace.change(id, fingerprint, draft, board.editorId)}
+      onImport={workspace.importBoard} onError={workspace.reportError} />
       : <div className="wb-studio__empty">
         {busy ? "Opening your boards…" : shared ? "This shared Whiteboard is unavailable." : <button className="wb-action" type="button" onClick={workspace.create}>Create a board</button>}
       </div>}

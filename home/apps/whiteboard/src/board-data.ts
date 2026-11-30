@@ -153,5 +153,11 @@ export async function saveBoard(
   const result = await db.saveWhiteboardScene({ ...input, files });
   if (result?.ok === false) throw new BoardSaveError("conflict");
   if (result?.ok !== true) throw new BoardSaveError("unavailable");
-  return { ...board, revision, persistedAssets: new Set(ids) };
+  return {
+    ...board, revision, persistedAssets: new Set(ids),
+    initialData: {
+      ...board.initialData, elements, files: draft.files,
+      appState: { ...board.initialData.appState, viewBackgroundColor: draft.background },
+    },
+  };
 }

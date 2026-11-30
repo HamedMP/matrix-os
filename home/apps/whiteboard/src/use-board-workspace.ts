@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BoardSaveError, listBoards, loadBoard, newDocument, saveBoard, type BoardDraft, type BoardSession } from "./board-data";
 import type { WhiteboardDraftApi, WhiteboardDraftHeader } from "@matrix-os/contracts/whiteboard-drafts";
 import { encodeDeviceDraft, listDeviceDrafts, readDeviceDraft } from "./device-drafts";
+import { mergeSharedBoard } from "./merge-shared-board";
 import { normalizeBoardName, type BoardMeta } from "./whiteboard-model";
 
 type Database = NonNullable<NonNullable<Window["MatrixOS"]>["db"]>;
@@ -9,6 +10,7 @@ type SaveStatus = "idle" | "pending" | "saving" | "saved" | "local" | "error";
 type WorkingBoard = {
   saved: BoardSession;
   fingerprint: string | null;
+  editorId: string;
   draft: { data: BoardDraft; revision: string } | null;
   flight: Promise<boolean> | null;
   deleting: boolean;
@@ -66,7 +68,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
     const editorId = crypto.randomUUID();
     working.current = next ? {
       saved: next, name, draft: null, flight: null, fingerprint: null, deleting: false,
-      draftId: editorId, cacheFlight: null, cached: null, restoredFrom: null,
+      editorId, draftId: editorId, cacheFlight: null, cached: null, restoredFrom: null,
     } : null;
     setBoard(next ? { ...next, editorId } : null);
     setBoardName(name);
@@ -129,6 +131,27 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
     }
   }, [draftApi, refreshDeviceDrafts]);
 
+  const mergeStaleSave = useCallback(async (current: WorkingBoard, draft: NonNullable<WorkingBoard["draft"]>) => {
+    try {
+      const latest = await loadBoard(db, current.saved.id);
+      if (!mounted.current || working.current !== current || current.deleting || current.draft !== draft || latest.canEdit === false) return false;
+      const merged = mergeSharedBoard(current.saved, draft.data, latest);
+      if (!merged) return false;
+      current.saved = latest;
+      current.draft = { data: merged, revision: crypto.randomUUID() };
+      current.editorId = crypto.randomUUID();
+      current.fingerprint = null;
+      setBoard({ ...latest, editorId: current.editorId, initialData: {
+        ...latest.initialData, elements: merged.elements, files: merged.files,
+        appState: { ...latest.initialData.appState, viewBackgroundColor: merged.background },
+      } });
+      return true;
+    } catch (cause: unknown) {
+      console.warn("[whiteboard] could not open latest revision", cause instanceof Error ? cause.name : "UnknownError");
+      return false;
+    }
+  }, [db]);
+
   const flush = useCallback((): Promise<boolean> => {
     clearTimer();
     const current = working.current;
@@ -136,6 +159,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
     if (current.flight) return current.flight;
 
     const drain = async () => {
+      let attemptedMerge = false;
       while (current.draft && !current.deleting && working.current === current) {
         const draft = current.draft;
         if (mounted.current) setStatus("saving");
@@ -157,6 +181,10 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
             });
           }
         } catch (cause: unknown) {
+          if (shared && !attemptedMerge && cause instanceof BoardSaveError && cause.reason === "conflict") {
+            attemptedMerge = true;
+            if (await mergeStaleSave(current, draft)) continue;
+          }
           if (mounted.current && working.current === current) {
             const cached = Boolean(current.cached && current.cached.revision === current.draft?.revision);
             setStatus(cached ? "local" : "error");
@@ -175,16 +203,17 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
       if (working.current === current && !current.draft) sharedRefreshAfterSave.current?.();
     });
     return current.flight;
-  }, [checkpoint, clearTimer, db, draftApi, refreshDeviceDrafts, removeCheckpoint, showError]);
+  }, [checkpoint, clearTimer, db, draftApi, mergeStaleSave, refreshDeviceDrafts, removeCheckpoint, shared, showError]);
 
   const scheduleSave = useCallback(() => {
     clearTimer();
     timer.current = setTimeout(() => { void flush(); }, AUTOSAVE_MS);
   }, [clearTimer, flush]);
 
-  const change = useCallback((id: string, fingerprint: string, draft: BoardDraft) => {
+  const change = useCallback((id: string, fingerprint: string, draft: BoardDraft, editorId?: string) => {
     const current = working.current;
     if (!current || current.saved.id !== id || current.saved.canEdit === false || current.fingerprint === fingerprint) return;
+    if (editorId && editorId !== current.editorId) return;
     if (current.fingerprint === null) {
       current.fingerprint = fingerprint;
       return;
