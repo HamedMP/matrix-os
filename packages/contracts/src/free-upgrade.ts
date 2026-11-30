@@ -1,8 +1,10 @@
 import { z } from 'zod/v4';
-import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_HOSTED_BILLING_PLAN_SLUGS, MATRIX_HOSTED_BILLING_REGION_SLUGS } from './billing-catalog.js';
-import type {
-  MatrixMachineProfile,
-} from './billing-catalog.js';
+import {
+  MATRIX_HOSTED_BILLING_PLANS,
+  MATRIX_HOSTED_BILLING_PLAN_SLUGS,
+  MATRIX_HOSTED_BILLING_REGION_SLUGS,
+  type MatrixMachineProfile,
+} from '#billing-catalog';
 
 /** Safe to return to every shell, including the native mobile app. */
 export const UpgradeStatusSchema = z.union([

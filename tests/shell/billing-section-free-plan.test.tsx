@@ -14,12 +14,19 @@ async function loadBillingSection() {
   }));
   const { resetMatrixBillingAccessCacheForTests } = await import("../../shell/src/hooks/useMatrixBillingAccess.js");
   resetMatrixBillingAccessCacheForTests();
-  return await import("../../shell/src/components/settings/sections/BillingSection.js");
+  const { BillingSection } = await import("../../shell/src/components/settings/sections/BillingSection.js");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function BillingSettings() {
+    return <QueryClientProvider client={queryClient}><BillingSection /></QueryClientProvider>;
+  };
 }
 
 function mockFreeStatus(portalAvailable: boolean) {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(JSON.stringify({
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (input === "/billing/upgrade/status") return Response.json({ status: "idle" });
+    if (input === "/billing/upgrade/availability") return Response.json({ available: false });
+    return Response.json({
       access: { runtimeProxyAllowed: true, reason: "active" },
       trialOffer: { eligible: false, durationDays: 3 },
       entitlement: {
@@ -42,8 +49,8 @@ function mockFreeStatus(portalAvailable: boolean) {
         effectiveUntil: null,
         updatedAt: "2026-11-20T00:00:00.000Z",
       },
-    }), { status: 200, headers: { "content-type": "application/json" } }),
-  );
+    });
+  });
 }
 
 describe("Settings > Billing on the Free plan", () => {
@@ -55,15 +62,15 @@ describe("Settings > Billing on the Free plan", () => {
   it("describes the Free plan to a free owner instead of a paid subscription (ENG-520)", async () => {
     mockFreeStatus(false);
     const { FREE_PLAN_COPY } = await import("../../packages/contracts/src/free-plan-copy.js");
-    const { BillingSection } = await loadBillingSection();
+    const BillingSettings = await loadBillingSection();
 
-    render(<BillingSection />);
+    render(<BillingSettings />);
 
     expect(await screen.findByRole("heading", { name: "Free" })).toBeTruthy();
     expect(screen.getByText(FREE_PLAN_COPY.summary)).toBeTruthy();
     expect(screen.getByText(FREE_PLAN_COPY.sleep)).toBeTruthy();
     expect(screen.getByText(FREE_PLAN_COPY.morePlans)).toBeTruthy();
-    // No self-serve free-to-paid upgrade exists yet, so a free owner sees no upgrade action (ENG-520).
+    // Owners outside the upgrade rollout continue to see the Free plan copy.
     expect(screen.queryAllByRole("link")).toHaveLength(0);
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText(/upgrade|change plan|always.on|pricing|paid plan/i)).toBeNull();
@@ -74,9 +81,9 @@ describe("Settings > Billing on the Free plan", () => {
 
   it("keeps a former paid owner's receipts link on the Free plan, with no plan actions (ENG-520)", async () => {
     mockFreeStatus(true);
-    const { BillingSection } = await loadBillingSection();
+    const BillingSettings = await loadBillingSection();
 
-    render(<BillingSection />);
+    render(<BillingSettings />);
 
     expect(await screen.findByRole("button", { name: "View receipts" })).toBeTruthy();
     expect(screen.getAllByRole("button")).toHaveLength(1);

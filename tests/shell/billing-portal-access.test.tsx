@@ -7,6 +7,7 @@ import type { MatrixBillingPublicEntitlement } from '@matrix-os/contracts';
 
 vi.mock('@clerk/nextjs', () => ({useUser: () => ({user: {publicMetadata: {}}})}));
 vi.mock('../../shell/src/lib/posthog-client', () => ({capturePostHogEvent: vi.fn(), capturePostHogLog: vi.fn()}));
+vi.mock('../../shell/src/components/settings/sections/FreeUpgradePanel', () => ({ FreeUpgradePanel: () => null }));
 const entitlement: MatrixBillingPublicEntitlement = {
  source: 'override', planSlug: 'matrix_builder', status: 'active',
  maxRuntimeSlots: 1, includedRuntimeSlots: 1, addonRuntimeSlots: 0,
