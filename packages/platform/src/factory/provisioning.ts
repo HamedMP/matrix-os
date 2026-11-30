@@ -1,11 +1,11 @@
 /**
  * `POST /api/auth/factory/computers` (spec 2730 "Platform pieces" 6): hire an
  * AI Employee's computer. Clerk session or Electron Desktop device bearer
- * only, never a runtime token. Owners on `MATRIX_FACTORY_INTERNAL_OWNERS`
- * only. A new runtime slot of class `factory` on a ≥ 16 GB size class with
- * `claude-code` and `codex`. The owner lock, the idempotency record, the cap
- * (`MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT`, separate from `maxRuntimeSlots`)
- * and the inserts share one transaction, behind the account-deletion admission check.
+ * only, never a runtime token. Owners the `software-factory` flag allows
+ * only (see access.ts). A new runtime slot of class `factory` on a ≥ 16 GB
+ * size class with `claude-code` and `codex`. The owner lock, the idempotency
+ * record, the cap (default 3, separate from `maxRuntimeSlots`) and the
+ * inserts share one transaction, behind the account-deletion admission check.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -25,6 +25,7 @@ import { resolveHostBundleRef } from "../customer-vps-host-bundle.js";
 import { insertProvisioningJob, sealProvisioningPayload } from "../customer-vps-provisioning-jobs.js";
 import { canonicalizeDeveloperTools, type DeveloperToolId } from "../developer-tools.js";
 import { resolveAppDomainIdentity } from "../session-routing-identity.js";
+import type { FactoryAccess } from "./access.js";
 import type { FactoryProvisioningConfig } from "./config.js";
 import {
   countFactoryComputers, findFactoryComputerRequest, getFactoryCoordinatorMachine, getFactoryMachineById,
@@ -107,6 +108,7 @@ export function factoryRuntimeSlot(employeeName: string, suffix = randomBytes(3)
 export interface FactoryProvisioningDeps {
   db: PlatformDB;
   config: FactoryProvisioningConfig;
+  access: FactoryAccess;
   authenticate: FactoryOwnerAuthenticator;
   enqueue: FactoryMachineEnqueuer;
   /** Starts the provisioning job after commit (the customer VPS dispatcher). Failures leave the job queued for the worker. */
@@ -118,7 +120,7 @@ export interface FactoryProvisioningDeps {
 }
 
 /** A bearer shaped like a runtime token (HMAC hex), or runtime identity headers: never accepted here. */
-function looksLikeRuntimeCredential(c: Context): boolean {
+export function looksLikeRuntimeCredential(c: Context): boolean {
   const bearer = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
   return Boolean((bearer && /^[a-f0-9]{64}$/.test(bearer))
     || c.req.header(FACTORY_RUNTIME_HEADERS.machineId) || c.req.header(FACTORY_RUNTIME_HEADERS.runtimeSlot));
@@ -149,7 +151,7 @@ export function createFactoryProvisioningRoutes(deps: FactoryProvisioningDeps): 
       const identity = await deps.authenticate(c);
       if (!identity) return c.json(factoryErrorBody("forbidden"), 401);
       const owner = identity.clerkUserId;
-      if (!deps.config.internalOwners.has(owner)) return c.json(factoryErrorBody("provisioning_refused"), 403);
+      if (!(await deps.access.allowed(owner))) return c.json(factoryErrorBody("provisioning_refused"), 403);
       let raw: unknown;
       try {
         raw = await c.req.json();
