@@ -66,12 +66,13 @@ export type FactoryScopeRoute =
   | "slack-react"
   | "integrations"
   | "sync-handle"
-  | "coordinator-secrets";
+  | "coordinator-secrets"
+  | "access";
 
 const EMPLOYEE_ROUTES: ReadonlySet<FactoryScopeRoute> = new Set(["relay", "github-token", "lifecycle"]);
 const COORDINATOR_ROUTES: ReadonlySet<FactoryScopeRoute> = new Set([
   "relay", "github-token", "lifecycle", "linear-activity", "slack-post", "slack-react", "integrations", "sync-handle",
-  "coordinator-secrets",
+  "coordinator-secrets", "access",
 ]);
 
 /** True when `machine` may call the platform route group `route` (spec "Platform scope"). */

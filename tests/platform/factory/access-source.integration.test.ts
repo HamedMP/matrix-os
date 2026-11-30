@@ -16,7 +16,7 @@ import { createFactoryMachineEnqueuer, createFactoryProvisioningRoutes } from ".
 import { buildPlatformRuntimeVerificationToken } from "../../../packages/platform/src/platform-token.js";
 import { SUPPORT_PUBLIC_KEY_FIXTURE } from "../support-public-key-fixture.js";
 import { createTestPlatformDb } from "../platform-db-test-helper.js";
-import { MAIN, SECRET, destroyTestPlatformDb, insertMachine } from "./fixtures.js";
+import { MAIN, SECRET, destroyTestPlatformDb, flagAccess, insertMachine } from "./fixtures.js";
 
 const baseEnv = {
   MATRIX_SUPPORT_SSH_PUBLIC_KEY: SUPPORT_PUBLIC_KEY_FIXTURE, PLATFORM_PORT: "9000", PLATFORM_SECRET: SECRET, HETZNER_API_TOKEN: "token",
@@ -70,7 +70,8 @@ describe("access source recorded at hire", () => {
     let n = 0;
     const app = createFactoryProvisioningRoutes({
       db,
-      config: parsePlatformFactoryConfig({ PLATFORM_SECRET: SECRET, MATRIX_FACTORY_INTERNAL_OWNERS: "user_owner" }).provisioning as FactoryProvisioningConfig,
+      config: parsePlatformFactoryConfig({ PLATFORM_SECRET: SECRET }).provisioning as FactoryProvisioningConfig,
+      access: flagAccess(["user_owner"]),
       dispatch: vi.fn(async () => {}),
       authenticate: async (_c: Context) => ({ clerkUserId: "user_owner" }),
       enqueue: createFactoryMachineEnqueuer({ config: customerVps }),

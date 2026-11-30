@@ -45,20 +45,54 @@ The end-to-end test `tests/gateway/factory/e2e/loop.integration.test.ts` drives 
 
 ## Operator setup (hosted)
 
-### Platform secrets
+### Platform secrets (GCP Secret Manager)
 
-| Variable | Purpose |
+The factory adds no GitHub repository secrets. Every credential lives in GCP Secret Manager and is bound into Cloud Run by `scripts/ci/platform-factory-env.sh`, the same way Slack's are, only when the GitHub Actions **variable** `FACTORY_ENABLED` is `true` (default `false`).
+
+| Secret Manager secret | Cloud Run variable | Value |
+| --- | --- | --- |
+| `factory-github-app-id` | `MATRIX_FACTORY_GITHUB_APP_ID` | The Matrix Factory GitHub App id (digits) |
+| `factory-github-app-private-key` | `MATRIX_FACTORY_GITHUB_APP_PRIVATE_KEY` | The app's PEM private key |
+| `factory-github-webhook-secret` | `MATRIX_FACTORY_GITHUB_WEBHOOK_SECRET` | The app's webhook secret (20-256 characters) |
+| `factory-linear-client-id` | `MATRIX_FACTORY_LINEAR_CLIENT_ID` | The Matrix Linear OAuth app client id |
+| `factory-linear-client-secret` | `MATRIX_FACTORY_LINEAR_CLIENT_SECRET` | Its client secret |
+| `factory-linear-webhook-secret` | `MATRIX_FACTORY_LINEAR_WEBHOOK_SECRET` | Its webhook signing secret |
+| `factory-linear-token-encryption-key` | `MATRIX_FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Pinned to a numeric version: the optional variable `FACTORY_LINEAR_TOKEN_ENCRYPTION_KEY_VERSION` (default `1`) |
+
+The deploy preflights every secret (an enabled version, a valid value, read access for the Cloud Run runtime identity) without printing values, and checks that the candidate, production and worker revisions carry exactly these bindings. `PLATFORM_SECRET` (already bound) signs the relay and per-machine tokens.
+
+Non-secret settings have code defaults and need no variable:
+
+| Setting | Default | Optional override |
+| --- | --- | --- |
+| Bot login for attribution | `<app slug>[bot]`, from `GET /app` at startup (`matrix-factory[bot]` while GitHub cannot be reached) | `MATRIX_FACTORY_GITHUB_BOT_LOGIN` |
+| Linear OAuth origin | The platform's app origin (`NEXT_PUBLIC_MATRIX_APP_URL`, already set) | `MATRIX_FACTORY_LINEAR_PUBLIC_BASE_URL` |
+| Factory computer size | `cpx42` (16 GB or more) | `MATRIX_FACTORY_SERVER_TYPE` |
+| Factory computers per owner | 3 (max 20) | `MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT` |
+| GitHub accounts repos may be linked from | `HamedMP`, `FinnaAI` | `MATRIX_FACTORY_GITHUB_ALLOWED_ACCOUNTS` (comma-separated logins) |
+
+GitHub and provisioning need `PLATFORM_SECRET` as well. Linear and the factory Slack path need the relay. The Linear secrets are all-or-none: a partial set stops platform startup.
+
+### Who may use the factory (PostHog flag)
+
+The server-side PostHog flag `software-factory` (`PLATFORM_FEATURE_FLAGS.softwareFactory`, [feature-flags.md](feature-flags.md)) decides, per Clerk user, who may hire factory computers, install Linear, bind a factory Slack channel and connect GitHub repos. Control Tower's `/api/factory/status` reports `available: false` with `factory_not_enabled` when the flag is off for the owner (the main computer asks `GET /internal/factory/access`, cached for a minute).
+
+- It fails closed: before definitions load, for a flag missing from PostHog, or when evaluation fails, nobody gets the factory.
+- It needs the flags key (`POSTHOG_SERVER_FLAGS_ENABLED=true` and the `posthog-feature-flags-secure-api-key` secret).
+- `MATRIX_FACTORY_INTERNAL_OWNERS` (comma-separated Clerk user ids) is only the fallback when no flags key is configured: local development and self-hosted platforms. Do not set it in production.
+
+### Connecting GitHub repos
+
+Which owner a repo belongs to lives in the platform DB table `factory_github_repo_links` (one owner per repo). Token minting and webhook routing read it. The owner manages links from Control Tower (the "Connect GitHub repo" step, built on `@matrix-os/contracts/factory/client`):
+
+| Route (Clerk session or Electron Desktop device bearer, flag on) | What it does |
 | --- | --- |
-| `PLATFORM_SECRET` | Relay, per-machine runtime tokens and envelope secrets |
-| `MATRIX_FACTORY_GITHUB_APP_ID`, `MATRIX_FACTORY_GITHUB_APP_PRIVATE_KEY`, `MATRIX_FACTORY_GITHUB_WEBHOOK_SECRET` | The Matrix Factory GitHub App |
-| `MATRIX_FACTORY_GITHUB_BOT_LOGIN` | The app's bot login (default `matrix-factory[bot]`), used for outcomes |
-| `MATRIX_FACTORY_GITHUB_SOURCES` | JSON: `{ "<clerk user id>": [{ "repo": "owner/name", "installationId": 123 }] }` |
-| `MATRIX_FACTORY_INTERNAL_OWNERS` | Comma-separated Clerk user ids allowed to hire factory computers, run Linear and bind Slack factory channels |
-| `MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT` | Factory computers per owner (default 3, max 20) |
-| `MATRIX_FACTORY_SERVER_TYPE` | Server type of factory computers (16 GB or more, default `cpx42`) |
-| `MATRIX_FACTORY_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET`, `_TOKEN_ENCRYPTION_KEY`, `_PUBLIC_BASE_URL` | The Matrix Linear agent. Set all five or none; a partial set stops platform startup |
+| `GET /api/auth/factory/github/installations` | Installations of the app on allowlisted accounts, with the first 100 repos of each and which are linked |
+| `GET /api/auth/factory/github/repos` | The owner's links (at most 64) |
+| `POST /api/auth/factory/github/repos` `{ "repo": "owner/name" }` | Links a repo. The platform asks GitHub which installation reaches it and accepts only an installation on an allowlisted account (`github_repo_unavailable` otherwise, `github_repo_taken` when another owner linked it) |
+| `DELETE /api/auth/factory/github/repos/:owner/:name` | Unlinks a repo; its tokens and webhooks stop at once |
 
-GitHub and provisioning need `PLATFORM_SECRET` as well. Linear and the factory Slack path need the relay.
+Self-serve proof that a person controls a GitHub installation is not built, so linking is limited to installations on the operator's own accounts (the allowlist above). Anyone the flag allows can link any repo the app reaches on those accounts; keep the flag internal until ownership proof exists. `MATRIX_FACTORY_GITHUB_SOURCES` (JSON `{ "<clerk user id>": [{ "repo": "owner/name", "installationId": 123 }] }`) is now only a startup seed: links it names are written when absent and never move an existing link.
 
 ### Computers
 
@@ -78,7 +112,9 @@ GitHub and provisioning need `PLATFORM_SECRET` as well. Linear and the factory S
   - Install it on the factory repository.
 - Create the **Matrix** Linear OAuth app (`actor=app`, scopes `app:assignable` and `app:mentionable`, agent session and comment webhooks to `/webhooks/factory/linear`) and install it in the workspace.
 - Add `message.channels` and `channels:history` to the Matrix Slack app, reinstall it, and bind the factory channel with `POST /api/organizations/:orgId/slack/factory-channels`.
-- Put the app ids, keys and secrets in platform secrets and set `MATRIX_FACTORY_INTERNAL_OWNERS` and `MATRIX_FACTORY_GITHUB_SOURCES`.
+- Store the seven credentials in GCP Secret Manager under the names above, grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on each, and set the GitHub Actions variable `FACTORY_ENABLED=true` for the environment. Do not add GitHub repository secrets.
+- Create the `software-factory` flag in PostHog (server-side, released to the internal Clerk user ids first) and make sure `POSTHOG_SERVER_FLAGS_ENABLED=true`.
+- Point the GitHub App webhook at `https://<platform>/webhooks/factory/github`, then link the factory repo from Control Tower.
 - Approve deploying the preview platform revision and publishing the host bundle used for the test.
 
 ## Known gaps (Phase 1 build)
