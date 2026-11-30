@@ -9,6 +9,7 @@
  */
 import { FACTORY_LIMITS } from "@matrix-os/contracts/factory";
 import type { FactoryGithubSource } from "./config.js";
+import { readCappedText } from "./read-capped.js";
 import type { FactoryGithubTokenMinter } from "./github-token.js";
 
 const API = "https://api.github.com";
@@ -64,8 +65,8 @@ export function createGithubPermissionResolver(options: {
       await response.body?.cancel();
       return "none";
     }
-    const text = response.ok ? await response.text() : "";
-    if (!response.ok || text.length > MAX_RESPONSE_BYTES) {
+    const text = response.ok ? await readCappedText(response, MAX_RESPONSE_BYTES) : null;
+    if (text === null) {
       if (!response.ok) await response.body?.cancel();
       log(`permission lookup answered ${response.status}`);
       return null;
