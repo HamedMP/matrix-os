@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   FilePenLine,
   Code2,
@@ -35,6 +36,7 @@ const SURFACE_ICON: Record<TabKind, LucideIcon> = {
   app: LayoutGrid,
   settings: Settings,
   shared: UsersIcon,
+  "control-tower": Activity,
 };
 
 export default function SurfaceIcon({
