@@ -63,6 +63,7 @@ export function ChatInput({
   toolbarControls,
   terminalControlPending,
   onChooseManagedTerminal,
+  canRestoreTerminalDraft,
   queue,
 }: {
   composer: ChatComposerDraft;
@@ -101,6 +102,7 @@ export function ChatInput({
   toolbarControls?: React.ReactNode;
   terminalControlPending?: boolean;
   onChooseManagedTerminal?: () => void;
+  canRestoreTerminalDraft?: boolean;
   /** Queued turns, attached above the prompt card. */
   queue?: React.ReactNode;
 }) {
@@ -280,7 +282,8 @@ export function ChatInput({
       restore: () => {
         draftCleared = false;
         if (!retry) return;
-        const keepForRetry = Boolean(retry.unconfirmed || retry.files.length || (projectSkillProjectId && !projectSkillDraft.isCurrent()));
+        const keepForRetry = Boolean(retry.unconfirmed || retry.files.length || retry.submission?.managedTerminalControl
+          || (projectSkillProjectId && !projectSkillDraft.isCurrent()));
         composer.restore(submittedDraft, retry, keepForRetry);
         if (keepForRetry || composer.hasNewerDraft(submittedDraft)) projectSkillDraft.clear();
       },
@@ -387,6 +390,16 @@ export function ChatInput({
       {botMention.error || botMention.notice ? <p role="alert" className="text-xs">{botMention.error || botMention.notice}</p> : null}
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
       {!setupAnswer && failedSend ? <FailedChatMessage text={failedSend.text} canRetry={Boolean(canRetry)} sending={sending} unconfirmed={failedSend.unconfirmed}
+        restore={canRestoreTerminalDraft && !failedSend.unconfirmed ? {
+          enabled: !sending && !speechBusy && !matrixAttachment.pending && !composer.hasDraftContent,
+          description: composer.hasDraftContent ? "Clear the current draft before restoring this message." : undefined,
+          onClick: () => {
+            if (composer.hasDraftContent || !(isCurrentAuthority?.() ?? true)) return;
+            composer.restoreFailedTerminalDraft(failedSend.options.clientRequestId);
+            setError(null);
+            textareaRef.current?.focus();
+          },
+        } : undefined}
         onRetry={() => void retryFailedSend()} onDiscard={() => clearFailedSend(failedSend.options.clientRequestId)} /> : null}
       {!matrixPickerOpen && matrixAttachment.error ? <p role="alert" className="text-xs text-destructive">{matrixAttachment.error}</p> : null}
       {!matrixPickerOpen && matrixAttachment.pending ? <p role="status" className="text-xs">Reading Matrix file…</p> : null}

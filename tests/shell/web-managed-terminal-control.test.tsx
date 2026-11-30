@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { webcrypto } from "node:crypto";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatState";
@@ -7,7 +8,7 @@ import { stubLegacyChatFetch } from "./legacy-navigation-fetch-fixture";
 import { ManagedTerminalChatInput } from "../../shell/src/components/chat/ManagedTerminalChatInput";
 import { useChatComposerDraft } from "../../shell/src/components/chat/useChatComposerDraft";
 import { managedTerminalChatTurn } from "../../shell/src/hooks/managed-terminal-chat-turn";
-import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
+import type { CanonicalChatDetailResponse, CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true }) }));
@@ -18,11 +19,11 @@ const tabId = "tt_" + "1".repeat(32);
 const revision = "a".repeat(64);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function Harness({ submit }: { submit: ReturnType<typeof vi.fn> }) {
+function Harness({ submit, attachments = false }: { submit: ReturnType<typeof vi.fn>; attachments?: boolean }) {
   const composer = useChatComposerDraft(source.chatId, "owner");
   return <ManagedTerminalChatInput composer={composer} scope={source.chatId} managedTerminalScope={source}
     isCurrentAuthority={() => true} matrixGatewayUrl="/vm/source" permissionMode="full_access" connected busy={false}
-    attachmentsEnabled={false} onSubmit={submit} />;
+    attachmentsEnabled={attachments} onSubmit={submit} />;
 }
 
 it("uses the authenticated Web Chat slash action to select a managed Computer without contacting a linked desktop", async () => {
@@ -52,6 +53,139 @@ it("uses the authenticated Web Chat slash action to select a managed Computer wi
   expect(submit).toHaveBeenCalledWith("Run the tests", undefined, expect.objectContaining({
     managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":" + tabId, revision, label: "Tests" } },
   }));
+});
+
+function terminalInventory(path: string) {
+  const firstTab = { id: "t1", title: "Tests", tabId, revision, status: "idle" };
+  const secondTab = { ...firstTab, id: "t2", title: "Build", tabId: "tt_" + "2".repeat(32) };
+  if (path === "/vm/source/api/terminal/herdr/managed") {
+    return Response.json({ computers: [{ machineId: "dest", name: "Build Preview", runtimeSlot: "pr-57", workspaceId }], partial: false });
+  }
+  if (path === "/vm/source/api/terminal/herdr/managed?machine=dest") {
+    return Response.json({ available: true, status: "ready", sessions: [firstTab, secondTab] });
+  }
+}
+
+async function startManagedAttachmentMessage() {
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "/terminal-control" } });
+  fireEvent.click(await screen.findByRole("option", { name: /\/terminal-control/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Tests (t1)" }));
+  fireEvent.change(editor, { target: { value: "Run these checks" } });
+  fireEvent.change(screen.getByLabelText("Attach files", { selector: "input" }), {
+    target: { files: [new File(["test instructions"], "instructions.txt", { type: "text/plain" })] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  return editor;
+}
+
+it("does not restore or replay a terminal message with ambiguous admission", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn<Parameters<typeof ManagedTerminalChatInput>[0]["onSubmit"]>((_text, _files, options) => {
+    options?.onPrepared?.(options);
+    options?.onShown?.();
+    options?.onAdmissionUnconfirmed?.();
+    return Promise.resolve(false);
+  });
+  render(<Harness submit={submit} attachments />);
+  await startManagedAttachmentMessage();
+  await screen.findByText("Send status unconfirmed: Run these checks");
+  expect(screen.queryByRole("button", { name: "Restore draft" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry message" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])("restores a rejected terminal draft and attaches it once in the same Chat and worktree (replaced file=%s)", async replaced => {
+  vi.stubGlobal("crypto", webcrypto);
+  const base = worktreeDiscovery();
+  const { chat, projectId } = base.record;
+  const chatId = chat.id;
+  const scope = { ...source, chatId };
+  const transfers: Array<{ method?: string; path: string }> = [];
+  const requests: CanonicalCreateChatTurnRequest[] = [];
+  let detail = base;
+  stubLegacyChatFetch(async (path: string, init?: RequestInit) => {
+    const inventory = terminalInventory(path);
+    if (inventory) return inventory;
+    if (path.includes("/events?")) return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    if (path.includes("/api/chats?")) return Response.json({ items: [detail.record] });
+    if (path.includes("/api/files/blob?")) {
+      const filePath = new URL(path, "https://fixture.invalid").searchParams.get("path")!;
+      transfers.push({ method: init?.method, path: filePath });
+      return Response.json({ ok: true, path: filePath, size: 17, deleted: true });
+    }
+    if (path.includes(`/api/chats/${chatId}/turns?`) && init?.method === "POST") {
+      const input: CanonicalCreateChatTurnRequest = JSON.parse(String(init.body));
+      requests.push(input);
+      if (requests.length === 1) return Response.json({ error: { code: "conflict" } }, { status: 409 });
+      const seq = detail.record.chat.messageCount + 1;
+      const message = { ...detail.messages[0]!, id: "msg_recovered", seq, turnId: "cturn_recovered", parts: input.parts };
+      const turn = { ...detail.turns[0]!, id: message.turnId, inputMessageId: message.id, baseMessageSeq: seq - 1,
+        clientRequestId: input.clientRequestId };
+      const run = { ...detail.runs[0]!, id: "run_recovered", turnId: turn.id, executionRoot: input.executionRoot };
+      const record = { ...detail.record, chat: { ...detail.record.chat, revision: detail.record.chat.revision + 1, messageCount: seq } };
+      detail = { ...detail, record, messages: [...detail.messages, message], turns: [...detail.turns, turn], runs: [...detail.runs, run] };
+      return Response.json({ record, message, turn, run, admission: "accepted" });
+    }
+    if (path.includes(`/api/chats/${chatId}?`)) return Response.json(detail);
+    throw new Error("Unexpected managed terminal recovery fixture request");
+  });
+  function RecoveryHarness() {
+    const state = useCanonicalChatState();
+    const composer = useChatComposerDraft(chatId, "owner");
+    return <ManagedTerminalChatInput composer={composer} scope={state.sessionId ?? ""}
+      managedTerminalScope={state.terminalControlWorktreeId ? scope : undefined} isCurrentAuthority={() => true}
+      matrixGatewayUrl="/vm/source" permissionMode="full_access" connected busy={false} attachmentsEnabled
+      onSubmit={(text, files, options) => {
+        if (!options) return Promise.resolve(false);
+        const { onPrepared, onShown, onAdmissionUnconfirmed, onAccepted, retrySubmission, ...fields } = options;
+        const submission = retrySubmission ?? { ...fields, instanceId: "codex_fixture", model: "gpt-5.6-sol", interactionMode: "default" };
+        onPrepared?.(submission);
+        return state.submitMessage(text, files, { ...submission, onShown, onAdmissionUnconfirmed, onAccepted });
+      }} />;
+  }
+  render(<RecoveryHarness />);
+  const editor = await startManagedAttachmentMessage();
+
+  const restore = await screen.findByRole("button", { name: "Restore draft" });
+  expect(transfers.map(transfer => transfer.method)).toEqual(["PUT", "DELETE"]);
+  expect(transfers[1]?.path).toBe(transfers[0]?.path);
+  fireEvent.change(editor, { target: { value: "Keep my newer draft" } });
+  expect(restore).toHaveProperty("disabled", true);
+  fireEvent.change(editor, { target: { value: "" } });
+  fireEvent.click(restore);
+  expect(editor).toHaveProperty("value", "Run these checks");
+  expect(screen.getByText("instructions.txt")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(requests).toHaveLength(1);
+  expect(transfers).toHaveLength(2);
+  if (replaced) {
+    fireEvent.click(screen.getByRole("button", { name: "Remove instructions.txt" }));
+    fireEvent.change(screen.getByLabelText("Attach files", { selector: "input" }), {
+      target: { files: [new File(["test instructions"], "instructions.txt", { type: "text/plain" })] },
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Choose terminal" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build (t2)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(transfers.map(transfer => transfer.method)).toEqual(["PUT", "DELETE", "PUT"]);
+  expect(transfers[2]?.path === transfers[0]?.path).toBe(!replaced);
+  expect(requests[0]?.clientRequestId).not.toBe(requests[1]?.clientRequestId);
+  const worktreeRoot = { kind: "worktree", projectId, worktreeId: scope.worktreeId };
+  expect(requests.map(request => request.executionRoot)).toEqual([worktreeRoot, worktreeRoot]);
+  expect(requests[1]?.parts).toEqual([
+    { type: "text", text: "Run these checks" },
+    { type: "invocation_reference", invocation: { kind: "command", descriptorId: "terminal-control", invocation: "/terminal-control" } },
+    { type: "resource_reference", resource: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), label: "Build", revision } },
+    expect.objectContaining({ type: "attachment_reference", label: "instructions.txt", ownerReference: transfers[2]!.path }),
+  ]);
+  expect(detail.record.chat.id).toBe(chatId);
 });
 
 it("pins the actual Web Chat worktree and fences busy, shared, and stale submissions", () => {
