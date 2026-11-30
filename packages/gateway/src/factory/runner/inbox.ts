@@ -29,6 +29,7 @@ export function inboxEntry(row: InboxRow): InboxEntry {
 }
 
 export interface FactoryInbox {
+  /** Record a dispatch once; a fresh one queues its `accepted` event in the same transaction. */
   receive(message: InboxMessage, origin: { slot: string }): Promise<{ fresh: boolean; row: InboxRow }>;
   get(stageRunId: string): Promise<InboxEntry | undefined>;
   transition(stageRunId: string, from: readonly InboxStatus[], patch: { status?: InboxStatus; terminalRef?: string | null }): Promise<boolean>;
@@ -102,10 +103,7 @@ export function createFactoryInbox(options: {
 
   function flush(): Promise<void> {
     if (closed) return Promise.resolve();
-    if (flushing) {
-      again = true;
-      return flushing;
-    }
+    if (flushing) { again = true; return flushing; }
     flushing = (async () => {
       do {
         again = false;
@@ -133,8 +131,14 @@ export function createFactoryInbox(options: {
 
   return {
     async receive(message, origin) {
-      const { row, fresh } = await options.store.inboxInsert(message.stageRunId, message.type === "respond.dispatch" ? "respond" : "stage", { message, origin } satisfies InboxEntry);
-      return { row, fresh };
+      // A row without its event would turn every retry into a duplicate that never starts.
+      const received = await options.store.transaction(async (store) => {
+        const inserted = await store.inboxInsert(message.stageRunId, message.type === "respond.dispatch" ? "respond" : "stage", { message, origin } satisfies InboxEntry);
+        if (inserted.fresh) await append(store, message.stageRunId, { kind: "accepted" });
+        return inserted;
+      });
+      if (received.fresh) void flush();
+      return received;
     },
     async get(stageRunId) {
       const row = await options.store.inboxGet(stageRunId);

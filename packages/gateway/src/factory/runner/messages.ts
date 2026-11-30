@@ -49,22 +49,18 @@ export function createStageMessageQueue(options: {
   let draining: Promise<void> | null = null;
   let retry: { cancel(): void } | null = null;
   let failedOnce = false;
+  let typedParts = 0;
   let queuedNotice = false;
   let closed = false;
 
   function remember(id: string): void {
     seen.add(id);
-    while (seen.size > MAX_SEEN) {
-      const oldest = seen.values().next().value;
-      if (oldest === undefined) break;
-      seen.delete(oldest);
-    }
+    while (seen.size > MAX_SEEN) seen.delete(seen.values().next().value!);
   }
 
   async function drainOnce(): Promise<void> {
     while (queue.length > 0 && !closed) {
-      // One delivery's worth of messages, in order.
-      const [text] = messageDeliveries(queue, maxChars);
+      // One delivery's worth of messages in order, or every part of one long message.
       let count = 0;
       for (let length = 1; length <= queue.length; length += 1) {
         if (messageDeliveries(queue.slice(0, length), maxChars).length > 1) break;
@@ -72,8 +68,10 @@ export function createStageMessageQueue(options: {
       }
       count = Math.max(count, 1);
       const batch = queue.slice(0, count);
+      const parts = messageDeliveries(batch, maxChars);
       try {
-        await options.terminal.send(options.ref, text!);
+        // A refused part is retried from that part, so earlier parts are never typed twice.
+        for (; typedParts < parts.length; typedParts += 1) await options.terminal.send(options.ref, parts[typedParts]!);
       } catch (error: unknown) {
         if (error instanceof TerminalAgentVerbError && ["blocked", "cancelled", "not_found", "invalid_request"].includes(error.code)) {
           // Definitely not typed: retry once after 2 minutes, then wait for the next idle moment.
@@ -88,10 +86,10 @@ export function createStageMessageQueue(options: {
         }
         // It may have arrived: drop it rather than ever typing it twice.
         log(`message send outcome unknown: ${error instanceof Error ? error.name : "unknown"}`);
-        queue.splice(0, count);
+        queue.splice(0, count); typedParts = 0;
         continue;
       }
-      queue.splice(0, count);
+      queue.splice(0, count); typedParts = 0;
       failedOnce = false;
       queuedNotice = false;
       options.onTyped?.(batch);
@@ -112,7 +110,7 @@ export function createStageMessageQueue(options: {
         remember(message.messageId);
         if (queue.length >= MAX_PENDING) {
           log("stage message queue is full; dropping the oldest");
-          queue.shift();
+          queue.shift(); typedParts = 0;
         }
         queue.push(message);
         added += 1;
