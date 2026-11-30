@@ -17,6 +17,8 @@ interface MatrixOSDb {
 interface MatrixOS {
   db?: MatrixOSDb;
   whiteboardDrafts?: import("@matrix-os/contracts/whiteboard-drafts").WhiteboardDraftApi;
+  sharedWhiteboard?: boolean;
+  shareWhiteboard?(boardId: string): void;
   theme?: Record<string, string>;
   app?: { name: string };
   readData?(key: string): Promise<unknown>;

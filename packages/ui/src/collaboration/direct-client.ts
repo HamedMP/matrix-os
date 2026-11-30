@@ -66,7 +66,7 @@ const IssuedOwnerRuntimeTicketSchema = z.object({
 export type CollaborationDirectErrorCode =
   | "upgrade_required" | "host_offline" | "unauthenticated" | "denied" | "unavailable" | "not_found" | "invalid_request" | "invalid_response"
   /** ENG-579: a write to an app shared view-only; the session and access remain intact. */
-  | "read_only";
+  | "read_only" | "conflict";
 
 /** Safe, generic client error: never carries provider, host or path detail. */
 export class CollaborationDirectError extends Error {
@@ -459,8 +459,13 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     const challenged = isPlatformChallenge(response, connected.origin);
     if (challenged) initial.state = "unauthenticated";
     else if (initial.state === "unauthenticated") initial.state = "connected";
-    if (response.status === 403 && !challenged && await isReadOnlyRefusal(response)) {
+    if (response.status === 403 && !challenged && await hasRefusalCode(response, "read_only")) {
       throw new CollaborationDirectError("read_only", "This app is view-only");
+    }
+    if (response.status === 409 && !challenged && method === "POST"
+      && path === `/api/collaboration/scopes/${scopeId}/whiteboard/edits`
+      && await hasRefusalCode(response, "conflict")) {
+      throw new CollaborationDirectError("conflict", "Whiteboard state changed");
     }
     throwForStatus(response.status, challenged);
     if (response.status === 204) {
@@ -607,10 +612,10 @@ async function guardedFetch(fetchImpl: typeof fetch, url: string, init: RequestI
 const MAX_REFUSAL_BODY_BYTES = 512;
 
 /**
- * Reads at most 512 bytes of a home's 403 body (the caller throws on 403 either way, so the body is
- * consumed here, never cloned); only the exact `read_only` code is distinguished.
+ * Reads at most 512 bytes of a home refusal, which the caller will throw for either way.
+ * Only the exact expected code is distinguished.
  */
-async function isReadOnlyRefusal(response: Response): Promise<boolean> {
+async function hasRefusalCode(response: Response, expected: "read_only" | "conflict"): Promise<boolean> {
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (!response.body || !response.headers.get("content-type")?.startsWith("application/json")
     || !Number.isFinite(declared) || declared > MAX_REFUSAL_BODY_BYTES) {
@@ -632,7 +637,7 @@ async function isReadOnlyRefusal(response: Response): Promise<boolean> {
       size += next.value.byteLength;
     }
     const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))) as unknown;
-    return typeof body === "object" && body !== null && (body as { code?: unknown }).code === "read_only";
+    return typeof body === "object" && body !== null && (body as { code?: unknown }).code === expected;
   } catch (error: unknown) {
     if (!(error instanceof SyntaxError)) {
       console.warn("[collaboration-direct] refusal body unreadable", error instanceof Error ? error.name : "UnknownError");

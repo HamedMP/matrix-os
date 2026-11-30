@@ -20,6 +20,7 @@ export const CollaborativeAppThumbnailSchema = z.object({
 }).strict();
 
 export const COLLABORATION_HTTP_BODY_LIMIT = 96 * 1024;
+export const WHITEBOARD_SHARED_SAVE_TIMEOUT_MS = 120_000;
 export const COLLABORATION_MESSAGE_BYTE_LIMIT = 64 * 1024;
 export const COLLABORATION_PAGE_LIMIT = 100;
 export const COLLABORATION_TERMINAL_INPUT_BYTE_LIMIT = 32 * 1024;

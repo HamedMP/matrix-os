@@ -3,6 +3,7 @@
 import { RemoteBrowserView } from "./RemoteBrowserView";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
+import { WhiteboardShareDialog } from "./WhiteboardShareDialog";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
@@ -54,6 +55,7 @@ import {
 const GATEWAY_URL = getGatewayUrl();
 const SESSION_REFRESH_DEBOUNCE_MS = 2000;
 const BRIDGE_FETCH_TIMEOUT_MS = 10_000;
+const WhiteboardShareMessage = z.strictObject({ type: z.literal("os:whiteboard-share"), boardId: z.uuid() });
 const OwnerCollaborationRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("query"), action: z.unknown() }).strict(),
   z.object({ kind: z.literal("mutate"), action: z.unknown(), expectedRevision: z.string() }).strict(),
@@ -63,6 +65,10 @@ const OwnerCollaborationRequestSchema = z.discriminatedUnion("kind", [
 interface AppViewerProps {
   path: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
+  sharedWhiteboard?: {
+    query(input: unknown, signal: AbortSignal): Promise<unknown>;
+    subscribe(refresh: () => void): () => void;
+  };
   active?: boolean;
   sessionId?: string;
   onOpenApp?: (name: string, path: string) => void;
@@ -101,6 +107,28 @@ async function handleBridgeFetch(appName: string, payload: unknown, port: Messag
   } catch (err: unknown) {
     console.warn("[app-viewer] bridge fetch unavailable", err instanceof Error ? err.name : "UnknownError");
     if (!signal.aborted) port.postMessage({ ok: false, error: "App request unavailable" });
+  } finally {
+    port.close();
+  }
+}
+
+async function handleSharedWhiteboardFetch(
+  shared: NonNullable<AppViewerProps["sharedWhiteboard"]>,
+  appName: string,
+  payload: unknown,
+  port: MessagePort,
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    const request = prepareBridgeFetchRequest(appName, payload);
+    if (appName !== "whiteboard" || request.url !== "/api/bridge/query" || typeof request.init.body !== "string") {
+      throw new Error("Shared Whiteboard operation unavailable");
+    }
+    const body = await shared.query(JSON.parse(request.init.body), signal);
+    if (!signal.aborted) port.postMessage({ ok: true, body });
+  } catch (error: unknown) {
+    console.warn("[whiteboard] scoped query unavailable", error instanceof Error ? error.name : "UnknownError");
+    if (!signal.aborted) port.postMessage({ ok: false });
   } finally {
     port.close();
   }
@@ -225,17 +253,20 @@ function SharedAppWebViewer({ target }: { target: CollaborativeAppDirectoryItem 
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component -- Legacy app-viewer orchestration remains one surface, while collaboration policy and transport are extracted into focused modules; this change only wires those bounded adapters.
-function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false }: AppViewerProps) {
+function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false, sharedWhiteboard }: AppViewerProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
+  const organization = useCollaborationOrganization();
+  const [shareBoardId, setShareBoardId] = useState<string | null>(null);
   const ownerParticipant = useOwnerCollaborationParticipant();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
   const appName = appIdentityFromPath(path);
   const actorId = ownerParticipant?.actorId;
   const slug = extractSlug(path);
+  const canShareWhiteboard = slug === "whiteboard" && !sharedWhiteboard && organization.status === "member";
   const notifyOwnerCollaborationChanged = useCallback(() => {
     try {
       iframeRef.current?.contentWindow?.postMessage({ type: "os:collaboration-change" }, "*");
@@ -376,7 +407,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (pending.size >= 32) { port.postMessage({ ok: false, error: "App request unavailable" }); port.close(); return; }
         const controller = new AbortController();
         pending.set(port, controller);
-        if (data.payload?.url === WHITEBOARD_DRAFT_PATH && appName === "whiteboard") {
+        if (sharedWhiteboard) {
+          void handleSharedWhiteboardFetch(sharedWhiteboard, appName, data.payload, port, controller.signal)
+            .finally(() => pending.delete(port));
+        } else if (data.payload?.url === WHITEBOARD_DRAFT_PATH && appName === "whiteboard") {
           void (async () => {
             try {
               const scope = whiteboardDraftScope(actorId, getGatewayUrl());
@@ -395,6 +429,13 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         } else {
           void handleBridgeFetch(appName, data.payload, port, controller.signal).finally(() => pending.delete(port));
         }
+        return;
+      }
+      if (sharedWhiteboard) return;
+      if (canShareWhiteboard && data?.type === "os:whiteboard-share" && event.source === iframeRef.current?.contentWindow
+        && (event.origin === window.location.origin || event.origin === "null")) {
+        const message = WhiteboardShareMessage.safeParse(data);
+        if (message.success) setShareBoardId(message.data.boardId);
         return;
       }
       if (
@@ -427,10 +468,13 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       for (const controller of launches) controller.abort();
       launches.clear();
     };
-  }, [send, sessionId, onOpenApp, appName, actorId, path, refreshKey]);
+  }, [send, sessionId, onOpenApp, appName, actorId, path, refreshKey, sharedWhiteboard, canShareWhiteboard]);
 
   // Forward data:change events to iframe for auto-update
   useEffect(() => {
+    if (sharedWhiteboard) return sharedWhiteboard.subscribe(() => {
+      iframeRef.current?.contentWindow?.postMessage({ type: "os:data-change", payload: { app: "whiteboard", key: "scenes" } }, "*");
+    });
     return subscribe((msg) => {
       if (msg.type === "data:change") {
         const iframe = iframeRef.current;
@@ -452,7 +496,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         }
       }
     });
-  }, [subscribe, appName]);
+  }, [subscribe, appName, sharedWhiteboard]);
 
   const [sessionReady, setSessionReady] = useState(!slug);
   const lastRefreshAtRef = useRef(0);
@@ -514,6 +558,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            Boolean(sharedWhiteboard), canShareWhiteboard,
           ));
         }
       })
@@ -526,7 +571,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => {
       cancelled = true;
     };
-  }, [slug, sessionReady, appName, ownerParticipant, refreshKey]);
+  }, [slug, sessionReady, appName, ownerParticipant, refreshKey, sharedWhiteboard, canShareWhiteboard]);
 
   // Cookie-expiry recovery: listen for matrix-os:session-expired from the
   // gateway's 401 interstitial HTML. Bumping refreshKey remounts the iframe
@@ -577,6 +622,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   return (
     <div className="relative isolate flex h-full w-full flex-col overflow-hidden">
+      {canShareWhiteboard && browserOrigin && organization.organizationId && shareBoardId && <WhiteboardShareDialog
+        key={`${organization.organizationId}/${shareBoardId}`} boardId={shareBoardId} organizationId={organization.organizationId}
+        origin={browserOrigin} onClose={() => setShareBoardId(null)} />}
       {inlineShareControls && slug && isShareableAppSlug(slug) ? <OwnerCollaborativeAppSharingControls appId={slug} buildEpoch={refreshKey} onShareChanged={async () => {
         const participant = await ownerCollaborationRef.current?.refreshShare() ?? ownerParticipant;
         try {

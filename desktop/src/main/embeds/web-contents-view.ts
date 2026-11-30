@@ -13,6 +13,7 @@ import { isAppGalleryIdentity, isAppGalleryInventoryIdentity } from "@matrix-os/
 import { NATIVE_APP_GALLERY_BRIDGE_ARG, NATIVE_APP_INTEGRATIONS_BRIDGE_ARG, NATIVE_APP_ACTIVITY_BRIDGE_ARG, NATIVE_APP_BROWSER_BRIDGE_ARG, isNativeAppActivityIdentity } from "../../shared/native-app-gateway";
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import { createBrowserProductLifecycle } from "./browser-product-lifecycle";
+import { registerAppPermissions } from "./app-permissions";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 
 const MAX_PUBLIC_BROWSER_ORIGINS = 64;
@@ -221,14 +222,10 @@ export function createWebContentsView(options: {
       return false;
     }
   };
-  if (options.appBridge || options.sharedAppAuth || options.denyPermissions) {
-    // App views receive only the explicit typed bridge. Browser capabilities
-    // that could escape that permission model are denied by default.
-    contents.session.setPermissionCheckHandler(() => false);
-    contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false);
-    });
-  }
+  const clipboardOrigins = options.appBridge?.appIdentity === "whiteboard" && options.appBridge.routeSlug === "whiteboard"
+    ? options.allowedOrigins : null;
+  const releaseAppPermissions = options.appBridge || options.sharedAppAuth || options.denyPermissions
+    ? registerAppPermissions(contents, clipboardOrigins) : null;
   if (options.appBridge) {
     options.appBridge.register(
       contents.id,
@@ -354,6 +351,7 @@ export function createWebContentsView(options: {
     },
     destroy() {
       product?.close();
+      releaseAppPermissions?.();
       revokeViewerTransport?.();
       options.appBridge?.unregister(contents.id);
       if (sharedAppAuth) contents.session.webRequest.onBeforeSendHeaders(null);

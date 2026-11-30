@@ -85,8 +85,12 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  sharedWhiteboard = false,
+  canShareWhiteboard = false,
 ): string {
   const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
+    + (sharedWhiteboard ? `\n;window.MatrixOS.sharedWhiteboard = true;\n` : "")
+    + (canShareWhiteboard ? `\n;window.MatrixOS.shareWhiteboard = function(boardId) { window.parent.postMessage({type:"os:whiteboard-share",boardId:boardId}, "*"); };\n` : "")
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
   const escapedBaseHref = baseHref.replace(/"/g, "&quot;");
   const injection = [

@@ -31,6 +31,7 @@ export interface BoardSession {
   initialData: ExcalidrawInitialDataState;
   revision: string | null;
   persistedAssets: ReadonlySet<string>;
+  canEdit?: boolean;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -77,7 +78,7 @@ export async function loadBoard(db: Database, id: string): Promise<BoardSession>
   const elements = doc.version === 2
     ? restoreElements(Array.isArray(doc.elements) ? doc.elements : [], null, { repairBindings: true })
     : restoreElements(legacyElements(doc) as unknown as Parameters<typeof restoreElements>[0], null, { repairBindings: true });
-  const files: BinaryFiles = {};
+  const files: BinaryFiles = Object.create(null);
   const ids = imageIds(elements);
   if (ids.length > MAX_BOARD_FILES) throw new Error("This board has too many images");
   for (let index = 0; index < ids.length; index += FILE_PAGE_SIZE) {
@@ -95,6 +96,7 @@ export async function loadBoard(db: Database, id: string): Promise<BoardSession>
   const token = object(row.revision).token;
   return {
     id, revision: typeof token === "string" ? token : null,
+    ...(typeof row.canEdit === "boolean" ? { canEdit: row.canEdit } : {}),
     initialData: {
       elements, files, scrollToContent: true,
       appState: { viewBackgroundColor: typeof doc.background === "string" ? doc.background : "#ffffff" },

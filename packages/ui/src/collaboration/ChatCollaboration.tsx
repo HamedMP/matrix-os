@@ -58,6 +58,7 @@ export function ChatCollaboration({
   openTerminal = () => undefined,
   openProject = () => undefined,
   openApp = () => undefined,
+  openWhiteboard,
   onChatMetadata,
   headerContainer,
   layers,
@@ -73,6 +74,7 @@ export function ChatCollaboration({
   openTerminal?: (scopeId: string) => void;
   openProject?: (scopeId: string) => void;
   openApp?: (scopeId: string, target: CollaborativeAppDirectoryItem) => void;
+  openWhiteboard?: (scopeId: string) => void;
   onChatMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
   headerContainer?: HTMLElement | null;
   layers?: CollaborationOverlayLayers;
@@ -81,7 +83,7 @@ export function ChatCollaboration({
 }) {
   if (view.kind === "home") {
     return <CollaborationHome api={api} openInvitation={openInvitation} openChat={openChat}
-      openTerminal={openTerminal} openProject={openProject} openApp={openApp} hideAcceptedProjects={hideAcceptedProjects} />;
+      openTerminal={openTerminal} openProject={openProject} openApp={openApp} openWhiteboard={openWhiteboard} hideAcceptedProjects={hideAcceptedProjects} />;
   }
   if (view.kind === "invitation") {
     return <InvitationView api={api} invitationId={view.invitationId} openChat={openChat}
@@ -154,13 +156,14 @@ async function findSharedApp(api: CollaborationApi, scopeId: string): Promise<Co
   ));
 }
 
-function CollaborationHome({ api, openInvitation, openChat, openTerminal, openProject, openApp, hideAcceptedProjects }: {
+function CollaborationHome({ api, openInvitation, openChat, openTerminal, openProject, openApp, openWhiteboard, hideAcceptedProjects }: {
   api: CollaborationApi;
   openInvitation: (invitationId: string) => void;
   openChat: (scopeId: string, chatId?: string, title?: string) => void;
   openTerminal: (scopeId: string) => void;
   openProject: (scopeId: string) => void;
   openApp: (scopeId: string, target: CollaborativeAppDirectoryItem) => void;
+  openWhiteboard?: (scopeId: string) => void;
   hideAcceptedProjects: boolean;
 }) {
   const [items, setItems] = useState<DiscoveryItem[]>([]);
@@ -174,8 +177,8 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
   const [invitationError, setInvitationError] = useState(false);
   const [organizationPending, setOrganizationPending] = useState<string | null>(null);
   const [organizationError, setOrganizationError] = useState<string | null>(null);
-  const visibleItems = useMemo(() => items.filter((item) => item.kind !== "app"
-    && (!hideAcceptedProjects || !isAcceptedProjectOwnedByRail(item))), [hideAcceptedProjects, items]);
+  const visibleItems = useMemo(() => items.filter((item) => item.kind !== "app" && (item.kind !== "whiteboard" || openWhiteboard)
+    && (!hideAcceptedProjects || !isAcceptedProjectOwnedByRail(item))), [hideAcceptedProjects, items, openWhiteboard]);
   useEffect(() => {
     let active = true;
     void Promise.all([api.get("/api/collaboration/inbox"), api.get("/api/collaboration/shared")])
@@ -266,6 +269,7 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
       notifyCollaborationDiscoveryChanged();
       if (item.kind === "terminal") openTerminal(item.scopeId);
       else if (item.kind === "project") openProject(item.scopeId);
+      else if (item.kind === "whiteboard") openWhiteboard?.(item.scopeId);
       else openChat(item.scopeId);
     } catch (failure: unknown) {
       console.warn("[chat-collaboration] organization share open failed", failure instanceof Error ? failure.name : "UnknownError");
@@ -305,6 +309,11 @@ function CollaborationHome({ api, openInvitation, openChat, openTerminal, openPr
           </div>
           <button type="button" className={buttonClass} disabled={organizationPending !== null}
             onClick={() => void openOrganizationShare(item)}>{organizationPending === item.scopeId ? "Opening…" : "Open"}</button>
+        </article>
+        : item.kind === "whiteboard" && item.status === "accepted"
+        ? <article key={`scope:${item.scopeId}`} className="flex items-center justify-between gap-4 rounded-2xl border p-4">
+          <p className="font-medium">Shared Whiteboard</p>
+          <button type="button" className={buttonClass} onClick={() => openWhiteboard?.(item.scopeId)}>Open Whiteboard</button>
         </article>
         : !item.resource
         ? <article key={discoveryKey(item)} className="flex flex-wrap items-center gap-4 rounded-2xl border p-4">

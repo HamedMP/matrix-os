@@ -17,15 +17,25 @@ import { APP_IFRAME_SANDBOX, appIframePermissions, injectBridgeIntoAppHtml } fro
 
 const origin = "https://whiteboard-fixture.test";
 const prefix = "/vm/fixture/apps/whiteboard/";
+const sharedScope = "242c2b1e-b774-4105-a644-cc03a16aa7fa";
+const sharedFixturePrefix = `/scoped-fixture/api/collaboration/scopes/${sharedScope}/whiteboard`;
 const runtime = { handle: "fixture", runtimeSlot: "primary", platformSecret: "whiteboard-test-fixture-only" } as const;
 const contentTypes: Record<string, string> = {
   ".js": "application/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png",
 };
 
-function hostPage(app: string): string {
+function hostPage(app: string, shared = false): string {
   const srcDoc = app.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
   return `<!doctype html><style>body{margin:0}iframe{width:100vw;height:100vh;border:0}</style><script type="module">
     import { requestWhiteboardDraft, whiteboardDraftScope } from "/device-draft-store.js";
+    import { createSharedWhiteboardQuery } from "/shared-whiteboard-query.js";
+    const sharedQuery = ${shared} ? createSharedWhiteboardQuery(${JSON.stringify(sharedScope)}, {
+      request: async (scopeId, method, path, body) => {
+        const response = await fetch("/scoped-fixture" + path, { method, body: body ? JSON.stringify(body) : undefined });
+        if (!response.ok) throw new Error("Fixture scope unavailable");
+        return response.json();
+      },
+    }) : null;
     const scope = whiteboardDraftScope("user_whiteboard_fixture", location.origin + "/vm/fixture");
     const draftRequest = (input) => requestWhiteboardDraft(indexedDB, scope, input);
     window.requestFixtureWhiteboardDraft = draftRequest;
@@ -35,6 +45,11 @@ function hostPage(app: string): string {
       const {url,init} = event.data.payload;
       if (url !== "/api/bridge/query" && url !== "/api/bridge/whiteboard-drafts") return;
       try {
+        if (sharedQuery) {
+          if (url !== "/api/bridge/query") { port.postMessage({ok:false}); return; }
+          port.postMessage({ok:true, body:await sharedQuery(JSON.parse(init.body), new AbortController().signal)});
+          return;
+        }
         if (url === "/api/bridge/whiteboard-drafts") {
           port.postMessage({ok:true, body:await draftRequest(JSON.parse(init.body))});
           return;
@@ -69,6 +84,11 @@ it("recovers an offline screenshot from device storage and round-trips it throug
     });
     const storeChunk = (bundledStore as Rollup.RollupOutput[])[0].output[0];
     if (storeChunk.type !== "chunk") throw new Error("Device draft fixture did not build");
+    const bundledSharedQuery = await build({ configFile: false, logLevel: "silent", build: {
+      write: false, lib: { entry: resolve("shell/src/lib/whiteboard-shared-query.ts"), formats: ["es"] },
+    } });
+    const sharedQueryChunk = (bundledSharedQuery as Rollup.RollupOutput[])[0].output[0];
+    if (sharedQueryChunk.type !== "chunk") throw new Error("Shared Whiteboard bridge did not build");
     await db.bootstrap();
     const registry = createAppRegistry(db, kysely);
     const manifest = JSON.parse(await readFile("home/apps/whiteboard/matrix.json", "utf8"));
@@ -94,16 +114,35 @@ it("recovers an offline screenshot from device storage and round-trips it throug
       ...runtime, upstream: new Response(index),
       responseHeaders: new Headers({ "content-type": "text/html" }), path: "/apps/whiteboard/",
     });
-    const host = hostPage(injectBridgeIntoAppHtml(await signed.text(), "whiteboard", {}, origin + prefix));
+    const html = await signed.text();
+    const host = hostPage(injectBridgeIntoAppHtml(html, "whiteboard", {}, origin + prefix));
+    const sharedHost = hostPage(injectBridgeIntoAppHtml(html, "whiteboard", {}, origin + prefix, undefined, undefined, true), true);
 
     const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1320, height: 860 } });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     let gatewayCanSave = false;
+    let sharedBoardId: string | undefined;
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (url.pathname === "/host") return route.fulfill({ contentType: "text/html", body: host });
+      if (url.pathname === "/shared-host") return route.fulfill({ contentType: "text/html", body: sharedHost });
       if (url.pathname === "/device-draft-store.js") return route.fulfill({ contentType: "application/javascript", body: storeChunk.code });
+      if (url.pathname === "/shared-whiteboard-query.js") return route.fulfill({ contentType: "application/javascript", body: sharedQueryChunk.code });
+      if (url.pathname.startsWith(sharedFixturePrefix)) {
+        if (!sharedBoardId || route.request().method() !== "GET") return route.fulfill({ status: 403 });
+        const board = await engine.findOne("whiteboard", "scenes", sharedBoardId);
+        if (!board) return route.fulfill({ status: 404 });
+        const revision = (board.revision as { token: string }).token;
+        if (url.pathname === sharedFixturePrefix) return route.fulfill({ json: {
+          id: board.id, name: board.name, doc: board.doc, revision, canEdit: false,
+        } });
+        if (url.searchParams.get("revision") !== revision) return route.fulfill({ status: 409 });
+        const [asset] = await engine.find("whiteboard", "assets", { filter: {
+          board_id: sharedBoardId, file_id: url.pathname.slice(`${sharedFixturePrefix}/assets/`.length),
+        } });
+        return asset ? route.fulfill({ json: { dataUrl: asset.data_url } }) : route.fulfill({ status: 404 });
+      }
       if (url.pathname === "/api/bridge/query") {
         const request = prepareAppBridgeFetch("whiteboard", url.pathname, {
           method: route.request().method(), body: route.request().postData(),
@@ -253,6 +292,17 @@ it("recovers an offline screenshot from device storage and round-trips it throug
       const clipboard = await navigator.clipboard.read();
       return clipboard.some((item) => item.types.includes("image/png"));
     })).toBe(true);
+    sharedBoardId = copy.id as string;
+    await page.goto(origin + "/shared-host");
+    await frame.getByText("View only", { exact: true }).waitFor();
+    await expect(frame.getByRole("button", { name: "Insert image" }).count()).resolves.toBe(0);
+    await frame.getByText("Roundtrip", { exact: true }).waitFor();
+    const visibleImage = await frame.locator("canvas.excalidraw__canvas.static").evaluate((node) => {
+      const drawing = node as HTMLCanvasElement;
+      const pixels = drawing.getContext("2d")!.getImageData(0, 0, drawing.width, drawing.height).data;
+      return pixels.some((red, offset) => offset % 4 === 0 && red === 216 && pixels[offset + 1] === 48 && pixels[offset + 2] === 98);
+    });
+    expect(visibleImage).toBe(true);
   } finally {
     await browser?.close();
     await db.destroy();

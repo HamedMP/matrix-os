@@ -15,11 +15,12 @@ const BoardWorkspace = lazy(async () => {
 });
 
 const db = window.MatrixOS?.db;
+const shared = window.MatrixOS?.sharedWhiteboard === true;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Suspense fallback={<p className="wb-studio__empty">Opening Whiteboard…</p>}>
-      {db?.saveWhiteboardScene ? <BoardWorkspace db={db} draftApi={window.MatrixOS?.whiteboardDrafts} /> : <App />}
+      {db?.saveWhiteboardScene ? <BoardWorkspace db={db} draftApi={shared ? undefined : window.MatrixOS?.whiteboardDrafts} shared={shared} /> : <App />}
     </Suspense>
   </StrictMode>,
 );

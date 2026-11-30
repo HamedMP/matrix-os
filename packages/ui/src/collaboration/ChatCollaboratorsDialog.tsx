@@ -42,6 +42,7 @@ export interface CollaborationApi {
 const buttonClass = "rounded-lg border px-3 py-2 text-sm transition-colors hover:enabled:bg-[var(--bg-hover)] disabled:opacity-50";
 
 function accessCoverage(kind: Scope["kind"], resourceLabel: string): string {
+  if (kind === "whiteboard") return "Access covers this board and the images on it.";
   if (kind === "project") {
     return "Every active organization member can work in this whole project and its future project-owned contents. External references and unrelated resources stay outside the share.";
   }
@@ -53,6 +54,7 @@ function accessCoverage(kind: Scope["kind"], resourceLabel: string): string {
 }
 
 function presetMeaning(kind: Scope["kind"]): string {
+  if (kind === "whiteboard") return "Viewers can open the board. Editors can make changes to the board.";
   if (kind === "terminal") return "Viewers watch only. Editors may request input control. Owners may take over control.";
   if (kind === "file" || kind === "folder" || kind === "app") return "Viewers can read this resource. Editors may make changes within its exact scope.";
   if (kind === "project") return "Editors can work across shared project contents. Viewers have read-only access. Owners manage membership and AI approvals.";

@@ -101,6 +101,7 @@ function ShellChatCollaborationContent({
         onOpenChat?.(scopeId);
       }}
       openTerminal={(scopeId) => router.push(`/shared/terminal/${encodeURIComponent(scopeId)}`)}
+      openWhiteboard={(scopeId) => router.push(`/shared/whiteboard/${encodeURIComponent(scopeId)}`)}
       openProject={(scopeId) => {
         onOpenProject?.(scopeId);
       }}
