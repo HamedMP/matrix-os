@@ -150,7 +150,8 @@ export interface KpiTile { id: string; label: string; value: string | null; deta
 
 export function kpiTiles(metrics: FactoryMetrics | null): KpiTile[] {
   const window = metrics?.windowDays ?? 7;
-  const cost = metrics?.costPerMergedPr.find((entry) => entry.basis !== "unknown" && entry.mergedPrs > 0) ?? null;
+  // Each known basis is shown on its own: averages on different bases are never summed.
+  const costs = metrics?.costPerMergedPr.filter((entry) => entry.basis !== "unknown" && entry.mergedPrs > 0) ?? [];
   return [
     { id: "runs", label: `Runs, ${window} days`, value: metrics && metrics.runs > 0 ? String(metrics.runs) : null, detail: metrics && metrics.runs > 0 ? "ended in the window" : "None yet" },
     {
@@ -159,8 +160,8 @@ export function kpiTiles(metrics: FactoryMetrics | null): KpiTile[] {
       detail: metrics?.mergedCleanRate != null ? "with no rework" : "After the first merge",
     },
     {
-      id: "cost", label: "Cost per merged PR", value: cost ? formatUsd(cost.costUsd) : null,
-      detail: cost ? COST_BASIS_LABEL[cost.basis] : "After the first merge",
+      id: "cost", label: "Cost per merged PR", value: costs.length ? costs.map((entry) => formatUsd(entry.costUsd)).join(" · ") : null,
+      detail: costs.length ? costs.map((entry) => COST_BASIS_LABEL[entry.basis]).join(" · ") : "After the first merge",
     },
     {
       id: "assign", label: "Assign to PR", value: metrics?.assignToPrMedianMinutes != null ? formatMinutes(metrics.assignToPrMedianMinutes) : null,

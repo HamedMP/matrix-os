@@ -21,7 +21,9 @@ function kindOf(value: string | null): Phase1StageKind | null {
 
 /** Implement, review, checks, ship gate with what each has done so far: done before the current stage, upcoming after it. */
 export function timelineSteps(run: Pick<FactoryRun, "currentStage" | "status" | "outcome">, stages: readonly FactoryStageRun[]): TimelineStep[] {
-  const current = kindOf(run.currentStage);
+  // currentStage is the configured stage id; resolve its kind from the stage records, and fall back to the id for stages with no record yet.
+  const currentRecord = run.currentStage ? stages.findLast((stage) => stage.stageId === run.currentStage && stage.kind === "stage") : undefined;
+  const current = kindOf(currentRecord?.stageKind ?? null) ?? kindOf(run.currentStage);
   const currentIndex = current ? PHASE1_STAGE_KINDS.indexOf(current) : -1;
   const merged = run.outcome === "merged_clean" || run.outcome === "merged_rework";
   return PHASE1_STAGE_KINDS.map((kind, index) => {
