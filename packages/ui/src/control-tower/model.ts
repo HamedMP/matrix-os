@@ -8,7 +8,6 @@ import {
   type CostBasis, type EmployeeStatus, type FactoryEmployee, type FactoryMetrics, type FactoryRun, type FactoryThreadMessage,
   type RunOutcome, type RunStatus, type ThreadChannel, type UsageTotals,
 } from "@matrix-os/contracts/factory/client";
-
 export type RunColumnId = "queued" | "implement" | "review" | "checks" | "ship" | "done";
 
 export const RUN_COLUMNS: readonly { id: RunColumnId; label: string }[] = [
@@ -43,7 +42,6 @@ export function runColumn(run: FactoryRun, stageKinds: StageKindMap = {}): RunCo
   if (kind === "ship") return "ship";
   return "implement";
 }
-
 export type RunColumns = Record<RunColumnId, FactoryRun[]>;
 
 function emptyColumns(): RunColumns {
@@ -61,14 +59,12 @@ export function groupRunsByColumn(runs: readonly FactoryRun[], stageKinds: Stage
   columns.done.splice(DONE_COLUMN_LIMIT);
   return columns;
 }
-
 export const COST_BASIS_LABEL: Record<CostBasis, string> = {
   metered: "metered",
   estimated: "estimated",
   api_equivalent: "api-equivalent",
   unknown: "unknown",
 };
-
 export function formatUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
@@ -78,17 +74,14 @@ export function costText(usage: Pick<UsageTotals, "costUsd" | "costBasis">): str
   if (usage.costBasis === "unknown") return "Cost unknown";
   return `${formatUsd(usage.costUsd)} ${COST_BASIS_LABEL[usage.costBasis]}`;
 }
-
 export function usageTokens(usage: UsageTotals): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
-
 export function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   return String(count);
 }
-
 export function formatMinutes(minutes: number | null): string {
   if (minutes === null || !Number.isFinite(minutes)) return "–";
   const rounded = Math.max(0, Math.round(minutes));
@@ -97,7 +90,6 @@ export function formatMinutes(minutes: number | null): string {
   const rest = rounded % 60;
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
-
 export function minutesBetween(startIso: string | null, endIso: string | null, nowMs: number): number | null {
   if (!startIso) return null;
   const start = Date.parse(startIso);
@@ -116,7 +108,6 @@ export function metricsSummary(metrics: FactoryMetrics): string[] {
   if (metrics.cycleTimeMedianMinutes !== null) parts.push(`Cycle ${formatMinutes(metrics.cycleTimeMedianMinutes)}`);
   return parts;
 }
-
 export const CHANNEL_LABEL: Record<ThreadChannel, string> = {
   chat: "card chat",
   control_tower: "Control Tower",
@@ -124,11 +115,9 @@ export const CHANNEL_LABEL: Record<ThreadChannel, string> = {
   linear: "Linear",
   github: "GitHub",
 };
-
 export function threadChannelsText(channels: readonly ThreadChannel[]): string {
   return channels.map((channel) => CHANNEL_LABEL[channel]).join(" · ");
 }
-
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
   queued: "Queued",
   running: "Running",
@@ -139,7 +128,6 @@ export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
-
 export const RUN_OUTCOME_LABEL: Record<RunOutcome, string> = {
   merged_clean: "Merged clean",
   merged_rework: "Merged after rework",
@@ -148,7 +136,6 @@ export const RUN_OUTCOME_LABEL: Record<RunOutcome, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
-
 export const EMPLOYEE_STATUS_LABEL: Record<EmployeeStatus, string> = {
   provisioning: "Setting up",
   needs_login: "Needs login",
@@ -157,7 +144,6 @@ export const EMPLOYEE_STATUS_LABEL: Record<EmployeeStatus, string> = {
   unreachable: "Unreachable",
   retired: "Retired",
 };
-
 export type Semantic = "success" | "warning" | "danger" | "info" | "neutral";
 
 export function employeeSemantic(status: EmployeeStatus): Semantic {
@@ -167,7 +153,6 @@ export function employeeSemantic(status: EmployeeStatus): Semantic {
   if (status === "unreachable") return "danger";
   return "neutral";
 }
-
 export function runSemantic(run: Pick<FactoryRun, "status" | "outcome">): Semantic {
   if (run.outcome === "merged_clean") return "success";
   if (run.status === "failed") return "danger";
@@ -200,7 +185,6 @@ export const CONTROL_TOWER_TABS: readonly { id: ControlTowerTab; label: string }
   { id: "factories", label: "Factories" },
   { id: "roles", label: "Roles" },
 ];
-
 export interface ControlTowerSelection {
   tab: ControlTowerTab;
   factoryId: string | null;
@@ -208,11 +192,9 @@ export interface ControlTowerSelection {
   employeeId: string | null;
   fileId: string | null;
 }
-
 export const DEFAULT_SELECTION: ControlTowerSelection = Object.freeze({
   tab: "runs", factoryId: null, runId: null, employeeId: null, fileId: null,
 });
-
 export interface SelectionStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -225,7 +207,6 @@ function validId(value: unknown, check: (value: string) => boolean): string | nu
   if (value === null || value === undefined) return null;
   return typeof value === "string" && check(value) ? value : undefined;
 }
-
 export function parseControlTowerSelection(raw: unknown): ControlTowerSelection | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
@@ -237,7 +218,6 @@ export function parseControlTowerSelection(raw: unknown): ControlTowerSelection 
   if (factoryId === undefined || runId === undefined || employeeId === undefined || fileId === undefined) return null;
   return { tab: value.tab as ControlTowerTab, factoryId, runId, employeeId, fileId };
 }
-
 export function readControlTowerSelection(storage: SelectionStorage | undefined, key: string): ControlTowerSelection {
   if (!storage) return DEFAULT_SELECTION;
   try {
@@ -250,7 +230,6 @@ export function readControlTowerSelection(storage: SelectionStorage | undefined,
     return DEFAULT_SELECTION;
   }
 }
-
 export function writeControlTowerSelection(storage: SelectionStorage | undefined, key: string, selection: ControlTowerSelection): void {
   if (!storage) return;
   try {

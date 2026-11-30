@@ -5,11 +5,9 @@ import {
   runColumn, threadChannelsText, writeControlTowerSelection, DEFAULT_SELECTION,
 } from "../../../packages/ui/src/control-tower/model";
 import { controlTowerErrorText, ControlTowerRequestError } from "../../../packages/ui/src/control-tower/client";
-
 const usage = (costUsd: number, costBasis: UsageTotals["costBasis"]): UsageTotals => ({
   inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd, costBasis,
 });
-
 function run(overrides: Partial<FactoryRun>): FactoryRun {
   return {
     id: "run_a1", taskId: "task_a1", taskKey: "MOS-41", title: "Settings toggle", factoryId: "matrix-os", factoryVersion: 1,
@@ -18,7 +16,6 @@ function run(overrides: Partial<FactoryRun>): FactoryRun {
     startedAt: null, prOpenedAt: null, finishedAt: null, mergedAt: null, revision: 1, ...overrides,
   };
 }
-
 describe("Control Tower model", () => {
   it("places runs in the stage columns, with ended runs in Done", () => {
     expect(RUN_COLUMNS.map((column) => column.label)).toEqual(["Queued", "Implement", "Review", "Checks", "Ship gate", "Done"]);
@@ -34,7 +31,6 @@ describe("Control Tower model", () => {
     // Fault detected: without factory definitions (members), a custom review stage landed under Implement.
     expect(runColumn(run({ currentStage: "qa", currentStageKind: "review" }))).toBe("review");
   });
-
   it("groups runs into stable columns: active oldest first, Done newest first and capped", () => {
     const done = Array.from({ length: 30 }, (_, index) => run({
       id: `run_d${index}`, status: "done", finishedAt: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
@@ -48,14 +44,12 @@ describe("Control Tower model", () => {
     expect(columns.done).toHaveLength(20);
     expect(columns.done[0]!.id).toBe("run_d29");
   });
-
   it("always names the cost basis and never shows an estimate as spend", () => {
     expect(costText(usage(2.4, "api_equivalent"))).toBe("$2.40 api-equivalent");
     expect(costText(usage(1.234, "metered"))).toBe("$1.23 metered");
     expect(costText(usage(0.5, "estimated"))).toBe("$0.50 estimated");
     expect(costText(usage(9, "unknown"))).toBe("Cost unknown");
   });
-
   it("formats tokens, minutes and thread channels", () => {
     expect(formatTokens(1_100_000)).toBe("1.1M");
     expect(formatTokens(12_300)).toBe("12.3K");
@@ -65,7 +59,6 @@ describe("Control Tower model", () => {
     expect(formatMinutes(null)).toBe("–");
     expect(threadChannelsText(["chat", "slack", "linear"])).toBe("card chat · Slack · Linear");
   });
-
   it("summarises metrics per cost basis, never summed across bases", () => {
     const metrics: FactoryMetrics = {
       factoryId: "matrix-os", windowDays: 7, runs: 12, mergedClean: 7, mergedRework: 4, closedUnmerged: 1, mergedCleanRate: 0.583,
@@ -77,7 +70,6 @@ describe("Control Tower model", () => {
     ]);
     expect(metricsSummary({ ...metrics, runs: 0, mergedCleanRate: null, costPerMergedPr: [], cycleTimeMedianMinutes: null })).toEqual(["Runs 7d 0"]);
   });
-
   it("remembers a valid selection and ignores anything malformed", () => {
     const data = new Map<string, string>();
     const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
@@ -92,7 +84,6 @@ describe("Control Tower model", () => {
     expect(readControlTowerSelection(throwing, "k")).toEqual(DEFAULT_SELECTION);
     expect(() => writeControlTowerSelection(throwing, "k", DEFAULT_SELECTION)).not.toThrow();
   });
-
   it("shows only fixed copy for errors", () => {
     expect(controlTowerErrorText(new ControlTowerRequestError("owner_only", 403))).toBe("Only the owner can do this.");
     expect(controlTowerErrorText("budget_exceeded")).toBe("The run passed its budget and was stopped.");
