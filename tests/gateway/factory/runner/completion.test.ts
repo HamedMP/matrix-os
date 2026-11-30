@@ -93,6 +93,9 @@ describe("stage result", () => {
   it("refuses oversize and symlinked result files", async () => {
     await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x".repeat(40 * 1024) }));
     expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json is over 32 KiB"] });
+    // Fault detected: a commits result just under 32 KiB passed, then failed the relay once branch, head, diff and PR were added.
+    await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x".repeat(31 * 1024 + 512) }));
+    expect(await readStageResult(dir, "commits")).toEqual({ ok: false, problems: ["result.json is over 31 KiB"] });
     await rm(join(dir, "result.json"));
     await writeFile(join(dir, "elsewhere.json"), JSON.stringify({ summary: "x" }));
     await symlink(join(dir, "elsewhere.json"), join(dir, "result.json"));
