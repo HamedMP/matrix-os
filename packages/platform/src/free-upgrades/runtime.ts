@@ -1,3 +1,4 @@
+import { z } from 'zod/v4';
 import type { StripeBillingClient } from '../billing/stripe-client.js';
 import type { CustomerVpsService } from '../customer-vps.js';
 import type { PlatformDB } from '../db.js';
@@ -7,6 +8,8 @@ import type { FreeUpgradePrebilling } from './checkout.js';
 import { reconcileExpiredFreeUpgradeCheckouts } from './payment-webhook.js';
 import { createFreeUpgradePreparation } from './preparation.js';
 import { startFreeUpgradeRunner, type UpgradeGuestTransfer } from './runner.js';
+
+const MoveLimit = z.coerce.number().int().min(1).max(100);
 
 export interface FreeUpgradeRuntime {
   admission(owner: string): Promise<boolean>;
@@ -30,6 +33,8 @@ export function createFreeUpgradeRuntime(input: {
   });
   const retrieve = input.retrieveCheckoutSession;
   const stop = input.backgroundWorkersEnabled ? startFreeUpgradeRunner({ db, env, transfer, preparation,
+    fleetLimit: MoveLimit.safeParse(env.FREE_UPGRADE_MAX_CONCURRENT_MOVES).data,
+    hostLimit: MoveLimit.safeParse(env.FREE_UPGRADE_MAX_MOVES_PER_HOST).data,
     ...(retrieve ? { reconcileExpiredCheckouts: (now: Date) => reconcileExpiredFreeUpgradeCheckouts(db, env, retrieve, now) } : {}),
   }) : undefined;
   return {

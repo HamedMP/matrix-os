@@ -18,6 +18,8 @@ const RETRY_MS = 10_000;
 const WORKER_INTERVAL_MS = 10_000;
 const MAX_TRACKED = 5;
 const MAX_PER_METAL_HOST = 2;
+const ACTIVE_MOVES = ['target_building', 'warm_synced', 'read_only', 'final_synced',
+  'restored', 'verified_target'] as const satisfies readonly FreeUpgradeState[];
 const RUNNABLE = ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced',
   'restored', 'verified_target', 'switched', 'verified', 'aborting', 'reversed'] as const satisfies readonly FreeUpgradeState[];
 
@@ -44,6 +46,14 @@ async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: n
       .select(({ fn }) => fn.countAll<number>().as('count')).where('lease_until', '>', at).executeTakeFirstOrThrow();
     const available = fleetLimit - Number(leasedCount.count);
     if (available <= 0) return [];
+    const moving = trx.executor.selectFrom('free_upgrades as upgrade')
+      .innerJoin('user_machines as source', 'source.machine_id', 'upgrade.source_machine_id')
+      .select(({ fn }) => fn.countAll<number>().as('count'))
+      .where((eb) => eb.or([
+        eb('upgrade.state', 'in', ACTIVE_MOVES),
+        eb.and([eb('upgrade.state', '=', 'paid'), eb('upgrade.lease_until', '>', at)]),
+      ]));
+    let moveSlots = fleetLimit - Number((await moving.executeTakeFirstOrThrow()).count);
     const candidates = await trx.executor.selectFrom('free_upgrades as upgrade')
       .innerJoin('user_machines as source', 'source.machine_id', 'upgrade.source_machine_id')
       .selectAll('upgrade').select('source.metal_host_id')
@@ -51,6 +61,7 @@ async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: n
       .where((eb) => eb.or([eb('upgrade.lease_until', 'is', null), eb('upgrade.lease_until', '<=', at)]))
       .where((eb) => eb.or([eb('upgrade.next_attempt_at', 'is', null), eb('upgrade.next_attempt_at', '<=', at)]))
       .where((eb) => eb.or([eb('upgrade.state', '<>', 'verified'), eb('upgrade.verified_at', '<=', cutoff)]))
+      .orderBy(sql`CASE WHEN upgrade.state = 'paid' THEN 1 ELSE 0 END`)
       .orderBy('upgrade.next_attempt_at', 'asc').orderBy('upgrade.created_at', 'asc')
       .limit(Math.min(100, fleetLimit * hostLimit * 2)).forUpdate('upgrade').skipLocked().execute();
     const results: Upgrade[] = [];
@@ -58,6 +69,13 @@ async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: n
       if (results.length >= available) break;
       const host = candidate.metal_host_id;
       if (!host) continue;
+      const startMove = candidate.state === 'paid' && candidate.paid_at
+        && Date.parse(candidate.paid_at) + FREE_UPGRADE_PAID_MS > now.getTime();
+      if (startMove) {
+        if (moveSlots <= 0) continue;
+        const onHost = await moving.where('source.metal_host_id', '=', host).executeTakeFirstOrThrow();
+        if (Number(onHost.count) >= hostLimit) continue;
+      }
       const leasedOnHost = await trx.executor.selectFrom('free_upgrades as upgrade')
         .innerJoin('user_machines as source', 'source.machine_id', 'upgrade.source_machine_id')
         .select(({ fn }) => fn.countAll<number>().as('count'))
@@ -67,7 +85,10 @@ async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: n
         lease_id: randomUUID(), lease_until: new Date(now.getTime() + LEASE_MS).toISOString(),
       }).where('id', '=', candidate.id).where('generation', '=', candidate.generation)
         .where('state', '=', candidate.state).returningAll().executeTakeFirst();
-      if (updated) results.push(updated);
+      if (updated) {
+        results.push(updated);
+        if (startMove) moveSlots -= 1;
+      }
     }
     return results;
   });
@@ -183,7 +204,8 @@ export function startFreeUpgradeRunner(options: {
     }
     if (!source) throw new Error('upgrade_source_changed');
     const run = (phase: Phase) => transfer.run(phase, { upgradeId: id, source, target, signal: signal() });
-    if (state === 'paid' || state === 'target_building') {
+    if (state === 'paid') return advance(db, upgrade, 'target_building');
+    if (state === 'target_building') {
       if (!await transfer.ensureSourceAwake(source)) return;
       if (target?.status === 'failed' && target.attempt >= 3) {
         console.error('[free-upgrade] ALERT target build attempts exhausted', id);
@@ -194,7 +216,6 @@ export function startFreeUpgradeRunner(options: {
           upgradeId: id, owner, serverType: upgrade.quote.serverType, regionSlug: upgrade.quote.regionSlug,
           sessionId: attempt.stripe_session_id, sessionExpiresAt: upgrade.checkout_expires_at ?? at,
         });
-        if (state === 'paid') await advance(db, upgrade, 'target_building', { next_attempt_at: new Date(now.getTime() + RETRY_MS).toISOString() });
         return;
       }
       if (intent?.state !== 'ready_waiting_for_billing' || target.status !== 'running') return;
