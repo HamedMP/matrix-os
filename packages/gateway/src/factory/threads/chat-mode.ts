@@ -155,7 +155,8 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
       member: author.member, body: input.text,
     });
     let chatMessage: string | null = null;
-    if (result.ok && !result.duplicate) {
+    // Also on a duplicate: the chat write is idempotent (derived id), so a retry repairs a write that failed after the thread stored the message.
+    if (result.ok && result.message.thread_id === binding.threadId) {
       const id = chatMessageId(`${input.chatId}:${result.message.id}`);
       const written = await writeChatMessage({
         id, chatId: input.chatId, role: "user", purpose: "discussion", actorId: chatActor(input.userId), text: input.text,
