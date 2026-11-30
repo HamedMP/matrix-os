@@ -85,6 +85,7 @@ export {
 export {
   createMobileBillingPortal,
   fetchMobileBillingStatus,
+  fetchMobileUpgradeStatus,
   fetchMobileSystemInfo,
   updatePushRegistration,
   type MobileBillingStatus,

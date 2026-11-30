@@ -1,6 +1,12 @@
 import { z } from "zod/v4";
 import {
   MatrixBillingStatusSchema,
+  FreeUpgradeQuoteSchema,
+  type FreeUpgradeQuote,
+  type MatrixHostedBillingPlanSlug,
+  type MatrixHostedBillingRegionSlug,
+  UpgradeStatusSchema,
+  type UpgradeStatus,
   type MatrixBillingStatus,
 } from "@matrix-os/contracts";
 
@@ -50,6 +56,44 @@ export function fetchMobileBillingStatus(
     errorMessage: "Billing information unavailable. Try again.",
   });
 }
+
+export function fetchMobileUpgradeStatus(clerkToken: string): Promise<UpgradeStatus> {
+  return fetchAuthenticatedJson({
+    url: `${HOSTED_GATEWAY_URL}/billing/upgrade/status`,
+    token: clerkToken,
+    schema: UpgradeStatusSchema,
+    errorMessage: "Upgrade status unavailable.",
+  });
+}
+
+export const requestMobileUpgrade = {
+  async availability(token: RequestToken): Promise<boolean> {
+    const response = await fetchAuthenticatedJson({
+      url: `${HOSTED_GATEWAY_URL}/billing/upgrade/availability`, token,
+      schema: z.strictObject({ available: z.boolean() }), errorMessage: "Upgrade unavailable.",
+    });
+    return response.available;
+  },
+  hold(token: RequestToken, planSlug: MatrixHostedBillingPlanSlug, regionSlug: MatrixHostedBillingRegionSlug) {
+    return fetchAuthenticatedJson({
+      url: `${HOSTED_GATEWAY_URL}/billing/upgrade/hold`, token, method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ planSlug, regionSlug }),
+      schema: FreeUpgradeQuoteSchema, errorMessage: "This upgrade configuration is unavailable.",
+    });
+  },
+  async checkout(token: RequestToken, hold: FreeUpgradeQuote): Promise<string> {
+    const response = await fetchAuthenticatedJson({
+      url: `${HOSTED_GATEWAY_URL}/billing/checkout`, token, method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "upgrade", upgradeId: hold.upgradeId, planSlug: hold.quote.planSlug, regionSlug: hold.quote.regionSlug,
+      }),
+      schema: z.strictObject({ url: z.url().refine((url) => new URL(url).origin === "https://checkout.stripe.com") }),
+      errorMessage: "Upgrade Checkout is unavailable.",
+    });
+    return response.url;
+  },
+};
 
 export async function createMobileBillingPortal(clerkToken: string): Promise<string> {
   const response = await fetchAuthenticatedJson({
