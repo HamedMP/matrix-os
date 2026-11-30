@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -37,7 +38,7 @@ function makeApp(overrides: Partial<SlackAppRouteOptions> = {}) {
   });
 }
 
-const request = (input: unknown) => app.request("/internal/slack/workspace-source", {
+const request = (input: unknown, operation = "workspace-source") => app.request(`/internal/slack/${operation}`, {
   method: "POST", body: JSON.stringify(input), headers: { "content-type": "application/json" },
 });
 const read = async (input: unknown) => {
@@ -212,4 +213,202 @@ it("rejects caller authority fields, malformed names, and unauthenticated reques
   authenticateRuntime.mockResolvedValue(null);
   expect((await request({ channelNames: ["tech"] })).status).toBe(401);
   expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+const verifiedSource = {
+  ...runtime, appId: config.appId, teamId: "T123", organizationId, installationGeneration: 1,
+  linkCreatedAt: clock.toISOString(), slackUserId: "U123",
+};
+const registeredSource = { source: verifiedSource, sourceId: "d".repeat(64) };
+const workspacePost = (eventId: string, overrides: Record<string, unknown> = {}, valid = true) => {
+  const now = clock.getTime() / 1000;
+  const body = JSON.stringify({ type: "event_callback", api_app_id: config.appId, team_id: "T123", event_id: eventId,
+    event: { type: "message", user: "U456", user_team: "T123", channel: "G123", channel_type: "group",
+      ts: `${now - 1}.123`, thread_ts: `${now - 2}.123`, text: "Release notes from an ordinary reply.", ...overrides },
+  });
+  const signature = createHmac("sha256", config.signingSecret).update(`v0:${now}:${body}`).digest("hex");
+  return app.request("/webhooks/slack/events", {
+    method: "POST", body, headers: { "content-type": "application/json", "x-slack-request-timestamp": String(now),
+      "x-slack-signature": `v0=${valid ? signature : "a".repeat(64)}` },
+  });
+};
+const workspaceInfo = () => info(channel("G123", "release", { is_channel: false, is_group: true }));
+
+it("registers only the authenticated exact active workspace identity and is safe to repeat", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  for (const mismatch of [
+    { runtimeId: "runtime_replaced" }, { ownerId: "user_admin" }, { appId: "A456" }, { teamId: "T456" },
+    { organizationId: "org_other" }, { installationGeneration: 2 }, { slackUserId: "U456" },
+    { linkCreatedAt: new Date(clock.getTime() + 1000).toISOString() },
+  ]) {
+    expect(await (await request({ ...registeredSource, source: { ...verifiedSource, ...mismatch } }, "workspace-subscription")).json())
+      .toEqual({ available: false });
+  }
+  isCurrentMember.mockResolvedValueOnce(false);
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: false });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  }
+  const replacement = { ...verifiedSource, runtimeId: "runtime_replaced" };
+  authenticateRuntime.mockResolvedValue({ ownerId, runtimeId: replacement.runtimeId });
+  expect(await (await request({ ...registeredSource, source: replacement }, "workspace-subscription")).json()).toEqual({ available: false });
+  expect(await repo.hasWorkspaceSubscription(registeredSource)).toBe(true);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+});
+
+it("requires registered source, current app and linked user membership for the exact channel", async () => {
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace: vi.fn(), now: () => clock });
+  const lookup = () => request({ ...registeredSource, channelId: "G123" }, "workspace-channel-access");
+  expect(await (await lookup()).json()).toEqual({ available: false });
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U456"));
+  expect(await (await lookup()).json()).toEqual({ available: false });
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U123"));
+  expect(await (await lookup()).json()).toEqual({ available: true });
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockImplementationOnce(async () => {
+    await repo.removeLink(config.appId, "T123", ownerId);
+    return members("U123");
+  });
+  expect(await (await lookup()).json()).toEqual({ available: false });
+});
+
+it("relays a signed ordinary reply once to only a registered authorized home without writeback", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  expect((await workspacePost("EvNone")).status).toBe(200);
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  expect((await workspacePost("EvBad", {}, false)).status).toBe(401);
+  expect((await workspacePost("EvForeign", { is_ext_shared: true })).status).toBe(200);
+  expect((await workspacePost("EvDirect", { channel_type: "im", channel: "D123" })).status).toBe(200);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U456"));
+  expect((await workspacePost("EvNotMember")).status).toBe(200);
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U123", "U456"));
+  expect((await workspacePost("EvReply")).status).toBe(200);
+  expect((await workspacePost("EvReply")).status).toBe(200);
+  expect(dispatchWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    workspace: verifiedSource, ownerId, runtimeId: runtime.runtimeId, sourceId: registeredSource.sourceId,
+    channelId: "G123", eventId: "EvReply", userId: "U456", text: "Release notes from an ordinary reply.", workspaceOwnerMention: false,
+    workspaceCheckedAt: clock.toISOString(),
+  }), expect.any(AbortSignal));
+  expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    "/api/conversations.info", "/api/conversations.members", "/api/conversations.info", "/api/conversations.members",
+  ]);
+  expect(await db.selectFrom("slack_reply_intents").selectAll().execute()).toEqual([]);
+  expect(await db.selectFrom("slack_reaction_intents").selectAll().execute()).toEqual([]);
+  const receipts = await db.selectFrom("slack_event_receipts").selectAll().execute();
+  expect(receipts.map(row => [row.event_id, row.state, row.destination_owner_id])).toContainEqual(["workspace:EvReply", "completed", null]);
+  expect(JSON.stringify(receipts)).not.toContain("Release notes");
+  await install("T123");
+  expect((await workspacePost("EvReinstalled")).status).toBe(200);
+  expect(dispatchWorkspace).toHaveBeenCalledTimes(1);
+});
+
+it("attests genuine owner mentions and keeps edits or own Slack App messages out of workspace dispatch", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  for (const [id, payload] of [
+    ["EvOwnApp", { bot_id: "B123", app_id: config.appId, subtype: "bot_message" }],
+    ["EvOwnProfile", { bot_id: "B123", bot_profile: { app_id: config.appId }, subtype: "bot_message" }],
+    ["EvEdited", { subtype: "message_changed" }],
+    ["EvDeleted", { subtype: "message_deleted" }],
+  ] as const) expect((await workspacePost(id, payload)).status).toBe(200);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  const rich = [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "U123" }] }] }];
+  for (const [id, payload, ownerMention] of [
+    ["EvQuoted", { text: "> <@U123> copied quote." }, false],
+    ["EvCode", { text: "`<@U123>` copied example." }, false],
+    ["EvMention", { text: "Please look.", blocks: rich }, true],
+    ["EvFile", { text: "Shared release file.", subtype: "file_share" }, false],
+    ["EvAppUser", { text: "<@U123> generated notice", app_id: "A456" }, false],
+    ["EvNotice", { text: "<@U123> project notice", user: undefined, bot_id: "B456", app_id: "A456", subtype: "bot_message" }, false],
+  ] as const) {
+    fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U123"));
+    expect((await workspacePost(id, payload)).status).toBe(200);
+    const [event] = dispatchWorkspace.mock.lastCall!;
+    expect(event).toMatchObject({ eventId: id, workspaceOwnerMention: ownerMention });
+    expect(event).not.toHaveProperty("blocks");
+    expect(event).not.toHaveProperty("userAuthored");
+  }
+});
+
+it("enforces capacity across current workspace owners and reuses capacity after explicitly unlinking", async () => {
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace: vi.fn(), now: () => clock });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  for (let index = 1; index <= 8; index += 1) {
+    const identity = { ownerId: `user_owner_${index}`, runtimeId: `runtime_${index}` };
+    const slackUserId = `U20${index}`;
+    const hash = String(index).repeat(64);
+    await repo.createChallenge({ hash, appId: config.appId, teamId: "T123", slackUserId });
+    await repo.completeLink({ hash, actorId: identity.ownerId, organizationId });
+    authenticateRuntime.mockResolvedValue(identity);
+    const input = { source: { ...verifiedSource, ...identity, slackUserId }, sourceId: hash };
+    const result = await request(input, "workspace-subscription");
+    expect(result.status).toBe(index === 8 ? 429 : 200);
+    if (index === 8) {
+      await repo.removeLink(config.appId, "T123", ownerId);
+      expect(await (await request(input, "workspace-subscription")).json()).toEqual({ available: true });
+    }
+  }
+  const active = await repo.listWorkspaceSubscriptions((await repo.getInstallation(config.appId, "T123"))!);
+  expect(active).toHaveLength(8);
+  expect(active.every(row => row.source.ownerId !== ownerId)).toBe(true);
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+it("protects private-channel text across two registered homes, including a link revoked during the provider check", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  const second = { ownerId: "user_second", runtimeId: "runtime_second" };
+  await repo.createChallenge({ hash: "b".repeat(64), appId: config.appId, teamId: "T123", slackUserId: "U222" });
+  await repo.completeLink({ hash: "b".repeat(64), actorId: second.ownerId, organizationId });
+  authenticateRuntime.mockResolvedValue(second);
+  expect(await (await request({ sourceId: "e".repeat(64),
+    source: { ...verifiedSource, ...second, slackUserId: "U222" } }, "workspace-subscription")).json()).toEqual({ available: true });
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockImplementation(async () => members("U123"));
+  expect((await workspacePost("EvPrivate")).status).toBe(200);
+  expect(dispatchWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId }), expect.any(AbortSignal));
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockImplementation(async () => {
+    await repo.removeLink(config.appId, "T123", ownerId);
+    return members("U123");
+  });
+  expect((await workspacePost("EvRevoked")).status).toBe(200);
+  expect(dispatchWorkspace).toHaveBeenCalledTimes(1);
+});
+
+it("does not relay a conversation shared outside the installed workspace even if Slack says it is a member", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  fetchImpl.mockResolvedValueOnce(info(channel("G123", "release", { is_group: true, is_org_shared: true })));
+  expect((await workspacePost("EvShared")).status).toBe(200);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+});
+
+it("allows a signed retry after a transient provider failure without acknowledging a partial delivery", async () => {
+  const dispatchWorkspace = vi.fn();
+  await app.shutdownSlack();
+  app = makeApp({ dispatchWorkspace, now: () => clock });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  fetchImpl.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  expect((await workspacePost("EvRetry")).status).toBe(503);
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+  fetchImpl.mockResolvedValueOnce(workspaceInfo()).mockResolvedValueOnce(members("U123"));
+  expect((await workspacePost("EvRetry")).status).toBe(200);
+  expect(dispatchWorkspace).toHaveBeenCalledTimes(1);
 });

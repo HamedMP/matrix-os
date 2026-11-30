@@ -35,3 +35,17 @@ export async function migrateSlackRuleDraftsV21(tx: Transaction<OwnerBotDatabase
         draft JSONB NOT NULL CHECK(jsonb_typeof(draft) = 'object' AND octet_length(draft::text) <= 12000)
     )`.execute(tx);
 }
+
+export async function migrateSlackWorkspaceRulesV22(tx: Transaction<OwnerBotDatabase>) {
+    await sql`CREATE TABLE slack_workspace_summary_rules (
+        rule_id TEXT PRIMARY KEY CHECK(rule_id ~ '^swrule_[a-f0-9]{32}$'),
+        owner_id TEXT NOT NULL, runtime_id TEXT NOT NULL, app_id TEXT NOT NULL, team_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        binding_created_at TIMESTAMPTZ NOT NULL, source_id TEXT NOT NULL CHECK(source_id ~ '^[a-f0-9]{64}$'),
+        revision BIGINT NOT NULL CHECK(revision > 0), status TEXT NOT NULL CHECK(status IN ('active','paused','deleted')),
+        document JSONB NOT NULL CHECK(jsonb_typeof(document) = 'object' AND octet_length(document::text) <= 12000),
+        UNIQUE(owner_id, runtime_id, app_id, team_id)
+    )`.execute(tx);
+    await sql`CREATE INDEX slack_workspace_summary_rules_recipient
+        ON slack_workspace_summary_rules (owner_id, runtime_id, bot_id, chat_id)`.execute(tx);
+}
