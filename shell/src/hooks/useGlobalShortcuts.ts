@@ -32,6 +32,7 @@ function isTextInput(el: EventTarget | null): boolean {
 export function useGlobalShortcuts(onPalette: () => void, paletteOpen = false) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (!e.repeat && matchShortcut("Cmd+K", e)) {
         e.preventDefault();
         if (!paletteOpen && requestChatSearchShortcut()) return;
