@@ -5,6 +5,7 @@ import { AppError, classifyHttpStatus, classifyTransportError, safeErrorDetail }
 import { chatFundingVersionUrl } from "@matrix-os/contracts";
 import { isRoutineOriginPath, botCreationFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../../shared/request-session";
+import { factoryChatSendOutcome, type FactoryChatSendOutcome } from "@matrix-os/ui/control-tower";
 
 const API_TIMEOUT_MS = 10_000;
 
@@ -145,6 +146,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       // callers can surface a specific reason instead of only the generic copy.
       let detail: string | undefined;
       let reason: BotCreationFailureReason | undefined;
+      let factory: FactoryChatSendOutcome | undefined;
       try {
         const body = (await response.clone().json()) as { error?: unknown; code?: unknown };
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
@@ -152,10 +154,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         // Some routes pair a human `error` string with a top-level safe `code` slug.
         detail = safeErrorDetail(typeof err === "object" && err ? (err as { code?: unknown }).code : err) ?? safeErrorDetail(body.code);
         if (botPath) reason = botCreationFailureReason(body);
+        factory = factoryChatSendOutcome(err) ?? undefined;
       } catch (error: unknown) {
         console.warn("[api] Error response metadata unavailable:", error instanceof Error ? error.name : "UnknownError");
       }
-      throw new AppError(classifyHttpStatus(response.status), { detail, reason, httpStatus: response.status });
+      throw new AppError(classifyHttpStatus(response.status), { detail, reason, httpStatus: response.status, ...(factory ? { factory } : {}) });
     }
     return response;
   }
