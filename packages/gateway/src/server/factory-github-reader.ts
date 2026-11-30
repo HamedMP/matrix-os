@@ -7,33 +7,21 @@
  */
 import { z } from "zod/v4";
 import { FACTORY_LIMITS, FactoryError, GithubRepoSchema } from "@matrix-os/contracts/factory";
-import type {
-  FactoryGithubReader, FactoryPullRequestCommit, FactoryPullRequestState,
-} from "../factory/coordinator/types.js";
+import type { FactoryGithubReader, FactoryPullRequestCommit, FactoryPullRequestState } from "../factory/coordinator/types.js";
 import type { FactoryGithubTokens } from "../factory/runner/github-api.js";
 
-const PullSchema = z.object({
-  state: z.enum(["open", "closed"]),
-  draft: z.boolean().optional(),
-  merged_at: z.string().max(64).nullable().optional(),
-  head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }).loose(),
-}).loose();
-const CheckRunsSchema = z.object({
-  check_runs: z.array(z.object({
-    name: z.string().max(200),
-    status: z.string().max(40),
-    conclusion: z.string().max(40).nullable().optional(),
-  }).loose()).max(500),
-}).loose();
-const StatusSchema = z.object({ statuses: z.array(z.object({ context: z.string().max(200), state: z.string().max(40) }).loose()).max(500) }).loose();
-const CommitsSchema = z.array(z.object({
-  author: z.object({ login: z.string().max(100) }).loose().nullable().optional(),
-  commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose(),
-}).loose()).max(250);
+const PullSchema = z.object({ state: z.enum(["open", "closed"]), draft: z.boolean().optional(), merged_at: z.string().max(64).nullable().optional(),
+  head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }).loose() }).loose();
+const Total = z.number().int().nonnegative().optional();
+const CheckRunsSchema = z.object({ total_count: Total, check_runs: z.array(z.object({
+  name: z.string().max(200), status: z.string().max(40), conclusion: z.string().max(40).nullable().optional() }).loose()).max(500) }).loose();
+const StatusSchema = z.object({ total_count: Total, statuses: z.array(z.object({ context: z.string().max(200), state: z.string().max(40) }).loose()).max(500) }).loose();
+const CommitsSchema = z.array(z.object({ author: z.object({ login: z.string().max(100) }).loose().nullable().optional(),
+  commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose() }).loose()).max(250);
 const UserSchema = z.object({ login: z.string().min(1).max(100) }).loose();
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
-const SUMMARY_BYTES = 8 * 1024;
+const SUMMARY_BYTES = 8 * 1024, MAX_CHECK_PAGES = 5; // 100 checks per page; past 5 pages the read is incomplete, never `success`.
 
 export interface FactoryGithubReaderOptions {
   tokens: FactoryGithubTokens;
@@ -92,6 +80,18 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
     });
   }
 
+  /** Every page of a head commit's checks; `complete` is false when GitHub reports more than was read. */
+  async function readPages<T extends { total_count?: number }, I>(repo: string, path: string, schema: z.ZodType<T>, items: (page: T) => I[]) {
+    const all: I[] = [];
+    for (let page = 1; page <= MAX_CHECK_PAGES; page += 1) {
+      const parsed = schema.safeParse(await get(repo, `${path}?per_page=100&page=${page}`));
+      if (!parsed.success) return { items: all, complete: page === 1 };
+      const batch = items(parsed.data); all.push(...batch);
+      if (all.length >= (parsed.data.total_count ?? 0) || batch.length === 0) return { items: all, complete: all.length >= (parsed.data.total_count ?? 0) };
+    }
+    return { items: all, complete: false };
+  }
+
   return {
     get appLogins() {
       return [...logins];
@@ -102,16 +102,16 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
       const pull = PullSchema.safeParse(raw);
       if (!pull.success) throw new FactoryError("github_unavailable", 503);
       // CI reports through check runs or commit statuses; both gate the ship.
-      const [runs, statuses] = await Promise.all(["check-runs", "status"].map((kind) => get(repo, `/commits/${pull.data.head.sha}/${kind}?per_page=100`)));
-      const runList = CheckRunsSchema.safeParse(runs), statusList = StatusSchema.safeParse(statuses);
+      const head = `/commits/${pull.data.head.sha}`;
+      const [runs, statuses] = await Promise.all([readPages(repo, `${head}/check-runs`, CheckRunsSchema, (page) => page.check_runs), readPages(repo, `${head}/status`, StatusSchema, (page) => page.statuses)]);
       const list = [
-        ...(runList.success ? runList.data.check_runs : []).map((run) => ({ name: run.name, failed: FAILED.has(run.conclusion ?? ""), done: run.status === "completed" })),
-        ...(statusList.success ? statusList.data.statuses : []).map((s) => ({ name: s.context, failed: s.state === "failure" || s.state === "error", done: s.state !== "pending" })),
+        ...runs.items.map((run) => ({ name: run.name, failed: FAILED.has(run.conclusion ?? ""), done: run.status === "completed" })),
+        ...statuses.items.map((s) => ({ name: s.context, failed: s.state === "failure" || s.state === "error", done: s.state !== "pending" })),
       ];
       const failing = list.filter((entry) => entry.failed).map((entry) => entry.name);
-      const checks: FactoryPullRequestState["checks"] = list.length === 0 ? "none"
-        : failing.length > 0 ? "failure"
-        : list.some((entry) => !entry.done) ? "pending" : "success";
+      const checks: FactoryPullRequestState["checks"] = failing.length > 0 ? "failure"
+        : !runs.complete || !statuses.complete || list.some((entry) => !entry.done) ? "pending"
+        : list.length === 0 ? "none" : "success";
       const state: FactoryPullRequestState["state"] = pull.data.merged_at ? "merged"
         : pull.data.state === "closed" ? "closed" : pull.data.draft ? "draft" : "open";
       return {

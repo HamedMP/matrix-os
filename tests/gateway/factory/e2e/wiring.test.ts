@@ -113,4 +113,16 @@ describe("coordinator GitHub reader", () => {
     expect(await reader.commits("acme/demo", 5)).toEqual([{ authorLogin: "hamed-dev", committedAt: "2026-11-29T10:00:00Z" }]);
     expect(reader.appLogins).toEqual(["hamed-dev"]);
   });
+
+  // Fault: only the first 100 check runs were read, so a red check on page 2 let waiting_ci release as success.
+  it("reads every page of checks and never reports success on an incomplete read", async () => {
+    const run = (name: string, conclusion = "success") => ({ name, status: "completed", conclusion }), runs = (n: number) => Array.from({ length: n }, (_, i) => run(`u${i}`));
+    const read = (total: number, pages: unknown[][]) => createFactoryGithubReader({ tokens, apiBase: "https://api.github.test", log: () => undefined, fetchImpl: (async (url: string | URL) => {
+      const href = new URL(String(url)), page = Number(href.searchParams.get("page"));
+      return Response.json(href.pathname.endsWith("/pulls/3") ? { state: "open", head: { sha: SHA } } : href.pathname.endsWith("/check-runs") ? { total_count: total, check_runs: pages[page - 1] ?? [] } : { statuses: [] });
+    }) as typeof fetch }).pullRequest("acme/demo", 3);
+    expect(await read(101, [runs(100), [run("e2e", "failure")]])).toMatchObject({ checks: "failure", checksSummary: "Failing checks: e2e" });
+    expect(await read(101, [runs(100), [run("e2e")]])).toMatchObject({ checks: "success" });
+    expect(await read(600, Array.from({ length: 5 }, () => runs(100)))).toMatchObject({ checks: "pending" });
+  });
 });
