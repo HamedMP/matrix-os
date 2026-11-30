@@ -6,7 +6,7 @@
 import { sql, type Selectable, type Transaction } from "kysely";
 import {
   ACTIVE_RUN_STATUSES, FACTORY_LIMITS, utf8Bytes,
-  type CostBasis, type FactoryErrorCode, type RunOutcome, type RunSource, type RunStatus, type UsageTotals,
+  type CostBasis, type FactoryErrorCode, type RunOutcome, type RunSource, type RunStatus, type StageKind, type UsageTotals,
 } from "@matrix-os/contracts/factory";
 import { isUniqueViolation, json, storeError } from "./base.js";
 import { FactoryEmployeesStore } from "./employees-store.js";
@@ -43,6 +43,7 @@ export interface RunEventInput {
 export interface RunPatch {
   status?: RunStatus;
   currentStage?: string | null;
+  currentStageKind?: StageKind | null;
   failureCode?: FactoryErrorCode | null;
   branch?: string | null;
   prNumber?: number | null;
@@ -126,7 +127,7 @@ export class FactoryRunsStore extends FactoryEmployeesStore {
         run = await trx.insertInto("factory_runs").values({
           id: input.runId, task_id: input.taskId, project_id: input.projectId, task_key: input.taskKey, title: input.title.slice(0, 160),
           factory_id: input.factoryId, factory_version: input.factoryVersion, source: input.source, status: input.status ?? "queued",
-          current_stage: null, failure_code: null, pinned_employee_id: input.pinnedEmployeeId ?? null, card_revision: input.cardRevision,
+          current_stage: null, current_stage_kind: null, failure_code: null, pinned_employee_id: input.pinnedEmployeeId ?? null, card_revision: input.cardRevision,
           branch: null, pr_number: null, pr_url: null, pr_state: null, outcome: null,
           created_at: at, started_at: null, pr_opened_at: null, finished_at: null, merged_at: null, updated_at: at,
         }).returningAll().executeTakeFirstOrThrow();
@@ -199,7 +200,7 @@ export class FactoryRunsStore extends FactoryEmployeesStore {
     return this.tx(async (trx) => {
       const values: Record<string, unknown> = {};
       const map: Array<[keyof RunPatch, string]> = [
-        ["status", "status"], ["currentStage", "current_stage"], ["failureCode", "failure_code"], ["branch", "branch"],
+        ["status", "status"], ["currentStage", "current_stage"], ["currentStageKind", "current_stage_kind"], ["failureCode", "failure_code"], ["branch", "branch"],
         ["prNumber", "pr_number"], ["prUrl", "pr_url"], ["prState", "pr_state"], ["outcome", "outcome"],
         ["pinnedEmployeeId", "pinned_employee_id"], ["startedAt", "started_at"], ["prOpenedAt", "pr_opened_at"],
         ["finishedAt", "finished_at"], ["mergedAt", "merged_at"],
