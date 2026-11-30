@@ -127,7 +127,11 @@ export function startStageMonitor(options: StageMonitorOptions): StageMonitor {
     }
   }
 
-  async function tick(): Promise<void> {
+  async function tick(): Promise<void> { // the deadline holds even while the terminal keeps failing
+    if (now() - startedAt >= options.maxStageMinutes * 60_000) {
+      await interruptQuietly();
+      return settle({ kind: "failed", code: "budget_exceeded", retryable: false });
+    }
     const status = await options.terminal.status(options.ref);
     if (settled) return;
     if (status === "exited") return settle({ kind: "failed", code: "invalid_output", retryable: false });
@@ -135,10 +139,6 @@ export function startStageMonitor(options: StageMonitorOptions): StageMonitor {
     if (screen !== lastScreen) {
       lastScreen = screen;
       lastOutputAt = now();
-    }
-    if (now() - startedAt >= options.maxStageMinutes * 60_000) {
-      await interruptQuietly();
-      return settle({ kind: "failed", code: "budget_exceeded", retryable: false });
     }
     if (waiting) {
       idleSince = null;
