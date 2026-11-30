@@ -1,15 +1,22 @@
 "use client";
 
 import { X } from "lucide-react";
-import type { FactoryMetrics } from "@matrix-os/contracts/factory/client";
+import type { FactoryFileSummary, FactoryMetrics } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { FactoryStatus } from "./client.js";
 import { metricsSummary } from "./model.js";
 import { focusRing, tone } from "./style.js";
 
-/** Title, New task and Hire, the metrics strip, and Connect links for missing integrations (owner). */
-export function ControlTowerHeader({ factoryName, owner, metrics, integrations, onConnect, onNewTask, onHire }: {
+const ALL_FACTORIES = "__all__";
+
+/** Title, the factory picker (several factories), New task and Hire, the metrics strip, and Connect links for missing integrations (owner). */
+export function ControlTowerHeader({ factoryName, factories, factoryId, onSelectFactory, owner, metrics, integrations, onConnect, onNewTask, onHire }: {
   factoryName: string | null;
+  factories: readonly FactoryFileSummary[];
+  /** The picked factory, or null for all of them. */
+  factoryId: string | null;
+  onSelectFactory(factoryId: string | null): void;
   owner: boolean;
   metrics: FactoryMetrics | null;
   integrations: FactoryStatus["integrations"];
@@ -20,7 +27,14 @@ export function ControlTowerHeader({ factoryName, owner, metrics, integrations, 
   const missing = owner && onConnect ? (["linear", "slack"] as const).filter((name) => !integrations[name]) : [];
   return <>
     <header className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-3">
-      <h1 className="text-[15px] font-semibold" style={tone.primary}>Control Tower{factoryName ? ` · ${factoryName}` : ""}</h1>
+      <h1 className="text-[15px] font-semibold" style={tone.primary}>Control Tower{factoryName && factories.length < 2 ? ` · ${factoryName}` : ""}</h1>
+      {factories.length > 1 ? <Select value={factoryId ?? ALL_FACTORIES} onValueChange={(value) => onSelectFactory(value === ALL_FACTORIES ? null : value)}>
+        <SelectTrigger size="sm" aria-label="Factory"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_FACTORIES}>All factories</SelectItem>
+          {factories.map((factory) => <SelectItem key={factory.id} value={factory.id}>{factory.name}</SelectItem>)}
+        </SelectContent>
+      </Select> : null}
       <span className="ml-auto flex gap-2">
         {onNewTask ? <Button variant="secondary" size="sm" onClick={onNewTask}>New task</Button> : null}
         {owner ? <Button size="sm" onClick={onHire}>Hire</Button> : null}

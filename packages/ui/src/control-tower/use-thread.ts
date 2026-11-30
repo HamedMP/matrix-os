@@ -56,7 +56,9 @@ export function useThread(client: ControlTowerClient, target: MessageTarget | nu
         if (page.nextAfterSeq === null || (cursor !== undefined && page.nextAfterSeq <= cursor)) break;
         cursor = page.nextAfterSeq;
       }
-      setMessages((current) => mergeMessages(afterSeq === undefined ? [] : current, loaded));
+      // A full load replaces the list but keeps anything newer that arrived while it ran (a message just sent).
+      const loadedSeq = loaded.at(-1)?.seq ?? 0;
+      setMessages((current) => mergeMessages(afterSeq === undefined ? current.filter((message) => message.seq > loadedSeq) : current, loaded));
       setPhase("ready");
     } catch (failure: unknown) {
       if (!alive.current) return;

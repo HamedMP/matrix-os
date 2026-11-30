@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FactoryRun } from "@matrix-os/contracts/factory/client";
 import type { ControlTowerClient, ListRunsQuery } from "../../../packages/ui/src/control-tower/client";
@@ -25,6 +25,23 @@ describe("useThread paging", () => {
     await waitFor(() => expect(result.current.messages.at(-1)?.seq).toBe(450));
     expect(listMessages.mock.calls.map((call) => call[1])).toEqual([undefined, 200, 400]);
     expect(result.current.messages[0]!.seq).toBe(1);
+  });
+
+  // Fault detected: a message sent while the first load was still in flight vanished when that older load landed.
+  it("keeps a message sent during a slow full load", async () => {
+    const client = createFixtureControlTowerClient();
+    const older = fixtureMessage(THREAD, 1, { id: "msg_slowload1", body: "older" });
+    const posted = fixtureMessage(THREAD, 2, { id: "msg_slowload2", body: "sent meanwhile" });
+    let finishLoad: () => void = () => {};
+    vi.spyOn(client, "listMessages").mockImplementation(() => new Promise((resolve) => {
+      finishLoad = () => resolve({ messages: [older], nextAfterSeq: null });
+    }));
+    vi.spyOn(client, "postMessage").mockResolvedValue({ message: posted, duplicate: false });
+    const { result } = renderHook(() => useThread(client, { threadId: THREAD }));
+    await act(async () => { await result.current.send("sent meanwhile"); });
+    await act(async () => { finishLoad(); });
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    expect(result.current.messages.map((message) => message.body)).toEqual(["older", "sent meanwhile"]);
   });
 });
 
