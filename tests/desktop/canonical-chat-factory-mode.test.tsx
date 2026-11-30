@@ -68,6 +68,28 @@ describe("Electron Desktop card chat in factory mode", () => {
     await waitFor(() => expect(result.current.detail?.messages.map((entry) => entry.id)).toEqual(["msg_1", "msg_2", "msg_3"]));
   });
 
+  // Fault detected: a retry the factory received after a timed-out first send still says
+  // "unconfirmed" and keeps the draft, so the owner sends the message to the factory again.
+  it("reports a retried send the factory received as sent after the first send timed out", async () => {
+    const source = cardClient(new AppError("server", { detail: "chat_busy", httpStatus: 409, factory: "sent" }));
+    const factorySend = vi.mocked(source.admitTurn).getMockImplementation()!;
+    vi.mocked(source.admitTurn).mockImplementationOnce(async () => { throw new AppError("network", { detail: "timeout" }); });
+    const { result } = renderHook(() => useCanonicalChatRouteController({
+      client: source, projectId: null, active: true, initialChatId: "chat_card", autoSelectFirst: false, externalNavigation: true,
+    }));
+    await waitFor(() => expect(result.current.detail?.record.chat.id).toBe("chat_card"));
+    const first = vi.fn();
+    await act(async () => { await result.current.submitTurn(TURN, "Card", null, first); });
+    expect(first).not.toHaveBeenCalled();
+    expect(result.current.error).toBe("Message status is unconfirmed. You can retry safely.");
+    vi.mocked(source.admitTurn).mockImplementation(factorySend);
+    const retry = vi.fn();
+    await act(async () => { await result.current.submitTurn(TURN, "Card", null, retry); });
+    expect(source.admitTurn).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBe("Sent to the factory");
+  });
+
   it("keeps the draft and the rate-limit copy when the factory throttles the sender", async () => {
     const source = cardClient(new AppError("server", { detail: "chat_busy", httpStatus: 409, factory: "rate_limited" }));
     const { result } = renderHook(() => useCanonicalChatRouteController({
