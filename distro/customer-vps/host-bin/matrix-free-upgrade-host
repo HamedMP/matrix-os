@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly state=/var/lib/matrix/free-upgrade
+readonly private_state=/var/lib/matrix/free-upgrade-root
+readonly home=/home/matrix/home
+readonly fence=/opt/matrix/free-upgrade-fence
+readonly stage_marker=/opt/matrix/free-upgrade-promoted
+readonly node=/opt/matrix/runtime/node/bin/node
+readonly worker=/opt/matrix/app/packages/gateway/dist/free-upgrade/worker.js
+readonly bin=/opt/matrix/bin
+readonly fixed_services=(matrix-terminal-runtime.service matrix-scope-runtime.service matrix-code-server.service matrix-code.service matrix-hermes.service matrix-hermes-dashboard.service matrix-db-backup.timer matrix-homeserver.service matrix-bridge-telegram.service matrix-bridge-whatsapp.service)
+readonly bridge_files=(synapse.tar.gz mautrix-telegram.tar.gz mautrix-whatsapp.tar.gz synapse-db.sql mautrix-telegram-db.sql mautrix-whatsapp-db.sql)
+action="${1:-}"
+id="${2:-}"
+arg="${3:-}"
+[[ $EUID = 0 && $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || exit 2
+if [[ ! -f $worker || ! -x $node ]]; then exit 2; fi
+if [[ $action == probe ]]; then
+  command -v pg_dump pg_restore psql mount umount systemd-run flock >/dev/null
+  exit
+fi
+install -d -o root -g root -m 0755 "$state"
+install -d -o root -g root -m 0700 "$private_state"
+readonly job="$state/$id"
+readonly control="$private_state/$id"
+if [[ -L $job || -L $control ]]; then exit 2; fi
+install -d -o matrix -g matrix -m 0700 "$job"
+install -d -o root -g root -m 0700 "$control"
+
+# Operations on the protected OS state serialize even when a gateway restart
+# or lease expiry delivers a second command while systemd still runs the first.
+exec 9>"$private_state/lock"
+flock -w 10 9
+
+staged() {
+  grep -Fxq 'MATRIX_FREE_UPGRADE_STAGED=true' /opt/matrix/env/host.env && [[ ! -e $stage_marker ]]
+}
+
+set_db_mode() {
+  set -a
+  source /opt/matrix/env/postgres.env
+  set +a
+  export PGPASSWORD="${POSTGRES_PASSWORD:?}"
+  export PGOPTIONS='-c default_transaction_read_only=off'
+  local db="${POSTGRES_DB:-matrix}"
+  [[ $db =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
+  /usr/bin/psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "${POSTGRES_USER:-matrix}" -d "$db" -c "$1"
+}
+
+stop_writers() {
+  if [[ ! -e $control/services ]]; then
+    for service in "${fixed_services[@]}"; do
+      if systemctl is-active --quiet "$service"; then printf '%s\n' "$service"; fi
+    done > "$control/services.tmp"
+    mv -T "$control/services.tmp" "$control/services"
+  fi
+  while IFS= read -r service; do
+    systemctl stop "$service"
+  done < "$control/services"
+}
+
+resume_writers() {
+  if [[ ! -f $control/services ]]; then return; fi
+  while IFS= read -r service; do
+    systemctl start --no-block "$service"
+  done < "$control/services"
+  rm -f -- "$control/services"
+}
+
+verify_temp_path() {
+  [[ $arg =~ ^/tmp/matrix-free-upgrade-$id-[A-Za-z0-9]+$ && -d $arg && ! -L $arg ]] || exit 2
+}
+
+case "$action" in
+  queue)
+    case "$arg" in
+      capture_warm|restore_warm|quiesce|capture_final|restore_final|verify|activate|resume_source|discard) ;;
+      *) exit 2 ;;
+    esac
+    unit="matrix-free-upgrade-$id-$arg"
+    if systemctl is-active --quiet "$unit"; then exit 0; fi
+    if [[ -f $job/$arg.result && ! -L $job/$arg.result ]] && grep -Fxq complete "$job/$arg.result"; then exit 0; fi
+    # Write through a pinned root-owned staging file so a guest-created
+    # symlink can never redirect command material to another file.
+    umask 077
+    incoming="$(mktemp "$state/command.XXXXXX")"
+    trap 'rm -f -- "$incoming"' EXIT
+    head -c 4097 > "$incoming"
+    if [[ $(stat -c '%s' "$incoming") -gt 4096 ]]; then exit 2; fi
+    chown matrix:matrix "$incoming"
+    mv -Tf -- "$incoming" "$job/$arg.json"
+    runuser -u matrix -- rm -f -- "$job/$arg.result"
+    timeout_seconds=900
+    if [[ $arg == capture_warm || $arg == restore_warm ]]; then timeout_seconds=4560; fi
+    systemd-run --quiet --collect --unit="$unit" --uid=matrix --gid=matrix       --property="RuntimeMaxSec=$timeout_seconds" --property=EnvironmentFile=/opt/matrix/env/host.env       --property=UMask=0077 --property=StandardOutput=null       "$node" "$worker" "$job/$arg.json"
+    ;;
+  quiesce)
+    if [[ -f $fence ]]; then [[ $(cat "$fence") == "$id" ]]; else
+      if [[ -e $fence || -L $fence ]] || mountpoint -q "$home"; then exit 2; fi
+      install -m 0644 /dev/null "$control/fence"
+      printf '%s\n' "$id" > "$control/fence"
+      mv -Tf "$control/fence" "$fence"
+    fi
+    timer="matrix-free-upgrade-$id-recover"
+    if ! systemctl is-active --quiet "$timer.timer"; then
+      systemd-run --quiet --collect --unit="$timer" --on-active=20s --on-unit-active=45s         --uid=matrix --gid=matrix --property=EnvironmentFile=/opt/matrix/env/host.env         --property=RuntimeMaxSec=40s "$node" "$worker" --recover "$job/recovery.json"
+    fi
+    stop_writers
+    if ! mountpoint -q "$home"; then mount --bind "$home" "$home"; fi
+    mount -o remount,bind,ro "$home"
+    source /opt/matrix/env/postgres.env
+    db="${POSTGRES_DB:-matrix}"
+    [[ $db =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
+    set_db_mode "ALTER DATABASE \"$db\" SET default_transaction_read_only=on"
+    set_db_mode "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"
+    ;;
+  assert_fenced)
+    [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]]
+    findmnt --noheadings --mountpoint "$home" -o OPTIONS | grep -Eq '(^|,)ro(,|$)'
+    ;;
+  resume_source)
+    if [[ ! -e $fence ]]; then exit 0; fi
+    [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]] || exit 2
+    source /opt/matrix/env/postgres.env
+    db="${POSTGRES_DB:-matrix}"
+    [[ $db =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
+    set_db_mode "ALTER DATABASE \"$db\" RESET default_transaction_read_only"
+    if mountpoint -q "$home"; then umount "$home"; fi
+    rm -f -- "$fence"
+    systemctl stop --no-block "matrix-free-upgrade-$id-recover.timer"
+    runuser -u matrix -- rm -f -- "$job/recovery.json"
+    resume_writers
+    systemctl restart --no-block matrix-gateway.service
+    ;;
+  begin_restore)
+    staged
+    stop_writers
+    systemctl stop matrix-gateway.service matrix-shell.service
+    ;;
+  mark_restore)
+    staged
+    install -m 0644 /dev/null /opt/matrix/free-upgrade-payload-installed
+    ;;
+  end_restore)
+    staged
+    systemctl start --no-block matrix-gateway.service matrix-shell.service
+    ;;
+  activate)
+    if [[ -e $stage_marker ]]; then
+      [[ -f $stage_marker && ! -L $stage_marker && $(cat "$stage_marker") == "$id" ]] || exit 2
+    else
+      staged
+      printf '%s\n' "$id" > "$control/promoted"
+      chmod 0644 "$control/promoted"
+      mv -Tf "$control/promoted" "$stage_marker"
+    fi
+    resume_writers
+    systemctl restart --no-block matrix-gateway.service matrix-shell.service matrix-sync-agent.service
+    ;;
+  capture_messaging)
+    verify_temp_path
+    snapshot="$(mktemp -d "$control/bridge.XXXXXX")"
+    trap 'rm -rf -- "$snapshot"' EXIT
+    MATRIX_MESSAGING_SKIP_OWNER_DB=true MATRIX_MESSAGING_KEEP_STOPPED="$([[ -e $fence ]] && echo true || echo false)" MATRIX_MESSAGING_BACKUP_ROOT="$snapshot" "$bin/matrix-messaging-backup" >/dev/null
+    chown -R -h matrix:matrix "$snapshot"
+    chmod 0755 "$control" "$private_state"
+    trap 'chmod 0700 "$control" "$private_state"; rm -rf -- "$snapshot"' EXIT
+    runuser -u matrix -- cp -r -- "$snapshot" "$arg/messaging"
+    if [[ -f $fence && $(cat "$fence") == "$id" ]]; then stop_writers; fi
+    ;;
+  restore_messaging)
+    staged
+    verify_temp_path
+    snapshot="$(mktemp -d "$control/bridge.XXXXXX")"
+    trap 'rm -rf -- "$snapshot"' EXIT
+    for name in "${bridge_files[@]}"; do
+      if [[ -f $arg/$name && ! -L $arg/$name ]]; then
+        runuser -u matrix -- cat "$arg/$name" > "$snapshot/$name"
+      fi
+    done
+    python3 - "$snapshot" <<'PY'
+from pathlib import Path
+import sys
+import tarfile
+
+for archive in Path(sys.argv[1]).glob("*.tar.gz"):
+    with tarfile.open(archive) as tar:
+        for member in tar:
+            checked = tarfile.data_filter(member, "/nonexistent-matrix-restore")
+            if not (checked.isfile() or checked.isdir()):
+                raise ValueError("Unsupported messaging archive member")
+PY
+    MATRIX_MESSAGING_KEEP_STOPPED=true "$bin/matrix-messaging-restore" "$snapshot"
+    ;;
+  discard)
+    for operation in capture_warm capture_final restore_warm restore_final verify; do
+      unit="matrix-free-upgrade-$id-$operation"
+      if systemctl is-active --quiet "$unit"; then systemctl stop --no-block "$unit"; fi
+    done
+    if [[ -f $fence && $(cat "$fence") == "$id" ]]; then
+      systemctl stop --no-block "matrix-free-upgrade-$id-recover.timer"
+    fi
+    find /tmp -maxdepth 1 -type d -user matrix -name "matrix-free-upgrade-$id-*" -exec rm -rf -- {} +
+    runuser -u matrix -- rm -f -- "$job/warm-manifest.json" "$job/final-manifest.json" "$job/"*.json
+    ;;
+  *) exit 2 ;;
+esac

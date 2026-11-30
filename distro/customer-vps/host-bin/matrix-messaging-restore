@@ -28,7 +28,7 @@ if [ -z "$BACKUP_DIR" ] || [ ! -d "$BACKUP_DIR" ]; then
 fi
 
 restart_services() {
-  if [ "${SERVICES_STOPPED:-0}" = "1" ] && command -v systemctl >/dev/null 2>&1; then
+  if [ "${SERVICES_STOPPED:-0}" = "1" ] && [ "${MATRIX_MESSAGING_KEEP_STOPPED:-}" != true ] && command -v systemctl >/dev/null 2>&1; then
     systemctl start $MESSAGING_SERVICES
   fi
 }

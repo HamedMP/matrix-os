@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_STORAGE_PATH } from '@matrix-os/contracts/free-upgrade-transfer';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
@@ -310,6 +311,7 @@ export function createApp(deps: {
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
   freeUpgrade?: import('./free-upgrades/runtime.js').FreeUpgradeRuntime;
+  freeUpgradeArtifactRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -714,6 +716,7 @@ export function createApp(deps: {
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
   // guard so the route-specific limits remain authoritative.
+  if (deps.freeUpgradeArtifactRoutes) app.route(FREE_UPGRADE_STORAGE_PATH, deps.freeUpgradeArtifactRoutes);
   if (deps.internalSyncRoutes) {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }

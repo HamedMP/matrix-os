@@ -1,3 +1,5 @@
+import { closeForFreeUpgrade, createGuestUpgradeControl, guestIsFenced } from "./free-upgrade/routes.js";
+import { FREE_UPGRADE_CONTROL_PATH } from "@matrix-os/contracts/free-upgrade-transfer";
 import { withCapabilityLookupTimeout } from "./server/capability-lookup-timeout.js";
 import { readConnectedCapabilityIds } from "./server/integration-capability-reader.js";
 import { createTerminalLaunchRuntime } from "./terminal/launch-runtime.js";
@@ -1085,7 +1087,8 @@ export async function createGateway(config: GatewayConfig) {
     },
   });
 
-  heartbeat.start();
+  const upgradePaused = process.env.MATRIX_FREE_UPGRADE_STAGED === "true" || await guestIsFenced();
+  if (!upgradePaused) heartbeat.start();
 
   const watchdog: Watchdog = createWatchdog({
     homePath,
@@ -1097,7 +1100,7 @@ export async function createGateway(config: GatewayConfig) {
 
   const configPath = join(homePath, "system/config.json");
   const { channelManager, pushAdapter, closeChannels, ready: channelsReady } = initializeGatewayChannels({
-    homePath, configPath, dispatcher, conversations, codingAgentThreadStore,
+    homePath, configPath, dispatcher, conversations, codingAgentThreadStore, paused: upgradePaused,
     codingAgentNotificationPreferenceStore, finalizeWithSummary, logBestEffortFailure, channelStt: speechRuntime.channelStt,
     pushTokens: ownerDatabaseServices?.pushTokens ?? null, notificationServices: ownerDatabaseServices,
   });
@@ -1108,12 +1111,12 @@ export async function createGateway(config: GatewayConfig) {
     store: cronStore, catchUpAfter: channelsReady,
     onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure }),
   });
-  cronService.start();
+  if (!upgradePaused) cronService.start();
 
   // Heartbeat runner -- periodic kernel invocation
   const heartbeatConfig = readHeartbeatConfig(configPath, logBestEffortFailure);
   const proactiveHeartbeat: HeartbeatRunner = createHeartbeatRunner({ homePath, dispatcher, channelManager, ...heartbeatConfig });
-  proactiveHeartbeat.start();
+  if (!upgradePaused) proactiveHeartbeat.start();
 
   let approvalPolicy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY;
   try {
@@ -1189,7 +1192,7 @@ export async function createGateway(config: GatewayConfig) {
     }
     if (change.path === "system/cron.json") {
       cronService.stop();
-      cronService.start();
+      if (!upgradePaused && !executionAdmissionFence.blocked) cronService.start();
     }
   });
 
@@ -1213,12 +1216,19 @@ export async function createGateway(config: GatewayConfig) {
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
     },
   });
-  app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
-  app.route("/api/system/private-network", privateNetwork.routes);
-  app.route("/api/speech", speechRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
     && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
     && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
+  const hostUpgrade = createGuestUpgradeControl({
+    fence: executionAdmissionFence, idle: isManagedFeatureRestartIdle,
+    onFence: () => { cronService.stop(); proactiveHeartbeat.stop(); closeForFreeUpgrade(clients); },
+    cancelRuns: () => drainReconnectableAbortEntries(reconnectableAbortControllers),
+  });
+  app.use("*", hostUpgrade.middleware);
+  app.route(FREE_UPGRADE_CONTROL_PATH, hostUpgrade.app);
+  app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
+  app.route("/api/system/private-network", privateNetwork.routes);
+  app.route("/api/speech", speechRuntime.routes);
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
     fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
   });

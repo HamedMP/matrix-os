@@ -1,3 +1,4 @@
+import { migrateFreeUpgradeArtifacts } from '../free-upgrades/artifacts-schema.js';
 import { migratePreviewPairPublisher } from "../preview-pair/migration.js";
 import { GOOGLE_TRACKING_REVISION } from '../billing/google-tracking-revision.js';
 import { migrateGooglePurchases } from '../billing/google-tracking-migration.js';
@@ -39,8 +40,11 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   await runPlatformMigration(db, migratePreviewPairPublisher, {
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,
   });
-  await runPlatformMigration(db, migrateFreeUpgrades, {
-    scope: 'free-upgrades', revision: { generation: 2, fingerprint: 'free-upgrade-runner-v2' }, deadlockAttempts: 12,
+  await runPlatformMigration(db, async (executor) => {
+    await migrateFreeUpgrades(executor);
+    await migrateFreeUpgradeArtifacts(executor);
+  }, {
+    scope: 'free-upgrades', revision: { generation: 3, fingerprint: 'free-upgrade-artifacts-v3' }, deadlockAttempts: 12,
   });
   // A preview may have recorded a newer core generation without this channel.
   // Keep its core marker intact while independently ensuring our channel schema.

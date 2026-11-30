@@ -21,6 +21,7 @@ import { formatForChannel } from "../channels/format.js";
 import type { ChannelConfig, ChannelId } from "../channels/types.js";
 
 export interface GatewayChannelStartupOptions {
+  paused?: boolean;
   notificationServices?: OwnerDatabaseServices | null;
   homePath: string;
   configPath: string;
@@ -53,7 +54,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
   // Channel manager -- reads config, starts enabled adapters
   let channelsConfig: Partial<Record<ChannelId, ChannelConfig>> = {};
   try {
-    if (existsSync(configPath)) {
+    if (!options.paused && existsSync(configPath)) {
       const cfg = JSON.parse(readFileSync(configPath, "utf-8"));
       channelsConfig = cfg.channels ?? {};
     }

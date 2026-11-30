@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_PAID_MS, FREE_UPGRADE_READ_ONLY_MS } from '@matrix-os/contracts/free-upgrade-transfer';
 import { sql, type Selectable } from 'kysely';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { deriveStripeEntitlement, loadRuntimeCatalog, loadStripePriceCatalog } from '../billing.js';
@@ -33,14 +34,16 @@ export async function cutOverFreeUpgrade(
 ) {
   const { id, clerk_user_id: owner, source_machine_id: sourceId, target_machine_id: targetId } = upgrade;
   if (!targetId || !upgrade.stripe_payment) throw new Error('upgrade_cutover_evidence_missing');
-  const now = new Date();
-  const at = now.toISOString();
   return withAccountDeletionOwnerLock(db, owner, async (trx, admission) => {
+    const now = new Date();
+    const at = now.toISOString();
     if (!admission.newWorkAllowed) throw new Error('upgrade_owner_unavailable');
     const claimed = await trx.executor.updateTable('free_upgrades')
       .set({ state: 'switched', generation: upgrade.generation + 1, lease_until: null, lease_id: null })
       .where('id', '=', id).where('state', '=', 'verified_target').where('generation', '=', upgrade.generation)
       .where('lease_id', '=', upgrade.lease_id).where('lease_until', '>', at)
+      .where('read_only_at', '>', new Date(now.getTime() - FREE_UPGRADE_READ_ONLY_MS).toISOString())
+      .where('paid_at', '>', new Date(now.getTime() - FREE_UPGRADE_PAID_MS).toISOString())
       .returning('id').executeTakeFirst();
     if (!claimed) return false;
 

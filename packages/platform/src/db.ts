@@ -918,6 +918,8 @@ export interface PlatformDatabase {
   billing_checkout_attempts: BillingCheckoutAttemptsTable;
   free_upgrades: import('./free-upgrades/schema.js').FreeUpgradesTable;
   upgrade_holds: import('./free-upgrades/schema.js').UpgradeHoldsTable;
+  free_upgrade_transfer_keys: import('./free-upgrades/artifacts-schema.js').FreeUpgradeTransferKeysTable;
+  free_upgrade_transfer_objects: import('./free-upgrades/artifacts-schema.js').FreeUpgradeTransferObjectsTable;
   prebilling_provisioning_intents: PrebillingProvisioningIntentsTable;
   billing_trial_accounts: BillingTrialAccountsTable;
   onboarding_first_run: OnboardingFirstRunTable;
