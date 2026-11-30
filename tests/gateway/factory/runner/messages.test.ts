@@ -3,13 +3,11 @@ import type { RelayThreadMessage } from "@matrix-os/contracts/factory";
 import { MESSAGE_RETRY_MS, createStageMessageQueue } from "../../../../packages/gateway/src/factory/runner/messages.js";
 import { messageDeliveries, messageLabel } from "../../../../packages/gateway/src/factory/runner/stage-inputs.js";
 import { TerminalAgentVerbError } from "../../../../packages/gateway/src/terminal-agent/verbs.js";
-
 const REF = { workspaceId: "w_main", tabId: "t_1" };
 const msg = (n: number, overrides: Partial<RelayThreadMessage> = {}): RelayThreadMessage => ({
   messageId: `msg_message${String(n).padStart(4, "0")}`, authorName: "Hamed", channel: "slack", member: true,
   body: `message ${n}`, at: "2026-11-29T10:00:00.000Z", ...overrides,
 });
-
 function timers() {
   const pending: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
   return {
@@ -22,7 +20,6 @@ function timers() {
     delays: () => pending.map((entry) => entry.at),
   };
 }
-
 describe("stage message labels", () => {
   it("labels members and non-members differently and keeps them in one ordered delivery when they fit", () => {
     expect(messageLabel(msg(1))).toBe("[Message from Hamed via slack]");

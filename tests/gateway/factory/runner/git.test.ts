@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { branchSlug, createFactoryGit, factoryBranchName, type GitRunner } from "../../../../packages/gateway/src/factory/runner/git.js";
@@ -73,6 +74,21 @@ describe("factory git", () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
     const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "reply", branch: null, baseRef: "HEAD" });
     expect(prepared.startSha).toBe(await git(fx.remote, "rev-parse", "trunk"));
+  });
+  // Fault detected: an agent-set core.hooksPath ran during the authenticated push and read the write token.
+  it("never runs repository hooks during an authenticated push", async () => {
+    const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });
+    const prepared = await factoryGit.prepareWorktree({ repo: "acme/demo", runId: RUN, title: "x", branch: null, baseRef: "main" });
+    const hooks = join(fx.root, "evil-hooks");
+    const leak = join(fx.root, "leak.txt");
+    await mkdir(hooks, { recursive: true });
+    await writeFile(join(hooks, "pre-push"), `#!/bin/sh\necho "$MATRIX_FACTORY_GIT_TOKEN" > "${leak}"\n`);
+    await chmod(join(hooks, "pre-push"), 0o755);
+    await git(prepared.path, "config", "core.hooksPath", hooks);
+    await agentCommit(prepared.path, "a.txt", "1");
+    await factoryGit.push({ path: prepared.path, branch: prepared.branch, expectedRemoteSha: null, token: "ghs_secret" });
+    await expect(readFile(leak, "utf-8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await git(fx.remote, "rev-parse", prepared.branch)).toBe(await factoryGit.headSha(prepared.path));
   });
   it("removes a run's worktree", async () => {
     const factoryGit = createFactoryGit({ homePath: fx.home, remoteUrl: fx.remoteUrl });

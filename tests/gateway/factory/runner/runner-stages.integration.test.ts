@@ -78,6 +78,25 @@ describe("factory runner: review, checks and respond", () => {
     expect((comments[0]!.body as { body: string }).body).toContain("round 1 of 1");
     expect(await readFile(join(fx.remote.home, fx.starts[0]!.cwd, ".matrix", "factory", message.stageRunId, "contract.md"), "utf8")).toContain(".matrix/review-round-1.md");
   });
+  // Fault detected: the done route read an unbounded agent-written review file into memory.
+  it("refuses a review round file over 256 KiB before reading it", async () => {
+    await pushBranch(fx.remote.remote);
+    fx.setAgent(async ({ cwd, stageDir, done }) => {
+      await writeResult(stageDir, { summary: "Big" });
+      await writeFile(join(cwd, ".matrix", "review-round-1.md"), FINDINGS + "x".repeat(300 * 1024));
+      expect(await done()).toEqual({ accepted: false, problems: [".matrix/review-round-1.md: must be a regular file of at most 256 KiB"] });
+      await writeFile(join(cwd, ".matrix", "review-round-1.md"), FINDINGS);
+      expect((await done()).accepted).toBe(true);
+    });
+    const message = dispatchMessage({
+      stageRunId: "stg_review00002", stageId: "review", stageKind: "review", branch: BRANCH, prNumber: 7,
+      role: { id: "reviewer", version: 1, content: "---\nschema: matrix.role/v1\nid: reviewer\nname: Reviewer\nworkflow: repo_pr\nharness: claude\noutput: findings\n---\nReview.\n" },
+      options: { reviewRound: 1, maxRounds: 1, runUrl: "https://app.matrix-os.com/r/1" },
+    });
+    await fx.dispatch(message);
+    await fx.runner.idle();
+    expect(fx.events(message.stageRunId).at(-1)).toMatchObject({ kind: "finished" });
+  });
   it("runs the owner's checks command in the worktree with an output tail, and no agent", async () => {
     await pushBranch(fx.remote.remote);
     const message = dispatchMessage({
