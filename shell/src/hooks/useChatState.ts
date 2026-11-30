@@ -56,6 +56,7 @@ export interface ChatState {
   composerIdentity?: object;
   isCurrentAuthority?: () => boolean;
   botEventRevision?: number;
+  routineOriginEvents?: import("@matrix-os/ui").CanonicalChatEventConsumer;
   routineOriginChat?: import("@matrix-os/ui/routine-origin").RoutineOriginChat;
   queuedTurns?: CanonicalChatQueuedTurn[];
   cancelQueuedTurn?: (id: string) => Promise<boolean>;

@@ -30,7 +30,7 @@ export function createRoutineOriginRoutes(options:{service:RoutineOriginRouteSer
   app.use('/api/chats/:chatId/routine-origin*',async(c,next)=>{c.header('Cache-Control','private, no-store');
     const query = new URL(c.req.url).searchParams;
     if (query.size && !(c.req.method === 'GET' && c.req.path.endsWith('/routine-origin')
-      && query.size === 1 && ['1', '2'].includes(query.get('timeline') ?? ''))) return unavailable(c,400);
+      && query.size === 1 && ['1', '2', '3'].includes(query.get('timeline') ?? ''))) return unavailable(c,400);
     const principal = options.getPrincipal(c);
     if (!(c.req.method === 'POST' ? decisions : reads).check(principal.userId)) return unavailable(c,429);
     c.set('originPrincipal', principal);
@@ -45,7 +45,7 @@ export function createRoutineOriginRoutes(options:{service:RoutineOriginRouteSer
     const principal=c.get('originPrincipal'),chatId=CanonicalChatIdSchema.parse(c.req.param('chatId'));
     const timeline = c.req.query('timeline');
     const includeHistory = timeline !== undefined;
-    const read = timeline === '2' ? options.service.read(principal.userId, chatId, true, true)
+    const read = timeline === '2' || timeline === '3' ? options.service.read(principal.userId, chatId, true, true)
       : includeHistory ? options.service.read(principal.userId, chatId, true)
       : options.service.read(principal.userId, chatId);
     const { history, ...view } = RoutineChatOriginViewSchema.parse(await read);

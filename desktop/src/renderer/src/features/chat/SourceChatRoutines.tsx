@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient,
+  RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
 } from "@matrix-os/ui";
 import type { CanonicalChatSummary } from "@matrix-os/contracts";
 import { routineOriginBrowserUrl } from "@matrix-os/ui/routine-origin";
@@ -18,11 +18,12 @@ async function openDesktopRoutineApproval(chatId: string, interactionId: string,
 }
 
 /** Place source approvals beside their turns. Native review still uses the owner browser. */
-export function SourceChatRoutines({ client, chat, ordinary, revision, identity, turns, callbacks, projectSetup }: {
+export function SourceChatRoutines({ client, chat, ordinary, events, revision, identity, turns, callbacks, projectSetup }: {
   client?: ChatAgentClient;
   chat: CanonicalChatSummary;
   ordinary: boolean;
-  revision: number;
+  events?: CanonicalChatEventConsumer;
+  revision?: number;
   identity?: unknown;
 } & Pick<ComponentProps<typeof ConversationTranscript>, "turns" | "callbacks" | "projectSetup">) {
   const eligible = routineOriginChatEligible({ chat, ordinary, fresh: true });
@@ -30,7 +31,7 @@ export function SourceChatRoutines({ client, chat, ordinary, revision, identity,
   // authority and must not reset the source-read rate-limit budget.
   const authority = useMemo(() => ({ client, chatId: chat.id, identity }), [client, chat.id, identity]);
   const scope = useMemo(() => ({ client, chatId: chat.id, eligible, identity }), [client, chat.id, eligible, identity]);
-  const state = useRoutineOrigin({ client: client?.bots?.routineOrigin, chatId: chat.id, eligible, revision, identity: authority });
+  const state = useRoutineOrigin({ client: client?.bots?.routineOrigin, chatId: chat.id, eligible, events, revision, identity: authority });
   const lifetime = useRef<{ scope: typeof scope; controller: AbortController } | null>(null);
   useLayoutEffect(() => {
     const controller = new AbortController();

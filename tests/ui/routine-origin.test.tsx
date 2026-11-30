@@ -10,10 +10,103 @@ import { RoutineOriginApprovals } from "../../packages/ui/src/chat/RoutineOrigin
 import { routineReceiptMessage } from "../../packages/ui/src/chat/routine-receipt";
 import { createOwnerBrowserJsonRequest } from "../../packages/ui/src/routine-action/owner-browser-request";
 import { routineApprovalPlacement } from "../../packages/ui/src/chat/routine-approval-placement";
+import type { CanonicalChatInvalidation } from "../../packages/ui/src/canonical-chat-event-source";
 import { nativeScheduledMessageFixture } from "../helpers/native-scheduled-message-fixture";
 afterEach(cleanup);
 const interaction: BotInteraction = {interactionId:"in_abcdefgh",chatId:"chat_executor",agentId:"bot_existing",taskId:"task_real_execution",kind:"approval",blocking:true,status:"pending",expiresAt:"2099-01-01T00:00:00.000Z",revision:7,payload:{kind:"approval",tool:"routine.activate",audience:"direct",policyRevision:3,argsDigest:"a".repeat(64),preview:JSON.stringify({proposal:{name:"Morning brief",prompt:"Write a private brief.",schedule:{kind:"once",at:"2099-01-01T00:00:00.000Z"},selection:{instanceId:"matrix_chatgpt_plan",model:"gpt-6-luna"},authorizedEffects:["read"]},source:{accountId:"account_private",computerId:"computer_fixture",grantRevision:3,definitionRevision:2}})}};
 const view = (): RoutineChatOriginView => ({sourceChatId:"chat_source",pending:[{sourceChatId:"chat_source",anchorMessageId:"msg_source",interaction}],deliveries:[],deliveryPending:false,hasMore:false});
+it("keeps an idle Chat quiet and refreshes only on its approval or a replay invalidation", async () => {
+ vi.useFakeTimers();
+ try {
+  const get = vi.fn().mockResolvedValueOnce({ ...view(), pending: [], sourceEvents: true })
+   .mockResolvedValue({ ...view(), sourceEvents: true });
+  const client = { get, resolve: vi.fn() };
+   let listener: ((event: CanonicalChatInvalidation) => void) | undefined;
+  const events = { subscribe: (callback: (event: CanonicalChatInvalidation) => void) => {
+   listener = callback;
+   return { dispose: () => { listener = undefined; } };
+  } };
+  const { result, unmount } = renderHook(() => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, events }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(1);
+  const change = { type: "chat.changed" as const, chatId: "chat_source", eventType: "interaction.requested" as const, cursor: 1, revision: 1 };
+  await act(async () => {
+   listener?.({ ...change, chatId: "chat_unrelated" });
+   listener?.({ ...change, eventType: "run.message" });
+   await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => {
+   listener?.(change);
+   await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(result.current.view?.pending[0]?.anchorMessageId).toBe("msg_source");
+  await act(async () => {
+   listener?.({ type: "chat.full_refresh" });
+   await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(get).toHaveBeenCalledTimes(3);
+  unmount();
+  expect(listener).toBeUndefined();
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+it("retains an approval event received in flight and makes one recovery read after 429", async () => {
+ vi.useFakeTimers();
+ try {
+  const before = { ...view(), pending: [], sourceEvents: true as const };
+  let finishInitial!: (value: typeof before) => void;
+  const initial = new Promise<typeof before>(resolve => { finishInitial = resolve; });
+  const get = vi.fn().mockReturnValueOnce(initial).mockRejectedValueOnce({ httpStatus: 429 })
+   .mockResolvedValue({ ...view(), sourceEvents: true });
+  let invalidate!: (event: CanonicalChatInvalidation) => void;
+  const events = { subscribe: (listener: typeof invalidate) => { invalidate = listener; return { dispose() {} }; } };
+  const client = { get, resolve: vi.fn() };
+  const { result } = renderHook(() => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, events }));
+  const approval = { type: "chat.changed", chatId: "chat_source", cursor: 2, revision: 1, eventType: "interaction.requested" } as const;
+  await act(async () => {
+   invalidate(approval);
+   await vi.advanceTimersByTimeAsync(6_000);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => {
+   finishInitial(before);
+   await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(result.current.error).toBe("");
+  await act(async () => {
+   invalidate({ ...approval, cursor: 3, eventType: "interaction.resolved" });
+   result.current.refresh();
+   await vi.advanceTimersByTimeAsync(59_999);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(result.current.view?.pending).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(3);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+
+it("retains the older Gateway fallback when the event-aware timeline is rejected", async () => {
+ vi.useFakeTimers();
+ try {
+  const request = vi.fn(async (path: string) => {
+   if (path.endsWith("timeline=3")) throw { httpStatus: 400 };
+   return view();
+  });
+  const client = createRoutineOriginClient(request);
+  const events = { subscribe: () => ({ dispose() {} }) };
+  const { result } = renderHook(() => useRoutineOrigin({ client, chatId: "chat_source", eligible: true, events }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(request.mock.calls.map(([path]) => path.split("?").at(-1))).toEqual([
+   "timeline=3", "timeline=2", "timeline=2", "timeline=2",
+  ]);
+  expect(result.current.view?.pending).toHaveLength(1);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+
 it("coalesces rapid Chat revisions without restarting the five-second source poll", async () => {
  vi.useFakeTimers();
  try {

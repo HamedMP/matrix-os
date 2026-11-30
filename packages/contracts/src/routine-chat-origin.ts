@@ -25,7 +25,7 @@ export const RoutineChatOriginPendingSchema = z.object({
   sourceChatId: CanonicalChatIdSchema, anchorMessageId: CanonicalChatMessageIdSchema,
   /** Opt-in timeline reads preserve the original approval creation time. */
   createdAt: IsoTimestampSchema.optional(),
-  /** Owner-scoped display name for the existing Bot, returned only by timeline=2. */
+  /** Owner-scoped display name for the existing Bot, returned by timeline 2 and later. */
   executorName: canonicalSafeLabel(80, 320).optional(),
   interaction: BotInteractionSchema,
 }).strict();

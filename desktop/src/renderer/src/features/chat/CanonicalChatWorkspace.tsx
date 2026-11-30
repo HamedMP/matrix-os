@@ -1293,7 +1293,7 @@ function CanonicalChatWorkspaceContent({
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
-              identity={admissionIdentity} revision={botEventRevision} turns={transcript} callbacks={{
+              identity={admissionIdentity} events={eventSource} turns={transcript} callbacks={{
               openChat: selectChat,
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
