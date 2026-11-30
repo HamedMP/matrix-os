@@ -236,6 +236,5 @@
 .ct-linked__detail + .ct-pill { margin-left: 0; }
 .ct-linked__help { font-size: 13px; line-height: 18px; color: var(--ct-ink-2); }
 .ct-linked__fix { display: flex; gap: 8px; align-items: center; }
-.ct-linked__fix .ct-field { padding: 6px 10px; font-size: 14px; line-height: 20px; border-radius: 10px; background: var(--ct-fill); }
-.ct-linked__fix .ct-field:focus { padding: 5.5px 9.5px; }
+.ct-linked__input { flex: 1; min-width: 0; }
 .ct-linked__actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -10px; }
