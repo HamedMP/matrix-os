@@ -168,13 +168,14 @@ export function createFactoryWiring() {
         }),
       } : null,
       boardSignals, platform: env.platform, localMode: Boolean(local), log,
-      // Outside local test mode the platform says whether the owner may use the factory (the software-factory flag).
-      ...(env.platform && !local ? { platformAccess: (() => {
+      // Outside local test mode the platform says whether the owner may use the factory (the software-factory flag);
+      // without platform access that answer is unknown, so the status reports factory_unavailable.
+      ...(!local ? { platformAccess: env.platform ? (() => {
         const access = createFactoryPlatformAccess({
           ...env.platform, log, ...(input.testing?.platformFetch ? { fetchImpl: input.testing.platformFetch } : {}),
         });
         return () => access.enabled();
-      })() } : {}),
+      })() : async () => null } : {}),
       devGithubToken: devToken ? {
         present: () => devToken.present(),
         async save(token) {
