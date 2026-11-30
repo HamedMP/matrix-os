@@ -4,6 +4,7 @@
  */
 import { CALENDAR_SERVICE_IDS, MAX_EVENT_ATTENDEES, ProviderError } from "../types/calendar.js";
 import type {
+  AttendeeResponse,
   BusyBlock,
   CalendarAccount,
   CalendarEvent,
@@ -36,12 +37,13 @@ import {
   requireLength,
   requireRange,
   requireRecurrence,
+  requireAttendeeChanges,
   requireReminders,
   requireTitle,
   resolveChangedTimes,
   sortEvents,
 } from "./common.js";
-import type { CachedEvent, ResolvedTimes } from "./common.js";
+import type { CachedEvent, GuestChange, GuestDelta, ResolvedTimes } from "./common.js";
 import { normalizeGoogleCalendar, normalizeGoogleEvent } from "./google-normalize.js";
 import { rruleForDraft } from "./recurrence.js";
 import { asArray, asRecord, asString, createCalendarCaller, requireRecord } from "./service.js";
@@ -58,7 +60,7 @@ const MAX_LOCATION = 1024;
 const MAX_DESCRIPTION = 8192;
 const MAX_COMMENT = 1024;
 const SERVICE = CALENDAR_SERVICE_IDS.google;
-const CHANGE_KEYS = ["title", "start", "end", "allDay", "timeZone", "location", "descriptionText", "attendees", "recurrence", "reminders"] as const;
+const CHANGE_KEYS = ["title", "start", "end", "allDay", "timeZone", "location", "descriptionText", "recurrence", "reminders"] as const;
 
 function nextPageToken(reply: JsonRecord): string | undefined {
   // Passed back unchanged; the gateway validates it.
@@ -103,6 +105,15 @@ export async function readGoogleAccountAddress(bridge: CalendarServiceBridge, la
 
 function reminders(list: readonly EventReminder[]): { method: string; minutes: number }[] {
   return list.map((reminder) => ({ method: reminder.method, minutes: reminder.minutesBefore }));
+}
+
+function guestParam(guest: GuestChange, answer: AttendeeResponse | undefined): JsonRecord {
+  return {
+    email: guest.address,
+    ...(guest.name ? { displayName: guest.name.slice(0, 128) } : {}),
+    ...(guest.optional ? { optional: true } : {}),
+    ...(answer && answer !== "needsAction" ? { responseStatus: answer } : {}),
+  };
 }
 
 function eventChanged(): ProviderError {
@@ -184,22 +195,36 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
     return sortEvents(events);
   }
 
-  /** The replacing guest list. `stored` is the event being changed, with all its guests and rooms. */
-  function attendeeParams(list: readonly EventDraftAttendee[], stored: CachedEvent | undefined): JsonRecord[] {
+  /** The guest list of a new event. */
+  function newAttendeeParams(list: readonly EventDraftAttendee[]): JsonRecord[] {
     requireAttendees(list);
-    if (stored && !stored.attendeesComplete) throw notSupported("The guest list of this event cannot be changed here.");
-    const known = new Map((stored?.event.attendees ?? []).map((attendee) => [attendee.address, attendee.response]));
-    const people: JsonRecord[] = normalizeAttendees(list, ownerAddress).map((attendee) => {
-      const answer = known.get(attendee.address);
-      return {
-        email: attendee.address,
-        ...(attendee.name ? { displayName: attendee.name } : {}),
-        ...(attendee.optional ? { optional: true } : {}),
-        ...(answer && answer !== "needsAction" ? { responseStatus: answer } : {}),
-      };
-    });
-    // The list replaces the stored one, so booked rooms are sent back unchanged; never dropped to make space.
-    const rooms = stored?.resources ?? [];
+    return normalizeAttendees(list, ownerAddress).map((attendee) => guestParam(attendee, undefined));
+  }
+
+  /**
+   * The guest list `delta` leaves when applied to `stored`, the event as Google
+   * holds it now. Everyone the change does not name, the owner included, is
+   * sent back with their current answer; booked rooms are sent back unchanged
+   * and never dropped to make space.
+   */
+  function changedAttendeeParams(delta: GuestDelta, stored: CachedEvent): JsonRecord[] {
+    if (!stored.attendeesComplete) throw notSupported("The guest list of this event cannot be changed here.");
+    const people: JsonRecord[] = [];
+    const listed = new Set<string>();
+    for (const attendee of stored.event.attendees) {
+      if (delta.remove.has(attendee.address)) continue;
+      listed.add(attendee.address);
+      const change = delta.add.get(attendee.address) ?? delta.update.get(attendee.address);
+      people.push(guestParam({
+        address: attendee.address,
+        name: change?.name ?? attendee.name,
+        optional: change?.optional ?? attendee.optional,
+      }, attendee.response));
+    }
+    for (const added of delta.add.values()) {
+      if (!listed.has(added.address)) people.push(guestParam(added, undefined));
+    }
+    const rooms = stored.resources;
     if (people.length + rooms.length > MAX_EVENT_ATTENDEES) throw notSupported("An event can have at most 100 guests, rooms included.");
     for (const room of rooms) {
       people.push({ email: room.address, ...(room.name ? { displayName: room.name.slice(0, 128) } : {}), responseStatus: room.response });
@@ -216,7 +241,7 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
       ...timeParams(times),
       ...(draft.descriptionText ? { description: requireLength(draft.descriptionText, MAX_DESCRIPTION, "description") } : {}),
       ...(draft.location ? { location: requireLength(draft.location, MAX_LOCATION, "location") } : {}),
-      ...(draft.attendees.length > 0 ? { attendees: attendeeParams(draft.attendees, undefined) } : {}),
+      ...(draft.attendees.length > 0 ? { attendees: newAttendeeParams(draft.attendees) } : {}),
       ...(draft.addOnlineMeeting ? { conferenceRequestId: meetingRequestId(salt, draft) } : {}),
       ...(draft.recurrence ? { recurrence: [rruleForDraft(draft.recurrence, draft.allDay)] } : {}),
       ...(draft.reminders ? { reminders: reminders(draft.reminders) } : {}),
@@ -229,17 +254,17 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
   async function updateEvent(eventId: string, changes: EventChanges, invite: InviteOptions): Promise<CalendarEvent> {
     const { calendarId, providerEventId } = requireEventId(eventId);
     // Every check that needs no provider call runs before any call.
-    if (!CHANGE_KEYS.some((key) => changes[key] !== undefined) && changes.addOnlineMeeting !== true) throw notSupported("Nothing to change.");
+    const guests = changes.attendeeChanges !== undefined ? requireAttendeeChanges(changes.attendeeChanges, ownerAddress) : undefined;
+    if (!CHANGE_KEYS.some((key) => changes[key] !== undefined) && !guests && changes.addOnlineMeeting !== true) throw notSupported("Nothing to change.");
     const summary = changes.title !== undefined ? requireLength(requireTitle(changes.title), MAX_SUMMARY, "title") : undefined;
     const description = changes.descriptionText !== undefined ? requireLength(changes.descriptionText, MAX_DESCRIPTION, "description") : undefined;
     const location = changes.location !== undefined ? requireLength(changes.location, MAX_LOCATION, "location") : undefined;
-    if (changes.attendees !== undefined) requireAttendees(changes.attendees);
     const recurrence = changes.recurrence !== undefined ? requireRecurrence(changes.recurrence) : undefined;
     const reminderList = changes.reminders !== undefined ? requireReminders(changes.reminders) : undefined;
-    // The guest list, the repeat rule and a partial time change depend on the
-    // stored event. A cached copy can be stale (a guest may have answered
-    // since), so those changes read the event now and send its etag.
-    const needsStored = changes.attendees !== undefined || recurrence !== undefined || changeNeedsStoredTimes(changes);
+    // A guest change, the repeat rule and a partial time change depend on the
+    // stored event. A cached copy can be stale (a guest may have been added or
+    // answered since), so those changes read the event now and send its etag.
+    const needsStored = guests !== undefined || recurrence !== undefined || changeNeedsStoredTimes(changes);
 
     /** The request for this change, built on `stored`: the event as the provider holds it, or the cached copy. */
     function build(stored: CachedEvent | undefined): { params: JsonRecord; fallbackZone: string | undefined } {
@@ -254,7 +279,7 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
         ...(times ? timeParams(times) : {}),
         ...(description !== undefined ? { description } : {}),
         ...(location !== undefined ? { location } : {}),
-        ...(changes.attendees !== undefined ? { attendees: attendeeParams(changes.attendees, stored) } : {}),
+        ...(guests && stored ? { attendees: changedAttendeeParams(guests, stored) } : {}),
         ...(changes.addOnlineMeeting ? { conferenceRequestId: meetingRequestId(salt, { eventId, changes }) } : {}),
         ...(recurrence ? { recurrence: [rruleForDraft(recurrence, allDay === true)] } : {}),
         ...(reminderList ? { reminders: reminders(reminderList) } : {}),

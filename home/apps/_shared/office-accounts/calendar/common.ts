@@ -22,6 +22,7 @@ import { isValidMailAddress } from "../types/addresses.js";
 import type {
   AttendeeResponse,
   CalendarEvent,
+  EventAttendeeChanges,
   EventChanges,
   EventDraft,
   EventDraftAttendee,
@@ -134,6 +135,58 @@ export function normalizeAttendees(attendees: readonly EventDraftAttendee[], own
     result.push({ address, ...(name ? { name } : {}), ...(attendee.optional ? { optional: true } : {}) });
   }
   return result;
+}
+
+/** A guest named in a guest change. `optional` is set only when the change sets it. */
+export interface GuestChange {
+  address: string;
+  name?: string;
+  optional?: boolean;
+}
+
+/** A checked `EventAttendeeChanges`, keyed by normalised address. */
+export interface GuestDelta {
+  add: Map<string, GuestChange>;
+  remove: Set<string>;
+  update: Map<string, GuestChange>;
+}
+
+function guestChanges(list: unknown, ownerAddress: string): Map<string, GuestChange> {
+  if (list === undefined) return new Map();
+  if (!Array.isArray(list)) throw notSupported("Check the guest changes.");
+  const attendees = list as EventDraftAttendee[];
+  requireAttendees(attendees);
+  const changes = new Map<string, GuestChange>();
+  for (const attendee of attendees) {
+    const address = attendee.address.trim().toLowerCase();
+    if (address === ownerAddress || changes.has(address)) continue;
+    const name = attendee.name?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 128);
+    changes.set(address, {
+      address,
+      ...(name ? { name } : {}),
+      ...(typeof attendee.optional === "boolean" ? { optional: attendee.optional } : {}),
+    });
+  }
+  return changes;
+}
+
+/**
+ * Checks a guest change before any provider call. Undefined when the change
+ * names no guest. The owner's own entry is never added or removed this way.
+ */
+export function requireAttendeeChanges(changes: EventAttendeeChanges, ownerAddress: string): GuestDelta | undefined {
+  const add = guestChanges(changes.add, ownerAddress);
+  const update = guestChanges(changes.update, ownerAddress);
+  if (!Array.isArray(changes.remove) || changes.remove.length > MAX_EVENT_ATTENDEES) throw notSupported("Check the guest changes.");
+  const remove = new Set<string>();
+  for (const value of changes.remove) {
+    const address = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (!isValidMailAddress(address)) throw notSupported("One of the guest addresses is not valid.");
+    if (add.has(address) || update.has(address)) throw notSupported("A guest cannot be both removed and kept.");
+    if (address !== ownerAddress) remove.add(address);
+  }
+  if (add.size === 0 && remove.size === 0 && update.size === 0) return undefined;
+  return { add, remove, update };
 }
 
 export interface ResolvedTimes {

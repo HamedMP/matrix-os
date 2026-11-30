@@ -160,8 +160,31 @@ export interface EventDraft {
   reminders?: EventReminder[];
 }
 
-/** Fields to change on an existing event. Absent fields are left as they are. */
-export type EventChanges = Partial<Omit<EventDraft, "calendarId">>;
+/**
+ * A change to an event's guest list, applied to the list the provider holds at
+ * save time. Guests it does not name keep their place and their answers, so a
+ * guest someone else added while the owner's edit was open is never dropped.
+ * Rooms are left as the provider holds them.
+ */
+export interface EventAttendeeChanges {
+  /** Guests to invite. A guest already on the list keeps their answer. */
+  add: EventDraftAttendee[];
+  /** Addresses to uninvite. Only guests named here are removed. */
+  remove: string[];
+  /**
+   * New name or optional flag for guests already on the list; an absent field
+   * stays as it is. A guest no longer on the list is not invited again.
+   */
+  update?: EventDraftAttendee[];
+}
+
+/**
+ * Fields to change on an existing event. Absent fields are left as they are.
+ * The guest list changes only through `attendeeChanges`, never by replacement.
+ */
+export type EventChanges = Partial<Omit<EventDraft, "calendarId" | "attendees">> & {
+  attendeeChanges?: EventAttendeeChanges;
+};
 
 export type BusyStatus = "busy" | "tentative" | "outOfOffice" | "unknown";
 

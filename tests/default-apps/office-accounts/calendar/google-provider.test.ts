@@ -239,7 +239,7 @@ describe("Google calendar adapter: writes", () => {
 
     const updated = await provider.updateEvent(event.id, {
       title: "Design review v2",
-      attendees: [{ address: "ana@example.com" }, { address: "cy@example.com", name: "Cy" }],
+      attendeeChanges: { add: [{ address: "cy@example.com", name: "Cy" }], remove: ["bo@example.com"] },
     }, { sendInvites: true });
 
     expect(bridge.callsTo("update_event_details")[0].params).toEqual({
@@ -247,7 +247,8 @@ describe("Google calendar adapter: writes", () => {
       eventId: GOOGLE_TIMED_EVENT.id,
       summary: "Design review v2",
       attendees: [
-        { email: "ana@example.com", responseStatus: "tentative" },
+        { email: "owner@example.com", responseStatus: "accepted" },
+        { email: "ana@example.com", displayName: "Ana Lima", responseStatus: "tentative" },
         { email: "cy@example.com", displayName: "Cy" },
         { email: "c_room4@resource.calendar.google.com", displayName: "Room 4", responseStatus: "accepted" },
       ],

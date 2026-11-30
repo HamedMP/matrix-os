@@ -91,16 +91,17 @@ describe("Google calendar adapter: updates read the stored event when the cache 
     expect(bridge.callsTo("update_event_details")[0].params).toMatchObject({ timeZone: "Europe/Berlin" });
   });
 
-  it("reads the guest list and rooms of an event it no longer holds before replacing its guests", async () => {
+  it("reads the guest list and rooms of an event it no longer holds before changing its guests", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT);
     bridge.reply(SERVICE, "update_event_details", GOOGLE_TIMED_EVENT);
 
-    await provider.updateEvent(`${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`, { attendees: [{ address: "ana@example.com" }] }, { sendInvites: true });
+    await provider.updateEvent(`${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`, { attendeeChanges: { add: [], remove: ["bo@example.com"] } }, { sendInvites: true });
 
     expect(bridge.calls.map((call) => call.action)).toEqual(["get_event", "update_event_details"]);
     expect(bridge.callsTo("update_event_details")[0].params.attendees).toEqual([
-      { email: "ana@example.com", responseStatus: "tentative" },
+      { email: "owner@example.com", responseStatus: "accepted" },
+      { email: "ana@example.com", displayName: "Ana Lima", responseStatus: "tentative" },
       { email: "c_room4@resource.calendar.google.com", displayName: "Room 4", responseStatus: "accepted" },
     ]);
   });
@@ -113,7 +114,7 @@ describe("Google calendar adapter: updates read the stored event when the cache 
     bridge.reply(SERVICE, "update_event_details", GOOGLE_TIMED_EVENT);
     const [event] = await provider.listEvents({ calendarIds: [PRIMARY], ...WEEK });
 
-    await provider.updateEvent(event.id, { attendees: [{ address: "cy@example.com" }] }, { sendInvites: true });
+    await provider.updateEvent(event.id, { attendeeChanges: { add: [{ address: "cy@example.com" }], remove: [] } }, { sendInvites: true });
 
     expect(bridge.callsTo("get_event")).toHaveLength(1);
     expect(bridge.callsTo("update_event_details")[0].params.attendees).toContainEqual(
@@ -123,7 +124,7 @@ describe("Google calendar adapter: updates read the stored event when the cache 
   it("refuses to change guests when the provider still leaves some out", async () => {
     const { bridge, provider } = setup();
     bridge.reply(SERVICE, "get_event", { ...GOOGLE_TIMED_EVENT, attendeesOmitted: true });
-    await expect(provider.updateEvent(`${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`, { attendees: [{ address: "cy@example.com" }] }, { sendInvites: true }))
+    await expect(provider.updateEvent(`${PRIMARY}/${GOOGLE_TIMED_EVENT.id}`, { attendeeChanges: { add: [{ address: "cy@example.com" }], remove: [] } }, { sendInvites: true }))
       .rejects.toMatchObject({ code: "not_supported" });
     expect(bridge.callsTo("update_event_details")).toEqual([]);
   });
@@ -134,7 +135,7 @@ describe("Google calendar adapter: updates read the stored event when the cache 
     bridge.reply(SERVICE, "get_event", GOOGLE_TIMED_EVENT);
     const [event] = await provider.listEvents({ calendarIds: [PRIMARY], ...WEEK });
 
-    await expect(provider.updateEvent(event.id, { attendees: people(100) }, { sendInvites: true }))
+    await expect(provider.updateEvent(event.id, { attendeeChanges: { add: people(100), remove: [] } }, { sendInvites: true }))
       .rejects.toMatchObject({ code: "not_supported" });
     expect(bridge.callsTo("update_event_details")).toEqual([]);
   });
@@ -190,7 +191,7 @@ describe("Google calendar adapter: changes never send back a stale copy of the e
   /** Google's copy after Bo accepted, which the listed copy does not know yet. */
   const BO_ACCEPTED = { ...GOOGLE_TIMED_EVENT, etag: "\"3401234567890002\"", attendees: GOOGLE_TIMED_EVENT.attendees.map((person) =>
     person.email === "bo@example.com" ? { ...person, responseStatus: "accepted" } : person) };
-  const ADD_CY = { attendees: [{ address: "ana@example.com" }, { address: "bo@example.com", optional: true }, { address: "cy@example.com" }] };
+  const ADD_CY = { attendeeChanges: { add: [{ address: "cy@example.com" }], remove: [] } };
 
   it("builds the guest list from the event as Google holds it now and sends its etag as the condition", async () => {
     const { bridge, provider } = setup();
@@ -206,7 +207,8 @@ describe("Google calendar adapter: changes never send back a stale copy of the e
     const sent = bridge.callsTo("update_event_details")[0].params;
     expect(sent.etag).toBe(BO_ACCEPTED.etag);
     expect(sent.attendees).toEqual([
-      { email: "ana@example.com", responseStatus: "tentative" },
+      { email: "owner@example.com", responseStatus: "accepted" },
+      { email: "ana@example.com", displayName: "Ana Lima", responseStatus: "tentative" },
       { email: "bo@example.com", optional: true, responseStatus: "accepted" },
       { email: "cy@example.com" },
       { email: "c_room4@resource.calendar.google.com", displayName: "Room 4", responseStatus: "accepted" },
