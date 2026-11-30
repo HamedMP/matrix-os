@@ -165,3 +165,23 @@ it("preserves unrelated system notices and allows unbroken text to wrap", () => 
   expect(notice.className.split(" ")).toContain("[overflow-wrap:anywhere]");
   expect(notice.className.split(" ")).toContain("min-w-0");
 });
+
+it("shows the same private Slack draft in Web and Electron with its exact confirmation phrase", () => {
+  const text = `Slack summary rule draft.\n${JSON.stringify({
+    draftId: "0123456789ab", operation: "create", source: "#tech", stateAfterSave: "active",
+    definition: { trigger: "new_message", cadence: { kind: "immediate" }, language: "English", focus: "release risks" },
+    destination: "This private Matrix Chat", expiresAt: "2026-11-25T12:12:43.081Z",
+  })}`;
+  const { container } = renderSystemNotice(text);
+  expect(screen.getByText("Review Slack summary rule for #tech")).toBeTruthy();
+  expect(container.textContent).toContain("Save Slack rule 0123456789ab");
+  expect(container.textContent).toContain("release risks");
+  expect(container.textContent).not.toContain('"draftId"');
+  const view = canonicalChatPresentation(noticeDetail(text)).find(item => item.id === "msg_slack_receipt");
+  expect(view?.final).toMatchObject({
+    kind: "notice", label: "Review Slack summary rule for #tech",
+    markdown: expect.stringContaining("Save Slack rule 0123456789ab"),
+  });
+  expect(canonicalChatPresentation(noticeDetail(text, { actorId: "owner_fixture" })))
+    .not.toContainEqual(expect.objectContaining({ id: "msg_slack_receipt" }));
+});
