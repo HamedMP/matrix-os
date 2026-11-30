@@ -1,0 +1,203 @@
+/**
+ * Linear agent routes on the platform (spec 2730 "Platform pieces" 4, "Auth matrix"):
+ * - `POST /api/auth/factory/linear/install` and `GET …/callback`: Clerk session, allowlisted owner.
+ * - `POST /webhooks/factory/linear`: Linear signature and timestamp, 1 MiB body.
+ * - `POST /internal/factory/linear/activity`: runtime token of the owner's main computer only.
+ * Clients get stable codes only; provider details stay in server logs.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
+import {
+  FactoryLinearActivityRequestSchema, PLATFORM_FACTORY_PATHS, factoryErrorBody, type FactoryErrorCode,
+} from "@matrix-os/contracts/factory";
+import type { LinearActorResolver } from "./actors.js";
+import { LINEAR_AGENT_SCOPES, LinearApiError, type LinearAgentApi } from "./api.js";
+import { assertPublicOrigin, type FactoryLinearConfig } from "./config.js";
+import { stableLinearUuid, type LinearForwarder } from "./forwarder.js";
+import { FactoryLinearRepositoryError, type FactoryLinearRepository } from "./repository.js";
+import { sealSecret } from "./secret-box.js";
+import { linearTokenContext, type LinearTokenSource } from "./tokens.js";
+import { parseLinearWebhook, verifyLinearSignature } from "./webhook.js";
+
+export const LINEAR_CONNECTED_PATH = "/?factory-linear=connected";
+const SMALL_BODY = 16 * 1024;
+const WEBHOOK_BODY = 1024 * 1024;
+const CallbackQuerySchema = z.strictObject({ code: z.string().min(1).max(1024), state: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+const OrganizationOnly = z.object({ organizationId: z.string().min(1).max(128) }).passthrough();
+const OAuthAppEvent = z.object({ type: z.literal("OAuthApp"), action: z.string().max(40), organizationId: z.string().min(1).max(128) }).passthrough();
+
+export interface FactoryLinearRouteDeps {
+  config: FactoryLinearConfig;
+  repository: FactoryLinearRepository;
+  api: LinearAgentApi;
+  tokens: LinearTokenSource;
+  forwarder: LinearForwarder;
+  /** Learns the owner's own Linear user at install (best effort). */
+  actors?: LinearActorResolver;
+  /** The signed-in Matrix owner from the Clerk session; never a runtime token. */
+  resolveOwner(c: Context): Promise<string | null>;
+  /** `MATRIX_FACTORY_INTERNAL_OWNERS`. */
+  ownerAllowed(ownerId: string): boolean | Promise<boolean>;
+  /** The owner of the calling computer when it is that owner's primary (main) computer; else null. */
+  authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
+  now?: () => Date;
+}
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function fail(c: Context, code: FactoryErrorCode, status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 503) {
+  c.header("Cache-Control", "no-store");
+  return c.json(factoryErrorBody(code), status);
+}
+
+export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
+  const app = new Hono();
+  const now = deps.now ?? (() => new Date());
+  const origin = assertPublicOrigin(deps.config.publicBaseUrl);
+  const redirectUri = new URL(PLATFORM_FACTORY_PATHS.linearCallback, origin).toString();
+  const small = bodyLimit({ maxSize: SMALL_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
+  const webhookLimit = bodyLimit({ maxSize: WEBHOOK_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
+
+  app.onError((error, c) => {
+    console.warn("[factory-linear] request failed", error.name);
+    return fail(c, "internal_error", 503);
+  });
+
+  async function allowedOwner(c: Context): Promise<string | null> {
+    const ownerId = await deps.resolveOwner(c);
+    if (!ownerId || !(await deps.ownerAllowed(ownerId))) return null;
+    return ownerId;
+  }
+
+  app.post(PLATFORM_FACTORY_PATHS.linearInstall, small, async (c) => {
+    if (c.req.header("origin") !== origin.origin) return fail(c, "forbidden", 403);
+    const ownerId = await allowedOwner(c);
+    if (!ownerId) return fail(c, "forbidden", 403);
+    const state = randomBytes(32).toString("base64url");
+    try {
+      await deps.repository.createOAuthState(digest(state), ownerId);
+    } catch (error) {
+      if (error instanceof FactoryLinearRepositoryError && error.code === "capacity") return fail(c, "rate_limited", 429);
+      throw error;
+    }
+    const url = new URL("https://linear.app/oauth/authorize");
+    url.search = new URLSearchParams({
+      client_id: deps.config.clientId, redirect_uri: redirectUri, response_type: "code",
+      scope: LINEAR_AGENT_SCOPES.join(","), actor: "app", state,
+    }).toString();
+    c.header("Cache-Control", "no-store");
+    return c.json({ url: url.toString() });
+  });
+
+  app.get(PLATFORM_FACTORY_PATHS.linearCallback, async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    const ownerId = await allowedOwner(c);
+    if (!ownerId) return fail(c, "forbidden", 403);
+    const query = CallbackQuerySchema.safeParse(c.req.query());
+    if (!query.success) return fail(c, "invalid_request", 400);
+    // The state names its owner; a different signed-in owner (or a replay) cannot use it.
+    if (!(await deps.repository.consumeOAuthState(digest(query.data.state), ownerId))) return fail(c, "invalid_request", 400);
+    try {
+      const tokens = await deps.api.exchangeCode({ code: query.data.code, redirectUri });
+      const identity = await deps.api.identity({ accessToken: tokens.accessToken });
+      const org = identity.organizationId;
+      // `viewer` is the app user under actor=app, so the owner's own Linear user is found by their email.
+      const ownerLinearUserId = deps.actors ? await deps.actors.ownerLinearUser({ ownerId, accessToken: tokens.accessToken }) : null;
+      await deps.repository.saveInstallation({
+        organizationId: org, organizationName: identity.organizationName, ownerId, installedBy: ownerId, appUserId: identity.appUserId,
+        ownerLinearUserId,
+        encryptedAccessToken: sealSecret(tokens.accessToken, deps.config.tokenEncryptionKey, linearTokenContext(org, "access")),
+        encryptedRefreshToken: tokens.refreshToken ? sealSecret(tokens.refreshToken, deps.config.tokenEncryptionKey, linearTokenContext(org, "refresh")) : null,
+        accessExpiresAt: tokens.expiresAt,
+      });
+    } catch (error) {
+      if (error instanceof FactoryLinearRepositoryError && error.code === "workspace_taken") return fail(c, "forbidden", 409);
+      if (error instanceof LinearApiError) {
+        console.warn("[factory-linear] install failed", error.code);
+        return fail(c, "linear_unavailable", 502);
+      }
+      throw error;
+    }
+    if (c.req.header("accept")?.includes("text/html")) return c.redirect(new URL(LINEAR_CONNECTED_PATH, origin).toString(), 303);
+    return c.json({ connected: true });
+  });
+
+  app.post(PLATFORM_FACTORY_PATHS.linearWebhook, webhookLimit, async (c) => {
+    const raw = await c.req.text();
+    if (!verifyLinearSignature({ secret: deps.config.webhookSecret, signature: c.req.header("linear-signature"), body: raw })) {
+      return fail(c, "forbidden", 401);
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch (error) {
+      if (error instanceof SyntaxError) return fail(c, "invalid_request", 400);
+      throw error;
+    }
+    const org = OrganizationOnly.safeParse(body);
+    if (!org.success) return fail(c, "invalid_request", 400);
+    const installation = await deps.repository.getInstallation(org.data.organizationId);
+    // Not (or no longer) installed by a Matrix owner: acknowledge so Linear stops retrying.
+    if (!installation) return c.json({ ok: true });
+    const revoked = OAuthAppEvent.safeParse(body);
+    if (revoked.success) {
+      if (revoked.data.action === "revoked") await deps.repository.revokeInstallation(installation.organization_id);
+      return c.json({ ok: true });
+    }
+    const parsed = parseLinearWebhook(body, { now: now(), appUserId: installation.app_user_id });
+    if (!parsed.ok) {
+      if (parsed.reason === "stale") return fail(c, "forbidden", 401);
+      if (parsed.reason === "invalid") return fail(c, "invalid_request", 400);
+      return c.json({ ok: true });
+    }
+    if (!deps.forwarder.hasCapacity()) return fail(c, "rate_limited", 503);
+    if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId))) return c.json({ ok: true, duplicate: true });
+    if (!deps.forwarder.accept(parsed.event, installation)) return fail(c, "rate_limited", 503);
+    return c.json({ ok: true });
+  });
+
+  app.post(PLATFORM_FACTORY_PATHS.linearActivity, small, async (c) => {
+    const caller = await deps.authenticateMainComputer(c);
+    if (!caller) return fail(c, "forbidden", 403);
+    let json: unknown;
+    try {
+      json = await c.req.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) return fail(c, "invalid_request", 400);
+      throw error;
+    }
+    const request = FactoryLinearActivityRequestSchema.safeParse(json);
+    if (!request.success) return fail(c, "invalid_request", 400);
+    const input = request.data;
+    const installation = await deps.repository.getInstallation(input.organizationId);
+    if (!installation || installation.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
+    const { row } = await deps.repository.reserveActivity(input.organizationId, input.clientMessageId, caller.ownerId);
+    if (row.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
+    if (row.state === "sent" && row.session_id) return c.json({ sessionId: row.session_id, activityId: row.activity_id });
+    try {
+      const accessToken = await deps.tokens.accessToken(installation);
+      let sessionId = input.sessionId ?? row.session_id;
+      if (!sessionId) {
+        ({ sessionId } = await deps.api.createSessionOnIssue({ accessToken, issueId: input.issueIdentifier! }));
+        await deps.repository.recordActivitySession(input.organizationId, input.clientMessageId, sessionId);
+      }
+      const { activityId } = await deps.api.createActivity({
+        accessToken, sessionId, kind: input.kind, body: input.body,
+        activityId: stableLinearUuid(input.organizationId, "activity", input.clientMessageId),
+      });
+      await deps.repository.completeActivity(input.organizationId, input.clientMessageId, activityId);
+      return c.json({ sessionId, activityId });
+    } catch (error) {
+      if (error instanceof LinearApiError) {
+        console.warn("[factory-linear] activity proxy failed", error.code);
+        return fail(c, "linear_unavailable", 502);
+      }
+      throw error;
+    }
+  });
+
+  return app;
+}
