@@ -303,7 +303,7 @@ describe("ControlTower", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New task" }));
     const dialog = await screen.findByRole("dialog", { name: "New factory task" });
     fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Fix the docs nav" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ factoryId: "docs-site" })));
   });
 
