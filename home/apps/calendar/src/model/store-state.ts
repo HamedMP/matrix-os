@@ -10,6 +10,7 @@ import type {
   CalendarProvider,
   IsoInstant,
 } from "../../../_shared/office-accounts/types/calendar";
+import { MAX_CALENDAR_ACCOUNTS } from "../../../_shared/office-accounts/calendar/accounts";
 import { cacheKey, emptyCache, eventsInRange, type EventCache } from "./cache";
 import { dayKeyAt, resolveTimeZone, type DayKey } from "./dates";
 import type { DraftState } from "./drafts";
@@ -77,6 +78,8 @@ export interface CalendarState {
    * events are unknown, so no free-time answer is given while any are here.
    */
   unreadAccounts: string[];
+  /** True when more accounts are connected than `MAX_ACCOUNTS`; the ones past it are not read. */
+  accountsOmitted: boolean;
 
   eventsStatus: LoadStatus;
   eventsError: string | null;
@@ -96,7 +99,8 @@ export interface CalendarState {
   proposals: Proposal[];
 }
 
-export const MAX_ACCOUNTS = 10;
+/** Connected accounts read at once: every one the host lists. */
+export const MAX_ACCOUNTS = MAX_CALENDAR_ACCOUNTS;
 export const MAX_CALENDARS_PER_ACCOUNT = 200;
 /**
  * Calendars shown at once. Every shown calendar keeps its entries for the
@@ -143,6 +147,7 @@ export function initialState(preferences: CalendarPreferences, now: number): Cal
     accountsStatus: "idle",
     accountsError: null,
     unreadAccounts: [],
+    accountsOmitted: false,
     eventsStatus: "idle",
     eventsError: null,
     events: [],
@@ -168,10 +173,14 @@ export function withoutAssistantProposals(proposals: Proposal[]): Proposal[] {
 }
 
 /**
- * Why free time cannot be offered: the accounts whose calendars did not load,
- * named by address. Null when every connected account was read.
+ * Why free time cannot be offered: more accounts connected than are read, or
+ * the accounts whose calendars did not load, named by address. Null when every
+ * connected account was read.
  */
-export function unreadAccountsMessage(state: Pick<CalendarState, "accounts" | "unreadAccounts" | "accountsStatus">): string | null {
+export function unreadAccountsMessage(state: Pick<CalendarState, "accounts" | "unreadAccounts" | "accountsStatus" | "accountsOmitted">): string | null {
+  if (state.accountsOmitted && state.accountsStatus === "ready") {
+    return `You have more than ${MAX_ACCOUNTS} calendar accounts connected and only ${MAX_ACCOUNTS} are read — times may clash. Disconnect some to check them all.`;
+  }
   if (state.unreadAccounts.length === 0) {
     // Until the accounts are listed, an empty calendar list does not mean an empty calendar.
     if (state.accountsStatus === "error") return "Couldn't read your calendar accounts — times may clash. Refresh to try again.";

@@ -353,8 +353,12 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const token = ++accountsToken;
     ctx.set((current) => ({ ...current, accountsStatus: "loading", accountsError: null }));
     let listed: CalendarConnection[];
+    let accountsOmitted: boolean;
     try {
-      listed = (await options.connect()).slice(0, MAX_ACCOUNTS);
+      const connected = await options.connect();
+      // Accounts past the limit are not read; their meetings are unknown, so no free-time answer is given.
+      accountsOmitted = connected.length > MAX_ACCOUNTS;
+      listed = connected.slice(0, MAX_ACCOUNTS);
     } catch (error: unknown) {
       const message = ctx.report("list accounts", error);
       if (token !== accountsToken) return;
@@ -372,6 +376,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       accountsStatus: error && calendars.length === 0 ? "error" : "ready",
       accountsError: error,
       unreadAccounts,
+      accountsOmitted,
     }));
     await loadEvents();
   }

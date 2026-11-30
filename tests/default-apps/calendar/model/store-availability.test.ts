@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MAX_CALENDAR_ACCOUNTS } from "../../../../home/apps/_shared/office-accounts/calendar/accounts";
 import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
@@ -129,6 +130,55 @@ describe("calendar store: an account whose calendars did not load", () => {
     expect(agentContext(state, NOW).unreadAccountsMessage).toBeNull();
     expect((await store.readEvents(state.range.start, state.range.end)).map((item) => item.title)).toEqual(["Review"]);
     expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })[0]?.start).toBe("2026-11-23T11:00:00-05:00");
+  });
+});
+
+/** `count` accounts, each with one calendar holding one meeting titled by its account. */
+function manyAccounts(count: number) {
+  const connections = Array.from({ length: count }, (_, index) => {
+    const address = `me${index + 1}@example.com`;
+    const account = { id: `google:${address}`, provider: "google" as const, address, displayName: `Account ${index + 1}` };
+    const provider = new FakeCalendarProvider([calendarInfo(`cal${index + 1}`, { primary: true, accountId: account.id })]);
+    provider.events = [event({ id: `cal${index + 1}/m`, calendarId: `cal${index + 1}`, title: `Meeting ${index + 1}`, start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z" })];
+    return { account, provider };
+  });
+  const store = createCalendarStore({
+    connect: async () => connections,
+    persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+    now: () => NOW,
+    log: () => undefined,
+  });
+  return { store, connections };
+}
+
+describe("calendar store: many connected accounts", () => {
+  // Outcome: every connected account the host lists, up to its own limit, is read before free time is offered.
+  // Fault: the store kept the first ten accounts, so the eleventh account's meetings were never read and
+  // the assistant offered times over them without saying any account was missing.
+  it("lists and reads an eleventh account", async () => {
+    const { store, connections } = manyAccounts(11);
+    await store.init();
+    const state = store.getSnapshot();
+    expect(state.accounts.map((account) => account.id)).toEqual(connections.map((item) => item.account.id));
+    expect(state.calendars.map((calendar) => calendar.id)).toContain("cal11");
+    expect(unreadAccountsMessage(state)).toBeNull();
+    const titles = (await store.readEvents(state.range.start, state.range.end)).map((item) => item.title);
+    expect(titles).toHaveLength(11);
+    expect(titles).toContain("Meeting 11");
+  });
+
+  // Fault: accounts past the limit were dropped silently, and free time was offered without their meetings.
+  it("refuses to answer when more accounts are connected than it reads", async () => {
+    const { store } = manyAccounts(MAX_CALENDAR_ACCOUNTS + 1);
+    await store.init();
+    const state = store.getSnapshot();
+    expect(state.accounts).toHaveLength(MAX_CALENDAR_ACCOUNTS);
+    const message = unreadAccountsMessage(state);
+    expect(message).toContain(`more than ${MAX_CALENDAR_ACCOUNTS}`);
+    expect(agentContext(state, NOW).unreadAccountsMessage).toBe(message);
+    await expect(store.readEvents(state.range.start, state.range.end)).rejects.toThrow(message ?? "");
+    expect(store.openNewDraft()).toBe(true);
+    expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })).toEqual([]);
   });
 });
 
