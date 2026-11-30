@@ -3,9 +3,7 @@ import * as gateway from "../../../packages/gateway/src/factory/threads/chat-mod
 import {
   FACTORY_CHAT_NOT_DELIVERED, FACTORY_CHAT_RATE_LIMITED, FACTORY_CHAT_SENT_NOTICE, FACTORY_CHAT_TEXT_ONLY, factoryChatFailureCopy, factoryChatSendOutcome,
 } from "../../../packages/ui/src/control-tower/factory-chat.js";
-
 const { FACTORY_MODE_NOTICE } = gateway;
-
 // Fault detected: a card chat in factory mode reports a successful hand-off to the
 // factory as "Chat is busy", or renders an arbitrary server string.
 describe("card chat factory mode send outcome", () => {
@@ -13,11 +11,9 @@ describe("card chat factory mode send outcome", () => {
     expect(factoryChatSendOutcome({ code: "chat_busy", safeMessage: FACTORY_MODE_NOTICE })).toBe("sent");
     expect(FACTORY_CHAT_SENT_NOTICE).toBe("Sent to the factory");
   });
-
   it("recognizes the factory's per-sender rate limit", () => {
     expect(factoryChatSendOutcome({ code: "chat_busy", safeMessage: FACTORY_CHAT_RATE_LIMITED })).toBe("rate_limited");
   });
-
   // Fault detected: a turn the factory refused (attachment-only, over 8 KiB, not delivered) is shown as sent.
   it("classifies the gateway's non-delivery answers as failures with their own copy", () => {
     expect(factoryChatSendOutcome({ code: "chat_busy", safeMessage: gateway.FACTORY_CHAT_TEXT_ONLY })).toBe("text_only");
@@ -29,7 +25,6 @@ describe("card chat factory mode send outcome", () => {
     expect(factoryChatFailureCopy("sent")).toBeNull();
     expect(factoryChatFailureCopy(undefined)).toBeNull();
   });
-
   it("leaves ordinary busy chats and other codes alone", () => {
     expect(factoryChatSendOutcome({ code: "chat_busy", safeMessage: "This Chat already has an active Run." })).toBeNull();
     expect(factoryChatSendOutcome({ code: "chat_conflict", safeMessage: FACTORY_MODE_NOTICE })).toBeNull();
