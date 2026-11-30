@@ -73,13 +73,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
 
   async function tickOnce(): Promise<void> {
     await expireQuestions();
-    if (deps.probeProvisioning) {
-      try {
-        await deps.probeProvisioning();
-      } catch (error) {
-        ctx.log("employee status probes failed", error);
-      }
-    }
+    await deps.probeProvisioning?.().catch((error: unknown) => ctx.log("employee status probes failed", error));
     for (const run of await ctx.store.listActiveRuns()) {
       try {
         await ctx.runLock(run.id, async () => {

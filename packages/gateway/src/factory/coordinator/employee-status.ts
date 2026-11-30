@@ -1,18 +1,13 @@
 /**
- * Status probe for a remote employee still `provisioning`: ask its runner over
- * the relay (waking it) and apply the reply through the coordinator's
- * `employee.status` handler. The hire route probes once; the reconciler probes
- * again every tick until the employee answers, so a computer that was
- * unreachable at hire time still becomes ready.
+ * Ask a remote employee still `provisioning` for its status over the relay (waking it) and apply the reply.
+ * The hire route probes once; the reconciler probes every tick, so a computer unreachable at hire still becomes ready.
  */
 import { EmployeeStatusMessageSchema, type FactoryRelayMessageOf } from "@matrix-os/contracts/factory";
 import type { FactoryRelayResult } from "../relay/types.js";
 import type { EmployeeRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 
-export type ApplyEmployeeStatus = (
-  message: FactoryRelayMessageOf<"employee.status">, origin: { slot: string },
-) => Promise<FactoryRelayResult>;
+export type ApplyEmployeeStatus = (message: FactoryRelayMessageOf<"employee.status">, origin: { slot: string }) => Promise<FactoryRelayResult>;
 
 export async function requestEmployeeStatus(ctx: CoordinatorContext, row: EmployeeRow, apply: ApplyEmployeeStatus): Promise<EmployeeRow> {
   if (row.local || row.retired_at || row.status !== "provisioning") return row;

@@ -31,7 +31,6 @@ export interface RecordingRelay extends FactoryRelay {
   dispatches(): Array<FactoryRelayMessageOf<"stage.dispatch"> & { slot: string }>;
   ofType<T extends FactoryRelayMessage["type"]>(type: T): Array<FactoryRelayMessageOf<T> & { slot: string }>;
 }
-
 export function createRecordingRelay(): RecordingRelay {
   const relay: RecordingRelay = {
     sent: [],
@@ -46,12 +45,10 @@ export function createRecordingRelay(): RecordingRelay {
   };
   return relay;
 }
-
 export interface FakeGithub extends FactoryGithubReader {
   prs: Map<number, FactoryPullRequestState>;
   commitList: Map<number, FactoryPullRequestCommit[]>;
 }
-
 export function createFakeGithub(): FakeGithub {
   const github: FakeGithub = {
     appLogins: ["matrix-factory[bot]"],
@@ -62,7 +59,6 @@ export function createFakeGithub(): FakeGithub {
   };
   return github;
 }
-
 export interface CoordinatorFixture {
   db: Kysely<FactoryDatabase>;
   store: FactoryRepository;
@@ -86,7 +82,6 @@ export interface CoordinatorFixture {
   activeRun(taskId: string): ReturnType<FactoryRepository["findActiveRunForTask"]>;
   destroy(): Promise<void>;
 }
-
 /** The shipped template with requireCi off (most tests do not exercise CI). */
 export function factoryYaml(template: string, edits: Array<[string, string]> = []): string {
   let yaml = template.replace("requireCi: true", "requireCi: false");
@@ -96,7 +91,6 @@ export function factoryYaml(template: string, edits: Array<[string, string]> = [
   }
   return yaml;
 }
-
 export async function createCoordinatorFixture(options: { yaml?: (template: string) => string; github?: boolean } = {}): Promise<CoordinatorFixture> {
   const db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
   const taskDb = db as unknown as Kysely<ProjectTaskDatabase>;

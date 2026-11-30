@@ -167,22 +167,17 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
       if (!raced) throw error;
       return c.json({ employee: await employeeView(await completeHire(raced)) });
     }
-    row = await requestStatus(row);
+    row = await requestEmployeeStatus(ctx, row, options.employeeStatus);
     publishEmployee(row);
     return c.json({ employee: await employeeView(row) }, 201);
   });
-
-  /** Ask a remote employee for its status and apply the runner's reply (it answers in the response body). */
-  function requestStatus(row: EmployeeRow): Promise<EmployeeRow> {
-    return requestEmployeeStatus(ctx, row, options.employeeStatus);
-  }
 
   async function completeHire(row: EmployeeRow): Promise<EmployeeRow> {
     if (row.retired_at) return row;
     if (!(await ctx.store.threadForEmployee(row.id))) {
       await ctx.store.createThread({ id: ctx.newId("thr"), kind: "employee", employeeId: row.id });
     }
-    return requestStatus(row);
+    return requestEmployeeStatus(ctx, row, options.employeeStatus);
   }
 
   app.post("/employees/:employeeId/retire", limit(), async (c) => {
