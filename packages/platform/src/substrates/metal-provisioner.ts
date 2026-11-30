@@ -1,3 +1,4 @@
+import { hasParkedPaidBackupSource } from '../free-tier/paid-backup-restore.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { z } from 'zod/v4';
@@ -169,7 +170,7 @@ function publicAppOriginLine(indent: string, origin: string | undefined): string
   }
 }
 
-export function withMetalServerEnv(userData: string, machineId: string, publicAppOrigin?: string): string | null {
+export function withMetalServerEnv(userData: string, machineId: string, publicAppOrigin?: string, restorePaidBackup = false): string | null {
   const escaped = machineId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^([ \\t]*)MATRIX_MACHINE_ID=${escaped}$`, 'gm');
   const matches = [...userData.matchAll(pattern)];
@@ -181,7 +182,8 @@ export function withMetalServerEnv(userData: string, machineId: string, publicAp
   // update on a 40 GiB disk. An update needs ~4.3x (download + unpacked app).
   const added = `\n${indent}MATRIX_SERVER_PROVIDER=metal\n${indent}MATRIX_SERVER_REF=${machineId}`
     + `\n${indent}MATRIX_UPDATE_EXPANSION_FACTOR=5`
-    + publicAppOriginLine(indent, publicAppOrigin);
+    + publicAppOriginLine(indent, publicAppOrigin)
+    + (restorePaidBackup ? `\n${indent}MATRIX_PAID_FREE_RESTORE=true` : '');
   return userData.slice(0, at) + added + userData.slice(at);
 }
 
@@ -347,6 +349,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         }),
         input.machineId,
         deps.publicAppOrigin,
+        input.runtimeSlot === 'primary' && await hasParkedPaidBackupSource(db, input.clerkUserId),
       );
       if (userData === null) {
         log('user_data_unrenderable', { machineId: input.machineId });

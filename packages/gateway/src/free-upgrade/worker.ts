@@ -126,7 +126,7 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
     const bytes = await readFileBounded(final, FREE_UPGRADE_MANIFEST_BYTES);
     if (!bytes) throw new Error("upgrade_final_manifest_missing");
     const manifest = decode(bytes, id, "final");
-    await runHostControl("probe", id, signal);
+    await runHostControl("verify_target", id, signal);
     await verifyHome(roots.matrix, manifest.home, signal);
     if (await pgInventory(signal) !== manifest.postgresInventory) throw new Error("upgrade_database_inventory_mismatch");
     return;

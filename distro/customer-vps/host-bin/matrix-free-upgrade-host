@@ -168,6 +168,27 @@ case "$action" in
     stop_writers
     systemctl stop matrix-gateway.service matrix-shell.service
     ;;
+  verify_target)
+    staged
+    [[ -f /opt/matrix/free-upgrade-payload-installed ]]
+    systemctl is-active --quiet matrix-gateway.service
+    systemctl is-active --quiet matrix-shell.service
+    source /opt/matrix/env/host.env
+    for tool in ${MATRIX_DEVELOPER_TOOLS-}; do
+      case "$tool" in
+        claude-code) binary=claude ;;
+        codex|opencode|pi) binary="$tool" ;;
+        *) exit 2 ;;
+      esac
+      grep -qxF "$tool" /var/lib/matrix-developer-tools/installed-tools
+      [[ -x /opt/matrix/runtime/node/bin/$binary ]]
+    done
+    if [[ -f $control/bridge-services ]]; then
+      while IFS= read -r service; do
+        [[ $(systemctl show -p LoadState --value "$service") == loaded ]]
+      done < "$control/bridge-services"
+    fi
+    ;;
   mark_restore)
     staged
     install -m 0644 /dev/null /opt/matrix/free-upgrade-payload-installed
@@ -186,6 +207,9 @@ case "$action" in
       mv -Tf "$control/promoted" "$stage_marker"
     fi
     resume_writers
+    if [[ -f $control/bridge-services ]]; then
+      while IFS= read -r service; do systemctl start --no-block "$service"; done < "$control/bridge-services"
+    fi
     systemctl restart --no-block matrix-gateway.service matrix-shell.service matrix-sync-agent.service
     ;;
   capture_messaging)
@@ -221,7 +245,29 @@ for archive in Path(sys.argv[1]).glob("*.tar.gz"):
             if not (checked.isfile() or checked.isdir()):
                 raise ValueError("Unsupported messaging archive member")
 PY
+    if compgen -G "$snapshot/*.sql" >/dev/null; then
+      [[ -f /etc/matrix/messaging.env && ! -L /etc/matrix/messaging.env ]]
+      source /etc/matrix/messaging.env
+      [[ ! -f $snapshot/synapse-db.sql || -n ${SYNAPSE_DATABASE_URL:-} ]]
+      [[ ! -f $snapshot/mautrix-telegram-db.sql || -n ${MAUTRIX_TELEGRAM_DATABASE_URL:-} ]]
+      [[ ! -f $snapshot/mautrix-whatsapp-db.sql || -n ${MAUTRIX_WHATSAPP_DATABASE_URL:-} ]]
+    fi
     MATRIX_MESSAGING_KEEP_STOPPED=true "$bin/matrix-messaging-restore" "$snapshot"
+    {
+      if [[ -f $snapshot/synapse.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/synapse ]]
+        printf '%s\n' matrix-homeserver.service
+      fi
+      if [[ -f $snapshot/mautrix-telegram.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/mautrix-telegram ]]
+        printf '%s\n' matrix-bridge-telegram.service
+      fi
+      if [[ -f $snapshot/mautrix-whatsapp.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/mautrix-whatsapp ]]
+        printf '%s\n' matrix-bridge-whatsapp.service
+      fi
+    } > "$control/bridge-services.tmp"
+    mv -Tf "$control/bridge-services.tmp" "$control/bridge-services"
     ;;
   discard)
     for operation in capture_warm capture_final capture_rollback restore_warm restore_final verify; do

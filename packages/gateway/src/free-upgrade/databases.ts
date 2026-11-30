@@ -67,8 +67,8 @@ function commandResult(child: ReturnType<typeof spawn>): Promise<void> {
 }
 
 export async function capturePostgres(store: UpgradeBlobStore, signal: AbortSignal) {
-  const child = spawn("/usr/bin/pg_dump", ["--format=custom", "--no-owner", "--no-acl"], {
-    env: await postgresEnv(), stdio: ["ignore", "pipe", "ignore"], signal,
+  const child = spawn(`${TOOLS}/matrix-db-backup.sh`, ["--upgrade-stream"], {
+    stdio: ["ignore", "pipe", "ignore"], signal,
   });
   const closed = commandResult(child);
   try {
@@ -84,10 +84,9 @@ export async function capturePostgres(store: UpgradeBlobStore, signal: AbortSign
 
 export async function restorePostgres(parts: BlobRef, store: UpgradeBlobStore, signal: AbortSignal) {
   if (parts.length === 0) throw new Error("upgrade_postgres_dump_empty");
-  const env = await postgresEnv();
-  const child = spawn("/usr/bin/pg_restore", [
-    "--dbname", env.PGDATABASE!, "--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl",
-  ], { env, stdio: ["pipe", "ignore", "ignore"], signal });
+  const child = spawn(`${TOOLS}/matrix-restore.sh`, ["--upgrade-stream"], {
+    stdio: ["pipe", "ignore", "ignore"], signal,
+  });
   const closed = commandResult(child);
   try {
     await pipeline(Readable.from(store.read(parts, FREE_UPGRADE_DATA_LIMIT)), child.stdin, { signal });
@@ -101,12 +100,14 @@ export async function restorePostgres(parts: BlobRef, store: UpgradeBlobStore, s
 export async function captureKernel(root: string, tmp: string, store: UpgradeBlobStore, signal: AbortSignal) {
   try {
     return await inOwnerDirectory(root, "system/matrix.db", false, async (fd, name) => {
-      const input = `/proc/${process.pid}/fd/${fd.fd}/${name}`;
-      if (!(await lstat(input)).isFile()) throw new Error("upgrade_kernel_invalid");
+      const input = `/proc/self/fd/3/${name}`;
+      if (!(await lstat(`/proc/self/fd/${fd.fd}/${name}`)).isFile()) throw new Error("upgrade_kernel_invalid");
       const output = join(tmp, "kernel.db");
       // Repeat the no-follow open in the subprocess before SQLite opens the snapshot source.
       const command = 'const fs=require("node:fs"),c=fs.constants;const fd=fs.openSync(process.argv[1],c.O_RDONLY|c.O_NOFOLLOW|c.O_NONBLOCK);if(!fs.fstatSync(fd).isFile())process.exit(2);const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1],{readOnly:true});db.prepare("VACUUM INTO ?").run(process.argv[2]);db.close();fs.closeSync(fd);';
-      await execute(process.execPath, ["-e", command, input, output], { signal, timeout: 120_000, maxBuffer: 4096 });
+      await commandResult(spawn(process.execPath, ["-e", command, input, output], {
+        stdio: ["ignore", "ignore", "ignore", fd.fd], signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+      }));
       return captureSnapshotFile(output, store, signal, FREE_UPGRADE_DATA_LIMIT);
     });
   } catch (error: unknown) {

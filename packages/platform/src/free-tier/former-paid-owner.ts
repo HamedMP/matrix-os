@@ -2,6 +2,7 @@ import { sql, type ExpressionBuilder } from 'kysely';
 import { toBillingEntitlementRow } from '../database/billing-records.js';
 import type { BillingEntitlement } from '../billing.js';
 import type { PlatformDatabase, PlatformDB } from '../db.js';
+import { FREE_UPGRADE_PARKED_PAID_SLOT } from '../free-upgrades/slots.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
 
 /**
@@ -65,13 +66,14 @@ export async function storedEntitlementEnded(db: PlatformDB, clerkUserId: string
  * slot (which the admission path judges itself): a paid VPS in any slot, or a
  * runtime in another slot, keeps a former paid owner off the free plan.
  */
-export async function hasOtherLiveRuntime(db: PlatformDB, clerkUserId: string): Promise<boolean> {
-  const row = await db.executor.selectFrom('user_machines').select('machine_id')
+export async function hasOtherLiveRuntime(db: PlatformDB, clerkUserId: string, restoreSourceId?: string): Promise<boolean> {
+  let query = db.executor.selectFrom('user_machines').select('machine_id')
     .where('clerk_user_id', '=', clerkUserId)
     .where('deleted_at', 'is', null)
     .where((eb) => eb.not(eb.and([eb('substrate', '=', 'metal'), eb('runtime_slot', '=', FREE_RUNTIME_SLOT)])))
-    .executeTakeFirst();
-  return Boolean(row);
+    .where('runtime_slot', '<>', FREE_UPGRADE_PARKED_PAID_SLOT);
+  if (restoreSourceId) query = query.where('machine_id', '<>', restoreSourceId);
+  return Boolean(await query.executeTakeFirst());
 }
 
 /**

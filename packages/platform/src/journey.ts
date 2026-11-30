@@ -125,7 +125,7 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
   const {
     entitlement,
     checkoutAttempt,
-    liveMachine,
+    liveMachine: existingMachine,
     prebillingIntent,
     firstRun,
     now,
@@ -134,8 +134,12 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
     appOrigin,
   } = inputs;
   // A free entitlement allows only a metal runtime, so the decision names the slot's runtime.
-  const access = getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate);
+  const access = getRuntimeAccessDecision(entitlement, now, existingMachine?.substrate);
 
+  // Free admission recognises an ended, suspended paid computer with a usable backup.
+  const restoringPaidBackup = !access.runtimeProxyAllowed && Boolean(inputs.freePlanEligible)
+    && existingMachine?.substrate === 'vps' && existingMachine.status === 'suspended';
+  const liveMachine = restoringPaidBackup ? undefined : existingMachine;
   // Free eligibility already excludes a current paid checkout that is still settling.
   const freePlan = Boolean(inputs.freePlanEligible)
     && (!liveMachine || liveMachine.substrate === 'metal');

@@ -60,7 +60,7 @@ import { createConfiguredPreviewPairRuntime } from './preview-pair/startup.js';
 import type { PreviewPairRoutesDeps } from './preview-pair/routes.js';
 import type { GoldenSnapshotService } from './golden-snapshot-service.js';
 import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
-import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
+import { createCustomerVpsSystemStore, type CustomerVpsObjectStore } from './customer-vps-r2.js';
 import type { EntitlementAccessDecision } from './profile-routing.js';
 import type { BillingEntitlement } from './billing.js';
 import type { PlatformApp } from './platform-app-types.js';
@@ -69,7 +69,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
@@ -1320,11 +1320,24 @@ async function startPlatformServerWithCleanup(
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
-  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
-    ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
-  const stripeUpgrade = appEnv.STRIPE_SECRET_KEY
-    ? createStripeBillingClient({ secretKey: appEnv.STRIPE_SECRET_KEY }).retrieveUpgradeSubscription
-    : undefined;
+  const paidBackupStore = coreRepoObjectStore && appEnv.FREE_UPGRADE_ENABLED === 'true'
+    ? createCustomerVpsSystemStore({ r2: coreRepoObjectStore, r2PrefixRoot: appEnv.R2_PREFIX_ROOT ?? 'matrixos-sync' }) : undefined;
+  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags, env: appEnv,
+    ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}),
+    ...(paidBackupStore ? { hasPaidBackup: async (owner: string) => {
+      if (!await resolveRuntimeSwitch(serverFlags, {
+        flag: PLATFORM_FEATURE_FLAGS.freeUpgradeEnabled, whenUnknown: false, whenUnconfigured: false,
+      }, { distinctId: owner })) return false;
+      try {
+        return await paidBackupStore.hasDbLatest(owner);
+      } catch (error: unknown) {
+        console.warn('[free-tier] paid backup unavailable', error instanceof Error ? error.name : typeof error);
+        return false;
+      }
+    } } : {}),
+  });
+  const stripeUpgradeClient = appEnv.STRIPE_SECRET_KEY ? createStripeBillingClient({ secretKey: appEnv.STRIPE_SECRET_KEY }) : undefined;
+  const stripeUpgrade = stripeUpgradeClient?.retrieveUpgradeSubscription;
   const artifactStorage = coreRepoObjectStore;
   const builtinUpgradeTransfer = artifactStorage && stripeUpgrade && platformSecret && customerVpsService
     ? createPlatformFreeUpgradeGuestTransfer({
@@ -1338,6 +1351,7 @@ async function startPlatformServerWithCleanup(
   const freeUpgrade = createFreeUpgradeRuntime({
     db, env: appEnv, flags: serverFlags, provisioner: customerVpsService,
     transfer: opts.freeUpgradeTransfer ?? builtinUpgradeTransfer, backgroundWorkersEnabled,
+    retrieveCheckoutSession: stripeUpgradeClient?.retrieveCheckoutSession,
   });
   if (freeUpgrade) registerCustomMcpStartupCleanup(freeUpgrade.shutdown);
   const app = createPlatformApp({

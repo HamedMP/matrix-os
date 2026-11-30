@@ -3,7 +3,7 @@ import { FREE_UPGRADE_PAID_MS, FREE_UPGRADE_READ_ONLY_MS, FREE_UPGRADE_WATCH_MS 
 import { sql, type Selectable } from 'kysely';
 import { withAccountDeletionOwnerLock, getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
-import { enqueueCheckoutCompensation, retireFreeOwnerCheckoutAttempt } from '../free-tier/free-owner-compensation.js';
+import { compensationForSession, enqueueCheckoutCompensation, retireFreeOwnerCheckoutAttempt } from '../free-tier/free-owner-compensation.js';
 import { cleanupExpiredPrebillingCheckout, getPrebillingIntentByCheckoutAttempt } from '../prebilling-provisioning-store.js';
 import { enqueueMetalVmDeletion } from '../substrates/metal-vm-deletions.js';
 import { cutOverFreeUpgrade } from './cutover.js';
@@ -28,7 +28,7 @@ export interface UpgradeGuestTransfer {
   canStart?(owner: string, upgradeId: string): Promise<boolean>;
   sweepArtifacts?(): Promise<void>;
   /** Guest operations are idempotent by upgrade ID and phase. The transport must enforce guest identity and bounded I/O. */
-  run(phase: Phase, input: { upgradeId: string; source: UserMachineRecord; target?: UserMachineRecord; signal: AbortSignal }): Promise<boolean>;
+  run(phase: Phase, input: { upgradeId: string; source?: UserMachineRecord; target?: UserMachineRecord; signal: AbortSignal }): Promise<boolean>;
   retrieveStripeSubscription(subscriptionId: string): Promise<unknown>;
   ensureSourceAwake(source: UserMachineRecord): Promise<boolean>;
   suspendSource(source: UserMachineRecord): Promise<boolean>;
@@ -118,6 +118,7 @@ export function startFreeUpgradeRunner(options: {
   env: NodeJS.ProcessEnv;
   transfer: UpgradeGuestTransfer;
   preparation: ReturnType<typeof createFreeUpgradePreparation>;
+  reconcileExpiredCheckouts?: (now: Date) => Promise<void>;
   fleetLimit?: number;
   hostLimit?: number;
 }): () => Promise<void> {
@@ -125,6 +126,7 @@ export function startFreeUpgradeRunner(options: {
   let active: Promise<void> | undefined;
   let sweeping: Promise<void> | undefined;
   let sweepAfter = 0;
+  let checkingCheckout: Promise<void> | undefined;
   let closed = false;
   const lifetime = new AbortController();
 
@@ -132,10 +134,11 @@ export function startFreeUpgradeRunner(options: {
     const now = new Date();
     const at = now.toISOString();
     const { state, id, clerk_user_id: owner } = upgrade;
-    const source = await getUserMachine(db, upgrade.source_machine_id);
-    if (!source || source.generation !== upgrade.source_generation) throw new Error('upgrade_source_changed');
+    const recordedSource = await getUserMachine(db, upgrade.source_machine_id);
+    const source = recordedSource && !recordedSource.deletedAt && recordedSource.generation === upgrade.source_generation
+      ? recordedSource : undefined;
     const shouldAbort = state !== 'aborting' && state !== 'switched' && state !== 'verified' && state !== 'reversed' && (
-      (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + FREE_UPGRADE_PAID_MS)
+      !source || (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + FREE_UPGRADE_PAID_MS)
       || (upgrade.read_only_at && now.getTime() >= Date.parse(upgrade.read_only_at) + FREE_UPGRADE_READ_ONLY_MS)
       || !(await getAccountDeletionAdmission(db, owner, env)).newWorkAllowed
     );
@@ -149,13 +152,21 @@ export function startFreeUpgradeRunner(options: {
     const intent = await getPrebillingIntentByCheckoutAttempt(db, id);
     const targetId = upgrade.target_machine_id ?? intent?.machineId;
     const target = targetId ? await getUserMachine(db, targetId) : undefined;
-    const run = (phase: Phase) => transfer.run(phase, {
-      upgradeId: id, source, target,
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
-    });
+    const sessionId = attempt.stripe_session_id;
+    const payment = upgrade.stripe_payment;
+    const signal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);
     if (state === 'aborting') {
-      if (upgrade.read_only_at && !await run('resume_source')) return;
-      if (!await run('delete_artifacts')) return;
+      // Queue the refund even when the failed move left the source temporarily unreachable.
+      await withAccountDeletionOwnerLock(db, owner, async (trx) => {
+        if (!await compensationForSession(trx, sessionId)) {
+          await enqueueCheckoutCompensation(trx, {
+            stripeSessionId: sessionId, checkoutAttemptId: id, stripeSubscriptionId: payment.subscriptionId, at,
+          });
+        }
+        await retireFreeOwnerCheckoutAttempt(trx, sessionId, 'abandoned', at, true);
+      }, env);
+      if (source && upgrade.read_only_at && !await transfer.run('resume_source', { upgradeId: id, source, target, signal: signal() })) return;
+      if (!await transfer.run('delete_artifacts', { upgradeId: id, source: source ?? target, target, signal: signal() })) return;
       await withAccountDeletionOwnerLock(db, owner, async (trx) => {
         const dropped = await claimedUpdate(trx, upgrade).set({
           state: 'abandoned', generation: upgrade.generation + 1, lease_until: null, lease_id: null,
@@ -164,19 +175,14 @@ export function startFreeUpgradeRunner(options: {
         if (intent) {
           await trx.executor.updateTable('prebilling_provisioning_intents').set({ payment_confirmed_at: null })
             .where('id', '=', intent.id).where('state', '<>', 'authorized').execute();
-          await cleanupExpiredPrebillingCheckout(trx, {
-            intentId: intent.id, clerkUserId: owner, stripeSessionId: attempt.stripe_session_id!, now: at,
-          });
+          await cleanupExpiredPrebillingCheckout(trx, { intentId: intent.id, clerkUserId: owner, stripeSessionId: sessionId, now: at });
         }
-        await enqueueCheckoutCompensation(trx, {
-          stripeSessionId: attempt.stripe_session_id!, checkoutAttemptId: id,
-          stripeSubscriptionId: upgrade.stripe_payment!.subscriptionId, at,
-        });
-        await retireFreeOwnerCheckoutAttempt(trx, attempt.stripe_session_id!, 'abandoned', at, true);
         await trx.executor.deleteFrom('upgrade_holds').where('upgrade_id', '=', id).execute();
       }, env);
       return;
     }
+    if (!source) throw new Error('upgrade_source_changed');
+    const run = (phase: Phase) => transfer.run(phase, { upgradeId: id, source, target, signal: signal() });
     if (state === 'paid' || state === 'target_building') {
       if (!await transfer.ensureSourceAwake(source)) return;
       if (target?.status === 'failed' && target.attempt >= 3) {
@@ -276,6 +282,11 @@ export function startFreeUpgradeRunner(options: {
         console.warn('[free-upgrade] artifact sweep unavailable', error instanceof Error ? error.name : typeof error);
       }).finally(() => { sweeping = undefined; });
     }
+    if (options.reconcileExpiredCheckouts && !checkingCheckout) {
+      checkingCheckout = options.reconcileExpiredCheckouts(now).catch((error: unknown) => {
+        console.warn('[free-upgrade] unpaid Checkout check unavailable', error instanceof Error ? error.name : typeof error);
+      }).finally(() => { checkingCheckout = undefined; });
+    }
     const jobs = await lease(db, now, options.fleetLimit ?? MAX_TRACKED, options.hostLimit ?? MAX_PER_METAL_HOST);
     const results = await Promise.allSettled(jobs.map(async upgrade => {
       try {
@@ -305,6 +316,6 @@ export function startFreeUpgradeRunner(options: {
     closed = true;
     clearInterval(timer);
     lifetime.abort();
-    await Promise.all([active, sweeping]);
+    await Promise.all([active, sweeping, checkingCheckout]);
   };
 }
