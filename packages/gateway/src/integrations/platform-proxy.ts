@@ -10,6 +10,7 @@ import type { PreviewDrivePlatformClient } from "../chat/preview-drive-platform-
 import { namesConsentPath } from "../google-data/consent-route-guard.js";
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER, gmailConsentRevocationAccount,
   isGmailConsentGrant, previewDriveActionCanonical } from "@matrix-os/contracts";
+import { factoryIntegrationRefusal, isFactoryComputerEnv } from "../server/factory-integration-guard.js";
 
 function buildIntegrationProxyUrl(c: Context, targetBase: string, routePrefix: string): string {
   const targetUrl = new URL(targetBase);
@@ -37,6 +38,8 @@ export async function proxyIntegrationRequest(
     previewDriveClient?: Pick<PreviewDrivePlatformClient, "discover" | "execute">;
   },
 ): Promise<Response> {
+  // Spec 2730: a factory computer never forwards to the platform's integration API.
+  if (isFactoryComputerEnv(process.env)) return factoryIntegrationRefusal();
   const routePrefix = options.routePrefix ?? "/api/integrations";
   if (routePrefix === "/api/integrations") {
     const denied = await authorizeChatIntegrationRequest(c);

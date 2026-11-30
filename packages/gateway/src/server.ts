@@ -69,6 +69,8 @@ import { CanonicalChatOrchestrator } from "./chat/orchestrator.js";
 import { createOwnerToolOutputProjection } from "./chat/owner-tool-output.js";
 import { registerWorkspaceLifecycle } from "./server/workspace-lifecycle.js";
 import { createProjectTaskAgentAccess, registerProjectTaskRoutes } from "./server/project-task-routes.js";
+import { createFactoryWiring } from "./server/factory-services.js"; import { installFactoryIntegrationGuard, isFactoryComputerEnv } from "./server/factory-integration-guard.js";
+import { factoryCollaborationAccess } from "./server/factory-members.js";
 import {
   CanonicalChatProviderRegistry,
   type CanonicalChatProviderAdapter,
@@ -318,7 +320,7 @@ export async function createGateway(config: GatewayConfig) {
   let syncReportSent = false;
   const allowedOriginController = createGatewayAllowedOriginController(process.env);
 
-  const app = new Hono();
+  const app = new Hono(); installFactoryIntegrationGuard(app, process.env); // Spec 2730: first, before auth and every route.
   const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities(process.env);
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-gateway",
@@ -894,7 +896,7 @@ export async function createGateway(config: GatewayConfig) {
   const homeMirrorReadiness = homeMirrorLifecycle.readiness;
 
   internalIntegrationBaseUrl =
-    internalPlatformUrl && internalHandle
+    internalPlatformUrl && internalHandle && !isFactoryComputerEnv(process.env) // Spec 2730: never on factory computers.
       ? `${internalPlatformUrl}/internal/containers/${internalHandle}/integrations`
       : null;
 
@@ -1477,7 +1479,7 @@ export async function createGateway(config: GatewayConfig) {
     driveContextReady: () => chatDriveContext.service !== null,
   });
   let canonicalChatProviderCatalog = baseCanonicalChatProviderCatalog;
-  const projectTaskAgentAccess = createProjectTaskAgentAccess();
+  const projectTaskAgentAccess = createProjectTaskAgentAccess(), factoryWiring = createFactoryWiring();
   if (chatRepository && canonicalChatExecutionRoots) {
     // Extraction plan for this 1,000+ line composition entrypoint:
     // specs/536-conversational-bots/plan.md#gateway-entrypoint-extraction.
@@ -1560,7 +1562,7 @@ export async function createGateway(config: GatewayConfig) {
       initial: { homePath, dispatcher, toolOutputKey, rpc: openClawRpc,
         ...(botServices?.routineCli ? { routineCli: { runtime: botServices.routineCli, ...routineCliTransport } } : {}),
         ...(jevInboxRuntime ? { jev: jevInboxRuntime.launch } : {}),
-        ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}), gatewayPort: port, projectTasks: projectTaskAgentAccess.kernelBinding },
+        ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}), gatewayPort: port, projectTasks: projectTaskAgentAccess.kernelBinding, factory: factoryWiring.kernelAccess.kernelBinding },
       providers: codingAgentProviders, threads: codingAgentThreadStore,
       claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities,
         ...(previewDriveClient ? { previewDriveClient } : {}) },
@@ -1593,7 +1595,7 @@ export async function createGateway(config: GatewayConfig) {
       ...(jevInboxRuntime ? { admitJevWorkflow: (owner, agent) => jevInboxRuntime.admit(owner.ownerId, agent) } : {}),
     });
     botServices?.routineCli?.bindCanonical(canonicalChatRuntime.orchestrator);
-    canonicalChatOrchestrator = canonicalChatRuntime.orchestrator;
+    canonicalChatOrchestrator = factoryWiring.wrapChatOrchestrator(canonicalChatRuntime.orchestrator);
     nativeClaudeChatRuntime?.bind(() => canonicalChatOrchestrator);
     botServices?.startConnectionReconciler(createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator }, "approval"));
     await botServices?.routines?.start({repository:chatRepository,orchestrator:canonicalChatOrchestrator});
@@ -1703,12 +1705,15 @@ export async function createGateway(config: GatewayConfig) {
       codingAgentThreadStore,
     },
   });
-  registerProjectTaskRoutes({ app, homePath, repository: ownerDatabaseServices?.projectTaskRepository ?? null, projectManager: codingAgentProjectManager,
-    eventPublisher: workspaceEventPublisher, collaboration: gatewayCollaboration, sendPush: (reply) => channelManager.send(reply), worktreeManager: codingAgentWorktreeManager,
+  const projectTaskService = registerProjectTaskRoutes({ app, homePath, repository: ownerDatabaseServices?.projectTaskRepository ?? null, projectManager: codingAgentProjectManager,
+    eventPublisher: factoryWiring.teeBoardEvents(workspaceEventPublisher), collaboration: gatewayCollaboration, sendPush: (reply) => channelManager.send(reply), worktreeManager: codingAgentWorktreeManager,
     chatRepository, chatOrchestrator: canonicalChatOrchestrator, chatExecutionRoots: canonicalChatExecutionRoots,
     // The catalog chat admission uses, so a task's first turn picks modes its agent supports.
     chatCatalog: botServices?.adapter ? withBotProviderInstance(canonicalChatProviderCatalog) : canonicalChatProviderCatalog,
     terminalRuntime: terminalWorkspaceRuntime, agentAccess: projectTaskAgentAccess });
+  await factoryWiring.start({ app, homePath, env: process.env, ownerId: terminalRuntimeOwnerIds.length === 1 ? terminalRuntimeOwnerIds[0]! : null, store: ownerDatabaseServices?.factoryRepository ?? null, db: kyselyInstance, projectTasks: ownerDatabaseServices?.projectTaskRepository ?? null,
+    projects: codingAgentProjectManager, taskService: projectTaskService, chatRepository, terminalAgents: terminalAgentServices, terminalRuntime: terminalWorkspaceRuntime,
+    collaboration: factoryCollaborationAccess(gatewayCollaboration, chatRepository) }).catch((error: unknown) => logBestEffortFailure("Factory services did not start", error));
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
   const githubSettingsStore = providerSettingsStore;
   const githubDeveloperSetup = registerGithubDeveloperSetup({
@@ -1869,7 +1874,7 @@ export async function createGateway(config: GatewayConfig) {
       watchdog.stop();
       proactiveHeartbeat.stop();
       cronService.stop();
-      await localChatImportLifecycle.close();
+      await factoryWiring.close(); await localChatImportLifecycle.close();
       await closeAppAiCapabilities(appAiRuntime, (error) => {
         logBestEffortFailure("App AI adapter shutdown failed", error);
       });
