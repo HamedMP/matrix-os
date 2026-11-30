@@ -4,7 +4,7 @@
  * on branch `factory/<run-id>-<slug>`, pushes with `--force-with-lease`.
  *
  * The one-repo GitHub token is held in memory: it reaches git only through the
- * child's environment, read by an inline credential helper, never argv or
+ * child's environment, read by a github.com-only credential helper (repo hooks off), never argv or
  * disk. Every step has a timeout (30 s; clone and fetch 5 min).
  */
 import { execFile } from "node:child_process";
@@ -75,7 +75,7 @@ export function createFactoryGit(options: FactoryGitOptions) {
 
   const baseEnv: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GCM_INTERACTIVE: "never" };
   function git(cwd: string, args: string[], input: { token?: string; timeoutMs?: number } = {}): Promise<GitRunResult> {
-    const auth = input.token ? ["-c", "credential.helper=", "-c", `credential.helper=${CREDENTIAL_HELPER}`] : [];
+    const auth = input.token ? ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never", "-c", "credential.helper=", "-c", `credential.https://github.com.helper=${CREDENTIAL_HELPER}`] : [];
     return run([...auth, ...args], {
       cwd,
       timeoutMs: input.timeoutMs ?? STEP_TIMEOUT_MS,

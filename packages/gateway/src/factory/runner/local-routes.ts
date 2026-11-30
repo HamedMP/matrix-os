@@ -96,7 +96,7 @@ export function createFactoryLocalRoutes(options: {
         throw error;
       }) : null;
       if (!file || !info) return c.json({ accepted: false, problems: [`${reviewRoundPath(round)}: missing`] });
-      if (!info.isFile() || info.isSymbolicLink()) return c.json({ accepted: false, problems: [`${reviewRoundPath(round)}: must be a regular file`] });
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024) return c.json({ accepted: false, problems: [`${reviewRoundPath(round)}: must be a regular file of at most 256 KiB`] });
       const parse = await parseFindingsFile(file);
       if (!parse.ok) return c.json({ accepted: false, problems: [`${reviewRoundPath(round)}: ${parse.error.code}`] });
     }
