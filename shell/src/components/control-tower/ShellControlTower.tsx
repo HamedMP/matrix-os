@@ -66,7 +66,7 @@ export function ShellControlTower({ active = true, onOpenChat, onOpenCardChat }:
   if (demo && ControlTowerDemo) {
     return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-card" data-slot="shell-control-tower">
       <Suspense fallback={null}>
-        <ControlTowerDemo active={active} onOpenChat={onOpenChat} onOpenComputer={openComputer} onOpenUrl={openExternal} onOpenCard={onOpenCard} />
+        <ControlTowerDemo active={active} onOpenChat={openChat} onOpenComputer={openComputer} onOpenUrl={openExternal} onOpenCard={onOpenCard} />
       </Suspense>
     </div>;
   }
