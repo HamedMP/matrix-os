@@ -84,6 +84,37 @@ function request() {
 }
 
 describe("funded Bedrock relay", () => {
+  it("settles zero with route evidence when pricing expires during start", async () => {
+    let clock = NOW;
+    const control = platform();
+    const start = control.start.getMockImplementation()!;
+    control.start.mockImplementationOnce(async input => {
+      clock = new Date(Date.parse(ROUTE.pricing.validThrough) + 1);
+      return start(input);
+    });
+    const dispatch = vi.fn(async () => ({ response: response(), provenance: {
+      upstream: "aws_bedrock" as const, routeId: ROUTE.routeId, resolvedModel: ROUTE.resolvedModel,
+      inferenceProfile: ROUTE.inferenceProfile, region: ROUTE.region, pricingVersion: ROUTE.pricing.version,
+    } }));
+    const fetchMock = vi.fn();
+    const relay = createFundedRelay({ ...config(), now: () => clock, fetch: fetchMock,
+      requestIdFactory: () => "request_1", platformClient: control as unknown as FundedPlatformClient,
+      bedrockUpstream: { dispatch, close: vi.fn() } });
+    const app = new Hono(); relay.register(app);
+    try {
+      expect((await app.fetch(request())).status).toBe(503);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(control.finalize).toHaveBeenCalledWith(expect.objectContaining({
+        actualCostMicrousd: 0, upstreamProvenance: expect.objectContaining({
+          upstream: "aws_bedrock", routeId: ROUTE.routeId, pricingVersion: ROUTE.pricing.version,
+        }),
+      }), expect.anything()));
+    } finally {
+      await relay.close();
+    }
+  });
+
   it("does not probe Bedrock when the relay cannot admit Bedrock requests", async () => {
     const dispatch = vi.fn();
     const service = createFundedRelayService({ ...config(), reservationMode: "cloudflare-count" }, {

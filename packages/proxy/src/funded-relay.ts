@@ -681,6 +681,14 @@ export function createFundedRelay(dependencies: FundedRelayDependencies | null):
         }
       }
       await qualified?.validate(generationSignal, generationUrl);
+      if (isBedrock && !isBedrockPricingCurrent(config.bedrockRoute!, now())) {
+        clearTimeout(firstResponseTimer);
+        await enqueueFinalization({ mode: "exact", actualCostMicrousd: 0,
+          upstreamProvenance: bedrockRouteProvenance(config.bedrockRoute!) }, "failed");
+        resourceLease.release();
+        state.resourceLease = null;
+        return errorResponse(c, 503, "api_error", "AI access is temporarily unavailable");
+      }
       dispatched = true;
       let upstreamProvenance: FundedUpstreamProvenance | undefined;
       let upstream: Response;
