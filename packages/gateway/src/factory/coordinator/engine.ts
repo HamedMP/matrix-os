@@ -7,7 +7,7 @@
  */
 import {
   FactoryError, isRetryableFactoryCode,
-  type FactoryDefinition, type FactoryErrorCode, type FactoryStage,
+  type FactoryDefinition, type FactoryErrorCode, type FactoryStage, type StageKind,
 } from "@matrix-os/contracts/factory";
 import type { RunRow, StageRunRow } from "../store/repository.js";
 import { isFactoryHarnessVerified } from "../runner/harness-support.js";
@@ -127,7 +127,7 @@ export class FactoryEngine {
           }, { type: "stage.dispatched", data: { stageId: stage.id, kind, employeeId: employee.id, attempt: base.attempt } });
           return store.updateStageRun(created.id, ["dispatched"], { nextAttemptAt: this.unsentDeadline() });
         });
-        await this.markRunning(run, stage.id);
+        await this.markRunning(run, stage.id, stage.kind);
         await this.send(row);
         return row;
       } catch (error) {
@@ -141,7 +141,7 @@ export class FactoryEngine {
         { type: "stage.queued", data: { stageId: stage.id, kind } });
       // A run that already started is working again (waiting for an employee); a fresh run stays `queued`.
       await patchRun(ctx, run.id, (current) => (isActiveRun(current) ? {
-        patch: { currentStage: stage.id, ...(current.started_at && current.status !== "running" ? { status: "running" as const, failureCode: null } : {}) },
+        patch: { currentStage: stage.id, currentStageKind: stage.kind, ...(current.started_at && current.status !== "running" ? { status: "running" as const, failureCode: null } : {}) },
       } : null));
       publishStage(ctx, run, queued.id);
       return queued;
@@ -156,11 +156,11 @@ export class FactoryEngine {
   }
 
   /** The run is working on `stageId`; the first stage moves the card to In progress. */
-  private async markRunning(run: RunRow, stageId: string): Promise<void> {
+  private async markRunning(run: RunRow, stageId: string, stageKind: StageKind): Promise<void> {
     const updated = await patchRun(this.ctx, run.id, (current) => {
       if (!isActiveRun(current)) return null;
       if (current.status === "running" && current.current_stage === stageId) return null;
-      return { patch: { status: "running", currentStage: stageId, failureCode: null, ...(current.started_at ? {} : { startedAt: this.ctx.now() }) } };
+      return { patch: { status: "running", currentStage: stageId, currentStageKind: stageKind, failureCode: null, ...(current.started_at ? {} : { startedAt: this.ctx.now() }) } };
     });
     if (updated || run.started_at === null) await moveCard(this.ctx, run, "start");
   }
@@ -342,7 +342,7 @@ export class FactoryEngine {
       return;
     }
     await patchRun(this.ctx, run.id, (current) => (isActiveRun(current) ? {
-      patch: { status: "waiting_human", currentStage: stage.id, failureCode: "checks_failed" },
+      patch: { status: "waiting_human", currentStage: stage.id, currentStageKind: stage.kind, failureCode: "checks_failed" },
       event: { type: "run.waiting_human", data: { code: "checks_failed" } },
     } : null));
     await note(this.ctx, run, "The checks kept failing. A person needs to look; use /retry to run them again.");
@@ -350,7 +350,7 @@ export class FactoryEngine {
 
   private async waitForCi(run: RunRow, stage: FactoryStage): Promise<void> {
     await patchRun(this.ctx, run.id, (current) => (isActiveRun(current) ? {
-      patch: { status: "waiting_ci", currentStage: stage.id }, event: { type: "checks.waiting_ci", data: { stageId: stage.id } },
+      patch: { status: "waiting_ci", currentStage: stage.id, currentStageKind: stage.kind }, event: { type: "checks.waiting_ci", data: { stageId: stage.id } },
     } : null));
   }
 
@@ -369,7 +369,7 @@ export class FactoryEngine {
   /** The ship gate: card to In review, ask "Ready to merge?", then the poller waits for the merge. */
   async enterShipGate(run: RunRow, stage: FactoryStage): Promise<void> {
     const updated = await patchRun(this.ctx, run.id, (current) => (isActiveRun(current) ? {
-      patch: { status: "waiting_human", currentStage: stage.id, failureCode: null },
+      patch: { status: "waiting_human", currentStage: stage.id, currentStageKind: stage.kind, failureCode: null },
       event: { type: "ship.ready", data: { prNumber: current.pr_number } },
     } : null));
     if (!updated) return;
@@ -492,7 +492,7 @@ export class FactoryEngine {
           status: "dispatched", employeeId: employee.id, roleVersion: pin?.role_version ?? null,
           accessSource: employee.access_source as "matrix_ai" | "own_login", nextAttemptAt: this.unsentDeadline(),
         }, { type: "stage.dispatched", data: { stageId: queued.stage_id, employeeId: employee.id } });
-        await this.markRunning(run, queued.stage_id);
+        await this.markRunning(run, queued.stage_id, queued.stage_kind as StageKind);
         await this.send(row);
         return true;
       } catch (error) {

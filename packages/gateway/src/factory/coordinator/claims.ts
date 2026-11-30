@@ -140,13 +140,15 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
     });
   }
 
-  /** The reconcile tick's claim pass over every factory with a board trigger. */
+  /** The reconcile tick's claim pass over every factory with a board or Linear trigger. */
   function claimEligible(): Promise<RunRow[]> {
     return serialized(async () => {
       const started: RunRow[] = [];
       for (const factory of await servedFactories()) {
         const def = factory.definition;
-        if (!def.triggers.some((trigger) => trigger.kind === "board")) continue;
+        // A Linear-only factory still claims its assigned cards here: Linear intake refused at capacity starts once a run ends.
+        const source = (["board", "linear"] as const).find((kind) => def.triggers.some((trigger) => trigger.kind === kind));
+        if (!source) continue;
         const project = await ctx.board.resolveProject(def.project);
         if (!project) continue;
         const employeeIds = await employeeIdsFor(def);
@@ -161,7 +163,7 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
           if (capacity <= 0) break;
           if (await ctx.store.findActiveRunForTask(card.id)) continue;
           const pinned = parseFactoryAssignee(card.assignee);
-          const result = await claimOne(card, factory, pinned?.kind === "employee" ? pinned.employeeId : null, "board");
+          const result = await claimOne(card, factory, pinned?.kind === "employee" ? pinned.employeeId : null, source);
           if (result.ok) {
             started.push(result.run);
             capacity -= 1;
