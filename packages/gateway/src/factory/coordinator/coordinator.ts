@@ -28,6 +28,7 @@ import { createShipPoller } from "./ship.js";
 import { createStageEventHandler, type RespondStageEvents } from "./stage-events.js";
 import { createCoordinatorStartup, type RunRepairResult } from "./startup.js";
 import { createStoreThreadsPort } from "./threads-port.js";
+import { probeProvisioningEmployees } from "./employee-status.js";
 import type {
   CoordinatorThreadsPort, FactoryAccessPort, FactoryBoardEvents, FactoryBoardPort, FactoryClaimResult, FactoryCommandActor,
   FactoryCommandResult, FactoryDevGithubTokenPort, FactoryGithubReader, FactoryPrEvent, FactoryReworkInput,
@@ -99,7 +100,10 @@ export function createFactoryCoordinator(options: FactoryCoordinatorOptions): Fa
   const commands = createFactoryCommands(ctx, engine);
   let respondEvents: RespondStageEvents | null = null;
   const stageEvent = createStageEventHandler(ctx, engine, { respondEvents: () => respondEvents });
-  const reconciler = createFactoryReconciler({ ctx, engine, automation, claims, ship, ...(options.boardEvents ? { boardEvents: options.boardEvents } : {}) });
+  const reconciler = createFactoryReconciler({
+    ctx, engine, automation, claims, ship, ...(options.boardEvents ? { boardEvents: options.boardEvents } : {}),
+    probeProvisioning: () => probeProvisioningEmployees(ctx, (message, origin) => coordinator.onEmployeeStatus(message, origin)),
+  });
   const startup = createCoordinatorStartup(ctx, engine, automation);
   let routes: Hono | null = null;
   // Only in local test mode: outside it the setup route answers local_mode_refused.
