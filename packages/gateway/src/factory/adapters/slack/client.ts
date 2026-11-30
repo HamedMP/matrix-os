@@ -11,6 +11,7 @@
 import {
   FACTORY_RUNTIME_HEADERS, FactorySlackPostResponseSchema, PLATFORM_FACTORY_PATHS,
 } from "@matrix-os/contracts/factory";
+import { readBoundedText } from "../bounded-body.js";
 
 export type SlackPostOutcome =
   | { kind: "posted"; ts: string; duplicate: boolean }
@@ -65,9 +66,10 @@ export function createPlatformFactorySlackClient(options: PlatformFactorySlackCl
         redirect: "error",
         signal: AbortSignal.timeout(FACTORY_SLACK_CLIENT_TIMEOUT_MS),
       });
-      const text = await response.text();
+      // An oversized answer is cut off unread: null JSON, so a 200 maps to `uncertain`.
+      const text = await readBoundedText(response, MAX_RESPONSE_BYTES, log);
       let json: unknown = null;
-      if (text && text.length <= MAX_RESPONSE_BYTES) {
+      if (text) {
         try { json = JSON.parse(text); } catch (error: unknown) {
           if (!(error instanceof SyntaxError)) throw error;
           log(`platform answered ${path} with non-JSON (status ${response.status})`);

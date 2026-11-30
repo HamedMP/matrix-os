@@ -4,6 +4,7 @@ import {
   type LinearActivityRequest, type LinearActivityResult,
 } from "../../../../../packages/gateway/src/factory/adapters/linear/index.js";
 import type { MessageRow, ThreadRow } from "../../../../../packages/gateway/src/factory/store/repository.js";
+import { endlessResponse } from "../stream-fixture.js";
 
 const ORG = "org-uuid-1";
 
@@ -86,6 +87,47 @@ describe("Linear thread adapter", () => {
     expect(await refused.adapter.deliver(msg({}), refused.row, ctx)).toEqual({ state: "failed", code: "linear_unavailable" });
   });
 
+  // Fault detected: two messages delivered at once each opened their own Linear session.
+  it("opens one session when two messages for an unbound thread are delivered at once", async () => {
+    let opened = 0;
+    const { adapter, posts, row } = setup(thread({ linear_session_id: null }), (request) => {
+      if (!request.sessionId) opened += 1;
+      return { ok: true, sessionId: request.sessionId ?? `sess-${opened}`, activityId: request.clientMessageId };
+    });
+    await Promise.all([adapter.deliver(msg({}), row, ctx), adapter.deliver(msg({ id: "msg_cccccccccccc" }), row, ctx)]);
+    expect(opened).toBe(1);
+    expect(posts[1]).toMatchObject({ sessionId: "sess-1" });
+  });
+
+  // Fault detected: a failed link write dropped the only copy of a queued card's Linear session.
+  it("keeps a pending Linear link until the thread saves it", async () => {
+    const pending = new PendingLinearLinks();
+    pending.set("task_1", { organizationId: ORG, sessionId: "sess-9", issueIdentifier: "ENG-600" });
+    let failWrite = true;
+    let current = thread({ linear_organization_id: null, linear_session_id: null, linear_issue_id: null });
+    const adapter = createLinearThreadAdapter({
+      store: {
+        getThread: async () => current,
+        getRun: async () => ({ task_id: "task_1" }),
+        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
+          if (failWrite) throw new Error("connection lost");
+          current = {
+            ...current, linear_organization_id: patch.linearOrganizationId as string,
+            linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string,
+          };
+          return current;
+        },
+      } as never,
+      activities: { post: async (request) => ({ ok: true, sessionId: request.sessionId ?? "sess-x", activityId: "a1" }) },
+      pending,
+    });
+    await expect(adapter.deliver(msg({}), current, ctx)).rejects.toThrow("connection lost");
+    failWrite = false;
+    expect(await adapter.deliver(msg({}), current, ctx)).toEqual({ state: "delivered", externalId: "a1" });
+    expect(current.linear_session_id).toBe("sess-9");
+    expect(pending.size).toBe(0);
+  });
+
   it("cuts a long reply to Linear's 8 KiB activity limit", async () => {
     const { adapter, posts, row } = setup(thread());
     await adapter.deliver(msg({ body: "é".repeat(8000) }), row, ctx);
@@ -114,5 +156,11 @@ describe("Linear activity client", () => {
     expect(await client.post(request)).toEqual({ ok: false, transient: false });
     respond = () => { throw new TypeError("fetch failed"); };
     expect(await client.post(request)).toEqual({ ok: false, transient: true });
+    // Fault detected: an oversized answer was buffered whole before the 16 KiB cap applied.
+    const endless = endlessResponse();
+    respond = () => endless.response;
+    expect(await client.post(request)).toEqual({ ok: false, transient: false });
+    expect(endless.stats.cancelled).toBe(true);
+    expect(endless.stats.pulledBytes).toBeLessThanOrEqual(64 * 1024);
   });
 });

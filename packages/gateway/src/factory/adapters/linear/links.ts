@@ -30,11 +30,19 @@ export class PendingLinearLinks {
     }
   }
 
-  take(taskId: string): PendingLinearLink | null {
+  /** The link kept for `taskId`, left in place until `delete` (after the thread saved it). */
+  peek(taskId: string): PendingLinearLink | null {
     const entry = this.entries.get(taskId);
     if (!entry) return null;
+    if (this.now() - entry.at > TTL_MS) {
+      this.entries.delete(taskId);
+      return null;
+    }
+    return entry.link;
+  }
+
+  delete(taskId: string): void {
     this.entries.delete(taskId);
-    return this.now() - entry.at > TTL_MS ? null : entry.link;
   }
 
   get size(): number {
@@ -46,7 +54,14 @@ export class PendingLinearLinks {
   }
 }
 
-/** Serializes work per key (one Linear issue at a time); bounded by the number of keys in flight. */
+export class KeyedSerializerSaturatedError extends Error {
+  constructor() {
+    super("linear work saturated");
+    this.name = "KeyedSerializerSaturatedError";
+  }
+}
+
+/** Serializes work per key (one Linear issue, or one thread, at a time); bounded by the number of keys in flight. */
 export class KeyedSerializer {
   private readonly tails = new Map<string, Promise<unknown>>();
 
@@ -54,7 +69,7 @@ export class KeyedSerializer {
 
   run<T>(key: string, work: () => Promise<T>): Promise<T> {
     const previous = this.tails.get(key);
-    if (!previous && this.tails.size >= this.maxKeys) return Promise.reject(new Error("linear intake saturated"));
+    if (!previous && this.tails.size >= this.maxKeys) return Promise.reject(new KeyedSerializerSaturatedError());
     const next = (previous ?? Promise.resolve()).then(work, work);
     const tail = next.then(() => undefined, () => undefined);
     this.tails.set(key, tail);

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPlatformFactorySlackClient } from "../../../../../packages/gateway/src/factory/adapters/slack/client.js";
 import { slackTextToPlain } from "../../../../../packages/gateway/src/factory/adapters/slack/payload.js";
 import { formatSlackMessage } from "../../../../../packages/gateway/src/factory/adapters/slack/format.js";
+import { endlessResponse } from "../stream-fixture.js";
 
 function client(respond: () => Response | Promise<Response>) {
   const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => respond());
@@ -45,6 +46,14 @@ describe("platform factory Slack client", () => {
     const { slack } = client(() => { throw new TypeError("fetch failed"); });
     expect(await slack.post(input)).toEqual({ kind: "retry" });
     expect(await slack.react({ channel: "C0FACTORY1", ts: "1712345678.000100", emoji: "eyes" })).toBe(false);
+  });
+
+  // Fault detected: an oversized platform answer was buffered whole before the 16 KiB cap applied.
+  it("stops reading an oversized answer at its cap and treats the post as uncertain", async () => {
+    const { response, stats } = endlessResponse();
+    expect(await client(() => response).slack.post(input)).toEqual({ kind: "uncertain" });
+    expect(stats.cancelled).toBe(true);
+    expect(stats.pulledBytes).toBeLessThanOrEqual(64 * 1024);
   });
 
   it("refuses to start without its configuration", () => {
