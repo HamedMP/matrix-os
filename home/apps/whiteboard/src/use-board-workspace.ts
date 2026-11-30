@@ -9,6 +9,7 @@ type WorkingBoard = {
   fingerprint: string | null;
   draft: { data: BoardDraft; revision: string } | null;
   flight: Promise<boolean> | null;
+  deleting: boolean;
 };
 
 const AUTOSAVE_MS = 650;
@@ -50,53 +51,51 @@ export function useBoardWorkspace(db: Database) {
   }, []);
 
   const activate = useCallback((next: BoardSession | null) => {
-    working.current = next ? { saved: next, draft: null, flight: null, fingerprint: null } : null;
+    working.current = next ? { saved: next, draft: null, flight: null, fingerprint: null, deleting: false } : null;
     setBoard(next);
     setStatus("idle");
     setConflict(false);
     setError(null);
   }, []);
 
-  const flush = useCallback(async (): Promise<boolean> => {
+  const flush = useCallback((): Promise<boolean> => {
     clearTimer();
     const current = working.current;
-    if (!current) return true;
-    if (current.flight && !await current.flight) return false;
-    // Drain any edits that landed while the preceding save was in flight.
-    while (current.draft) {
-      const draft = current.draft;
-      if (mounted.current) setStatus("saving");
-      const flight = saveBoard(db, current.saved, draft.data, { revision: draft.revision }).then((saved) => {
-        current.saved = saved;
-        if (current.draft === draft) current.draft = null;
-        if (mounted.current && working.current === current) {
-          setStatus(current.draft ? "pending" : "saved");
-          setError(null);
-          setConflict(false);
-          setBoards((items) => {
-            const updated = items.find(({ id }) => id === saved.id);
-            if (!updated) return items;
-            return [{ ...updated, updatedAt: Date.now() }, ...items.filter(({ id }) => id !== saved.id)];
-          });
+    if (!current || current.deleting) return Promise.resolve(true);
+    if (current.flight) return current.flight;
+
+    const drain = async () => {
+      while (current.draft && !current.deleting && working.current === current) {
+        const draft = current.draft;
+        if (mounted.current) setStatus("saving");
+        try {
+          const saved = await saveBoard(db, current.saved, draft.data, { revision: draft.revision });
+          current.saved = saved;
+          if (current.draft === draft) current.draft = null;
+          if (mounted.current && working.current === current) {
+            setStatus(current.draft ? "pending" : "saved");
+            setError(null);
+            setConflict(false);
+            setBoards((items) => {
+              const updated = items.find(({ id }) => id === saved.id);
+              if (!updated) return items;
+              return [{ ...updated, updatedAt: Date.now() }, ...items.filter(({ id }) => id !== saved.id)];
+            });
+          }
+        } catch (cause: unknown) {
+          if (mounted.current && working.current === current) {
+            setStatus("error");
+            setConflict(cause instanceof BoardSaveError && cause.reason === "conflict");
+            showError(cause, cause instanceof BoardSaveError ? cause.message : "Could not save this board. Your edits are still here.");
+          }
+          return false;
         }
-        return true;
-      }, (cause: unknown) => {
-        if (mounted.current && working.current === current) {
-          setStatus("error");
-          setConflict(cause instanceof BoardSaveError && cause.reason === "conflict");
-          showError(cause, cause instanceof BoardSaveError ? cause.message : "Could not save this board. Your edits are still here.");
-        }
-        return false;
-      }).finally(() => {
-        current.flight = null;
-      });
-      current.flight = flight;
-      if (!await flight) return false;
-      if (working.current !== current) return false;
-      // Another caller may have started the next queued save while we awaited.
-      if (current.flight && !await current.flight) return false;
-    }
-    return true;
+      }
+      return !current.deleting && working.current === current;
+    };
+
+    current.flight = drain().finally(() => { current.flight = null; });
+    return current.flight;
   }, [clearTimer, db, showError]);
 
   const change = useCallback((id: string, fingerprint: string, draft: BoardDraft) => {
@@ -215,12 +214,28 @@ export function useBoardWorkspace(db: Database) {
 
   function remove(id: string) {
     return run(async () => {
-      const result = await db.delete("scenes", id);
-      if (!result?.ok) throw new Error("Board was not deleted");
-      if (working.current?.saved.id === id) activate(null);
-      const remaining = await refresh();
-      if (!working.current && remaining[0]) activate(await loadBoard(db, remaining[0].id));
-    }, "Could not delete the board.");
+      const current = working.current?.saved.id === id ? working.current : null;
+      if (current) {
+        clearTimer();
+        current.deleting = true;
+      }
+      try {
+        // An explicit delete may discard pending edits. Let an already sent
+        // write settle before deleting, and keep the draft if deletion fails.
+        await current?.flight;
+        const result = await db.delete("scenes", id);
+        if (!result?.ok) throw new Error("Board was not deleted");
+        if (current && working.current === current) activate(null);
+      } finally {
+        if (current) current.deleting = false;
+      }
+      try {
+        const remaining = await refresh();
+        if (!working.current && remaining[0]) activate(await loadBoard(db, remaining[0].id));
+      } catch (cause) {
+        showError(cause, "Board deleted. Could not refresh your boards.");
+      }
+    }, "Could not delete the board.", false);
   }
 
   function loadMore() {
