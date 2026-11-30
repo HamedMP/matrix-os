@@ -64,6 +64,7 @@ async function setup(api?: LinearAgentApi) {
     // Fake time: every wait moves the clock, so the 60 s unreachable rule runs instantly.
     sleep: async (ms) => { clock += ms; },
     startCleanup: false,
+    env: {},
     resolveOwner: async () => sessionOwner,
     ownerAllowed: (owner) => owner !== "user_blocked",
     authenticateMainComputer: async (c: Context) => (c.req.header("authorization") === "Bearer main" && mainOwner ? { ownerId: mainOwner } : null),
@@ -256,7 +257,7 @@ describe("Linear webhook", () => {
     const accepted: string[] = [];
     const forwarder: LinearForwarder = {
       accept: (event) => { acceptCalls += 1; if (acceptCalls === 1) return false; accepted.push(event.eventId); return true; },
-      hasCapacity: () => true, close: async () => {}, idle: async () => {},
+      holds: () => false, hasCapacity: () => true, close: async () => {}, idle: async () => {},
     };
     const api = fakeApi(calls);
     const tokens = createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) });
@@ -264,6 +265,7 @@ describe("Linear webhook", () => {
       config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
       repository: linear.repository, api, tokens, forwarder, now: () => new Date(clock),
       resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
+      withOwnerAdmission: (_ownerId, work) => work(linear.repository),
     });
     const body = JSON.stringify(sessionCreated(clock));
     const send = () => routes.request("/webhooks/factory/linear", { method: "POST", headers: { "content-type": "application/json", "linear-signature": sign(body) }, body });
