@@ -4,7 +4,7 @@ Matrix OS production releases are VPS-native host bundles. R2 stores immutable t
 
 For installable CLI releases, use [CLI Release Process](cli-release.md). CLI versions publish `@finnaai/matrix` and use `cli-v<version>` tags; they are intentionally separate from host-bundle versions.
 
-Agent runbooks: `.agents/skills/release-full-stable/SKILL.md` coordinates the interactive end-to-end release; `.agents/skills/release-platform/SKILL.md` deploys the platform service; and `.agents/skills/release-matrix-stable/SKILL.md` qualifies the exact automatic green-main `dev` artifact, attaches its approved changelog, verifies it on a reviewed VPS, and promotes that same version to `stable`.
+Agent runbooks: `.agents/skills/release-full-stable/SKILL.md` coordinates the interactive end-to-end release; `.agents/skills/release-platform/SKILL.md` deploys the platform service; and `.agents/skills/release-matrix-stable/SKILL.md` qualifies the exact automatic green-main `dev` artifact, verifies it on a reviewed VPS, then attaches its approved changelog and release policy before promoting that same version to `stable`.
 
 ## Release Artifact Inventory
 
@@ -124,6 +124,11 @@ Release metadata also records:
 
    Also check browser behavior against `https://app.matrix-os.com` and confirm the shell shows the expected Host Bundle and Git Commit.
 
+   Keep the candidate's release policy non-automatic until this reviewed-VPS
+   verification succeeds. Setting `severity=security` or `updateType=auto`
+   changes live release metadata; if `dev` still points to the candidate, dev
+   subscribers can install it without any channel promotion.
+
 5. Optionally tag a human-named milestone:
 
    ```bash
@@ -135,7 +140,9 @@ Release metadata also records:
    channel by default. This optional milestone path is not part of the normal
    stable procedure, which reuses the automatic exact-main `dev` artifact.
 
-6. Promote the exact tested main artifact:
+6. Attach the approved changelog and release policy, then promote the exact
+   tested main artifact. A security/auto policy may be written only after step
+   4 succeeds and when the operator is ready to proceed directly to promotion:
 
    ```bash
    curl --fail --silent --show-error \

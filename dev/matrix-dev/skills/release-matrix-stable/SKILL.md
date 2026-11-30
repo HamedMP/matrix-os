@@ -32,6 +32,10 @@ test -f .github/workflows/host-bundle-release.yml
 - Ask immediately before each mutation: updating release metadata, deploying to
   any VPS, promoting `stable`, retrying a mutating job, choosing
   `severity=security`, or rolling back.
+- Treat release policy as live state. If `dev` still points to the candidate,
+  changing its severity to `security` or its update type to `auto` can make dev
+  subscribers install it without a channel move. Never make that change before
+  reviewed-VPS verification succeeds.
 - Never set `deploy_after_publish=true` for this path. Fleet rollout uses the
   exact approved target manifest from `release-full-stable`.
 - Never print `PLATFORM_SECRET`.
@@ -107,29 +111,17 @@ Show the edited changelog and the selected `VERSION`, SHA, severity, current
 stable version, and workflow URL. Approval of the copy is not permission to
 mutate release metadata.
 
-## 4. Attach the changelog to the same immutable artifact
+## 4. Verify the stable candidate on one reviewed VPS
 
-The automatic dev registration normally has no final customer changelog.
-Re-registering identical artifact fields updates only changelog/severity/update
-type and does not move a channel pointer. Ask immediately before this request.
-
-For a normal release use `severity=normal` and `updateType=manual`.
-`security` implies `updateType=auto` and requires separate explicit approval.
+Re-read the candidate before deployment and require it to remain non-automatic:
 
 ```bash
-curl -fsS "https://app.matrix-os.com/system-bundles/releases/$VERSION.json" \
-  | jq --rawfile cl /tmp/changelog.txt \
-      '{version,gitCommit,gitRef,buildTime,bundleKey,checksumKey,incrementalManifestKey,incrementalManifestSha256,sha256,size,severity:"normal",updateType:"manual",changelog:$cl}' \
-  | curl -fsS -X POST https://app.matrix-os.com/system-bundles/releases \
-      -H "Authorization: Bearer $PLATFORM_SECRET" \
-      -H "Content-Type: application/json" --data-binary @-
+RELEASE=$(curl -fsS "https://app.matrix-os.com/system-bundles/releases/$VERSION.json")
+printf '%s' "$RELEASE" | jq -e '.severity != "security" and .updateType != "auto"'
 ```
 
-A `409` means an immutable artifact field differed; stop rather than forcing
-it. Read the release back and verify the changelog, severity, update type,
-checksum, size, and SHA.
-
-## 5. Verify the stable candidate on one reviewed VPS
+If that guard fails, stop and report that the unqualified candidate is already
+auto-installable. Do not continue or claim the release was contained.
 
 Ask before deploying `VERSION` to a reviewed disposable or named VPS. This is
 a scoped exact-version deployment, not a channel promotion:
@@ -153,10 +145,39 @@ systemctl is-active matrix-gateway matrix-shell matrix-sync-agent
 curl -fsS http://127.0.0.1:4000/health
 ```
 
-Also verify the changed user journeys and Settings release information. Record
-the exact handle, machine ID, installed version, provenance, services, health,
-and observations. If no reviewed VPS is available, report stable promotion as
-blocked instead of claiming the artifact is qualified.
+Also verify the changed user journeys and candidate version/provenance in
+Settings. Record the exact handle, machine ID, installed version, provenance,
+services, health, and observations. If no reviewed VPS is available, report
+stable promotion as blocked instead of claiming the artifact is qualified.
+
+## 5. Attach the changelog and release policy after qualification
+
+Only after the reviewed-VPS verification succeeds may the automatic dev
+registration be re-registered with its final customer changelog and release
+policy. Re-registering identical artifact fields updates only changelog,
+severity, and update type; it does not move a channel pointer. Because a current
+`dev` pointer exposes those fields immediately, do not perform this mutation
+earlier. Ask immediately before the request.
+
+For a normal release use `severity=normal` and `updateType=manual`.
+`security` implies `updateType=auto` and requires separate explicit approval.
+When `security` is approved, make this change only when ready to proceed
+directly to stable promotion.
+
+```bash
+curl -fsS "https://app.matrix-os.com/system-bundles/releases/$VERSION.json" \
+  | jq --rawfile cl /tmp/changelog.txt \
+      '{version,gitCommit,gitRef,buildTime,bundleKey,checksumKey,incrementalManifestKey,incrementalManifestSha256,sha256,size,severity:"normal",updateType:"manual",changelog:$cl}' \
+  | curl -fsS -X POST https://app.matrix-os.com/system-bundles/releases \
+      -H "Authorization: Bearer $PLATFORM_SECRET" \
+      -H "Content-Type: application/json" --data-binary @-
+```
+
+A `409` means an immutable artifact field differed; stop rather than forcing
+it. Read the release back and verify the changelog, severity, update type,
+checksum, size, and SHA. If a security-policy update succeeds but stable
+promotion does not, report immediately that the version may now auto-apply to
+subscribers of any channel still pointing to it; ask before reverting policy.
 
 ## 6. Promote the exact verified version to stable
 

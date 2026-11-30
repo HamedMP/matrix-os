@@ -53,6 +53,23 @@ describe('release skills', () => {
     expect(skill).not.toContain('VERSION=$(echo "$DEV" | jq -r .version)');
   });
 
+  it('qualifies the reviewed VPS before making the candidate auto-installable', () => {
+    const skill = read('.agents/skills/release-matrix-stable/SKILL.md');
+    const full = read('.agents/skills/release-full-stable/SKILL.md');
+
+    const qualification = skill.indexOf('POST https://app.matrix-os.com/vps/deploy');
+    const policyMutation = skill.indexOf('POST https://app.matrix-os.com/system-bundles/releases');
+    expect(qualification).toBeGreaterThan(-1);
+    expect(policyMutation).toBeGreaterThan(qualification);
+
+    const host = full.slice(
+      full.indexOf('## 5. Release the host bundle'),
+      full.indexOf('## 6. Roll out and verify the fleet'),
+    );
+    expect(host.indexOf('reviewed disposable')).toBeLessThan(host.indexOf('security'));
+    expect(host).toMatch(/do not mutate.*severity.*update type.*before.*verification succeeds/is);
+  });
+
   it('keeps automatic Desktop prereleases out of the release-modal history', () => {
     const skill = read('.agents/skills/release-notes/SKILL.md');
 

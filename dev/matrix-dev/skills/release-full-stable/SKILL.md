@@ -187,13 +187,18 @@ Use `release-matrix-stable` against `RELEASE_CONTENT_SHA`:
    workflow; do not dispatch a second host build or create a host canary.
 3. Verify workflow `headSha`, dev `gitCommit`, immutable release metadata,
    bundle checksum, and version all point to `RELEASE_CONTENT_SHA`.
-4. Show the approved changelog and ask before attaching it to that same
-   immutable release without moving a channel pointer.
-5. Ask before deploying the exact candidate version to a reviewed disposable
+4. Ask before deploying the exact candidate version to a reviewed disposable
    or named VPS.
-6. Verify installed provenance, services, local health, and the changed user
+5. Verify installed provenance, services, local health, and the changed user
    journeys on that VPS.
-7. Show the exact verified version and ask before promoting it to stable.
+6. Only after that verification succeeds, show the approved changelog and
+   release policy and ask before attaching them to the same immutable release.
+   Do not mutate the candidate's severity or update type before reviewed-VPS
+   verification succeeds: `security`/`auto` is live policy for any channel that
+   still points to the candidate, even without a channel move.
+7. Show the exact verified version and ask before promoting it to stable. If a
+   security-policy update succeeded but promotion fails or stops, report the
+   resulting auto-update exposure immediately.
 
 Promote only the exact reviewed dev artifact; never rebuild it for stable.
 Record the previous stable version before promotion.
