@@ -180,8 +180,10 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       data,
       channelId: "default",
       ...(attention ? { title: attention.title, sound: attention.sound ? "default" : null,
-        channelId: "attention", interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
-        collapseId: attention.id, priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
+        channelId: attention.kind === "reply_finished" || attention.kind === "run_failed" ? "replies" : "attention",
+        interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
+        collapseId: attention.kind === "reply_finished" ? attention.target.chatId : attention.id,
+        priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
     }));
 
     const res = await fetch(EXPO_PUSH_URL, {

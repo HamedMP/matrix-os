@@ -57,7 +57,7 @@ describe("canonical attention delivery", () => {
   });
   afterEach(async () => { stream?.shutdown(); await router?.close(); await cleanup?.(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-  async function request(type: "approval" | "question" = "approval", requestOwner = owner) {
+  async function startRun(requestOwner = owner) {
     const { snapshot } = createCanonicalChatFixture("running");
     const chatId = snapshot.chat.id;
     await repository.create(requestOwner, { id: chatId, clientRequestId: "req_notification", title: "Private chat title" });
@@ -66,7 +66,13 @@ describe("canonical attention delivery", () => {
       turn: { ...snapshot.turns[0]!, status: "accepted" }, run: { ...run, status: "accepted" } });
     const ids = { chatId, runId: run.id };
     await repository.markRunRunning(requestOwner, { ...ids, startedAt: new Date(now).toISOString() });
-    await repository.appendRunActivities(requestOwner, chatId, run.id, [{ ...ids, id: "activity_attention", occurredAt: new Date(now).toISOString(),
+    return { ids, turnId: snapshot.turns[0]!.id };
+  }
+
+  async function request(type: "approval" | "question" = "approval", requestOwner = owner) {
+    const { ids } = await startRun(requestOwner);
+    const { chatId, runId } = ids;
+    await repository.appendRunActivities(requestOwner, chatId, runId, [{ ...ids, id: "activity_attention", occurredAt: new Date(now).toISOString(),
       ...(type === "approval" ? { type: "approval.requested" as const, approvalId: "approval_attention", title: "Private approval",
         risk: "low" as const, allowedDecisions: ["approve" as const, "decline" as const] }
         : { type: "input.requested" as const, requestId: "input_attention", title: "Private question",
@@ -74,6 +80,152 @@ describe("canonical attention delivery", () => {
     }]);
     return ids;
   }
+
+  async function completeReply(elapsed = 12_000) {
+    const { ids, turnId } = await startRun();
+    now += elapsed;
+    await repository.finishRun(owner, { ...ids, outcome: "completed", completedAt: new Date(now).toISOString(),
+      output: { id: "msg_private_reply", ...ids, turnId, role: "assistant", seq: 2, state: "committed",
+        createdAt: new Date(now).toISOString(), parts: [{ type: "text", text: "**Private reply text**" }] },
+    });
+    await router.flush();
+    return ids;
+  }
+
+  it("sends one private reply after the durable wait, even with a restart and repeated committed event", async () => {
+    const ids = await completeReply();
+    const committed = await repository.kysely.selectFrom("chat_outbox").selectAll()
+      .where("event_type", "=", "run.completed").executeTakeFirstOrThrow();
+    expect(await db.selectFrom("notification_events").select(["kind", "state"]).execute())
+      .toEqual([{ kind: "reply_finished", state: "open" }]);
+    now += 59_999;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+    await router.close();
+    router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences, transport: { send }, now: () => now });
+    now++;
+    await router.tick();
+    router.onChatEvent({ owner, event: toOutbox(committed) });
+    await router.flush();
+    await router.tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: "reply_finished", title: "Matrix OS", body: "Your agent finished a reply",
+      target: { type: "chat", chatId: ids.chatId }, timeSensitive: false,
+    }));
+    expect(JSON.stringify(send.mock.calls)).not.toContain("Private");
+  });
+
+  it("recovers the shared read cursor if the router missed its committed update", async () => {
+    const { chatId } = await completeReply();
+    stream.shutdown();
+    await repository.updateReadState(owner, chatId, { type: "mark_read", throughSeq: 2, baseVersion: 0 });
+    now += 60_000;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+  });
+
+  it("never backfills a terminal reply if the gateway stopped before the event was queued", async () => {
+    stream.shutdown();
+    await completeReply();
+    await router.reconcile();
+    now += 60_000;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(await db.selectFrom("notification_events").select("id").execute()).toEqual([]);
+  });
+
+  it.each([1, 2])("uses the exact assistant sequence when a surface reads through %i", async throughSeq => {
+    const { chatId } = await completeReply();
+    const changed = await repository.updateReadState(owner, chatId, { type: "mark_read", throughSeq, baseVersion: 0 });
+    expect(changed.readState?.readThroughSeq).toBe(throughSeq);
+    // Manual unread affects navigation, but does not regress the shared cursor or recreate an alert.
+    await repository.updateReadState(owner, chatId, { type: "mark_unread" });
+    await router.flush();
+    expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([
+      { state: throughSeq === 2 ? "resolved" : "open" },
+    ]);
+    now += 60_000;
+    await router.tick();
+    expect(send).toHaveBeenCalledTimes(throughSeq === 2 ? 0 : 1);
+  });
+
+  it.each(["fast", "muted", "kind_disabled", "phone_disabled"])("suppresses a %s reply", async reason => {
+    if (reason === "kind_disabled" || reason === "phone_disabled") {
+      preferences.mockResolvedValue({ ...DEFAULT_NOTIFICATION_PREFERENCES,
+        events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, replyFinished: reason !== "kind_disabled" },
+        phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: reason === "phone_disabled" ? "never" : "when_away" },
+      });
+    }
+    const { chatId } = await completeReply(reason === "fast" ? 9_999 : 12_000);
+    if (reason === "muted") {
+      await repository.kysely.updateTable("chat_user_state").set({ muted: true }).where("chat_id", "=", chatId)
+        .where("principal_id", "=", owner.ownerId).execute();
+    }
+    now += 60_000;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("uses configured delay and opt-in committed reply previews without promoting replies to Time Sensitive", async () => {
+    preferences.mockResolvedValue({ ...DEFAULT_NOTIFICATION_PREFERENCES,
+      phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, replyDelaySeconds: 30 },
+      content: { showPreview: true, sound: false, timeSensitive: true },
+    });
+    await completeReply();
+    now += 29_999;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+    now++;
+    await router.tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      body: "Private reply text", sound: false, timeSensitive: false,
+    }));
+  });
+
+  it.each(["failed", "aborted"] as const)("resolves request alerts when a run %s and sends only an eligible failure", async outcome => {
+    const ids = await request();
+    await router.flush();
+    const capture = vi.fn();
+    stream.shutdown();
+    stream = createGatewayChatEventStream({ repository, capture, onChatEvent: router.onChatEvent });
+    now += 500;
+    await repository.finishRun(owner, { ...ids, outcome, completedAt: new Date(now).toISOString() });
+    await router.flush();
+    const records = await db.selectFrom("notification_events").select(["kind", "state"]).orderBy("kind").execute();
+    expect(records).toEqual(outcome === "failed" ? [{ kind: "approval", state: "resolved" }, { kind: "run_failed", state: "open" }]
+      : [{ kind: "approval", state: "resolved" }]);
+    now += 59_999;
+    await router.tick();
+    expect(send).not.toHaveBeenCalled();
+    now++;
+    await router.tick();
+    expect(send).toHaveBeenCalledTimes(outcome === "failed" ? 1 : 0);
+    if (outcome === "failed") {
+      expect(send.mock.calls[0]?.[0]).toMatchObject({ kind: "run_failed", body: "Your agent couldn't finish a run" });
+      expect(capture).toHaveBeenCalledWith("matrix_agent_run_failed", expect.objectContaining({
+        properties: expect.objectContaining({ run_id: ids.runId }),
+      }));
+    }
+  });
+
+  it("records a read committed during transport and keeps the resolution after the send settles", async () => {
+    const { chatId } = await completeReply();
+    now += 60_000;
+    let release!: () => void;
+    send.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const tick = router.tick();
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await repository.updateReadState(owner, chatId, { type: "mark_read", throughSeq: 2, baseVersion: 0 });
+      await router.flush();
+      expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+    } finally {
+      release?.();
+      await tick;
+    }
+    expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+  });
 
   it.each(["approval", "question"] as const)("pushes a pending %s once after 15 seconds with private copy by default", async kind => {
     await request(kind);
@@ -253,7 +405,7 @@ describe("canonical attention delivery", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("wires the real channel transport and suppresses the first canonical Codex approval before its adapter binding exists", async () => {
+  it("routes canonical Codex approval and reply pushes through the real channel without duplicate thread alerts", async () => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-a6-runtime-"));
     vi.stubEnv("MATRIX_USER_ID", owner.ownerId); vi.stubEnv("MATRIX_HANDLE", "attention-test"); vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "on");
     vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -289,6 +441,22 @@ describe("canonical attention delivery", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0]).toMatchObject({ channelId: "attention",
         data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } }, interruptionLevel: "active" });
+      const principal = { userId: owner.ownerId, source: "configured-container" as const };
+      await threads.ingestProviderEvents(principal, created.snapshot.thread.id, { events: [AgentThreadEventSchema.parse({
+        type: "thread.completed", threadId: created.snapshot.thread.id, eventId: "evt_canonical_finished",
+        outcome: "completed", occurredAt: new Date(now).toISOString(),
+      })] });
+      const { snapshot } = createCanonicalChatFixture("running");
+      await repository.finishRun(owner, { ...ids, outcome: "completed", completedAt: new Date(now).toISOString(),
+        output: { id: "msg_runtime_reply", ...ids, turnId: snapshot.turns[0]!.id, role: "assistant", seq: 2,
+          state: "committed", createdAt: new Date(now).toISOString(), parts: [{ type: "text", text: "Private runtime reply" }] },
+      });
+      await router.flush(); now += 60_000; await router.tick();
+      expect(legacySend).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetchSpy.mock.calls[1][1]?.body as string)[0]).toMatchObject({ channelId: "replies",
+        collapseId: ids.chatId, body: "Your agent finished a reply", interruptionLevel: "active",
+        data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } } });
       vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "off");
       await threads.createThread({ userId: owner.ownerId, source: "configured-container" }, { providerId: "codex", prompt: "Review",
         clientRequestId: "req_standalone" });

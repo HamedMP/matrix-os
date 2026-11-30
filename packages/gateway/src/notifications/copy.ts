@@ -1,10 +1,9 @@
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, type NotificationPreferences } from "@matrix-os/contracts";
-import type { AttentionRequest } from "./request-source.js";
-import type { NotificationEvent } from "./repository.js";
+import type { NotificationEvent, NotificationWork } from "./repository.js";
 
 export const AttentionPushSchema = z.object({
-  id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question"]),
+  id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question", "reply_finished", "run_failed"]),
   title: z.string().max(80), body: z.string().max(180),
   target: z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
   sound: z.boolean(), timeSensitive: z.boolean(), expiresAt: z.iso.datetime(),
@@ -23,12 +22,20 @@ function safeTitle(value: string | undefined): string | undefined {
   if (!value || /(?:postgres|openai|anthropic|twilio|bearer\s|[\\/]|token\s*[=:]|password\s*[=:]|sk-|ghp_)/i.test(value)) return undefined;
   return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/[*_`#<>]/g, "").trim().slice(0, 180) || undefined;
 }
-export function attentionPush(event: NotificationEvent, request: AttentionRequest, preferences: NotificationPreferences): AttentionPush {
+const genericCopy: Record<AttentionPush["kind"], string> = {
+  approval: "Your agent needs approval",
+  question: "Your agent has a question",
+  reply_finished: "Your agent finished a reply",
+  run_failed: "Your agent couldn't finish a run",
+};
+
+export function attentionPush(event: NotificationEvent, request: NotificationWork, preferences: NotificationPreferences): AttentionPush {
+  const preview = preferences.content.showPreview && (event.kind === "question" || event.kind === "reply_finished")
+    ? safeTitle(request.preview) : undefined;
   return AttentionPushSchema.parse({ id: event.id, ownerId: event.owner_id, kind: event.kind, title: "Matrix OS",
     // Approval producers may include command/query arguments in their display title.
-    body: (event.kind === "question" && preferences.content.showPreview && safeTitle(request.preview))
-      || (event.kind === "approval" ? "Your agent needs approval" : "Your agent has a question"),
+    body: preview ?? genericCopy[event.kind],
     target: { type: "chat", chatId: event.chat_id }, sound: preferences.content.sound,
-    timeSensitive: preferences.content.timeSensitive, expiresAt: request.expiresAt.toISOString(),
+    timeSensitive: event.urgency === "high" && preferences.content.timeSensitive, expiresAt: request.expiresAt.toISOString(),
   });
 }

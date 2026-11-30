@@ -271,6 +271,12 @@ A7 implementation notes (ENG-453):
 - Replies and failures are not reconciled after a crash (see Failure modes).
 - Done when: a reply read on any surface within 60 s pushes nothing, an unread reply pushes once, and a gateway restart during the wait neither drops nor repeats the push. Evidence: Native Mobile.
 
+A8 implementation notes (ENG-453):
+
+- Owner notification schema v5 adds terminal kinds and the run's own assistant message sequence. Canonical reply eligibility reads that committed sequence and the owner's shared cursor. A successful run without an assistant reply stays quiet. A failure without an assistant message has no read sequence and remains eligible until expiry, subject to the failure switch, mute and phone policy.
+- Completion switches canonical coding-agent reply and failure delivery to the router. Standalone threads retain their A6 path until A9. A committed terminal event also resolves open approvals and questions for that run. Claim fencing preserves a read or answer that arrives during transport.
+- Reply transport uses chat-scoped collapse, default generic copy, opt-in committed assistant text, and the existing phone-capacity deferral. The cross-run reply summary described under Failure modes remains deferred pending a payload and tap contract.
+
 **A9 · Coding-agent threads join the router** (gateway)
 - Fold `coding-agents/attention-notifications.ts` in as a thread-store sink, so Codex, Pi and OpenCode threads, including those bound to Terminal tabs, get the same waits, preferences and dedupe as chats.
 - The thread sink ignores threads bound to a canonical run, which keeps one notification per request.
