@@ -42,6 +42,8 @@ export interface FactoryKernelBinding {
   api: FactoryKernelApi;
   principal: FactoryPrincipal;
   chatId: string;
+  /** The canonical user turn the run executes; a retry of that turn keeps it. */
+  turnId: string;
 }
 
 export interface FactoryKernelBindingDeps {
@@ -193,6 +195,11 @@ export function createFactoryKernelApi(deps: FactoryKernelBindingDeps): FactoryK
 export type FactoryKernelBindings = (input: {
   owner: { type: string; ownerId: string };
   chatId: string;
+  /**
+   * The server's id of the user turn the run executes (the Chat turn, which a retry keeps).
+   * Proposals are confirmed only in a later turn, so this must never be minted per run.
+   */
+  turnId: string;
   /** Set by the caller for a member's run; an owner's personal run defaults to the owner principal. */
   principal?: FactoryPrincipal;
 }) => Promise<FactoryKernelBinding | null>;
@@ -202,8 +209,8 @@ export function createFactoryKernelBindings(deps: FactoryKernelBindingDeps): Fac
   const api = createFactoryKernelApi(deps);
   return async (input) => {
     const principal = input.principal ?? (input.owner.type === "personal" ? { kind: "owner" as const, userId: input.owner.ownerId } : null);
-    if (!principal || !input.chatId) return null;
-    return { api, principal, chatId: input.chatId };
+    if (!principal || !input.chatId || !input.turnId) return null;
+    return { api, principal, chatId: input.chatId, turnId: input.turnId };
   };
 }
 

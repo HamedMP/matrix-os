@@ -35,8 +35,11 @@ function fakeApi(overrides: Partial<FactoryKernelApi> = {}): FactoryKernelApi {
   };
 }
 
+let turnCounter = 0;
+/** A run's binding; each call is a new user turn unless the test passes the turnId of an earlier one. */
 function binding(api: FactoryKernelApi, overrides: Partial<FactoryKernelBinding> = {}): FactoryKernelBinding {
-  return { api, principal: { kind: "owner", userId: "user_hamed" }, chatId: "chat_designer", ...overrides };
+  turnCounter += 1;
+  return { api, principal: { kind: "owner", userId: "user_hamed" }, chatId: "chat_designer", turnId: `turn_${turnCounter}`, ...overrides };
 }
 
 /** One kernel turn: a fresh context over a shared, long-lived proposal store. */
@@ -79,6 +82,28 @@ describe("factory designer tools", () => {
     expect(() => factoryKernelContext(binding({ ...fakeApi(), save: undefined } as never))).toThrow("FactoryBindingIncomplete");
     expect(() => factoryKernelContext(binding(fakeApi(), { principal: { kind: "admin", userId: "x" } as never }))).toThrow("FactoryBindingInvalid");
     expect(() => factoryKernelContext(binding(fakeApi(), { chatId: "../etc" }))).toThrow("FactoryBindingInvalid");
+    expect(() => factoryKernelContext(binding(fakeApi(), { turnId: undefined as never }))).toThrow("FactoryBindingInvalid");
+    expect(() => factoryKernelContext(binding(fakeApi(), { turnId: "turn 1\n" }))).toThrow("FactoryBindingInvalid");
+  });
+
+  // Fault detected: retrying a failed or stopped user turn starts a new kernel run that resumes
+  // the same session, and that run could confirm the proposal the owner never answered.
+  it("does not let a retried run of the same user turn confirm that turn's proposal", async () => {
+    const api = fakeApi();
+    const store = createFactoryProposalStore();
+    const proposed = await turn(binding(api, { turnId: "turn_retried" }), store).call("factory_propose", { changes: [reviewerChange] });
+    const token = tokenFrom(proposed.text);
+
+    const retry = await turn(binding(api, { turnId: "turn_retried" }), store)
+      .call("factory_apply", { confirmationToken: token, message: "Reviewer insists on tests" });
+    expect(retry.isError).toBe(true);
+    expect(api.save).not.toHaveBeenCalled();
+
+    // The owner's answer is a new user turn, and the token still works there.
+    const answered = await turn(binding(api, { turnId: "turn_answer" }), store)
+      .call("factory_apply", { confirmationToken: token, message: "Reviewer insists on tests" });
+    expect(answered.isError).toBeUndefined();
+    expect(api.save).toHaveBeenCalledTimes(1);
   });
 
   it("refuses apply without a matching proposal and saves nothing", async () => {
