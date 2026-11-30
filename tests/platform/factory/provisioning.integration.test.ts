@@ -15,6 +15,7 @@ import {
 import { AccountDeletionRepository } from "../../../packages/platform/src/account-deletion/repository.js";
 import { SUPPORT_PUBLIC_KEY_FIXTURE } from "../support-public-key-fixture.js";
 import { createTestPlatformDb } from "../platform-db-test-helper.js";
+import { createPreviewPairPostgresFixture } from "../preview-pair-postgres-support.js";
 import { ADA, MAIN, SECRET, destroyTestPlatformDb, handleToken, insertMachine, runtimeHeaders, runtimeTokenFor } from "./fixtures.js";
 
 const customerVps = loadCustomerVpsConfig({
@@ -31,8 +32,8 @@ afterEach(async () => {
   await destroyTestPlatformDb(db);
 });
 
-async function setup(options: { limit?: string; serialize?: boolean } = {}) {
-  ({ db } = await createTestPlatformDb({ serializeTransactions: options.serialize }));
+async function setup(options: { limit?: string; realPostgres?: boolean } = {}) {
+  ({ db } = options.realPostgres ? await createPreviewPairPostgresFixture() : await createTestPlatformDb());
   await migratePlatformFactorySchema(db.kysely);
   await insertMachine(db, MAIN);
   const dispatch = vi.fn(async () => {});
@@ -80,9 +81,9 @@ describe("factory computer provisioning", () => {
     expect(await countFactoryComputers(database, "user_owner")).toBe(1);
   });
 
-  // Fault: two concurrent hires both pass the cap check and exceed the limit.
-  it("enforces the cap inside the transaction under a race", async () => {
-    const { app, db: database } = await setup({ limit: "1", serialize: true });
+  // Fault: two hires on independent PostgreSQL connections both pass the cap check and exceed the limit.
+  it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("enforces the cap across independent PostgreSQL connections", async () => {
+    const { app, db: database } = await setup({ limit: "1", realPostgres: true });
     const results = await Promise.all([
       hire(app, { clientRequestId: "hire-race-0001", employeeName: "Ada" }),
       hire(app, { clientRequestId: "hire-race-0002", employeeName: "Lin" }),
