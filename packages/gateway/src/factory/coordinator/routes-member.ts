@@ -277,6 +277,8 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
   app.get("/events", async (c) => {
     const who = caller(c);
     const projects = await access.projectIds(who);
+    // Like /status: someone with no project here must not watch employee updates (they carry no project).
+    if (!who.owner && projects !== "all" && projects.length === 0) fail("forbidden", 403);
     return streamSSE(c, async (stream) => {
       let closed = false;
       const subscription = ctx.events.subscribe({
