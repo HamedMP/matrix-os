@@ -137,7 +137,19 @@ describe("card automation rules", () => {
     }
     await fx.coordinator.tick();
     expect((await fx.store.listRuns({ taskId: "task_away" })).rows[0]).toMatchObject({ status: "cancelled", outcome: "cancelled" });
-    expect(await fx.activeRun("task_stay")).not.toBeNull();
+    expect(await fx.activeRun("task_stay")).toMatchObject({ status: "running" });
+  });
+
+  // Fault detected: the employee list is capped, so a factory employee hired after 200 others read as an outsider.
+  it("reassigning the card to a factory employee beyond the employee list cap keeps the run", async () => {
+    for (let index = 0; index < 200; index += 1) await fx.hire(`emp_fill${String(index).padStart(4, "0")}`, `fill${index}`, []);
+    await fx.hire("emp_zed000001", "zed", ["engineer"]);
+    await fx.card("task_late");
+    await fx.coordinator.tick();
+    const card = (await fx.tasks.getTask(SCOPE, "task_late"))!;
+    await fx.tasks.updateTask(SCOPE, "task_late", Number(card.revision), { assignee: "employee:emp_zed000001" }, "user:user_owner");
+    await fx.coordinator.tick();
+    expect(await fx.activeRun("task_late")).toMatchObject({ status: "running" });
   });
 
   // Fault detected: a person closing the card was recorded as a merge, or left the run running.

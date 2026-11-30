@@ -33,6 +33,15 @@ describe("coordinator claims and reconcile", () => {
     expect(fx.relay.dispatches()[0]).toMatchObject({ slot: "lin", employeeId: "emp_lin000001" });
   });
 
+  // Fault detected: the employee list is capped, so a card assigned to a factory employee hired after 200 others was refused.
+  it("claims a card assigned to a factory employee beyond the employee list cap", async () => {
+    for (let index = 0; index < 200; index += 1) await fx.hire(`emp_fill${String(index).padStart(4, "0")}`, `fill${index}`, []);
+    await fx.hire("emp_zed000001", "zed", ["engineer"]);
+    await fx.card("task_late", { assignee: "employee:emp_zed000001" });
+    const result = await fx.coordinator.claimCard("task_late", "board");
+    expect(result).toMatchObject({ ok: true, run: { pinned_employee_id: "emp_zed000001" } });
+  });
+
   // Fault detected: a card a person already started by hand was taken over by the factory.
   it("does not claim a card in progress that has no run, nor cards for other assignees", async () => {
     await fx.card("task_started", { status: "in_progress" });
@@ -97,5 +106,20 @@ describe("coordinator capacity", () => {
     await fx.coordinator.applyCommand(first.ok ? first.run.id : "missing", "stop", { actor: "user:user_owner", member: true });
     await fx.coordinator.tick();
     expect(await fx.activeRun("task_lin2")).toMatchObject({ source: "linear", status: "running" });
+  });
+
+  // Fault detected: Slack intake refused at max_active_runs left the card waiting forever on a Slack-only factory.
+  it("starts a Slack-only factory's waiting card once a run ends", async () => {
+    await fx.saveFactory(factoryYaml(fx.template, [
+      ["maxActiveRuns: 3", "maxActiveRuns: 1"], ["  - kind: board", "  # board off"], ["  - kind: linear", "  # linear off"],
+      ["  # - kind: slack\n  #   channel: C0123456789", "  - kind: slack\n    channel: C0123456789"],
+    ]));
+    await fx.card("task_slk1");
+    await fx.card("task_slk2");
+    const first = await fx.coordinator.claimCard("task_slk1", "slack");
+    expect(await fx.coordinator.claimCard("task_slk2", "slack")).toEqual({ ok: false, code: "max_active_runs" });
+    await fx.coordinator.applyCommand(first.ok ? first.run.id : "missing", "stop", { actor: "user:user_owner", member: true });
+    await fx.coordinator.tick();
+    expect(await fx.activeRun("task_slk2")).toMatchObject({ source: "slack", status: "running" });
   });
 });
