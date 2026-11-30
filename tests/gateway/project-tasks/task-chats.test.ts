@@ -9,6 +9,7 @@ import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tas
 import { ProjectTaskService } from "../../../packages/gateway/src/project-tasks/service.js";
 import { ProjectTaskSessionRepository } from "../../../packages/gateway/src/project-tasks/sessions.js";
 import { createProjectChatHook } from "../../../packages/gateway/src/project-tasks/task-chats.js";
+import { ProjectTaskError } from "../../../packages/gateway/src/project-tasks/errors.js";
 import { createTaskSessionPorts } from "../../../packages/gateway/src/server/project-task-sessions.js";
 
 const OWNER = { type: "user" as const, id: "user_owner" };
@@ -183,6 +184,69 @@ describe("task chats over the owner chat store", () => {
     const long = "L".repeat(200);
     const created = await createCanonicalChatService(chatRepository).create(CHAT_OWNER, { clientRequestId: "req_long", title: long, projectId: "proj_demo" });
     expect((await taskFor(created.chat.id))?.title).toBe(long);
+  });
+
+  // Fault detected: the bulk "archive project chats" path skipped the hook, so chats left
+  // the active lists while their cards stayed on the board.
+  it("archives tasks with a project's chats archived in bulk", async () => {
+    install();
+    const first = await createChat("req_bulk_a", "proj_demo");
+    const second = await createChat("req_bulk_b", "proj_demo");
+    await chatRepository.archiveProjectChats(CHAT_OWNER, "proj_demo");
+    expect((await taskFor(first.chat.id))?.archived_at).not.toBeNull();
+    expect((await taskFor(second.chat.id))?.archived_at).not.toBeNull();
+  });
+
+  // Fault detected: a board create committed its request record apart from the chat and task.
+  it("records a board create's request id in the chat transaction", async () => {
+    install();
+    const body = { title: "Atomic", clientRequestId: "req_atomic" };
+    const first = await service.createTask(CALLER, "board-demo", body);
+    const op = await chatRepository.kysely.selectFrom("project_task_operations" as never).selectAll()
+      .where("client_request_id" as never, "=", "req_atomic" as never).executeTakeFirst() as { task_id: string } | undefined;
+    expect(op?.task_id).toBe(first.task.id);
+    expect(await service.createTask(CALLER, "board-demo", body)).toMatchObject({ created: false, task: { id: first.task.id } });
+    await expect(service.createTask(CALLER, "board-demo", { ...body, title: "Different" })).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  // Fault detected: a lost after-commit move left a started task in Backlog for good.
+  it("moves a started Backlog task to In progress when its board is read", async () => {
+    install();
+    const { task } = await service.createTask(CALLER, "board-demo", { title: "Ran already", clientRequestId: "req_ran" });
+    await addRun(task.chatId!, "r1", "completed", "2026-11-01T00:00:01.000Z");
+    const listed = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(listed.tasks.find((candidate) => candidate.id === task.id)?.status).toBe("in_progress");
+  });
+
+  // Fault detected: a deleted task's backfill still committed a chat with no task.
+  it("rolls back a linking chat when its task is gone", async () => {
+    install();
+    await tasks.ensureBoard({ ownerId: OWNER.id, projectId: "proj_demo" }, "BD");
+    const gone = await tasks.createTask({ ownerId: OWNER.id, projectId: "proj_demo" }, {
+      id: "task_gone", title: "Gone", clientRequestId: "req_gone", payloadHash: "2".repeat(64),
+    }, "system:import");
+    await tasks.deleteTask({ ownerId: OWNER.id, projectId: "proj_demo" }, gone.row.id, "system:import");
+    await expect(chats.create(OWNER, { clientRequestId: "req_link_gone", title: "Gone", projectId: "proj_demo", ticket: { linkTaskId: gone.row.id } })).rejects.toThrow();
+    const row = await chatRepository.kysely.selectFrom("chats").select("id").where("create_request_id", "=", "req_link_gone").executeTakeFirst();
+    expect(row).toBeUndefined();
+  });
+
+  // Faults detected: a long imported title stopped every backfill pass, and a full board
+  // made every open fail so nothing could be archived to make room.
+  it("backfills long imported titles and keeps a full board usable", async () => {
+    await tasks.ensureBoard({ ownerId: OWNER.id, projectId: "proj_demo" }, "BD");
+    const long = await tasks.createTask({ ownerId: OWNER.id, projectId: "proj_demo" }, {
+      id: "task_long", title: "T".repeat(250), clientRequestId: "req_long_import", payloadHash: "3".repeat(64),
+    }, "system:import");
+    await createChat("req_old_full", "proj_demo", "Waiting for room");
+    install();
+    const full = vi.spyOn(ProjectTaskRepository.prototype, "insertBackfilledInside").mockRejectedValueOnce(new ProjectTaskError("task_limit_reached"));
+    const listed = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(listed.tasks.map((task) => task.id)).toContain(long.row.id);
+    full.mockRestore();
+    const again = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(again.tasks.find((task) => task.id === long.row.id)?.chatId).toMatch(/^chat_/);
+    expect(again.tasks.some((task) => task.title === "Waiting for room")).toBe(true);
   });
 
   it("deletes both sides together", async () => {
