@@ -109,6 +109,9 @@ describe("factory store", () => {
     await fx.store.updateRun(run.id, run.revision, { status: "running" }, { type: "stage.progress", data: { blob: "x".repeat(10_000) } });
     const events = await fx.store.listRunEvents(run.id);
     expect(events[1]!.data).toEqual({ truncated: true });
+    // Fault detected: jsonb::text adds spaces, so data within the 8192-byte limit failed the database check.
+    await fx.store.appendRunEvent(run.id, { type: "stage.progress", data: { a: "x".repeat(8184) } });
+    expect((await fx.store.listRunEvents(run.id)).at(-1)!.data).toEqual({ a: "x".repeat(8184) });
   });
 
   it("dedupes messages on channel and source id and numbers them per thread", async () => {
@@ -163,18 +166,26 @@ describe("factory store", () => {
     expect((await fx.store.getRun(run.id))!.status).toBe("queued");
   });
 
-  it("evicts the oldest progress events past 1000 outbox rows and keeps terminal events", async () => {
+  // Fault detected: evicting queued progress events left seq gaps, so the coordinator refused every later event.
+  it("drops new progress events past 1000 outbox rows without a seq gap and keeps terminal events", async () => {
     await fx.store.inboxInsert("stg_outbox001", "stage", { type: "stage.dispatch" });
-    await fx.store.outboxAppend({ stageRunId: "stg_outbox001", seq: 1, eventKind: "accepted", message: {} });
-    for (let seq = 2; seq <= 1001; seq++) await fx.store.outboxAppend({ stageRunId: "stg_outbox001", seq, eventKind: "progress", message: { seq } });
-    await fx.store.outboxAppend({ stageRunId: "stg_outbox001", seq: 1002, eventKind: "finished", message: {} });
-    expect(await fx.store.outboxCount()).toBe(1000);
-    const due = await fx.store.outboxDue(200);
-    expect(due[0]).toMatchObject({ seq: 1, event_kind: "accepted" });
-    expect(due[1]!.seq).toBe(4);
-    const rows = await fx.db.selectFrom("factory_outbox").select(["seq", "event_kind"]).where("terminal", "=", true).execute();
-    expect(rows).toEqual([{ seq: 1002, event_kind: "finished" }]);
+    const append = (eventKind: string) => fx.store.transaction(async (store) => store.outboxAppend({ stageRunId: "stg_outbox001", seq: await store.nextEventSeq("stg_outbox001"), eventKind, message: {} }));
+    await append("accepted");
+    for (let i = 0; i < 999; i++) await append("progress");
+    expect(await append("progress")).toBeUndefined();
+    await append("finished");
+    const rows = await fx.db.selectFrom("factory_outbox").select(["seq", "event_kind"]).orderBy("id").execute();
+    expect([rows.length, rows.every((row, index) => row.seq === index + 1), rows.at(-1)!.event_kind]).toEqual([1001, true, "finished"]);
   }, 60_000);
+
+  // Fault detected: retirement and assignment did not share a check, so a retired employee could receive a stage.
+  it("never gives a stage to a retired employee", async () => {
+    const employee = await fx.store.createEmployee(employeeInput("emp_old000001", "old"));
+    await fx.store.retireEmployee(employee.id, employee.revision);
+    const card = await fx.card("task_n");
+    const run = await fx.store.claimRun(claimInput(card.id, card.revision, "run_nnnnnnnn1"));
+    expect(await code(fx.store.createStageRun({ id: "stg_nnnnnnnn1", runId: run.id, stageId: "implement", stageKind: "implement", kind: "stage", attempt: 1, employeeId: employee.id, status: "dispatched" }))).toBe("employee_busy");
+  });
 
   it("keeps the runner inbox idempotent", async () => {
     expect((await fx.store.inboxInsert("stg_inbox0001", "stage", { a: 1 })).fresh).toBe(true);
