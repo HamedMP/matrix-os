@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import type { FreeUpgradeQuote, UpgradeStatus } from '@matrix-os/contracts';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import type { PlatformDB } from '../db.js';
+import { FREE_RUNTIME_SLOT } from '../free-tier/free-entitlement.js';
+
+export const FREE_UPGRADE_HOLD_LIFETIME_MS = 30 * 60_000;
+
+function ownerHolds(db: PlatformDB, owner: string) {
+  return db.executor.selectFrom('free_upgrades')
+    .innerJoin('upgrade_holds', 'upgrade_holds.upgrade_id', 'free_upgrades.id')
+    .where('free_upgrades.clerk_user_id', '=', owner)
+    .where('free_upgrades.state', '<>', 'abandoned');
+}
+
+export async function getFreeUpgradeStatus(db: PlatformDB, owner: string, now: Date): Promise<UpgradeStatus> {
+  await db.ready;
+  const active = await ownerHolds(db, owner)
+    .where((eb) => eb.or([
+      eb('free_upgrades.state', '<>', 'held'),
+      eb('upgrade_holds.expires_at', '>', now.toISOString()),
+    ]))
+    .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout'])
+    .executeTakeFirst();
+  if (!active) return { status: 'idle' };
+  return {
+    status: active.state === 'paid' ? 'moving' : active.stripe_checkout ? 'confirming_payment' : 'awaiting_payment',
+    planSlug: active.quote.planSlug,
+  };
+}
+
+async function releaseQuote(db: PlatformDB, quote: { id: string; generation: number }): Promise<void> {
+  await db.executor.updateTable('free_upgrades')
+    .set({ state: 'abandoned', generation: quote.generation + 1 })
+    .where('id', '=', quote.id)
+    .where('state', '=', 'held')
+    .where('generation', '=', quote.generation)
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await db.executor.deleteFrom('upgrade_holds').where('upgrade_id', '=', quote.id).execute();
+}
+
+function existingQuote(db: PlatformDB, owner: string) {
+  return ownerHolds(db, owner)
+    .select(['free_upgrades.id', 'free_upgrades.generation', 'free_upgrades.quote',
+      'free_upgrades.state', 'upgrade_holds.expires_at'])
+    .executeTakeFirst();
+}
+
+function matchQuote(
+  existing: NonNullable<Awaited<ReturnType<typeof existingQuote>>>, requested: FreeUpgradeQuote['quote'],
+): HoldResult {
+  const sameSelection = existing.quote.planSlug === requested.planSlug && existing.quote.regionSlug === requested.regionSlug;
+  if (existing.state === 'paid' || !sameSelection) return { outcome: 'checkout_pending' };
+  return { outcome: 'existing', hold: { upgradeId: existing.id, expiresAt: existing.expires_at, quote: existing.quote } };
+}
+
+type HoldResult =
+  | { outcome: 'created' | 'existing'; hold: FreeUpgradeQuote }
+  | { outcome: 'checkout_pending' | 'capacity_unavailable' };
+
+export async function holdFreeUpgrade(
+  db: PlatformDB,
+  input: { owner: string; quote: FreeUpgradeQuote['quote']; priceId: string; now: Date },
+  env: NodeJS.ProcessEnv,
+): Promise<HoldResult> {
+  const now = input.now.toISOString();
+  return withAccountDeletionOwnerLock(db, input.owner, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return { outcome: 'capacity_unavailable' };
+    const source = await activeFreeSource(trx, input.owner);
+    if (!source) return { outcome: 'capacity_unavailable' };
+    const existing = await existingQuote(trx, input.owner);
+    if (existing) {
+      const result = matchQuote(existing, input.quote);
+      if (existing.state !== 'held' || (existing.expires_at > now && result.outcome === 'existing')) return result;
+      await releaseQuote(trx, existing);
+    }
+
+    const id = randomUUID();
+    const inserted = await trx.executor.insertInto('free_upgrades').values({
+      id,
+      clerk_user_id: input.owner,
+      source_machine_id: source.machine_id,
+      source_generation: source.generation,
+      quote: JSON.stringify(input.quote),
+      stripe_price_id: input.priceId,
+      state: 'held',
+      generation: 1,
+      created_at: now,
+    }).onConflict((oc) => oc.doNothing()).returning('id').executeTakeFirst();
+
+    if (inserted) {
+      const expiresAt = new Date(input.now.getTime() + FREE_UPGRADE_HOLD_LIFETIME_MS).toISOString();
+      await trx.executor.insertInto('upgrade_holds').values({ upgrade_id: id, expires_at: expiresAt }).execute();
+      return { outcome: 'created', hold: { upgradeId: id, expiresAt, quote: input.quote } };
+    }
+
+    const winner = await existingQuote(trx, input.owner);
+    if (!winner) throw new Error('free_upgrade_hold_conflict');
+    return matchQuote(winner, input.quote);
+  }, env);
+}
+
+export async function activeFreeSource(db: PlatformDB, owner: string) {
+  return db.executor.selectFrom('user_machines')
+    .innerJoin('billing_entitlements', 'billing_entitlements.clerk_user_id', 'user_machines.clerk_user_id')
+    .select(['user_machines.machine_id', 'user_machines.generation'])
+    .where('user_machines.clerk_user_id', '=', owner)
+    .where('user_machines.runtime_slot', '=', FREE_RUNTIME_SLOT)
+    .where('user_machines.substrate', '=', 'metal')
+    .where('user_machines.activation_state', '=', 'authorized')
+    .where('user_machines.status', 'in', ['running', 'suspended', 'waking'])
+    .where('user_machines.deleted_at', 'is', null)
+    .where('billing_entitlements.source', '=', 'free')
+    .where('billing_entitlements.status', '=', 'active')
+    .executeTakeFirst();
+}

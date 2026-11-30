@@ -28,6 +28,7 @@ import {
 
 import { processAiCreditWebhookEvent } from '../ai-credit-checkout-webhook.js';
 
+import { processFreeUpgradePaymentEvent } from '../free-upgrades/payment-webhook.js';
 import { deliverRedditAttribution } from '../reddit-purchase-attribution.js';
 
 import { type StripeWebhookEvent } from '../billing/stripe-client.js';
@@ -155,6 +156,10 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         if (!inserted.inserted) {
           return { received: true, duplicate: true };
         }
+
+        if (await processFreeUpgradePaymentEvent({
+          db: trx, event, at: webhookProcessedAt, env,
+        })) return { received: true, processed: true };
 
         if (googleAcquisition) {
           const owner = readClerkUserIdFromStripeMetadata(

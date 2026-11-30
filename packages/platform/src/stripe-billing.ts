@@ -66,6 +66,7 @@ export function createStripeBillingClient(options: {
         ...(input.prebillingIntentId
           ? { matrix_prebilling_intent_id: input.prebillingIntentId }
           : {}),
+        ...(input.freeUpgradeId ? { matrix_free_upgrade_id: input.freeUpgradeId } : {}),
         ...stripeAttributionMetadata(input.attribution),
         ...(input.planSlug && input.interval ? {
           matrix_plan_slug: input.planSlug, matrix_billing_interval: input.interval,
@@ -88,6 +89,7 @@ export function createStripeBillingClient(options: {
         success_url: input.successUrl,
         cancel_url: input.cancelUrl,
         allow_promotion_codes: input.allowPromotionCodes,
+        ...(input.freeUpgradeId ? { payment_method_types: ['card'] as const } : {}),
         automatic_tax: { enabled: input.automaticTax },
         ...(input.expiresAt ? { expires_at: Math.floor(Date.parse(input.expiresAt) / 1_000) } : {}),
         ...(input.paymentMethodMode === 'card_required'

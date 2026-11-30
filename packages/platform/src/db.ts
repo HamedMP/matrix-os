@@ -916,6 +916,8 @@ export interface PlatformDatabase {
   ai_funded_credit_restrictions: AiFundedCreditRestrictionsTable;
   provisioning_jobs: ProvisioningJobsTable;
   billing_checkout_attempts: BillingCheckoutAttemptsTable;
+  free_upgrades: import('./free-upgrades/schema.js').FreeUpgradesTable;
+  upgrade_holds: import('./free-upgrades/schema.js').UpgradeHoldsTable;
   prebilling_provisioning_intents: PrebillingProvisioningIntentsTable;
   billing_trial_accounts: BillingTrialAccountsTable;
   onboarding_first_run: OnboardingFirstRunTable;
