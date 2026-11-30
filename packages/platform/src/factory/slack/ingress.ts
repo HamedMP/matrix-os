@@ -129,6 +129,9 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
       if (decision.message.kind === "app_mention" && payload.threadTs) {
         const context = await threadContext(decision.installation, decision.message.channel, payload.threadTs, payload.ts, signal);
         if (context.length > 0) payload.context = context;
+        // Fetching context waited on Slack: an admin may have disabled or reassigned the channel, the app may have been
+        // revoked, or the owner may have left meanwhile. Refuse (Slack redelivers and the event is classified afresh).
+        if (!await stillAuthorized(decision)) { log("factory channel changed while fetching context"); return false; }
       }
       const parsed = FactoryRelayMessageSchema.safeParse({ ...decision.message, payload });
       if (!parsed.success || parsed.data.type !== "slack.event") { log("event does not fit the relay contract"); return true; }
@@ -141,6 +144,16 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
       log(`forward failed: ${error instanceof Error ? error.name : "UnknownError"}`);
       return false;
     }
+  }
+
+  /** The binding, installation and owner membership `classify` relied on are all still current. */
+  async function stillAuthorized(decision: Extract<Decision, { kind: "forward" }>): Promise<boolean> {
+    const { installation, message, payload } = decision;
+    const channel = await deps.repository.findEnabledChannel(installation.appId, message.teamId, message.channel);
+    if (!channel || channel.ownerId !== decision.ownerId || channel.factoryId !== payload.factoryId || channel.organizationId !== payload.organizationId) return false;
+    const current = await deps.slackRepository.getInstallation(installation.appId, message.teamId);
+    if (!current || current.state !== "active" || current.generation !== installation.generation || current.organizationId !== channel.organizationId) return false;
+    return deps.isCurrentMember({ actorId: channel.ownerId, organizationId: channel.organizationId });
   }
 
   async function threadContext(installation: SlackInstallation, channelId: string, threadTs: string, ts: string, signal: AbortSignal) {
