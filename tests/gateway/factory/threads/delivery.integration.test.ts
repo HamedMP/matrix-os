@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { newFactoryId, type FactoryRelayMessageOf } from "@matrix-os/contracts/factory";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FACTORY_LIMITS, newFactoryId, utf8Bytes, type FactoryRelayMessageOf } from "@matrix-os/contracts/factory";
 import { createRespondEventHandler } from "../../../../packages/gateway/src/factory/threads/respond-events.js";
-import { createThreadsFixture, member, outsider, type ThreadsFixture } from "./helpers.js";
+import { createThreadsFixture, member, outsider, staticRespondContext, type ThreadsFixture } from "./helpers.js";
 
 type StageMessage = FactoryRelayMessageOf<"stage.message">;
 type RespondDispatch = FactoryRelayMessageOf<"respond.dispatch">;
@@ -121,6 +121,27 @@ describe("delivery to agents", () => {
     });
     expect(fx.coordinator.applyCommand).not.toHaveBeenCalled();
     expect(fx.coordinator.requestRework).not.toHaveBeenCalled();
+  });
+
+  // Fault detected: a full role, card and digest together passed the 64 KiB relay body and every respond step got a 413.
+  it("fits a respond step with a full role, card, digest and prior into the relay limit", async () => {
+    fx = await createThreadsFixture();
+    await fx.store.updateStageRun(await fx.stage("running"), ["running"], { status: "finished" });
+    const base = await staticRespondContext.build({} as never);
+    const digest = Array.from({ length: 400 }, (_, i) => `line ${i} ${"d".repeat(30)}`).join("\n").slice(0, 16_000);
+    vi.spyOn(staticRespondContext, "build").mockResolvedValueOnce({
+      ...base!, role: { ...base!.role!, content: `${base!.role!.content}\n${"r".repeat(38 * 1024)}` }, threadDigest: digest,
+      card: { taskId: "task_card00001", key: null, title: "Big", description: "c".repeat(16_000), url: null, linearIdentifier: null, linearUrl: null },
+      prior: { text: "p".repeat(15_000) },
+    });
+    await send("please answer", 1);
+    await fx.delivery.deliverPending(fx.threadId);
+    const dispatch = fx.relay.sent.find((entry) => entry.message.type === "respond.dispatch")!.message as RespondDispatch;
+    expect(utf8Bytes(JSON.stringify(dispatch))).toBeLessThanOrEqual(FACTORY_LIMITS.relayBodyBytes);
+    expect(dispatch.messages.map((message) => message.body)).toEqual(["please answer"]);
+    // The oldest digest lines go first, then prior, then the end of the card description.
+    expect(digest.endsWith(dispatch.threadDigest)).toBe(true);
+    expect(dispatch.role!.content.length).toBeGreaterThan(38 * 1024);
   });
 
   it("returns messages to pending when a respond step fails with a retryable code", async () => {
