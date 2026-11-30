@@ -82,6 +82,25 @@ describe("factory designer binding", () => {
     expect(proposed.text).not.toContain("fcp_");
   });
 
+  it("accepts one proposal with a new role and a factory that uses it, and saves both after confirmation", async () => {
+    const reviewer = (await registry.getRole("reviewer"))!;
+    const role = reviewer.content.replace("id: reviewer", "id: qa-reviewer").replace("name: Reviewer", "name: QA Reviewer");
+    const template = await readFile(join(import.meta.dirname, "../../../home/agents/factories/_template.yaml"), "utf8");
+    const factory = template.replace("role: reviewer", "role: qa-reviewer");
+    expect(factory).toContain("role: qa-reviewer");
+
+    const proposed = await (await turn())("factory_propose", {
+      changes: [{ kind: "factory", id: "matrix-os", content: factory }, { kind: "role", id: "qa-reviewer", content: role }],
+    });
+    expect(proposed.text).toContain("\"ok\": true");
+    expect(proposed.text).not.toContain("unknown_role");
+
+    const applied = await (await turn())("factory_apply", { confirmationToken: token(proposed.text), message: "Add QA reviewer" });
+    expect(applied.isError).toBeUndefined();
+    expect((await registry.getRole("qa-reviewer"))?.version).toBe(1);
+    expect((await registry.getFactory("matrix-os"))?.content).toBe(factory);
+  });
+
   it("refuses a confirmed save when the file changed after the proposal", async () => {
     const shipped = (await registry.getRole("engineer"))!;
     const proposed = await (await turn())("factory_propose", { changes: [{ kind: "role", id: "engineer", content: `${shipped.content}\nDraft A.\n` }] });
