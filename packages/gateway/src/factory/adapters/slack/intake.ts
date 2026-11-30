@@ -24,7 +24,7 @@ export type SlackEventMessage = FactoryRelayMessageOf<"slack.event">;
 export type SlackIntakeThreads = Pick<FactoryThreads, "receiveMessage" | "openEmployeeThread">;
 
 export interface SlackIntakeOptions {
-  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen" | "findMessageBySource" | "activeStageRunForEmployee">;
+  store: Pick<FactoryRepository, "findThreadBySlack" | "listEmployees" | "updateThreadLinks" | "threadForRun" | "markTriggerSeen" | "findMessageBySource" | "activeStageRunForEmployee" | "adoptSlackCardOrigin">;
   threads: SlackIntakeThreads;
   /**
    * Project membership (spec 2689) for the factory's project, or the thread's run. Null actor = not a member.
@@ -37,7 +37,7 @@ export interface SlackIntakeOptions {
    */
   createCard(input: {
     factoryId: string; title: string; description: string; retryKey: string; createdBy: string; source: "slack";
-    onCreated?: (taskId: string) => void;
+    onCreated?: (taskId: string) => Promise<void> | void;
   }): Promise<{ taskId: string; runId: string | null }>;
   client?: Pick<FactorySlackClient, "react">;
   adapter?: Pick<SlackThreadAdapter, "rememberOrigin">;
@@ -112,8 +112,8 @@ export function createSlackIntakeHandler(options: SlackIntakeOptions): FactoryDe
       onCreated: (taskId) => options.adapter?.rememberOrigin(taskId, origin),
     });
     const runThread = card.runId ? await options.store.threadForRun(card.runId) : undefined;
-    if (runThread && !runThread.slack_thread_ts) await options.store.updateThreadLinks(runThread.id, { slackChannel: origin.channel, slackThreadTs: origin.ts });
-    else if (!runThread) options.adapter?.rememberOrigin(card.taskId, origin);
+    if (runThread) await options.store.adoptSlackCardOrigin(runThread.id, card.taskId, origin);
+    else await options.adapter?.rememberOrigin(card.taskId, origin);
     await options.store.markTriggerSeen("slack", incoming.eventId);
     await ack(incoming.channel, payload.ts);
     return ok("card_created", { taskId: card.taskId, runId: card.runId });

@@ -28,7 +28,7 @@ beforeEach(async () => {
   taskId = card.id;
   const run = await fx.store.claimRun(claimInput(card.id, card.revision, "run_outbox001"));
   adapter = createSlackThreadAdapter({
-    store: fx.store, client: { post, react: async () => true }, resolveChannel: async () => channelForThread, now: () => clock,
+    store: fx.store, client: { post, react: async () => true }, resolveChannel: async () => channelForThread,
   });
   threads = createFactoryThreads({ store: fx.store, now: () => clock, log: () => undefined });
   threads.registerAdapter(adapter);
@@ -78,10 +78,22 @@ describe("Slack thread adapter", () => {
   });
 
   it("adopts the mention that created the card instead of posting a new root", async () => {
-    adapter.rememberOrigin(taskId, { channel: CHANNEL, ts: "1712345600.000100" });
+    await adapter.rememberOrigin(taskId, { channel: CHANNEL, ts: "1712345600.000100" });
     const message = await say("Received. Starting.");
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]![0]).toMatchObject({ clientMessageId: `msg.${message}`, threadTs: "1712345600.000100" });
+  });
+
+  // Fault: the origin lived only in memory for 1 h, so a card queued longer, or across a restart, lost its Slack thread.
+  it("adopts the mention after a restart and hours in the queue, then forgets the origin", async () => {
+    await adapter.rememberOrigin(taskId, { channel: CHANNEL, ts: "1712345600.000100" });
+    adapter.close();
+    clock = new Date(clock.getTime() + 2 * 60 * 60 * 1000);
+    adapter = createSlackThreadAdapter({ store: fx.store, client: { post, react: async () => true }, resolveChannel: async () => channelForThread });
+    threads.registerAdapter(adapter);
+    const message = await say("Received. Starting.");
+    expect(post.mock.calls.map(([input]) => input)).toEqual([expect.objectContaining({ clientMessageId: `msg.${message}`, threadTs: "1712345600.000100" })]);
+    expect(await fx.store.slackCardOrigin(taskId)).toBeNull();
   });
 
   it("retries a 429 after Slack's delay", async () => {

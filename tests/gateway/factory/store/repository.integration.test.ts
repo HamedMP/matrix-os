@@ -18,7 +18,7 @@ describe("factory store", () => {
     const results = await Promise.all([bootstrapFactoryDatabase(fx.db), bootstrapFactoryDatabase(fx.db)]);
     expect(results.flatMap((result) => result.applied)).toEqual([]);
     const rows = await fx.db.selectFrom("factory_schema_migrations").selectAll().execute();
-    expect(rows.map((row) => row.version)).toEqual([1, 2]);
+    expect(rows.map((row) => row.version)).toEqual([1, 2, 3]);
   });
 
   // Fault detected: the same card started two runs (Linear delegation + comment + board sync at once).
