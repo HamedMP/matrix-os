@@ -20,6 +20,7 @@ import { createWorktreeManager } from "../../packages/gateway/src/worktree-manag
 import { insertUserMachine } from "../../packages/platform/src/db.js";
 import { createManagedTerminalControlRoutes } from "../../packages/platform/src/managed-terminal-control-routes.js";
 import { authenticatedManagedTerminalProxyProof } from "../../packages/platform/src/managed-terminal-owner-proof.js";
+import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 import { herdrControlParts } from "../gateway/fixtures/herdr-chat-control-parts.js";
 import { buildPlatformSyncVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createFakeHerdrCore } from "../gateway/fixtures/fake-herdr-core-server.js";
@@ -43,6 +44,12 @@ it("returns the selected target's output to the original run through two indepen
 
   try {
     const ownerId = "user_managed_integration";
+    const serverFlags: ServerFeatureFlags = {
+      configured: true,
+      evaluate: async (flag, subject) => flag === PLATFORM_FEATURE_FLAGS.managedTerminalControl && subject.distinctId === ownerId,
+      onFlagChange: () => () => undefined,
+      shutdown: async () => undefined,
+    };
     const source = { ownerId, machineId: "source-integration", runtimeSlot: "primary" };
     const target = { ownerId, machineId: "target-integration", runtimeSlot: "dev" };
     const platformSecret = "integration-fixture-unique-key";
@@ -81,7 +88,7 @@ it("returns the selected target's output to the original run through two indepen
     }));
     const targetOrigin = await server(targetApp);
     const platformOrigin = await server(createManagedTerminalControlRoutes({
-      db, platformSecret, env: enabled, substrates: {
+      db, platformSecret, env: enabled, serverFlags, substrates: {
         get: () => ({ ok: false, reason: "substrate_unavailable" }),
         resolveUpstream: (machine, route) => machine.handle === "target-computer" && route.path === MANAGED_TERMINAL_TARGET_PATH
           ? { kind: "upstream", upstream: { url: targetOrigin + route.path, hostHeader: new URL(targetOrigin).host } }
@@ -117,7 +124,7 @@ it("returns the selected target's output to the original run through two indepen
     };
     const path = `/api/chats/${chatId}/turns`;
     const proof = await authenticatedManagedTerminalProxyProof({
-      method: "POST", path, platformSecret,
+      method: "POST", path, platformSecret, serverFlags,
       request: new Request(platformOrigin + path, { method: "POST", body: JSON.stringify(body),
         headers: { "content-type": "application/json" } }),
       machine: { machineId: source.machineId, runtimeSlot: source.runtimeSlot, runtimeTokenEpoch: 1, clerkUserId: ownerId,
