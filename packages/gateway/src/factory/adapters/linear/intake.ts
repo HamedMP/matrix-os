@@ -1,0 +1,217 @@
+/**
+ * Linear intake on the coordinator (spec 2730 "Tasks, intake and always
+ * listening", "Talking to employees"). The deliver route hands it every
+ * `linear.event`:
+ * - a delegation or mention (`session.created`) finds or creates the card
+ *   linked to the issue, assigns it to the factory and claims it; the
+ *   session joins the run's thread;
+ * - session prompts and issue comments become thread messages;
+ * - Linear's stop signal becomes `/stop` (acting only for project members).
+ * Work is serialized per issue and every step is idempotent (card create key,
+ * one active run per card, message dedupe on the Linear id), so a delegation,
+ * a comment and a board sync of the same issue end as one card and one run.
+ */
+import { createHash } from "node:crypto";
+import {
+  ACTIVE_RUN_STATUSES, FactoryError, factoryActor, factoryErrorBody, factoryErrorCopy,
+  type FactoryRelayMessageOf, type RunStatus,
+} from "@matrix-os/contracts/factory";
+import type { ActorRef } from "@matrix-os/contracts/project-tasks";
+import type { FactoryRepository, ThreadRow } from "../../store/repository.js";
+import type { FactoryThreads } from "../../threads/thread-service.js";
+import type { ReceiveMessageInput } from "../../threads/types.js";
+import type { FactoryDeliverHandler, FactoryRelayResult } from "../../relay/types.js";
+import type { LinearActivityClient } from "./activity-client.js";
+import type { LinearBoardPort } from "./board-port.js";
+import { KeyedSerializer, type PendingLinearLinks } from "./links.js";
+import { parseLinearEventPayload, type LinearAuthor, type ParsedLinearEvent } from "./payloads.js";
+
+export type LinearEventMessage = FactoryRelayMessageOf<"linear.event">;
+
+/** Fixed copy (spec "Error policy"). */
+export const LINEAR_INTAKE_COPY = {
+  notMember: "Only members of this project can start factory work. Ask a project member to delegate the issue.",
+  noFactory: "No factory listens to Linear yet. Add a Linear trigger to a factory in Matrix first.",
+} as const;
+
+export type LinearIntakeStore = Pick<FactoryRepository,
+  "findActiveRunForTask" | "getRun" | "threadForRun" | "findThreadByLinearSession" | "findThreadsByLinearIssue" | "updateThreadLinks" | "markTriggerSeen">;
+
+/** What intake hands `FactoryThreads.receiveMessage` (owner C), which stores it once per (channel, source id), applies member commands and routes the rest. */
+export type LinearInboundMessage = ReceiveMessageInput & { threadId: string; channel: "linear" };
+
+export interface LinearIntakeDeps {
+  store: LinearIntakeStore;
+  board: LinearBoardPort;
+  /** `FactoryCoordinator.claimCard` (owner A). A card already running or not claimable throws a `FactoryError`, which intake tolerates. */
+  coordinator: { claimCard(taskId: string, source: "linear"): Promise<unknown> };
+  threads: Pick<FactoryThreads, "receiveMessage" | "openRunThread">;
+  /** Project membership (spec 2689) of the Matrix actor the platform resolved for the author. */
+  members: { isMember(userId: string | null, projectSlug: string): Promise<boolean> };
+  /** Factories whose file has a `linear` trigger, in a stable order; the first serves Linear in Phase 1. */
+  factories: { linearFactories(): Promise<Array<{ factoryId: string; projectSlug: string }>> };
+  activities: LinearActivityClient;
+  pending: PendingLinearLinks;
+  log?: (message: string) => void;
+}
+
+const ok = (body: Record<string, unknown> = {}): FactoryRelayResult => ({ status: 200, body: { ok: true, ...body } });
+const active = (status: string) => (ACTIVE_RUN_STATUSES as readonly string[]).includes(status as RunStatus);
+const keyFor = (eventId: string, purpose: string) => `lin-${purpose}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`;
+
+export interface LinearIntake {
+  handle: FactoryDeliverHandler<LinearEventMessage>;
+}
+
+export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
+  const log = deps.log ?? ((message: string) => console.warn(`[factory-linear] ${message}`));
+  const serializer = new KeyedSerializer();
+
+  async function author(person: LinearAuthor | null, actorId: string | null, projectSlug: string): Promise<{ author: string; name: string; member: boolean }> {
+    if (!person) return { author: "external:linear:unknown", name: "Linear user", member: false };
+    let member = false;
+    try {
+      member = Boolean(actorId) && await deps.members.isMember(actorId, projectSlug);
+    } catch (error) {
+      // A failed lookup never grants: the author is treated as a non-member.
+      log(`member lookup failed: ${error instanceof Error ? error.name : "unknown"}`);
+    }
+    return member
+      ? { author: `user:${actorId}`, name: person.name, member: true }
+      : { author: `external:linear:${person.linearUserId}`, name: person.name, member: false };
+  }
+
+  async function reply(event: ParsedLinearEvent, body: string, purpose: string): Promise<void> {
+    const result = await deps.activities.post({
+      clientMessageId: keyFor(event.eventId, purpose), organizationId: event.organizationId,
+      ...(event.payload.sessionId ? { sessionId: event.payload.sessionId } : { issueIdentifier: event.payload.issue.identifier }),
+      kind: "response", body,
+    });
+    if (!result.ok) log(`intake reply failed (${result.transient ? "transient" : "refused"})`);
+  }
+
+  /** The thread an event belongs to: its session's thread, else the issue's newest thread (an active run first). */
+  async function threadFor(event: ParsedLinearEvent): Promise<ThreadRow | null> {
+    if (event.payload.sessionId) {
+      const bySession = await deps.store.findThreadByLinearSession(event.payload.sessionId);
+      if (bySession) return bySession;
+    }
+    const threads = await deps.store.findThreadsByLinearIssue(event.payload.issue.identifier);
+    for (const thread of threads) {
+      const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
+      if (run && active(run.status)) return thread;
+    }
+    return threads[0] ?? null;
+  }
+
+  async function link(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent): Promise<void> {
+    await deps.store.updateThreadLinks(thread.id, {
+      linearOrganizationId: event.organizationId,
+      linearIssueId: event.payload.issue.identifier,
+      ...(event.payload.sessionId ? { linearSessionId: event.payload.sessionId } : {}),
+    });
+  }
+
+  async function message(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<void> {
+    const who = await author(event.payload.author, event.payload.actorId, projectSlug);
+    const input: LinearInboundMessage = {
+      threadId: thread.id, channel: "linear", sourceId, author: who.author, authorName: who.name, member: who.member, body: event.payload.body,
+    };
+    const result = await deps.threads.receiveMessage(input);
+    if (!result.ok && result.code !== "dropped_own_event") log(`message not accepted: ${result.code}`);
+  }
+
+  /** Null when claimed (or another path claimed it first); else the reason the card cannot start now. */
+  async function claim(taskId: string): Promise<string | null> {
+    try {
+      await deps.coordinator.claimCard(taskId, "linear");
+      return null;
+    } catch (error) {
+      // Already running (another intake path won) or not claimable now: the active run, if any, is used below.
+      if (!(error instanceof FactoryError)) throw error;
+      if (error.code === "run_already_active") return null;
+      if (!["card_not_eligible", "revision_conflict", "max_active_runs", "employee_unavailable"].includes(error.code)) throw error;
+      return error.code;
+    }
+  }
+
+  async function intake(event: ParsedLinearEvent, factory: { factoryId: string; projectSlug: string }): Promise<FactoryRelayResult> {
+    const existing = await threadFor(event);
+    const existingRun = existing?.run_id ? await deps.store.getRun(existing.run_id) : undefined;
+    if (existing && existingRun && active(existingRun.status)) {
+      await link(existing, event);
+      if (event.payload.body.trim() && event.payload.commentId) await message(existing, event, factory.projectSlug, `comment:${event.payload.commentId}`);
+      return ok({ runId: existingRun.id, linked: true });
+    }
+    const who = await author(event.payload.author, event.payload.actorId, factory.projectSlug);
+    if (!who.member) {
+      await reply(event, LINEAR_INTAKE_COPY.notMember, "not-member");
+      return ok({ ignored: "not_a_member" });
+    }
+    const card = await deps.board.ensureLinkedCard({
+      projectSlug: factory.projectSlug, organizationId: event.organizationId, issue: event.payload.issue,
+      assignee: factoryActor(factory.factoryId) as ActorRef,
+    });
+    const refused = await claim(card.taskId);
+    const run = await deps.store.findActiveRunForTask(card.taskId);
+    if (!run && refused === "card_not_eligible") {
+      // Done, canceled or in progress by a person: say so in Linear instead of waiting silently.
+      await reply(event, factoryErrorCopy("card_not_eligible"), "not-eligible");
+      return ok({ taskId: card.taskId, ignored: "card_not_eligible" });
+    }
+    if (!run) {
+      // Queued behind maxActiveRuns (or waiting for a person): the reconcile tick claims it; bind the session then.
+      deps.pending.set(card.taskId, {
+        organizationId: event.organizationId, sessionId: event.payload.sessionId, issueIdentifier: event.payload.issue.identifier,
+      });
+      return ok({ taskId: card.taskId, queued: true });
+    }
+    const thread = (await deps.store.threadForRun(run.id)) ?? { id: (await deps.threads.openRunThread(run, null)).threadId };
+    await link(thread, event);
+    return ok({ taskId: card.taskId, runId: run.id });
+  }
+
+  async function route(event: ParsedLinearEvent): Promise<FactoryRelayResult> {
+    const factories = await deps.factories.linearFactories();
+    const factory = factories[0];
+    if (event.kind === "session.created") {
+      if (!factory) {
+        await reply(event, LINEAR_INTAKE_COPY.noFactory, "no-factory");
+        return ok({ ignored: "no_factory" });
+      }
+      return intake(event, factory);
+    }
+    const thread = await threadFor(event);
+    if (!thread) return ok({ ignored: "no_thread" });
+    const projectSlug = factory?.projectSlug ?? "";
+    if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
+    const sourceId = event.kind === "comment.created" ? `comment:${event.payload.commentId}`
+      : event.kind === "session.stop" ? `stop:${event.payload.activityId ?? event.payload.sessionId}`
+        : `activity:${event.payload.activityId}`;
+    if (!event.payload.body.trim()) return ok({ ignored: "empty" });
+    await message(thread, event, projectSlug, sourceId);
+    return ok({ threadId: thread.id });
+  }
+
+  return {
+    async handle(raw) {
+      const event = parseLinearEventPayload(raw);
+      if (!event) return { status: 400, body: factoryErrorBody("invalid_request") };
+      try {
+        return await serializer.run(event.payload.issue.id, async () => {
+          // A mention is both a session and a comment: whichever is handled first claims the comment id,
+          // so the mention text never reaches the agent twice (or as a stray message on a new run).
+          if (event.kind === "comment.created" && !(await deps.store.markTriggerSeen("linear", event.eventId))) return ok({ duplicate: true });
+          const result = await route(event);
+          if (event.kind === "session.created" && event.payload.commentId) await deps.store.markTriggerSeen("linear", `comment:${event.payload.commentId}`);
+          else if (event.kind !== "comment.created") await deps.store.markTriggerSeen("linear", event.eventId);
+          return result;
+        });
+      } catch (error) {
+        log(`intake failed: ${error instanceof Error ? error.name : "unknown"}`);
+        // 503 lets the platform retry within its 60 s window; every step above is idempotent.
+        return { status: 503, body: factoryErrorBody("internal_error") };
+      }
+    },
+  };
+}
