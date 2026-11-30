@@ -139,6 +139,7 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         if (!threadId) return;
         await ctx.threads.postFactoryMessage(threadId, event.body, {
           author: `employee:${row.employee_id ?? "unknown"}`, authorName: employee?.name ?? null, sourceId: `stage:${row.id}:${message.seq}`,
+          replyToMessageId: event.replyTo,
         });
         return;
       case "ask": {
