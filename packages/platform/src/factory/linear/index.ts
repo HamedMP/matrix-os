@@ -1,7 +1,8 @@
 /**
  * `registerPlatformFactoryLinear(deps)`: the Linear agent on the platform
  * (spec 2730 Stack B layer 1). The caller owns the database pool; `close()`
- * stops the cleanup timer and drains in-flight forwards, never the pool.
+ * stops the cleanup timer and drains in-flight forwards and session-link
+ * updates, never the pool.
  */
 import type { Context, Hono } from "hono";
 import type { Kysely } from "kysely";
@@ -11,7 +12,7 @@ import type { FactoryLinearConfig } from "./config.js";
 import { bootstrapFactoryLinearDatabase, type FactoryLinearDatabase } from "./database.js";
 import { createLinearForwarder, type RelayToMain } from "./forwarder.js";
 import { FactoryLinearRepository } from "./repository.js";
-import { createFactoryLinearRoutes } from "./routes.js";
+import { createFactoryLinearRoutes, createLinearBackgroundTasks } from "./routes.js";
 import { createLinearPeople, type LinearPeople } from "./people.js";
 import { createLinearTokenSource } from "./tokens.js";
 
@@ -46,7 +47,7 @@ export interface PlatformFactoryLinear {
   repository: FactoryLinearRepository;
   /** Linear users for Control Tower's linked accounts. */
   people: LinearPeople;
-  /** Settles when every accepted webhook finished its acknowledgement and relay. */
+  /** Settles when every accepted webhook finished its acknowledgement and relay, and every session-link update finished. */
   idle(): Promise<void>;
   close(): Promise<void>;
 }
@@ -58,8 +59,9 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
   const tokens = createLinearTokenSource({ api, repository, encryptionKey: deps.config.tokenEncryptionKey, now: deps.now });
   const actors = deps.directory ? createLinearActorResolver({ api, tokens, repository, directory: deps.directory }) : undefined;
   const forwarder = createLinearForwarder({ api, tokens, relayToMain: deps.relayToMain, actors, now: deps.now, sleep: deps.sleep });
+  const background = createLinearBackgroundTasks();
   const routes = createFactoryLinearRoutes({
-    config: deps.config, repository, api, tokens, forwarder, actors, now: deps.now,
+    config: deps.config, repository, api, tokens, forwarder, actors, background, now: deps.now,
     resolveOwner: deps.resolveOwner, ownerAllowed: deps.ownerAllowed, authenticateMainComputer: deps.authenticateMainComputer,
   });
   const people = createLinearPeople({ api, tokens, repository });
@@ -74,10 +76,10 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
   timer?.unref();
   return {
     routes, repository, people,
-    idle: () => forwarder.idle(),
+    idle: async () => { await Promise.all([forwarder.idle(), background.idle()]); },
     async close() {
       if (timer) clearInterval(timer);
-      await forwarder.close();
+      await Promise.all([forwarder.close(), background.close()]);
       await sweeping;
     },
   };
