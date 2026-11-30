@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
-  FactoryDefinitionSchema, RoleTemplateSchema, isConventionalCommitTitle, renderFactoryPrTemplate, validateFactoryGraph,
+  FactoryDefinitionSchema, RestoreFactoryFileBodySchema, RoleTemplateSchema, isConventionalCommitTitle, renderFactoryPrTemplate, validateFactoryGraph,
   type FactoryDefinition,
 } from "@matrix-os/contracts/factory";
 import { SPEC_ENGINEER_FRONT_MATTER, SPEC_FACTORY_YAML } from "./fixtures.js";
@@ -126,6 +126,14 @@ describe("factory definition files", () => {
     for (const baseRef of ["main", "release/1.2", "feat/a.b"]) {
       expect(FactoryDefinitionSchema.safeParse({ ...specFactory(), baseRef }).success, baseRef).toBe(true);
     }
+  });
+});
+
+describe("restore requests", () => {
+  it("accepts the version the owner saw and rejects an invalid one", () => {
+    expect(RestoreFactoryFileBodySchema.parse({ version: 2, baseVersion: 5 })).toEqual({ version: 2, baseVersion: 5 });
+    expect(RestoreFactoryFileBodySchema.safeParse({ version: 2 }).success).toBe(true);
+    expect(RestoreFactoryFileBodySchema.safeParse({ version: 2, baseVersion: 0 }).success).toBe(false);
   });
 });
 
