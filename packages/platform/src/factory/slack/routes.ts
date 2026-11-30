@@ -87,12 +87,14 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
     return c.json({ channel: request.channel, factoryId: request.factoryId, enabled: request.enabled });
   });
 
-  /** The caller's enabled factory channel and its active installation, or an error response. */
+  /** The caller's enabled factory channel and its active installation (the caller still an organization member), or an error response. */
   async function ownerChannel(c: Context, channelId: string, ownerId: string): Promise<{ channel: FactorySlackChannel; installation: SlackInstallation } | Response> {
     const channel = await deps.repository.findOwnerChannel(deps.config.appId, ownerId, channelId);
     if (!channel) return fail(c, "forbidden", 403);
     const installation = await deps.slackRepository.getInstallation(channel.appId, channel.teamId);
     if (!installation || installation.state !== "active" || installation.organizationId !== channel.organizationId) return fail(c, "forbidden", 403);
+    // The binding stays in place after the owner leaves the organization; their computer loses the channel then.
+    if (!await deps.isCurrentMember({ actorId: ownerId, organizationId: channel.organizationId })) return fail(c, "forbidden", 403);
     return { channel, installation };
   }
 
