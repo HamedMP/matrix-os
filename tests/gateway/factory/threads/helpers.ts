@@ -54,7 +54,7 @@ export interface ThreadsFixture extends FactoryStoreFixture {
   threadId: string;
   employeeId: string;
   /** A stage run on the run, on Ada, in the given status. */
-  stage(status: "dispatched" | "accepted" | "running"): Promise<string>;
+  stage(status: "dispatched" | "accepted" | "running", stageKind?: "implement" | "review" | "checks"): Promise<string>;
 }
 
 export async function createThreadsFixture(options: { now?: () => Date } = {}): Promise<ThreadsFixture> {
@@ -70,10 +70,10 @@ export async function createThreadsFixture(options: { now?: () => Date } = {}): 
   await fx.store.createEmployee(employeeInput(employeeId, "ada"));
   return {
     ...fx, relay, coordinator, delivery, threads, run, threadId, employeeId,
-    async stage(status) {
+    async stage(status, stageKind = "implement") {
       const id = newFactoryId("stg");
       await fx.store.createStageRun({
-        id, runId: run.id, stageId: "implement", stageKind: "implement", kind: "stage", attempt: 1, employeeId, roleId: "engineer", roleVersion: 1,
+        id, runId: run.id, stageId: stageKind, stageKind, kind: "stage", attempt: 1, employeeId, roleId: "engineer", roleVersion: 1,
         status: "dispatched",
       });
       if (status !== "dispatched") await fx.store.updateStageRun(id, ["dispatched"], { status });
