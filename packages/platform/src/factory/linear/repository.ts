@@ -7,12 +7,21 @@ import { sql, type Kysely, type Selectable } from "kysely";
 import type { FactoryLinearDatabase } from "./database.js";
 
 export type LinearInstallationRow = Selectable<FactoryLinearDatabase["factory_linear_installations"]>;
+export type LinearEventReceiptRow = Selectable<FactoryLinearDatabase["factory_linear_event_receipts"]>;
 export type LinearActivityIntentRow = Selectable<FactoryLinearDatabase["factory_linear_activity_intents"]>;
 
 export const LINEAR_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const LINEAR_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 /** Covers a token refresh plus two Linear calls at their 10 s timeouts, with margin. */
 export const LINEAR_ACTIVITY_LEASE_MS = 60 * 1000;
+/**
+ * How long the accepting instance owns an acknowledged event: the ordering wait,
+ * the 60 s relay window and three Linear calls at their 10 s timeouts, with margin.
+ * After that any instance recovers it.
+ */
+export const LINEAR_DELIVERY_LEASE_MS = 5 * 60 * 1000;
+/** Recoveries of one event (each after its holder stopped mid-delivery) before it is dropped. */
+export const LINEAR_DELIVERY_MAX_ATTEMPTS = 5;
 /** Outstanding install attempts per owner. */
 export const LINEAR_OAUTH_STATES_PER_OWNER = 10;
 
@@ -43,10 +52,20 @@ export class FactoryLinearRepository {
     this.now = options.now ?? (() => new Date());
   }
 
+  /** Runs `work` in a transaction, joining the one this repository is already on. */
+  private inTransaction<T>(work: (trx: Kysely<FactoryLinearDatabase>) => Promise<T>): Promise<T> {
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
+  }
+
+  /** The same repository on another executor (an admitted transaction); it never owns or closes it. */
+  withExecutor(db: Kysely<FactoryLinearDatabase>): FactoryLinearRepository {
+    return new FactoryLinearRepository(db, { now: this.now });
+  }
+
   async createOAuthState(hash: string, ownerId: string): Promise<void> {
     const now = this.now();
     // The owner lock serializes the count and the insert, so parallel installs cannot pass the cap together.
-    await this.db.transaction().execute(async (trx) => {
+    await this.inTransaction(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`factory-linear-oauth:${ownerId}`}))`.execute(trx);
       const open = await trx.selectFrom("factory_linear_oauth_states").select((eb) => eb.fn.countAll<number>().as("count"))
         .where("owner_id", "=", ownerId).where("consumed_at", "is", null).where("expires_at", ">", now).executeTakeFirstOrThrow();
@@ -132,13 +151,63 @@ export class FactoryLinearRepository {
     return Boolean(row);
   }
 
-  /** True only for the first delivery of an event id. */
-  async markEventSeen(organizationId: string, eventId: string): Promise<boolean> {
+  /**
+   * True only for the first delivery of an event id. With `pending`, the same
+   * statement stores the sealed event for delivery and leases it to this
+   * instance, so an acknowledged event survives a crash before delivery.
+   */
+  async markEventSeen(organizationId: string, eventId: string, pending?: { sealedEvent: string; sessionId: string | null }): Promise<boolean> {
+    const now = this.now();
     const row = await this.db.insertInto("factory_linear_event_receipts")
-      .values({ organization_id: organizationId, event_id: eventId, received_at: this.now() })
+      .values({
+        organization_id: organizationId, event_id: eventId, received_at: now,
+        session_id: pending?.sessionId ?? null, encrypted_event: pending?.sealedEvent ?? null,
+        delivery_claimed_until: pending ? new Date(now.getTime() + LINEAR_DELIVERY_LEASE_MS) : null,
+      })
       .onConflict((conflict) => conflict.columns(["organization_id", "event_id"]).doNothing())
       .returning("event_id").executeTakeFirst();
     return Boolean(row);
+  }
+
+  /** Delivered (or answered as unreachable): drop the sealed event, keep the dedupe receipt. */
+  async completeEventDelivery(organizationId: string, eventId: string): Promise<void> {
+    await this.db.updateTable("factory_linear_event_receipts").set({ encrypted_event: null, delivery_claimed_until: null })
+      .where("organization_id", "=", organizationId).where("event_id", "=", eventId).execute();
+  }
+
+  /** Whether an earlier event of the same agent session is still waiting for delivery. */
+  async hasEarlierPendingEvent(organizationId: string, sessionId: string, eventId: string): Promise<boolean> {
+    const row = await this.db.selectFrom("factory_linear_event_receipts as earlier")
+      .select("earlier.event_id")
+      .where("earlier.organization_id", "=", organizationId).where("earlier.session_id", "=", sessionId)
+      .where("earlier.encrypted_event", "is not", null).where("earlier.event_id", "!=", eventId)
+      .where((eb) => eb("earlier.received_at", "<", eb.selectFrom("factory_linear_event_receipts as mine").select("mine.received_at")
+        .where("mine.organization_id", "=", organizationId).where("mine.event_id", "=", eventId)))
+      .limit(1).executeTakeFirst();
+    return Boolean(row);
+  }
+
+  /**
+   * Lease up to `limit` pending events whose holder stopped (lease expired),
+   * oldest first. Events recovered too often are dropped with their text.
+   */
+  async claimPendingEvents(limit: number): Promise<LinearEventReceiptRow[]> {
+    const now = this.now();
+    return this.db.transaction().execute(async (trx) => {
+      const dropped = await trx.updateTable("factory_linear_event_receipts").set({ encrypted_event: null, delivery_claimed_until: null })
+        .where("encrypted_event", "is not", null).where("delivery_claimed_until", "<", now)
+        .where("delivery_attempts", ">=", LINEAR_DELIVERY_MAX_ATTEMPTS).returning("event_id").execute();
+      if (dropped.length > 0) console.warn("[factory-linear] dropped undeliverable events", dropped.length);
+      const due = trx.selectFrom("factory_linear_event_receipts").select(["organization_id", "event_id"])
+        .where("encrypted_event", "is not", null)
+        .where((eb) => eb.or([eb("delivery_claimed_until", "is", null), eb("delivery_claimed_until", "<", now)]))
+        .orderBy("received_at").limit(limit).forUpdate().skipLocked().$asTuple("organization_id", "event_id");
+      const rows = await trx.updateTable("factory_linear_event_receipts")
+        .set((eb) => ({ delivery_claimed_until: new Date(now.getTime() + LINEAR_DELIVERY_LEASE_MS), delivery_attempts: eb("delivery_attempts", "+", 1) }))
+        .where((eb) => eb(eb.refTuple("organization_id", "event_id"), "in", due))
+        .returningAll().execute();
+      return rows.sort((a, b) => new Date(a.received_at).getTime() - new Date(b.received_at).getTime());
+    });
   }
 
   /** Forget a receipt whose event was not accepted, so Linear's retry is forwarded. */
