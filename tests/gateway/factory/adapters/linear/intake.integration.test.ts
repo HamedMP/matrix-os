@@ -270,6 +270,29 @@ describe("Linear intake", () => {
     ]);
   });
 
+  // Fault detected: with a finished run on the issue, prompts for a rerun waiting behind maxActiveRuns went to the finished thread.
+  it("keeps follow-ups for a rerun waiting behind maxActiveRuns instead of sending them to the finished run", async () => {
+    await handle(delegation());
+    const [card] = await linearCards();
+    const first = (await fx.store.findActiveRunForTask(card!.id))!;
+    const finished = (await fx.store.threadForRun(first.id))!;
+    await fx.store.updateRun(first.id, Number(first.revision), { status: "cancelled", finishedAt: new Date() });
+    claimRefusal = "max_active_runs";
+    const again = delegation();
+    expect(await handle({ ...again, eventId: "session:sess-2:created", payload: { ...again.payload, sessionId: "sess-2", commentId: null } }))
+      .toMatchObject({ status: 200, body: { queued: true } });
+    const prompt = event("session.prompted", "activity:act-9", { sessionId: "sess-2", activityId: "act-9", body: "use the toggle" });
+    expect(await handle(prompt)).toMatchObject({ status: 200, body: { queued: true } });
+    expect(await handle(comment("cmt-9", "also dark mode"))).toMatchObject({ status: 200, body: { queued: true } });
+    expect(received).toEqual([]);
+    claimRefusal = null;
+    const thread = (await fx.store.threadForRun((await claimedRun(card!.id)).id))!;
+    await adapter.threadAdapter.deliver(await startup(thread, "msg_dddddddddddd"), thread, { replyTo: null });
+    expect(received.map((message) => [message.threadId, message.sourceId])).toEqual([[thread.id, "activity:act-9"], [thread.id, "comment:cmt-9"]]);
+    expect(thread.id).not.toBe(finished.id);
+    expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-2");
+  });
+
   // Fault detected: a comment whose delivery failed once was dropped as a duplicate on the platform's retry.
   it("delivers a comment on retry after a failed first attempt", async () => {
     await handle(delegation());
