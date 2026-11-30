@@ -9,7 +9,7 @@ import type { PlatformDB, PlatformDatabase } from "../db.js";
 import { FACTORY_PROVISIONING_CLASS } from "./isolation.js";
 
 export const FACTORY_PLATFORM_MIGRATION_SCOPE = "factory" as const;
-export const FACTORY_PLATFORM_MIGRATION_REVISION = { generation: 3, fingerprint: "software-factory-repo-links-v3" } as const;
+export const FACTORY_PLATFORM_MIGRATION_REVISION = { generation: 4, fingerprint: "software-factory-employee-avatars-v4" } as const;
 /** Hire requests older than this are pruned; a retry after that window creates a new computer. */
 export const FACTORY_REQUEST_RETENTION_DAYS = 30;
 
@@ -70,6 +70,21 @@ export async function migratePlatformFactorySchema(db: Executor): Promise<void> 
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (owner_clerk_user_id, repo_key),
       CONSTRAINT factory_github_repo_links_repo_key_unique UNIQUE (repo_key)
+    )
+  `.execute(db);
+  // Generation 4: AI Employee avatars Slack shows as the post icon. Only the image and an
+  // unguessable token live here (no names or run data); the token rotates on every upload.
+  await sql`
+    CREATE TABLE IF NOT EXISTS factory_employee_avatars (
+      owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+      employee_id TEXT NOT NULL CHECK (employee_id ~ '^emp_[A-Za-z0-9_-]{6,64}$'),
+      token TEXT NOT NULL CHECK (token ~ '^[A-Za-z0-9_-]{43}$'),
+      content_type TEXT NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/webp')),
+      bytes BYTEA NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 524288),
+      sha256 TEXT NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (owner_id, employee_id),
+      CONSTRAINT factory_employee_avatars_token_unique UNIQUE (token)
     )
   `.execute(db);
 }

@@ -16,6 +16,7 @@ import { createLinearForwarder, type RelayToMain } from "./forwarder.js";
 import { recoverLinearEvents } from "./outbox.js";
 import { FactoryLinearRepository } from "./repository.js";
 import { createFactoryLinearRoutes, FactoryLinearOwnerBlockedError } from "./routes.js";
+import { createLinearPeople, type LinearPeople } from "./people.js";
 import { createLinearTokenSource } from "./tokens.js";
 
 export { loadFactoryLinearConfig, type FactoryLinearConfig } from "./config.js";
@@ -23,6 +24,7 @@ export type { FactoryLinearDatabase } from "./database.js";
 export { LINEAR_COPY, type LinearEventMessage, type RelayToMain } from "./forwarder.js";
 export type { LinearAgentApi } from "./api.js";
 export { createOwnerOrganizationMemberLookup, type LinearActorDirectory } from "./actors.js";
+export type { LinearPeople, LinearPersonStatus, LinearUserLookup } from "./people.js";
 
 export interface PlatformFactoryLinearDeps {
   db: Kysely<FactoryLinearDatabase>;
@@ -50,6 +52,8 @@ export interface PlatformFactoryLinearDeps {
 export interface PlatformFactoryLinear {
   routes: Hono;
   repository: FactoryLinearRepository;
+  /** Linear users for Control Tower's linked accounts. */
+  people: LinearPeople;
   /** Settles when every accepted webhook finished its acknowledgement and relay. */
   idle(): Promise<void>;
   /** One outbox recovery sweep (the timer runs it); returns how many events were resumed. */
@@ -83,6 +87,7 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
     }, deps.env),
     resolveOwner: deps.resolveOwner, ownerAllowed: deps.ownerAllowed, authenticateMainComputer: deps.authenticateMainComputer,
   });
+  const people = createLinearPeople({ api, tokens, repository });
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (sweeping) return;
@@ -104,7 +109,7 @@ export async function registerPlatformFactoryLinear(deps: PlatformFactoryLinearD
   recoveryTimer?.unref();
   if (recoveryTimer) recover();
   return {
-    routes, repository,
+    routes, repository, people,
     idle: () => forwarder.idle(),
     recoverPending,
     async close() {

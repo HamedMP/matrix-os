@@ -68,6 +68,9 @@ export class FactoryLinearOwnerBlockedError extends Error {
 }
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+/** Sessions whose external URL was set by this instance (bounded; a restart only repeats one idempotent update). */
+export const LINEAR_SESSION_URL_CACHE_MAX = 1024;
+export const LINEAR_SESSION_URL_LABEL = "Run in Control Tower";
 
 function fail(c: Context, code: FactoryErrorCode, status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 503) {
   c.header("Cache-Control", "no-store");
@@ -81,6 +84,20 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
   const redirectUri = new URL(PLATFORM_FACTORY_PATHS.linearCallback, origin).toString();
   const small = bodyLimit({ maxSize: SMALL_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
   const webhookLimit = bodyLimit({ maxSize: WEBHOOK_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
+  const sessionUrls = new Set<string>();
+
+  /** Best effort: point the session at the run; a failure is logged and never fails the activity. */
+  async function linkSession(accessToken: string, sessionId: string, url: string): Promise<void> {
+    const key = `${sessionId}\n${url}`;
+    if (!deps.api.setSessionExternalUrl || sessionUrls.has(key)) return;
+    try {
+      await deps.api.setSessionExternalUrl({ accessToken, sessionId, url, label: LINEAR_SESSION_URL_LABEL });
+      sessionUrls.add(key);
+      while (sessionUrls.size > LINEAR_SESSION_URL_CACHE_MAX) sessionUrls.delete(sessionUrls.values().next().value!);
+    } catch (error) {
+      console.warn("[factory-linear] session external URL not set", error instanceof LinearApiError ? error.code : error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 
   app.onError((error, c) => {
     console.warn("[factory-linear] request failed", error.name);
@@ -253,6 +270,7 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
         activityId: stableLinearUuid(input.organizationId, "activity", input.clientMessageId),
       });
       await deps.repository.completeActivity(input.organizationId, input.clientMessageId, activityId);
+      if (input.externalUrl) await linkSession(accessToken, sessionId, input.externalUrl);
       return c.json({ sessionId, activityId });
     } catch (error) {
       await deps.repository.releaseActivity(input.organizationId, input.clientMessageId);

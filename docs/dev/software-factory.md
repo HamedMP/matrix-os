@@ -70,6 +70,7 @@ Non-secret settings have code defaults and need no variable:
 | Factory computer size | `cpx42` (16 GB or more) | `MATRIX_FACTORY_SERVER_TYPE` |
 | Factory computers per owner | 3 (max 20) | `MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT` |
 | GitHub accounts repos may be linked from | `HamedMP`, `FinnaAI` | `MATRIX_FACTORY_GITHUB_ALLOWED_ACCOUNTS` (comma-separated logins) |
+| Public origin of employee avatar URLs | The platform's API origin (`MATRIX_API_ORIGIN` / `PLATFORM_PUBLIC_URL`) | `MATRIX_FACTORY_AVATAR_PUBLIC_ORIGIN` |
 
 GitHub and provisioning need `PLATFORM_SECRET` as well. Linear and the factory Slack path need the relay. The Linear secrets are all-or-none: a partial set stops platform startup.
 
@@ -94,6 +95,20 @@ Which owner a repo belongs to lives in the platform DB table `factory_github_rep
 
 Self-serve proof that a person controls a GitHub installation is not built, so linking is limited to installations on the operator's own accounts (the allowlist above). Anyone the flag allows can link any repo the app reaches on those accounts; keep the flag internal until ownership proof exists. `MATRIX_FACTORY_GITHUB_SOURCES` (JSON `{ "<clerk user id>": [{ "repo": "owner/name", "installationId": 123 }] }`) is now only a startup seed: links it names are written when absent and never move an existing link.
 
+### Employee identity and linked accounts
+
+- **Slack persona.** An AI Employee's Slack posts use its display name (`username`) and, once uploaded, its avatar (`icon_url`). This needs the Slack bot scope `chat:write.customize`, now part of the requested scopes: **reinstall the Matrix Slack app in each existing workspace**. Until then, employee posts show the app's own name and icon. Factory messages always keep the app identity.
+- **Avatars.** Slack cannot reach an owner's computer, so the main computer uploads each uploaded avatar with `PUT /internal/factory/employee-avatars/:employeeId` (runtime token, primary slot only, PNG/JPEG/WebP of at most 512 KiB checked by magic bytes, 120 writes per machine per hour) and removes it with `DELETE`. The platform stores only the image, keyed by owner and employee, in `factory_employee_avatars`, and serves it at `GET /factory/avatars/<token>`: an unguessable token that rotates on each upload, `Cache-Control: public, max-age=31536000, immutable`, no listing. The publish route passes an `iconUrl` to Slack only when it is on that path of the avatar origin; any other icon URL is dropped and the post keeps the app icon. Account deletion removes the owner's rows.
+- **Linked accounts** (Control Tower), main computer only, rate limited to 240 calls per machine per hour:
+
+| Route | What it returns |
+| --- | --- |
+| `GET /internal/factory/linked-accounts` | The owner and the active members of the owner's organizations (at most 200): display name, whether they linked Slack (`slack_employee_links` on an active installation in one of the owner's organizations), and whether their email matches exactly one user in the owner's Linear workspace (with Linear's display name). Emails never leave the platform. Linear lookups are cached 10 minutes; one listing makes at most 40 uncached lookups, the rest show `unknown` |
+| `POST /internal/factory/linear/user-lookup` `{ "email" }` | One Linear user in the owner's workspace (the owner's manual link), `404 link_not_found` otherwise |
+| `POST /internal/factory/github/permission` `{ "repo", "login" }` | The login's permission on one of the owner's linked repos (`404` for any other repo) |
+
+- **Linear session link.** When the main computer sends a run URL with an activity, the platform sets it as the session's external URL ("Run in Control Tower") once per session, best effort.
+
 ### Computers
 
 - Factory computers receive `MATRIX_PROVISIONING_CLASS=factory`, `MATRIX_FACTORY_RUNTIME_TOKEN` and `MATRIX_FACTORY_RELAY_SECRET` in `host.env` at provisioning, and never the handle token.
@@ -111,7 +126,7 @@ Self-serve proof that a person controls a GitHub installation is not built, so l
   - Webhooks: pull requests, pull request reviews and review comments, issue comments, check runs, check suites, sent to `https://<platform>/webhooks/factory/github`.
   - Install it on the factory repository.
 - Create the **Matrix** Linear OAuth app (`actor=app`, scopes `app:assignable` and `app:mentionable`, agent session and comment webhooks to `/webhooks/factory/linear`) and install it in the workspace.
-- Add `message.channels` and `channels:history` to the Matrix Slack app, reinstall it, and bind the factory channel with `POST /api/organizations/:orgId/slack/factory-channels`.
+- Add `message.channels`, `channels:history` and `chat:write.customize` to the Matrix Slack app, reinstall it, and bind the factory channel with `POST /api/organizations/:orgId/slack/factory-channels`.
 - Store the seven credentials in GCP Secret Manager under the names above, grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on each, and set the GitHub Actions variable `FACTORY_ENABLED=true` for the environment. Do not add GitHub repository secrets.
 - Create the `software-factory` flag in PostHog (server-side, released to the internal Clerk user ids first) and make sure `POSTHOG_SERVER_FLAGS_ENABLED=true`.
 - Point the GitHub App webhook at `https://<platform>/webhooks/factory/github`, then link the factory repo from Control Tower.

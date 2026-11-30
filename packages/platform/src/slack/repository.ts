@@ -149,6 +149,18 @@ export class SlackRepository {
     const row = await this.db.selectFrom("slack_employee_links").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).executeTakeFirst();
     return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id } : null;
   }
+  /** Which of these Matrix actors linked a Slack user in one of these organizations, on an active installation (bounded). */
+  async linkedActors(input: { appId: string; organizationIds: readonly string[]; actorIds: readonly string[] }): Promise<Set<string>> {
+    if (input.organizationIds.length === 0 || input.actorIds.length === 0) return new Set();
+    const rows = await this.db.selectFrom("slack_employee_links as l")
+      .innerJoin("slack_installations as i", (join) => join.onRef("i.app_id", "=", "l.app_id").onRef("i.team_id", "=", "l.team_id"))
+      .select("l.actor_id").distinct()
+      .where("l.app_id", "=", input.appId).where("i.state", "=", "active").whereRef("i.organization_id", "=", "l.organization_id")
+      .where("l.organization_id", "in", [...input.organizationIds].slice(0, 100))
+      .where("l.actor_id", "in", [...input.actorIds].slice(0, 500))
+      .limit(500).execute();
+    return new Set(rows.map((row) => row.actor_id));
+  }
   async removeLink(appId: string, teamId: string, actorId: string): Promise<void> {
     await this.db.deleteFrom("slack_employee_links").where("app_id", "=", appId).where("team_id", "=", teamId).where("actor_id", "=", actorId).execute();
   }

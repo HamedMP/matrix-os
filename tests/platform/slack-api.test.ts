@@ -12,8 +12,19 @@ describe("Slack API boundary", () => {
     expect(request.body.get("text")).toBe("&lt;@U123&gt; &lt;!channel&gt; &amp; hi");
     expect(request.body.get("mrkdwn")).toBe("false"); expect(request.body.get("unfurl_links")).toBe("false");
     expect(request.body.get("thread_ts")).toBe("123.123");
+    expect(request.body.has("username")).toBe(false); expect(request.body.has("icon_url")).toBe(false);
     await expect(api.postMessage({ token: "xoxb-secret", channelId: "C123", text: "x".repeat(35_001) })).rejects.toThrow();
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  // Fault detected: employee posts could not carry their persona, or a non-https icon reached Slack.
+  it("sends an optional persona name and https icon with chat.postMessage", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, ts: "123.456" })));
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "secret", fetchImpl });
+    await api.postMessage({ token: "xoxb-secret", channelId: "C123", text: "hi", username: "Ada", iconUrl: "https://api.example.com/factory/avatars/abc" });
+    const body = fetchImpl.mock.calls[0][1].body;
+    expect(body.get("username")).toBe("Ada"); expect(body.get("icon_url")).toBe("https://api.example.com/factory/avatars/abc");
+    await expect(api.postMessage({ token: "xoxb-secret", channelId: "C123", text: "hi", iconUrl: "http://x.example.com/a.png" })).rejects.toThrow();
+    expect(SLACK_BOT_SCOPES).toContain("chat:write.customize");
   });
   it.each([["2", 2], ["999999", 3600], ["0", 1], ["private-provider-detail", 60], [null, 60]])("preserves only a confirmed rate limit with bounded delay (%s)", async (retryAfter, expected) => {
     const response = new Response("private-provider-detail", { status: 429, headers: retryAfter === null ? {} : { "Retry-After": String(retryAfter) } });

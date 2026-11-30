@@ -9,6 +9,7 @@ import { bootstrapPlatformOrganizationDatabase } from '../../packages/platform/s
 import { assertDeletionOwnershipSafe, eraseOwnerPlatformData } from '../../packages/platform/src/account-deletion/cleanup-data.js';
 import { bootstrapSlackDatabase, type SlackDatabase } from '../../packages/platform/src/slack/database.js';
 import { SlackRepository } from '../../packages/platform/src/slack/repository.js';
+import { migratePlatformFactorySchema } from '../../packages/platform/src/factory/database.js';
 
 async function fixture() {
   const instance = await createTestPGlite();
@@ -97,6 +98,20 @@ describe('account deletion personal database cleanup', () => {
 
 
 describe('account deletion Slack identity cleanup', () => {
+  // Fault detected: a deleted owner's AI Employee avatars stayed publicly served.
+  it('erases only the deleted owner factory employee avatars', async () => {
+    const db = await fixture();
+    try {
+      await migratePlatformFactorySchema(db.kysely);
+      for (const owner of ['user_owner', 'user_other']) {
+        await sql`INSERT INTO factory_employee_avatars (owner_id, employee_id, token, content_type, bytes, sha256)
+          VALUES (${owner}, 'emp_ada000001', ${owner.padEnd(43, 'x')}, 'image/png', ${Buffer.from([0x89, 0x50])}, ${'a'.repeat(64)})`.execute(db.kysely);
+      }
+      await eraseOwnerPlatformData(db, 'user_owner');
+      const rows = await sql<{ owner_id: string }>`SELECT owner_id FROM factory_employee_avatars`.execute(db.kysely);
+      expect(rows.rows.map((row) => row.owner_id)).toEqual(['user_other']);
+    } finally { await db.destroy(); }
+  });
   async function slackFixture() {
     const db = await fixture();
     const slack = db.kysely as unknown as Kysely<SlackDatabase>;

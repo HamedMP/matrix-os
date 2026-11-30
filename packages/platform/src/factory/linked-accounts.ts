@@ -1,0 +1,187 @@
+/**
+ * Linked accounts for Control Tower (spec 2730 "Who can do what"). The owner's
+ * main computer (runtime token, primary slot only) asks the platform, which
+ * holds the Slack links, Linear installation and GitHub App:
+ * - `GET /internal/factory/linked-accounts`: the owner and the active members
+ *   of the owner's organizations, each with a Slack link flag and a Linear
+ *   match status. Emails never leave the platform.
+ * - `POST /internal/factory/linear/user-lookup`: one Linear user in the
+ *   owner's workspace by email, for the owner's manual link.
+ * - `POST /internal/factory/github/permission`: a login's permission on one
+ *   of the owner's linked repos.
+ * Rate-limited per machine; errors are stable codes only.
+ */
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { z } from "zod/v4";
+import {
+  FACTORY_LINKED_ACTORS_LIMIT, FactoryGithubPermissionRequestSchema, FactoryGithubPermissionResponseSchema,
+  FactoryLinearUserLookupRequestSchema, FactoryLinearUserLookupResponseSchema, MatrixUserIdSchema, PLATFORM_FACTORY_PATHS,
+  PlatformLinkedAccountsResponseSchema, factoryErrorBody, type FactoryErrorCode,
+} from "@matrix-os/contracts/factory";
+import type { PlatformDB } from "../db.js";
+import type { FactoryGithubSource } from "./config.js";
+import type { GithubRepoPermission } from "./github-permissions.js";
+import type { LinearPeople } from "./linear/people.js";
+import { createFactoryRateLimiter, type FactoryRateLimiter } from "./relay-routes.js";
+import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./runtime-auth.js";
+
+/** Linked-account calls per main computer per hour (page loads plus a few fixes). */
+export const FACTORY_LINKED_ACCOUNT_CALLS_PER_HOUR = 240;
+const SMALL_BODY = 4 * 1024;
+
+export interface LinkedPersonRecord {
+  actorId: string;
+  displayName: string | null;
+  /** Used here only (Linear match); never returned. */
+  email: string | null;
+}
+
+export interface FactoryLinkedAccountsDeps {
+  db: PlatformDB;
+  platformSecret: string;
+  /** The owner and the active members of the owner's organizations (≤ FACTORY_LINKED_ACTORS_LIMIT). */
+  people(ownerId: string): Promise<LinkedPersonRecord[]>;
+  /** Actors among these with a Slack link in the owner's organizations; null when Slack is not configured. */
+  slackLinked: ((input: { ownerId: string; actorIds: readonly string[] }) => Promise<ReadonlySet<string>>) | null;
+  linear: LinearPeople | null;
+  github: { permission(source: FactoryGithubSource, author: { login: string }): Promise<GithubRepoPermission | null> } | null;
+  findRepo(repo: string): Promise<FactoryGithubSource | undefined>;
+  limiter?: FactoryRateLimiter;
+  now?: () => number;
+  log?: (message: string) => void;
+}
+
+function fail(c: Context, code: FactoryErrorCode, status: ContentfulStatusCode) {
+  c.header("Cache-Control", "no-store");
+  return c.json(factoryErrorBody(code), status);
+}
+
+async function parse<T>(c: Context, schema: z.ZodType<T>): Promise<T | null> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function createFactoryLinkedAccountRoutes(deps: FactoryLinkedAccountsDeps): { app: Hono; limiter: FactoryRateLimiter } {
+  const app = new Hono();
+  const limiter = deps.limiter ?? createFactoryRateLimiter({ limit: FACTORY_LINKED_ACCOUNT_CALLS_PER_HOUR, windowMs: 3_600_000 });
+  const now = deps.now ?? Date.now;
+  const log = deps.log ?? ((message: string) => console.warn(`[factory-linked-accounts] ${message}`));
+  const small = bodyLimit({ maxSize: SMALL_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
+
+  app.onError((error, c) => {
+    log(`request failed: ${error.name}`);
+    return fail(c, "internal_error", 500);
+  });
+
+  async function mainComputer(c: Context): Promise<{ ownerId: string } | Response> {
+    c.header("Cache-Control", "no-store");
+    const auth = await authenticateFactoryRuntime({ db: deps.db, platformSecret: deps.platformSecret, route: "linked-accounts", ...factoryRuntimeHeaders(c) });
+    if (!auth.ok) return fail(c, auth.code, auth.status);
+    if (auth.role !== "coordinator") return fail(c, "forbidden", 403);
+    if (!limiter.take(auth.machine.machineId, now())) {
+      c.header("Retry-After", "60");
+      return fail(c, "rate_limited", 429);
+    }
+    return { ownerId: auth.machine.clerkUserId };
+  }
+
+  app.get(PLATFORM_FACTORY_PATHS.linkedAccounts, async (c) => {
+    const caller = await mainComputer(c);
+    if (caller instanceof Response) return caller;
+    const seen = new Set<string>();
+    const people: LinkedPersonRecord[] = [];
+    for (const person of await deps.people(caller.ownerId)) {
+      if (people.length >= FACTORY_LINKED_ACTORS_LIMIT) break;
+      if (seen.has(person.actorId) || !MatrixUserIdSchema.safeParse(person.actorId).success) continue;
+      seen.add(person.actorId);
+      people.push(person);
+    }
+    const actorIds = people.map((person) => person.actorId);
+    let slack: ReadonlySet<string> = new Set();
+    if (deps.slackLinked) {
+      try {
+        slack = await deps.slackLinked({ ownerId: caller.ownerId, actorIds });
+      } catch (error) {
+        log(`Slack link lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
+      }
+    }
+    const linear = deps.linear ? await deps.linear.statusFor(caller.ownerId, people) : null;
+    return c.json(PlatformLinkedAccountsResponseSchema.parse({
+      people: people.map((person) => ({
+        actorId: person.actorId,
+        displayName: person.displayName?.trim().slice(0, 120) || null,
+        slack: { linked: slack.has(person.actorId) },
+        linear: linear?.get(person.actorId) ?? { status: deps.linear ? "unknown" : "not_connected", displayName: null },
+      })),
+    }), 200);
+  });
+
+  app.post(PLATFORM_FACTORY_PATHS.linearUserLookup, small, async (c) => {
+    const caller = await mainComputer(c);
+    if (caller instanceof Response) return caller;
+    const request = await parse(c, FactoryLinearUserLookupRequestSchema);
+    if (!request) return fail(c, "invalid_request", 400);
+    if (!deps.linear) return fail(c, "linear_unavailable", 503);
+    const result = await deps.linear.lookup(caller.ownerId, request.email);
+    if (result.kind === "not_found") return fail(c, "link_not_found", 404);
+    if (result.kind === "not_connected") return fail(c, "linear_unavailable", 409);
+    if (result.kind === "unavailable") return fail(c, "linear_unavailable", 503);
+    return c.json(FactoryLinearUserLookupResponseSchema.parse({
+      organizationId: result.organizationId, linearUserId: result.linearUserId, displayName: result.displayName,
+    }), 200);
+  });
+
+  app.post(PLATFORM_FACTORY_PATHS.githubPermission, small, async (c) => {
+    const caller = await mainComputer(c);
+    if (caller instanceof Response) return caller;
+    const request = await parse(c, FactoryGithubPermissionRequestSchema);
+    if (!request) return fail(c, "invalid_request", 400);
+    if (!deps.github) return fail(c, "github_unavailable", 503);
+    const source = await deps.findRepo(request.repo);
+    if (!source || source.ownerClerkUserId !== caller.ownerId) return fail(c, "not_found", 404);
+    const permission = await deps.github.permission(source, { login: request.login });
+    return c.json(FactoryGithubPermissionResponseSchema.parse({ permission }), 200);
+  });
+
+  return { app, limiter };
+}
+
+/**
+ * The owner and the active members of the owner's organizations, owner first,
+ * deduplicated and capped. Profile fields come from the organization projection.
+ */
+export function createOrganizationPeopleDirectory(ports: {
+  listOrganizationIds(ownerId: string): Promise<string[]>;
+  listMembers(organizationId: string, page: { limit: number; afterActorId?: string }): Promise<{
+    members: Array<{ actorId: string; displayName: string | null; email: string | null }>; nextActorId?: string;
+  }>;
+  ownerEmail(ownerId: string): Promise<string | null>;
+}): (ownerId: string) => Promise<LinkedPersonRecord[]> {
+  return async (ownerId) => {
+    const byActor = new Map<string, LinkedPersonRecord>();
+    for (const organizationId of (await ports.listOrganizationIds(ownerId)).slice(0, 100)) {
+      let after: string | undefined;
+      do {
+        const page = await ports.listMembers(organizationId, { limit: 100, ...(after ? { afterActorId: after } : {}) });
+        for (const member of page.members) {
+          if (!byActor.has(member.actorId)) byActor.set(member.actorId, { actorId: member.actorId, displayName: member.displayName, email: member.email });
+        }
+        after = page.nextActorId;
+      } while (after && byActor.size < FACTORY_LINKED_ACTORS_LIMIT + 1);
+      if (byActor.size > FACTORY_LINKED_ACTORS_LIMIT) break;
+    }
+    const owner = byActor.get(ownerId) ?? { actorId: ownerId, displayName: null, email: null };
+    byActor.delete(ownerId);
+    if (!owner.email) owner.email = await ports.ownerEmail(ownerId);
+    return [owner, ...byActor.values()].slice(0, FACTORY_LINKED_ACTORS_LIMIT);
+  };
+}

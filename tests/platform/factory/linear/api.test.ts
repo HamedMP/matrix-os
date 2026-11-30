@@ -60,4 +60,24 @@ describe("Linear agent API client", () => {
     const form = new URLSearchParams(String(seen[0]!.init.body));
     expect(Object.fromEntries(form)).toMatchObject({ grant_type: "authorization_code", code: "c1", client_id: "client12345" });
   });
+
+  // Fault detected: linked accounts showed a wrong or ambiguous Linear user, or the session URL mutation was malformed.
+  it("finds exactly one named user by email and sets a session's external URL", async () => {
+    const seen: Seen[] = [];
+    let nodes: unknown[] = [{ id: "lin-1", name: "Nima N", displayName: "nima" }];
+    const api = createLinearAgentApi({
+      clientId: "c", clientSecret: "s",
+      fetchImpl: fakeFetch(seen, (_url, init) => (String(init.body).includes("agentSessionUpdate")
+        ? Response.json({ data: { agentSessionUpdate: { success: true } } })
+        : Response.json({ data: { users: { nodes } } }))),
+    });
+    expect(await api.userForEmail!({ accessToken: "t", email: "nima@example.com" })).toEqual({ id: "lin-1", name: "Nima N" });
+    nodes = [{ id: "a" }, { id: "b" }];
+    expect(await api.userForEmail!({ accessToken: "t", email: "x@example.com" })).toBeNull();
+    nodes = [];
+    expect(await api.userForEmail!({ accessToken: "t", email: "x@example.com" })).toBeNull();
+    await api.setSessionExternalUrl!({ accessToken: "t", sessionId: "sess-1", url: "https://app.example.com/r", label: "Run in Control Tower" });
+    const sent = JSON.parse(String(seen.at(-1)!.init.body)) as { variables: unknown };
+    expect(sent.variables).toEqual({ id: "sess-1", input: { externalUrls: [{ label: "Run in Control Tower", url: "https://app.example.com/r" }] } });
+  });
 });
