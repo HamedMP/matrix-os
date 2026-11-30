@@ -180,6 +180,8 @@ export const FactoryRunSchema = z.strictObject({
   source: RunSourceSchema,
   status: RunStatusSchema,
   currentStage: z.string().max(32).nullable(),
+  /** The current stage's kind; custom ids such as `qa` say nothing about it. Absent from older stores. */
+  currentStageKind: StageKind.nullable().optional(),
   failureCode: FactoryErrorCodeSchema.nullable(),
   branch: z.string().max(200).nullable(),
   prNumber: z.number().int().positive().nullable(),
