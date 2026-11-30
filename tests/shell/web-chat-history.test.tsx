@@ -55,3 +55,15 @@ it.each(["Control", "Meta"])("confirms desktop archive Undo with %s-Z and preser
  await waitFor(() => expect(restore).toHaveBeenCalledWith("chat_keyboard",2));
  await waitFor(() => expect(screen.queryByRole("dialog",{name:"Undo archive?"})).toBeNull());
 });
+
+it("clears a stale keyboard target when the archive page restores that chat", async () => {
+ const archive=vi.fn(async()=>({chatId:"chat_keyboard",revision:2}));
+ const client={list:vi.fn(),search:vi.fn(),delete:vi.fn(),updateLifecycle:vi.fn(async()=>({chat:{id:"chat_keyboard",revision:3,lifecycle:"active"}}))};
+ function Harness(){const history=useWebChatHistory({archive,client:client as never});return <>
+  <button onClick={()=>void history.archiveChat({id:"chat_keyboard",title:"Keyboard chat",preview:"",messageCount:1,updatedAt:1})}>Archive</button>
+  <button onClick={()=>void history.pageClient!.updateLifecycle("chat_keyboard",{baseRevision:2,lifecycle:"active"})}>Restore on archive page</button>{history.toast}
+ </>;}
+ render(<Harness/>);fireEvent.click(screen.getByRole("button",{name:"Archive",exact:true}));await screen.findByRole("button",{name:"View archived"});
+ fireEvent.click(screen.getByRole("button",{name:"Restore on archive page"}));await waitFor(()=>expect(client.updateLifecycle).toHaveBeenCalledOnce());
+ await act(async()=>{});fireEvent.keyDown(window,{key:"z",metaKey:true});expect(screen.queryByRole("dialog",{name:"Undo archive?"})).toBeNull();
+});

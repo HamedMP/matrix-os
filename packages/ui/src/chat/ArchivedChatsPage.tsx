@@ -98,7 +98,8 @@ function sequentially<T>(items: readonly T[], apply: (item: T) => Promise<void>)
   return items.reduce((prior, item) => prior.then(() => apply(item)), Promise.resolve());
 }
 function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: readonly string[]) => void, reload: () => void, onChanged?: () => void) {
-  const [selected, setSelected] = useState<string[]>([]);
+  // Retain bounded row snapshots so a refreshed first page cannot strand failed selections.
+  const [selected, setSelected] = useState<Row[]>([]);
   const [deleting, setDeleting] = useState<Row[] | null>(null);
   const [undo, setUndo] = useState<CanonicalChatRecord[] | null>(null);
   const [operation, setOperation] = useState<"idle" | "applying">("idle");
@@ -135,7 +136,7 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
       if (authority.current === current) {
         const done = indexedIds(completed);
         removeRows(completed);
-        setSelected(previous => previous.filter(id => !done[id]));
+        setSelected(previous => previous.filter(row => !done[row.chat.id]));
         setDeleting(previous => {
           const remaining = previous?.filter(row => !done[row.chat.id]);
           return remaining?.length ? remaining : null;
@@ -172,7 +173,8 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
       }
     }
   };
-  const toggle = (id: string) => setSelected(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+  const toggle = (row: Row) => setSelected(previous => previous.some(item => item.chat.id === row.chat.id)
+    ? previous.filter(item => item.chat.id !== row.chat.id) : previous.length < MAX_ROWS ? [...previous, row] : previous);
   const clearForSearch = () => { setSelected([]); setDeleting(null); setError(null); };
   return { selected, setSelected, deleting, setDeleting, undo, busy: operation === "applying", error, apply, undoRestore, toggle, clearForSearch };
 }
@@ -199,11 +201,11 @@ function ArchiveSelection({ count, busy, onRestore, onDelete, onClear }: { count
 
 function ArchiveGroups({ groups, projectByRef, selectedIds, selecting, busy, onToggle, onRestore, onDelete }: {
   groups: readonly { label: string; rows: Row[] }[]; projectByRef: Record<string, Project>; selectedIds: Record<string, true>;
-  selecting: boolean; busy: boolean; onToggle(id: string): void; onRestore(row: Row): void; onDelete(row: Row): void;
+  selecting: boolean; busy: boolean; onToggle(row: Row): void; onRestore(row: Row): void; onDelete(row: Row): void;
 }) {
   return groups.map(group => group.rows.length ? <div key={group.label} className="chat-archive-group"><h2>{group.label}</h2><div>
     {group.rows.map(row => <ArchivedChatRow key={row.chat.id} row={row} projectName={row.projectId ? projectByRef[row.projectId]?.name : undefined} selected={Boolean(selectedIds[row.chat.id])} selecting={selecting} busy={busy}
-      onToggle={() => onToggle(row.chat.id)} onRestore={() => onRestore(row)} onDelete={() => onDelete(row)}/>)}
+      onToggle={() => onToggle(row)} onRestore={() => onRestore(row)} onDelete={() => onDelete(row)}/>)}
   </div></div> : null);
 }
 function ArchiveDeleteConfirmation({ rows, busy, error, onClose, onConfirm }: { rows: Row[] | null; busy: boolean; error: string | null; onClose(): void; onConfirm(): void }) {
@@ -242,8 +244,9 @@ export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion 
   const page = useArchivedChatRows(client, query.trim(), refreshVersion);
   const actions = useArchivedChatActions(client, page.removeRows, page.reload, onChanged);
   const projectByRef = useMemo(() => indexProjects(projects), [projects]);
-  const selectedIds = indexedIds(actions.selected);
-  const selectedRows = page.rows.filter(row => selectedIds[row.chat.id]);
+  const selectedIds = indexedIds(actions.selected.map(row => row.chat.id));
+  const rowById = indexEntries(page.rows.map(row => [row.chat.id, row] as const));
+  const selectedRows = actions.selected.map(row => rowById[row.chat.id] ?? row);
   const visibleRows = page.rows;
   const groups = [{ label: "This week", rows: visibleRows.filter(recent) }, { label: "Earlier", rows: visibleRows.filter(row => !recent(row)) }];
   const error = actions.error ?? page.error;

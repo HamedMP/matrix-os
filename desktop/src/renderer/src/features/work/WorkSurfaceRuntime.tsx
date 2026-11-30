@@ -118,13 +118,17 @@ export function useWorkSurfaceRuntime(): WorkSurfaceRuntime | null {
   return useContext(WorkSurfaceRuntimeContext);
 }
 
-const ArchiveNavigation = createContext<{ open: boolean; version: number; show(): void; close(): void; changed(): void } | null>(null);
+const ArchiveNavigation = createContext<{ open: boolean; version: number; pageActionVersion: number; show(): void; close(): void; changed(source?: "page"): void } | null>(null);
 export const useWorkArchiveNavigation = () => useContext(ArchiveNavigation);
 
 export function WorkArchiveProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState(0);
-  const value = useMemo(() => ({ open, version, show: () => setOpen(true), close: () => setOpen(false), changed: () => setVersion(value => value + 1) }), [open, version]);
+  const [pageActionVersion, setPageActionVersion] = useState(0);
+  const value = useMemo(() => ({ open, version, pageActionVersion, show: () => setOpen(true), close: () => setOpen(false), changed: (source?: "page") => {
+    setVersion(value => value + 1);
+    if (source === "page") setPageActionVersion(value => value + 1);
+  } }), [open, version, pageActionVersion]);
   return <ArchiveNavigation.Provider value={value}>{children}</ArchiveNavigation.Provider>;
 }
 
@@ -133,7 +137,7 @@ export function WorkArchiveOutlet({ client, projects, children }: { client: Cano
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>
-    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={archive.changed} refreshVersion={archive.version}/> : null}
+    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version}/> : null}
   </>;
 }
 

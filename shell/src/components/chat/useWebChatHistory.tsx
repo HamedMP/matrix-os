@@ -178,11 +178,19 @@ export function useWebChatHistory({
               const current = generation.current;
               const result = await client.updateLifecycle(id, input);
               if (current !== generation.current) throw new Error("ChatAuthorityChanged");
+              setUndo(null); setError(false);
               setDeletedChatIds((rows) =>
                 input.lifecycle === "active"
                   ? rows.filter((value) => value !== id)
                   : [...rows.filter((value) => value !== id).slice(-199), id],
               );
+              return result;
+            },
+            delete: async (id: string, requestId: string) => {
+              const current = generation.current;
+              const result = await client.delete(id, requestId);
+              if (current !== generation.current) throw new Error("ChatAuthorityChanged");
+              setUndo(null); setError(false);
               return result;
             },
           }

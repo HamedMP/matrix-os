@@ -193,6 +193,7 @@ export function WorkRail({
   useLayoutEffect(() => { archiveUndoRef.current = archiveUndo; }, [archiveUndo]);
   const archiveUndoLock = useRef<typeof routeScopeRef.current | null>(null);
   const [archiveUndoPending, setArchiveUndoPending] = useState(false);
+  useLayoutEffect(() => { setArchiveUndo(null); setArchiveError(null); }, [archiveNavigation?.pageActionVersion]);
   const [archiveProjectTarget, setArchiveProjectTarget] = useState<{ project: Project; actionId: string } | null>(null);
   const [bulkArchivePending, setBulkArchivePending] = useState(false);
   const [bulkArchiveError, setBulkArchiveError] = useState<string | null>(null);

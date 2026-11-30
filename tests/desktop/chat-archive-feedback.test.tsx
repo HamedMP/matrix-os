@@ -86,7 +86,7 @@ it.each(["Control", "Meta"])("confirms %s-Z before restoring the archived chat",
   expect(await screen.findByRole("button", { name: "Archive feedback" })).toBeTruthy();
 });
 
-it("removes a keyboard-restored chat from the already-open archive screen", async () => {
+it.each(["keyboard", "page"])("removes a %s-restored chat from the already-open archive screen without leaving a stale keyboard target", async source => {
   let current = record;
   const client = {
     list: vi.fn(async (query: { lifecycle?: string }) => ({ items: current.chat.lifecycle === (query.lifecycle ?? "active") ? [current] : [] })),
@@ -104,11 +104,15 @@ it("removes a keyboard-restored chat from the already-open archive screen", asyn
   await screen.findByRole("button", { name: "View archived" });
   fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
   await screen.findByRole("checkbox", { name: "Select Archive feedback" });
-  fireEvent.keyDown(window, { key: "z", metaKey: true });
-  fireEvent.click(within(await screen.findByRole("dialog", { name: "Undo archive?" })).getByRole("button", { name: "Undo archive" }));
+  if (source === "keyboard") {
+    fireEvent.keyDown(window, { key: "z", metaKey: true });
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Undo archive?" })).getByRole("button", { name: "Undo archive" }));
+  } else fireEvent.click(screen.getByRole("button", { name: "Restore Archive feedback" }));
   await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Select Archive feedback" })).toBeNull());
   expect(screen.getByRole("heading", { name: "Archived chats" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Archive feedback" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "z", metaKey: true });
+  expect(screen.queryByRole("dialog", { name: "Undo archive?" })).toBeNull();
 });
 
 it("allows archive Undo with the real closed app drawer mounted, but leaves an open drawer in control", async () => {

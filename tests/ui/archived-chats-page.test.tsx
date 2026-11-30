@@ -12,9 +12,34 @@ beforeEach(() => {
 afterEach(cleanup);
 const archived = { chat: { id: "chat_archive", title: "Archived design", lifecycle: "archived", revision: 3, archivedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, projectId: "project_alpha" };
 function client() {
-  return { list: vi.fn(async (): Promise<{ items: typeof archived[]; nextCursor?: string }> => ({ items: [archived] })), search: vi.fn(async () => ({ items: [archived] })),
+  return { list: vi.fn(async (_input?: { cursor?: string }): Promise<{ items: typeof archived[]; nextCursor?: string }> => ({ items: [archived] })), search: vi.fn(async () => ({ items: [archived] })),
     updateLifecycle: vi.fn(async (_id: string, _input: { baseRevision: number; lifecycle: "active" | "archived" }) => ({ ...archived, chat: { ...archived.chat, revision: 4, lifecycle: "active" } })), delete: vi.fn(async (_id: string, _requestId: string) => ({})) };
 }
+
+it("retains a failed second-page selection for retry after the caller refreshes the archive list", async () => {
+  const rows = Array.from({ length: 52 }, (_, index) => ({ ...archived, chat: { ...archived.chat, id: `chat_${index}`, title: `Archive ${index}` } }));
+  const api = client();
+  api.list.mockImplementation(async input => input?.cursor ? { items: rows.slice(50) } : { items: rows.slice(0, 50), nextCursor: "second" });
+  api.updateLifecycle.mockImplementation(async id => {
+    if (id === "chat_51" && api.updateLifecycle.mock.calls.filter(([chatId]) => chatId === id).length === 1) throw new Error("offline");
+    return { ...archived, chat: { ...archived.chat, id, revision: 4, lifecycle: "active" } };
+  });
+  function Page() {
+    const [version, changed] = React.useReducer(value => value + 1, 0);
+    return <ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={version} onChanged={changed}/>;
+  }
+  render(<Page/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Archive 50" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Archive 51" }));
+  fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Restore", exact: true }));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(3));
+  expect(screen.getByRole("toolbar").textContent).toContain("1 selected");
+  fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Restore", exact: true }));
+  await waitFor(() => expect(api.updateLifecycle.mock.calls.filter(([id]) => id === "chat_51")).toHaveLength(2));
+  expect(api.updateLifecycle.mock.calls.filter(([id]) => id === "chat_50")).toHaveLength(1);
+});
 
 it("selects archives on the full page, clears with Escape and leaves a failed restore selected for retry", async () => {
   const api = client();
