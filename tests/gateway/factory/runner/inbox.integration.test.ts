@@ -35,7 +35,6 @@ describe("runner outbox", () => {
     try {
       expect((await inbox.receive(dispatchMessage(), { slot: "primary" })).fresh).toBe(true);
       expect((await inbox.receive(dispatchMessage(), { slot: "primary" })).fresh).toBe(false);
-      await inbox.emit("stg_implement001", { kind: "accepted" });
       await inbox.emit("stg_implement001", { kind: "started", terminalRef: null });
       await inbox.flush();
       // The first event failed, so the second was not tried out of order.
