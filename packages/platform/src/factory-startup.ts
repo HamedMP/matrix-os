@@ -31,6 +31,8 @@ import type { SlackApi } from "./slack/types.js";
 import { loadSlackAppConfig } from "./slack/wiring.js";
 import type { SlackRepository } from "./slack/repository.js";
 import type { SubstrateRegistry } from "./substrates/registry.js";
+import type { RuntimeUpstream } from "./substrates/types.js";
+import { dispatcherForUpstream } from "./substrates/upstream-transport.js";
 import { FACTORY_LIMITS, type FactoryRelayMessage } from "@matrix-os/contracts/factory";
 import type { Context } from "hono";
 
@@ -61,9 +63,11 @@ export interface PlatformFactoryStartup {
 export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOptions): Promise<PlatformFactoryStartup> {
   const log = (message: string) => console.warn(message);
   const routes = new Hono();
-  const fetchUpstream = options.customerVpsProxyDispatcher
-    ? (url: string, init: RequestInit) => fetch(url, {
-        ...init, signal: init.signal ?? AbortSignal.timeout(FACTORY_LIMITS.relayWakeTimeoutMs), dispatcher: options.customerVpsProxyDispatcher,
+  const vpsDispatcher = options.customerVpsProxyDispatcher;
+  // Metal computers need the verified TLS server name and CA; VPS computers use the shared VPS dispatcher.
+  const fetchUpstream = vpsDispatcher
+    ? (url: string, init: RequestInit, upstream: RuntimeUpstream) => fetch(url, {
+        ...init, signal: init.signal ?? AbortSignal.timeout(FACTORY_LIMITS.relayWakeTimeoutMs), dispatcher: dispatcherForUpstream(upstream, vpsDispatcher),
       } as RequestInit)
     : undefined;
   const core = registerPlatformFactory(routes, {
