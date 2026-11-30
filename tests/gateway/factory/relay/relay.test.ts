@@ -89,6 +89,7 @@ describe("deliver route", () => {
 });
 
 describe("platform relay client", () => {
+  const clientWith = (fetchImpl: typeof fetch) => createPlatformFactoryRelay({ platformUrl: "https://api.matrix-os.com", runtimeToken: "tok", machineId: "m", slot: "primary", log: () => undefined, fetchImpl });
   // Fault detected: the gateway gave up at the platform's own deadline while the platform was still delivering, and the stage ran twice.
   it("posts with the runtime headers and a timeout past the platform's deadline, and returns the target's status", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -106,15 +107,19 @@ describe("platform relay client", () => {
   });
 
   it("turns network failures into dispatch_unreachable and passes platform errors through", async () => {
-    const down = createPlatformFactoryRelay({
-      platformUrl: "https://api.matrix-os.com", runtimeToken: "tok", machineId: "m", slot: "primary", log: () => undefined,
-      fetchImpl: vi.fn(async () => { throw new DOMException("timed out", "TimeoutError"); }),
-    });
+    const down = clientWith(vi.fn(async () => { throw new DOMException("timed out", "TimeoutError"); }));
     expect(await down.send("ada", cancel)).toEqual({ status: 503, body: { error: { code: "dispatch_unreachable" } } });
-    const limited = createPlatformFactoryRelay({
-      platformUrl: "https://api.matrix-os.com", runtimeToken: "tok", machineId: "m", slot: "primary",
-      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ error: { code: "rate_limited" } }), { status: 429 })),
-    });
+    const limited = clientWith(vi.fn(async () => new Response(JSON.stringify({ error: { code: "rate_limited" } }), { status: 429 })));
     expect(await limited.send("ada", cancel)).toEqual({ status: 429, body: { error: { code: "rate_limited" } } });
+  });
+
+  // Fault detected: an oversized response was buffered whole before the 64 KiB cap, which counted characters, not bytes.
+  it("caps the response at 64 KiB of bytes and cancels the stream", async () => {
+    let pulls = 0, cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({ pull: (c) => { pulls += 1; if (pulls > 100) c.close(); else c.enqueue(new Uint8Array(16_384)); }, cancel: () => { cancelled = true; } });
+    for (const body of [stream, JSON.stringify({ status: 202, body: "\u20ac".repeat(30_000) })]) { // 2nd: < 64 Ki chars, > 64 KiB
+      const relay = clientWith(vi.fn(async () => new Response(body, { status: 200 })));
+      expect([await relay.send("ada", cancel), cancelled, pulls < 10]).toEqual([{ status: 502, body: { error: { code: "internal_error" } } }, true, true]);
+    }
   });
 });
