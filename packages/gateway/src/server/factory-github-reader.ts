@@ -25,6 +25,7 @@ const CheckRunsSchema = z.object({
     conclusion: z.string().max(40).nullable().optional(),
   }).loose()).max(500),
 }).loose();
+const StatusSchema = z.object({ statuses: z.array(z.object({ context: z.string().max(200), state: z.string().max(40) }).loose()).max(500) }).loose();
 const CommitsSchema = z.array(z.object({
   author: z.object({ login: z.string().max(100) }).loose().nullable().optional(),
   commit: z.object({ committer: z.object({ date: z.string().max(64) }).loose().nullable().optional() }).loose(),
@@ -100,12 +101,17 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
       if (raw === null) return null;
       const pull = PullSchema.safeParse(raw);
       if (!pull.success) throw new FactoryError("github_unavailable", 503);
-      const runs = CheckRunsSchema.safeParse(await get(repo, `/commits/${pull.data.head.sha}/check-runs?per_page=100`));
-      const list = runs.success ? runs.data.check_runs : [];
-      const failing = list.filter((run) => run.conclusion && FAILED.has(run.conclusion)).map((run) => run.name);
+      // CI reports through check runs or commit statuses; both gate the ship.
+      const [runs, statuses] = await Promise.all(["check-runs", "status"].map((kind) => get(repo, `/commits/${pull.data.head.sha}/${kind}?per_page=100`)));
+      const runList = CheckRunsSchema.safeParse(runs), statusList = StatusSchema.safeParse(statuses);
+      const list = [
+        ...(runList.success ? runList.data.check_runs : []).map((run) => ({ name: run.name, failed: FAILED.has(run.conclusion ?? ""), done: run.status === "completed" })),
+        ...(statusList.success ? statusList.data.statuses : []).map((s) => ({ name: s.context, failed: s.state === "failure" || s.state === "error", done: s.state !== "pending" })),
+      ];
+      const failing = list.filter((entry) => entry.failed).map((entry) => entry.name);
       const checks: FactoryPullRequestState["checks"] = list.length === 0 ? "none"
         : failing.length > 0 ? "failure"
-        : list.some((run) => run.status !== "completed") ? "pending" : "success";
+        : list.some((entry) => !entry.done) ? "pending" : "success";
       const state: FactoryPullRequestState["state"] = pull.data.merged_at ? "merged"
         : pull.data.state === "closed" ? "closed" : pull.data.draft ? "draft" : "open";
       return {
