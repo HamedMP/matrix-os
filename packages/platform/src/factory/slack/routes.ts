@@ -18,6 +18,7 @@ import {
   factoryErrorBody, type FactoryErrorCode,
 } from "@matrix-os/contracts/factory";
 import { SlackApiRateLimitError } from "../../slack/api.js";
+import { isFactoryAvatarUrl } from "../employee-avatars.js";
 import { decryptSlackToken } from "../../slack/security.js";
 import { ActorIdSchema, OrganizationIdSchema, type SlackInstallation } from "../../slack/types.js";
 import { FactorySlackCapacityError, type FactorySlackChannel, type FactorySlackRepository } from "./repository.js";
@@ -115,6 +116,11 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
     if (!runtime) return fail(c, "forbidden", 401);
     const request = await parse(c, FactorySlackPostRequestSchema);
     if (!request) return fail(c, "invalid_request", 422);
+    // Only the platform's own avatar URLs may become the app's icon.
+    // Only the platform's own avatar URLs may become the app's icon. Another URL is dropped, not refused, so a
+    // changed avatar origin never blocks an employee's replies: the post keeps the app icon.
+    const iconUrl = request.iconUrl && deps.avatarOrigin && isFactoryAvatarUrl(request.iconUrl, deps.avatarOrigin) ? request.iconUrl : undefined;
+    if (request.iconUrl && !iconUrl) log("dropped an icon URL that is not a platform avatar URL");
     const target = await ownerChannel(c, request.channel, runtime.ownerId);
     if (target instanceof Response) return target;
     const digest = createHash("sha256").update(`${request.channel}\n${request.threadTs ?? ""}\n${request.text}`).digest("hex");
@@ -129,7 +135,9 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
       sendStarted = true;
       // The Slack client escapes markup exactly once; pass the plain text through.
       const posted = await deps.api.postMessage({ token, channelId: request.channel,
-        ...(request.threadTs ? { threadTs: request.threadTs } : {}), text: request.text });
+        ...(request.threadTs ? { threadTs: request.threadTs } : {}), text: request.text,
+        // An AI Employee's post carries its persona; factory messages keep the bot identity.
+        ...(request.username ? { username: request.username } : {}), ...(iconUrl ? { iconUrl } : {}) });
       await deps.repository.settlePost(runtime.ownerId, request.clientMessageId, posted.ts);
       return c.json({ ts: posted.ts, duplicate: false });
     } catch (error: unknown) {

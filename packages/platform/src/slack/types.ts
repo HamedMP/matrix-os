@@ -26,7 +26,8 @@ export interface SlackAppConfig {
 }
 export interface SlackApi {
   exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
-  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<{ ts: string }>;
+  /** `username`/`iconUrl` post as a persona (needs `chat:write.customize`); omitted, the bot identity. */
+  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; username?: string; iconUrl?: string; signal?: AbortSignal }): Promise<{ ts: string }>;
   replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean }>;
