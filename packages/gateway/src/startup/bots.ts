@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getGithubDeveloperStatus } from "../github-developer-status.js";
+import { createGithubDeveloperReviewClient } from "../bots/github-developer-review.js";
 import { createGithubDeveloperService } from "../bots/github-developer-service.js";
 import { createBotGithubDeveloperTools } from "../bots/github-developer-tools.js";
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
@@ -325,14 +326,24 @@ export async function startBots(options: {
   };
   const memory = createBotMemoryService({ transact });
   const grants = createBotGrantService({ transact });
+  const githubDeveloperStatus = (signal: AbortSignal) => getGithubDeveloperStatus({ homePath: options.homePath,
+    runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
+      encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) });
   const githubReview = readBotResourceGitHubReviewConfig(process.env);
+  const githubReviewClient = enrolledSlackEnabled && devTarget?.agentRoutes && options.runtimeOwnerId && githubReview
+    ? createGithubDeveloperReviewClient({ homePath: options.homePath, ownerId: options.runtimeOwnerId, repository: githubReview,
+      async status(signal) {
+        const status = await githubDeveloperStatus(signal);
+        return { user: status.user, ready: status.authenticated && status.gitProtocol === "ssh" && status.sshStatus === "verified" };
+      },
+    }) : undefined;
   const slackAgentRoutes = createSlackAgentRouteLane({
     platform: enrolledPlatform, ownerId: options.runtimeOwnerId, computerId: options.computerId,
     transact, isActiveManagedAgent, repository: githubReview,
-    github: options.integrations ? integrationClient : undefined,
+    github: githubReviewClient,
   });
   const resourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
-    client: options.integrations ? integrationClient : undefined,
+    client: githubReviewClient,
     githubReview, runtimeOwnerId: options.runtimeOwnerId, slackRouteChannels: slackAgentRoutes?.listChannels,
     readPilotChannel: enrolledPlatform && devTarget && enrolledSlackEnabled ? createPilotChannelReader(enrolledPlatform) : undefined,
   }) });
@@ -444,9 +455,7 @@ export async function startBots(options: {
     ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     ...(integrationClient ? { integrations: integrationClient } : {}),
     ...(options.managedMcp ? { mcp: options.managedMcp.client, approvals: options.managedMcp.approvals } : {}) });
-  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: signal => getGithubDeveloperStatus({ homePath: options.homePath,
-      runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
-        encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
+  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: githubDeveloperStatus });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
   });

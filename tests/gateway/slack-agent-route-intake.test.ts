@@ -8,7 +8,7 @@ import { createHmac } from "node:crypto";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import { expect, it, vi } from "vitest";
-import { createBotIntegrationClient } from "../../packages/gateway/src/bots/integration-client.js";
+import { createGithubDeveloperReviewClient } from "../../packages/gateway/src/bots/github-developer-review.js";
 import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
 import { createBotResourceCandidates } from "../../packages/gateway/src/bots/resource-grant-candidates.js";
 import { createBotResourceGrantService } from "../../packages/gateway/src/bots/resource-grant-service.js";
@@ -70,8 +70,21 @@ it.each([false, true])("routes signed events to two private Chats (channel-wide 
     const transact=createBotStateTransactions(new ChatRepository(chatDb));
     const isActiveManagedAgent=async(o:string,b:string)=>o===ownerId && agents.includes(b);
     const repo={repositoryId:"123",fullName:"acme/demo"};
-    const github=createBotIntegrationClient(async(_,r)=>Response.json(r.path==="/"?[{id:"gh_fixture",service:"github",account_label:"owner",status:"active"}]
-      :{data:[{id:123,full_name:"acme/demo",permissions:{pull:true}}]}));
+    const github = createGithubDeveloperReviewClient({ ownerId, repository: repo, homePath: "/fixture",
+      status: async () => ({ ready: true, user: "owner" }),
+      async run(command, args, options) {
+        if (args[0] === "auth") {
+          expect([command, ...args]).toEqual(["gh", "auth", "token", "--hostname", "github.com", "--user", "owner"]);
+          return { stdout: "gho_fixtureOwnerOnly12345\n", stderr: "" };
+        }
+        expect([command, ...args.slice(0, -1)]).toEqual(["gh", "api", "--method", "GET", "--hostname", "github.com"]);
+        const endpoint = args.at(-1);
+        if (endpoint === "user") return { stdout: JSON.stringify({ id: 123, login: "owner" }), stderr: "" };
+        expect(endpoint).toBe("repositories/123");
+        expect(options.env?.GH_TOKEN).toBe("gho_fixtureOwnerOnly12345");
+        return { stdout: JSON.stringify({ id: 123, full_name: "acme/demo", permissions: { pull: true } }), stderr: "" };
+      },
+    });
     const lane=createSlackAgentRouteLane({platform:connection,ownerId,computerId:handle,repository:repo,transact,isActiveManagedAgent,github,listChannels:slack.listAgentRouteChannels})!;
     const worker=await createSlackMentionSummaries({db,ownerId,runtimeId:machineId,authorize:async()=>false,readThread:async()=>null,routed:lane.worker});
     close.push(worker.close);
@@ -169,8 +182,11 @@ it.each([false, true])("routes signed events to two private Chats (channel-wide 
     const membershipReads = api.hasChannelMember.mock.calls.length;
     expect((await push(1,review,6)).status).toBe(200);
     expect(api.hasChannelMember).toHaveBeenCalledTimes(membershipReads);
-    const jobs=await sql`SELECT bot_id,chat_id,routed->>'kind' AS kind FROM slack_mention_summary_jobs ORDER BY chat_id`.execute(db);
-    expect(jobs.rows).toEqual([{bot_id:agents[1],chat_id:chats[1],kind:"review"},{bot_id:agents[0],chat_id:chats[0],kind:"summary"}]);
+    const jobs=await sql`SELECT bot_id,chat_id,routed->>'kind' AS kind,routed->'github'->>'connectionId' AS connection_id FROM slack_mention_summary_jobs ORDER BY chat_id`.execute(db);
+    expect(jobs.rows).toEqual([
+      { bot_id: agents[1], chat_id: chats[1], kind: "review", connection_id: "github-developer:123" },
+      { bot_id: agents[0], chat_id: chats[0], kind: "summary", connection_id: null },
+    ]);
     expect(api.postMessage).not.toHaveBeenCalled();
     expect(api.addReaction).not.toHaveBeenCalled();
   } finally { for(const finish of close.reverse()) await finish(); }

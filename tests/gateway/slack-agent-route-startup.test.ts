@@ -19,16 +19,18 @@ it("exposes no routed worker or discovery on the ordinary pilot, foreign owner o
   }
 });
 
-it("rechecks only the requested channel, rejects a changed installation and uses only the supplied general GitHub client", async () => {
+it("rechecks only the requested channel, rejects a changed installation and uses only the supplied GitHub Developer client", async () => {
   const github: Pick<BotIntegrationClient, "call" | "inventory"> = { call: vi.fn(), inventory: vi.fn() };
   const list = vi.fn(async () => [source]);
   const lane = createSlackAgentRouteLane({...options, github, listChannels:list})!;
   expect(lane.worker.github).toBe(github);
-  const snapshot = {...source, agentId:"bot_reviewer",chatId:"chat_reviewer",github:{...repository,connectionId:"gh",grantId:"repo",revision:1},kind:"review" as const,routeId:"grant_review",revision:1};
+  const snapshot = {...source, agentId:"bot_reviewer",chatId:"chat_reviewer",github:{...repository,connectionId:"github-developer:123",grantId:"repo",revision:1},kind:"review" as const,routeId:"grant_review",revision:1};
   const signal = new AbortController().signal;
   expect(await lane.worker.verifySource(snapshot,signal)).toBe(true);
   expect(list).toHaveBeenCalledWith(signal, source.channelId);
   list.mockClear();
+  expect(await lane.worker.verifySource({...snapshot,github:{...snapshot.github,connectionId:"old_oauth"}},signal)).toBe(false);
+  expect(list).not.toHaveBeenCalled();
   expect(await lane.worker.verifySource({...snapshot,github:{...snapshot.github,repositoryId:"999"}},signal)).toBe(false);
   expect(list).not.toHaveBeenCalled();
   expect(await lane.worker.verifySource({...snapshot, installationGeneration:2},signal)).toBe(false);
