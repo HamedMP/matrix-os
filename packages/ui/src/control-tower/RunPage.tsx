@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ExternalLink, MessageSquare, Monitor } from "lucide-react";
 import type { FactoryCommandName, FactoryEmployee, FactoryRun, FactoryStageRun } from "@matrix-os/contracts/factory/client";
 import { factoryErrorCopy } from "@matrix-os/contracts/factory/client";
@@ -57,7 +58,9 @@ function RunDetailView({ detail, client, employees, nowMs, onClose, runAction, o
   const worker = stage?.employeeId ? employees.find((employee) => employee.id === stage.employeeId) ?? null : null;
   const openQuestions = questions.filter((question) => question.status === "open");
   const key = run.taskKey ?? run.title.slice(0, 24);
-  const command = (name: FactoryCommandName) => void runAction(() => client.runCommand(run.id, name));
+  // A command's reply (/status) is returned, not written to the thread.
+  const [reply, setReply] = useState<string | null>(null);
+  const command = async (name: FactoryCommandName) => setReply((await runAction(() => client.runCommand(run.id, name)))?.reply ?? null);
 
   return <section aria-label={`Run ${key}`} data-slot="control-tower-run" style={{ display: "contents" }}>
     <RunHeader run={run} runKey={key} roleVersions={roleVersions} onClose={onClose} />
@@ -85,7 +88,8 @@ function RunDetailView({ detail, client, employees, nowMs, onClose, runAction, o
         <h3 className="ct-section__label">Thread{detail.thread ? ` (${threadChannelsText(detail.thread.channels)})` : ""}</h3>
         <ThreadMessages messages={thread.messages} employees={employees} empty="No messages yet. Anything you write here reaches the employee working the run." />
         {detail.thread ? <MessageBox label={`Message ${worker?.name ?? "the factory"}`} sending={thread.sending} error={thread.error}
-          onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => command(name as FactoryCommandName)} /> : null}
+          onSend={(body) => thread.send(body)} commands={COMMANDS} onCommand={(name) => void command(name as FactoryCommandName)} /> : null}
+        {reply ? <p role="status" className="ct-muted" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>{reply}</p> : null}
       </div>
     </div>
 

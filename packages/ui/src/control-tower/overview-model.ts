@@ -10,7 +10,8 @@ export function overviewModel(data: ControlTowerData, selection: ControlTowerSel
   const owner = status.role === "owner";
   const tabs = CONTROL_TOWER_TABS.filter((tab) => owner || !OWNER_TABS.has(tab.id));
   const tab: ControlTowerTab = tabs.some((candidate) => candidate.id === selection.tab) ? selection.tab : "runs";
-  const factoryId = selection.factoryId ?? factories[0]?.id ?? runs[0]?.factoryId ?? null;
+  // With several factories the picker chooses one (or all, with no New task target); otherwise the only one is used.
+  const factoryId = selection.factoryId ?? (factories.length > 1 ? null : factories[0]?.id ?? runs[0]?.factoryId ?? null);
   const factoryName = factories.find((file) => file.id === factoryId)?.name ?? factoryId;
   const activeEmployees = employees.filter((employee) => employee.status !== "retired");
   const checklist = owner ? setupChecklist({ status, factories, employees, runs }) : null;

@@ -97,7 +97,7 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
 
   return <>
     <div className="ct-scroll">
-      <OverviewTop data={data} model={model} onboarding={onboarding} onDismissOnboarding={() => setOnboardingId(null)} onOpenDialog={setDialog}
+      <OverviewTop data={data} model={model} factoryId={selection.factoryId} onSelectFactory={(id) => select({ factoryId: id, runId: null })} onboarding={onboarding} onDismissOnboarding={() => setOnboardingId(null)} onOpenDialog={setDialog}
         onSaveToken={saveToken} onDescribe={describe} onConnect={onConnect} onOpenComputer={onOpenComputer} />
 
       <Tabs.Root value={tab} onValueChange={(value) => select({ tab: value as ControlTowerTab })}>

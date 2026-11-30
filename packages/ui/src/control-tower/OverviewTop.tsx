@@ -10,8 +10,9 @@ import { SetupChecklist } from "./SetupChecklist.js";
 import type { ControlTowerData } from "./use-control-tower.js";
 
 /** Above the tabs: title and actions, the first-run hero, the setup checklist, a new hire's onboarding, and the KPI tiles. */
-export function OverviewTop({ data, model, onboarding, onDismissOnboarding, onOpenDialog, onSaveToken, onDescribe, onConnect, onOpenComputer }: {
-  data: ControlTowerData; model: ReturnType<typeof overviewModel>; onboarding: FactoryEmployee | null; onDismissOnboarding(): void;
+export function OverviewTop({ data, model, factoryId: picked, onSelectFactory, onboarding, onDismissOnboarding, onOpenDialog, onSaveToken, onDescribe, onConnect, onOpenComputer }: {
+  data: ControlTowerData; model: ReturnType<typeof overviewModel>; factoryId: string | null; onSelectFactory(factoryId: string | null): void;
+  onboarding: FactoryEmployee | null; onDismissOnboarding(): void;
   onOpenDialog(dialog: OverviewDialog): void; onSaveToken(token: string): Promise<boolean>; onDescribe?(): void;
   onConnect?(integration: "linear" | "slack"): void; onOpenComputer?(employee: FactoryEmployee): void;
 }) {
@@ -20,7 +21,7 @@ export function OverviewTop({ data, model, onboarding, onDismissOnboarding, onOp
   const openHire = () => onOpenDialog("hire");
   const newTask = factoryId ? () => onOpenDialog("task") : undefined;
   return <>
-    <ControlTowerHeader factoryName={factoryName} owner={owner} integrations={status.integrations} onConnect={onConnect}
+    <ControlTowerHeader factoryName={factoryName} factories={factories} factoryId={picked} onSelectFactory={onSelectFactory} owner={owner} integrations={status.integrations} onConnect={onConnect}
       onNewTask={firstRun ? undefined : newTask} onHire={firstRun ? undefined : openHire}
       onChangeGithubToken={owner && status.localSetup?.githubToken ? () => onOpenDialog("token") : undefined} />
     {firstRun ? <FirstRunHero hasFactory={factories.length > 0} onHire={openHire} onDescribe={onDescribe} /> : null}
