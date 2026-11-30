@@ -1,0 +1,226 @@
+/**
+ * Delivery of people's messages to agents (spec 2730 "Talking to employees" 3).
+ *
+ * - A stage is live on the run (or the employee is busy on one): `stage.message`
+ *   to that employee; the runner types it into the session.
+ * - Nothing is live: a respond step (`respond.dispatch`, 5 minutes, $1) on the
+ *   run's employee, or the employee itself for a direct thread.
+ * - Messages arriving while one delivery is in flight are batched, in order,
+ *   into the next one: deliveries are serialized per thread, and a message moves
+ *   out of `pending` only after the relay accepted it (never typed twice).
+ */
+import {
+  FactoryError, FACTORY_LIMITS, newFactoryId,
+  type FactoryHarness, type StageRunStatus,
+} from "@matrix-os/contracts/factory";
+import type { FactoryRelay } from "../relay/types.js";
+import type { FactoryDb } from "../store/schema.js";
+import type { EmployeeRow, FactoryRepository, MessageRow, RunRow, StageRunRow, ThreadRow } from "../store/repository.js";
+import { toRelayMessage, type RespondContextSource } from "./respond-context.js";
+
+/** Stage statuses with a live agent session that can take typed input. */
+const LIVE_STAGE: readonly StageRunStatus[] = ["accepted", "running", "waiting_human"];
+const MAX_SERIALIZED_THREADS = 1024;
+const SWEEP_THREADS = 100;
+
+export type DeliveryResult =
+  | { state: "idle" }
+  | { state: "typed"; stageRunId: string; messageIds: string[] }
+  | { state: "respond"; stageRunId: string; messageIds: string[] }
+  /** Kept pending: a delivery is in flight, a stage is starting, or nobody can take it yet. */
+  | { state: "held"; reason: "in_flight" | "starting" | "no_employee" | "employee_busy" | "no_context" }
+  | { state: "retry"; code: "dispatch_unreachable" };
+
+export interface FactoryAgentDelivery {
+  /** Deliver a thread's pending messages now (or hold them for the next delivery). */
+  deliverPending(threadId: string): Promise<DeliveryResult>;
+  /** Fire-and-forget form of `deliverPending` (logs failures). */
+  kick(threadId: string): void;
+  /** Deliver every thread that still has pending messages (startup and periodic retry). */
+  sweep(): Promise<number>;
+  start(intervalMs?: number): void;
+  stop(): Promise<void>;
+}
+
+export interface FactoryAgentDeliveryOptions {
+  store: FactoryRepository;
+  /** For the sweep query over all threads. */
+  db?: FactoryDb;
+  relay: FactoryRelay;
+  respondContext: RespondContextSource;
+  /** A member message reached an agent on a run (intervention). */
+  onIntervention?: (runId: string) => Promise<void>;
+  log?: (message: string, error?: unknown) => void;
+  now?: () => Date;
+}
+
+export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions): FactoryAgentDelivery {
+  const { store, relay } = options;
+  const log = options.log ?? ((message: string, error?: unknown) => console.warn(`[factory-delivery] ${message}`, error instanceof Error ? error.name : ""));
+  const now = options.now ?? (() => new Date());
+  const chains = new Map<string, Promise<unknown>>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let sweeping: Promise<number> | null = null;
+  let stopped = false;
+
+  function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = chains.get(key);
+    if (!previous && chains.size >= MAX_SERIALIZED_THREADS) return Promise.reject(new FactoryError("rate_limited", 429));
+    const next = (previous ?? Promise.resolve()).then(fn, fn);
+    const tail = next.then(() => undefined, () => undefined);
+    chains.set(key, tail);
+    void tail.then(() => { if (chains.get(key) === tail) chains.delete(key); });
+    return next;
+  }
+
+  async function lastRunEmployee(run: RunRow): Promise<EmployeeRow | null> {
+    const stages = await store.listStageRuns(run.id);
+    const last = stages.filter((stage) => stage.kind === "stage" && stage.employee_id).at(-1);
+    const employeeId = last?.employee_id ?? run.pinned_employee_id;
+    if (!employeeId) return null;
+    return (await store.getEmployee(employeeId)) ?? null;
+  }
+
+  async function typeInto(stage: StageRunRow, employee: EmployeeRow, messages: MessageRow[], run: RunRow | null): Promise<DeliveryResult> {
+    const result = await relay.send(employee.runtime_slot, {
+      type: "stage.message", stageRunId: stage.id, runId: stage.run_id, messages: messages.map(toRelayMessage),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      log(`stage.message to ${employee.id} returned ${result.status}; messages stay pending`);
+      return { state: "retry", code: "dispatch_unreachable" };
+    }
+    const moved = await store.setAgentDelivery(messages.map((message) => message.id), ["pending"], "typed");
+    await countIntervention(run, messages);
+    return { state: "typed", stageRunId: stage.id, messageIds: moved };
+  }
+
+  async function countIntervention(run: RunRow | null, messages: MessageRow[]): Promise<void> {
+    if (!run || !options.onIntervention || !messages.some((message) => message.member)) return;
+    try {
+      await options.onIntervention(run.id);
+    } catch (error) {
+      log("intervention count failed", error);
+    }
+  }
+
+  async function respond(thread: ThreadRow, run: RunRow | null, employee: EmployeeRow, messages: MessageRow[]): Promise<DeliveryResult> {
+    const claimed = await store.setAgentDelivery(messages.map((message) => message.id), ["pending"], "respond_queued");
+    if (claimed.length === 0) return { state: "held", reason: "in_flight" };
+    const batch = messages.filter((message) => claimed.includes(message.id));
+    const release = () => store.setAgentDelivery(claimed, ["respond_queued"], "pending");
+    const context = await options.respondContext.build({ thread, run, employee });
+    if (!context) {
+      await release();
+      return { state: "held", reason: "no_context" };
+    }
+    const stageRunId = newFactoryId("stg");
+    try {
+      await store.createStageRun({
+        id: stageRunId, runId: run?.id ?? null, threadId: thread.id, stageId: "respond", stageKind: null, kind: "respond", attempt: 1,
+        employeeId: employee.id, roleId: context.role?.id ?? null, roleVersion: context.role?.version ?? null,
+        harness: context.harness as FactoryHarness | null, model: context.model, accessSource: context.accessSource, status: "dispatched",
+      }, run ? { type: "respond.dispatched", stageRunId, data: { employeeId: employee.id, messages: batch.length } } : undefined);
+    } catch (error) {
+      await release();
+      if (error instanceof FactoryError && (error.code === "employee_busy" || error.code === "stage_already_active")) {
+        return { state: "held", reason: "employee_busy" };
+      }
+      throw error;
+    }
+    const result = await relay.send(employee.runtime_slot, {
+      type: "respond.dispatch", stageRunId, runId: run?.id ?? null, threadId: thread.id, employeeId: employee.id,
+      role: context.role, harness: context.harness, model: context.model, accessSource: context.accessSource,
+      repo: context.repo, branch: context.branch, card: context.card, threadDigest: context.threadDigest, prior: context.prior,
+      messages: batch.map(toRelayMessage),
+      budgets: { maxMinutes: FACTORY_LIMITS.respondMinutes, maxCostUsd: FACTORY_LIMITS.respondCostUsd },
+    }, { wake: true });
+    if (result.status < 200 || result.status >= 300) {
+      log(`respond.dispatch to ${employee.id} returned ${result.status}; messages stay pending`);
+      await store.updateStageRun(stageRunId, ["dispatched"], { status: "failed", failureCode: "dispatch_unreachable", finishedAt: now() });
+      await release();
+      return { state: "retry", code: "dispatch_unreachable" };
+    }
+    await countIntervention(run, batch);
+    return { state: "respond", stageRunId, messageIds: claimed };
+  }
+
+  async function deliver(threadId: string): Promise<DeliveryResult> {
+    const thread = await store.getThread(threadId);
+    if (!thread) return { state: "idle" };
+    const pending = await store.pendingAgentMessages(threadId, FACTORY_LIMITS.messageBatch);
+    if (pending.length === 0) return { state: "idle" };
+    const run = thread.run_id ? (await store.getRun(thread.run_id)) ?? null : null;
+
+    if (thread.kind === "run") {
+      if (!run) return { state: "held", reason: "no_context" };
+      const active = await store.activeStageRunForRun(run.id);
+      if (active) {
+        if (!LIVE_STAGE.includes(active.status as StageRunStatus) || !active.employee_id) return { state: "held", reason: "starting" };
+        const employee = await store.getEmployee(active.employee_id);
+        if (!employee) return { state: "held", reason: "no_employee" };
+        return typeInto(active, employee, pending, run);
+      }
+      const employee = await lastRunEmployee(run);
+      if (!employee || employee.status === "retired") return { state: "held", reason: "no_employee" };
+      const busy = await store.activeStageRunForEmployee(employee.id);
+      if (busy) return { state: "held", reason: busy.thread_id === thread.id ? "in_flight" : "employee_busy" };
+      return respond(thread, run, employee, pending);
+    }
+
+    if (!thread.employee_id) return { state: "held", reason: "no_employee" };
+    const employee = await store.getEmployee(thread.employee_id);
+    if (!employee || employee.status === "retired") return { state: "held", reason: "no_employee" };
+    const busy = await store.activeStageRunForEmployee(employee.id);
+    if (busy) {
+      if (busy.kind === "stage" && LIVE_STAGE.includes(busy.status as StageRunStatus)) {
+        const busyRun = busy.run_id ? (await store.getRun(busy.run_id)) ?? null : null;
+        return typeInto(busy, employee, pending, busyRun);
+      }
+      return { state: "held", reason: busy.thread_id === thread.id ? "in_flight" : "starting" };
+    }
+    return respond(thread, null, employee, pending);
+  }
+
+  async function sweepOnce(): Promise<number> {
+    if (!options.db) return 0;
+    const rows = await options.db.selectFrom("factory_thread_messages").select("thread_id").distinct()
+      .where("agent_delivery", "=", "pending").limit(SWEEP_THREADS).execute();
+    let delivered = 0;
+    for (const row of rows) {
+      if (stopped) break;
+      try {
+        const result = await serialized(row.thread_id, () => deliver(row.thread_id));
+        if (result.state === "typed" || result.state === "respond") delivered += 1;
+      } catch (error) {
+        log("sweep delivery failed", error);
+      }
+    }
+    return delivered;
+  }
+
+  return {
+    deliverPending: (threadId) => serialized(threadId, () => deliver(threadId)),
+    kick(threadId) {
+      void serialized(threadId, () => deliver(threadId)).catch((error: unknown) => log("delivery failed", error));
+    },
+    sweep() {
+      sweeping ??= sweepOnce().finally(() => { sweeping = null; });
+      return sweeping;
+    },
+    start(intervalMs = 30_000) {
+      if (timer) return;
+      stopped = false;
+      timer = setInterval(() => {
+        void this.sweep().catch((error: unknown) => log("sweep failed", error));
+      }, Math.max(5_000, intervalMs));
+      timer.unref?.();
+    },
+    async stop() {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      timer = null;
+      await Promise.allSettled([...chains.values(), sweeping ?? Promise.resolve(0)]);
+      chains.clear();
+    },
+  };
+}
