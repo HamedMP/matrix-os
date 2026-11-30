@@ -11,7 +11,8 @@ import type { QuestionRow, RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { prLimitsAnswered } from "./pr-limits.js";
-import { orderedStageRuns, patchRun } from "./run-ops.js";
+import { publishRun, publishStage } from "./context.js";
+import { orderedStageRuns, patchRunIn } from "./run-ops.js";
 import { truncateBytes } from "./threads-port.js";
 
 /** A stable message id per question, so redeliveries are deduped by the runner. */
@@ -55,14 +56,20 @@ export async function deliverAnswer(
     await engine.failStageRun(stage, "dispatch_unreachable", true);
     return "not_waiting";
   }
+  // The stage and the run resume together: a crash between them would leave a waiting run that is never redelivered.
+  let resumed: RunRow | null;
   try {
-    await ctx.store.updateStageRun(stage.id, ["waiting_human"], { status: "running" }, { type: "question.answered", data: { questionId: question.id } });
+    resumed = await ctx.store.transaction(async (store) => {
+      await store.updateStageRun(stage.id, ["waiting_human"], { status: "running" }, { type: "question.answered", data: { questionId: question.id } });
+      return patchRunIn(store, question.run_id, (run) => (run.status === "waiting_human" && run.failure_code === null
+        ? { patch: { status: "running" } } : null));
+    });
   } catch (error) {
     if (error instanceof FactoryError && error.code === "revision_conflict") return "delivered";
     throw error;
   }
-  await patchRun(ctx, question.run_id, (run) => (run.status === "waiting_human" && run.failure_code === null
-    ? { patch: { status: "running" } } : null));
+  publishStage(ctx, resumed, stage.id);
+  if (resumed) publishRun(ctx, resumed);
   return "delivered";
 }
 
