@@ -1,6 +1,6 @@
 import type { OfficeDocumentErrorCode } from "@matrix-os/contracts/office-documents";
 import { ProjectWriteRefusedError } from "../app-files/project-write-fence.js";
-import { OwnerFileMutationBusyError } from "../owner-file-mutations.js";
+import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { OfficeDocumentError, errnoCode, officeEngineCodeName, officeEngineErrorCode } from "./document-error.js";
 import { KeyedMutexBusyError } from "./path-mutex.js";
 
@@ -8,7 +8,7 @@ export { OfficeDocumentError, errnoCode } from "./document-error.js";
 
 export function officeErrorCodeFor(error: unknown): OfficeDocumentErrorCode {
   if (error instanceof OfficeDocumentError) return error.code;
-  if (error instanceof KeyedMutexBusyError || error instanceof OwnerFileMutationBusyError) return "busy";
+  if (error instanceof KeyedMutexBusyError || error instanceof OwnerFileMutationBusyError || error instanceof OwnerFileLockBusyError) return "busy";
   // A shared or fenced project is written through the shared project route, never this one.
   if (error instanceof ProjectWriteRefusedError) return error.refusal === "refused" ? "forbidden" : "unavailable";
   const engine = officeEngineErrorCode(error);

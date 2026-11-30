@@ -6,7 +6,7 @@ import { appFileVersion } from "@matrix-os/contracts/app-files";
 import { AppFileError } from "../app-files/errors.js";
 import { hasSymlinkComponent, lstatOrNull, resolveExistingAppFilePath, resolveWritableAppFilePath } from "../app-files/paths.js";
 import { unguardedProjectWrite, type ProjectWriteGuard } from "../app-files/project-write-fence.js";
-import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
 import { isLexicallyDeniedFileApiPath, isProtectedHomeSubpath, resolveWithinHome } from "../path-security.js";
 import type { OfficeDeadline } from "./deadline.js";
 import { OfficeDocumentError, errnoCode } from "./errors.js";
@@ -140,9 +140,10 @@ export class OfficeFileStore {
    * edit was computed from; `null` means the file must not exist yet. The
    * compare, the temp write and the publish run inside the owner file
    * mutation guard, so a newer save is never overwritten, and inside the
-   * project write fence, like every owner file route. A replace re-checks the
-   * target just before the rename, so a copy another process saved during the
-   * temp write is a conflict rather than overwritten. With a `deadline`, a
+   * project write fence, like every owner file route. The re-check and the
+   * publish run under the owner file lock the sync daemon and home mirror also
+   * take, so a copy another process saved during the temp write is a conflict
+   * rather than overwritten. With a `deadline`, a
    * save whose caller stopped waiting while it queued for the guards or
    * wrote the temp file answers `busy` and publishes nothing.
    */
@@ -181,26 +182,26 @@ export class OfficeFileStore {
         } finally {
           await handle.close();
         }
-        if (expectedVersion === null) {
+        // The sync daemon and the home mirror take the same file lock around
+        // their own check and replace. Holding it, check the target again and
+        // publish, so a copy they saved meanwhile wins and one arriving now
+        // waits and then sees this save.
+        await withOwnerFilePublishLock(this.options.homePath, target, async () => {
           deadline?.check("publishing the save");
-          try { await link(temp, target); }
-          catch (error: unknown) {
-            if (errnoCode(error) === "EEXIST") throw new OfficeDocumentError("file_exists", "created concurrently");
-            throw error;
+          if (expectedVersion === null) {
+            try { await link(temp, target); }
+            catch (error: unknown) {
+              if (errnoCode(error) === "EEXIST") throw new OfficeDocumentError("file_exists", "created concurrently");
+              throw error;
+            }
+          } else {
+            if (!current || !sameFile(current, await lstatOrNull(target, true))) {
+              throw new OfficeDocumentError("version_conflict", "file changed during write");
+            }
+            await rename(temp, target);
+            published = true;
           }
-        } else {
-          // The temp write and sync wait on the disk, and writers outside this
-          // process (the sync daemon) are not serialised with this one, so check
-          // the target again just before publishing and let their newer copy win.
-          // The short window between this check and the rename stays open until
-          // the gateway and the sync service share a write lock (issue #3735).
-          if (!current || !sameFile(current, await lstatOrNull(target, true))) {
-            throw new OfficeDocumentError("version_conflict", "file changed during write");
-          }
-          deadline?.check("publishing the save");
-          await rename(temp, target);
-          published = true;
-        }
+        });
       } finally {
         // After a link the temp name is a second hard link; it always goes.
         if (!published) await removeTemp(temp);
