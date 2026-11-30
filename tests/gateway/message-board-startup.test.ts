@@ -25,3 +25,21 @@ describe("owner message board startup", () => {
     expect(logged).toHaveBeenCalledWith(expect.stringContaining("[message-board] routes unavailable"));
   });
 });
+
+describe("board migration failures", () => {
+  it("names the migration step and keeps the SQLSTATE in the startup log", async () => {
+    const { Kysely } = await import("kysely");
+    const { createTestPGlite } = await import("../helpers/pglite-test-helper.js");
+    const { bootstrapMessageBoardDatabase } = await import("../../packages/gateway/src/message-board/database.js");
+    const pglite = await createTestPGlite();
+    const db = new Kysely<never>({ dialect: pglite.dialect });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const failing = { version: 1, up: async () => { throw Object.assign(new Error("permission denied for schema public"), { code: "42501" }); } };
+      expect(await startOwnerMessageBoard(() => bootstrapMessageBoardDatabase(db as never, [failing]))).toBeNull();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining("startup failed"), "Error (42501): board migration v1: permission denied for schema public");
+    } finally {
+      await db.destroy();
+    }
+  });
+});

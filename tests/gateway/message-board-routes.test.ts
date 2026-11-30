@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardActor } from "@matrix-os/contracts/message-board";
 import { bootstrapMessageBoardDatabase, type MessageBoardDatabase } from "../../packages/gateway/src/message-board/database.js";
-import { createMessageBoardRoutes, MESSAGE_BOARD_BODY_LIMIT } from "../../packages/gateway/src/message-board/routes.js";
+import { boardErrorResponse, createMessageBoardRoutes, MESSAGE_BOARD_BODY_LIMIT } from "../../packages/gateway/src/message-board/routes.js";
 import { MessageBoardService } from "../../packages/gateway/src/message-board/service.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { registerMessageBoardGatewayRoutes } from "../../packages/gateway/src/server/message-board-gateway-routes.js";
@@ -103,5 +103,20 @@ describe("/api/board routes", () => {
     const response = await bare.request("/api/board/threads");
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "The message board is not running on this computer.", reason: "board_unavailable" });
+  });
+});
+
+describe("unexpected board failures", () => {
+  // Fault detected (preview pr-3511): a handler failure logged only an error class, so a 503 could not be diagnosed.
+  it("logs the name, SQLSTATE and message server-side but answers only the generic reason", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const app = new Hono();
+    const failing = Object.assign(new Error('relation "board_reads" does not exist'), { code: "42P01" });
+    app.get("/boom", (c) => boardErrorResponse(c, failing));
+    const response = await app.request("/boom");
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(await response.json())).not.toContain("board_reads");
+    expect(logged).toHaveBeenCalledWith("[message-board] request failed:", 'Error (42P01): relation "board_reads" does not exist');
+    logged.mockRestore();
   });
 });

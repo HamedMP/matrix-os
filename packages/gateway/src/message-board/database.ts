@@ -159,7 +159,13 @@ export async function bootstrapMessageBoardDatabase(
     let latest = Math.max(0, ...applied);
     for (const migration of [...migrations].sort((a, b) => a.version - b.version)) {
       if (applied.has(migration.version)) continue;
-      await migration.up(trx);
+      try {
+        await migration.up(trx);
+      } catch (error: unknown) {
+        // Name the step for the startup log; the Postgres SQLSTATE (`code`) travels with the error.
+        if (error instanceof Error) error.message = `board migration v${migration.version}: ${error.message}`;
+        throw error;
+      }
       await trx.insertInto("board_schema_migrations").values({ version: migration.version, applied_at: new Date() }).execute();
       latest = migration.version;
     }

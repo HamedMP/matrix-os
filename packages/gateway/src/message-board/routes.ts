@@ -28,7 +28,8 @@ export function boardErrorResponse(c: Context, error: unknown) {
     if (mapped.log) console.error("[message-board] request principal misconfigured:", error.name);
     return c.json(mapped.body, mapped.status);
   }
-  console.error("[message-board] request failed:", error instanceof Error ? error.name : "UnknownError");
+  // Server log only: the name, any SQLSTATE and the message, so an unexpected failure is diagnosable.
+  console.error("[message-board] request failed:", describeUnexpected(error));
   return c.json(boardErrorBody("unavailable"), 503);
 }
 
@@ -122,4 +123,10 @@ export function createMessageBoardRoutes(deps: MessageBoardRouteDeps): Hono {
   }));
 
   return app;
+}
+
+function describeUnexpected(error: unknown): string {
+  if (!(error instanceof Error)) return "UnknownError";
+  const code = (error as unknown as { code?: unknown }).code;
+  return `${error.name}${typeof code === "string" ? ` (${code})` : ""}: ${error.message}`.slice(0, 500);
 }
