@@ -1,0 +1,185 @@
+import { expect, it, vi } from "vitest";
+import { createGithubDeveloperReviewClient } from "../../../packages/gateway/src/bots/github-developer-review.js";
+import type { GithubDeveloperCommand } from "../../../packages/gateway/src/bots/github-developer-service.js";
+import { readRoutedReviewPatch } from "../../../packages/gateway/src/slack/review-patch.js";
+
+const account = { id: 42, login: "owner-dev" };
+const repository = { repositoryId: "328", fullName: "owner/review" };
+const head = "a".repeat(40);
+const base = "b".repeat(40);
+const repo = { id: 328, full_name: repository.fullName, private: true, permissions: { pull: true } };
+const pull = {
+  number: 6, changed_files: 1, additions: 1, deletions: 1,
+  head: { sha: head, repo }, base: { sha: base, repo },
+};
+const file = {
+  filename: "docs/sample.md", status: "modified", additions: 1, deletions: 1, changes: 2,
+  contents_url: "https://api.github.com/repos/owner/review/contents/docs/sample.md?ref=" + head,
+  patch: "@@ -1 +1 @@\n-before\n+after",
+};
+const connectionId = "github-developer:42";
+const getPr = {
+  service: "github", action: "get_pr", read: true, connectionId, label: account.login,
+  params: { repo: repository.fullName, pullNumber: 6 },
+};
+const listRepos = { ...getPr, action: "list_repos", params: { page: 1, per_page: 30 } };
+const commandPrefix = ["api", "--method", "GET", "--hostname", "github.com"];
+const fixtureToken = "gho_owner_review_fixture";
+const tokenArgs = ["auth", "token", "--hostname", "github.com", "--user", account.login];
+
+function harness(responses: Record<string, unknown> = {}) {
+  const payloads: Record<string, unknown> = {
+    user: account,
+    "repositories/328": repo,
+    "repositories/328/pulls/6": pull,
+    "repositories/328/pulls/6/files?page=1&per_page=10": [file],
+    ...responses,
+  };
+  const status = vi.fn(async () => ({ ready: true, user: account.login }));
+  const run = vi.fn<GithubDeveloperCommand>(async (command, args, options) => {
+    expect(command).toBe("gh");
+    if (args[0] === "auth") {
+      expect(args).toEqual(tokenArgs);
+      expect(options.env).not.toHaveProperty("GH_TOKEN");
+      return { stdout: fixtureToken + "\n", stderr: "" };
+    }
+    expect(args.slice(0, -1)).toEqual(commandPrefix);
+    const endpoint = args.at(-1)!;
+    expect(endpoint).toBeOneOf(Object.keys(payloads));
+    return { stdout: JSON.stringify(payloads[endpoint]), stderr: "" };
+  });
+  const client = createGithubDeveloperReviewClient({ homePath: "/owner/home", ownerId: "owner", repository, status, run });
+  return {
+    client, payloads, status, run,
+    endpoints: () => run.mock.calls.filter(([, args]) => args[0] === "api").map(([, args]) => args.at(-1)),
+  };
+}
+
+it("provides a bounded exact-head patch using only the authenticated GitHub Developer GET transport", async () => {
+  const { client, endpoints, run, status } = harness();
+  await expect(readRoutedReviewPatch({
+    client, ownerId: "owner", scope: { ...repository, connectionId }, request: { pullNumber: 6, expectedHead: head },
+    current: async () => true, signal: AbortSignal.timeout(5000),
+  })).resolves.toMatchObject({ head, base, files: [{ filename: file.filename, patch: file.patch }] });
+  expect(endpoints().filter(endpoint => endpoint !== "user")).toEqual([
+    "repositories/328/pulls/6", "repositories/328/pulls/6/files?page=1&per_page=10", "repositories/328/pulls/6",
+  ]);
+  expect(status).toHaveBeenCalledTimes(1);
+  for (const [, args, options] of run.mock.calls) {
+    expect(options).toMatchObject({
+      cwd: "/owner/home",
+      env: { GH_HOST: "github.com", GH_CONFIG_DIR: "/owner/home/.config/gh", GH_PROMPT_DISABLED: "1" },
+    });
+    expect(options.maxBuffer).toBeLessThanOrEqual(64 * 1024);
+    if (args[0] === "auth") expect(options.env).not.toHaveProperty("GH_TOKEN");
+    if (args.at(-1)?.startsWith("repositories/")) expect(options.env.GH_TOKEN).toBe(fixtureToken);
+    expect(options.env).not.toHaveProperty("GITHUB_TOKEN");
+  }
+});
+
+it("publishes only the pinned repository in discovery and refuses a changed repository ID", async () => {
+  const { client, payloads, endpoints } = harness();
+  await expect(client.call("owner", listRepos)).resolves.toEqual({ data: [repo] });
+  expect(endpoints()).toEqual(["user", "user", "repositories/328", "user"]);
+  payloads["repositories/328"] = { ...repo, id: 999 };
+  await expect(client.call("owner", listRepos)).rejects.toMatchObject({ code: "denied" });
+});
+
+it("does not discover an unready developer account or leak inventory to another owner", async () => {
+  const { client, status, run, payloads } = harness();
+  await expect(client.inventory("other")).rejects.toMatchObject({ code: "denied" });
+  await expect(client.inventory("owner", AbortSignal.abort())).rejects.toMatchObject({ code: "unavailable" });
+  expect(status).not.toHaveBeenCalled();
+  status.mockResolvedValueOnce({ ready: false, user: account.login });
+  await expect(client.inventory("owner")).resolves.toEqual([]);
+  expect(run).not.toHaveBeenCalled();
+  payloads.user = { ...account, login: "switched-account" };
+  await expect(client.inventory("owner")).resolves.toEqual([]);
+});
+
+it("refuses wrong owners, legacy OAuth IDs, mutable scopes, and writes before any provider operation", async () => {
+  const { client, run } = harness();
+  for (const input of [
+    { ...getPr, read: false },
+    { ...getPr, service: "other-service" },
+    { ...getPr, action: "post_comment" },
+    { ...getPr, connectionId: "legacy-oauth" },
+    { ...getPr, params: { repo: "other/review", pullNumber: 6 } },
+    { ...getPr, params: { repo: "https://github.com/owner/review", pullNumber: 6 } },
+    { ...getPr, params: { repo: repository.fullName, pullNumber: 2147483648 } },
+    { ...getPr, params: { ...getPr.params, redirect: "https://example.test" } },
+    { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 2, perPage: 10 } },
+    { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 1, perPage: 100 } },
+  ]) await expect(client.call("owner", input)).rejects.toBeInstanceOf(Error);
+  await expect(client.call("other", getPr)).rejects.toMatchObject({ code: "denied" });
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("checks the active account before accessing repository data and withholds results if it changes at completion", async () => {
+  const before = harness({ user: { ...account, id: 43 } });
+  await expect(before.client.call("owner", getPr)).rejects.toMatchObject({ code: "denied" });
+  expect(before.endpoints()).toEqual(["user"]);
+  const after = harness();
+  after.run
+    .mockResolvedValueOnce({ stdout: JSON.stringify(account), stderr: "" })
+    .mockResolvedValueOnce({ stdout: fixtureToken + "\n", stderr: "" })
+    .mockResolvedValueOnce({ stdout: JSON.stringify(account), stderr: "" })
+    .mockResolvedValueOnce({ stdout: JSON.stringify(pull), stderr: "" })
+    .mockResolvedValueOnce({ stdout: JSON.stringify({ ...account, id: 43 }), stderr: "" });
+  await expect(after.client.call("owner", getPr)).rejects.toMatchObject({ code: "denied" });
+  expect(after.endpoints()).toEqual(["user", "user", "repositories/328/pulls/6", "user"]);
+});
+
+it("uses the approved credential if the default account switches for the repository request and switches back", async () => {
+  const { client, run } = harness();
+  const otherPull = { ...pull, head: { ...pull.head, sha: "c".repeat(40) } };
+  run.mockImplementation(async (_command, args, options) => {
+    if (args[0] === "auth") {
+      expect(args).toEqual(tokenArgs);
+      expect(options.env).not.toHaveProperty("GH_TOKEN");
+      return { stdout: fixtureToken + "\n", stderr: "" };
+    }
+    if (args.at(-1) === "user") return { stdout: JSON.stringify(account), stderr: "" };
+    const data = options.env.GH_TOKEN === fixtureToken ? pull : otherPull;
+    return { stdout: JSON.stringify(data), stderr: "" };
+  });
+
+  await expect(client.call("owner", getPr)).resolves.toEqual({ data: pull });
+  expect(run.mock.calls.map(([, args, { env }]) => [args.at(-1), env.GH_TOKEN])).toEqual([
+    ["user", undefined],
+    [account.login, undefined],
+    ["user", fixtureToken],
+    ["repositories/328/pulls/6", fixtureToken],
+    ["user", undefined],
+  ]);
+});
+
+it("denies a different account returned with the pinned credential and rejects malformed credential output", async () => {
+  const different = harness();
+  different.run
+    .mockResolvedValueOnce({ stdout: JSON.stringify(account), stderr: "" })
+    .mockResolvedValueOnce({ stdout: fixtureToken + "\n", stderr: "" })
+    .mockResolvedValueOnce({ stdout: JSON.stringify({ ...account, id: 43 }), stderr: "" });
+  await expect(different.client.call("owner", getPr)).rejects.toMatchObject({ code: "denied" });
+  expect(different.endpoints()).toEqual(["user", "user"]);
+
+  const malformed = harness();
+  malformed.run
+    .mockResolvedValueOnce({ stdout: JSON.stringify(account), stderr: "" })
+    .mockResolvedValueOnce({ stdout: fixtureToken + "\nextra-line\n", stderr: "" });
+  await expect(malformed.client.call("owner", getPr)).rejects.toMatchObject({ code: "unavailable" });
+  expect(malformed.endpoints()).toEqual(["user"]);
+});
+
+it("returns a bounded generic error for command failures, invalid JSON, oversized output, and cancellation", async () => {
+  const { client, run } = harness();
+  run.mockRejectedValueOnce(new Error("private credential and checkout path"));
+  await expect(client.call("owner", getPr)).rejects.toThrow("Integration request failed: unavailable");
+  run.mockResolvedValueOnce({ stdout: "invalid JSON", stderr: "" });
+  await expect(client.call("owner", getPr)).rejects.toMatchObject({ code: "unavailable" });
+  run.mockResolvedValueOnce({ stdout: JSON.stringify({ ...account, huge: "x".repeat(64 * 1024) }), stderr: "" });
+  await expect(client.call("owner", getPr)).rejects.toMatchObject({ code: "unavailable" });
+  run.mockClear();
+  await expect(client.call("owner", getPr, AbortSignal.abort())).rejects.toMatchObject({ code: "unavailable" });
+  expect(run).not.toHaveBeenCalled();
+});
