@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebProjectsNav } from "../../shell/src/components/chat/WebProjectsNav";
@@ -284,4 +286,43 @@ it("ignores a Show in Files answer that arrives after its project row was replac
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(openFiles).not.toHaveBeenCalled();
   expect(useFileBrowser.getState().pendingFolder).toBeNull();
+});
+
+it("keeps another project's open edit while a pin refreshes the list", async () => {
+  const paris = { id: "proj_paris", slug: "paris", name: "Paris", kind: "scratch" };
+  let lists = 0;
+  let releaseRefresh!: () => void;
+  gateway({
+    "GET /api/workspace/projects": () => {
+      lists += 1;
+      const body = Response.json({ projects: lists === 1 ? [france, paris] : [{ ...france, pinned: true }, paris], nextCursor: null });
+      return lists === 1 ? body : new Promise<Response>(resolve => { releaseRefresh = () => resolve(body); });
+    },
+    "PATCH /api/projects/france": () => Response.json({ project: { ...france, pinned: true } }),
+  });
+  render(<Nav />);
+  await openMenuItem("Paris", "Edit");
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: "Unsaved plan" } });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for France", hidden: true }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Pin" }));
+  await waitFor(() => expect(lists).toBe(2));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(within(dialog).getByLabelText("Description")).toHaveProperty("value", "Unsaved plan");
+  releaseRefresh();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Expand France chats", hidden: true })).toBeNull());
+  expect(within(screen.getByRole("dialog")).getByLabelText("Description")).toHaveProperty("value", "Unsaved plan");
+});
+
+// The project actions button appears in project rows and in the focused project header.
+// Rows collapse it until hover; the header must keep a usable 24px button.
+it("collapses the project actions button only inside project rows", async () => {
+  const css = await readFile(path.resolve(process.cwd(), "packages/ui/src/chat-agents/chat-agents.css"), "utf8");
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const collapsing = [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, , body]) => /(^|;)\s*width:\s*0\s*(;|$)/.test(body!))
+    .flatMap(([, selectors]) => selectors!.split(",").map(selector => selector.trim()))
+    .filter(selector => selector.includes("matrix-web-project-actions"));
+  expect(collapsing.length).toBeGreaterThan(0);
+  for (const selector of collapsing) expect(selector).toMatch(/^\.matrix-web-project\s*>\s*\.matrix-web-project-actions$/);
 });

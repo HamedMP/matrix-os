@@ -19,6 +19,8 @@ export const ProjectsResponseSchema = z.object({ projects: z.array(WebProjectSch
 export type WebProject = z.infer<typeof WebProjectSchema>;
 // `projects: null` records a failed load for that request key.
 type ProjectsResult = { key: string; projects: WebProject[] | null };
+// The newest successful list for one computer and account, kept visible while that same list reloads.
+type LoadedProjects = { identity: string; projects: WebProject[] };
 export interface WebProjectsState {
   identity: string;
   projects: WebProject[];
@@ -34,6 +36,7 @@ export function useWebProjects(gatewayUrl: string, scopeKey: string): WebProject
   // Chat, which deliberately has no ClerkProvider.
   const identity = `${scopeKey}\n${gatewayUrl}`;
   const [result, setResult] = useState<ProjectsResult | null>(null);
+  const [loaded, setLoaded] = useState<LoadedProjects | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = `${identity}\n${attempt}`;
 
@@ -49,20 +52,25 @@ export function useWebProjects(gatewayUrl: string, scopeKey: string): WebProject
       if (!response.ok) throw new Error("ProjectsUnavailable");
       return response.json();
     }).then(body => {
-      if (!controller.signal.aborted) setResult({ key, projects: ProjectsResponseSchema.parse(body).projects });
+      if (controller.signal.aborted) return;
+      const projects = ProjectsResponseSchema.parse(body).projects;
+      setResult({ key, projects });
+      setLoaded({ identity, projects });
     }).catch((cause: unknown) => {
       if (controller.signal.aborted) return;
       console.warn("[web-projects] list unavailable", cause instanceof Error ? cause.name : "UnknownError");
       setResult({ key, projects: null });
     });
     return () => controller.abort();
-  }, [gatewayUrl, key]);
+  }, [gatewayUrl, identity, key]);
 
   const settled = result?.key === key ? result : null;
+  // A refresh after a project change keeps rows (and their open dialogs) mounted until the new list arrives.
+  const previous = loaded?.identity === identity ? loaded.projects : null;
   return {
     identity,
-    projects: settled?.projects ?? [],
-    loading: settled === null,
+    projects: settled?.projects ?? previous ?? [],
+    loading: settled === null && previous === null,
     error: settled !== null && settled.projects === null,
     retry: () => setAttempt(value => value + 1),
   };
