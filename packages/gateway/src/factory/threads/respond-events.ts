@@ -22,6 +22,7 @@ export type RespondEventResult =
   | { status: 200; applied: boolean }
   | { status: 404 | 409; code: "not_found" | "revision_conflict" };
 
+const ENDED_STATUSES: readonly string[] = ["finished", "failed", "cancelled"];
 const ACTION_COMMANDS: Partial<Record<RespondAction, FactoryCommandName>> = { pause: "pause", resume: "resume", cancel: "stop" };
 const BATCH_LIMIT = 30;
 
@@ -85,21 +86,23 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
     const who = await employeeAuthor(stage);
     const replyTo = batch.at(-1)?.id ?? null;
     if (!parsed.success) {
-      await threads.postFactoryMessage(thread.id, factoryErrorCopy("invalid_output"), { author: await threads.internals.systemAuthor(thread), replyToMessageId: replyTo });
+      await threads.postFactoryMessage(thread.id, factoryErrorCopy("invalid_output"), {
+        author: await threads.internals.systemAuthor(thread), sourceId: `respond-invalid:${stage.id}`, replyToMessageId: replyTo,
+      });
     } else {
       await threads.postFactoryMessage(thread.id, parsed.data.reply, { ...who, sourceId: `respond:${stage.id}`, replyToMessageId: replyTo });
       try {
         await applyAction(thread, batch, parsed.data);
       } catch (error) {
         log("respond action failed", error);
-        await threads.postFactoryMessage(thread.id, factoryErrorCopy("internal_error"), { author: await threads.internals.systemAuthor(thread) });
+        await threads.postFactoryMessage(thread.id, factoryErrorCopy("internal_error"), { author: await threads.internals.systemAuthor(thread), sourceId: `respond-action:${stage.id}` });
       }
     }
     await store.setAgentDelivery(batch.map((message) => message.id), ["respond_queued"], "handled");
     threads.internals.kickDelivery(thread.id);
   }
 
-  async function fail(thread: ThreadRow, retryable: boolean, code: Parameters<typeof factoryErrorCopy>[0]): Promise<void> {
+  async function fail(stage: StageRunRow, thread: ThreadRow, retryable: boolean, code: Parameters<typeof factoryErrorCopy>[0]): Promise<void> {
     const batch = await batchOf(thread);
     const ids = batch.map((message) => message.id);
     if (retryable) {
@@ -108,7 +111,34 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
       return;
     }
     await store.setAgentDelivery(ids, ["respond_queued"], "handled");
-    await threads.postFactoryMessage(thread.id, factoryErrorCopy(code), { author: await threads.internals.systemAuthor(thread), replyToMessageId: ids.at(-1) ?? null });
+    await threads.postFactoryMessage(thread.id, factoryErrorCopy(code), {
+      author: await threads.internals.systemAuthor(thread), sourceId: `respond-failed:${stage.id}`, replyToMessageId: ids.at(-1) ?? null,
+    });
+  }
+
+  /**
+   * A repeated event whose sequence number was already recorded: finish the
+   * work a failed or interrupted first attempt left undone. Every step is
+   * idempotent (posts dedupe on source id, the batch moves only from
+   * `respond_queued`), and a batch already claimed by a newer step on this
+   * thread is never touched.
+   */
+  async function resume(stageRunId: string, message: StageEventMessage): Promise<void> {
+    const stage = await store.getStageRun(stageRunId);
+    if (!stage?.thread_id) return;
+    const thread = await store.getThread(stage.thread_id);
+    if (!thread) return;
+    const event = message.event;
+    if (event.kind === "reply") {
+      await threads.postFactoryMessage(thread.id, event.body, { ...(await employeeAuthor(stage)), sourceId: `reply:${stage.id}:${message.seq}`, replyToMessageId: event.replyTo });
+      return;
+    }
+    if (event.kind !== "finished" && event.kind !== "failed") return;
+    if (stage.status !== event.kind || (event.kind === "failed" && stage.failure_code !== event.code)) return;
+    const newer = stage.employee_id ? await store.activeStageRunForEmployee(stage.employee_id) : undefined;
+    if (newer && newer.id !== stage.id && newer.thread_id === thread.id) return;
+    if (event.kind === "finished") await finish(stage, thread, stage.result);
+    else await fail(stage, thread, event.retryable, event.code);
   }
 
   return {
@@ -122,29 +152,40 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
       if (stage.employee_id !== message.employeeId) return { status: 409, code: "revision_conflict" };
       const event = message.event;
       const at = now();
-      const patch = event.kind === "accepted" ? { status: "accepted" as const }
+      // A step the delivery sweep already ended (lost, then recovered) is never revived by a late event.
+      const ended = ENDED_STATUSES.includes(stage.status);
+      const patch = ended ? {} : event.kind === "accepted" ? { status: "accepted" as const }
         : event.kind === "started" ? { status: "running" as const, startedAt: at, terminalRef: event.terminalRef }
           : event.kind === "finished" ? { status: "finished" as const, finishedAt: at, result: event.result }
             : event.kind === "failed" ? { status: "failed" as const, finishedAt: at, failureCode: event.code }
               : {};
-      const applied = await store.applyStageEvent(stage.id, message.seq, patch, stage.run_id ? { type: `respond.${event.kind}`, data: {} } : undefined);
+      // The sequence number and the usage it carries commit together.
+      const applied = await store.transaction(async (tx) => {
+        const result = await tx.applyStageEvent(stage.id, message.seq, patch, stage.run_id ? { type: `respond.${event.kind}`, data: {} } : undefined);
+        if (result.applied && event.kind === "usage") {
+          await tx.addStageUsage(stage.id, {
+            inputTokens: event.inputTokens, outputTokens: event.outputTokens, cacheReadTokens: event.cacheReadTokens,
+            cacheWriteTokens: event.cacheWriteTokens, costUsd: event.costUsd, costBasis: event.costBasis,
+          });
+        }
+        return result;
+      });
       if (!applied.applied) {
-        if (applied.reason === "duplicate") return { status: 200, applied: false };
+        if (applied.reason === "duplicate") {
+          await resume(stage.id, message);
+          return { status: 200, applied: false };
+        }
         return applied.reason === "gap" ? { status: 409, code: "revision_conflict" } : { status: 404, code: "not_found" };
       }
+      if (ended) return { status: 200, applied: true };
       const thread = await store.getThread(stage.thread_id);
       if (!thread) return { status: 200, applied: true };
-      if (event.kind === "usage") {
-        await store.addStageUsage(stage.id, {
-          inputTokens: event.inputTokens, outputTokens: event.outputTokens, cacheReadTokens: event.cacheReadTokens,
-          cacheWriteTokens: event.cacheWriteTokens, costUsd: event.costUsd, costBasis: event.costBasis,
-        });
-      } else if (event.kind === "reply") {
+      if (event.kind === "reply") {
         await threads.postFactoryMessage(thread.id, event.body, { ...(await employeeAuthor(stage)), sourceId: `reply:${stage.id}:${message.seq}`, replyToMessageId: event.replyTo });
       } else if (event.kind === "finished") {
         await finish(stage, thread, event.result);
       } else if (event.kind === "failed") {
-        await fail(thread, event.retryable, event.code);
+        await fail(stage, thread, event.retryable, event.code);
       }
       return { status: 200, applied: true };
     },
