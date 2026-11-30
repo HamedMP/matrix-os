@@ -1,3 +1,4 @@
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { getVpsBootPage } from "../../packages/platform/src/auth-pages.js";
 
@@ -39,5 +40,28 @@ describe("platform boot screen for an on-demand computer (ENG-520)", () => {
     expect(html).toContain("<title>Matrix is at capacity</title>");
     expect(html).toContain("Matrix is at capacity right now. Try again in a minute.");
     expect(html).not.toContain("Booting Matrix OS");
+  });
+
+  // Sighted owners must read why the page is waiting, not only a logo (ENG-520).
+  function visibleText(html: string, text: string): boolean {
+    const document = new JSDOM(html).window.document;
+    const element = Array.from(document.querySelectorAll("h1, p, a")).find((node) => node.textContent?.trim() === text);
+    return Boolean(element && !element.closest(".matrix-boot-sr-only"));
+  }
+
+  it.each([
+    ["waking", "Waking your Matrix computer", "Matrix is waking your computer. It opens in a few seconds."],
+    ["busy", "Matrix is at capacity", "Matrix is at capacity right now. Try again in a minute."],
+  ])("shows the %s message on screen, not only to screen readers", (status, title, detail) => {
+    const html = getVpsBootPage({ status });
+    expect(visibleText(html, title)).toBe(true);
+    expect(visibleText(html, detail)).toBe(true);
+  });
+
+  it("gives a full plan a Try again link that reloads the same address", () => {
+    const document = new JSDOM(getVpsBootPage({ status: "busy" })).window.document;
+    const link = Array.from(document.querySelectorAll("a")).find((node) => node.textContent?.trim() === "Try again");
+    expect(link?.getAttribute("href")).toBe("");
+    expect(link?.closest(".matrix-boot-sr-only")).toBeNull();
   });
 });

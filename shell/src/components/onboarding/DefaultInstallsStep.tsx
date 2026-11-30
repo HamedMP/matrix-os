@@ -389,6 +389,7 @@ export function DefaultInstallsStep({
   loading = false,
   error = null,
   collectAcquisitionSource = false,
+  onAcquisitionSourceAnswered,
   freePlan = false,
 }: {
   /** Called with the selected tools; on the free plan, with its fixed preinstalls. */
@@ -396,11 +397,15 @@ export function DefaultInstallsStep({
   loading?: boolean;
   error?: string | null;
   collectAcquisitionSource?: boolean;
+  /** Lets the owner of this step skip the question if the step is shown again. */
+  onAcquisitionSourceAnswered?: () => void;
   /** The owner is building their free metal computer, not a paid VPS. */
   freePlan?: boolean;
 }) {
   const target: InstallTarget = freePlan ? "computer" : "vps";
   const copy = INSTALL_TARGET_COPY[target];
+  // A refused free start (a full free plan, or another refusal) is retried with the same button.
+  const buildLabel = freePlan && error ? FREE_PLAN_COPY.retryLabel : copy.buildLabel;
   const [step, setStep] = useState<"acquisition" | "installs">(
     collectAcquisitionSource ? "acquisition" : "installs",
   );
@@ -439,7 +444,14 @@ export function DefaultInstallsStep({
   }, [buildWithSelectedTools, freePlan, loading, step, toggleTool]);
 
   if (step === "acquisition") {
-    return <AcquisitionSourceStep onContinue={() => setStep("installs")} />;
+    return (
+      <AcquisitionSourceStep
+        onContinue={() => {
+          onAcquisitionSourceAnswered?.();
+          setStep("installs");
+        }}
+      />
+    );
   }
 
   return (
@@ -469,7 +481,7 @@ export function DefaultInstallsStep({
         </p>
         <button
           type="button"
-          aria-label={copy.buildLabel}
+          aria-label={buildLabel}
           onClick={buildWithSelectedTools}
           disabled={loading}
           aria-busy={loading}
@@ -480,7 +492,7 @@ export function DefaultInstallsStep({
           ) : (
             <ServerIcon className="size-4" aria-hidden="true" />
           )}
-          <span>{copy.buildLabel}</span>
+          <span>{buildLabel}</span>
           <kbd className="rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white/75">
             Enter ↵
           </kbd>
