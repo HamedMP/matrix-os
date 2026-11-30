@@ -22,6 +22,13 @@ import type { FactoryReworkInput } from "./types.js";
 /** Resends to the first employee before trying another one (spec "Failure modes": 30 s / 2 min / 10 min). */
 export const DISPATCH_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 
+/**
+ * A dispatched stage run carries this resend deadline before its send starts,
+ * so a crash between saving the dispatch and sending it is resent by the
+ * reconcile tick. It is longer than the 60 s wake timeout; a send clears it.
+ */
+export const DISPATCH_UNSENT_DEADLINE_MS = 120_000;
+
 export interface ScheduleOptions {
   /** Override the stage's own kind (a review stage's fix runs as `implement`). */
   kind?: DispatchKind;
@@ -113,10 +120,13 @@ export class FactoryEngine {
     for (const employee of candidates) {
       const pin = (await ctx.store.listEmployeeRoles([employee.id])).find((row) => row.role_id === roleId);
       try {
-        const row = await ctx.store.createStageRun({
-          ...base, id: ctx.newId("stg"), employeeId: employee.id, roleVersion: pin?.role_version ?? null,
-          accessSource: employee.access_source as "matrix_ai" | "own_login", status: "dispatched",
-        }, { type: "stage.dispatched", data: { stageId: stage.id, kind, employeeId: employee.id, attempt: base.attempt } });
+        const row = await ctx.store.transaction(async (store) => {
+          const created = await store.createStageRun({
+            ...base, id: ctx.newId("stg"), employeeId: employee.id, roleVersion: pin?.role_version ?? null,
+            accessSource: employee.access_source as "matrix_ai" | "own_login", status: "dispatched",
+          }, { type: "stage.dispatched", data: { stageId: stage.id, kind, employeeId: employee.id, attempt: base.attempt } });
+          return store.updateStageRun(created.id, ["dispatched"], { nextAttemptAt: this.unsentDeadline() });
+        });
         await this.markRunning(run, stage.id);
         await this.send(row);
         return row;
@@ -139,6 +149,10 @@ export class FactoryEngine {
       if (error instanceof FactoryError && error.code === "stage_already_active") return null;
       throw error;
     }
+  }
+
+  private unsentDeadline(): Date {
+    return new Date(this.ctx.now().getTime() + DISPATCH_UNSENT_DEADLINE_MS);
   }
 
   /** The run is working on `stageId`; the first stage moves the card to In progress. */
@@ -397,10 +411,16 @@ export class FactoryEngine {
     return (await ctx.store.getRun(run.id)) ?? updated;
   }
 
-  /** Re-run the run's latest stage (resume after pause, /retry). */
+  /** Re-run the run's latest stage (resume after pause, /retry); a run parked at its ship gate returns to the gate. */
   async rerunLatest(run: RunRow): Promise<void> {
     const def = await loadDefinition(this.ctx, run);
     if (!def) return;
+    const current = def.stages.find((candidate) => candidate.id === run.current_stage);
+    if (current?.kind === "ship") {
+      // Ship gates have no stage run: re-running the last worker stage would repeat finished work.
+      await this.enterShipGate(run, current);
+      return;
+    }
     const rows = await orderedStageRuns(this.ctx, run.id);
     const latest = [...rows].reverse().find((row) => row.kind === "stage");
     const stage = def.stages.find((candidate) => candidate.id === (latest?.stage_id ?? run.current_stage));
@@ -425,15 +445,22 @@ export class FactoryEngine {
     const nowMs = this.ctx.now().getTime();
     const ms = (value: Date | string | null) => (value ? new Date(value).getTime() : null);
     let workedMs = 0;
+    const working = new Map<string, { start: number; end: number }>();
     for (const row of await this.ctx.store.listStageRuns(run.id)) {
       const start = ms(row.started_at);
-      if (start !== null) workedMs += (ms(row.finished_at) ?? nowMs) - start;
+      if (start === null) continue;
+      const end = ms(row.finished_at) ?? nowMs;
+      working.set(row.id, { start, end });
+      workedMs += end - start;
     }
     for (const question of await this.ctx.store.listQuestions(run.id)) {
-      // Time a stage spent blocked on a person's answer is not working time.
-      if (!question.stage_run_id) continue;
+      // Time a stage spent blocked on a person's answer is not working time; only the overlap with that
+      // stage's counted time is taken off (a PR-limits approval asked after its stage ended overlaps nothing).
+      const window = question.stage_run_id ? working.get(question.stage_run_id) : undefined;
+      if (!window) continue;
+      const asked = ms(question.created_at)!;
       const end = ms(question.answered_at) ?? (question.status === "open" ? nowMs : Math.min(nowMs, ms(question.expires_at)!));
-      workedMs -= Math.max(0, end - ms(question.created_at)!);
+      workedMs -= Math.max(0, Math.min(end, window.end) - Math.max(asked, window.start));
     }
     const overTime = workedMs > def.budgets.maxRunMinutes * 60_000;
     if (!overCost && !overTime) return false;
@@ -463,7 +490,7 @@ export class FactoryEngine {
       try {
         const row = await ctx.store.updateStageRun(queued.id, ["queued"], {
           status: "dispatched", employeeId: employee.id, roleVersion: pin?.role_version ?? null,
-          accessSource: employee.access_source as "matrix_ai" | "own_login",
+          accessSource: employee.access_source as "matrix_ai" | "own_login", nextAttemptAt: this.unsentDeadline(),
         }, { type: "stage.dispatched", data: { stageId: queued.stage_id, employeeId: employee.id } });
         await this.markRunning(run, queued.stage_id);
         await this.send(row);
