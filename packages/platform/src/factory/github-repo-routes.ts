@@ -129,6 +129,7 @@ export function createFactoryGithubRepoRoutes(deps: FactoryGithubRepoRouteDeps):
     const outcome = await deps.links.link({
       ownerClerkUserId: who.ownerId, repo: parsed.data.repo, installationId: installation.installationId, createdBy: who.ownerId, now: now(),
     });
+    if (outcome.kind === "refused") return fail(c, "forbidden", 403);
     if (outcome.kind === "taken") return fail(c, "github_repo_taken", 409);
     if (outcome.kind === "limit") return fail(c, "factory_repo_limit", 409);
     return c.json({ link: outcome.link, duplicate: outcome.duplicate }, outcome.duplicate ? 200 : 201);
