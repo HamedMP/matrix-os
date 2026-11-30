@@ -124,16 +124,19 @@ export async function cancelActiveStage(ctx: CoordinatorContext, run: RunRow, re
   if (!active) return null;
   let cancelled: StageRunRow;
   try {
-    cancelled = await ctx.store.updateStageRun(active.id, [active.status as StageRunStatus], {
-      status: "cancelled", failureCode: reason, finishedAt: ctx.now(),
-    }, { type: "stage.cancelled", data: { reason } });
+    // The cancelled stage's questions close with it, not when they expire.
+    cancelled = await ctx.store.transaction(async (store) => {
+      const row = await store.updateStageRun(active.id, [active.status as StageRunStatus], {
+        status: "cancelled", failureCode: reason, finishedAt: ctx.now(),
+      }, { type: "stage.cancelled", data: { reason } });
+      await store.cancelOpenQuestions(run.id, { stageRunId: active.id });
+      return row;
+    });
   } catch (error) {
     if (error instanceof FactoryError && error.code === "revision_conflict") return null;
     throw error;
   }
   publishStage(ctx, run, cancelled.id);
-  // The cancelled stage's questions close now, not when they expire.
-  await ctx.store.cancelOpenQuestions(run.id, { stageRunId: active.id });
   if (active.status !== "queued" && active.employee_id) {
     const employee = await ctx.store.getEmployee(active.employee_id);
     if (employee) {
