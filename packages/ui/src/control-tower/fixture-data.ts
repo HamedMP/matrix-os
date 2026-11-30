@@ -60,6 +60,11 @@ stages:
     next: review
 `;
 
+/** A role file's content, as the shipped roles write it. */
+export function fixtureRoleContent(id: string, name: string, description: string, harness = "claude", model = "default"): string {
+  return `---\nschema: matrix.role/v1\nid: ${id}\nname: ${name}\ndescription: ${description}\nworkflow: repo_pr\nharness: ${harness}\nmodel: ${model}\n---\nInstructions.\n`;
+}
+
 export function fixtureSeed(): { employees: FactoryEmployee[]; runs: FixtureRunRecord[] } {
   const ada = fixtureEmployee({ id: "emp_fixtureada", name: "Ada", status: "busy", currentStageRunId: "stg_fixture41a" });
   const lin = fixtureEmployee({ id: "emp_fixturelin", name: "Lin", runtimeSlot: "factory-lin", status: "needs_login" });
