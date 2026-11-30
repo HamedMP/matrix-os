@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkRail } from "@desktop/renderer/src/features/work/WorkRail";
+import DesktopAppDrawer from "@desktop/renderer/src/features/desktop-shell/DesktopAppDrawer";
 import { WorkArchiveProvider, WorkArchiveOutlet } from "@desktop/renderer/src/features/work/WorkSurfaceRuntime";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import type { CanonicalChatClient } from "@desktop/renderer/src/lib/canonical-chat-client";
@@ -83,6 +84,18 @@ it.each(["Control", "Meta"])("confirms %s-Z before restoring the archived chat",
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Undo archive?" })).getByRole("button", { name: "Undo archive" }));
   await waitFor(() => expect(updateLifecycle).toHaveBeenLastCalledWith(record.chat.id, { baseRevision: 2, lifecycle: "active" }));
   expect(await screen.findByRole("button", { name: "Archive feedback" })).toBeTruthy();
+});
+
+it("allows archive Undo with the real closed app drawer mounted, but leaves an open drawer in control", async () => {
+  await setup();
+  const props = { tabs: [], surfaces: {}, onClose: vi.fn(), onActivate: vi.fn(), onCloseTab: vi.fn() };
+  const drawer = render(<DesktopAppDrawer open={false} {...props}/>);
+  fireEvent.keyDown(window, { key: "z", metaKey: true });
+  const dialog = await screen.findByRole("dialog", { name: "Undo archive?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  drawer.rerender(<DesktopAppDrawer open {...props}/>);
+  fireEvent.keyDown(window, { key: "z", metaKey: true });
+  expect(screen.queryByRole("dialog", { name: "Undo archive?" })).toBeNull();
 });
 
 it("retains keyboard Undo after the notice fades and does not expire an open confirmation", async () => {

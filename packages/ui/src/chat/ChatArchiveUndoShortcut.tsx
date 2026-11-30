@@ -15,7 +15,8 @@ function acceptsUndo(event: KeyboardEvent, anchor: HTMLElement | null) {
   if (target?.closest(EDITOR)) return false;
   if (host && target && target !== document.body && target !== document.documentElement && !host.contains(target)) return false;
   // Native app windows also have role=dialog; only modal/menu workflows block Undo.
-  return !document.querySelector('dialog[open], [aria-modal="true"], [role="menu"][data-state="open"]');
+  const workflows = document.querySelectorAll('dialog[open], [aria-modal="true"], [role="menu"][data-state="open"]');
+  return !Array.from(workflows).some(element => !element.closest('[hidden], [inert], [aria-hidden="true"]'));
 }
 
 /** Mounted only for the active desktop Chat; deactivation discards its confirmation. */
