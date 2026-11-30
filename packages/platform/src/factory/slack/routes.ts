@@ -66,8 +66,8 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
     const authority = { actorId: caller.actorId, organizationId: caller.organizationId, channelId: request.channel, factoryId: request.factoryId };
     const owner = await deps.authorizeFactoryChannel(authority);
     if (!owner || !ActorIdSchema.safeParse(owner.ownerId).success) return fail(c, "forbidden", 403);
-    const info = await deps.api.conversationInfo({ token: botToken(installed), channelId: request.channel });
-    if (!info.canAccess || info.isExternalShared) return fail(c, "forbidden", 403);
+    const info = request.enabled ? await deps.api.conversationInfo({ token: botToken(installed), channelId: request.channel }) : null;
+    if (info && (!info.canAccess || info.isExternalShared)) return fail(c, "forbidden", 403); // Disabling never needs channel access.
     // Channel metadata comes from outside Matrix; revalidate authority after that latency.
     const recheck = await deps.authorizeFactoryChannel(authority);
     if (!recheck || recheck.ownerId !== owner.ownerId || !await deps.requireOrgAdmin({ actorId: caller.actorId, organizationId: caller.organizationId })) {
