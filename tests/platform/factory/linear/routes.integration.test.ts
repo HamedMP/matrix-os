@@ -9,6 +9,7 @@ import {
 import { LinearApiError } from "../../../../packages/platform/src/factory/linear/api.js";
 import { eraseFactoryLinearOwnerData } from "../../../../packages/platform/src/factory/linear/database.js";
 import type { LinearForwarder } from "../../../../packages/platform/src/factory/linear/forwarder.js";
+import { FactoryLinearRepository, LINEAR_OAUTH_STATES_PER_OWNER } from "../../../../packages/platform/src/factory/linear/repository.js";
 import { createFactoryLinearRoutes } from "../../../../packages/platform/src/factory/linear/routes.js";
 import { createLinearTokenSource } from "../../../../packages/platform/src/factory/linear/tokens.js";
 import { APP_USER, ISSUE, ORG, WEBHOOK_SECRET, commentCreated, sessionCreated, sessionPrompted, sign } from "./fixtures.js";
@@ -133,6 +134,15 @@ describe("Linear install", () => {
     sessionOwner = "user_other";
     expect((await linear.routes.request(`/api/auth/factory/linear/callback?code=c1&state=${state}`)).status).toBe(400);
     expect(calls.filter((call) => call.op === "exchange")).toEqual([]);
+  });
+
+  it("caps outstanding install attempts per owner", async () => {
+    const repository = new FactoryLinearRepository(db, { now: () => new Date(clock) });
+    for (let index = 0; index < LINEAR_OAUTH_STATES_PER_OWNER; index++) await repository.createOAuthState(`state-${index}`.padEnd(64, "0"), "user_racer");
+    await expect(repository.createOAuthState("overflow".padEnd(64, "0"), "user_racer")).rejects.toMatchObject({ code: "capacity" });
+    // A failed attempt leaves nothing behind, and another owner has its own budget.
+    expect(await db.selectFrom("factory_linear_oauth_states").select("hash").where("owner_id", "=", "user_racer").execute()).toHaveLength(LINEAR_OAUTH_STATES_PER_OWNER);
+    await repository.createOAuthState("other".padEnd(64, "0"), "user_other");
   });
 
   it("keeps one Matrix owner per Linear workspace", async () => {

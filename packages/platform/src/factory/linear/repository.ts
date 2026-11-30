@@ -45,12 +45,16 @@ export class FactoryLinearRepository {
 
   async createOAuthState(hash: string, ownerId: string): Promise<void> {
     const now = this.now();
-    const open = await this.db.selectFrom("factory_linear_oauth_states").select((eb) => eb.fn.countAll<number>().as("count"))
-      .where("owner_id", "=", ownerId).where("consumed_at", "is", null).where("expires_at", ">", now).executeTakeFirstOrThrow();
-    if (Number(open.count) >= LINEAR_OAUTH_STATES_PER_OWNER) throw new FactoryLinearRepositoryError("capacity");
-    await this.db.insertInto("factory_linear_oauth_states")
-      .values({ hash, owner_id: ownerId, expires_at: new Date(now.getTime() + LINEAR_OAUTH_STATE_TTL_MS), consumed_at: null })
-      .execute();
+    // The owner lock serializes the count and the insert, so parallel installs cannot pass the cap together.
+    await this.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`factory-linear-oauth:${ownerId}`}))`.execute(trx);
+      const open = await trx.selectFrom("factory_linear_oauth_states").select((eb) => eb.fn.countAll<number>().as("count"))
+        .where("owner_id", "=", ownerId).where("consumed_at", "is", null).where("expires_at", ">", now).executeTakeFirstOrThrow();
+      if (Number(open.count) >= LINEAR_OAUTH_STATES_PER_OWNER) throw new FactoryLinearRepositoryError("capacity");
+      await trx.insertInto("factory_linear_oauth_states")
+        .values({ hash, owner_id: ownerId, expires_at: new Date(now.getTime() + LINEAR_OAUTH_STATE_TTL_MS), consumed_at: null })
+        .execute();
+    });
   }
 
   /** Consume a state once, only by the owner who created it and before it expires. */

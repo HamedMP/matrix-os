@@ -101,7 +101,8 @@ export function createLinearActorResolver(options: {
 /**
  * `memberForEmail` over the platform organization tables: the owner's
  * organizations, the active memberships with that email, then a fresh
- * membership check. An email that names two different people maps to no one.
+ * membership check. An email that names two different people, or a search
+ * that hit its bound, maps to no one.
  */
 export function createOwnerOrganizationMemberLookup(ports: {
   listOrganizationIds(ownerId: string): Promise<string[]>;
@@ -111,7 +112,10 @@ export function createOwnerOrganizationMemberLookup(ports: {
   return async ({ ownerId, email }) => {
     const organizationIds = await ports.listOrganizationIds(ownerId);
     if (organizationIds.length === 0) return null;
-    const matches = await ports.findMembersByEmail({ organizationIds, email, limit: MAX_MATCHES });
+    // Ask for one row past the bound: a full page means the search may have
+    // missed another person with this email, so the email maps to no one.
+    const matches = await ports.findMembersByEmail({ organizationIds, email, limit: MAX_MATCHES + 1 });
+    if (matches.length > MAX_MATCHES) return null;
     const actors = new Set(matches.map((match) => match.actorId));
     if (actors.size !== 1) return null;
     for (const match of matches) {
