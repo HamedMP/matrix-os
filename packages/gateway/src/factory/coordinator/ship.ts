@@ -2,14 +2,15 @@
  * The ship gate poller (spec 2730 "Stage engine" 3, ship): every 2 minutes,
  * and on each factory PR webhook, read PR state and checks with the GitHub
  * read port. A merge ends the run with its outcome and moves the card to Done;
- * a close without merge ends it `closed_unmerged`; CI results release
+ * a close without merge ends it `closed_unmerged`; either one cancels a stage
+ * still working (a merge during review or rework). CI results release
  * `waiting_ci`. GitHub failures are logged and retried on the next poll.
  */
 import type { RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { classifyMergedOutcome } from "./outcome.js";
-import { finishRun, isActiveRun, loadDefinition, moveCard, patchRun } from "./run-ops.js";
+import { cancelActiveStage, finishRun, isActiveRun, loadDefinition, moveCard, patchRun } from "./run-ops.js";
 import type { FactoryPrEvent } from "./types.js";
 
 export const SHIP_POLL_MS = 2 * 60 * 1000;
@@ -44,6 +45,8 @@ export function createShipPoller(ctx: CoordinatorContext, engine: FactoryEngine)
         ctx.log("pull request commits read failed", error);
         return;
       }
+      // A merge during review or rework ends the run: stop its employee first.
+      await cancelActiveStage(ctx, run, "cancelled");
       const ended = await finishRun(ctx, run.id, {
         status: "done", outcome, prState: "merged", mergedAt: pr.mergedAt ? new Date(pr.mergedAt) : ctx.now(), message: "Merged. The run is done.",
       });
@@ -51,6 +54,7 @@ export function createShipPoller(ctx: CoordinatorContext, engine: FactoryEngine)
       return;
     }
     if (pr.state === "closed") {
+      await cancelActiveStage(ctx, run, "cancelled");
       await finishRun(ctx, run.id, { status: "done", outcome: "closed_unmerged", prState: "closed", message: "The pull request was closed without a merge." });
       return;
     }

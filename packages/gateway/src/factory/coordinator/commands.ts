@@ -6,10 +6,10 @@
  * `/status` replies with the run's state. The first member answer wins.
  */
 import { FactoryError, type FactoryCommandName, type ThreadChannel } from "@matrix-os/contracts/factory";
-import type { QuestionRow, RunRow, StageRunRow } from "../store/repository.js";
+import type { QuestionRow, RunRow } from "../store/repository.js";
+import { deliverAnswer } from "./answers.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { prLimitsAnswered } from "./pr-limits.js";
 import { cancelActiveStage, finishRun, isActiveRun, note, patchRun } from "./run-ops.js";
 import type { FactoryCommandActor, FactoryCommandResult } from "./types.js";
 
@@ -26,33 +26,6 @@ export function describeRun(run: RunRow): string {
 }
 
 export function createFactoryCommands(ctx: CoordinatorContext, engine: FactoryEngine) {
-  /** Tell a stage waiting on a question that it was answered, and let the run continue. */
-  async function deliverAnswer(question: QuestionRow, answer: string, by: { authorName: string; channel: ThreadChannel }): Promise<void> {
-    if (!question.stage_run_id) return;
-    if (await prLimitsAnswered(ctx, engine, question, answer, by)) return;
-    const stage = await ctx.store.getStageRun(question.stage_run_id);
-    if (!stage || stage.status !== "waiting_human" || !stage.employee_id) return;
-    let resumed: StageRunRow;
-    try {
-      resumed = await ctx.store.updateStageRun(stage.id, ["waiting_human"], { status: "running" }, { type: "question.answered", data: { questionId: question.id } });
-    } catch (error) {
-      if (error instanceof FactoryError && error.code === "revision_conflict") return;
-      throw error;
-    }
-    await patchRun(ctx, question.run_id, (run) => (run.status === "waiting_human" && run.failure_code === null
-      ? { patch: { status: "running" } } : null));
-    const employee = await ctx.store.getEmployee(stage.employee_id);
-    if (!employee) return;
-    const result = await ctx.relay.send(employee.runtime_slot, {
-      type: "stage.message", stageRunId: resumed.id, runId: resumed.run_id,
-      messages: [{
-        messageId: ctx.newId("msg"), authorName: by.authorName.slice(0, 120) || "Project member", channel: by.channel, member: true,
-        body: `Answer to "${question.prompt.slice(0, 200)}": ${answer}`.slice(0, 8000), at: ctx.now().toISOString(),
-      }],
-    });
-    if (result.status >= 300) ctx.log(`answer not delivered (${result.status})`);
-  }
-
   async function answerQuestion(questionId: string, answer: string, actor: FactoryCommandActor & { authorName?: string }): Promise<QuestionRow> {
     if (!actor.member) throw new FactoryError("not_a_member", 403);
     const result = await ctx.store.answerQuestion(questionId, { answer, via: actor.channel ?? "control_tower", by: actor.actor });
@@ -62,7 +35,7 @@ export function createFactoryCommands(ctx: CoordinatorContext, engine: FactoryEn
       ctx.events.publish({ event: { type: "question.updated", runId: run.id, questionId, at: ctx.now().toISOString() }, projectId: run.project_id });
       await patchRun(ctx, run.id, () => ({ patch: { interventionsDelta: 1 } }));
     }
-    await deliverAnswer(result.question, answer, { authorName: actor.authorName ?? actor.actor, channel: actor.channel ?? "control_tower" });
+    await deliverAnswer(ctx, engine, result.question, answer, { authorName: actor.authorName ?? actor.actor, channel: actor.channel ?? "control_tower" });
     return result.question;
   }
 
@@ -74,7 +47,7 @@ export function createFactoryCommands(ctx: CoordinatorContext, engine: FactoryEn
       await patchRun(ctx, run.id, () => ({ patch: { interventionsDelta: 1 } }));
     }
     const channel = (question.answered_via ?? "control_tower") as ThreadChannel;
-    await deliverAnswer(question, question.answer ?? "", { authorName: "Project member", channel });
+    await deliverAnswer(ctx, engine, question, question.answer ?? "", { authorName: "Project member", channel });
   }
 
   /** A member message reached an agent mid-stage or started a respond step (spec "Metrics": interventions). */
