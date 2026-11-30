@@ -1,6 +1,6 @@
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
-import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
+import { isRoutineOriginPath, ChatAdmissionUnconfirmed, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { factoryChatFailureCopy, factoryChatSendOutcome, type FactoryChatSendOutcome } from "@matrix-os/ui/control-tower";
@@ -201,9 +201,13 @@ export class CanonicalShellChatRequestError extends Error {
   }
 }
 
-/** True only when a send to a card chat in factory mode reached the factory instead of the chat's agent. */
+/**
+ * True only when a send to a card chat in factory mode reached the factory instead of the chat's agent.
+ * A retry after an unconfirmed send arrives wrapped in ChatAdmissionUnconfirmed; the factory's answer is its cause.
+ */
 export function isCanonicalShellFactorySend(error: unknown): boolean {
-  return error instanceof CanonicalShellChatRequestError && error.factory === "sent";
+  const outcome = error instanceof ChatAdmissionUnconfirmed ? error.cause : error;
+  return outcome instanceof CanonicalShellChatRequestError && outcome.factory === "sent";
 }
 
 export function canonicalShellChatFailureMessage(error: unknown): string {
