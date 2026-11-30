@@ -48,9 +48,9 @@ export class FactoryRunnerStore extends FactoryThreadsStore {
     return this.db.selectFrom("factory_inbox").selectAll().where("status", "in", ["received", "running"]).orderBy("created_at").limit(100).execute();
   }
 
-  /** Inbox rows that ended before `before` (worktree cleanup after 7 days). */
+  /** Newest inbox rows that ended before `before`, at most 500 (the daily worktree sweep reaches rows that aged out since its last pass). */
   async inboxEndedBefore(before: Date): Promise<InboxRow[]> {
-    return this.db.selectFrom("factory_inbox").selectAll().where("finished_at", "<", before).orderBy("finished_at").limit(500).execute();
+    return this.db.selectFrom("factory_inbox").selectAll().where("finished_at", "<", before).orderBy("finished_at", "desc").limit(500).execute();
   }
 
   /** Next event seq for a stage run (per stage run, from 1). */
