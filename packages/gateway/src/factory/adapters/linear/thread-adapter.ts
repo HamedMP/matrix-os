@@ -63,13 +63,14 @@ export function createLinearThreadAdapter(deps: {
     const thread = (await deps.store.getThread(threadId)) ?? given;
     const pending = await pendingFor(thread);
     if (!pending) return thread;
-    if (deps.receive) await replayQueued(pending.link, thread.id, deps.receive);
+    const replayed = deps.receive ? await replayQueued(pending.link, thread.id, deps.receive) : true;
     const saved = thread.linear_organization_id ? thread : await deps.store.updateThreadLinks(thread.id, {
       linearOrganizationId: pending.link.organizationId, linearIssueId: pending.link.issueIdentifier,
       ...(pending.link.sessionId ? { linearSessionId: pending.link.sessionId } : {}),
     });
-    // Dropped only once the thread holds it: a failed write leaves it for the next delivery.
-    deps.pending.delete(pending.taskId);
+    // Dropped only once the thread holds it and every queued message: a failed write or a
+    // busy thread leaves it for the next delivery.
+    if (replayed) deps.pending.delete(pending.taskId);
     return saved;
   }
 

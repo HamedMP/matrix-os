@@ -192,8 +192,8 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     const thread = (await deps.store.threadForRun(run.id)) ?? { id: (await deps.threads.openRunThread(run, null)).threadId };
     await link(thread, event);
     const pending = deps.pending.peek(card.taskId);
-    if (pending) await replayQueued(pending, thread.id, deps.threads.receiveMessage);
-    deps.pending.delete(card.taskId);
+    // Messages the busy thread refused stay pending; the thread adapter replays them on its next delivery.
+    if (!pending || await replayQueued(pending, thread.id, deps.threads.receiveMessage)) deps.pending.delete(card.taskId);
     return ok({ taskId: card.taskId, runId: run.id });
   }
 

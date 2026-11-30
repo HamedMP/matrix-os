@@ -21,9 +21,25 @@ export interface PendingLinearLink {
 const MAX_ENTRIES = 1024;
 const MAX_QUEUED = 20;
 
-/** Hands a pending link's queued messages to the run's thread; the thread stores each once per source id. */
-export async function replayQueued(link: PendingLinearLink, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<void> {
-  for (const message of link.queued ?? []) await receive({ ...message, threadId });
+/**
+ * Hands a pending link's queued messages to the run's thread; the thread stores each once per source id.
+ * Messages a busy thread refuses (`rate_limited`) stay queued on `link` for the next attempt; the
+ * result is true once nothing is left, so callers drop the link only then.
+ */
+export async function replayQueued(link: PendingLinearLink, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<boolean> {
+  const refused: QueuedLinearMessage[] = [];
+  for (const message of link.queued ?? []) {
+    const result = await receive({ ...message, threadId });
+    if (isRateLimited(result)) refused.push(message);
+  }
+  link.queued = refused.length > 0 ? refused : undefined;
+  return refused.length === 0;
+}
+
+function isRateLimited(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const { ok, code } = result as { ok?: unknown; code?: unknown };
+  return ok === false && code === "rate_limited";
 }
 const TTL_MS = 24 * 60 * 60 * 1000;
 
