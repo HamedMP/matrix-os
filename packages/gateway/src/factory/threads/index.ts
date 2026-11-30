@@ -30,17 +30,14 @@ export { createFactoryAgentDelivery, type FactoryAgentDelivery } from "./deliver
 export { createFactoryMembership, agentMessageLabel, type FactoryMemberDirectory, type FactoryMembership, type FactoryIdentity } from "./membership.js";
 export { createRespondEventHandler, type RespondEventHandler } from "./respond-events.js";
 export { createRespondContextSource, buildThreadDigest, type RespondContextSource } from "./respond-context.js";
-export {
-  createFactoryChatMode, FACTORY_CHAT_NOT_DELIVERED, FACTORY_CHAT_RATE_LIMITED, FACTORY_CHAT_TEXT_ONLY, FACTORY_MODE_NOTICE, type FactoryChatMode,
-} from "./chat-mode.js";
+export { createFactoryChatMode, FACTORY_CHAT_NOT_DELIVERED, FACTORY_CHAT_RATE_LIMITED, FACTORY_CHAT_TEXT_ONLY, FACTORY_MODE_NOTICE, type FactoryChatMode } from "./chat-mode.js";
 export { createControlTowerMessages, createControlTowerThreadAdapter, type ControlTowerCaller } from "./adapters/control-tower.js";
 export { createGithubCommentPoster, createGithubThreadAdapter, createGithubThreadIntake, type GithubTokenSource } from "./adapters/github.js";
 
 /** The coordinator-facing port, so the coordinator mirrors through the thread service. */
 export function asCoordinatorThreadsPort(threads: FactoryThreads): CoordinatorThreadsPort {
   const failure: Record<string, [FactoryErrorCode, number]> = {
-    not_found: ["not_found", 404], rate_limited: ["rate_limited", 429], payload_too_large: ["payload_too_large", 413],
-    dropped_own_event: ["invalid_request", 400],
+    not_found: ["not_found", 404], rate_limited: ["rate_limited", 429], payload_too_large: ["payload_too_large", 413], dropped_own_event: ["invalid_request", 400],
   };
   return {
     openRunThread: (run, card) => threads.openRunThread(run, card),

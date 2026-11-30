@@ -138,8 +138,8 @@ describe("delivery to agents", () => {
     expect(fx.coordinator.requestRework).not.toHaveBeenCalled();
   });
 
-  // Fault detected: a full role, card and digest together passed the 64 KiB relay body and every respond step got a 413.
-  it("fits a respond step with a full role, card, digest and prior into the relay limit", async () => {
+  // Fault detected: a full role, card and digest with a JSON-escaped 8 KiB message passed the 64 KiB relay body: every respond step got a 413.
+  it("fits a respond step with a full role, card, digest, prior and an escape-heavy message into the relay limit", async () => {
     fx = await createThreadsFixture();
     await fx.store.updateStageRun(await fx.stage("running"), ["running"], { status: "finished" });
     const base = await staticRespondContext.build({} as never);
@@ -149,11 +149,11 @@ describe("delivery to agents", () => {
       card: { taskId: "task_card00001", key: null, title: "Big", description: "c".repeat(16_000), url: null, linearIdentifier: null, linearUrl: null },
       prior: { text: "p".repeat(15_000) },
     });
-    await send("please answer", 1);
+    await send('"'.repeat(8 * 1024), 1);
     await fx.delivery.deliverPending(fx.threadId);
     const dispatch = fx.relay.sent.find((entry) => entry.message.type === "respond.dispatch")!.message as RespondDispatch;
     expect(utf8Bytes(JSON.stringify(dispatch))).toBeLessThanOrEqual(FACTORY_LIMITS.relayBodyBytes);
-    expect(dispatch.messages.map((message) => message.body)).toEqual(["please answer"]);
+    expect(dispatch.messages.map((message) => message.body)).toEqual(['"'.repeat(8 * 1024)]);
     // The oldest digest lines go first, then prior, then the end of the card description.
     expect(digest.endsWith(dispatch.threadDigest)).toBe(true);
     expect(dispatch.role!.content.length).toBeGreaterThan(38 * 1024);

@@ -4,9 +4,7 @@
  * implement `ThreadChannelAdapter`; the coordinator is reached through
  * `ThreadCoordinatorPort` so the two can be bound after both exist.
  */
-import type {
-  ChannelDeliveryState, FactoryCommandName, FactoryLiveEvent, ThreadChannel,
-} from "@matrix-os/contracts/factory";
+import type { ChannelDeliveryState, FactoryCommandName, FactoryLiveEvent, ThreadChannel } from "@matrix-os/contracts/factory";
 import type { FactoryCommandActor, FactoryReworkInput } from "../coordinator/types.js";
 import type { MessageRow, QuestionRow, ThreadRow } from "../store/repository.js";
 
@@ -68,21 +66,15 @@ export interface ReceiveMessageInput {
   body: string;
   /** The open question this message answers, when the UI posts from a question card. */
   questionId?: string;
-  /**
-   * The caller acts on the message itself (for example a PR review comment at
-   * the ship gate becomes rework), so it is stored as handled and not delivered.
-   */
+  /** The caller acts on the message itself (a PR review comment at the ship gate becomes rework): stored as handled, not delivered. */
   skipAgentDelivery?: boolean;
 }
 
 export type ReceiveMessageResult =
   | {
-    ok: true;
-    message: MessageRow;
-    duplicate: boolean;
+    ok: true; message: MessageRow; duplicate: boolean; reply: string | null;
     /** What happened to it: a member command, an answer, a message for an agent, or information only. */
     handling: "command" | "answer" | "agent" | "information" | "duplicate";
-    reply: string | null;
   }
   | { ok: false; code: "not_found" | "rate_limited" | "payload_too_large" | "dropped_own_event" };
 

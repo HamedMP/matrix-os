@@ -127,6 +127,14 @@ describe("card chat factory mode", () => {
     expect(outboxEvents).toContainEqual(expect.objectContaining({ chatId: CHAT_ID, eventType: "chat.updated" }));
   });
 
+  // Fault detected: another owner's caller wrote into this card chat and its factory thread by naming the chat ID.
+  it("leaves another owner's turn to the original owner-scoped check", async () => {
+    await setup();
+    const other = { type: "personal" as const, ownerId: "owner_other01" };
+    expect(await mode.wrapOrchestrator(original).admitTurn({ userId: "user_other", source: "jwt" }, other, CHAT_ID, turn("req_turn00005", "hi"))).toBe("agent turn");
+    expect([original.admitTurn.mock.calls[0]?.[1], await fx.store.listMessages(fx.threadId), await chatTexts()]).toEqual([other, [], []]);
+  });
+
   it("labels a non-member's chat message and never applies their command", async () => {
     await setup();
     const wrapped = mode.wrapOrchestrator(original);
