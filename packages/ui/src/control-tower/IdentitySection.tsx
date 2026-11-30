@@ -18,15 +18,19 @@ import { SignaturePreview } from "./SignaturePreview.js";
  * edits; members read.
  */
 export function IdentitySection({ client, employee, owner }: { client: ControlTowerClient; employee: FactoryEmployee; owner: boolean }) {
-  const [draft, setDraft] = useState<IdentityDraft | null>(null);
+  // The employee as it was when editing began: the save diffs against it and sends its revision, so a
+  // change another session made meanwhile is refused as a conflict instead of being silently undone.
+  const [editing, setEditing] = useState<{ base: FactoryEmployee; draft: IdentityDraft } | null>(null);
+  const draft = editing?.draft ?? null;
   const current = draft ?? identityDraft(employee);
   return <div className="ct-section" aria-label="Identity">
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       <h3 className="ct-section__label">Identity</h3>
-      {owner && !draft ? <ActionButton onClick={() => setDraft(identityDraft(employee))} label="Edit identity"><Pencil size={13} aria-hidden />Edit</ActionButton> : null}
+      {owner && !editing ? <ActionButton onClick={() => setEditing({ base: employee, draft: identityDraft(employee) })} label="Edit identity"><Pencil size={13} aria-hidden />Edit</ActionButton> : null}
     </div>
     <AvatarRow client={client} employee={employee} owner={owner} />
-    {draft ? <IdentityForm client={client} employee={employee} draft={draft} onDraft={setDraft} onDone={() => setDraft(null)} />
+    {editing ? <IdentityForm client={client} base={editing.base} draft={editing.draft}
+      onDraft={(next) => setEditing((value) => value ? { ...value, draft: next } : value)} onDone={() => setEditing(null)} />
       : <IdentityDetails employee={employee} />}
     <SignaturePreview client={client} employee={employee} draft={current} />
   </div>;
@@ -93,8 +97,8 @@ function AvatarActions({ uploaded, busy, onPick, onRemove }: { uploaded: boolean
   </span>;
 }
 
-function IdentityForm({ client, employee, draft, onDraft, onDone }: {
-  client: ControlTowerClient; employee: FactoryEmployee; draft: IdentityDraft; onDraft(draft: IdentityDraft): void; onDone(): void;
+function IdentityForm({ client, base: employee, draft, onDraft, onDone }: {
+  client: ControlTowerClient; base: FactoryEmployee; draft: IdentityDraft; onDraft(draft: IdentityDraft): void; onDone(): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
