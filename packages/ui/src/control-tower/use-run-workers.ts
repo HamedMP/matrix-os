@@ -56,8 +56,26 @@ export function useRunWorkers(client: ControlTowerClient, runs: readonly Factory
     return () => { alive.current = false; };
   }, [load, key]);
 
+  // The debounce delivers only the last event of a burst, so every changed run is collected here
+  // and reloaded together. Bounded by the tracked ids (at most MAX_WORKER_LOOKUPS).
+  const changed = useRef(new Set<string>());
   useDebouncedSignal(client, key !== "",
-    (event) => event.type === "resync" || ((event.type === "stage.updated" || event.type === "run.updated") && event.runId !== null && key.split(",").includes(event.runId)),
-    (event) => void load(event.type === "resync" ? key.split(",") : "runId" in event && event.runId ? [event.runId] : []));
+    (event) => {
+      const tracked = key.split(",");
+      if (event.type === "resync") {
+        for (const runId of tracked) changed.current.add(runId);
+        return true;
+      }
+      if ((event.type === "stage.updated" || event.type === "run.updated") && event.runId !== null && tracked.includes(event.runId)) {
+        changed.current.add(event.runId);
+        return true;
+      }
+      return false;
+    },
+    () => {
+      const runIds = [...changed.current];
+      changed.current.clear();
+      void load(runIds);
+    });
   return workers;
 }
