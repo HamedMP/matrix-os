@@ -103,6 +103,8 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
     if (!channel) return { kind: "pass" };
     const installation = await deps.slackRepository.getInstallation(appId, teamId);
     if (!installation || installation.state !== "active" || installation.organizationId !== channel.organizationId) return { kind: "pass" };
+    // A binding outlives its owner's membership: never relay channel traffic to a former member's computer.
+    if (!await deps.isCurrentMember({ actorId: channel.ownerId, organizationId: channel.organizationId })) return { kind: "drop" };
     if (envelope.data.is_ext_shared_channel || event.is_ext_shared || (event.user_team && event.user_team !== teamId)) return { kind: "drop" };
     const relevant = event.type === "app_mention" || (event.type === "message" && !event.subtype);
     if (!relevant || event.bot_id || event.subtype || !event.user || event.user === installation.botUserId || !event.ts || !event.text?.trim()) return { kind: "drop" };
