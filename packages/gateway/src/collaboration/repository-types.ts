@@ -12,7 +12,7 @@ export interface CollaborationScopeRecord {
   ownerId: string;
   /** Owning organization; absent only on pre-organization rows that the precondition denies. */
   organizationId?: string;
-  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resourceId: string;
   parentScopeId?: string;
   membershipMode: "direct" | "inherited";
@@ -45,7 +45,7 @@ export interface CreateDirectScopeInput {
   scopeId: string;
   ownerId: string;
   organizationId: string;
-  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resourceId: string;
   authorityRuntimeId: string;
 }

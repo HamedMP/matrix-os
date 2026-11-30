@@ -56,7 +56,7 @@ function fileIds(elements: WhiteboardSceneSave["scene"]["elements"]): Set<string
   return ids;
 }
 
-export async function saveWhiteboardScene(db: AppDb, input: WhiteboardSceneSave): Promise<{ ok: boolean }> {
+export async function saveWhiteboardScene(db: Pick<AppDb, "raw">, input: WhiteboardSceneSave): Promise<{ ok: boolean }> {
   const needed = [...fileIds(input.scene.elements)];
   const create = input.createName !== undefined;
   const missingAsset = `SELECT 1 FROM unnest($6::text[]) AS needed(file_id)

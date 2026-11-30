@@ -55,7 +55,7 @@ export const CollaborationRevisionSchema = z.string()
 export const CollaborationRoleSchema = z.enum(["owner", "editor", "viewer"]);
 export const CollaborationInviteRoleSchema = z.enum(["editor", "viewer"]);
 /** S12: file, folder and app instances are shareable standalone with the same two presets. */
-export const CollaborationScopeKindSchema = z.enum(["chat", "terminal", "project", "file", "folder", "app"]);
+export const CollaborationScopeKindSchema = z.enum(["chat", "terminal", "project", "file", "folder", "app", "whiteboard"]);
 export const CollaborationMembershipModeSchema = z.enum(["direct", "inherited"]);
 export const CollaborationLifecycleSchema = z.enum([
   "private",
@@ -122,6 +122,11 @@ export const CollaborationScopePreflightRequestSchema = z.object({
   resourceId: CollaborationResourceIdSchema,
   organizationId: CollaborationOrganizationIdSchema,
 }).strict();
+
+export const CollaborationWhiteboardShareRequestSchema = z.strictObject({
+  organizationId: CollaborationOrganizationIdSchema,
+  boardId: z.uuid(),
+});
 
 export const CollaborationScopePreflightResponseSchema = z.object({
   eligible: z.boolean(),

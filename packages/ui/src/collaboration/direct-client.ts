@@ -479,7 +479,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     const recovery = path.startsWith(`${prefix}/catalog/`) ? path.slice(`${prefix}/catalog/`.length).split("/") : [];
     const recoveryAllowed = recovery.length === 3 && UUID.test(recovery[0]!) && recovery[1] === "reauthorization"
       && (recovery[2] === "inspect" || recovery[2] === "confirm");
-    if (!recoveryAllowed && ![`${prefix}/catalog/lookup`, `${prefix}/catalog/resolve`, `${prefix}/scopes/preflight`, `${prefix}/scopes`].includes(path)) {
+    if (!recoveryAllowed && ![`${prefix}/catalog/lookup`, `${prefix}/catalog/resolve`, `${prefix}/scopes/preflight`, `${prefix}/scopes`, `${prefix}/whiteboards`].includes(path)) {
       throw new CollaborationDirectError("invalid_request", "Invalid collaboration request");
     }
     const serialized = JSON.stringify(body);

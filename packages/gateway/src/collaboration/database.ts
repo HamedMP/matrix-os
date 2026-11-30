@@ -16,7 +16,7 @@ export interface CollaborationScopesTable {
   /** Owning organization (Clerk org ID). Null only on pre-S20 rows, which the precondition denies. */
   organization_id: string | null;
   /** S12: file, folder and app scopes are standalone shares whose resource_id is a catalog id. */
-  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resource_id: string;
   parent_scope_id: string | null;
   membership_mode: "direct" | "inherited";
@@ -68,7 +68,7 @@ export interface CollaborationEventsTable {
   scope_id: string;
   scope_seq: number;
   event_id: string;
-  resource_kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  resource_kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   resource_id: string;
   revision: number;
   authority_generation: number;
@@ -104,7 +104,7 @@ export interface CollaborationDirectoryOutboxTable {
   recipient_actor_ids: JsonValue;
   authority_runtime_id: string;
   authority_generation: number;
-  resource_kind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  resource_kind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   discovery_state: "invited" | "accepted" | "revoked" | "deleted";
   retry_after: Timestamp;
   attempts: ColumnType<number, number | undefined, number>;

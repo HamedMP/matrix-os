@@ -20,4 +20,8 @@ The signed browser fixture rejects writes to the owner database, then confirms t
 
 The signed Chromium fixture downloads an SVG containing the pasted image and confirms that **Copy PNG to clipboard** replaces a text clipboard entry with an image. The clipboard assertion failed with the default opaque-frame policy and passed with a write-only permission on the Whiteboard `srcdoc`. Selection-only export and native clipboard behavior still need qualification.
 
-Board-scoped collaboration remains open in the project plan.
+## Shared board gateway
+
+The direct-owner route suite uses PostgreSQL 16 and signed proof-of-possession sessions. The Whiteboard case creates a scope for one board, accepts a viewer grant, reads a referenced image, and denies access to another board's image and an unreferenced image. It rejects stale image revisions, viewer writes, and invalid rasters. The case also sends and retries a 110 KB staged edit, races two signed contributors against one scene revision, and confirms revoked sessions lose scene and image access.
+
+Shared board launch, event updates in the editor, integration with owner deletion, and live per-surface qualification remain open in the project plan.

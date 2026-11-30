@@ -24,6 +24,7 @@ import { registerProjectRoutes } from "../../packages/gateway/src/collaboration/
 import { registerLifecycleRoutes } from "../../packages/gateway/src/collaboration/lifecycle-routes.js";
 import { registerExecutionPolicyRoutes } from "../../packages/gateway/src/collaboration/execution-policy-routes.js";
 import { registerResourceRoutes } from "../../packages/gateway/src/collaboration/resource-routes.js";
+import { registerWhiteboardCollaborationRoutes } from "../../packages/gateway/src/collaboration/whiteboard-routes.js";
 import { registerOrganizationDriveRoutes } from "../../packages/gateway/src/organization-drive/routes.js";
 import { handle } from "../../packages/gateway/src/collaboration/route-support.js";
 import {
@@ -106,6 +107,10 @@ const ROUTE_BASELINE: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/data"],
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/assets/:assetPath{.+}"],
   ["POST", "/api/collaboration/scopes/:scopeId/apps/:appId/actions"],
+  ["POST", "/api/collaboration/runtimes/:runtimeId/whiteboards"],
+  ["GET", "/api/collaboration/scopes/:scopeId/whiteboard"],
+  ["GET", "/api/collaboration/scopes/:scopeId/whiteboard/assets/:assetId"],
+  ["POST", "/api/collaboration/scopes/:scopeId/whiteboard/edits"],
   ["PUT", "/api/collaboration/scopes/:scopeId/drive"],
   ["GET", "/api/collaboration/scopes/:scopeId/drive"],
   // Context search registers body limit and signed-request authorization before its handler.
@@ -166,6 +171,7 @@ describe("gateway collaboration route registration (S01 foundation)", () => {
     registerLifecycleRoutes(app, stubOptions);
     registerExecutionPolicyRoutes(app, stubOptions);
     registerResourceRoutes(app, stubOptions);
+    registerWhiteboardCollaborationRoutes(app, stubOptions);
     registerOrganizationDriveRoutes(app, stubOptions);
     expect(handlerRoutes(app)).toEqual(ROUTE_BASELINE);
   });
@@ -222,13 +228,14 @@ describe("gateway collaboration schema bootstrap (S01 foundation)", () => {
   it("registers the versioned migrations in order and records every version idempotently", async () => {
     // S12 adds migration 12 (resource catalog); 13 is the S10 project Git migration below it.
     // Migration 17 adds immutable Provider Settings route provenance to shared runs.
-    expect(COLLABORATION_VERSIONED_MIGRATIONS.map((step) => step.version)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    // Migration 18 adds Whiteboard edit staging.
+    expect(COLLABORATION_VERSIONED_MIGRATIONS.map((step) => step.version)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     expect(typeof applyCollaborationBaseSchema).toBe("function");
     await bootstrapCollaborationDatabase(fixture.db);
     await bootstrapCollaborationDatabase(fixture.db);
     const versions = await fixture.db.selectFrom("collaboration_schema_migrations")
       .select("version").orderBy("version").execute();
-    expect(versions.map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(versions.map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
   });
 
   it("rolls back the collaborative-app DDL and migration marker as one transaction", async () => {

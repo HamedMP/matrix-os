@@ -30,7 +30,7 @@ interface Connection {
   membershipScopeId: string;
   actorId: string;
   resourceId: string;
-  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app";
+  resourceKind: "chat" | "terminal" | "project" | "file" | "folder" | "app" | "whiteboard";
   authorityGeneration: number;
   lastSequence: number;
   lastTouchedAt: number;

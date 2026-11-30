@@ -14,6 +14,7 @@ import { registerTerminalRoutes } from "./terminal-routes.js";
 import { registerOrganizationDriveRoutes } from "../organization-drive/routes.js";
 import { registerCollaborativeAppReadinessRoutes } from "./collaborative-app-readiness-routes.js";
 import { registerNativeOwnerAppRoutes } from "./native-owner-app-routes.js";
+import { registerWhiteboardCollaborationRoutes } from "./whiteboard-routes.js";
 
 export type { CollaborationRouteOptions, Participant } from "./route-support.js";
 
@@ -67,6 +68,7 @@ export function createCollaborationRoutes(options: CollaborationRouteOptions): H
   // S12: files, folders and app instances (project-bound and standalone) after the baseline routes.
   registerResourceRoutes(routes, options);
   registerNativeOwnerAppRoutes(routes, options);
+  registerWhiteboardCollaborationRoutes(routes, options);
   registerOrganizationDriveRoutes(routes, options);
   if (options.collaborativeAppReadiness) {
     registerCollaborativeAppReadinessRoutes(routes, options.collaborativeAppReadiness);

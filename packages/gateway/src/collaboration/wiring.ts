@@ -1,3 +1,4 @@
+import { cleanupExpiredArtifacts } from "./artifact-cleanup.js";
 import { randomUUID } from "node:crypto";
 import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
@@ -115,7 +116,6 @@ import {
 } from "./project-scope.js";
 
 const ARTIFACT_CLEANUP_INTERVAL_MS = 60 * 60 * 1_000;
-const ARTIFACT_CLEANUP_BATCH_SIZE = 1_000;
 
 export {
   describeGatewayCollaborationConfiguration,
@@ -1019,27 +1019,6 @@ async function createPreparedGatewayCollaboration(options: {
   };
 }
 
-async function cleanupExpiredArtifacts(
-  db: Kysely<OwnerCollaborationDatabase>,
-  now: Date,
-): Promise<void> {
-  const cutoff = now.toISOString();
-  await db.deleteFrom("collaboration_exports").where("id", "in", (query) => query
-    .selectFrom("collaboration_exports").select("id")
-    .where("expires_at", "<=", cutoff).orderBy("expires_at", "asc")
-    .limit(ARTIFACT_CLEANUP_BATCH_SIZE)).execute();
-  await sql`
-    DELETE FROM collaboration_operations
-    WHERE (scope_id, actor_id, client_request_id, operation_kind) IN (
-      SELECT scope_id, actor_id, client_request_id, operation_kind
-      FROM collaboration_operations
-      WHERE expires_at <= ${cutoff}
-        AND status IN ('completed', 'failed')
-      ORDER BY expires_at ASC
-      LIMIT ${ARTIFACT_CLEANUP_BATCH_SIZE}
-    )
-  `.execute(db);
-}
 
 /**
  * S03: the platform's Clerk membership projection is the only membership

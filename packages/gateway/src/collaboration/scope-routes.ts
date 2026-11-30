@@ -72,7 +72,7 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
             ownerId: proof.ownerId,
             organizationId: input.organizationId,
             projectId: input.resourceId,
-          }) : options.standaloneScope ? await options.standaloneScope.preflight({ ownerId: proof.ownerId,
+          }) : options.standaloneScope && input.kind !== "whiteboard" ? await options.standaloneScope.preflight({ ownerId: proof.ownerId,
             organizationId: input.organizationId, kind: input.kind, resourceId: input.resourceId }) : unsupported;
     const projectCreation = input.kind === "project";
     return c.json(CollaborationScopePreflightResponseSchema.parse({

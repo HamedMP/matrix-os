@@ -530,6 +530,26 @@ export interface CollaborationVersionedMigration {
 }
 
 /** Versioned migrations applied after the base schema, each in its own transaction, in this order. */
+async function migrateWhiteboardScopesV18(trx: Transaction<OwnerCollaborationDatabase>): Promise<void> {
+  await sql`CREATE TABLE IF NOT EXISTS collaboration_whiteboard_edit_stages (
+    scope_id UUID NOT NULL REFERENCES collaboration_scopes(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL,
+    stage_id UUID NOT NULL,
+    size INTEGER NOT NULL CHECK (size BETWEEN 1 AND 1000000),
+    digest TEXT NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+    body BYTEA NOT NULL DEFAULT ''::bytea CHECK (octet_length(body) <= size),
+    revision TEXT,
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (scope_id, actor_id)
+  )`.execute(trx);
+  await sql`CREATE INDEX IF NOT EXISTS collaboration_whiteboard_edit_expiry ON collaboration_whiteboard_edit_stages(expires_at)`.execute(trx);
+  await sql`
+    INSERT INTO collaboration_schema_migrations (version)
+    VALUES (18)
+    ON CONFLICT (version) DO NOTHING
+  `.execute(trx);
+}
+
 export const COLLABORATION_VERSIONED_MIGRATIONS: readonly CollaborationVersionedMigration[] = [
   { version: 3, run: migrateResourceBindingsV3 },
   { version: 4, run: migrateLayoutAndViewStatesV4 },
@@ -546,4 +566,5 @@ export const COLLABORATION_VERSIONED_MIGRATIONS: readonly CollaborationVersioned
   { version: 15, run: migrateTerminalBindingsV15 },
   { version: 16, run: migrateCollaborativeAppsV16 },
   { version: 17, run: migrateProviderRouteBindingsV17 },
+  { version: 18, run: migrateWhiteboardScopesV18 },
 ];
