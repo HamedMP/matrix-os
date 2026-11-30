@@ -94,6 +94,18 @@ describe("canonical Chat admission confirmation", () => {
     expect(options.onRejected).not.toHaveBeenCalled();
   });
 
+  // Fault: a retry the factory took after a timed-out first send stayed unresolved and matched later identical sends.
+  it("forgets an uncertain attempt once a retry is settled by the factory", async () => {
+    const f = fixture();
+    const sent = new Error("factory sent");
+    const post = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockRejectedValueOnce(sent);
+    const options = { post, read: async () => ({ ...f.detail, turns: [] }), current: () => null, isCurrent: () => true,
+      onAccepted: vi.fn(), definitive: () => false, settled: (error: unknown) => error === sent };
+    await expect(f.tracker.send(f.attempt, options)).rejects.toBeInstanceOf(ChatAdmissionUnconfirmed);
+    await expect(f.tracker.send(f.attempt, options)).rejects.toBe(sent);
+    expect(f.tracker.hasUnresolved("runtime-a", f.detail.record.chat.id, f.input)).toBe(false);
+  });
+
   it("releases definitely rejected composer ids so healthy explicit sends do not exhaust capacity", async () => {
     const f = fixture();
     const seeds = createChatMentionRequestTracker();
