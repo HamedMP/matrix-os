@@ -552,13 +552,15 @@ jobs:
             local figma_env_bindings=""
             if [ "$CUSTOM_MCP_ENABLED" = "true" ]; then
               custom_mcp_secret_bindings=",MCP_CREDENTIAL_ENCRYPTION_KEY=mcp-credential-encryption-key-preview:1"
-              if [ -n "$FIGMA_PREVIEW_OAUTH_CLIENT_ID" ]; then
-                if ! [[ "$FIGMA_PREVIEW_OAUTH_CLIENT_ID" =~ ^[A-Za-z0-9_-]+$ && "$FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+              local figma_client_id="${FIGMA_PREVIEW_OAUTH_CLIENT_ID:-}"
+              local figma_secret_version="${FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION:-1}"
+              if [ -n "$figma_client_id" ]; then
+                if ! [[ "$figma_client_id" =~ ^[A-Za-z0-9_-]+$ && "$figma_secret_version" =~ ^[1-9][0-9]*$ ]]; then
                   echo "Invalid preview Figma OAuth client binding." >&2
                   exit 1
                 fi
-                figma_env_bindings="|FIGMA_OAUTH_CLIENT_ID=${FIGMA_PREVIEW_OAUTH_CLIENT_ID}"
-                custom_mcp_secret_bindings="${custom_mcp_secret_bindings},FIGMA_OAUTH_CLIENT_SECRET=figma-oauth-client-secret-preview:${FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION}"
+                figma_env_bindings="|FIGMA_OAUTH_CLIENT_ID=${figma_client_id}"
+                custom_mcp_secret_bindings="${custom_mcp_secret_bindings},FIGMA_OAUTH_CLIENT_SECRET=figma-oauth-client-secret-preview:${figma_secret_version}"
               fi
             fi
             gcloud run deploy "$CLOUD_RUN_PREVIEW_SERVICE" \
