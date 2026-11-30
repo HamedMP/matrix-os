@@ -11,7 +11,6 @@ import { dispatchMessage } from "./runner-fixture.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 describe("runner outbox", () => {
   let db: Kysely<FactoryDatabase>;
   let now: Date;
@@ -23,7 +22,6 @@ describe("runner outbox", () => {
     store = new FactoryRepository(db, { now: () => now });
   });
   afterEach(async () => { await db.destroy(); });
-
   it("keeps events in order while the coordinator is away and backs off up to 10 minutes", async () => {
     let up = false;
     const delivered: FactoryRelayMessage[] = [];
@@ -54,14 +52,11 @@ describe("runner outbox", () => {
     }
   });
 });
-
 const WS = "tws_00000000000000000000000000000001";
-
 describe("terminal port adapter", () => {
   let home: string;
   beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "factory-port-")); });
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
-
   it("finds a stage's live tab by label and ignores ended tabs and reused tab ids", async () => {
     const registry = createTerminalAgentRegistry({ homePath: home });
     const ref = { workspaceId: WS, tabId: "tt_00000000000000000000000000000001" };
@@ -85,7 +80,6 @@ describe("terminal port adapter", () => {
     expect(await port.findStageTab("stg_implement001")).toBeUndefined();
     expect(await port.status(ref)).toBe("exited");
   });
-
   // Fault detected: any process holding the stage token (another tab, a child shell elsewhere) could act as the stage's agent.
   it("names the stage of the caller's own tab, and nothing for another tab or an unknown pane", async () => {
     const registry = createTerminalAgentRegistry({ homePath: home });

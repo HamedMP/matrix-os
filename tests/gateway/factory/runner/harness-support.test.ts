@@ -9,9 +9,7 @@ import {
   SPIKE_FIRST_MARKER, SPIKE_TYPED_MARKER, runHarnessSpike, type HarnessSpikePort,
 } from "../../../../packages/gateway/src/factory/runner/harness-spike.js";
 import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
-
 const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
-
 /** A fake harness: a script of (status, screen) steps advanced on every status read, plus reactions to typed text. */
 function fakeHarness(behaviour: "queues" | "drops" | "never_idle" | "no_status") {
   let tick = 0;
@@ -38,7 +36,6 @@ function fakeHarness(behaviour: "queues" | "drops" | "never_idle" | "no_status")
   };
   return { port, stopped: () => stopped };
 }
-
 const clock = () => {
   let t = 0;
   return { now: () => t, sleep: async (ms: number) => { t += ms; } };

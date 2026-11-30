@@ -84,12 +84,7 @@ describe("factory usage", () => {
         { owner_id: "owner", source_id: "imported", machine: "ada-laptop", checkpoint: "{}", status: "ok" }]).execute();
       // Usage imported from the owner's other machine in the same window is not this stage's.
       await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "imported", event_id: "laptop", event: JSON.stringify(event("laptop", "2026-11-29T10:00:45.000Z")) }).execute();
-      const rows = [
-        event("before", "2026-11-29T09:59:59.000Z"),
-        event("in1", "2026-11-29T10:00:30.000Z"),
-        event("in2", "2026-11-29T10:01:30.000Z"),
-        event("after", "2026-11-29T10:10:00.000Z"),
-      ];
+      const rows = [event("before", "2026-11-29T09:59:59.000Z"), event("in1", "2026-11-29T10:00:30.000Z"), event("in2", "2026-11-29T10:01:30.000Z"), event("after", "2026-11-29T10:10:00.000Z")];
       for (const row of rows) {
         await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "src", event_id: row.id, event: JSON.stringify(row) }).execute();
       }
@@ -108,6 +103,11 @@ describe("factory usage", () => {
       expect(second.delta).toMatchObject({ inputTokens: 1000, outputTokens: 200 });
       expect(second.total.inputTokens).toBe(2000);
       expect((await meter.sample(new Date("2026-11-29T10:06:00Z"))).delta).toBeNull();
+    });
+    it("compares timestamps as instants, not text, so offsets and fractions inside the window count", async () => {
+      // 11:02+01:00 (10:02Z) and 10:04:59.5Z are inside; 10:03-02:00 is 12:03Z, outside though inside as text.
+      for (const row of [event("offset", "2026-11-29T11:02:00+01:00"), event("frac", "2026-11-29T10:04:59.5Z"), event("late", "2026-11-29T10:03:00-02:00")]) await db.insertInto("ai_usage_observations").values({ owner_id: "owner", source_id: "src", event_id: row.id, event: JSON.stringify(row) }).execute();
+      expect((await createUsageHistoryWindow({ db, ownerId: "owner" }).between(new Date("2026-11-29T10:00:00Z"), new Date("2026-11-29T10:05:00Z"))).map((row) => row.id).sort()).toEqual(["frac", "in1", "in2", "offset"]);
     });
   });
 });

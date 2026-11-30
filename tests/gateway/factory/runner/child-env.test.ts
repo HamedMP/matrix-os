@@ -6,14 +6,12 @@ import { runChecksCommand } from "../../../../packages/gateway/src/factory/runne
 import { stageEnvUnsets, withoutPlatformCredentials } from "../../../../packages/gateway/src/factory/runner/child-env.js";
 import { buildStageCommand } from "../../../../packages/gateway/src/factory/runner/harness-commands.js";
 import { createFactoryGit, type GitRunner } from "../../../../packages/gateway/src/factory/runner/git.js";
-
 const PARENT = {
   PATH: process.env.PATH, HOME: "/home/matrix", LANG: "C.UTF-8",
   MATRIX_FACTORY_RUNTIME_TOKEN: "rt_secret", MATRIX_FACTORY_RELAY_SECRET: "relay_secret", MATRIX_AUTH_TOKEN: "auth_secret",
   MATRIX_SYNC_RUNTIME_TOKEN: "sync_secret", MATRIX_FUNDED_AI_RUNTIME_TOKEN: "funded_secret", UPGRADE_TOKEN: "upgrade_secret",
   DATABASE_URL: "postgres://secret", SOME_TOOL_SETTING: "kept-out",
 } as NodeJS.ProcessEnv;
-
 describe("factory child environments", () => {
   // Fault detected: agent-written code run by the checks command read the runtime token and forged a passing checks event.
   it("runs the checks command without any platform credential", async () => {
@@ -32,7 +30,6 @@ describe("factory child environments", () => {
       await rm(cwd, { recursive: true, force: true });
     }
   });
-
   // Fault detected: a stage tab inherited the gateway's runtime and relay tokens.
   it("unsets platform credentials in the stage tab command", () => {
     const unset = stageEnvUnsets({ ...PARENT, MATRIX_SOMETHING_NEW_TOKEN: "x" });
@@ -46,7 +43,6 @@ describe("factory child environments", () => {
     expect(command).toContain("-u MATRIX_FACTORY_RUNTIME_TOKEN");
     expect(withoutPlatformCredentials(PARENT)).toEqual({ PATH: PARENT.PATH, HOME: "/home/matrix", LANG: "C.UTF-8", SOME_TOOL_SETTING: "kept-out" });
   });
-
   // Fault detected: `a/app` and `b/app` shared one clone, so b's factory worked on a's origin.
   it("gives a second repo with the same name its own clone", async () => {
     const home = await mkdtemp(join(tmpdir(), "factory-clone-"));
