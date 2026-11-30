@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Factory, Plus, X } from "lucide-react";
+import { Check, Factory, Link2, Plus, X } from "lucide-react";
 import type { FactoryFileSummary, FactoryMetrics } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -9,8 +9,8 @@ import { kpiTiles } from "./team-model.js";
 
 const ALL_FACTORIES = "__all__";
 
-/** Title, the factory (a picker when there are several), New task and Hire (owner), and Connect for missing integrations (owner). */
-export function ControlTowerHeader({ factoryName, factories, factoryId, onSelectFactory, owner, integrations, onConnect, onNewTask, onHire, onChangeGithubToken }: {
+/** Title, the factory (a picker when there are several), Linked accounts, New task and Hire (owner), and Connect for missing integrations (owner). */
+export function ControlTowerHeader({ factoryName, factories, factoryId, onSelectFactory, owner, integrations, onConnect, onNewTask, onHire, onChangeGithubToken, onLinkedAccounts }: {
   factoryName: string | null;
   factories: readonly FactoryFileSummary[];
   /** The picked factory, or null for all of them. */
@@ -24,6 +24,8 @@ export function ControlTowerHeader({ factoryName, factories, factoryId, onSelect
   onHire?(): void;
   /** Local test mode, owner, token saved: shows "GitHub connected" with a change action. The token itself is never shown. */
   onChangeGithubToken?(): void;
+  /** Opens the Linked accounts panel (owner and members). */
+  onLinkedAccounts?(): void;
 }) {
   const missing = owner && onConnect ? (["linear", "slack"] as const).filter((name) => !integrations[name]) : [];
   return <header className="ct-header">
@@ -40,6 +42,7 @@ export function ControlTowerHeader({ factoryName, factories, factoryId, onSelect
         <Check size={13} aria-hidden style={{ color: "var(--ct-success-text)" }} />GitHub connected
         <button type="button" className="ct-link" style={{ height: 28, padding: "0 8px" }} aria-label="Change GitHub token" onClick={onChangeGithubToken}>Change</button>
       </span> : null}
+      {onLinkedAccounts ? <button type="button" className="ct-link" onClick={onLinkedAccounts}><Link2 size={14} aria-hidden />Linked accounts</button> : null}
       {missing.map((name) => <button key={name} type="button" className="ct-link" onClick={() => onConnect?.(name)}>
         Connect {name === "linear" ? "Linear" : "Slack"}
       </button>)}

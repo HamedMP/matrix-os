@@ -10,11 +10,11 @@ import { SetupChecklist } from "./SetupChecklist.js";
 import type { ControlTowerData } from "./use-control-tower.js";
 
 /** Above the tabs: title and actions, the first-run hero, the setup checklist, a new hire's onboarding, and the KPI tiles. */
-export function OverviewTop({ data, model, factoryId: picked, onSelectFactory, onboarding, onDismissOnboarding, onOpenDialog, onSaveToken, onDescribe, onConnect, onOpenComputer }: {
+export function OverviewTop({ data, model, factoryId: picked, onSelectFactory, onboarding, onDismissOnboarding, onOpenDialog, onSaveToken, onDescribe, onConnect, onOpenComputer, onLinkedAccounts }: {
   data: ControlTowerData; model: ReturnType<typeof overviewModel>; factoryId: string | null; onSelectFactory(factoryId: string | null): void;
   onboarding: FactoryEmployee | null; onDismissOnboarding(): void;
   onOpenDialog(dialog: OverviewDialog): void; onSaveToken(token: string): Promise<boolean>; onDescribe?(): void;
-  onConnect?(integration: "linear" | "slack"): void; onOpenComputer?(employee: FactoryEmployee): void;
+  onConnect?(integration: "linear" | "slack"): void; onOpenComputer?(employee: FactoryEmployee): void; onLinkedAccounts?(): void;
 }) {
   const { status, factories, runs, metrics } = data;
   const { owner, firstRun, checklist, factoryId, factoryName } = model;
@@ -23,7 +23,8 @@ export function OverviewTop({ data, model, factoryId: picked, onSelectFactory, o
   return <>
     <ControlTowerHeader factoryName={factoryName} factories={factories} factoryId={picked} onSelectFactory={onSelectFactory} owner={owner} integrations={status.integrations} onConnect={onConnect}
       onNewTask={firstRun ? undefined : newTask} onHire={firstRun ? undefined : openHire}
-      onChangeGithubToken={owner && status.localSetup?.githubToken ? () => onOpenDialog("token") : undefined} />
+      onChangeGithubToken={owner && status.localSetup?.githubToken ? () => onOpenDialog("token") : undefined}
+      onLinkedAccounts={firstRun ? undefined : onLinkedAccounts} />
     {firstRun ? <FirstRunHero hasFactory={factories.length > 0} onHire={openHire} onDescribe={onDescribe} /> : null}
     {checklist && !checklist.complete ? <SetupChecklist steps={checklist.steps} next={checklist.next} localMode={status.localSetup !== null}
       onDescribe={onDescribe} onHire={openHire} onAssign={newTask} onSaveToken={onSaveToken} /> : null}

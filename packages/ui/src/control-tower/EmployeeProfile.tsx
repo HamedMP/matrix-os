@@ -6,14 +6,15 @@ import type { FactoryEmployee, FactoryFileSummary, FactoryRun } from "@matrix-os
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { ControlTowerClient } from "./client.js";
 import { costText } from "./model.js";
-import { ActionButton, EmployeeAvatar, PanelClose, PresenceLabel } from "./primitives.js";
+import { IdentitySection } from "./IdentitySection.js";
+import { ActionButton, EmployeeFace, PanelClose, PresenceLabel } from "./primitives.js";
 import { employeePresence } from "./team-model.js";
 import { MessageBox, ThreadMessages } from "./ThreadView.js";
 import { useThread } from "./use-thread.js";
 
 const ACCESS_LABEL = { matrix_ai: "Matrix AI credits", own_login: "Own Claude or Codex login" } as const;
 
-/** One employee in the side panel: status, roles (owner pins versions), the direct thread (owner), Open computer, Retire (owner). */
+/** One employee in the side panel: status, identity (owner edits), roles (owner pins versions), the direct thread (owner), Open computer, Retire (owner). */
 export function EmployeeProfile({ client, employee, employees, roles, run, owner, onClose, runAction, onOpenComputer, onOpenRun }: {
   client: ControlTowerClient; employee: FactoryEmployee; employees: readonly FactoryEmployee[]; roles: readonly FactoryFileSummary[];
   run: FactoryRun | null; owner: boolean; onClose(): void; runAction<T>(action: () => Promise<T>): Promise<T | null>;
@@ -23,9 +24,10 @@ export function EmployeeProfile({ client, employee, employees, roles, run, owner
   const presence = employeePresence(employee, run?.status);
   return <section aria-label={`Employee ${employee.name}`} style={{ display: "contents" }}>
     <header className="ct-panel__head">
-      <EmployeeAvatar name={employee.name} size={52} presence={presence} />
+      <EmployeeFace client={client} employee={employee} size={52} presence={presence} />
       <span className="ct-section" style={{ gap: 2, flex: 1, minWidth: 0 }}>
         <h2 className="ct-panel__title">{employee.name}</h2>
+        {employee.title ? <span className="ct-quiet" style={{ fontSize: 13 }}>{employee.title}</span> : null}
         <PresenceLabel presence={presence} />
         <span className="ct-muted" style={{ fontSize: 12 }}>{employee.local ? "This computer (local test mode)" : "Factory computer"}, {ACCESS_LABEL[employee.accessSource]}</span>
       </span>
@@ -37,6 +39,8 @@ export function EmployeeProfile({ client, employee, employees, roles, run, owner
         <span className="ct-run__title">{run.title}</span>
         <span className="ct-run__foot">{costText(run.usage)}</span>
       </button> : null}
+
+      <IdentitySection client={client} employee={employee} owner={owner} />
 
       <div className="ct-section">
         <h3 className="ct-section__label">Roles</h3>

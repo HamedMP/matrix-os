@@ -50,6 +50,7 @@
 .ct-person[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--ct-ink); }
 .ct-person__top { display: flex; align-items: center; gap: 12px; }
 .ct-person__name { font-size: 16px; line-height: 22px; font-weight: 600; }
+.ct-person__title { font-size: 12px; line-height: 17px; color: var(--ct-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-person__work { display: flex; flex-direction: column; gap: 2px; min-height: 38px; padding: 8px 10px; border-radius: 10px; background: var(--ct-canvas); font-size: 13px; line-height: 18px; }
 .ct-person__meta { display: flex; flex-wrap: wrap; gap: 4px; }
 .ct-person__foot { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; line-height: 17px; color: var(--ct-ink-2); }
@@ -202,3 +203,39 @@
 .ct-review__row > :first-child { color: var(--ct-ink-2); }
 .ct-review__row > :last-child { text-align: right; font-weight: 500; }
 .ct-note { display: flex; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--ct-info-tint); color: var(--ct-ink); font-size: 13px; line-height: 18px; }
+
+/* Employee identity (profile panel). */
+.ct-identity { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 6px; border-radius: 16px; background: var(--ct-fill); }
+.ct-identity__row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--ct-canvas); font-size: 14px; line-height: 20px; }
+.ct-identity__row > dt { color: var(--ct-ink-2); }
+.ct-identity__row > dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ct-identity__row > dd[data-empty] { color: var(--ct-ink-3); }
+.ct-identity__photo { display: flex; align-items: flex-start; gap: 14px; }
+.ct-identity__form > label, .ct-identity__select { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ct-ink-2); }
+.ct-identity__form textarea.ct-field { resize: vertical; min-height: 72px; }
+.ct-sigpreview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ct-sigpreview__card { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px; border-radius: 14px; background: var(--ct-fill); min-width: 0; }
+.ct-sigpreview__slack { display: flex; gap: 10px; align-items: flex-start; }
+.ct-sigpreview__who { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; min-width: 0; }
+.ct-sigpreview__who > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-sigpreview__app { padding: 0 4px; border-radius: 4px; background: var(--ct-hover); color: var(--ct-ink-2); font-size: 10px; line-height: 15px; font-weight: 600; letter-spacing: 0.02em; }
+.ct-sigpreview__text { font-size: 13px; line-height: 19px; color: var(--ct-ink); overflow-wrap: anywhere; }
+.ct-sigpreview__sig { font-size: 13px; line-height: 19px; color: var(--ct-ink-2); overflow-wrap: anywhere; }
+@media (max-width: 520px) { .ct-sigpreview { grid-template-columns: minmax(0, 1fr); } }
+
+/* Linked accounts panel. */
+.ct-linked { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 16px; background: var(--ct-fill); }
+.ct-linked__top { display: flex; align-items: center; gap: 12px; padding: 8px 8px 10px; }
+.ct-linked__name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 15px; line-height: 21px; font-weight: 600; }
+.ct-linked .ct-chip { background: var(--ct-canvas); }
+.ct-linked__row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--ct-canvas); }
+.ct-linked__line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ct-linked__service { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
+.ct-linked__detail { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ct-linked__line > .ct-pill { margin-left: auto; flex-shrink: 0; }
+.ct-linked__detail + .ct-pill { margin-left: 0; }
+.ct-linked__help { font-size: 13px; line-height: 18px; color: var(--ct-ink-2); }
+.ct-linked__fix { display: flex; gap: 8px; align-items: center; }
+.ct-linked__fix .ct-field { padding: 6px 10px; font-size: 14px; line-height: 20px; border-radius: 10px; background: var(--ct-fill); }
+.ct-linked__fix .ct-field:focus { padding: 5.5px 9.5px; }
+.ct-linked__actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -10px; }
