@@ -51,7 +51,14 @@ export interface LinearIntakeDeps {
   coordinator: { claimCard(taskId: string, source: "linear"): Promise<LinearClaimResult> };
   threads: Pick<FactoryThreads, "receiveMessage" | "openRunThread">;
   /** Project membership (spec 2689) of the Matrix actor the platform resolved for the author. */
-  members: { isMember(userId: string | null, projectSlug: string): Promise<boolean> };
+  members: {
+    isMember(userId: string | null, projectSlug: string): Promise<boolean>;
+    /**
+     * The owner's manual link for a Linear user the platform could not match by email (Control Tower
+     * "Linked accounts"), or null. Used only when the platform resolved no Matrix actor.
+     */
+    userForLinearUser?(organizationId: string, linearUserId: string): Promise<string | null>;
+  };
   /** Factories whose file has a `linear` trigger, in a stable order; the first serves Linear in Phase 1. */
   factories: { linearFactories(): Promise<Array<{ factoryId: string; projectSlug: string }>> };
   activities: LinearActivityClient;
@@ -81,10 +88,13 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
   /** Comments whose receipt was stored but whose delivery failed; the platform retries within 60 s. */
   const failedComments = new BoundedRecentSet(1024, 10 * 60 * 1000);
 
-  async function author(person: LinearAuthor | null, actorId: string | null, projectSlug: string): Promise<{ author: string; name: string; member: boolean }> {
+  async function author(event: ParsedLinearEvent, projectSlug: string): Promise<{ author: string; name: string; member: boolean }> {
+    const person: LinearAuthor | null = event.payload.author;
     if (!person) return { author: "external:linear:unknown", name: "Linear user", member: false };
     let member = false;
+    let actorId = event.payload.actorId;
     try {
+      if (!actorId && deps.members.userForLinearUser) actorId = await deps.members.userForLinearUser(event.organizationId, person.linearUserId);
       member = Boolean(actorId) && await deps.members.isMember(actorId, projectSlug);
     } catch (error) {
       // A failed lookup never grants: the author is treated as a non-member.
@@ -141,7 +151,7 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
   }
 
   async function inbound(event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<QueuedLinearMessage & { channel: "linear" }> {
-    const who = await author(event.payload.author, event.payload.actorId, projectSlug);
+    const who = await author(event, projectSlug);
     return { channel: "linear", sourceId, author: who.author, authorName: who.name, member: who.member, body: event.payload.body };
   }
 
@@ -178,13 +188,13 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     const existingRun = existing?.run_id ? await deps.store.getRun(existing.run_id) : undefined;
     if (existing && existingRun && active(existingRun.status)) {
       const projectSlug = runProject(existingRun, factories);
-      const who = await author(event.payload.author, event.payload.actorId, projectSlug);
+      const who = await author(event, projectSlug);
       // Only a member may move the run's updates to a new session; a non-member's mention stays information only.
       if (who.member) await link(existing, event);
       if (event.payload.body.trim() && event.payload.commentId) await message(existing, event, projectSlug, `comment:${event.payload.commentId}`);
       return ok({ runId: existingRun.id, linked: true });
     }
-    const who = await author(event.payload.author, event.payload.actorId, factory.projectSlug);
+    const who = await author(event, factory.projectSlug);
     if (!who.member) {
       await reply(event, LINEAR_INTAKE_COPY.notMember, "not-member");
       return ok({ ignored: "not_a_member" });
