@@ -35,9 +35,13 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-/** One kernel turn over the real gateway binding. */
-async function turn(input: Parameters<ReturnType<typeof createFactoryKernelBindings>>[0] = { owner: OWNER, chatId: "chat_designer" }) {
-  const binding = await createFactoryKernelBindings(deps)(input);
+type TurnInput = Omit<Parameters<ReturnType<typeof createFactoryKernelBindings>>[0], "turnId"> & { turnId?: string };
+let turnCounter = 0;
+
+/** One kernel run over the real gateway binding; a new user turn unless the test names an earlier one. */
+async function turn(input: TurnInput = { owner: OWNER, chatId: "chat_designer" }) {
+  turnCounter += 1;
+  const binding = await createFactoryKernelBindings(deps)({ ...input, turnId: input.turnId ?? `turn_${turnCounter}` });
   if (!binding) throw new Error("no binding");
   const definitions = factoryToolDefinitions(factoryKernelContext(binding as never, { proposals }));
   return async (name: string, args: Record<string, unknown> = {}) => {
@@ -121,6 +125,19 @@ describe("factory designer binding", () => {
     expect([served.version, served.content]).toEqual([3, shipped.content]);
   });
 
+  // Fault detected: retrying the user turn that drafted a restore resumed the agent in a new kernel
+  // run, and that run restored the old version before the owner answered.
+  it("refuses a restore from a retried run of the turn that proposed it", async () => {
+    const shipped = (await registry.getRole("reviewer"))!;
+    await registry.saveRole("reviewer", `${shipped.content}\nv2\n`, { message: "v2", author: "user:user_owner" });
+    const proposed = await (await turn({ owner: OWNER, chatId: "chat_designer", turnId: "turn_retried" }))(
+      "factory_propose", { restore: { kind: "role", id: "reviewer", version: 1 } });
+    const retried = await (await turn({ owner: OWNER, chatId: "chat_designer", turnId: "turn_retried" }))(
+      "factory_restore", { confirmationToken: token(proposed.text) });
+    expect(retried.isError).toBe(true);
+    expect((await registry.getRole("reviewer"))!.version).toBe(2);
+  });
+
   // Fault detected: a save landing between factory_propose(restore) and factory_restore was overwritten.
   it("refuses a confirmed restore when the file changed since the proposal", async () => {
     const shipped = (await registry.getRole("reviewer"))!;
@@ -168,10 +185,13 @@ describe("factory designer binding", () => {
 
   it("gives no binding before the factory is bound or to a non-personal run without a principal", async () => {
     const access = createFactoryKernelAccess();
-    expect(await access.kernelBinding({ owner: OWNER, chatId: "chat_x" })).toBeNull();
+    expect(await access.kernelBinding({ owner: OWNER, chatId: "chat_x", turnId: "turn_x" })).toBeNull();
     access.bind(createFactoryKernelBindings(deps));
-    expect(await access.kernelBinding({ owner: { type: "org", ownerId: "org_1" }, chatId: "chat_x" })).toBeNull();
-    expect((await access.kernelBinding({ owner: OWNER, chatId: "chat_x" }))?.principal).toEqual({ kind: "owner", userId: "user_owner" });
+    expect(await access.kernelBinding({ owner: { type: "org", ownerId: "org_1" }, chatId: "chat_x", turnId: "turn_x" })).toBeNull();
+    expect(await access.kernelBinding({ owner: OWNER, chatId: "chat_x", turnId: "" })).toBeNull();
+    expect(await access.kernelBinding({ owner: OWNER, chatId: "chat_x", turnId: "turn_x" })).toMatchObject({
+      principal: { kind: "owner", userId: "user_owner" }, chatId: "chat_x", turnId: "turn_x",
+    });
     expect(() => access.bind(createFactoryKernelBindings(deps))).toThrow();
   });
 });
