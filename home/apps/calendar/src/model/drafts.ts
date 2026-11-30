@@ -18,6 +18,7 @@ import {
   instantToMs,
   type CalendarAttendee,
   type CalendarEvent,
+  type EventAttendeeChanges,
   type EventChanges,
   type EventDraft,
   type EventDraftAttendee,
@@ -304,19 +305,49 @@ export function setDraftReminders(draft: EventDraft, reminders: readonly EventRe
 
 const CHANGE_FIELDS = [
   "title", "start", "end", "allDay", "timeZone", "location", "descriptionText",
-  "attendees", "addOnlineMeeting", "recurrence", "reminders",
+  "addOnlineMeeting", "recurrence", "reminders",
 ] as const satisfies readonly (keyof EventChanges)[];
 
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Only the fields that differ between the opened draft and the edited one. Times travel together. */
+const guestKey = (address: string) => address.trim().toLowerCase();
+
+/**
+ * Who was invited, uninvited, or changed between the opened draft and the
+ * edited one, or null when the guest list is unchanged. The provider applies
+ * this to the guest list it holds, so guests added elsewhere meanwhile stay.
+ */
+function attendeeChanges(original: readonly EventDraftAttendee[], next: readonly EventDraftAttendee[]): EventAttendeeChanges | null {
+  const before = new Map(original.map((attendee) => [guestKey(attendee.address), attendee]));
+  const after = new Map(next.map((attendee) => [guestKey(attendee.address), attendee]));
+  const add = next.filter((attendee) => !before.has(guestKey(attendee.address))).map((attendee) => ({ ...attendee }));
+  const remove = original.filter((attendee) => !after.has(guestKey(attendee.address))).map((attendee) => attendee.address);
+  const update: EventDraftAttendee[] = [];
+  for (const attendee of next) {
+    const previous = before.get(guestKey(attendee.address));
+    if (!previous) continue;
+    const change: EventDraftAttendee = { address: attendee.address };
+    if ((attendee.name ?? "") !== (previous.name ?? "")) change.name = attendee.name ?? "";
+    if (Boolean(attendee.optional) !== Boolean(previous.optional)) change.optional = Boolean(attendee.optional);
+    if ("name" in change || "optional" in change) update.push(change);
+  }
+  if (add.length === 0 && remove.length === 0 && update.length === 0) return null;
+  return update.length > 0 ? { add, remove, update } : { add, remove };
+}
+
+/**
+ * Only the fields that differ between the opened draft and the edited one.
+ * Times travel together; guests travel as additions, removals and updates.
+ */
 export function draftChanges(original: EventDraft, next: EventDraft): EventChanges {
   const changes: Record<string, unknown> = {};
   for (const field of CHANGE_FIELDS) {
     if (!sameValue(original[field], next[field])) changes[field] = next[field];
   }
+  const guests = attendeeChanges(original.attendees, next.attendees);
+  if (guests) changes.attendeeChanges = guests;
   // A video meeting can be added to an existing event, never removed: providers keep the link.
   if (changes.addOnlineMeeting === false) delete changes.addOnlineMeeting;
   if ("start" in changes || "end" in changes || "allDay" in changes || "timeZone" in changes) {
@@ -369,9 +400,26 @@ export function applyEventChanges(event: CalendarEvent, changes: EventChanges): 
   if (changes.timeZone !== undefined) next.timeZone = changes.timeZone;
   if (changes.location !== undefined) next.location = changes.location;
   if (changes.descriptionText !== undefined) next.descriptionText = changes.descriptionText;
-  if (changes.attendees !== undefined) {
-    const organizers = event.attendees.filter((attendee) => attendee.organizer);
-    next.attendees = [...organizers, ...attendeesFromDraft(changes.attendees, event.attendees)];
-  }
+  if (changes.attendeeChanges) next.attendees = applyAttendeeChanges(event.attendees, changes.attendeeChanges);
   return next;
+}
+
+/** The guest list after a delta: organizers and untouched guests stay, removed ones go, added ones wait for an answer. */
+function applyAttendeeChanges(attendees: readonly CalendarAttendee[], delta: EventAttendeeChanges): CalendarAttendee[] {
+  const removed = new Set(delta.remove.map(guestKey));
+  const updates = new Map((delta.update ?? []).map((attendee) => [guestKey(attendee.address), attendee]));
+  const kept = attendees
+    .filter((attendee) => attendee.organizer || !removed.has(guestKey(attendee.address)))
+    .map((attendee) => {
+      const change = updates.get(guestKey(attendee.address));
+      if (!change || attendee.organizer) return attendee;
+      const result: CalendarAttendee = { ...attendee };
+      if (change.name !== undefined) result.name = change.name;
+      if (change.optional === true) result.optional = true;
+      else if (change.optional === false) delete result.optional;
+      return result;
+    });
+  const present = new Set(kept.map((attendee) => guestKey(attendee.address)));
+  const added = attendeesFromDraft(delta.add.filter((attendee) => !present.has(guestKey(attendee.address))));
+  return [...kept, ...added];
 }

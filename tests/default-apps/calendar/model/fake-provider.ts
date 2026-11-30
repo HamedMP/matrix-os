@@ -105,7 +105,7 @@ export class FakeCalendarProvider implements CalendarProvider {
     await this.write("updateEvent", [eventId, changes, options]);
     const index = this.events.findIndex((event) => event.id === eventId);
     if (index === -1) throw new ProviderError("failed");
-    const { attendees: _attendees, addOnlineMeeting: _meeting, recurrence: _recurrence, reminders: _reminders, ...simple } = changes;
+    const { attendeeChanges: _guests, addOnlineMeeting: _meeting, recurrence: _recurrence, reminders: _reminders, ...simple } = changes;
     this.events[index] = { ...this.events[index], ...simple };
     return this.events[index];
   }
