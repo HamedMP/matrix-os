@@ -52,10 +52,14 @@ export const GithubRepoSchema = z.string().max(140)
   .regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/)
   .refine((value) => !value.includes(".."), "Invalid repository");
 
-/** A branch or ref name: git-safe characters only, no `..`, no leading `-` or `/`, no `.lock` suffix. */
+/**
+ * A branch or ref name: git-safe characters only, no `..`, `//`, leading `-` or `/`,
+ * trailing `/` or `.`, and no path part that starts with `.` or ends with `.lock`.
+ */
 export const GitRefSchema = z.string().min(1).max(200)
   .regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/)
-  .refine((value) => !value.includes("..") && !value.includes("//") && !value.endsWith("/") && !value.endsWith(".lock"), "Invalid ref");
+  .refine((value) => !value.includes("..") && !value.includes("//") && !value.endsWith("/") && !value.endsWith(".")
+    && value.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock")), "Invalid ref");
 
 /** Linear issue identifier such as `ENG-600`. */
 export const LinearIdentifierSchema = z.string().regex(/^[A-Z]{2,10}-[0-9]{1,7}$/);
