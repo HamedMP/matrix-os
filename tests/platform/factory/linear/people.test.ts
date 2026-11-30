@@ -98,3 +98,59 @@ describe("createLinearPeople manual lookup deadline", () => {
     expect(LINEAR_PEOPLE_LOOKUP_DEADLINE_MS).toBeLessThan(10_000);
   });
 });
+
+describe("createLinearPeople token use per listing", () => {
+  // Fault detected: every listing worker passed the same stale installation row to the token source, so once the
+  // first refresh finished, later workers refreshed again with the rotated-away refresh token, spending the
+  // listing's budget and leaving later matches `unknown`.
+  it("refreshes an expiring token once per listing even when lookups outlive the refresh", async () => {
+    const { createLinearTokenSource, linearTokenContext } = await import("../../../../packages/platform/src/factory/linear/tokens.js");
+    const { sealSecret } = await import("../../../../packages/platform/src/factory/linear/secret-box.js");
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const clock = new Date("2026-12-01T10:00:00Z");
+    let stored = {
+      organization_id: "org-1", owner_id: "user_owner",
+      encrypted_access_token: sealSecret("old-access", key, linearTokenContext("org-1", "access")),
+      encrypted_refresh_token: sealSecret("refresh-1", key, linearTokenContext("org-1", "refresh")),
+      access_expires_at: new Date(clock.getTime() + 60_000),
+    } as unknown as LinearInstallationRow;
+    const refreshedWith: string[] = [];
+    const tokens = createLinearTokenSource({
+      api: {
+        async refresh({ refreshToken }: { refreshToken: string }) {
+          refreshedWith.push(refreshToken);
+          if (refreshToken !== "refresh-1") throw new Error("invalid_grant");
+          return { accessToken: "new-access", refreshToken: "refresh-2", expiresAt: new Date(clock.getTime() + 3_600_000) };
+        },
+      } as never,
+      repository: {
+        async replaceTokens(_org: string, _expected: string, next: { access: string; refresh: string; expiresAt: Date }) {
+          stored = { ...stored, encrypted_access_token: next.access, encrypted_refresh_token: next.refresh, access_expires_at: next.expiresAt } as LinearInstallationRow;
+          return true;
+        },
+        async getInstallation() { return stored; },
+      } as never,
+      encryptionKey: key,
+      now: () => clock,
+    });
+    const usedTokens: string[] = [];
+    const listing = createLinearPeople({
+      api: {
+        async userForEmail({ accessToken, email }) {
+          usedTokens.push(accessToken);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { id: `lin-${email}`, name: email };
+        },
+      },
+      tokens,
+      repository: { listOwnerInstallations: async () => [stored] },
+      listingDeadlineMs: 2_000,
+      log: () => undefined,
+    });
+    const people = Array.from({ length: 10 }, (_, index) => ({ actorId: `user_${index}`, email: `p${index}@example.com` }));
+    const status = await listing.statusFor("user_owner", people);
+    expect(refreshedWith).toEqual(["refresh-1"]);
+    expect(new Set(usedTokens)).toEqual(new Set(["new-access"]));
+    expect([...status.values()].every((entry) => entry.status === "matched")).toBe(true);
+  });
+});
