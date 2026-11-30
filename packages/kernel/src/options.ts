@@ -13,6 +13,7 @@ import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import { PROJECT_TASK_IPC_TOOL_NAMES, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
+import { factoryIpcToolNames, type FactoryKernelBinding } from "./tools/factory.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
@@ -254,6 +255,8 @@ export interface KernelConfig {
   documentTools?: DocumentKernelTools;
   /** The project board for a run that belongs to a project; the tools stay inside that project. */
   projectTasks?: ProjectTaskKernelBinding;
+  /** Factory designer tools on the main computer; the principal decides owner or member tools. */
+  factory?: FactoryKernelBinding;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -278,6 +281,7 @@ export async function kernelOptions(config: KernelConfig) {
     config.terminalTools,
     config.documentTools,
     config.projectTasks,
+    config.factory,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
@@ -328,6 +332,7 @@ export async function kernelOptions(config: KernelConfig) {
       ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
       ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
       ...(config.projectTasks ? PROJECT_TASK_IPC_TOOL_NAMES : []),
+      ...factoryIpcToolNames(config.factory),
       ...browserToolNames,
     ],
     skills: "all" as const,

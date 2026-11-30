@@ -30,6 +30,7 @@ skills=(
   design-system
   dev-vps
   emil-design-eng
+  factory-designer
   information-collection
   integrations
   jev-email-triage
