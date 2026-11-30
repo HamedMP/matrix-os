@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { FACTORY_API_BASE, factoryErrorBody } from "@matrix-os/contracts/factory";
 import type { CoordinatorContext } from "./context.js";
 import { registerMemberRoutes, type MemberRouteDeps } from "./routes-member.js";
-import { registerOwnerRoutes } from "./routes-owner.js";
+import { registerOwnerRoutes, type OwnerRouteOptions } from "./routes-owner.js";
 import { CALLER_KEY, mapRouteError } from "./routes-shared.js";
 import type { FactoryAccessPort, FactoryDevGithubTokenPort } from "./types.js";
 
@@ -18,6 +18,7 @@ export interface FactoryRouteOptions extends Omit<MemberRouteDeps, "ctx" | "acce
   isPrimary: boolean;
   localMode: boolean;
   devGithubToken?: FactoryDevGithubTokenPort | null;
+  employeeStatus: OwnerRouteOptions["employeeStatus"];
 }
 
 export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
@@ -31,7 +32,9 @@ export function createFactoryRoutes(options: FactoryRouteOptions): Hono {
     c.set(CALLER_KEY as never, who as never);
     await next();
   });
-  registerOwnerRoutes(api, options.ctx, { localMode: options.localMode, devGithubToken: options.devGithubToken ?? null });
+  registerOwnerRoutes(api, options.ctx, {
+    localMode: options.localMode, devGithubToken: options.devGithubToken ?? null, access: options.access, employeeStatus: options.employeeStatus,
+  });
   registerMemberRoutes(api, {
     ctx: options.ctx, access: options.access, commands: options.commands, claims: options.claims, status: options.status,
   });
