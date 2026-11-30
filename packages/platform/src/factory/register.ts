@@ -56,7 +56,7 @@ export interface PlatformFactory {
   config: PlatformFactoryConfig;
   /** Shared signed delivery to gateways, or null when the relay is not configured. */
   delivery: FactoryMachineDelivery | null;
-  /** Who may use the factory (the `software-factory` flag, or the dev fallback list without a flags key). */
+  /** Who may use the factory: nobody until it is installed, then the `software-factory` flag (or the dev fallback list without a flags key). */
   access: FactoryAccess;
   links: FactoryGithubRepoLinkStore;
   /** Seeds `MATRIX_FACTORY_GITHUB_SOURCES` links and learns the bot login. Never throws. */
@@ -70,8 +70,12 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
   if (config.invalid.length) log(`[platform-factory] invalid configuration: ${config.invalid.join(", ")}`);
   const unavailable = createFactoryUnavailableResponder(log);
   const cleanups: Array<() => void> = [];
-  const access = deps.access ?? createFactoryAccess({ flags: deps.flags, fallbackOwners: config.fallbackOwners, log });
-  const links = createFactoryGithubRepoLinkStore(deps.db);
+  // Capability AND flag: the factory is installed only when its GitHub app credentials are bound
+  // (FACTORY_ENABLED on the deploy). Without them nobody may use it, whatever the flag says.
+  const installed = Boolean(config.relay && config.github);
+  const flagAccess = deps.access ?? createFactoryAccess({ flags: deps.flags, fallbackOwners: config.fallbackOwners, log });
+  const access: FactoryAccess = installed ? flagAccess : { allowed: async () => false };
+  const links = createFactoryGithubRepoLinkStore(deps.db, { env: deps.env });
   const authenticate = deps.authenticate ?? createFactoryOwnerAuthenticator({
     db: deps.db, clerkAuth: deps.clerkAuth, platformJwtSecret: deps.platformJwtSecret,
     legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled,
@@ -123,7 +127,7 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
     ]);
   }
 
-  if (config.provisioning && deps.customerVps) {
+  if (installed && config.provisioning && deps.customerVps) {
     app.route("/", createFactoryProvisioningRoutes({
       db: deps.db,
       config: config.provisioning,

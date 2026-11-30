@@ -47,7 +47,7 @@ The end-to-end test `tests/gateway/factory/e2e/loop.integration.test.ts` drives 
 
 ### Platform secrets (GCP Secret Manager)
 
-The factory adds no GitHub repository secrets. Every credential lives in GCP Secret Manager and is bound into Cloud Run by `scripts/ci/platform-factory-env.sh`, the same way Slack's are, only when the GitHub Actions **variable** `FACTORY_ENABLED` is `true` (default `false`).
+The factory adds no GitHub repository secrets. Every credential lives in GCP Secret Manager and is bound into Cloud Run by `scripts/ci/platform-factory-env.sh`, the same way Slack's are, only when the GitHub Actions **variable** `FACTORY_ENABLED` is `true` (default `false`). Access is capability AND flag: without the GitHub app credentials the factory is off for everyone, so hiring answers `factory_unavailable` and the access check reports it disabled whatever the `software-factory` flag says.
 
 | Secret Manager secret | Cloud Run variable | Value |
 | --- | --- | --- |

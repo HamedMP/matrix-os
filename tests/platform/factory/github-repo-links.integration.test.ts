@@ -15,6 +15,7 @@ import {
 } from "@matrix-os/contracts/factory/client";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { eraseOwnerPlatformData } from "../../../packages/platform/src/account-deletion/cleanup-data.js";
+import { AccountDeletionRepository } from "../../../packages/platform/src/account-deletion/repository.js";
 import { registerPlatformFactory, type PlatformFactory } from "../../../packages/platform/src/factory/register.js";
 import { createSubstrateRegistry } from "../../../packages/platform/src/substrates/registry.js";
 import {
@@ -243,6 +244,19 @@ describe("connecting GitHub repos", () => {
     expect((await link("HamedMP/matrix-os", "user_bob")).status).toBe(201);
   });
 
+  // Fault: a link admitted while the account is being erased survives cleanup and reserves the repo for a deleted owner.
+  it("refuses new links once account deletion has started", async () => {
+    const deletionSecret = "factory-deletion-secret-with-32-bytes-min";
+    await mount({ ACCOUNT_DELETION_SECRET: deletionSecret });
+    await new AccountDeletionRepository(db.kysely, { secret: deletionSecret, now: () => new Date() })
+      .accept({ clerkUserId: "user_owner", appleTokens: [] }, false);
+    const refused = await link("HamedMP/matrix-os");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: { code: "forbidden" } });
+    expect(await factory.links.findByRepo("HamedMP/matrix-os")).toBeUndefined();
+    expect((await link("HamedMP/matrix-os", "user_bob")).status).toBe(201);
+  });
+
   // Fault: the env seed is lost on the move to the DB, or it moves a repo an owner already linked elsewhere.
   it("seeds MATRIX_FACTORY_GITHUB_SOURCES links that are not there yet", async () => {
     await mount();
@@ -276,5 +290,14 @@ describe("factory access for the main computer", () => {
     await insertMachine(db, { machineId: "m-carol", clerkUserId: "user_carol", handle: "carol", runtimeSlot: "primary" });
     const carol = await ask({ machineId: "m-carol", handle: "carol", runtimeSlot: "primary" }, runtimeTokenFor({ machineId: "m-carol", handle: "carol", runtimeSlot: "primary" }));
     expect(await carol.json()).toEqual({ enabled: false });
+  });
+
+  // Fault: with FACTORY_ENABLED=false (no GitHub app credentials) Control Tower still reports the factory as available.
+  it("answers false for a flag-enabled owner when the factory capability is not installed", async () => {
+    await mount({ MATRIX_FACTORY_GITHUB_APP_ID: "", MATRIX_FACTORY_GITHUB_APP_PRIVATE_KEY: "", MATRIX_FACTORY_GITHUB_WEBHOOK_SECRET: "" });
+    const main = await app.request("/internal/factory/access", { headers: runtimeHeaders(MAIN, runtimeTokenFor(MAIN)) });
+    expect(main.status).toBe(200);
+    expect(await main.json()).toEqual({ enabled: false });
+    expect(await factory.access.allowed("user_owner")).toBe(false);
   });
 });
