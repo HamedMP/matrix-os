@@ -10,7 +10,7 @@
  *   out of `pending` only after the relay accepted it (never typed twice).
  */
 import {
-  FactoryError, FACTORY_LIMITS, newFactoryId,
+  ACTIVE_STAGE_RUN_STATUSES, FactoryError, FACTORY_LIMITS, newFactoryId, utf8Bytes,
   type FactoryHarness, type StageRunStatus,
 } from "@matrix-os/contracts/factory";
 import type { FactoryRelay } from "../relay/types.js";
@@ -22,6 +22,32 @@ import { toRelayMessage, type RespondContextSource } from "./respond-context.js"
 const LIVE_STAGE: readonly StageRunStatus[] = ["accepted", "running", "waiting_human"];
 const MAX_SERIALIZED_THREADS = 1024;
 const SWEEP_THREADS = 100;
+/** Room left in a relay body for the envelope around the message (headers are separate). */
+const RELAY_ENVELOPE_BYTES = 2 * 1024;
+const RELAY_MESSAGE_BUDGET = FACTORY_LIMITS.relayBodyBytes - RELAY_ENVELOPE_BYTES;
+/**
+ * A respond step is budgeted at `respondMinutes`; one still unfinished this
+ * long after dispatch (or a batch left claimed this long after its step ended)
+ * was lost to a restart or a dropped runner, and its messages go back to pending.
+ */
+const RESPOND_LOST_MS = (FACTORY_LIMITS.respondMinutes + 5) * 60_000;
+
+/**
+ * The oldest messages that fit in one relay body next to `base` (the message
+ * serialized with an empty batch). The first message always goes, so a batch
+ * never stalls; one message is at most 8 KiB and the context is bounded.
+ */
+export function fitRelayBatch(base: unknown, messages: readonly MessageRow[]): MessageRow[] {
+  let bytes = utf8Bytes(JSON.stringify(base));
+  const batch: MessageRow[] = [];
+  for (const message of messages) {
+    const size = utf8Bytes(JSON.stringify(toRelayMessage(message))) + 1;
+    if (batch.length > 0 && bytes + size > RELAY_MESSAGE_BUDGET) break;
+    bytes += size;
+    batch.push(message);
+  }
+  return batch;
+}
 
 export type DeliveryResult =
   | { state: "idle" }
@@ -81,10 +107,10 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
     return (await store.getEmployee(employeeId)) ?? null;
   }
 
-  async function typeInto(stage: StageRunRow, employee: EmployeeRow, messages: MessageRow[], run: RunRow | null): Promise<DeliveryResult> {
-    const result = await relay.send(employee.runtime_slot, {
-      type: "stage.message", stageRunId: stage.id, runId: stage.run_id, messages: messages.map(toRelayMessage),
-    });
+  async function typeInto(stage: StageRunRow, employee: EmployeeRow, pending: MessageRow[], run: RunRow | null): Promise<DeliveryResult> {
+    const base = { type: "stage.message" as const, stageRunId: stage.id, runId: stage.run_id, messages: [] };
+    const messages = fitRelayBatch(base, pending);
+    const result = await relay.send(employee.runtime_slot, { ...base, messages: messages.map(toRelayMessage) });
     if (result.status < 200 || result.status >= 300) {
       log(`stage.message to ${employee.id} returned ${result.status}; messages stay pending`);
       return { state: "retry", code: "dispatch_unreachable" };
@@ -103,45 +129,93 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
     }
   }
 
-  async function respond(thread: ThreadRow, run: RunRow | null, employee: EmployeeRow, messages: MessageRow[]): Promise<DeliveryResult> {
-    const claimed = await store.setAgentDelivery(messages.map((message) => message.id), ["pending"], "respond_queued");
-    if (claimed.length === 0) return { state: "held", reason: "in_flight" };
-    const batch = messages.filter((message) => claimed.includes(message.id));
-    const release = () => store.setAgentDelivery(claimed, ["respond_queued"], "pending");
+  async function respond(thread: ThreadRow, run: RunRow | null, employee: EmployeeRow, pending: MessageRow[]): Promise<DeliveryResult> {
+    // Context first: nothing is claimed until the step can be dispatched.
     const context = await options.respondContext.build({ thread, run, employee });
-    if (!context) {
-      await release();
-      return { state: "held", reason: "no_context" };
-    }
+    if (!context) return { state: "held", reason: "no_context" };
     const stageRunId = newFactoryId("stg");
+    const base = {
+      type: "respond.dispatch" as const, stageRunId, runId: run?.id ?? null, threadId: thread.id, employeeId: employee.id,
+      role: context.role, harness: context.harness, model: context.model, accessSource: context.accessSource,
+      repo: context.repo, branch: context.branch, card: context.card, threadDigest: context.threadDigest, prior: context.prior,
+      messages: [],
+      budgets: { maxMinutes: FACTORY_LIMITS.respondMinutes, maxCostUsd: FACTORY_LIMITS.respondCostUsd },
+    };
+    const candidates = fitRelayBatch(base, pending);
+    let batch: MessageRow[];
     try {
-      await store.createStageRun({
-        id: stageRunId, runId: run?.id ?? null, threadId: thread.id, stageId: "respond", stageKind: null, kind: "respond", attempt: 1,
-        employeeId: employee.id, roleId: context.role?.id ?? null, roleVersion: context.role?.version ?? null,
-        harness: context.harness as FactoryHarness | null, model: context.model, accessSource: context.accessSource, status: "dispatched",
-      }, run ? { type: "respond.dispatched", stageRunId, data: { employeeId: employee.id, messages: batch.length } } : undefined);
+      // The claim and the step that owns it commit together; a restart before the send is recovered by the sweep.
+      const claimed = await store.transaction(async (tx) => {
+        const ids = await tx.setAgentDelivery(candidates.map((message) => message.id), ["pending"], "respond_queued");
+        if (ids.length === 0) return null;
+        await tx.createStageRun({
+          id: stageRunId, runId: run?.id ?? null, threadId: thread.id, stageId: "respond", stageKind: null, kind: "respond", attempt: 1,
+          employeeId: employee.id, roleId: context.role?.id ?? null, roleVersion: context.role?.version ?? null,
+          harness: context.harness as FactoryHarness | null, model: context.model, accessSource: context.accessSource, status: "dispatched",
+        }, run ? { type: "respond.dispatched", stageRunId, data: { employeeId: employee.id, messages: ids.length } } : undefined);
+        return ids;
+      });
+      if (!claimed) return { state: "held", reason: "in_flight" };
+      batch = candidates.filter((message) => claimed.includes(message.id));
     } catch (error) {
-      await release();
       if (error instanceof FactoryError && (error.code === "employee_busy" || error.code === "stage_already_active")) {
         return { state: "held", reason: "employee_busy" };
       }
       throw error;
     }
-    const result = await relay.send(employee.runtime_slot, {
-      type: "respond.dispatch", stageRunId, runId: run?.id ?? null, threadId: thread.id, employeeId: employee.id,
-      role: context.role, harness: context.harness, model: context.model, accessSource: context.accessSource,
-      repo: context.repo, branch: context.branch, card: context.card, threadDigest: context.threadDigest, prior: context.prior,
-      messages: batch.map(toRelayMessage),
-      budgets: { maxMinutes: FACTORY_LIMITS.respondMinutes, maxCostUsd: FACTORY_LIMITS.respondCostUsd },
-    }, { wake: true });
+    const ids = batch.map((message) => message.id);
+    const result = await relay.send(employee.runtime_slot, { ...base, messages: batch.map(toRelayMessage) }, { wake: true });
     if (result.status < 200 || result.status >= 300) {
       log(`respond.dispatch to ${employee.id} returned ${result.status}; messages stay pending`);
-      await store.updateStageRun(stageRunId, ["dispatched"], { status: "failed", failureCode: "dispatch_unreachable", finishedAt: now() });
-      await release();
+      await store.transaction(async (tx) => {
+        await tx.updateStageRun(stageRunId, ["dispatched"], { status: "failed", failureCode: "dispatch_unreachable", finishedAt: now() });
+        await tx.setAgentDelivery(ids, ["respond_queued"], "pending");
+      });
       return { state: "retry", code: "dispatch_unreachable" };
     }
     await countIntervention(run, batch);
-    return { state: "respond", stageRunId, messageIds: claimed };
+    return { state: "respond", stageRunId, messageIds: ids };
+  }
+
+  /**
+   * Return claimed batches whose respond step was lost: the step is still
+   * unfinished long after dispatch (failed here, freeing the employee), or it
+   * ended long ago without its batch being settled.
+   */
+  async function recoverRespondBatches(): Promise<number> {
+    if (!options.db) return 0;
+    const db = options.db;
+    const cutoff = now().getTime() - RESPOND_LOST_MS;
+    const threads = await db.selectFrom("factory_thread_messages").select("thread_id").distinct()
+      .where("agent_delivery", "=", "respond_queued").limit(SWEEP_THREADS).execute();
+    let recovered = 0;
+    for (const { thread_id: threadId } of threads) {
+      if (stopped) break;
+      try {
+        const released = await serialized(threadId, async () => {
+          const latest = await db.selectFrom("factory_stage_runs").selectAll().where("thread_id", "=", threadId).where("kind", "=", "respond")
+            .orderBy("created_at", "desc").limit(1).executeTakeFirst();
+          const live = latest && ACTIVE_STAGE_RUN_STATUSES.includes(latest.status as StageRunStatus);
+          const since = latest ? new Date((live ? latest.created_at : latest.finished_at ?? latest.created_at) as Date | string).getTime() : 0;
+          if (since > cutoff) return false;
+          const queued = await db.selectFrom("factory_thread_messages").select("id").where("thread_id", "=", threadId)
+            .where("agent_delivery", "=", "respond_queued").limit(FACTORY_LIMITS.undeliveredPerThread).execute();
+          await store.transaction(async (tx) => {
+            if (latest && live) {
+              await tx.updateStageRun(latest.id, [latest.status as StageRunStatus], { status: "failed", failureCode: "stalled", finishedAt: now() },
+                latest.run_id ? { type: "respond.failed", data: { code: "stalled" } } : undefined);
+            }
+            await tx.setAgentDelivery(queued.map((row) => row.id), ["respond_queued"], "pending");
+          });
+          log(`recovered a lost respond batch on ${threadId}`);
+          return true;
+        });
+        if (released) recovered += 1;
+      } catch (error) {
+        log("respond batch recovery failed", error);
+      }
+    }
+    return recovered;
   }
 
   async function deliver(threadId: string): Promise<DeliveryResult> {
@@ -183,6 +257,11 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
 
   async function sweepOnce(): Promise<number> {
     if (!options.db) return 0;
+    try {
+      await recoverRespondBatches();
+    } catch (error) {
+      log("respond batch recovery failed", error);
+    }
     const rows = await options.db.selectFrom("factory_thread_messages").select("thread_id").distinct()
       .where("agent_delivery", "=", "pending").limit(SWEEP_THREADS).execute();
     let delivered = 0;
