@@ -41,13 +41,13 @@ import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
 import { resolveSyncScope, syncScopeRegistryKey } from "./runtime-scope.js";
 import { finalizeStagedObject } from "./blob-publication.js";
+import { beginPaidHomeRestore } from "./paid-backup-restore-mode.js";
 import { HomeMirrorState } from "./home-mirror-state.js";
 import { HomeMirrorReconciliation } from "./home-mirror-reconciliation.js";
 import { awaitMirrorOperation } from "./home-mirror-abort.js";
 import { streamToBuffer } from "./home-mirror-body.js";
 import { MirrorPublicationChanged, publishMirrorManifest } from "./home-mirror-publication.js";
 import { createMirrorR2 } from "./home-mirror-r2.js";
-import { beginPaidHomeRestore } from "./paid-backup-restore-mode.js";
 
 const RECENT_WRITE_CAP = 50_000;
 const DEFAULT_MAX_PUSH_BYTES = 100 * 1024 * 1024;
@@ -446,7 +446,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     if (safeRelPath === SYNCIGNORE_PATH) parseOwnerSyncIgnore(body.toString("utf8"));
   }
 
-  async function pullFile(relPath: string, entry: ManifestEntry, restoringBackup = false): Promise<void> {
+  async function pullFile(relPath: string, entry: ManifestEntry, restoringBackup = false): Promise<true | void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
     if (entry.size > maxPushBytes) {
@@ -465,7 +465,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
         const localHash = await hashFileStream(absPath);
         expectedHash = localHash;
         if ((!restoringBackup || localHash === entry.hash)
-          && !await reconciliation.shouldPull(safeRelPath, localHash, entry)) return;
+          && !await reconciliation.shouldPull(safeRelPath, localHash, entry)) {
+          if (localHash === entry.hash) return true;
+          return;
+        }
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
@@ -505,7 +508,6 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       const current = await readLocalFileForPush(absPath, maxPushBytes);
       const currentHash = current.kind === "file" ? current.hash : null;
       if (currentHash !== expectedHash) {
-        if (restoringBackup) throw new Error("local file changed during backup restore");
         await localState.preserve(safeRelPath, currentHash ?? hashBuffer(Buffer.alloc(0)), entry.hash, buf);
         await unlink(tmpPath);
         return;
@@ -545,6 +547,25 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       throw err;
     }
     log.info(`pulled ${safeRelPath} (${buf.length}B)`);
+    return true;
+  }
+
+  async function pullInitialEntry(relPath: string, entry: ManifestEntry, restoringBackup: boolean): Promise<void> {
+    if (!entry.deleted) {
+      const applied = await pullFile(relPath, entry, restoringBackup);
+      if (restoringBackup && !applied) throw new Error("local file changed during backup restore");
+      return;
+    }
+
+    const path = normalizeRelativePath(config.userId, relPath);
+    if (await isLocalMissing(path)) return;
+    const local = await readLocalFileForPush(join(config.homeRoot, path), maxPushBytes);
+    if (local.kind !== "file") throw new Error("unsafe local backup deletion target");
+    // On the unrouted host the existing file is a boot default. Record its
+    // hash so normal guarded deletion still detects a concurrent edit.
+    await localState.remember(path, local.hash);
+    await pullDelete(path);
+    if (!await isLocalMissing(path)) throw new Error("local file changed during backup deletion");
   }
 
   async function initialPull(restoringBackup: boolean): Promise<void> {
@@ -555,8 +576,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     const remoteIgnore = files[SYNCIGNORE_PATH];
     if (remoteIgnore?.hash && (!remoteIgnore.deleted || restoringBackup)) {
       try {
-        if (remoteIgnore.deleted) await pullDelete(SYNCIGNORE_PATH, true);
-        else await pullFile(SYNCIGNORE_PATH, remoteIgnore, restoringBackup);
+        await pullInitialEntry(SYNCIGNORE_PATH, remoteIgnore, restoringBackup);
         await reloadUserIgnorePatterns();
         pulled++;
       } catch (err: unknown) {
@@ -568,8 +588,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (relPath === SYNCIGNORE_PATH) continue;
       if (!entry.hash || (entry.deleted && !restoringBackup) || ignored(relPath)) continue;
       try {
-        if (entry.deleted) await pullDelete(relPath, true);
-        else await pullFile(relPath, entry, restoringBackup);
+        await pullInitialEntry(relPath, entry, restoringBackup);
         pulled++;
       } catch (err: unknown) {
         failed++;
@@ -721,20 +740,16 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
   }
 
-  async function pullDelete(relPath: string, restoringBackup = false): Promise<void> {
+  async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
     try {
       const localStat = await lstat(absPath); // throws ENOENT if already gone
-      if (restoringBackup) {
-        if (!localStat.isFile()) throw new Error("unsafe local backup deletion target");
-        assertWithinResolvedHomeRoot(await realpath(absPath));
-      }
       if (localStat.isSymbolicLink()) {
         log.error(`refusing to delete symlink ${safeRelPath}`);
         return;
       }
-      if (!restoringBackup && localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
+      if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
         log.error("mirror reconciliation: delete_conflict_preserved");
         return;
       }

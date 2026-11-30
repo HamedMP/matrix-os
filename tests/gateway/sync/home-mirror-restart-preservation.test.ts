@@ -52,15 +52,24 @@ describe("home mirror restart preserves local boot state", () => {
     await make().start();
     expect(await readFile(join(root, ".matrix-version"), "utf8")).toBe(version);
   });
-  it("restores backed-up edits over fresh templates once and preserves owner edits on reboot", async () => {
+  it("restores backed-up edits and deletions over fresh templates once", async () => {
     const path = "system/soul.md";
-    const { r2, manifestDb } = await fixture(path, "backed-up owner soul");
+    const removed = "system/identity.md";
+    const { root: sourceRoot, make: makeSource, r2, manifestDb } = await fixture(path, "backed-up owner soul");
+    const source = makeSource();
+    await source.start();
+    await writeFile(join(sourceRoot, removed), "owner identity");
+    await source.pushLocalFile(removed);
+    await rm(join(sourceRoot, removed));
+    await source.pushLocalDelete(removed);
+    await source.stop();
     const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-"));
     roots.push(target);
     const root = join(target, "home");
     const marker = join(target, "paid-home-restored");
     ensureHome(root);
     expect(await readFile(join(root, path), "utf8")).not.toBe("backed-up owner soul");
+    expect(await readFile(join(root, removed), "utf8")).toContain("Identity");
     const make = () => {
       const mirror = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: marker,
         userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
@@ -71,6 +80,7 @@ describe("home mirror restart preserves local boot state", () => {
     const restore = make();
     await restore.start();
     expect(await readFile(join(root, path), "utf8")).toBe("backed-up owner soul");
+    await expect(readFile(join(root, removed))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(marker, "utf8")).toBe("");
     await restore.stop();
 
