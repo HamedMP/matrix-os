@@ -40,8 +40,8 @@ describe("createHttpControlTowerClient", () => {
     const summary = { kind: "role", id: "engineer", name: "Engineer", version: 3, valid: true, issues: [], origin: "owner", updatedAt: "2026-11-29T10:00:00.000Z" };
     const { calls, fetch } = recorder([json({ version: 3, summary }), json({ version: 4, summary: { ...summary, version: 4 } })]);
     const client = createHttpControlTowerClient({ gatewayUrl: GATEWAY, fetch });
-    await client.restore("role", "engineer", 1, 2).catch(() => undefined);
-    await client.restore("role", "engineer", 1).catch(() => undefined);
+    await expect(client.restore("role", "engineer", 1, 2)).resolves.toMatchObject({ version: 3 });
+    await expect(client.restore("role", "engineer", 1)).resolves.toMatchObject({ version: 4 });
     expect(calls[0]!.url).toBe(`${GATEWAY}/api/factory/roles/engineer/restore`);
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ version: 1, baseVersion: 2 });
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ version: 1 });
