@@ -38,7 +38,8 @@ export const LINEAR_INTAKE_COPY = {
 } as const;
 
 export type LinearIntakeStore = Pick<FactoryRepository,
-  "findActiveRunForTask" | "getRun" | "threadForRun" | "findThreadByLinearSession" | "findThreadsByLinearIssue" | "updateThreadLinks" | "markTriggerSeen">;
+  "findActiveRunForTask" | "getRun" | "threadForRun" | "findThreadByLinearSession" | "findThreadsByLinearIssue" | "updateThreadLinks" | "markTriggerSeen"
+  | "linearIssueTask" | "linkLinearIssue">;
 
 /** What intake hands `FactoryThreads.receiveMessage` (owner C), which stores it once per (channel, source id), applies member commands and routes the rest. */
 export type LinearInboundMessage = ReceiveMessageInput & { threadId: string; channel: "linear" };
@@ -157,10 +158,12 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       await reply(event, LINEAR_INTAKE_COPY.notMember, "not-member");
       return ok({ ignored: "not_a_member" });
     }
+    const issueId = event.payload.issue.id;
     const card = await deps.board.ensureLinkedCard({
       projectSlug: factory.projectSlug, organizationId: event.organizationId, issue: event.payload.issue,
-      assignee: factoryActor(factory.factoryId) as ActorRef,
+      assignee: factoryActor(factory.factoryId) as ActorRef, knownTaskId: await deps.store.linearIssueTask(event.organizationId, issueId),
     });
+    await deps.store.linkLinearIssue(event.organizationId, issueId, card.taskId);
     const refused = await claim(card.taskId);
     const run = await deps.store.findActiveRunForTask(card.taskId);
     if (!run && refused === "card_not_eligible") {
