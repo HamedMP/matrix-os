@@ -29,7 +29,7 @@ const MAX_IMPORT_CALL_BYTES = REFRESH_LIMITS.maxPageBytes + 32 * 1024;
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_CONNECTIONS = 256;
 
-export type BotIntegrationErrorCode = "unavailable" | "ambiguous" | "missing" | "invalid" | "denied" | "resync_required";
+export type BotIntegrationErrorCode = "unavailable" | "ambiguous" | "missing" | "invalid" | "denied" | "resync_required" | "conflict";
 
 /** effectUnknown is set only after a non-read service call enters transport. */
 export class BotIntegrationError extends Error {
@@ -113,6 +113,8 @@ function failureFor(status: number): BotIntegrationErrorCode {
   if (status === 409) return "ambiguous";
   if (status === 400 || status === 404) return "missing";
   if (status === 403 || status === 401) return "denied";
+  // The provider refused a conditional write: nothing changed.
+  if (status === 412) return "conflict";
   return "unavailable";
 }
 
@@ -158,6 +160,7 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
       return await parse(response, bounded);
     } catch (error: unknown) {
       // The route's allowlisted 400/401/403/404/409 refusals precede the service
+      // action; a 412 is the provider refusing a conditional write, so nothing changed.
       // action. Server failures or an unreadable success result are uncertain.
       if (error instanceof BotIntegrationError && error.code !== "unavailable") throw error;
       throw new BotIntegrationError("unavailable", mayHaveEffect);
