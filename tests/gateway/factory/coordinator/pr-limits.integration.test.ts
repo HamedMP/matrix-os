@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { approvedPrOpen } from "../../../../packages/gateway/src/factory/runner/stage-executor.js";
 import { IMPLEMENT_DONE, createCoordinatorFixture, lastDispatch, type CoordinatorFixture } from "./helpers.js";
-
 let fx: CoordinatorFixture;
 beforeEach(async () => {
   fx = await createCoordinatorFixture();
@@ -9,9 +8,7 @@ beforeEach(async () => {
   await fx.hire("emp_rex000001", "rex", ["reviewer"]);
 });
 afterEach(async () => { await fx.destroy(); });
-
 const BLOCKED = { ...IMPLEMENT_DONE, branch: "factory/run_x-big", headSha: "a".repeat(40), diff: { files: 80, additions: 4000, deletions: 0 }, pr: null, prBlocked: "pr_limits_exceeded" };
-
 async function overLimit() {
   await fx.card("task_big");
   await fx.coordinator.tick();
@@ -23,7 +20,6 @@ async function overLimit() {
   await fx.emit(implement.stageRunId, { kind: "finished", result: BLOCKED });
   return { run, implement };
 }
-
 describe("PR limits gate", () => {
   // Fault detected: an over-limit change moved on to review and the ship gate with no PR, and /approve did nothing.
   it("waits on an over-limit change, and /approve dispatches implement to open the PR from the pushed branch", async () => {
@@ -32,7 +28,6 @@ describe("PR limits gate", () => {
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", pr_number: null, branch: "factory/run_x-big" });
     await fx.coordinator.tick();
     expect(fx.relay.dispatches()).toHaveLength(1);
-
     const result = await fx.coordinator.applyCommand(run.id, "approve", { actor: "user:user_owner", member: true });
     expect(result.reply).toBe("Approved.");
     const open = lastDispatch(fx);
@@ -40,7 +35,6 @@ describe("PR limits gate", () => {
     expect(open).toMatchObject({ stageKind: "implement", branch: "factory/run_x-big", prNumber: null, prior: { kind: "pr_limits_approved", prLimitsApproved: true } });
     expect(approvedPrOpen(open)).toMatchObject({ summary: "Implemented" });
     expect((await fx.store.getRun(run.id))?.status).toBe("running");
-
     await fx.emit(open.stageRunId, { kind: "accepted" });
     await fx.emit(open.stageRunId, { kind: "pr_opened", prNumber: 77, prUrl: "https://github.com/HamedMP/matrix-os/pull/77", branch: "factory/run_x-big", headSha: "a".repeat(40) });
     await fx.emit(open.stageRunId, { kind: "finished", result: { ...IMPLEMENT_DONE, pr: { number: 77, opened: true } } });

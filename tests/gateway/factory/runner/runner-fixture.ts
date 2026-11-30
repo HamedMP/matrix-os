@@ -16,7 +16,6 @@ import {
 import { createFactoryRunner, type FactoryRunner, type FactoryRunnerOptions } from "../../../../packages/gateway/src/factory/runner/runner.js";
 import type { FactoryTabStatus, FactoryTerminalPort, FactoryTerminalStartInput } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
 import { createBareRemote } from "./git-fixture.js";
-
 export const ROLE = `---
 schema: matrix.role/v1
 id: engineer
@@ -27,13 +26,10 @@ output: commits
 ---
 Build the change.
 `;
-
 /** What the fake agent does after its tab starts: cwd is the absolute worktree, stageDir the stage folder. */
 export type FakeAgent = (ctx: { cwd: string; stageDir: string; done: () => Promise<{ accepted: boolean; problems: string[] }>; call: (path: string, body: unknown) => Promise<Response> }) => Promise<void>;
-
 /** The zellij session every fake stage tab runs in; each tab's pane id is its start number. */
 export const FAKE_SESSION = `matrix-w-${"0".repeat(32)}`;
-
 export interface RunnerFixture {
   runner: FactoryRunner;
   coordinatorEvents: Array<FactoryRelayMessageOf<"stage.event">>;
@@ -49,7 +45,6 @@ export interface RunnerFixture {
   restart(overrides?: Partial<FactoryRunnerOptions>): Promise<FactoryRunner>;
   destroy(): Promise<void>;
 }
-
 export async function createRunnerFixture(overrides: Partial<FactoryRunnerOptions> = {}): Promise<RunnerFixture> {
   const remote = await createBareRemote();
   const db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
@@ -67,7 +62,6 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
   let agent: FakeAgent = async () => undefined;
   let tick = 0;
   let runner!: FactoryRunner;
-
   const terminal: FactoryTerminalPort = {
     async start(input) {
       starts.push(input);
@@ -113,7 +107,6 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
       return null;
     },
   };
-
   const github: RunnerFixture["github"] = { calls: [], existingPull: null };
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     const href = String(url);
@@ -124,7 +117,6 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
     if (href.includes("/comments")) return Response.json({ id: 1 }, { status: 201 });
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
-
   const build = (extra: Partial<FactoryRunnerOptions> = {}) => createFactoryRunner({
     homePath: remote.home, slot: "ada", store, relay: relay.relay("ada"), terminal,
     git: createFactoryGit({ homePath: remote.home, remoteUrl: remote.remoteUrl }),
@@ -136,7 +128,6 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
   });
   runner = build();
   let unregister = relay.register("ada", createFactoryDeliverDispatcher({ role: "runner", handlers: runner.handlers() }));
-
   return {
     get runner() { return runner; },
     coordinatorEvents, starts, sent, github, remote, store, liveTabs,
@@ -157,7 +148,6 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
     },
   } as RunnerFixture;
 }
-
 export function dispatchMessage(overrides: Partial<FactoryRelayMessageOf<"stage.dispatch">> = {}): FactoryRelayMessageOf<"stage.dispatch"> {
   return {
     type: "stage.dispatch",
@@ -189,11 +179,9 @@ export function dispatchMessage(overrides: Partial<FactoryRelayMessageOf<"stage.
     ...overrides,
   };
 }
-
 export async function writeResult(stageDir: string, value: unknown): Promise<void> {
   await writeFile(join(stageDir, "result.json"), JSON.stringify(value));
 }
-
 export async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
