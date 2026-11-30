@@ -404,9 +404,14 @@ Today every computer of a handle gets `buildPlatformVerificationToken(handle)` a
 - **No integrations** on factory computers.
 - **Full-auto only here**: the runner refuses a full-auto command on any other provisioning class.
 
-## Local test mode (development only)
+## Local test mode (development and preview computers)
 
-So the loop can be tried before any app or factory computer exists: with `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` on a development gateway (`NODE_ENV !== "production"` and no `MATRIX_HANDLE` of a customer VPS), the coordinator may hire **local employees** that run the runner in-process on the same computer through an in-memory relay. GitHub uses `MATRIX_FACTORY_DEV_GITHUB_TOKEN` (a fine-grained token for one test repo) instead of the platform; Linear and Slack adapters are off unless their dev credentials are set. Local employees run harnesses in their normal interactive permission mode, never full-auto. The production gateway refuses the flag at startup.
+So the loop can be tried before any app or factory computer exists, the coordinator may hire **local employees** that run the runner in-process on the same computer through an in-memory relay.
+
+- **Where it runs**: a development gateway with `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` (`NODE_ENV !== "production"`, no `MATRIX_HANDLE`, no provisioning class), and disposable preview computers (`preview` and `private-preview` classes). On a preview computer it is **on by default**: the platform writes `MATRIX_PREVIEW_RUNTIME=true` into host.env only for those two classes, so no extra setting is needed; `MATRIX_FACTORY_LOCAL_EMPLOYEES=0` turns it off. A preview computer is the coordinator whatever its runtime slot. Customer and factory computers refuse the flag at startup, even with the preview marker.
+- **GitHub**: a development token instead of the platform: `MATRIX_FACTORY_DEV_GITHUB_TOKEN`, or the owner file `~/system/factory/dev-github-token` (0600, written atomically; a symlinked, group-readable, oversized or malformed file is ignored; a saved file wins over the environment). Control Tower shows the owner a setup notice in local mode while no token is set, to paste a fine-grained token for one test repo; it posts to `POST /api/factory/setup/dev-github-token` (owner only, local mode only, `bodyLimit` 4 KiB, `local_mode_refused` elsewhere). The token is used from the next mint without a restart, is never logged, and no route returns it; `/api/factory/status` reports only `localSetup.githubToken: boolean` to the owner.
+- **Harnesses**: local employees may run `claude` and `codex` before their live spike is recorded; the coordinator posts an "Unverified harness" note in the run thread when such a stage is dispatched. Factory computers still use only harnesses with a recorded passing spike.
+- Linear and Slack adapters are off unless their dev credentials are set. Local employees run harnesses in their normal interactive permission mode, never full-auto.
 
 ## Platform pieces
 
@@ -424,6 +429,7 @@ So the loop can be tried before any app or factory computer exists: with `MATRIX
 | Route | Where | Caller | Auth |
 | --- | --- | --- | --- |
 | `/api/factory/*` owner routes (factories, roles, employees, versions, hire, retire) | main gateway | owner | owner principal; 404 on non-primary computers |
+| `POST /api/factory/setup/dev-github-token` | main gateway, local test mode only | owner | owner principal; `local_mode_refused` outside local mode |
 | `/api/factory/*` member routes (runs, threads, messages, commands, questions, metrics) | main gateway | owner or project member | request principal + project access check (spec 2689) |
 | `/api/factory/events` (SSE or WS) | main gateway | owner or project member | same; WS on the query-token allowlist |
 | `POST /api/internal/factory/deliver` | any gateway | platform relay | signed envelope, window, nonce; message type allowed for this computer |

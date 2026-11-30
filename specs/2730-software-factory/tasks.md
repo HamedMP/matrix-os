@@ -74,7 +74,7 @@ Read `spec.md` and `plan.md` first. Ownership and interfaces are in `plan.md`; e
 ## I: Integrator
 
 - [ ] **I1 Wiring**: `server/factory-services.ts` (`registerFactoryServices`) called from `server.ts` and `owner-database.ts`; platform `registerPlatformFactory`, Linear and Slack routes in `main.ts`/`platform-startup.ts`; migration scopes registered; shutdown order.
-- [ ] **I2 Local test mode**: `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` refused when `NODE_ENV=production` or on a customer VPS; local employees joined by the in-memory relay; hire in Control Tower works locally; `MATRIX_FACTORY_DEV_GITHUB_TOKEN` path.
+- [ ] **I2 Local test mode**: `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` refused on customer and factory computers and on production development gateways; on by default on preview computers; local employees joined by the in-memory relay; hire in Control Tower works locally; `MATRIX_FACTORY_DEV_GITHUB_TOKEN` or the owner token file saved from the Control Tower setup notice; `claude`/`codex` run unverified with a run-thread note.
 - [ ] **I3 End to end** (`tests/gateway/factory/e2e/loop.integration.test.ts`): main and employee gateways with the in-memory relay, a fake harness and a local bare remote: card assigned → implement → PR (fake GitHub) → review round with one finding → fix → checks → ship gate → a member message causes rework → merge → `merged_clean`.
 - [ ] **I4 Gates**: `bun run typecheck`, `bun run check:patterns`, all factory test files, the 2699 suites, `npx react-doctor@latest shell` (and `packages/ui`/`desktop` as applicable), `bun run build:shell:production`. Fix what fails.
 - [ ] **I5 Docs**: `docs/dev/software-factory.md`: local test mode, operator setup (GitHub App, Linear app, Slack scopes, env), and the spec's prerequisites.
