@@ -318,4 +318,3 @@ describe("factory env", () => {
     }, quiet)).toMatchObject({ role: "runner", slot: "factory-ada-1a2b3c" });
   });
 });
-
