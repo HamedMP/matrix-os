@@ -51,7 +51,7 @@ export interface FactorySlackFixture {
   factorySlack: PlatformFactorySlack;
   api: ReturnType<typeof fakeApi>;
   forwardToOwner: ReturnType<typeof vi.fn>;
-  state: { actor: string | null; admin: boolean; member: boolean; mainComputer: string | null };
+  state: { actor: string | null; admin: boolean; member: boolean; ownerMember: boolean; mainComputer: string | null };
   linkSlackUser(slackUserId: string, actorId: string): Promise<void>;
   bindFactoryChannel(channel?: string, enabled?: boolean): Promise<void>;
   destroy(): Promise<void>;
@@ -67,13 +67,14 @@ export async function createFactorySlackFixture(): Promise<FactorySlackFixture> 
     encryptedBotToken: encryptSlackToken("xoxb-secret", config.tokenEncryptionKey, `${config.appId}:${TEAM}`),
   });
   const api = fakeApi();
-  const state = { actor: OWNER as string | null, admin: true, member: true, mainComputer: OWNER as string | null };
+  const state = { actor: OWNER as string | null, admin: true, member: true, ownerMember: true, mainComputer: OWNER as string | null };
   const forwardToOwner = vi.fn(async () => ({ status: 200 }));
   const factorySlack = await registerPlatformFactorySlack({
     db, config, slackRepository, api, startCleanup: false, now: () => clock, log: () => undefined,
     resolveActor: async () => state.actor,
     requireOrgAdmin: async () => state.admin,
-    isCurrentMember: async () => state.member,
+    // The channel owner's membership is tracked apart from the Slack sender's.
+    isCurrentMember: async ({ actorId }) => (actorId === OWNER ? state.ownerMember : state.member),
     authorizeFactoryChannel: async ({ actorId }) => ({ ownerId: actorId }),
     authenticateMainComputer: async () => (state.mainComputer ? { ownerId: state.mainComputer } : null),
     forwardToOwner,
