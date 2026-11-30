@@ -55,10 +55,8 @@ export function NameStep({ name, title, suggestions, onName, onTitle }: {
       <Input id="ct-hire-name" label="Name" value={name} maxLength={HIRE_NAME_MAX} autoComplete="off" placeholder={suggestions[0] ? `For example ${suggestions[0]}` : undefined}
         className="flex-1" onChange={(event) => onName(event.target.value)} />
     </div>
-    <label htmlFor="ct-hire-title" className="ct-section" style={{ gap: 6, fontSize: 13, color: "var(--ct-ink-2)" }}>Title (optional)
-      <input id="ct-hire-title" className="ct-field" value={title} maxLength={HIRE_TITLE_MAX} autoComplete="off" placeholder="For example Senior engineer"
-        onChange={(event) => onTitle(event.target.value)} />
-    </label>
+    <Input id="ct-hire-title" label="Title (optional)" value={title} maxLength={HIRE_TITLE_MAX} autoComplete="off" placeholder="For example Senior engineer"
+      onChange={(event) => onTitle(event.target.value)} />
     {suggestions.length ? <div className="ct-section" style={{ gap: 8 }}>
       <span className="ct-section__label">Suggestions</span>
       <div className="ct-suggest">

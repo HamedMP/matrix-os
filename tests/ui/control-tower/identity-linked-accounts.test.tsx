@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ControlTower } from "../../../packages/ui/src/control-tower/ControlTower";
 import { EmployeeAvatar } from "../../../packages/ui/src/control-tower/primitives";
+import { NameStep } from "../../../packages/ui/src/control-tower/hire/HireSteps";
 import { ControlTowerRequestError } from "../../../packages/ui/src/control-tower/client";
 import { createFixtureControlTowerClient } from "../../../packages/ui/src/control-tower/fixture-client";
 import { fixtureEmployee, fixtureLinkedAccounts } from "../../../packages/ui/src/control-tower/fixture-data";
@@ -228,6 +229,25 @@ describe("Linked accounts panel", () => {
     expect(within(within(people).getByRole("article", { name: "Nima" })).getByText("Steers from Control Tower, Chat and Slack")).toBeTruthy();
   });
 
+  // Fault detected: a status read that started before a save finished afterwards and showed the old link again.
+  it("keeps a saved link when an older status read finishes after the save", async () => {
+    const client = createFixtureControlTowerClient();
+    render(<ControlTower client={client} />);
+    const people = await openPanel();
+    const stale = await client.getLinkedAccounts();
+    let finish: (value: typeof stale) => void = () => {};
+    vi.spyOn(client, "getLinkedAccounts").mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    fireEvent.focus(window);
+    await waitFor(() => expect(client.getLinkedAccounts).toHaveBeenCalled());
+    const nima = within(people).getByRole("article", { name: "Nima" });
+    fireEvent.change(within(nima).getByLabelText("GitHub username for Nima"), { target: { value: "nima-n" } });
+    fireEvent.click(within(nima).getByRole("button", { name: "Link Nima's GitHub" }));
+    expect(await within(nima).findByText("Can write")).toBeTruthy();
+    finish(stale);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(within(within(people).getByRole("article", { name: "Nima" })).getByText("Can write")).toBeTruthy();
+  });
+
   // Fault detected: a member could change another person's links or pick Linear users.
   it("lets a member fix only their own links", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ role: "member" })} />);
@@ -250,6 +270,24 @@ describe("Linked accounts panel", () => {
     fireEvent.change(within(nima).getByLabelText("GitHub username for Nima"), { target: { value: "HamedMP" } });
     fireEvent.click(within(nima).getByRole("button", { name: "Link Nima's GitHub" }));
     expect((await within(nima).findByRole("alert")).textContent).toBe("That account is already linked to another person.");
+  });
+});
+
+describe("shared text fields", () => {
+  // Fault detected: new text fields were native inputs, so shared Input style and error fixes never reached them.
+  it("renders identity, link and hire title fields with the shared Input", async () => {
+    render(<ControlTower client={createFixtureControlTowerClient()} />);
+    const profile = await openProfile("Ada");
+    fireEvent.click(within(profile).getByRole("button", { name: "Edit identity" }));
+    expect(within(profile).getByLabelText("Name").classList.contains("matrix-input")).toBe(true);
+    expect(within(profile).getByLabelText("Title").classList.contains("matrix-input")).toBe(true);
+    cleanup();
+    render(<ControlTower client={createFixtureControlTowerClient()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Linked accounts" }));
+    expect((await screen.findByLabelText("GitHub username for Nima")).classList.contains("matrix-input")).toBe(true);
+    cleanup();
+    render(<NameStep name="" title="" suggestions={[]} onName={() => {}} onTitle={() => {}} />);
+    expect(screen.getByLabelText("Title (optional)").classList.contains("matrix-input")).toBe(true);
   });
 });
 
