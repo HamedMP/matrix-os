@@ -57,10 +57,11 @@ function recordBefore(input: ReviewRoundInput): ReviewLoopRecord {
 const SEVERITY: Record<ParsedFinding["severity"], FindingsResult["findings"][number]["severity"]> = {
   high: "blocking", medium: "important", low: "nit",
 };
+const RANK: Record<ParsedFinding["severity"], number> = { high: 0, medium: 1, low: 2 };
 
-/** Findings as the stage result, trimmed to stay under the 32 KiB result limit. */
+/** Findings as the stage result, blocking first, trimmed (lowest priority first) to stay under the 32 KiB result limit. */
 export function findingsResult(round: number, summary: string, findings: readonly ParsedFinding[]): FindingsResult {
-  const mapped = findings.slice(0, 100).map((finding) => ({
+  const mapped = [...findings].sort((a, b) => RANK[a.severity] - RANK[b.severity]).slice(0, 100).map((finding) => ({
     severity: SEVERITY[finding.severity],
     title: finding.summary.slice(0, 200),
     file: finding.file.slice(0, 300),
@@ -73,7 +74,7 @@ export function findingsResult(round: number, summary: string, findings: readonl
     for (const finding of result.findings) finding.body = finding.body.slice(0, budget);
     budget = budget >= 300 ? Math.floor(budget / 2) : 0;
   }
-  // Long paths and titles alone can pass the limit: drop findings from the end until the result fits.
+  // Long paths and titles alone can pass the limit: drop the lowest-priority findings (the end) until it fits.
   while (utf8Bytes(JSON.stringify(result)) > FACTORY_LIMITS.resultBytes - 512 && result.findings.length > 0) result.findings.pop();
   return result;
 }
