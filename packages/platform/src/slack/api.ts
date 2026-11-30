@@ -103,6 +103,7 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
     async conversationInfo(input) {
       const channelId = SlackChannelIdSchema.parse(input.channelId);
       const result = z.object({ channel: z.object({ is_ext_shared: z.boolean().optional(), is_pending_ext_shared: z.boolean().optional(),
+        is_shared: z.boolean().optional(), is_org_shared: z.boolean().optional(),
         is_channel: z.boolean().optional(), is_group: z.boolean().optional(), is_im: z.boolean().optional(), is_mpim: z.boolean().optional(),
         is_archived: z.boolean().optional(),
         is_member: z.boolean().optional(), pending_connected_team_ids: z.array(z.string().max(64)).max(100).optional() }).passthrough() }).passthrough()
@@ -115,6 +116,7 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
       const canAccess = sameChannel && (channelId.startsWith("D") || (result.channel.is_member === true && result.channel.is_ext_shared === false));
       const workspaceChannel = canAccess && !isExternalShared && result.channel.is_archived === false
         && (result.channel.is_channel === true || result.channel.is_group === true)
+        && result.channel.is_shared !== true && result.channel.is_org_shared !== true
         && result.channel.is_im !== true && result.channel.is_mpim !== true
         ? SlackWorkspaceChannelSchema.safeParse(identity).data : undefined;
       return { isExternalShared, canAccess, ...(sameChannel && metadata.success ? { channelMetadata: metadata.data } : {}),

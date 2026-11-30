@@ -17,15 +17,29 @@ export const SlackRuleDefinitionSchema = z.object({
     focus: canonicalBoundedText(1000, 4000),
     language: z.string().min(2).max(64).regex(/^[\p{L}][\p{L} -]*$/u),
 }).strict();
+export const SlackWorkspaceRuleDefinitionSchema = SlackRuleDefinitionSchema.extend({
+    cadence: z.strictObject({ kind: z.literal("immediate") }),
+});
 const id = z.string().regex(/^srule_[a-f0-9]{32}$/);
+export const SlackWorkspaceRuleIdSchema = z.string().regex(/^swrule_[a-f0-9]{32}$/);
+const anyRuleId = z.union([id, SlackWorkspaceRuleIdSchema]);
 const sourceId = z.string().regex(/^slack_enrolled_[a-f0-9]{32}$/);
 export const SlackRuleDraftIdSchema = z.string().regex(/^[a-f0-9]{12}$/);
 export const SLACK_RULE_DRAFT_HEADER = "Slack summary rule draft.\n";
 export const SLACK_RULE_DRAFT_TTL_MINUTES = 15;
+const verifiedChannels = z.array(z.strictObject({
+    id: z.string().regex(/^[CG][A-Z0-9]{2,63}$/),
+    name: z.string().min(1).max(80).regex(/^[^\s\p{C}#<>&]+$/u),
+})).max(12);
+export const SlackWorkspaceRuleSelectionSchema = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("all_eligible"), exclude: verifiedChannels }),
+    z.strictObject({ kind: z.literal("selected"), channels: verifiedChannels.min(1) }),
+]);
 export const SlackRuleDraftPreviewSchema = z.strictObject({
     draftId: SlackRuleDraftIdSchema,
     operation: z.enum(["create", "update"]),
     source: z.string().min(1).max(81),
+    workspaceScope: SlackWorkspaceRuleSelectionSchema.optional(),
     stateAfterSave: z.enum(["active", "paused"]),
     definition: SlackRuleDefinitionSchema,
     destination: z.literal("This private Matrix Chat"),
@@ -44,7 +58,7 @@ const workspaceSelection = z.discriminatedUnion("kind", [
 ]);
 export const SlackRuleOperationSchema = z.discriminatedUnion("operation", [
     z.object({ operation: z.literal("list") }).strict(),
-    z.object({ operation: z.literal("get"), ruleId: id }).strict(),
+    z.object({ operation: z.literal("get"), ruleId: anyRuleId }).strict(),
     z.object({ operation: z.literal("create"), sourceId, definition: SlackRuleDefinitionSchema, ownerInstruction: instruction }).strict(),
     z.object({ operation: z.literal("update"), ruleId: id, baseRevision: revision, definition: SlackRuleDefinitionSchema, ownerInstruction: instruction }).strict(),
     z.object({
@@ -55,13 +69,18 @@ export const SlackRuleOperationSchema = z.discriminatedUnion("operation", [
         operation: z.literal("preview_workspace_scope"),
         teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/).optional(),
         selection: workspaceSelection,
+        definition: SlackWorkspaceRuleDefinitionSchema.optional(),
+        ruleId: SlackWorkspaceRuleIdSchema.optional(),
+        baseRevision: revision.optional(),
         ownerInstruction: instruction,
-    }),
+    }).refine(value => (value.ruleId === undefined) === (value.baseRevision === undefined) && (!value.ruleId || !!value.definition),
+        "Supply both edit fields with a complete workspace definition"),
     z.strictObject({ operation: z.literal("confirm"), draftId: SlackRuleDraftIdSchema, ownerInstruction: instruction }),
     z.strictObject({ operation: z.literal("cancel_draft"), draftId: SlackRuleDraftIdSchema, ownerInstruction: instruction }),
-    ...(["pause", "resume", "delete"] as const).map(operation => z.object({ operation: z.literal(operation), ruleId: id, baseRevision: revision, ownerInstruction: instruction }).strict()),
+    ...(["pause", "resume", "delete"] as const).map(operation => z.object({ operation: z.literal(operation), ruleId: anyRuleId, baseRevision: revision, ownerInstruction: instruction }).strict()),
 ]);
 export type SlackRuleDefinition = z.infer<typeof SlackRuleDefinitionSchema>;
+export type SlackWorkspaceRuleSelection = z.infer<typeof SlackWorkspaceRuleSelectionSchema>;
 export type SlackRuleOperation = z.infer<typeof SlackRuleOperationSchema>;
 
 export const SLACK_RULE_PILOT_LIMITS={currentRulesPerBotEnrollment:1,retainedEnrollmentsPerBot:16,summariesPerUtcDay:25,pending:100,concurrent:1,batchSources:32,groupingScope:"thread"} as const;

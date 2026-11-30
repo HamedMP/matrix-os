@@ -1,6 +1,6 @@
 import {
   SLACK_RULE_DRAFT_HEADER, SLACK_RULE_DRAFT_TTL_MINUTES, SlackRuleDefinitionSchema, SlackRuleDraftPreviewSchema,
-  slackRuleDraftReply, type CanonicalChatMessage,
+  SlackWorkspaceRuleSelectionSchema, slackRuleDraftReply, type CanonicalChatMessage,
 } from "@matrix-os/contracts";
 import { SlackChannelMetadataSchema } from "@matrix-os/contracts/slack-bridge";
 import { z } from "zod/v4";
@@ -16,11 +16,12 @@ const operationLabels = {
 const receiptHeader = /^Slack summary rule (create|update|pause|resume|delete) committed\.(?:\r?\n|$)/;
 const receiptSchema = z.object({
   ...SlackRuleDefinitionSchema.shape,
-  ruleId: z.string().regex(/^srule_[a-f0-9]{32}$/),
+  ruleId: z.string().regex(/^(?:srule|swrule)_[a-f0-9]{32}$/),
   revision: z.number().int().positive(),
   state: z.enum(["active", "paused", "deleted"]),
   source: z.string().max(81),
-  channelId: SlackChannelMetadataSchema.shape.id,
+  channelId: SlackChannelMetadataSchema.shape.id.optional(),
+  workspaceScope: SlackWorkspaceRuleSelectionSchema.optional(),
   destination: z.literal("This private Matrix Chat"),
   enabledAfter: z.iso.datetime(),
 });
@@ -36,6 +37,11 @@ function readableDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
   return [minutes ? `${minutes} min` : "", rest ? `${rest} sec` : ""].filter(Boolean).join(" ");
+}
+
+function readableWorkspaceScope(scope: z.infer<typeof SlackWorkspaceRuleSelectionSchema>) {
+  const channels = (scope.kind === "selected" ? scope.channels : scope.exclude).map(channel => "#" + channel.name).join(", ");
+  return scope.kind === "selected" ? channels : "all eligible channels" + (channels ? " except " + channels : "");
 }
 
 /** Only the committed system receipt in the same Chat proves a change. */
@@ -64,28 +70,29 @@ function slackRuleNotice(content: string): SlackRuleNotice | undefined {
   if (!parsed.success) return unavailable;
 
   const operation = header![1] as keyof typeof operationLabels;
-  const { state, source, channelId, language, trigger, cadence } = parsed.data;
+  const { state, source, channelId, language, trigger, cadence, workspaceScope } = parsed.data;
   const expectedState = operation === "pause" ? "paused" : operation === "delete" ? "deleted" : "active";
   if (operation === "update" ? state === "deleted" : state !== expectedState) return unavailable;
 
   const namedChannel = source.startsWith("#") && SlackChannelMetadataSchema.shape.name.safeParse(source.slice(1)).success;
-  if (!namedChannel && source !== channelId) return unavailable;
-  const channel = namedChannel ? source : "the enrolled Slack channel";
+  if (workspaceScope ? !/^T[A-Z0-9]{2,63}$/.test(source) : !channelId || !namedChannel && source !== channelId) return unavailable;
+  const channel = workspaceScope ? "this Slack workspace" : namedChannel ? source : "the enrolled Slack channel";
   const when = trigger === "new_message" ? "Every new message, with or without an @mention." : "Messages that mention you.";
   const timing = cadence.kind === "immediate" ? "right away"
     : `after grouping messages in the same thread for ${readableDuration(cadence.seconds)}`;
-  const detail = state === "active" ? `${when} ${language} summaries go to this private Chat ${timing}.`
+  const scope = workspaceScope ? "Channels covered: " + readableWorkspaceScope(workspaceScope) + ". " : "";
+  const detail = state === "active" ? `${scope}${when} ${language} summaries go to this private Chat ${timing}.`
     : operation === "update" ? "Rule is paused." : undefined;
-  return { title: `Slack summary rule ${operationLabels[operation]} for ${channel}.`, detail };
+  return { title: `Slack summary rule ${operationLabels[operation]} for ${channel}.`, detail, ...(workspaceScope ? { plainText: true as const } : {}) };
 }
 
 function slackRuleDraftNotice(payload: unknown): SlackRuleNotice {
   const parsed = SlackRuleDraftPreviewSchema.safeParse(payload);
   if (!parsed.success) return unavailable;
-  const { draftId, operation, source, stateAfterSave, definition } = parsed.data;
+  const { draftId, operation, source, stateAfterSave, definition, workspaceScope } = parsed.data;
   const namedChannel = source.startsWith("#") && SlackChannelMetadataSchema.shape.name.safeParse(source.slice(1)).success;
-  if (!namedChannel && !SlackChannelMetadataSchema.shape.id.safeParse(source).success) return unavailable;
-  const channel = namedChannel ? source : "the enrolled Slack channel";
+  if (workspaceScope ? !/^T[A-Z0-9]{2,63}$/.test(source) : !namedChannel && !SlackChannelMetadataSchema.shape.id.safeParse(source).success) return unavailable;
+  const channel = workspaceScope ? "this Slack workspace" : namedChannel ? source : "the enrolled Slack channel";
   const { trigger, cadence, language, focus } = definition;
   const when = trigger === "new_message" ? "Every new message, with or without an @mention." : "Messages that mention you.";
   const timing = cadence.kind === "immediate" ? "As messages arrive." : `Group by thread for ${readableDuration(cadence.seconds)}.`;
@@ -93,6 +100,7 @@ function slackRuleDraftNotice(payload: unknown): SlackRuleNotice {
     title: `Review Slack summary rule${operation === "update" ? " changes" : ""} for ${channel}`,
     plainText: true,
     detail: [
+      ...(workspaceScope ? [`Slack workspace ${source}.`, "Channels covered: " + readableWorkspaceScope(workspaceScope) + "."] : []),
       `${when} ${timing}`,
       `${language} summaries only in this private Chat. Focus: ${JSON.stringify(focus)}.`,
       ...(stateAfterSave === "paused" ? ["This rule will remain paused."] : []),
