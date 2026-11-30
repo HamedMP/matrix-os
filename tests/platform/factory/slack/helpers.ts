@@ -14,6 +14,7 @@ export const config = {
   tokenEncryptionKey: Buffer.alloc(32, 7).toString("base64"), publicBaseUrl: "https://app.matrix-os.com",
 };
 export const ORG = "org_finna";
+export const AVATAR_ORIGIN = "https://api.matrix-os.com";
 export const TEAM = "T0FINNA001";
 export const BOT = "U0BOT00001";
 export const FACTORY_CHANNEL = "C0FACTORY1";
@@ -70,7 +71,7 @@ export async function createFactorySlackFixture(): Promise<FactorySlackFixture> 
   const state = { actor: OWNER as string | null, admin: true, member: true, ownerMember: true, mainComputer: OWNER as string | null };
   const forwardToOwner = vi.fn(async () => ({ status: 200 }));
   const factorySlack = await registerPlatformFactorySlack({
-    db, config, slackRepository, api, startCleanup: false, now: () => clock, log: () => undefined,
+    db, config, slackRepository, api, startCleanup: false, avatarOrigin: AVATAR_ORIGIN, now: () => clock, log: () => undefined,
     resolveActor: async () => state.actor,
     requireOrgAdmin: async () => state.admin,
     // The channel owner's membership is tracked apart from the Slack sender's.
