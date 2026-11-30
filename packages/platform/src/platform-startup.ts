@@ -680,7 +680,9 @@ async function startPlatformServerWithCleanup(
     const pipedream = gmail?.client;
     deletionPipedream = legacyPipedream;
     deletionNativeGmail = gmail?.cleanup;
-    coreConnectedAppDeps = legacyPipedream && { db: trustedPlatformDb, pipedream: legacyPipedream };
+    if (legacyPipedream) {
+      coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    }
     const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
       ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;
     const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
