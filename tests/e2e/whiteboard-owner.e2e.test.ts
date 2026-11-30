@@ -122,6 +122,7 @@ it("recovers an offline screenshot from device storage and round-trips it throug
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     let gatewayCanSave = false;
     let sharedBoardId: string | undefined;
+    const recentBridgeActions: string[] = [];
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -144,6 +145,8 @@ it("recovers an offline screenshot from device storage and round-trips it throug
         return asset ? route.fulfill({ json: { dataUrl: asset.data_url } }) : route.fulfill({ status: 404 });
       }
       if (url.pathname === "/api/bridge/query") {
+        if (recentBridgeActions.length === 12) recentBridgeActions.shift();
+        recentBridgeActions.push(JSON.parse(route.request().postData() ?? "{}").action);
         const request = prepareAppBridgeFetch("whiteboard", url.pathname, {
           method: route.request().method(), body: route.request().postData(),
         });
@@ -222,10 +225,16 @@ it("recovers an offline screenshot from device storage and round-trips it throug
     await page.mouse.up();
     await expect.poll(async () => (await engine.findOne("whiteboard", "scenes", board.id as string))?.doc)
       .toMatchObject({ elements: expect.arrayContaining([expect.objectContaining({ type: "rectangle" })]) });
+    await frame.getByText("Saved", { exact: true }).waitFor();
 
     await frame.getByRole("button", { name: "New board", exact: true }).click();
-    await frame.getByRole("button", { name: "Untitled board", exact: true }).waitFor();
-    await page.reload();
+    try {
+      await frame.getByRole("button", { name: "Untitled board", exact: true }).waitFor();
+    } catch (cause) {
+      console.warn("Whiteboard fixture board switch", await frame.locator(".wb-studio__bar, .wb-studio__error").allTextContents(), recentBridgeActions);
+      throw cause;
+    }
+    await page.goto(origin + "/host?reopen=1", { waitUntil: "domcontentloaded" });
     await frame.getByRole("button", { name: "Untitled board", exact: true }).click();
     await frame.getByRole("button", { name: "Imported sketches", exact: true }).click();
 
