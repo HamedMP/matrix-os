@@ -82,6 +82,13 @@ describe("factory Slack ingress", () => {
     expect(fx.forwardToOwner.mock.calls[0]![0].message.payload.actorId).toBeNull();
   });
 
+  // Fault detected: a factory channel kept relaying to an owner who had left the organization.
+  it("stops forwarding a factory channel to an owner who left the organization", async () => {
+    fx.state.ownerMember = false;
+    expect((await post(envelope(mention(FACTORY_CHANNEL)))).status).toBe(200);
+    expect(fx.forwardToOwner).not.toHaveBeenCalled();
+  });
+
   it("drops bot, subtype, own-bot and bot-mentioning message events without forwarding", async () => {
     const base = { type: "message", user: NIMA_SLACK, channel: FACTORY_CHANNEL, text: "hello", ts: "1712345681.000300" };
     const events = [

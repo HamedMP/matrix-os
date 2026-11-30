@@ -69,6 +69,15 @@ describe("factory Slack publish", () => {
     expect(fx.api.postMessage).not.toHaveBeenCalled();
   });
 
+  // Fault detected: a former organization member's computer kept posting and reacting through the bot.
+  it("refuses posts and reactions once the channel owner left the organization", async () => {
+    fx.state.ownerMember = false;
+    expect((await publish({})).status).toBe(403);
+    expect((await json("/internal/factory/slack/react", { channel: FACTORY_CHANNEL, ts: "1712345678.000100", emoji: "eyes" })).status).toBe(403);
+    expect(fx.api.postMessage).not.toHaveBeenCalled();
+    expect(fx.api.addReaction).not.toHaveBeenCalled();
+  });
+
   it("refuses text over 4 KiB and unknown fields", async () => {
     expect((await publish({ text: "x".repeat(4 * 1024 + 1) })).status).toBe(422);
     expect((await publish({ unfurl: true })).status).toBe(422);
