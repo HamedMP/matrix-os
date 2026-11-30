@@ -23,7 +23,8 @@ import { createFactoryUnavailableResponder, parsePlatformFactoryConfig, type Pla
 import { getFactoryMachineById } from "./database.js";
 import { createFactoryMachineDelivery, type FactoryMachineDelivery } from "./delivery.js";
 import { createFactoryGithubTokenMinter, createFactoryGithubTokenRoutes } from "./github-token.js";
-import { createGithubPermissionResolver } from "./github-permissions.js";
+import { createGithubPermissionResolver, type GithubPermissionResolver } from "./github-permissions.js";
+import { createFactoryEmployeeAvatarRoutes, factoryAvatarPublicOrigin } from "./employee-avatars.js";
 import { createFactoryGithubWebhookRoutes } from "./github-webhook.js";
 import {
   createFactoryMachineEnqueuer, createFactoryOwnerAuthenticator, createFactoryProvisioningRoutes, type FactoryOwnerAuthenticator,
@@ -59,6 +60,10 @@ export interface PlatformFactory {
   /** Who may use the factory: nobody until it is installed, then the `software-factory` flag (or the dev fallback list without a flags key). */
   access: FactoryAccess;
   links: FactoryGithubRepoLinkStore;
+  /** Repo permission lookups through the GitHub App (null without GitHub config). */
+  githubPermissions: GithubPermissionResolver | null;
+  /** Public origin of employee avatar URLs (Slack `icon_url` must be on it). */
+  avatarOrigin: string;
   /** Seeds `MATRIX_FACTORY_GITHUB_SOURCES` links and learns the bot login. Never throws. */
   start(): Promise<void>;
   shutdown(): void;
@@ -76,6 +81,7 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
   const flagAccess = deps.access ?? createFactoryAccess({ flags: deps.flags, fallbackOwners: config.fallbackOwners, log });
   const access: FactoryAccess = installed ? flagAccess : { allowed: async () => false };
   const links = createFactoryGithubRepoLinkStore(deps.db, { env: deps.env });
+  const avatarOrigin = factoryAvatarPublicOrigin(deps.env);
   const authenticate = deps.authenticate ?? createFactoryOwnerAuthenticator({
     db: deps.db, clerkAuth: deps.clerkAuth, platformJwtSecret: deps.platformJwtSecret,
     legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled,
@@ -102,10 +108,16 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
     const accessRoutes = createFactoryAccessRoutes({ db: deps.db, platformSecret: config.relay.platformSecret, access });
     cleanups.push(() => accessRoutes.limiter.clear());
     app.route("/", accessRoutes.app);
+    const avatarRoutes = createFactoryEmployeeAvatarRoutes({ db: deps.db, platformSecret: config.relay.platformSecret, publicOrigin: avatarOrigin, log });
+    cleanups.push(() => avatarRoutes.limiter.clear());
+    app.route("/", avatarRoutes.app);
   } else {
-    unavailable(app, "relay", [PLATFORM_FACTORY_PATHS.relay, PLATFORM_FACTORY_PATHS.coordinatorSecrets, PLATFORM_FACTORY_PATHS.access]);
+    unavailable(app, "relay", [
+      PLATFORM_FACTORY_PATHS.relay, PLATFORM_FACTORY_PATHS.coordinatorSecrets, PLATFORM_FACTORY_PATHS.access, PLATFORM_FACTORY_PATHS.employeeAvatar,
+    ]);
   }
 
+  let githubPermissions: GithubPermissionResolver | null = null;
   if (config.relay && config.github && githubApp && delivery) {
     const minter = createFactoryGithubTokenMinter({ config: config.github, ...(deps.githubFetch ? { fetchImpl: deps.githubFetch } : {}) });
     cleanups.push(() => minter.clear());
@@ -116,6 +128,7 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
       minter, botLogin: () => githubApp.currentBotLogin(), ...(deps.githubFetch ? { fetchImpl: deps.githubFetch } : {}),
     });
     cleanups.push(() => permissions.clear());
+    githubPermissions = permissions;
     app.route("/", createFactoryGithubWebhookRoutes({ db: deps.db, webhookSecret: config.github.webhookSecret, sources: links, delivery, permissions }));
     app.route("/", createFactoryGithubRepoRoutes({
       authenticate, access, github: githubApp, links, appOrigin: appOrigin(deps.env), log, revokeRepoTokens: (repo) => minter.revokeRepo(repo),
@@ -145,6 +158,8 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
     delivery,
     access,
     links,
+    githubPermissions,
+    avatarOrigin,
     async start() {
       if (!config.github || !githubApp) return;
       try {
