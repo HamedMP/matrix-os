@@ -8,7 +8,8 @@
  * Lookups are cached per workspace and email (bounded LRU, 10 min TTL; Linear
  * failures are not cached), run at most four at a time, and one listing makes
  * at most `LINEAR_PEOPLE_LOOKUPS_PER_LISTING` uncached calls: the rest answer
- * `unknown` until a later load fills the cache. A listing answers within
+ * `unknown` until a later load fills the cache. A listing resolves one access
+ * token for all its lookups (at most one refresh). A listing answers within
  * `LINEAR_PEOPLE_LISTING_DEADLINE_MS` (under the gateway's 10 s request
  * timeout): lookups still running then answer `unknown` and only fill the cache.
  * The owner's manual lookup (token refresh plus user query) answers within
@@ -73,11 +74,11 @@ export function createLinearPeople(options: {
     return entry;
   }
 
-  async function find(installation: LinearInstallationRow, email: string): Promise<Found> {
+  async function find(organizationId: string, token: () => Promise<string>, email: string): Promise<Found> {
     if (!options.api.userForEmail) throw new Error("LinearUserLookupUnavailable");
-    const accessToken = await options.tokens.accessToken(installation);
+    const accessToken = await token();
     const user = await options.api.userForEmail({ accessToken, email });
-    cache.set(`${installation.organization_id}:${email}`, { user, expiresAt: now() + LINEAR_PEOPLE_CACHE_TTL_MS });
+    cache.set(`${organizationId}:${email}`, { user, expiresAt: now() + LINEAR_PEOPLE_CACHE_TTL_MS });
     while (cache.size > LINEAR_PEOPLE_CACHE_MAX) cache.delete(cache.keys().next().value!);
     return user;
   }
@@ -105,6 +106,10 @@ export function createLinearPeople(options: {
         else result.set(person.actorId, { status: "unknown", displayName: null });
       }
       if (pending.length === 0) return result;
+      // One token per listing: the installation row is read once, so after a refresh it still holds the old
+      // tokens, and asking the token source again would refresh again with a rotated-away refresh token.
+      let token: Promise<string> | undefined;
+      const listingToken = () => (token ??= options.tokens.accessToken(installation));
       // Past the deadline workers take no new lookups and leave the returned map alone;
       // a lookup already running still finishes and fills the cache.
       let expired = false;
@@ -114,7 +119,7 @@ export function createLinearPeople(options: {
           const item = pending[next++]!;
           let status: LinearPersonStatus;
           try {
-            const user = await find(installation, item.email);
+            const user = await find(installation.organization_id, listingToken, item.email);
             status = user ? { status: "matched", displayName: user.name } : { status: "not_matched", displayName: null };
           } catch (error) {
             log(`linked account lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
@@ -151,7 +156,7 @@ export function createLinearPeople(options: {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<typeof lookupTimedOut>((resolve) => { timer = setTimeout(() => resolve(lookupTimedOut), lookupDeadlineMs); });
       // A lookup still running at the deadline keeps going and fills the cache for the owner's retry.
-      const running = find(installation, email);
+      const running = find(installation.organization_id, () => options.tokens.accessToken(installation), email);
       try {
         const user = await Promise.race([running, deadline]);
         if (user === lookupTimedOut) {
