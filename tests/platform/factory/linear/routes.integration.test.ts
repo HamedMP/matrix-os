@@ -251,6 +251,46 @@ describe("Linear webhook", () => {
     expect(accepted).toEqual(["session:sess-0001:created"]);
   });
 
+  it("applies a revocation signed after the install even when a token refresh landed in between", async () => {
+    clock += 10_000;
+    const signedAt = clock;
+    clock += 5_000;
+    const before = await db.selectFrom("factory_linear_installations").selectAll().executeTakeFirstOrThrow();
+    // A refresh finishing after the revocation was signed must not make the revocation look stale.
+    expect(await linear.repository.replaceTokens(ORG, before.encrypted_access_token, { access: "sealed-refreshed", refresh: null, expiresAt: null })).toBe(true);
+    expect((await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: signedAt })).status).toBe(200);
+    const row = await db.selectFrom("factory_linear_installations").selectAll().executeTakeFirstOrThrow();
+    expect(row.state).toBe("revoked");
+  });
+
+  it("finishes an accepted event during shutdown instead of dropping it", async () => {
+    let firstAttempt!: (status: number) => void;
+    let attempts = 0;
+    relayStatus = () => (++attempts === 1 ? new Promise<number>((resolve) => { firstAttempt = resolve; }) : Promise.resolve(202));
+    expect((await webhook(commentCreated(clock, { id: "cmt-shutdown", body: "ship it" }))).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(attempts).toBe(1);
+    const closing = linear.close();
+    // Shutdown stops new events, but the accepted one keeps retrying until delivered.
+    expect((await webhook(commentCreated(clock, { id: "cmt-late", body: "too late" }))).status).toBe(503);
+    firstAttempt(503);
+    await closing;
+    expect(attempts).toBe(2);
+    expect(relayed.map((message) => message.payload)).toMatchObject([{ commentId: "cmt-shutdown" }, { commentId: "cmt-shutdown" }]);
+  });
+
+  it("still posts the unreachable error for an accepted session event during shutdown", async () => {
+    let firstAttempt!: (status: number) => void;
+    let attempts = 0;
+    relayStatus = () => (++attempts === 1 ? new Promise<number>((resolve) => { firstAttempt = resolve; }) : Promise.resolve(503));
+    await webhook(sessionPrompted(clock, "status?"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const closing = linear.close();
+    firstAttempt(503);
+    await closing;
+    expect(calls.filter((call) => call.op === "activity")).toMatchObject([{ kind: "error", body: LINEAR_COPY.unreachable }]);
+  });
+
   it("stops serving a workspace after Linear reports the app revoked", async () => {
     await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: clock });
     expect((await webhook(sessionCreated(clock))).status).toBe(200);

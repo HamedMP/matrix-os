@@ -4,7 +4,10 @@
  * within Linear's 10-second window, the event is relayed with wake, and when
  * the main computer stays unreachable for 60 s the session gets an `error`
  * activity, so Linear never marks the agent unresponsive because a computer
- * was asleep. Work runs in the background, bounded and drained on shutdown.
+ * was asleep. Work runs in the background, bounded and drained on shutdown:
+ * `close()` refuses new events but lets accepted ones finish (relay and error
+ * activity included), since their webhook was already acknowledged and
+ * receipted. The drain is bounded by the 60 s unreachable deadline.
  */
 import { createHash } from "node:crypto";
 import type { FactoryRelayMessageOf } from "@matrix-os/contracts/factory";
@@ -82,7 +85,7 @@ export function createLinearForwarder(options: {
     const deadline = now().getTime() + unreachableAfter;
     for (let attempt = 0; ; attempt += 1) {
       const remaining = deadline - now().getTime();
-      if (remaining <= 0 || closed) return false;
+      if (remaining <= 0) return false;
       let status: number;
       try {
         ({ status } = await options.relayToMain({ ownerId: installation.owner_id, message, signal: AbortSignal.timeout(Math.min(remaining, unreachableAfter)) }));
@@ -109,7 +112,7 @@ export function createLinearForwarder(options: {
       await activity(installation, sessionId, "thought", LINEAR_COPY.received, `${event.eventId}:ack`);
     }
     const delivered = await relay(event, installation);
-    if (!delivered && sessionId && !closed) {
+    if (!delivered && sessionId) {
       await activity(installation, sessionId, "error", LINEAR_COPY.unreachable, `${event.eventId}:unreachable`);
     } else if (!delivered) {
       console.warn("[factory-linear] event not delivered", event.kind);

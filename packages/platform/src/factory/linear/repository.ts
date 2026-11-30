@@ -71,7 +71,7 @@ export class FactoryLinearRepository {
     const row = await this.db.insertInto("factory_linear_installations").values({
       organization_id: input.organizationId, owner_id: input.ownerId, installed_by: input.installedBy, app_user_id: input.appUserId,
       owner_linear_user_id: input.ownerLinearUserId ?? null, organization_name: input.organizationName.slice(0, 200), encrypted_access_token: input.encryptedAccessToken,
-      encrypted_refresh_token: input.encryptedRefreshToken, access_expires_at: input.accessExpiresAt, state: "active", updated_at: now,
+      encrypted_refresh_token: input.encryptedRefreshToken, access_expires_at: input.accessExpiresAt, state: "active", installed_at: now, updated_at: now,
     }).onConflict((conflict) => conflict.column("organization_id").doUpdateSet((eb) => ({
       owner_id: eb.ref("excluded.owner_id"), installed_by: eb.ref("excluded.installed_by"), app_user_id: eb.ref("excluded.app_user_id"),
       // A reinstall by the same owner keeps the Linear user already learned; a new owner never inherits it.
@@ -80,7 +80,7 @@ export class FactoryLinearRepository {
         ELSE excluded.owner_linear_user_id END`,
       organization_name: eb.ref("excluded.organization_name"), encrypted_access_token: eb.ref("excluded.encrypted_access_token"),
       encrypted_refresh_token: eb.ref("excluded.encrypted_refresh_token"), access_expires_at: eb.ref("excluded.access_expires_at"),
-      state: "active", updated_at: eb.ref("excluded.updated_at"),
+      state: "active", installed_at: eb.ref("excluded.installed_at"), updated_at: eb.ref("excluded.updated_at"),
     })).where((eb) => eb.or([
       eb("factory_linear_installations.owner_id", "=", eb.ref("excluded.owner_id")),
       eb("factory_linear_installations.state", "=", "revoked"),
@@ -115,10 +115,15 @@ export class FactoryLinearRepository {
       .execute();
   }
 
-  /** Revoke unless the installation was saved after `signedAt` (an older revocation never undoes a reinstall). */
+  /**
+   * Revoke unless the workspace was (re)installed after `signedAt`, so an older
+   * revocation never undoes a reinstall. Compared against `installed_at`, which
+   * token refreshes leave alone (rows saved before that column use `updated_at`).
+   */
   async revokeInstallation(organizationId: string, signedAt: Date): Promise<boolean> {
     const row = await this.db.updateTable("factory_linear_installations").set({ state: "revoked", updated_at: this.now() })
-      .where("organization_id", "=", organizationId).where("updated_at", "<=", signedAt)
+      .where("organization_id", "=", organizationId)
+      .where((eb) => eb(eb.fn.coalesce("installed_at", "updated_at"), "<=", signedAt))
       .returning("organization_id").executeTakeFirst();
     return Boolean(row);
   }
