@@ -128,8 +128,14 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
   async function message(thread: Pick<ThreadRow, "id">, event: ParsedLinearEvent, projectSlug: string, sourceId: string): Promise<void> {
     const input: LinearInboundMessage = { ...(await inbound(event, projectSlug, sourceId)), threadId: thread.id };
     const result = await deps.threads.receiveMessage(input);
+    // A busy thread stores nothing: fail the delivery so the platform retries it instead of losing a command.
+    if (!result.ok && result.code === "rate_limited") throw new Error("thread_rate_limited");
     if (!result.ok && result.code !== "dropped_own_event") log(`message not accepted: ${result.code}`);
   }
+
+  /** The run's project, so command rights follow the run, not the first listed factory; empty (no rights) when unknown. */
+  const runProject = (run: { factory_id: string } | undefined, factories: Array<{ factoryId: string; projectSlug: string }>) =>
+    (run && factories.find((candidate) => candidate.factoryId === run.factory_id)?.projectSlug) ?? "";
 
   /** Null when claimed (or another path claimed it first); else the reason the card cannot start now. */
   async function claim(taskId: string): Promise<string | null> {
@@ -147,12 +153,15 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     }
   }
 
-  async function intake(event: ParsedLinearEvent, factory: { factoryId: string; projectSlug: string }): Promise<FactoryRelayResult> {
+  async function intake(event: ParsedLinearEvent, factory: { factoryId: string; projectSlug: string }, factories: Array<{ factoryId: string; projectSlug: string }>): Promise<FactoryRelayResult> {
     const existing = await threadFor(event);
     const existingRun = existing?.run_id ? await deps.store.getRun(existing.run_id) : undefined;
     if (existing && existingRun && active(existingRun.status)) {
-      await link(existing, event);
-      if (event.payload.body.trim() && event.payload.commentId) await message(existing, event, factory.projectSlug, `comment:${event.payload.commentId}`);
+      const projectSlug = runProject(existingRun, factories);
+      const who = await author(event.payload.author, event.payload.actorId, projectSlug);
+      // Only a member may move the run's updates to a new session; a non-member's mention stays information only.
+      if (who.member) await link(existing, event);
+      if (event.payload.body.trim() && event.payload.commentId) await message(existing, event, projectSlug, `comment:${event.payload.commentId}`);
       return ok({ runId: existingRun.id, linked: true });
     }
     const who = await author(event.payload.author, event.payload.actorId, factory.projectSlug);
@@ -196,9 +205,8 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
         await reply(event, LINEAR_INTAKE_COPY.noFactory, "no-factory");
         return ok({ ignored: "no_factory" });
       }
-      return intake(event, factory);
+      return intake(event, factory, factories);
     }
-    const projectSlug = factory?.projectSlug ?? "";
     const sourceId = event.kind === "comment.created" ? `comment:${event.payload.commentId}`
       : event.kind === "session.stop" ? `stop:${event.payload.activityId ?? event.payload.sessionId}`
         : `activity:${event.payload.activityId}`;
@@ -208,13 +216,15 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       const taskId = await deps.store.linearIssueTask(event.organizationId, event.payload.issue.id);
       if (!taskId || deps.pending.peek(taskId)?.organizationId !== event.organizationId) return ok({ ignored: "no_thread" });
       if (!event.payload.body.trim()) return ok({ ignored: "empty" });
-      if (deps.pending.queue(taskId, await inbound(event, projectSlug, sourceId))) return ok({ taskId, queued: true });
+      // The queued card was created in the serving factory's project by `intake`.
+      if (deps.pending.queue(taskId, await inbound(event, factory?.projectSlug ?? "", sourceId))) return ok({ taskId, queued: true });
       log("queued Linear messages full");
       return ok({ ignored: "queue_full" });
     }
     if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
     if (!event.payload.body.trim()) return ok({ ignored: "empty" });
-    await message(thread, event, projectSlug, sourceId);
+    const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
+    await message(thread, event, runProject(run, factories), sourceId);
     return ok({ threadId: thread.id });
   }
 
