@@ -6,7 +6,7 @@
  * `prior.json`. The command never contains card, ticket or comment text.
  */
 import { spawn } from "node:child_process";
-import { FACTORY_LIMITS } from "@matrix-os/contracts/factory";
+import { FACTORY_LIMITS, utf8Bytes } from "@matrix-os/contracts/factory";
 import { checksChildEnv } from "./child-env.js";
 
 /** The tail carried in the stage result, leaving room for the rest of the result. */
@@ -43,6 +43,16 @@ export function createTail(max: number) {
 export function tailBytes(text: string, max: number): string {
   const buffer = Buffer.from(text, "utf8");
   return buffer.length <= max ? text : buffer.subarray(buffer.length - max).toString("utf8").replace(/^�+/, "");
+}
+
+/** A tail whose JSON string form stays within `max` bytes (escapes can double the size). */
+export function jsonTailBytes(text: string, max: number): string {
+  let tail = tailBytes(text, max);
+  for (let json = utf8Bytes(JSON.stringify(tail)); json > max && tail; json = utf8Bytes(JSON.stringify(tail))) {
+    const raw = utf8Bytes(tail);
+    tail = tailBytes(tail, Math.min(raw - 1, Math.floor((raw * max) / json)));
+  }
+  return tail;
 }
 
 export function runChecksCommand(input: {
