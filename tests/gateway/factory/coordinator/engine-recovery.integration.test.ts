@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACTORY_LIMITS, parseFactoryRelayMessage, utf8Bytes } from "@matrix-os/contracts/factory";
 import { buildStageDispatch } from "../../../../packages/gateway/src/factory/coordinator/dispatch.js";
 import { FactoryRepository } from "../../../../packages/gateway/src/factory/store/repository.js";
+import { repairIdleRun } from "../../../../packages/gateway/src/factory/coordinator/startup.js";
 import {
   CHECKS_PASSED, IMPLEMENT_DONE, REVIEW_CLEAN, SCOPE, createEngineFixture, engineFactoryYaml, type EngineFixture,
 } from "./engine-fixture.js";
@@ -261,5 +262,72 @@ describe("run budgets", () => {
 
     expect(await fx.engine.checkBudgets(run.id)).toBe(true);
     expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "failed", failure_code: "budget_exceeded" });
+  });
+});
+
+describe("stage engine recovery (round 3)", () => {
+  beforeEach(async () => {
+    fx = await createEngineFixture({ yaml: (template) => engineFactoryYaml(template, [["maxTimes: 2", "maxTimes: 1"]]) });
+    await fx.hire("emp_engineer01", "slot-eng", ["engineer"]);
+    await fx.hire("emp_reviewer01", "slot-rev", ["reviewer"]);
+  });
+
+  async function finish(stageRunId: string, result: unknown) {
+    await fx.emit(stageRunId, { kind: "accepted" });
+    await fx.emit(stageRunId, { kind: "started", terminalRef: null });
+    await fx.emit(stageRunId, { kind: "finished", result });
+  }
+
+  // Fault: a 4096-character answer in a multi-byte script passed the relay's byte limit and was refused.
+  it("keeps a long multi-byte answer within the relay message limit", async () => {
+    const run = await startRun();
+    const stage = await activeStage(run.id);
+    await fx.emit(stage.id, { kind: "accepted" });
+    await fx.emit(stage.id, { kind: "started", terminalRef: null });
+    await fx.emit(stage.id, { kind: "ask", questionKind: "answer", prompt: "Which page?", options: [] });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    await fx.commands.answerQuestion(question!.id, "登".repeat(3000), MEMBER);
+    const sent = fx.relay.ofType("stage.message").at(-1)!;
+    expect(utf8Bytes(sent.messages[0]!.body)).toBeLessThanOrEqual(FACTORY_LIMITS.messageBytes);
+    expect(() => parseFactoryRelayMessage(sent)).not.toThrow();
+  });
+
+  // Fault: a PR-limits approval saved just before a crash left the run waiting forever.
+  it("acts on a saved PR-limits approval that was never applied", async () => {
+    const run = await startRun();
+    const implement = await activeStage(run.id);
+    await finish(implement.id, { ...IMPLEMENT_DONE, prBlocked: "pr_limits_exceeded", branch: "factory/task-one" });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    // The coordinator stopped after saving the answer, before delivering it.
+    await fx.store.answerQuestion(question!.id, { answer: "approved", via: "control_tower", by: "user:user_member" });
+    expect((await fx.store.getRun(run.id))!.status).toBe("waiting_human");
+
+    await fx.reconciler.tick();
+    const again = await activeStage(run.id);
+    expect(again).toMatchObject({ stage_kind: "implement" });
+    expect(again.id).not.toBe(implement.id);
+    expect((await fx.store.getRun(run.id))!.status).toBe("running");
+  });
+
+  // Fault: a crash after recording a checks failure made the replay count it twice and skip the automatic fix.
+  it("does not count a replayed checks failure twice", async () => {
+    const run = await startRun();
+    const implement = await activeStage(run.id);
+    await fx.emit(implement.id, {
+      kind: "pr_opened", prNumber: 42, prUrl: "https://github.com/HamedMP/matrix-os/pull/42", branch: "factory/task-one", headSha: "a".repeat(40),
+    });
+    await finish(implement.id, IMPLEMENT_DONE);
+    await finish((await activeStage(run.id)).id, REVIEW_CLEAN);
+    const checks = await activeStage(run.id);
+    expect(checks.stage_kind).toBe("checks");
+    const goTo = vi.spyOn(fx.engine, "goTo").mockRejectedValueOnce(new Error("coordinator stopped"));
+    await finish(checks.id, { passed: false, exitCode: 1, outputTail: "FAIL" }).catch(() => undefined);
+    expect(await fx.store.activeStageRunForRun(run.id)).toBeUndefined();
+    goTo.mockRestore();
+
+    await repairIdleRun(fx.ctx, fx.engine, (await fx.store.getRun(run.id))!);
+    expect((await fx.store.getRun(run.id))!.status).toBe("running");
+    expect((await activeStage(run.id)).stage_kind).toBe("implement");
+    expect((await fx.store.listRunEvents(run.id)).filter((event) => event.type === "checks.failed")).toHaveLength(1);
   });
 });

@@ -5,7 +5,6 @@
  */
 import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
-import { z } from "zod/v4";
 import {
   DiffQuerySchema, EmployeeParamsSchema, EmployeeStatusMessageSchema, FactoryError, FactoryParamsSchema, HireEmployeeBodySchema, PinEmployeeRoleBodySchema,
   RestoreFactoryFileBodySchema, RetireEmployeeBodySchema, RoleParamsSchema, SaveDevGithubTokenBodySchema, SaveFactoryFileBodySchema,
@@ -31,8 +30,6 @@ export interface OwnerRouteOptions {
 }
 
 const DEV_TOKEN_BODY_BYTES = 4 * 1024;
-/** Optimistic concurrency for restores: the latest version the owner saw; a newer save makes the restore 409. */
-const RestoreBodySchema = RestoreFactoryFileBodySchema.extend({ baseVersion: z.number().int().min(1).optional() });
 
 function saveResponse(result: FactorySaveResult, kind: FactoryFileKind) {
   if (result.ok) return { version: result.version, summary: result.summary };
@@ -97,7 +94,7 @@ export function registerOwnerRoutes(app: Hono, ctx: CoordinatorContext, options:
     app.post(`${base}/${paramName}/restore`, limit(), async (c) => {
       const owner = requireOwner(c);
       const id = idOf(c);
-      const input = await body(c, RestoreBodySchema);
+      const input = await body(c, RestoreFactoryFileBodySchema);
       const base = input.baseVersion !== undefined ? { baseVersion: input.baseVersion } : undefined;
       const response = saveResponse(await ctx.registry.restore(kind, id, input.version, owner.actor, input.message, base), kind);
       publishFiles(kind, id, response.version);
