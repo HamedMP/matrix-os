@@ -28,6 +28,19 @@ export function controlTowerGatewayUrl(location?: Pick<Location, "origin" | "pat
   return handle.success ? `${current.origin}/vm/${handle.data}/~runtime/primary` : current.origin;
 }
 
+/**
+ * True while the shell shows an employee's computer (`/vm/<handle>?runtime=<slot>`
+ * with a slot other than the main one): its Chat talks to that computer, so it
+ * cannot load card chats, which live on the main computer. Only explicit vm
+ * routes carry the slot into later calls, so the root route is the main computer.
+ */
+export function isEmployeeComputerRoute(location?: Pick<Location, "pathname" | "search">): boolean {
+  const current = location ?? (typeof window === "undefined" ? undefined : window.location);
+  if (!current || !/^\/vm\/[^/]+(?:\/|$)/.test(current.pathname)) return false;
+  const slot = new URLSearchParams(current.search).get("runtime");
+  return Boolean(slot) && slot !== "primary";
+}
+
 /** The Web Desktop and Web Canvas Control Tower client: the coordinator on the main computer, hires through the platform. */
 export function createShellControlTowerClient(): ControlTowerClient {
   return createHttpControlTowerClient({
