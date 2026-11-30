@@ -15,6 +15,7 @@ import {
   type CalendarInfo,
   type IsoInstant,
 } from "../../../_shared/office-accounts/types/calendar";
+import { applyCalendarVisibility, listingFrom } from "./calendar-list";
 import { cacheKey, eventsInRange, freshEntry, markStale, putEntry, rangeComplete, touchEntries, type EventCache } from "./cache";
 import { dayKeyAt, isDayKey, resolveTimeZone, type DayKey } from "./dates";
 import {
@@ -29,7 +30,6 @@ import { isCalendarView, shiftAnchor, type CalendarView } from "./ranges";
 import { busyNeedsReload, createScheduleActions, type ScheduleActions } from "./store-schedule";
 import {
   MAX_ACCOUNTS,
-  MAX_CALENDARS_PER_ACCOUNT,
   MAX_VISIBLE_CALENDARS,
   TOO_MANY_EVENTS_MESSAGE,
   initialState,
@@ -51,6 +51,8 @@ import {
   type ReadReply,
   type WriteActions,
 } from "./store-writes";
+
+export { oneCopyPerCalendar } from "./calendar-list";
 
 export const MAX_SUBSCRIBERS = 64;
 const MS_PER_DAY = 86_400_000;
@@ -105,32 +107,6 @@ function defaultLog(action: string, error: unknown): void {
   console.warn(`[calendar] ${action} failed`, error);
 }
 
-/** True when `candidate` serves a calendar better than `current`: it can write, or else it is its account's own. */
-function betterCopy(candidate: CalendarInfo, current: CalendarInfo): boolean {
-  if (candidate.writable !== current.writable) return candidate.writable;
-  return candidate.primary && !current.primary;
-}
-
-/**
- * One copy of each calendar. Two accounts can list the same shared calendar
- * with different access; the whole app knows a calendar by its id, so it is
- * read and written through one account: the one that can write, else the one
- * that owns it, else the first. Keeps the order of first appearance.
- */
-export function oneCopyPerCalendar(calendars: readonly CalendarInfo[]): CalendarInfo[] {
-  const result: CalendarInfo[] = [];
-  const at: Record<string, number> = {};
-  for (const calendar of calendars) {
-    const index = at[calendar.id];
-    if (index === undefined) {
-      at[calendar.id] = result.push(calendar) - 1;
-    } else if (betterCopy(calendar, result[index])) {
-      result[index] = calendar;
-    }
-  }
-  return result;
-}
-
 /** The cache keys of the visible calendars for a range. */
 function visibleKeys(state: CalendarState, start: IsoInstant, end: IsoInstant): string[] {
   return state.calendars.filter((calendar) => calendar.visible).map((calendar) => cacheKey(calendar.id, start, end));
@@ -145,6 +121,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   const listeners: Array<() => void> = [];
   let idCounter = 0;
   let eventsToken = 0;
+  let accountsToken = 0;
   /** Numbers event reads in the order they are asked. */
   let readSeq = 0;
   let saveQueue: Promise<void> = Promise.resolve();
@@ -180,16 +157,6 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     saveQueue = saveQueue
       .then(() => persistence.savePreferences(snapshot))
       .catch((error: unknown) => log("save preferences", error));
-  }
-
-  /** The owner's choice, else the provider's; at most `MAX_VISIBLE_CALENDARS` shown, the first ones listed. */
-  function applyCalendarVisibility(calendars: CalendarInfo[], preferences: CalendarPreferences): CalendarInfo[] {
-    let shown = 0;
-    return calendars.map((calendar) => {
-      const visible = (preferences.calendarVisibility[calendar.id] ?? calendar.visible) && shown < MAX_VISIBLE_CALENDARS;
-      if (visible) shown += 1;
-      return { ...calendar, visible };
-    });
   }
 
   /** After the range changed: overlays follow, events and stale busy time are fetched. */
@@ -359,31 +326,26 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   }
 
   async function loadAccounts(): Promise<void> {
+    // Each load supersedes the one before: a reply, or a failure, from a replaced load is dropped.
+    const token = ++accountsToken;
     ctx.set((current) => ({ ...current, accountsStatus: "loading", accountsError: null }));
+    let listed: CalendarConnection[];
     try {
-      connections = (await options.connect()).slice(0, MAX_ACCOUNTS);
+      listed = (await options.connect()).slice(0, MAX_ACCOUNTS);
     } catch (error: unknown) {
       const message = ctx.report("list accounts", error);
+      if (token !== accountsToken) return;
       ctx.set((current) => ({ ...current, accountsStatus: "error", accountsError: message }));
       return;
     }
-    const results = await Promise.allSettled(connections.map((connection) => connection.provider.listCalendars()));
-    let error: string | null = null;
-    const calendars: CalendarInfo[] = [];
-    const unreadAccounts: string[] = [];
-    results.forEach((result, index) => {
-      if (result.status === "rejected") {
-        error ??= ctx.report("list calendars", result.reason);
-        unreadAccounts.push(connections[index].account.id);
-        return;
-      }
-      const accountId = connections[index].account.id;
-      calendars.push(...result.value.slice(0, MAX_CALENDARS_PER_ACCOUNT).map((calendar) => ({ ...calendar, accountId })));
-    });
+    const results = await Promise.allSettled(listed.map((connection) => connection.provider.listCalendars()));
+    const { calendars, unreadAccounts, error } = listingFrom(listed, results, (reason) => ctx.report("list calendars", reason));
+    if (token !== accountsToken) return;
+    connections = listed;
     ctx.set((current) => ({
       ...current,
-      accounts: connections.map((connection) => ({ ...connection.account })),
-      calendars: applyCalendarVisibility(oneCopyPerCalendar(calendars), current.preferences),
+      accounts: listed.map((connection) => ({ ...connection.account })),
+      calendars: applyCalendarVisibility(calendars, current.preferences),
       accountsStatus: error && calendars.length === 0 ? "error" : "ready",
       accountsError: error,
       unreadAccounts,

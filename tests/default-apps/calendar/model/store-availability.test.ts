@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
@@ -148,5 +148,34 @@ describe("calendar store: refresh while the composer has guests", () => {
     expect(assistant.status).toBe("error");
     expect(assistant.error).toBeTruthy();
     expect(store.findSlots({ durationMinutes: 60, maxResults: 1 })).toEqual([]);
+  });
+});
+
+describe("calendar store: overlapping account loads", () => {
+  // Outcome: after repeated Refresh clicks, the newest answer decides which accounts are read.
+  // Fault: an older calendar-list failure that lands last replaces the working list and marks the account unread again.
+  it("ignores an older failed load that finishes after a newer one succeeded", async () => {
+    const { store, work, fix } = twoAccounts();
+    await store.init();
+    expect(store.getSnapshot().unreadAccounts).toEqual([OTHER.id]);
+    const list = work.listCalendars.bind(work);
+    const held: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+    work.listCalendars = () => new Promise<void>((resolve, reject) => held.push({ resolve, reject })).then(list);
+    fix();
+    const first = store.refresh();
+    const second = store.refresh();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held[1].resolve();
+    await second;
+    expect(store.getSnapshot().unreadAccounts).toEqual([]);
+    held[0].reject(new ProviderError("failed"));
+    await first;
+
+    const state = store.getSnapshot();
+    expect(state.unreadAccounts).toEqual([]);
+    expect(state.accountsStatus).toBe("ready");
+    expect(state.accountsError).toBeNull();
+    expect(state.calendars.map((calendar) => calendar.id)).toEqual(["home", "office"]);
+    expect(unreadAccountsMessage(state)).toBeNull();
   });
 });
