@@ -79,7 +79,10 @@ describe("factory routes", () => {
     expect(employee).toMatchObject({ status: "provisioning", roles: [{ roleId: "engineer", roleVersion: 1 }] });
     const again = await call("/employees", { body: hire });
     expect((await again.json() as { employee: { id: string } }).employee.id).toBe(employee.id);
-    expect(fx.relay.ofType("employee.status.request")).toEqual([expect.objectContaining({ slot: "lin", employeeId: employee.id })]);
+    // The runner never replied, so the retry asks for the still-provisioning employee's status again.
+    const request = expect.objectContaining({ slot: "lin", employeeId: employee.id });
+    expect(fx.relay.ofType("employee.status.request")).toEqual([request, request]);
+    expect(await fx.store.listEmployees()).toHaveLength(3);
     const local = await call("/employees", { body: { ...hire, clientRequestId: "hire-0003", runtimeSlot: undefined, local: true } });
     expect(local.status).toBe(403);
     expect(await local.json()).toEqual({ error: { code: "local_mode_refused" } });
