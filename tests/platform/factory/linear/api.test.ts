@@ -38,6 +38,20 @@ describe("Linear agent API client", () => {
     expect(await code(make(() => new Response("{}", { status: 500 })).identity({ accessToken: "t" }))).toBe("unavailable");
   });
 
+  it("stops reading an oversize body once the limit is passed instead of buffering it all", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new TextEncoder().encode("x".repeat(1024));
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; if (pulled > 10_000) controller.close(); else controller.enqueue(chunk); },
+      cancel() { cancelled = true; },
+    });
+    const api = createLinearAgentApi({ clientId: "c", clientSecret: "s", fetchImpl: fakeFetch([], () => new Response(stream)) });
+    await expect(api.identity({ accessToken: "t" })).rejects.toMatchObject({ code: "invalid" });
+    expect(pulled).toBeLessThan(80);
+    expect(cancelled).toBe(true);
+  });
+
   it("exchanges the code with the form body and returns an expiry", async () => {
     const seen: Seen[] = [];
     const api = createLinearAgentApi({
