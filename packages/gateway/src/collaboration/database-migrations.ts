@@ -531,17 +531,7 @@ export interface CollaborationVersionedMigration {
 
 /** Versioned migrations applied after the base schema, each in its own transaction, in this order. */
 async function migrateWhiteboardScopesV18(trx: Transaction<OwnerCollaborationDatabase>): Promise<void> {
-  for (const [table, column] of [
-    ["collaboration_scopes", "kind"],
-    ["collaboration_events", "resource_kind"],
-    ["collaboration_directory_outbox", "resource_kind"],
-  ]) {
-    const constraint = sql.id(`${table}_${column}_check`);
-    await sql`ALTER TABLE ${sql.table(table)} DROP CONSTRAINT IF EXISTS ${constraint}`.execute(trx);
-    await sql`ALTER TABLE ${sql.table(table)} ADD CONSTRAINT ${constraint}
-      CHECK (${sql.ref(column)} IN ('chat', 'terminal', 'project', 'file', 'folder', 'app', 'whiteboard'))`.execute(trx);
-  }
-  await sql`CREATE TABLE collaboration_whiteboard_edit_stages (
+  await sql`CREATE TABLE IF NOT EXISTS collaboration_whiteboard_edit_stages (
     scope_id UUID NOT NULL REFERENCES collaboration_scopes(id) ON DELETE CASCADE,
     actor_id TEXT NOT NULL,
     stage_id UUID NOT NULL,
@@ -552,7 +542,7 @@ async function migrateWhiteboardScopesV18(trx: Transaction<OwnerCollaborationDat
     expires_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (scope_id, actor_id)
   )`.execute(trx);
-  await sql`CREATE INDEX collaboration_whiteboard_edit_expiry ON collaboration_whiteboard_edit_stages(expires_at)`.execute(trx);
+  await sql`CREATE INDEX IF NOT EXISTS collaboration_whiteboard_edit_expiry ON collaboration_whiteboard_edit_stages(expires_at)`.execute(trx);
 }
 
 export const COLLABORATION_VERSIONED_MIGRATIONS: readonly CollaborationVersionedMigration[] = [

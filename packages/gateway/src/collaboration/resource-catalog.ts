@@ -394,17 +394,18 @@ function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
-/** Gateway migration 12: catalog, upload staging, and the widened scope/event kinds. */
+/** Gateway migration 12: catalog, upload staging, and current scope/event kinds. */
 export async function migrateResourceCatalogV12(trx: Transaction<OwnerCollaborationDatabase>): Promise<void> {
+  // Startup runs every migration again. Keep current kinds admissible here.
   for (const table of ["collaboration_scopes"]) {
     await sql`ALTER TABLE ${sql.table(table)} DROP CONSTRAINT IF EXISTS ${sql.id(`${table}_kind_check`)}`.execute(trx);
     await sql`ALTER TABLE ${sql.table(table)} ADD CONSTRAINT ${sql.id(`${table}_kind_check`)}
-      CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app'))`.execute(trx);
+      CHECK (kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app', 'whiteboard'))`.execute(trx);
   }
   for (const table of ["collaboration_events", "collaboration_directory_outbox"]) {
     await sql`ALTER TABLE ${sql.table(table)} DROP CONSTRAINT IF EXISTS ${sql.id(`${table}_resource_kind_check`)}`.execute(trx);
     await sql`ALTER TABLE ${sql.table(table)} ADD CONSTRAINT ${sql.id(`${table}_resource_kind_check`)}
-      CHECK (resource_kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app'))`.execute(trx);
+      CHECK (resource_kind IN ('chat', 'terminal', 'project', 'file', 'folder', 'app', 'whiteboard'))`.execute(trx);
   }
   await sql`
     CREATE TABLE IF NOT EXISTS collaboration_resource_catalog (

@@ -204,6 +204,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("S18 direct owner route r
     const created = await create();
     expect(created.status).toBe(201);
     const { scopeId: sharedScopeId } = await created.json() as { scopeId: string };
+    await bootstrapCollaborationDatabase(fixture.db);
     expect(await (await create()).json()).toEqual({ scopeId: sharedScopeId });
     expect((await app.request(setup, { method: "POST", body: JSON.stringify({ organizationId, boardId: board }) })).status).toBe(401);
 
