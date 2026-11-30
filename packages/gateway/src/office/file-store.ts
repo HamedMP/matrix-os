@@ -169,6 +169,8 @@ export class OfficeFileStore {
 
       const temp = join(parent, `${OFFICE_TEMP_PREFIX}${randomUUID()}.tmp`);
       let published = false;
+      // The published version is read while the lock is held, so it names this save, not a later writer's.
+      let written = null as BigIntStats | null;
       try {
         // A replace starts the temp file private and gives it the target's
         // permissions only once the bytes are written, so a reader the target
@@ -196,6 +198,7 @@ export class OfficeFileStore {
               if (errnoCode(error) === "EEXIST") throw new OfficeDocumentError("file_exists", "created concurrently");
               throw error;
             }
+            written = await lstat(target, { bigint: true });
           } else {
             if (!current || !sameFile(current, await lstatOrNull(target, true))) {
               throw new OfficeDocumentError("version_conflict", "file changed during write");
@@ -203,6 +206,7 @@ export class OfficeFileStore {
             await lock.assertHeld();
             await rename(temp, target);
             published = true;
+            written = await lstat(target, { bigint: true });
           }
         });
       } finally {
@@ -210,7 +214,7 @@ export class OfficeFileStore {
         if (!published) await removeTemp(temp);
       }
 
-      const written = await lstat(target, { bigint: true });
+      if (!written) throw new OfficeDocumentError("unavailable", "published file not read");
       return { path, version: appFileVersion(written.size, written.mtimeNs), size: Number(written.size) };
     }));
   }

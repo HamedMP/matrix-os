@@ -16,7 +16,7 @@ vi.mock("../../../packages/gateway/src/owner-file-mutations", async importOrigin
       original.withOwnerFilePublishLock(homePath, absolutePath, async lock => {
         if (steal.enabled) {
           const { lockPath } = await ownerFileLockLocation(homePath, absolutePath);
-          await writeFile(lockPath, JSON.stringify({ pid: process.pid, token: "another-writer", at: Date.now() }));
+          await writeFile(lockPath, JSON.stringify({ pid: process.ppid, token: "another-writer", at: Date.now() }));
         }
         return operation(lock);
       }, options)) as typeof original.withOwnerFilePublishLock,
