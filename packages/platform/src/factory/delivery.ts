@@ -9,11 +9,14 @@ import {
   FACTORY_DELIVER_PATH, FACTORY_ENVELOPE_HEADER, FACTORY_LIMITS, encodeFactoryEnvelopeHeader, factoryErrorBody,
   signFactoryEnvelope, type FactoryRelayMessage,
 } from "@matrix-os/contracts/factory";
+import type { PlatformDB, UserMachineRecord } from "../db.js";
 import type { SubstrateRegistry } from "../substrates/registry.js";
+import { wakeOnDemandRuntime } from "../substrates/substrate-wake.js";
 import type { RuntimeUpstream } from "../substrates/types.js";
 import { applyUpstreamCredentials, needsVerifiedTransport, verifiedDispatcher } from "../substrates/upstream-transport.js";
 import type { FactoryMachineRow } from "./database.js";
 import { buildFactoryMachineSecrets, upstreamBearerForMachine } from "./isolation.js";
+import { readCappedText } from "./read-capped.js";
 
 export const MAX_FACTORY_WAKE_WAITS = 64;
 const WAKE_POLL_MS = 2_000;
@@ -30,6 +33,7 @@ export interface FactoryMachineDelivery {
 }
 
 export interface FactoryMachineDeliveryOptions {
+  db: PlatformDB;
   platformSecret: string;
   substrates: SubstrateRegistry;
   /** Re-reads the target after a wake so its address is current. */
@@ -61,9 +65,9 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
     if (pendingWakes >= MAX_FACTORY_WAKE_WAITS) return false;
     pendingWakes += 1;
     try {
-      const ref = { machineId: target.machineId, handle: target.handle, runtimeSlot: target.runtimeSlot, generation: target.generation };
       while (now() < deadline) {
-        const result = await lookup.substrate.ensureRunning(ref, AbortSignal.timeout(Math.max(1, deadline - now())));
+        // The shared wake records `running` (generation-checked), so the reload below routes.
+        const { result } = await wakeOnDemandRuntime(options.db, lookup.substrate, target as unknown as UserMachineRecord, { signal: AbortSignal.timeout(Math.max(1, deadline - now())) });
         if (result.state === "running") return true;
         if (result.state === "failed") return false;
         await sleep(WAKE_POLL_MS);
@@ -75,19 +79,6 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
     } finally {
       pendingWakes -= 1;
     }
-  }
-
-  async function readCapped(response: Response): Promise<{ ok: true; text: string } | { ok: false }> {
-    if (Number(response.headers.get("content-length") ?? "0") > MAX_RESPONSE_BYTES) {
-      await response.body?.cancel();
-      return { ok: false };
-    }
-    const reader = response.body?.getReader(), chunks: Uint8Array[] = []; // counted as it streams: chunked bodies lack Content-Length
-    for (let next = await reader?.read(), total = 0; reader && next && !next.done; next = await reader.read()) {
-      if ((total += next.value.byteLength) > MAX_RESPONSE_BYTES) { await reader.cancel(); return { ok: false }; }
-      chunks.push(next.value);
-    }
-    return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
   }
 
   return {
@@ -135,17 +126,17 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
         log(`delivery of ${message.type} to ${target.machineId} failed: ${error instanceof Error ? error.name : "unknown"}`);
         return unreachable();
       }
-      let read: { ok: true; text: string } | { ok: false };
+      let text: string | null;
       try {
-        read = await readCapped(response);
+        text = await readCappedText(response, MAX_RESPONSE_BYTES);
       } catch (error: unknown) {
         log(`delivery response from ${target.machineId} unreadable: ${error instanceof Error ? error.name : "unknown"}`);
         return unreachable();
       }
-      if (!read.ok) return { status: 502, body: factoryErrorBody("internal_error") };
-      if (!read.text) return { status: response.status };
+      if (text === null) return { status: 502, body: factoryErrorBody("internal_error") };
+      if (!text) return { status: response.status };
       try {
-        return { status: response.status, body: JSON.parse(read.text) as unknown };
+        return { status: response.status, body: JSON.parse(text) as unknown };
       } catch (error: unknown) {
         if (!(error instanceof SyntaxError)) throw error;
         return { status: response.ok ? 502 : response.status, body: factoryErrorBody("internal_error") };

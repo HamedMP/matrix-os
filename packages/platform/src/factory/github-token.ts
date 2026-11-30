@@ -15,6 +15,7 @@ import {
 import type { PlatformDB } from "../db.js";
 import { createGitHubAppJwt } from "../core-repo/github.js";
 import type { FactoryGithubConfig, FactoryGithubSource } from "./config.js";
+import { readCappedText } from "./read-capped.js";
 import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./runtime-auth.js";
 
 const API = "https://api.github.com";
@@ -86,8 +87,8 @@ export function createFactoryGithubTokenMinter(options: {
       console.warn("[platform-factory] GitHub token request failed:", error instanceof Error ? error.name : "unknown");
       throw new FactoryGithubUnavailableError();
     }
-    const text = response.ok ? await response.text() : "";
-    if (!response.ok || text.length > MAX_RESPONSE_BYTES) {
+    const text = response.ok ? await readCappedText(response, MAX_RESPONSE_BYTES) : null;
+    if (text === null) {
       if (!response.ok) await response.body?.cancel();
       console.warn("[platform-factory] GitHub token request answered", response.status);
       throw new FactoryGithubUnavailableError();
