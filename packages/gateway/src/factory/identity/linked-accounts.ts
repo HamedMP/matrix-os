@@ -97,13 +97,12 @@ export function createLinkedAccountsService(deps: LinkedAccountsDeps): LinkedAcc
     };
   }
 
-  async function people(caller: FactoryCaller, only?: string): Promise<LinkedAccountsResponse> {
+  async function people(caller: FactoryCaller): Promise<LinkedAccountsResponse> {
     const scope = await factoryScope();
     if (!caller.owner && !(await inProject(caller.userId, scope.projectIds))) fail("not_a_member", 403);
     const fromPlatform = deps.platform ? await deps.platform.linkedAccounts() : null;
     const byId = new Map((fromPlatform?.people ?? []).map((person) => [person.actorId, person]));
     const candidates = new Set<string>([deps.ownerId, caller.userId, ...byId.keys()]);
-    if (only) for (const id of [...candidates]) if (id !== only) candidates.delete(id);
     const ids: string[] = [];
     for (const userId of candidates) {
       if (!USER_ID.test(userId) || ids.length >= LINKED_PEOPLE_LIMIT) continue;
@@ -117,10 +116,15 @@ export function createLinkedAccountsService(deps: LinkedAccountsDeps): LinkedAcc
     return { people: list, repos: scope.repos, platformReachable: fromPlatform !== null };
   }
 
+  /**
+   * The answer to a saved change, built from the target `requireTarget` already checked and its saved
+   * row: a platform that is down or no longer lists the person never turns a saved change into an error.
+   */
   async function person(caller: FactoryCaller, userId: string): Promise<LinkedPerson> {
-    const found = (await people(caller, userId)).people[0];
-    if (!found) fail("not_found", 404);
-    return found;
+    const fromPlatform = deps.platform ? await deps.platform.linkedAccounts() : null;
+    const platform = fromPlatform?.people.find((entry) => entry.actorId === userId);
+    const [link] = await deps.store.listPersonLinks([userId]);
+    return view({ userId, caller, link, platform, platformReachable: fromPlatform !== null, name: platform?.displayName ?? null });
   }
 
   /** The target must be the owner or a member of the factory's projects. */
