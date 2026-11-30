@@ -27,8 +27,7 @@ import type { FactoryScopeRoute } from "./factory/isolation.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
 import type { PlatformOrganizations } from "./organizations/wiring.js";
 import { fetchDeviceDisplayProfile } from "./provisioning-identity.js";
-import type { SlackApi } from "./slack/types.js";
-import { loadSlackAppConfig } from "./slack/wiring.js";
+import type { SlackApi, SlackAppConfig } from "./slack/types.js";
 import type { SlackRepository } from "./slack/repository.js";
 import type { SubstrateRegistry } from "./substrates/registry.js";
 import type { RuntimeUpstream } from "./substrates/types.js";
@@ -46,8 +45,8 @@ export interface PlatformFactoryStartupOptions {
   collaboration?: PlatformCollaborationComposition;
   customerVpsProxyDispatcher?: Agent;
   customerVps?: { config: CustomerVpsConfig; dispatchJobs(): Promise<unknown> };
-  /** The company Slack app (from `bootstrapPlatformSlack`), when it is configured. */
-  slack: { routes: Hono<any>; repository?: SlackRepository; api?: SlackApi };
+  /** The company Slack app and its parsed config (from `bootstrapPlatformSlack`), when it is configured. */
+  slack: { routes: Hono<any>; repository?: SlackRepository; api?: SlackApi; config?: SlackAppConfig };
   startCleanup: boolean;
 }
 
@@ -88,7 +87,6 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
     const result = await authenticateFactoryRuntime({ db: options.db, platformSecret, route, ...factoryRuntimeHeaders(c) });
     return result.ok && result.role === "coordinator" ? { ownerId: result.machine.clerkUserId } : null;
   }
-
   async function toOwner(ownerId: string, message: FactoryRelayMessage): Promise<{ status: number }> {
     if (!delivery) return { status: 503 };
     const target = await getFactoryCoordinatorMachine(options.db, ownerId);
@@ -96,7 +94,6 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
     const result = await delivery.deliver(target, message, { originSlot: FACTORY_PLATFORM_ORIGIN_SLOT, wake: true });
     return { status: result.status };
   }
-
   const organizations = options.collaboration && "organizations" in options.collaboration ? options.collaboration.organizations : undefined;
   const linearConfig = loadFactoryLinearConfig(options.env);
   if (linearConfig && delivery) {
@@ -114,12 +111,10 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
   } else if (linearConfig) {
     log("[platform-factory] Linear is configured but the relay is not; Linear factory routes are off");
   }
-
   let slackRoutes = options.slack.routes;
-  const slackConfig = loadSlackAppConfig(options.env);
-  if (delivery && slackConfig && options.slack.repository && options.slack.api && organizations) {
+  if (delivery && options.slack.config && options.slack.repository && options.slack.api && organizations) {
     const factorySlack = await registerPlatformFactorySlack({
-      db: options.db.kysely as unknown as Kysely<FactorySlackDatabase>, config: slackConfig,
+      db: options.db.kysely as unknown as Kysely<FactorySlackDatabase>, config: options.slack.config,
       slackRepository: options.slack.repository, api: options.slack.api, resolveActor,
       isCurrentMember: (input) => organizations.projection.isCurrentMember(input),
       async requireOrgAdmin(input) {
