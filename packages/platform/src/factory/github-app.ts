@@ -11,6 +11,7 @@ import { FACTORY_GITHUB_LISTING_LIMITS, FACTORY_LIMITS, GithubRepoSchema } from 
 import { createGitHubAppJwt } from "../core-repo/github.js";
 import { DEFAULT_FACTORY_BOT_LOGIN, FACTORY_BOT_LOGIN_PATTERN, type FactoryGithubConfig } from "./config.js";
 import { FactoryGithubUnavailableError } from "./github-token.js";
+import { readCappedText } from "./read-capped.js";
 
 const API = "https://api.github.com";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -84,8 +85,9 @@ export function createFactoryGithubApp(options: {
       log(`GitHub app request answered ${response.status}`);
       throw new FactoryGithubUnavailableError();
     }
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_BYTES) throw new FactoryGithubUnavailableError();
+    // Counted while it streams, so an oversized or endless body never sits in memory.
+    const text = await readCappedText(response, MAX_RESPONSE_BYTES);
+    if (text === null) throw new FactoryGithubUnavailableError();
     try {
       const parsed: unknown = JSON.parse(text);
       if (Array.isArray(parsed)) return parsed;
