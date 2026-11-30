@@ -16,9 +16,7 @@ const react = vi.fn(async () => true);
 const rememberOrigin = vi.fn();
 const cards = new Map<string, { taskId: string; runId: string | null }>();
 const createCard = vi.fn<SlackIntakeOptions["createCard"]>(async (input) => {
-  const existing = cards.get(input.retryKey);
-  if (existing) return existing;
-  const card = { taskId: `task_${cards.size + 1}`, runId: null };
+  const card = cards.get(input.retryKey) ?? { taskId: `task_${cards.size + 1}`, runId: null };
   cards.set(input.retryKey, card);
   return card;
 });
@@ -151,6 +149,13 @@ describe("Slack intake on the coordinator", () => {
       return { taskId: "task_early", runId: null };
     });
     expect((await deliver(memberTopLevelMention)).body).toMatchObject({ action: "card_created", taskId: "task_early" });
+  });
+
+  // Fault detected: a busy thread's refusal was acknowledged with 200, so Slack never redelivered the message.
+  it("asks Slack to redeliver when a busy thread refuses a reply or a direct mention", async () => {
+    receiveMessage.mockResolvedValue({ ok: false, code: "rate_limited" });
+    expect(await deliver(memberThreadReply)).toEqual({ status: 503, body: { error: { code: "rate_limited" } } });
+    expect((await deliver(directToAda)).status).toBe(503);
   });
 
   it("ignores plain messages outside factory threads and the bot's own events", async () => {
