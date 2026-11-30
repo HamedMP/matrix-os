@@ -49,6 +49,8 @@ export interface PlatformFactorySlackDeps {
   authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
   /** Relay a provider event to the owner's main computer (wakes it). 2xx means it was accepted. */
   forwardToOwner(input: { ownerId: string; message: FactorySlackEventMessage; signal: AbortSignal }): Promise<{ status: number }>;
+  /** Public origin of employee avatar URLs; a post's `iconUrl` must be one of them. Omitted, every `iconUrl` is refused. */
+  avatarOrigin?: string;
   now?: () => Date;
   log?: (message: string) => void;
 }
