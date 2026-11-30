@@ -401,7 +401,7 @@ export async function markPrebillingIntentReady(
   await lockCustomerFundedStarterActivation(db, input.clerkUserId);
   const updated = await sql<{ ready: boolean }>`
     WITH eligible AS (
-      SELECT intent.id, intent.payment_confirmed_at
+      SELECT intent.id, intent.payment_confirmed_at, intent.runtime_slot
       FROM prebilling_provisioning_intents AS intent
       WHERE intent.id = ${input.intentId}
         AND intent.machine_id = ${input.machineId}

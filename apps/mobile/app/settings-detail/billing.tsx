@@ -28,6 +28,7 @@ export default function BillingSettingsScreen() {
     ? PLAN_NAMES[entitlement.planSlug] ?? entitlement.planSlug
     : isPending ? "Loading…" : isError ? "Unavailable" : "No active plan";
   const freePlan = entitlement?.source === "free";
+  const canStartUpgrade = !upgrade || upgrade.status === "idle" || upgrade.status === "failed";
   const planDetail = entitlement?.billingInterval
     ? `${plan} · ${entitlement.billingInterval}`
     : plan;
@@ -37,10 +38,9 @@ export default function BillingSettingsScreen() {
       <SettingsCardStack>
         <SettingsRow card title="Current plan" detail={planDetail} />
         {upgradeMessage ? <SettingsRow card title="Computer move" detail={upgradeMessage} /> : null}
-        {/* Free plan (spec 2691): the sleep rule and a neutral note; self-serve upgrade does not exist yet, so no plan action. */}
         {freePlan ? <SettingsRow card title="Sleep and wake" detail={FREE_PLAN_COPY.sleep} /> : null}
         {freePlan && !allowsExternalPurchaseLinks() ? <SettingsRow card title="More plans" detail={FREE_PLAN_COPY.morePlans} /> : null}
-        {freePlan && allowsExternalPurchaseLinks() && !upgradeMessage ? <FreeUpgradeWebRows /> : null}
+        {freePlan && allowsExternalPurchaseLinks() && canStartUpgrade ? <FreeUpgradeWebRows /> : null}
         {/* Store builds stay read-only: no pricing page or billing portal link. */}
         {allowsExternalPurchaseLinks() && !freePlan ? (
           <SettingsRow

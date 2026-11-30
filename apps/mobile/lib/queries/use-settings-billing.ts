@@ -1,5 +1,6 @@
 import { useAuth } from "@clerk/clerk-expo";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import {
   createMobileBillingPortal,
@@ -11,6 +12,7 @@ import {
 
 export function useSettingsBilling() {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth();
+  const queryClient = useQueryClient();
   const enabled = Boolean(isLoaded && isSignedIn && userId);
   const activeComputer = useQuery({
     queryKey: mobileQueryKeys.activeComputer(userId ?? "signed-out"),
@@ -41,6 +43,12 @@ export function useSettingsBilling() {
       return fetchMobileUpgradeStatus(token);
     },
   });
+  const upgradeStatus = upgrade.data?.status;
+  useEffect(() => {
+    if (!userId || !runtimeSlot || (upgradeStatus !== "complete" && upgradeStatus !== "failed")) return;
+    void queryClient.invalidateQueries({ queryKey: mobileQueryKeys.activeComputer(userId) });
+    void queryClient.invalidateQueries({ queryKey: mobileQueryKeys.billing(userId, runtimeSlot) });
+  }, [queryClient, runtimeSlot, upgradeStatus, userId]);
   const portal = useMutation({
     mutationFn: async () => {
       const token = await getToken();
