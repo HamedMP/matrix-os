@@ -9,7 +9,21 @@ import {
   type WhiteboardDraftInput,
   type WhiteboardDraftRecord,
 } from "@matrix-os/contracts/whiteboard-drafts";
-import { currentElements, type BoardDraft, type BoardSession } from "./board-data";
+import { currentElements, MAX_BOARD_ELEMENTS, MAX_BOARD_FILES, type BoardDraft, type BoardSession } from "./board-data";
+
+function validateDraftScene(value: BoardDraft & { version: number }) {
+  if (value?.version !== 1 || !Array.isArray(value.elements) || value.elements.length > MAX_BOARD_ELEMENTS
+    || !value.files || typeof value.files !== "object" || Array.isArray(value.files)
+    || Object.keys(value.files).length > MAX_BOARD_FILES || typeof value.background !== "string" || value.background.length > 32) {
+    throw new Error("Board exceeds device recovery limits");
+  }
+  for (const [id, file] of Object.entries(value.files)) {
+    if (!file || file.id !== id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+      || typeof file.dataURL !== "string" || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(file.dataURL)) {
+      throw new Error("Device draft image is invalid");
+    }
+  }
+}
 
 export async function listDeviceDrafts(api: WhiteboardDraftApi): Promise<WhiteboardDraftHeader[]> {
   const value = await api.request({ action: "list" }) as { drafts?: unknown };
@@ -30,7 +44,9 @@ export function encodeDeviceDraft(
       files[element.fileId] = data.files[element.fileId];
     }
   }
-  const payload = JSON.stringify({ version: 1, elements, files, background: data.background });
+  const scene = { version: 1, elements, files, background: data.background };
+  validateDraftScene(scene);
+  const payload = JSON.stringify(scene);
   if (new TextEncoder().encode(payload).byteLength > MAX_WHITEBOARD_DRAFT_BYTES) {
     throw new Error("Draft is too large for device recovery");
   }
@@ -44,23 +60,11 @@ export async function readDeviceDraft(api: WhiteboardDraftApi, draftId: string):
 }> {
   const response = await api.request({ action: "read", draftId }) as { draft?: unknown };
   const record = WhiteboardDraftRecordSchema.parse(response?.draft);
-  const value = JSON.parse(record.payload);
-  if (value?.version !== 1 || !Array.isArray(value.elements) || value.elements.length > 5000
-    || !value.files || typeof value.files !== "object" || Object.keys(value.files).length > 32
-    || typeof value.background !== "string" || value.background.length > 32) {
-    throw new Error("Stored draft is invalid");
-  }
+  const value: BoardDraft & { version: number } = JSON.parse(record.payload);
+  validateDraftScene(value);
   const { restoreElements } = await import("@excalidraw/excalidraw");
   const elements = restoreElements(value.elements, null, { repairBindings: true });
-  const files: BinaryFiles = Object.create(null);
-  for (const [id, raw] of Object.entries(value.files)) {
-    const file = raw as BinaryFiles[string] | null;
-    if (!file || file.id !== id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
-      || typeof file.dataURL !== "string" || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(file.dataURL)) {
-      throw new Error("Stored draft image is invalid");
-    }
-    files[id] = file;
-  }
+  const files: BinaryFiles = Object.assign(Object.create(null), value.files);
   const draft = { elements, files, background: value.background };
   return {
     record,

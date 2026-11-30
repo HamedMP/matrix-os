@@ -1,5 +1,6 @@
 import {
   MAX_WHITEBOARD_DRAFT_BYTES,
+  MAX_WHITEBOARD_DRAFT_REQUEST_BYTES,
   MAX_WHITEBOARD_DRAFTS,
   WhiteboardDraftHeaderSchema,
   WhiteboardDraftRecordSchema,
@@ -109,8 +110,8 @@ export async function requestWhiteboardDraft(
 export function parseWhiteboardDraftBridgePayload(raw: unknown): string {
   if (!raw || typeof raw !== "object") throw new Error("Invalid draft request");
   const { init } = raw as { init?: { method?: unknown; body?: unknown } };
-  if (init?.method !== "POST" || typeof init.body !== "string" || init.body.length > MAX_WHITEBOARD_DRAFT_BYTES + 8192
-    || new TextEncoder().encode(init.body).byteLength > MAX_WHITEBOARD_DRAFT_BYTES + 8192) {
+  if (init?.method !== "POST" || typeof init.body !== "string" || init.body.length > MAX_WHITEBOARD_DRAFT_REQUEST_BYTES
+    || new TextEncoder().encode(init.body).byteLength > MAX_WHITEBOARD_DRAFT_REQUEST_BYTES) {
     throw new Error("Invalid draft request");
   }
   return init.body;
