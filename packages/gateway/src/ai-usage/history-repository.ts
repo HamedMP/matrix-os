@@ -20,6 +20,8 @@ const sourceKey = (machine: string, path: string) =>
   createHash("sha256")
     .update(machine + "\0" + path)
     .digest("hex");
+/** The machine name of this computer's own history roots; configured imports name other machines. */
+export const LOCAL_USAGE_MACHINE = "Matrix computer";
 export interface CanonicalHistoryRow {
   event: UsageEvent;
   mixed: boolean;
