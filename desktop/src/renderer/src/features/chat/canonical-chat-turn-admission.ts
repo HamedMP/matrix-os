@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import type { ApiClient } from "../../lib/api";
 import type { CanonicalChatClient } from "../../lib/canonical-chat-client";
 import { AppError } from "../../../../shared/app-error";
+import { isCanonicalChatFactorySend } from "./canonical-chat-submit-error";
 
 export async function admitDesktopChatTurn(options: {
   client: CanonicalChatClient; tracker: ReturnType<typeof createCanonicalChatAdmissionTracker>;
@@ -38,6 +39,7 @@ export async function admitDesktopChatTurn(options: {
     isCurrent: options.isCurrent, canAcknowledge: options.canAcknowledge,
     onAccepted: options.onAccepted, onRejected: options.onRejected, onConfirmed: receipt => options.onConfirmed(attempt.id, receipt),
     definitive: error => error instanceof AppError && error.httpStatus !== undefined && error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 408,
+    settled: isCanonicalChatFactorySend,
   });
 }
 
