@@ -17,6 +17,46 @@ export const FACTORY_IDENTITY_TIMEOUT_MS = 10_000;
 export const FACTORY_AVATAR_UPLOAD_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
+class OversizedResponseError extends Error {
+  constructor() {
+    super("response_too_large");
+    this.name = "OversizedResponseError";
+  }
+}
+
+/** Read at most `maxBytes` of a body, cancelling the stream once it is exceeded. */
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await discardBody(response);
+    throw new OversizedResponseError();
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw new OversizedResponseError();
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, size).toString("utf8");
+}
+
+/** Release a body that is not read (errors, deletes) without buffering it. */
+async function discardBody(response: Response): Promise<void> {
+  await response.body?.cancel();
+}
+
 export type GithubPermission = "admin" | "maintain" | "write" | "triage" | "read" | "none";
 
 export interface FactoryIdentityPlatform {
@@ -65,9 +105,15 @@ export function createFactoryIdentityPlatform(options: FactoryIdentityPlatformOp
         redirect: "error",
         signal: AbortSignal.timeout(init.timeoutMs ?? FACTORY_IDENTITY_TIMEOUT_MS),
       });
-      const text = await response.text();
-      if (!response.ok || !schema) return { status: response.status, data: null };
-      if (text.length > MAX_RESPONSE_BYTES) {
+      if (!response.ok || !schema) {
+        await discardBody(response);
+        return { status: response.status, data: null };
+      }
+      let text: string;
+      try {
+        text = await readBoundedText(response, MAX_RESPONSE_BYTES);
+      } catch (error) {
+        if (!(error instanceof OversizedResponseError)) throw error;
         log(`platform answered ${path} with an oversized body`);
         return { status: 502, data: null };
       }

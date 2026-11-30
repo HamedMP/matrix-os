@@ -2,7 +2,8 @@
  * Uploaded employee avatars on the owner's computer
  * (`~/system/factory/avatars/<employee id>.<png|jpeg|webp>`). Writes are
  * atomic (exclusive temp file, then rename) and leave one image per employee;
- * temp files a crash left behind are swept when the next avatar is written.
+ * temp files a crash left behind are swept when the next avatar is written
+ * and on a recurring timer (`start`/`stop`, cleared on shutdown).
  * Employee ids are validated by the route; the path is still checked to stay
  * inside the avatars directory.
  */
@@ -15,12 +16,16 @@ import { resolveWithinHome } from "../../path-security.js";
 export const FACTORY_AVATAR_DIR = "system/factory/avatars";
 const TEMP_MAX_AGE_MS = 60 * 60 * 1000;
 const SWEEP_MAX_ENTRIES = 1000;
+export const FACTORY_AVATAR_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
 
 export interface FactoryAvatarFiles {
   write(employeeId: string, type: FactoryAvatarType, bytes: Uint8Array): Promise<void>;
   /** The stored image, or null when there is none. */
   read(employeeId: string, type: FactoryAvatarType): Promise<Buffer | null>;
   remove(employeeId: string): Promise<void>;
+  /** Remove temp files older than an hour now and every `intervalMs` until `stop`. */
+  start(options?: { intervalMs?: number }): void;
+  stop(): void;
 }
 
 const isMissing = (error: unknown) => Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "ENOENT");
@@ -65,7 +70,22 @@ export function createFactoryAvatarFiles(options: { homePath: string; now?: () =
     }
   }
 
+  let timer: ReturnType<typeof setInterval> | null = null;
+  function sweepInBackground(): void {
+    void sweep().catch((error: unknown) => log(`temp sweep failed: ${error instanceof Error ? error.name : "UnknownError"}`));
+  }
+
   return {
+    start(startOptions = {}) {
+      if (timer) return;
+      sweepInBackground();
+      timer = setInterval(sweepInBackground, startOptions.intervalMs ?? FACTORY_AVATAR_SWEEP_INTERVAL_MS);
+      timer.unref?.();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
     async write(employeeId, type, bytes) {
       if (bytes.byteLength === 0 || bytes.byteLength > FACTORY_AVATAR_MAX_BYTES) throw new Error("Factory avatar size out of range");
       const target = pathFor(employeeId, type);

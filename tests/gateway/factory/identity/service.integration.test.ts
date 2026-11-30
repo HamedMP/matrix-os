@@ -1,0 +1,85 @@
+/**
+ * The employee identity service (spec 2730 "Employees") over the real store:
+ * per-employee serialization of avatar changes and Slack-safe personas.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { FactoryAvatarType } from "@matrix-os/contracts/factory";
+import { FactorySlackPostRequestSchema } from "@matrix-os/contracts/factory";
+import type { FactoryAvatarFiles } from "../../../../packages/gateway/src/factory/identity/avatar-files.js";
+import { createEmployeeIdentityService } from "../../../../packages/gateway/src/factory/identity/service.js";
+import { createCoordinatorFixture, type CoordinatorFixture } from "../coordinator/helpers.js";
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 9, 9]);
+
+/**
+ * Avatar files with the real write shape (rename into place, then remove the
+ * other types) and a yield between the two steps, so overlapping writes
+ * interleave the way they do on disk.
+ */
+function yieldingAvatarFiles(): FactoryAvatarFiles & { files: Map<string, Uint8Array> } {
+  const files = new Map<string, Uint8Array>();
+  const types: FactoryAvatarType[] = ["png", "jpeg", "webp"];
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+  return {
+    files,
+    async write(id, type, bytes) {
+      await tick();
+      files.set(`${id}.${type}`, bytes);
+      await tick();
+      for (const other of types) if (other !== type) files.delete(`${id}.${other}`);
+    },
+    async read(id, type) {
+      const bytes = files.get(`${id}.${type}`);
+      return bytes ? Buffer.from(bytes) : null;
+    },
+    async remove(id) {
+      await tick();
+      for (const type of types) files.delete(`${id}.${type}`);
+    },
+    start() {},
+    stop() {},
+  };
+}
+
+let fx: CoordinatorFixture;
+beforeEach(async () => {
+  fx = await createCoordinatorFixture();
+});
+afterEach(async () => {
+  await fx.destroy();
+});
+
+describe("employee identity service", () => {
+  // Fault detected: two overlapping photo changes each deleted the other's file, so the recorded avatar 404'd.
+  it("keeps the recorded avatar readable when uploads overlap", async () => {
+    await fx.hire("emp_ada000001", "ada", ["engineer"]);
+    const avatars = yieldingAvatarFiles();
+    const identity = createEmployeeIdentityService({ store: fx.store, avatars, platform: null, log: () => undefined });
+    await Promise.all([identity.uploadAvatar("emp_ada000001", PNG), identity.uploadAvatar("emp_ada000001", WEBP)]);
+    const row = (await fx.store.getEmployee("emp_ada000001"))!;
+    expect(await identity.readAvatar(row)).not.toBeNull();
+    expect(avatars.files.size).toBe(1);
+  });
+
+  // Fault detected: a saved name with characters Slack's persona field refuses made every post fail permanently.
+  it("cleans the Slack display name so the platform accepts the post", async () => {
+    const roleVersion = (await fx.registry.getRole("engineer"))!.version;
+    await fx.store.createEmployee({
+      id: "emp_ada000001", name: "Ada <Engineer>\tOne", runtimeSlot: "ada", local: false, accessSource: "own_login", status: "ready",
+      roles: [{ roleId: "engineer", roleVersion }],
+    });
+    await fx.store.createEmployee({
+      id: "emp_bad000001", name: "<>", runtimeSlot: "bad", local: false, accessSource: "own_login", status: "ready",
+      roles: [{ roleId: "engineer", roleVersion }],
+    });
+    const identity = createEmployeeIdentityService({ store: fx.store, avatars: yieldingAvatarFiles(), platform: null, log: () => undefined });
+    const persona = await identity.persona("emp_ada000001");
+    expect(persona).toEqual({ username: "Ada Engineer One" });
+    expect(FactorySlackPostRequestSchema.safeParse({
+      clientMessageId: "msg-0000000001", channel: "C0123456789", text: "hi", username: persona!.username,
+    }).success).toBe(true);
+    // Nothing printable is left: keep the bot identity rather than send a name Slack refuses.
+    expect(await identity.persona("emp_bad000001")).toBeNull();
+  });
+});
