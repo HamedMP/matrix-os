@@ -1,4 +1,4 @@
-import { FREE_UPGRADE_PARKED_PAID_SLOT, FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT } from '../free-upgrades/slots.js';
+import { FREE_UPGRADE_PARKED_PAID_SLOT_PATTERN, FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT } from '../free-upgrades/slots.js';
 import { sql } from 'kysely';
 import type { SubstrateKind } from '@matrix-os/contracts';
 import { ordinaryMachinePredicate } from '../customer-vps-ordinary-machines.js';
@@ -54,7 +54,8 @@ export async function getActiveUserMachineByClerkId(
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {
     query = query
-      .where('runtime_slot', 'not in', [FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT, FREE_UPGRADE_PARKED_PAID_SLOT])
+      .where('runtime_slot', 'not in', [FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT])
+      .where('runtime_slot', 'not like', FREE_UPGRADE_PARKED_PAID_SLOT_PATTERN)
       .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }
@@ -107,7 +108,8 @@ export async function getActiveUserMachineByHandle(
     .selectFrom('user_machines')
     .selectAll()
     .where('handle', '=', handle)
-    .where('runtime_slot', 'not in', [FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT, FREE_UPGRADE_PARKED_PAID_SLOT])
+    .where('runtime_slot', 'not in', [FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT])
+    .where('runtime_slot', 'not like', FREE_UPGRADE_PARKED_PAID_SLOT_PATTERN)
     .where('deleted_at', 'is', null);
   if (runtimeSlot) {
     query = query.where('runtime_slot', '=', runtimeSlot);

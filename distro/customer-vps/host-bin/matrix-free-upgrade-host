@@ -173,16 +173,8 @@ case "$action" in
     [[ -f /opt/matrix/free-upgrade-payload-installed ]]
     systemctl is-active --quiet matrix-gateway.service
     systemctl is-active --quiet matrix-shell.service
-    source /opt/matrix/env/host.env
-    for tool in ${MATRIX_DEVELOPER_TOOLS-}; do
-      case "$tool" in
-        claude-code) binary=claude ;;
-        codex|opencode|pi) binary="$tool" ;;
-        *) exit 2 ;;
-      esac
-      grep -qxF "$tool" /var/lib/matrix-developer-tools/installed-tools
-      [[ -x /opt/matrix/runtime/node/bin/$binary ]]
-    done
+    # Registration already checked that every selected tool settled. Optional
+    # install failures stay retryable and do not block the core computer.
     if [[ -f $control/bridge-services ]]; then
       while IFS= read -r service; do
         [[ $(systemctl show -p LoadState --value "$service") == loaded ]]

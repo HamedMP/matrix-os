@@ -2,7 +2,7 @@ import { sql, type ExpressionBuilder } from 'kysely';
 import { toBillingEntitlementRow } from '../database/billing-records.js';
 import type { BillingEntitlement } from '../billing.js';
 import type { PlatformDatabase, PlatformDB } from '../db.js';
-import { FREE_UPGRADE_PARKED_PAID_SLOT } from '../free-upgrades/slots.js';
+import { FREE_UPGRADE_PARKED_PAID_SLOT_PATTERN } from '../free-upgrades/slots.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
 
 /**
@@ -71,7 +71,8 @@ export async function hasOtherLiveRuntime(db: PlatformDB, clerkUserId: string, r
     .where('clerk_user_id', '=', clerkUserId)
     .where('deleted_at', 'is', null)
     .where((eb) => eb.not(eb.and([eb('substrate', '=', 'metal'), eb('runtime_slot', '=', FREE_RUNTIME_SLOT)])))
-    .where('runtime_slot', '<>', FREE_UPGRADE_PARKED_PAID_SLOT);
+    .where((eb) => eb.not(eb.and([eb('runtime_slot', 'like', FREE_UPGRADE_PARKED_PAID_SLOT_PATTERN),
+      eb('substrate', '=', 'vps'), eb('activation_state', '=', 'awaiting_billing'), eb('status', '=', 'suspended')])));
   if (restoreSourceId) query = query.where('machine_id', '<>', restoreSourceId);
   return Boolean(await query.executeTakeFirst());
 }

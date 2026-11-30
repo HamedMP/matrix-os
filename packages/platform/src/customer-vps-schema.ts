@@ -1,4 +1,4 @@
-import { FREE_UPGRADE_SOURCE_SLOT, FREE_UPGRADE_TARGET_SLOT } from './free-upgrades/slots.js';
+import { isInternalRuntimeSlot } from './free-upgrades/slots.js';
 import { isReservedMatrixOsHandle } from '@matrix-os/clerk-sync';
 import { z } from 'zod/v4';
 import { DeveloperToolsSchema } from './developer-tools.js';
@@ -36,7 +36,7 @@ export const PublicIPv4Schema = z.ipv4().refine((ip) => {
   return true;
 }, 'publicIPv4 must be a public IPv4 address');
 export const RuntimeSlotSchema = z.string().min(1).max(32).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
-  .refine((slot) => slot !== FREE_UPGRADE_TARGET_SLOT && slot !== FREE_UPGRADE_SOURCE_SLOT);
+  .refine((slot) => !isInternalRuntimeSlot(slot));
 export const HetznerServerTypeSchema = z.string().min(3).max(64).regex(/^[a-z0-9][a-z0-9-]*$/);
 export const HetznerLocationSchema = z.enum(['fsn1', 'nbg1', 'hel1', 'ash', 'hil']);
 
