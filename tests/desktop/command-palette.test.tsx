@@ -347,6 +347,23 @@ describe("CommandPalette", () => {
     expect(openTab).toHaveBeenCalledWith({ kind: "project", projectSlug: "matrix-os", title: "Matrix OS" });
   });
 
+  // Fault detected: the board command used the catalog's startup selection, so after opening
+  // another project from the Chat sidebar it still offered the first project's board.
+  it("offers the open project tab's board over the catalog selection", () => {
+    const openTab = vi.fn();
+    useTabs.setState({
+      openTab, activeTabId: "tab_beta",
+      tabs: [{ id: "tab_beta", kind: "work", workRoute: "project", projectSlug: "beta", title: "Chat" } as never],
+    });
+    useBoard.setState({ projects: [{ slug: "alpha", name: "Alpha" }, { slug: "beta", name: "Beta" }], activeProjectSlug: "alpha" });
+    useProjectView.setState({ entries: {} });
+
+    render(<CommandPalette />);
+    expect(screen.queryByText("Open Alpha board")).toBeNull();
+    fireEvent.click(screen.getByText("Open Beta board"));
+    expect(openTab).toHaveBeenCalledWith({ kind: "project", projectSlug: "beta", title: "Beta" });
+  });
+
   it("routes new agent runs into the default project's chats view", async () => {
     const openTab = vi.fn();
     useTabs.setState({ openTab });
