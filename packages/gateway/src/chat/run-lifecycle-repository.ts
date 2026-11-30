@@ -1,6 +1,7 @@
 import { assertBotDraftProposalAuthority } from "./activity-persistence.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { canProposeBotSettings } from "./bot-settings-authority.js";
+import { slackSummarySourceFooter } from "../slack/summary-source-footer.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
 import {
@@ -814,6 +815,15 @@ export class ChatRunLifecycleRepository {
         .forUpdate()
         .execute();
       if(pendingRows.length>0 && input.outcome==="completed")await assertPrivateRoutineRun(trx,owner,input.chatId,input.runId);
+      const footer = expectedState === "committed" && (pendingRows.length > 0 || output)
+        ? await slackSummarySourceFooter(trx, owner.ownerId, input.chatId, current.client_request_id)
+        : undefined;
+      const hasAssistantText = (message: CanonicalChatMessage) =>
+        message.parts.some(part => part.type === "text" && part.text.trim());
+      const finalParts = (message: CanonicalChatMessage) =>
+        footer && hasAssistantText(message)
+          ? [...message.parts, { type: "text" as const, text: footer }]
+          : message.parts;
       let finalizedOutput: CanonicalChatMessage | undefined;
       let insertedOutput = false;
       if (pendingRows.length > 0) {
@@ -826,9 +836,13 @@ export class ChatRunLifecycleRepository {
         ))) {
           throw new ChatConflictError(input.chatId, Number(chat.revision));
         }
+        const sourceMessage = footer ? pendingMessages.findLast(pending =>
+          hasAssistantText(output?.id === pending.id ? output : pending)) : undefined;
         for (const pending of pendingMessages) {
+          const message = output?.id === pending.id ? output : pending;
           const finalized = CanonicalChatMessageSchema.parse({
-            ...(output?.id === pending.id ? output : pending),
+            ...message,
+            parts: pending === sourceMessage ? finalParts(message) : message.parts,
             state: expectedState,
           });
           await trx.updateTable("chat_messages").set({
@@ -852,6 +866,7 @@ export class ChatRunLifecycleRepository {
         if (output.seq !== Number(latest?.seq ?? 0) + 1) {
           throw new ChatConflictError(input.chatId, Number(chat.revision));
         }
+        finalizedOutput = CanonicalChatMessageSchema.parse({ ...output, parts: finalParts(output) });
         await trx.insertInto("chat_messages").values({
           id: output.id,
           chat_id: output.chatId,
@@ -860,13 +875,12 @@ export class ChatRunLifecycleRepository {
           state: output.state,
           turn_id: output.turnId ?? null,
           run_id: output.runId ?? null,
-          parts: jsonb(output.parts),
-          byte_count: encoded.encode(JSON.stringify(output)).byteLength,
-          search_text: messageSearchText(output),
+          parts: jsonb(finalizedOutput.parts),
+          byte_count: encoded.encode(JSON.stringify(finalizedOutput)).byteLength,
+          search_text: messageSearchText(finalizedOutput),
           ...messageAttribution(output),
           created_at: output.createdAt,
         }).execute();
-        finalizedOutput = output;
         insertedOutput = true;
       }
       const updated = await trx.updateTable("chat_runs").set({

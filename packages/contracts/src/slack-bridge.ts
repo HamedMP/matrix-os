@@ -38,6 +38,16 @@ export function slackDevOAuthCompletionPath(handle: string): string {
 }
 
 const Timestamp = z.string().regex(/^\d{1,16}\.\d{1,8}$/);
+/** Deep link for validated Slack workspace, channel and message identities. */
+export function slackMessageUrl({ teamId, channelId, ts, threadTs }: {
+  teamId: string; channelId: string; ts: string; threadTs?: string;
+}): string {
+  const channel = `https://app.slack.com/client/${teamId}/${channelId}`;
+  return threadTs && threadTs !== ts
+    ? `${channel}/thread/${channelId}-${threadTs}/${ts}`
+    : `${channel}/${ts}`;
+}
+
 export const SlackBridgeEnvelopeSchema = z.object({
   ownerId: Actor, organizationId: Organization, actorId: Actor, channelScopeId: z.uuid().optional(),
   companyPublicationApproved:z.literal(true).optional(),
