@@ -218,6 +218,80 @@ describe("ControlTower", () => {
     expect(save).toHaveBeenCalledWith(token);
   });
 
+  // Fault detected: with two factories, New task always targeted the first and the board mixed both factories' runs.
+  it("scopes the board and New task to the factory picked in the header", async () => {
+    const client = createFixtureControlTowerClient();
+    const listFiles = client.listFiles;
+    vi.spyOn(client, "listFiles").mockImplementation(async (kind) => {
+      const files = await listFiles(kind);
+      return kind === "factory" ? [...files, { ...files[0]!, id: "docs-site", name: "Docs site" }] : files;
+    });
+    const listRuns = vi.spyOn(client, "listRuns");
+    const createTask = vi.spyOn(client, "createTask");
+    render(<ControlTower client={client} />);
+    const picker = await screen.findByRole("combobox", { name: "Factory" });
+    expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Docs site" }));
+    await waitFor(() => expect(listRuns).toHaveBeenCalledWith(expect.objectContaining({ factoryId: "docs-site" })));
+    fireEvent.click(await screen.findByRole("button", { name: "New task" }));
+    const dialog = await screen.findByRole("dialog", { name: "New factory task" });
+    fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Fix the docs nav" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ factoryId: "docs-site" })));
+  });
+
+  // Fault detected: clicking /status showed nothing; the command's reply was dropped.
+  it("shows the /status reply on the run page", async () => {
+    render(<ControlTower client={createFixtureControlTowerClient()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /MOS-41/ }));
+    const page = await screen.findByRole("region", { name: /Run MOS-41/ });
+    await within(page).findByText("use the existing settings toggle component");
+    fireEvent.click(within(page).getByRole("button", { name: "/status" }));
+    expect(await within(page).findByText("Run is running.")).toBeTruthy();
+  });
+
+  // Fault detected: the box counted characters, so 3,000 three-byte characters passed but the server refused them.
+  it("refuses a message over the 8 KiB byte limit before sending", async () => {
+    render(<ControlTower client={createFixtureControlTowerClient()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /MOS-41/ }));
+    const page = await screen.findByRole("region", { name: /Run MOS-41/ });
+    fireEvent.change(within(page).getByRole("textbox", { name: /Message Ada/ }), { target: { value: "\u4e2d".repeat(3000) } });
+    expect((within(page).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(page).getByText("That message is too large.")).toBeTruthy();
+  });
+
+  // Fault detected: a file whose only version was v1 offered no Restore after a bad edit on disk.
+  it("offers Restore of the current version when the file on disk is invalid", async () => {
+    const client = createFixtureControlTowerClient();
+    const listFiles = client.listFiles;
+    vi.spyOn(client, "listFiles").mockImplementation(async (kind) => (await listFiles(kind)).map((file) => file.id === "engineer"
+      ? { ...file, valid: false, issues: [{ code: "invalid_yaml", path: [], message: "Bad YAML" }] } : file));
+    const restore = vi.spyOn(client, "restore");
+    render(<ControlTower client={client} />);
+    await screen.findByRole("tab", { name: "Roles" });
+    openTab("Roles");
+    fireEvent.click(await screen.findByRole("button", { name: /Engineer/ }));
+    const detail = await screen.findByRole("region", { name: /Role engineer/ });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Restore v1" }));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("role", "engineer", 1, 1));
+  });
+
+  // Fault detected: a restore replaced a version saved after the owner opened the history.
+  it("refuses a restore over a newer save and shows the reload copy", async () => {
+    const client = createFixtureControlTowerClient();
+    const listFiles = client.listFiles;
+    vi.spyOn(client, "listFiles").mockImplementation(async (kind) => (await listFiles(kind)).map((file) => file.id === "reviewer" ? { ...file, version: 1 } : file));
+    render(<ControlTower client={client} />);
+    await screen.findByRole("tab", { name: "Roles" });
+    openTab("Roles");
+    fireEvent.click(await screen.findByRole("button", { name: /Reviewer/ }));
+    const detail = await screen.findByRole("region", { name: /Role reviewer/ });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Restore v2" }));
+    expect(await screen.findByText("This changed since you loaded it. Reload and try again.")).toBeTruthy();
+    expect(within(detail).queryByText("v3")).toBeNull();
+  });
+
   it("shows no token notice to members or outside local test mode", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ role: "member", localMode: true, devGithubToken: false })} />);
     await screen.findByRole("region", { name: /^Implement/ });
