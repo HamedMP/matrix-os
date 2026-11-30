@@ -7,8 +7,8 @@
  *
  * - `wrapOrchestrator` intercepts new turns for chats in factory mode.
  * - `adapter` is the `chat` channel mirror: it writes thread messages into the
- *   chat as committed messages (idempotent on a derived message id) and emits
- *   the chat's `chat.updated` outbox event after commit.
+ *   chat as committed messages (idempotent on a derived message id), with the
+ *   chat's `chat.updated` outbox event in the same transaction.
  * - A deleted chat is skipped by the mirror; the thread keeps the full history.
  */
 import { createHash } from "node:crypto";
@@ -34,6 +34,12 @@ const CHAT_TEXT_BYTES = 8 * 1024;
 const CHANNEL_NAMES: Record<string, string> = { control_tower: "Control Tower", slack: "Slack", linear: "Linear", github: "GitHub", chat: "the card chat" };
 
 export interface ChatOutboxWriter {
+  /** One chat transaction; its events are delivered after commit. */
+  withTransaction<T>(fn: (repository: ChatOutboxTransaction) => Promise<T>): Promise<T>;
+}
+
+export interface ChatOutboxTransaction {
+  readonly kysely: Kysely<ChatDatabase>;
   appendOutboxEvent(owner: CanonicalOwnerScope, chatId: string, revision: number, eventType: "chat.updated", payload?: Record<string, unknown>): Promise<void>;
 }
 
@@ -41,7 +47,7 @@ export interface FactoryChatModeOptions {
   store: FactoryRepository;
   threads: FactoryThreads;
   chatDb: Kysely<ChatDatabase>;
-  /** The chat repository, for the live `chat.updated` event after a write. */
+  /** The chat repository; the message and its live `chat.updated` event commit together. */
   chatOutbox?: ChatOutboxWriter;
   membership: FactoryMembership;
   log?: (message: string, error?: unknown) => void;
@@ -115,7 +121,9 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
   }): Promise<"written" | "exists" | "missing"> {
     const text = truncateBytes(input.text, CHAT_TEXT_BYTES);
     const at = now().toISOString();
-    const written = await chatDb.transaction().execute(async (trx) => {
+    const transact = <T>(fn: (trx: Kysely<ChatDatabase>, outbox?: ChatOutboxTransaction) => Promise<T>): Promise<T> => options.chatOutbox
+      ? options.chatOutbox.withTransaction((repository) => fn(repository.kysely, repository)) : chatDb.transaction().execute((trx) => fn(trx));
+    return transact(async (trx, outbox) => {
       const chat = await trx.selectFrom("chats").select(["id", "owner_type", "owner_id", "revision"]).where("id", "=", input.chatId)
         .forUpdate().executeTakeFirst();
       if (!chat) return "missing" as const;
@@ -134,16 +142,10 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
         revision, message_count: sql<number>`message_count + 1`, last_message_preview: text.slice(0, 280), activity_at: at, updated_at: at,
       }).where("id", "=", input.chatId).where("revision", "=", chat.revision).returning("id").executeTakeFirst();
       if (!updated) throw new Error("chat revision changed");
-      return { owner: { type: chat.owner_type, ownerId: chat.owner_id } as CanonicalOwnerScope, revision, seq };
+      const owner = { type: chat.owner_type, ownerId: chat.owner_id } as CanonicalOwnerScope;
+      await outbox?.appendOutboxEvent(owner, input.chatId, revision, "chat.updated", { messageId: input.id, seq });
+      return "written" as const;
     });
-    if (typeof written === "string") return written;
-    try {
-      await options.chatOutbox?.appendOutboxEvent(written.owner, input.chatId, written.revision, "chat.updated", { messageId: input.id, seq: written.seq });
-    } catch (error) {
-      // The message is committed and shows on reload; only the live update was missed.
-      log("chat live update failed", error);
-    }
-    return "written";
   }
 
   async function routeTurn(input: RouteChatTurnInput): Promise<RouteChatTurnResult> {
@@ -191,7 +193,11 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
     const refuse = (safeMessage: string, retryable: boolean) =>
       new CanonicalChatOrchestrationError(canonicalChatSafeError("chat_busy", safeMessage, retryable), 409);
     if (!text || hasAttachment(input.parts)) throw refuse(FACTORY_CHAT_TEXT_ONLY, false);
-    const routed = await routeTurn({ userId: principal.userId, chatId, clientRequestId: input.clientRequestId, text });
+    // A failed chat write rolls back; the same clientRequestId retries it (the thread side is idempotent).
+    const routed = await routeTurn({ userId: principal.userId, chatId, clientRequestId: input.clientRequestId, text }).catch((error: unknown) => {
+      log("chat message not written", error);
+      throw refuse(FACTORY_CHAT_NOT_DELIVERED, true);
+    });
     if (!routed.routed) return false;
     if (routed.result.ok) throw refuse(FACTORY_MODE_NOTICE, false);
     if (routed.result.code === "rate_limited") throw refuse(FACTORY_CHAT_RATE_LIMITED, true);
