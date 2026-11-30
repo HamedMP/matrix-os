@@ -186,9 +186,9 @@ export function useWebChatHistory({
               );
               return result;
             },
-            delete: async (id: string, requestId: string) => {
+            delete: async (id: string, requestId: string, archivedRevision?: number) => {
               const current = generation.current;
-              const result = await client.delete(id, requestId);
+              const result = await client.delete(id, requestId, archivedRevision);
               if (current !== generation.current) throw new Error("ChatAuthorityChanged");
               setUndo(null); setError(false);
               return result;

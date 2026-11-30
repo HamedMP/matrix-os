@@ -13,9 +13,11 @@ export interface ChatArchiveClient {
   list(input: { lifecycle: "archived"; limit: number; cursor?: string }): Promise<CanonicalChatListResponse>;
   search(query: string, input: { lifecycle: "archived"; limit: number; cursor?: string }): Promise<CanonicalChatListResponse>;
   updateLifecycle(id: string, input: { baseRevision: number; lifecycle: "active" | "archived" }): Promise<CanonicalChatRecord>;
-  delete(id: string, requestId: string): Promise<unknown>;
+  delete(id: string, requestId: string, archivedRevision?: number): Promise<unknown>;
 }
 type Row = CanonicalChatListResponse["items"][number];
+type Selection = { version: number; rows: Row[]; retryRows: Row[] };
+const selectionAt = (selection: Selection, version: number) => selection.version === version ? selection.rows : selection.version + 1 === version ? selection.retryRows : [];
 type Project = { id?: string; slug: string; name: string };
 const MAX_ROWS = 500;
 const requestId = () => `req_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -97,10 +99,23 @@ function useArchivedChatRows(client: ChatArchiveClient, query: string, refreshVe
 function sequentially<T>(items: readonly T[], apply: (item: T) => Promise<void>) {
   return items.reduce((prior, item) => prior.then(() => apply(item)), Promise.resolve());
 }
-function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: readonly string[]) => void, reload: () => void, onChanged?: () => void) {
+function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: readonly string[]) => void, reload: () => void, refreshVersion: number, onChanged?: () => void) {
   // Retain bounded row snapshots so a refreshed first page cannot strand failed selections.
-  const [selected, setSelected] = useState<Row[]>([]);
-  const [deleting, setDeleting] = useState<Row[] | null>(null);
+  const [selection, setSelection] = useState<Selection>({ version: refreshVersion, rows: [], retryRows: [] });
+  const [confirmation, setConfirmation] = useState<{ version: number; rows: Row[] } | null>(null);
+  // A refreshed list immediately invalidates ordinary selections and confirmations.
+  // Only failed targets may survive the next refresh caused by their own action.
+  const selected = selectionAt(selection, refreshVersion);
+  const deleting = confirmation?.version === refreshVersion ? confirmation.rows : null;
+  const setSelected = (update: Row[] | ((rows: Row[]) => Row[]), retryIds?: Record<string, true>) => setSelection(previous => {
+    const rows = typeof update === "function" ? update(selectionAt(previous, refreshVersion)) : update;
+    return { version: refreshVersion, rows, retryRows: retryIds ? rows.filter(row => retryIds[row.chat.id]) : [] };
+  });
+  const setDeleting = (update: Row[] | null | ((rows: Row[] | null) => Row[] | null)) => setConfirmation(previous => {
+    const current = previous?.version === refreshVersion ? previous.rows : null;
+    const rows = typeof update === "function" ? update(current) : update;
+    return rows ? { version: refreshVersion, rows } : null;
+  });
   const [undo, setUndo] = useState<CanonicalChatRecord[] | null>(null);
   const [operation, setOperation] = useState<"idle" | "applying">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +123,8 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   const locked = useRef(false);
   useEffect(() => {
     authority.current++; locked.current = false;
-    setSelected([]); setDeleting(null); setUndo(null); setOperation("idle"); setError(null);
+    setSelection(previous => ({ ...previous, rows: [], retryRows: [] }));
+    setConfirmation(null); setUndo(null); setOperation("idle"); setError(null);
     return () => { authority.current++; };
   }, [client]);
   useEffect(() => {
@@ -126,7 +142,7 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
       await sequentially(targets, async row => {
         if (authority.current !== current) return;
         if (action === "restore") restored.push(await client.updateLifecycle(row.chat.id, { baseRevision: row.chat.revision, lifecycle: "active" }));
-        else await client.delete(row.chat.id, requestId());
+        else await client.delete(row.chat.id, requestId(), row.chat.revision);
         completed.push(row.chat.id);
       });
     } catch (cause: unknown) {
@@ -136,13 +152,16 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
       if (authority.current === current) {
         const done = indexedIds(completed);
         removeRows(completed);
-        setSelected(previous => previous.filter(row => !done[row.chat.id]));
+        const remaining = indexedIds(targets.filter(row => !done[row.chat.id]).map(row => row.chat.id));
+        setSelected(previous => previous.filter(row => !done[row.chat.id]), completed.length && onChanged ? remaining : undefined);
         setDeleting(previous => {
           const remaining = previous?.filter(row => !done[row.chat.id]);
           return remaining?.length ? remaining : null;
         });
         if (restored.length) setUndo(restored);
-        if (completed.length) onChanged?.();
+        if (completed.length) {
+          onChanged?.();
+        }
         locked.current = false; setOperation("idle");
       }
     }
@@ -211,6 +230,7 @@ function ArchiveGroups({ groups, projectByRef, selectedIds, selecting, busy, onT
 function ArchiveDeleteConfirmation({ rows, busy, error, onClose, onConfirm }: { rows: Row[] | null; busy: boolean; error: string | null; onClose(): void; onConfirm(): void }) {
   return <Dialog open={Boolean(rows)} onClose={() => { if (!busy) onClose(); }} aria-label="Delete archived chats?" style={{ maxWidth: 420, borderRadius: 12 }} className="desktop-chat-design chat-archive-confirm">
     <h2>Delete {rows?.length === 1 ? "this chat" : `${rows?.length ?? 0} chats`} forever?</h2><p>{rows?.length === 1 ? "This permanently deletes the chat and its messages. This can’t be undone." : "This permanently deletes the selected chats and their messages. This can’t be undone."}</p>
+    <ul aria-label="Chats to delete" style={{ maxHeight: 160, overflowY: "auto", overflowWrap: "anywhere" }}>{rows?.map(row => <li key={row.chat.id}>{row.chat.title}</li>)}</ul>
     {error ? <p role="alert">{error}</p> : null}
     <div><Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button><Button variant="destructive" size="sm" disabled={busy} onClick={onConfirm}>Delete forever</Button></div>
   </Dialog>;
@@ -242,7 +262,7 @@ export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion 
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const page = useArchivedChatRows(client, query.trim(), refreshVersion);
-  const actions = useArchivedChatActions(client, page.removeRows, page.reload, onChanged);
+  const actions = useArchivedChatActions(client, page.removeRows, page.reload, refreshVersion, onChanged);
   const projectByRef = useMemo(() => indexProjects(projects), [projects]);
   const selectedIds = indexedIds(actions.selected.map(row => row.chat.id));
   const rowById = indexEntries(page.rows.map(row => [row.chat.id, row] as const));

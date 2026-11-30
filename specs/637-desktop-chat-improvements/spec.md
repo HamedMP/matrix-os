@@ -7,10 +7,17 @@
 - Both Electron and Web Desktop have parity. Browser redesign is deferred; Electron Browser access remains.
 - A project chat appears in its project and in its status group. Each placement references the same chat ID and state.
 - Archive preserves history until confirmed permanent deletion. Its notice lasts six seconds; the latest archive remains undoable for the current account/runtime until replaced by another lifecycle action.
+- Archive selections and open delete confirmations expire when another action refreshes the list. Only failed targets from the page's own action survive its immediate refresh for retry. Permanent-delete confirmation lists chat titles.
 - Side chat is a saved owner-scoped child conversation. It reads the latest committed main context and its own transcript, and can only answer without tools or writes. Sending an answer to main fills an editable draft.
 - Closing an active Terminal tab confirms, then stops the associated session.
 
 ## Gateway contracts
+
+`DELETE /api/chats/:chatId/archived?clientRequestId=...&baseRevision=...` is an owner-authenticated archive-only deletion. It validates the chat ID, bounded request ID and integer revision, applies the existing DELETE body limit, and checks archived lifecycle plus revision under the same row lock/transaction as tombstone creation and deletion. A concurrent restore or changed revision returns a safe 409 without deleting data; owner mismatch returns 404. Idempotent retries keep existing tombstone behavior. Both desktop clients use this dedicated path for archive deletion; older gateways return 404 and clients never fall back to unconditional deletion. No new storage, background resource or permission is introduced.
+
+| Route | Authentication | Public | Failure/recovery |
+| --- | --- | --- | --- |
+| `DELETE /api/chats/:chatId/archived` | Existing verified gateway principal and owner-scoped repository | No | Validation 400, owner 404, revision/lifecycle conflict 409; reload archives and confirm the current selection |
 
 1. Authenticated `PATCH /api/chats/:chatId/lifecycle` accepts `{lifecycle, baseRevision}`. The owner and revision are checked in the write transaction. Archive rejects active runs; restore preserves history. Commit emits a navigation event. `archived_at` is set on archive and cleared on restore.
 2. Authenticated `POST /api/projects/:projectId/chats/archive` operates transactionally on the owner's active chats in that project. It skips chats with active runs and returns archived and skipped counts and IDs for Undo. Revision changes and events follow committed writes.

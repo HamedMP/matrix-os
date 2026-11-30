@@ -16,6 +16,28 @@ function client() {
     updateLifecycle: vi.fn(async (_id: string, _input: { baseRevision: number; lifecycle: "active" | "archived" }) => ({ ...archived, chat: { ...archived.chat, revision: 4, lifecycle: "active" } })), delete: vi.fn(async (_id: string, _requestId: string) => ({})) };
 }
 
+it.each([false, true])("clears stale selection and deletion confirmation after an external restore (dialog open: %s)", async openDialog => {
+  const api = client();
+  const view = render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={0}/>);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Archived design" }));
+  if (openDialog) fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete", exact: true }));
+  api.list.mockResolvedValue({ items: [] });
+  view.rerender(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={1}/>);
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Delete archived chats?" })).toBeNull();
+  expect(api.delete).not.toHaveBeenCalled();
+});
+
+it("names the deletion targets and submits the confirmed archive revision", async () => {
+  const api = client();
+  render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
+  expect(within(screen.getByRole("dialog")).getByText("Archived design")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/), 3));
+});
+
 it("retains a failed second-page selection for retry after the caller refreshes the archive list", async () => {
   const rows = Array.from({ length: 52 }, (_, index) => ({ ...archived, chat: { ...archived.chat, id: `chat_${index}`, title: `Archive ${index}` } }));
   const api = client();
@@ -71,7 +93,7 @@ it("searches message history and requires an explicit permanent-delete confirmat
   fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
   expect(api.delete).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
-  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/)));
+  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/), 3));
   await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
 });
 
