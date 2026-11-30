@@ -280,8 +280,8 @@ describe("Service Registry", () => {
     expect(getAction("linear", "graphql")).toBeUndefined();
   });
 
-  it("allows only reviewed unused-label cleanup and no arbitrary-provider escape hatch", () => {
-    expect(getAction("google_calendar", "delete_event")).toBeUndefined();
+  it("allows only reviewed unused-label cleanup, calendar deletion as an approved write, and no arbitrary-provider escape hatch", () => {
+    expect(getAction("google_calendar", "delete_event")?.risk).toBe("write");
     expect(getAction("linear", "graphql")).toBeUndefined();
     const destructive = listServices().flatMap(service => Object.entries(service.actions)
       .filter(([, action]) => action.risk === "destructive")

@@ -72,6 +72,8 @@ async function claimAlias(db: PlatformDB, siteId: string, slug: string | null | 
     if (claimed?.site_id !== siteId)
         throw new SiteError('conflict');
 }
+/** A public build may ship one of these at its root to become the page's link-preview image (1200x630 recommended). */
+export const SITE_PREVIEW_IMAGE_PATHS = ['og-image.png', 'og-image.jpg'] as const;
 export function createSitesService(options: {
     db: PlatformDB;
     storage?: Storage;
@@ -314,6 +316,15 @@ export function createSitesService(options: {
         const body = await loadSiteAsset(signal => storage.getObject(key(ownerRow.owner_id, site.id, version, path), { signal }), file.bytes);
         return { body, contentType: file.contentType, site: { ...site, activeVersion: version, config: SitePublishingSchema.parse(row.config) } };
     }
+    /** Absolute URL of the active version's link-preview image, when the public build ships one. */
+    async function previewImage(site: SiteRecord): Promise<string | null> {
+        if (site.accessMode !== 'public' || !site.activeVersion) return null;
+        await db.ready;
+        const row = await db.executor.selectFrom('public_site_versions').select('files')
+            .where('site_id', '=', site.id).where('id', '=', site.activeVersion).executeTakeFirst();
+        const path = SITE_PREVIEW_IMAGE_PATHS.find(candidate => row?.files.some(file => file.path === candidate));
+        return path ? `https://matrix.page/${site.id}/assets/${site.activeVersion}/${path}` : null;
+    }
     async function privateFrame(reference: string, version: string, path: string) {
         if (!storage)
             throw new SiteError('unavailable');
@@ -497,7 +508,7 @@ export function createSitesService(options: {
             { access_mode: 'private_link' }, ownerRow.owner_id);
         return result;
     }
-    return { get, resolve, authorize, deploy, patch, unpublish, rollback, asset, privateFrame, admitted,
+    return { get, resolve, authorize, deploy, patch, unpublish, rollback, asset, previewImage, privateFrame, admitted,
         listAccessLinks, createAccessLink, revokeAccessLink, claimAccessLink, slugAvailability };
 }
 export type SitesService = ReturnType<typeof createSitesService>;

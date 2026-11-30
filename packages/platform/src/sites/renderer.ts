@@ -57,9 +57,23 @@ button.addEventListener('click',async()=>{const match=readClaim();if(!match||but
  catch(claimError){console.warn('[sites] claim failed',claimError instanceof TypeError?'TypeError':claimError instanceof Error?'Error':'UnknownError');button.disabled=false;error.textContent='This access link is unavailable.'}});
 </script></body></html>`;
 }
-export function sitePage(site: SiteRecord): string {
+/** Link-preview tags for public pages only; private titles stay out of unfurls. */
+function previewTags(site: SiteRecord, image?: string): string {
+    if (site.accessMode !== 'public') return '';
+    const tag = (attr: 'property' | 'name', key: string, value: string) => `<meta ${attr}="${key}" content="${escape(value)}">`;
+    return [
+        tag('property', 'og:type', 'website'),
+        tag('property', 'og:title', site.title),
+        tag('property', 'og:description', site.description),
+        tag('property', 'og:url', site.url),
+        ...(image ? [tag('property', 'og:image', image)] : []),
+        tag('name', 'twitter:card', image ? 'summary_large_image' : 'summary'),
+        ...(image ? [tag('name', 'twitter:image', image)] : []),
+    ].join('');
+}
+export function sitePage(site: SiteRecord, preview: { image?: string } = {}): string {
     const reference = site.id;
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}">${previewTags(site, preview.image)}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
 const frame=document.querySelector('iframe');let inFlight=false;${pageDataHandler(site)}
 window.addEventListener('message',async(event)=>{
  if(event.source!==frame.contentWindow||event.origin!=='null'||event.ports.length!==1)return;
