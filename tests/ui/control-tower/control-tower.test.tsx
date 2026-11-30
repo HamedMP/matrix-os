@@ -167,13 +167,14 @@ describe("ControlTower", () => {
     expect(within(dialog).getByText(/already called Ada/)).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Kai" } });
     next();
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Matrix AI credits/ }));
+    expect((within(dialog).getByRole("radio", { name: /Matrix AI credits/ }) as HTMLInputElement).disabled).toBe(true); // the platform refuses matrix_ai hires (ENG-622)
+    expect((within(dialog).getByRole("radio", { name: /Your Claude or Codex login/ }) as HTMLInputElement).checked).toBe(true);
     next();
     expect(within(dialog).getByRole("radio", { name: /Factory computer/ })).toBeTruthy();
     next();
     fireEvent.click(within(dialog).getByRole("button", { name: "Hire Kai" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
-    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "matrix_ai" }));
+    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "own_login" }));
 
     const card = await screen.findByRole("region", { name: "Onboarding Kai" });
     expect(within(card).getByText("Setting up Kai's computer")).toBeTruthy();
