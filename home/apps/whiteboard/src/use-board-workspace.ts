@@ -24,6 +24,12 @@ type WorkingBoard = {
 const AUTOSAVE_MS = 650;
 const DRAFT_CHECKPOINT_MS = 120;
 
+function editorSession(session: BoardSession, editorId: string) {
+  return { ...session, editorId, initialData: {
+    ...session.initialData, elements: structuredClone(session.initialData.elements),
+  } };
+}
+
 export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, shared = false) {
   const [boards, setBoards] = useState<BoardMeta[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -70,7 +76,7 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
       saved: next, name, draft: null, flight: null, fingerprint: null, deleting: false,
       editorId, draftId: editorId, cacheFlight: null, cached: null, restoredFrom: null,
     } : null;
-    setBoard(next ? { ...next, editorId } : null);
+    setBoard(next ? editorSession(next, editorId) : null);
     setBoardName(name);
     setStatus("idle");
     setConflict(false);
@@ -141,10 +147,10 @@ export function useBoardWorkspace(db: Database, draftApi?: WhiteboardDraftApi, s
       current.draft = { data: merged, revision: crypto.randomUUID() };
       current.editorId = crypto.randomUUID();
       current.fingerprint = null;
-      setBoard({ ...latest, editorId: current.editorId, initialData: {
+      setBoard(editorSession({ ...latest, initialData: {
         ...latest.initialData, elements: merged.elements, files: merged.files,
         appState: { ...latest.initialData.appState, viewBackgroundColor: merged.background },
-      } });
+      } }, current.editorId));
       return true;
     } catch (cause: unknown) {
       console.warn("[whiteboard] could not open latest revision", cause instanceof Error ? cause.name : "UnknownError");

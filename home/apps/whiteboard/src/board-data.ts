@@ -132,7 +132,7 @@ export async function saveBoard(
   const revision = options.revision ?? crypto.randomUUID();
   const input = {
     id: board.id, expectedRevision: board.revision, revision, createName: options.createName,
-    scene: { version: 2, elements, background: draft.background },
+    scene: { version: 2, elements: structuredClone(elements), background: draft.background },
   };
   const documentBytes = new TextEncoder().encode(JSON.stringify(input)).byteLength;
   const fileBudget = Math.min(MAX_ASSET_URL_LENGTH, Math.floor((MAX_REQUEST_BYTES - documentBytes - 8192) / Math.max(1, additions.length)));
@@ -156,7 +156,7 @@ export async function saveBoard(
   return {
     ...board, revision, persistedAssets: new Set(ids),
     initialData: {
-      ...board.initialData, elements, files: draft.files,
+      ...board.initialData, elements: input.scene.elements, files: draft.files,
       appState: { ...board.initialData.appState, viewBackgroundColor: draft.background },
     },
   };
