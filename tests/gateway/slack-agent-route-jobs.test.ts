@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
-import { createSlackAgentRouteResolver, type RoutedSlackEvent } from "../../packages/gateway/src/slack/agent-routes.js";
+import { createSlackAgentRouteResolver, createSlackWorkspaceRouteResolver, type RoutedSlackEvent } from "../../packages/gateway/src/slack/agent-routes.js";
 import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
 import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
@@ -23,6 +23,73 @@ const patch = {
 };
 const close: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); });
+
+it("checks the saved workspace scope before admission and rechecks channel access before private delivery", async () => {
+  const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());
+  close.push(destroy);
+  const chatDb = db as unknown as Kysely<ChatDatabase>;
+  await bootstrapChatSharing(chatDb);
+  const repo = new ChatRepository(chatDb);
+  const botId = "bot_workspace12345678", chatId = "chat_workspace", sourceId = "4".repeat(64);
+  const source = { ownerId, runtimeId, appId, teamId, slackUserId: senderId, installationGeneration: 2,
+    organizationId: "org_fixture", linkCreatedAt: date.toISOString() };
+  const rule = {
+    ownerId, runtimeId, botId, chatId, sourceId, source, ruleId: "swrule_" + "2".repeat(32), revision: 1, status: "active",
+    bindingCreatedAt: date.toISOString(), enabledAfter: date.toISOString(),
+    definition: { trigger: "new_message", cadence: { kind: "immediate" }, language: "English", focus: "Release risks." },
+    selection: { kind: "all_eligible", exclude: [{ id: "C999", name: "social" }] },
+  };
+  for (const id of [chatId, "chat_other"]) await insertChat(db, id, ownerId);
+  await db.insertInto("bot_chat_bindings").values({
+    owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: date, removed_at: null,
+  }).execute();
+  const permission = vi.fn(async () => true);
+  const history = vi.fn(async () => null);
+  const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, authorize: async () => false, readThread: history,
+    routed: createSlackWorkspaceRouteResolver({ ownerId, runtimeId, transact: createBotStateTransactions(repo),
+      verifyChannel: permission, isActiveManagedAgent: async () => true }) });
+  close.push(worker.close);
+  const run = await summaryRuntime(db, worker, ownerId, botId, "Release risk confirmed.");
+  close.push(run.close);
+  const event = { ownerId, runtimeId, appId, teamId, installationGeneration: 2, workspace: source, workspaceOwnerMention: false,
+    sourceId, channelId: "G456", eventId: "EvWorkspace", userId: "U456", text: "Confirmed shipping risk.",
+    workspaceCheckedAt: new Date().toISOString(), ts, threadTs: ts };
+  expect(await worker.receiveRoutedSlack(event)).toBe(false);
+  expect(permission).not.toHaveBeenCalled();
+  await sql`INSERT INTO slack_workspace_summary_rules(rule_id,owner_id,runtime_id,app_id,team_id,bot_id,chat_id,
+    binding_created_at,source_id,revision,status,document) VALUES(${rule.ruleId},${ownerId},${runtimeId},${appId},${teamId},
+    ${botId},${chatId},${date},${sourceId},1,'active',${JSON.stringify(rule)}::jsonb)`.execute(db);
+  expect(await worker.receiveRoutedSlack({ ...event, channelId: "C999" })).toBe(false);
+  expect(permission).not.toHaveBeenCalled();
+  await expect(worker.receiveRoutedSlack({ ...event, workspaceCheckedAt: date.toISOString() })).rejects.toThrow("Slack channel access proof expired");
+  expect((await sql`SELECT id FROM slack_mention_summary_jobs`.execute(db)).rows).toHaveLength(0);
+  expect(await worker.receiveRoutedSlack(event)).toBe(true);
+  expect(await worker.receiveRoutedSlack({ ...event, eventId: "EvWorkspaceReplay" })).toBe(true);
+  await worker.drain();
+  await vi.waitFor(async () => expect((await db.selectFrom("chat_runs").select("status").where("chat_id", "=", chatId).execute())[0]?.status).toBe("completed"), { timeout: 30_000 });
+  expect(run.modelRequests).toHaveLength(1);
+  expect(run.modelRequests[0]!.tools ?? []).toEqual([]);
+  expect(JSON.stringify(run.modelRequests[0])).toContain("Release risks.");
+  expect(history).not.toHaveBeenCalled();
+  expect((await sql`SELECT id FROM slack_mention_summary_jobs`.execute(db)).rows).toHaveLength(1);
+  const reopened = await repo.getDetailPage({ type: "personal", ownerId }, chatId, { limit: 20 });
+  expect(reopened?.messages.filter(message => message.role === "assistant")).toMatchObject([{ state: "committed", parts: [
+    { type: "text", text: "Release risk confirmed." },
+    { type: "text", text: `\n\n[View Slack message](https://app.slack.com/client/T123/G456/${ts})` },
+  ] }]);
+  expect(await db.selectFrom("chat_messages").select("id").where("chat_id", "=", "chat_other").execute()).toEqual([]);
+  permission.mockImplementation(async () => run.modelRequests.length < 2);
+  const nextTs = `${Math.floor(Number(ts)) + 1}.000001`;
+  expect(await worker.receiveRoutedSlack({ ...event, eventId: "EvWorkspaceRevoked", ts: nextTs, threadTs: nextTs,
+    workspaceCheckedAt: new Date().toISOString() })).toBe(true);
+  await worker.drain();
+  await vi.waitFor(async () => expect(await db.selectFrom("chat_runs").select("status").where("chat_id", "=", chatId)
+    .orderBy("created_at").execute()).toEqual([{ status: "completed" }, { status: "failed" }]), { timeout: 30_000 });
+  expect(run.modelRequests).toHaveLength(2);
+  const afterRevocation = await repo.getDetailPage({ type: "personal", ownerId }, chatId, { limit: 20 });
+  expect(afterRevocation?.messages.filter(message => message.role === "assistant" && message.state === "committed"))
+    .toHaveLength(1);
+}, 60_000);
 
 async function fixture() {
   const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());

@@ -6,6 +6,7 @@ import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support
 import { createSlackRuleTools } from "../../packages/gateway/src/slack/rule-tools.js";
 import { enrolledSlackSourceId } from "../../packages/gateway/src/slack/enrolled-read-source.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
@@ -34,6 +35,8 @@ export async function ownerRuleHarness(options?: {
     };
     context?: Parameters<typeof createSlackRuleTools>[0]["context"];
     workspaceSource?: Parameters<typeof createSlackRuleTools>[0]["workspaceSource"];
+    registerWorkspaceSource?: Parameters<typeof createSlackRuleTools>[0]["registerWorkspaceSource"];
+    afterCommit?: Parameters<typeof createSlackRuleTools>[0]["afterCommit"];
     now?: () => Date;
 }) {
     const f = options?.fixture ?? await createRealBotStateDatabase();
@@ -43,6 +46,7 @@ export async function ownerRuleHarness(options?: {
         await f.db.insertInto("bot_chat_bindings").values({ owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: new Date(), removed_at: null }).execute();
     }
     const repository = new ChatRepository(f.db as unknown as Kysely<ChatDatabase>), owner = { type: "personal" as const, ownerId }, principal = { userId: ownerId, source: "jwt" as const };
+    await bootstrapChatSharing(repository.kysely);
     const c = catalog();
     c.drivers[0]!.kind = "matrix_bot";
     c.instances[0]!.driverKind = "matrix_bot";
@@ -58,6 +62,8 @@ export async function ownerRuleHarness(options?: {
         db: f.db, ownerId, runtimeId,
         context: options?.context ?? { enrollment: async () => allowed ? { ...enrollment, scope: "channel" as const } : undefined },
         workspaceSource: options?.workspaceSource,
+        registerWorkspaceSource: options?.registerWorkspaceSource,
+        afterCommit: options?.afterCommit,
         now: options?.now,
     });
     const sourceId = enrolledSlackSourceId(enrollment);
