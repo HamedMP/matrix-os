@@ -71,6 +71,19 @@ describe("stage monitor", () => {
     expect(await monitor.outcome).toMatchObject({ code: "budget_exceeded" });
     expect(tab.sent).toEqual([]);
   });
+  it("fails budget_exceeded at the deadline even while the terminal keeps failing", async () => {
+    let t = 0;
+    let interrupts = 0;
+    const terminal = {
+      async status(): Promise<FactoryTabStatus> { throw new Error("terminal busy"); },
+      async screen(): Promise<string> { throw new Error("terminal busy"); },
+      async send() {},
+      async interrupt() { interrupts += 1; throw new Error("terminal busy"); },
+    };
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 1, terminal, now: () => t, sleep: async (ms: number) => { t += ms; }, log: () => undefined });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "budget_exceeded", retryable: false });
+    expect(interrupts).toBe(1);
+  });
   it("fails invalid_output when the tab ends without done", async () => {
     const tab = fakeTab((t) => ({ status: t > 3_000 ? "exited" : "working", screen: `x${t}` }));
     const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
