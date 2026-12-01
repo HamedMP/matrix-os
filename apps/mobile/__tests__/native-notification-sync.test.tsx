@@ -5,7 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import * as TaskManager from "expo-task-manager";
 
 import { NativeNotificationSync } from "../components/NativeNotificationSync";
-import { enablePushNotifications } from "../lib/push";
+import { disablePushNotifications, enablePushNotifications } from "../lib/push";
 import { syncPushRegistration } from "../lib/push-registration-sync";
 import { signOutWithNotifications } from "../lib/notifications/sign-out";
 import { jsonResponse } from "./mobile-shell-test-utils";
@@ -254,6 +254,9 @@ describe("private previews at an account boundary", () => {
       const signOut = jest.fn(async () => {});
       await signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut });
       expect(signOut).toHaveBeenCalledTimes(1);
+      const detachedSlots = request.mock.calls.filter(([, options]) => options?.method === "DELETE")
+        .map(([url]) => new URL(String(url)).searchParams.get("runtime") ?? "primary");
+      expect(detachedSlots.sort()).toEqual([...slots].sort());
     } else {
       mockClerk.userId = "user_B";
       mockComputer.url = BOB;
@@ -370,9 +373,9 @@ describe("the account sign-out action", () => {
 
     await signOutWithNotifications({ ownerId, getToken: async () => clerkToken, signOut });
     const deletes = request.mock.calls.filter(([, options]) => options?.method === "DELETE");
-    expect(deletes.map(([url]) => url)).toEqual([
-      "https://app.matrix-os.com/vm/bob/api/push/register?runtime=preview-1",
+    expect(deletes.map(([url]) => url).sort()).toEqual([
       ALICE + "/api/push/register",
+      "https://app.matrix-os.com/vm/bob/api/push/register?runtime=preview-1",
     ]);
     expect(deletes.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
       { mode: "unregister", token: mockDeviceToken }, { mode: "unregister", token: mockDeviceToken },
@@ -383,6 +386,128 @@ describe("the account sign-out action", () => {
     expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith(
       SCOPE_KEY, expect.stringContaining(mockDeviceToken), expect.anything(),
     );
+  });
+
+  it("sweeps a preview and saved tap delivered while consent-preserving unregister is in flight", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, knownGateways: [ALICE] });
+    stored.matrix_os_push_identity = "private-retained-id";
+    const unregister = deferred<Response>();
+    request.mockReturnValueOnce(unregister.promise);
+    const latePreview = alert("alice", ARRIVING, "ios-during-unregister");
+    const signOut = jest.fn(async () => {});
+    const pending = signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut });
+
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      ALICE + "/api/push/register", expect.objectContaining({ method: "DELETE", body: expect.stringContaining('"unregister"') }),
+    ));
+    const ownerWhileUnregistering = stored[SCOPE_KEY];
+    expect(signOut).not.toHaveBeenCalled();
+    await expect(enablePushNotifications({ ownerId: "user_A", gatewayUrl: ALICE, clerkToken: "clerk-a" })).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(1);
+    presented.push(latePreview);
+    notifications.getLastNotificationResponse.mockReturnValue({
+      notification: latePreview, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
+    });
+    unregister.resolve(jsonResponse({ ok: true }));
+    await pending;
+
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy"]);
+    expect(notifications.clearLastNotificationResponse).toHaveBeenCalledTimes(1);
+    expect(notifications.dismissNotificationAsync.mock.invocationCallOrder.at(-1)).toBeLessThan(signOut.mock.invocationCallOrder[0]);
+    expect(ownerWhileUnregistering).toContain('"ownerId":"user_A"');
+    expect(stored[SCOPE_KEY]).toBeUndefined();
+  });
+
+  it.each([400, 404, 204, 503])("retains a detach obligation after HTTP %s, across a new authenticated scope", async (status) => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, knownGateways: [ALICE] });
+    stored.matrix_os_push_identity = "private-retained-id";
+    request.mockResolvedValueOnce(jsonResponse({}, { status, ok: status === 204 }));
+    const signOut = jest.fn(async () => {});
+    const input = { ownerId: "user_A", getToken: async () => "clerk-a", signOut };
+    await signOutWithNotifications(input);
+
+    mockComputer.url = BOB;
+    request.mockResolvedValueOnce(openPage("bob", [], 1)).mockResolvedValueOnce(jsonResponse({ ok: true }));
+    const mounted = render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(1));
+    mounted.unmount();
+    await signOutWithNotifications(input);
+
+    request.mockResolvedValueOnce(openPage("bob", [], 2));
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(2));
+    await signOutWithNotifications(input);
+    const deletes = request.mock.calls.filter(([, options]) => options?.method === "DELETE");
+    expect(deletes.map(([url]) => url)).toEqual([ALICE + "/api/push/register", ALICE + "/api/push/register"]);
+    expect(deletes.every(([, options]) => JSON.parse(String(options?.body)).mode === "unregister")).toBe(true);
+    expect(signOut).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps detach obligations account-scoped when a new account starts while unregister is pending", async () => {
+    request.mockResolvedValueOnce(openPage("alice", [EVENT, OPEN], 2));
+    const mounted = render(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(2));
+    const active = { ownerId: "user_A", clerkToken: "clerk-a", gatewayUrl: ALICE };
+    notifications.getExpoPushTokenAsync.mockResolvedValue({ data: "ExponentPushToken[test-device]", type: "expo" });
+    request.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await enablePushNotifications(active);
+
+    const detach = deferred<Response>();
+    request.mockReturnValueOnce(detach.promise);
+    const outgoingSignOut = jest.fn(async () => {});
+    const outgoing = signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut: outgoingSignOut });
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    mockClerk.userId = "user_B";
+    mockComputer.url = BOB;
+    mockComputer.client.getAuthToken.mockResolvedValue("clerk-b");
+    request.mockResolvedValueOnce(openPage("bob", [], 4));
+    mounted.rerender(<NativeNotificationSync />);
+    await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(4));
+    const incoming = alert("bob", ARRIVING, "ios-incoming");
+    presented.push(incoming);
+    const response = { notification: incoming, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER };
+    notifications.getLastNotificationResponse.mockReturnValue(response);
+
+    detach.resolve(jsonResponse({ ok: true }));
+    await outgoing;
+
+    expect(outgoingSignOut).not.toHaveBeenCalled();
+    expect(presented).toContain(incoming);
+    expect(notifications.clearLastNotificationResponse).not.toHaveBeenCalled();
+    expect(stored[SCOPE_KEY]).toContain('"ownerId":"user_B"');
+  });
+
+  it("refuses an untracked enrollment at capacity and admits it after a confirmed explicit opt-out", async () => {
+    const slots = ["primary", ...Array.from({ length: 20 }, (_, index) => "preview-" + (index + 1))];
+    request.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (!init?.method || init.method === "GET") {
+        const slot = url.searchParams.get("runtime") ?? "primary";
+        return openPage("alice", [], slots.indexOf(slot) + 1, null, slot);
+      }
+      return jsonResponse({ ok: true });
+    });
+    notifications.getExpoPushTokenAsync.mockResolvedValue({ data: "ExponentPushToken[test-device]", type: "expo" });
+    const mounted = render(<NativeNotificationSync />);
+    const session = { ownerId: "user_A", clerkToken: "clerk-a", gatewayUrl: ALICE };
+    async function select(index: number) {
+      mockComputer.url = index === 0 ? ALICE : ALICE + "?runtime=" + slots[index];
+      mounted.rerender(<NativeNotificationSync />);
+      await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(index + 1));
+      return { ...session, gatewayUrl: mockComputer.url };
+    }
+    for (let index = 0; index < 20; index += 1) await enablePushNotifications(await select(index));
+    const next = await select(20);
+    await expect(enablePushNotifications(next)).rejects.toThrow("Push registration is unavailable");
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(20);
+
+    await disablePushNotifications(await select(0));
+    await enablePushNotifications(await select(20));
+    await signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut: async () => {} });
+    const detachedSlots = request.mock.calls.filter(([, options]) =>
+      options?.method === "DELETE" && JSON.parse(String(options.body)).mode === "unregister",
+    ).map(([url]) => new URL(String(url)).searchParams.get("runtime"));
+    expect(detachedSlots.sort()).toEqual(slots.slice(1).sort());
   });
 
   it("does not enroll an old account after its device token arrives in another scope", async () => {

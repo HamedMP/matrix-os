@@ -31,7 +31,7 @@ export function NativeNotificationSync() {
   const ownerId = isSignedIn ? userId ?? null : client ? SELF_HOSTED_NOTIFICATION_OWNER : null;
 
   useLayoutEffect(() => {
-    if (!isLoaded || Platform.OS === "web" || isNotificationSignOutInProgress()) return;
+    if (!isLoaded || Platform.OS === "web" || isNotificationSignOutInProgress(ownerId)) return;
     const prepareScope = () => {
       const scope = beginNotificationScope(ownerId, url);
       void scope.ready.catch((error: unknown) => {
@@ -49,14 +49,14 @@ export function NativeNotificationSync() {
     async function reconcile(signal: AbortSignal, target: typeof scope) {
       try {
         await target.ready;
-        if (signal.aborted || isNotificationSignOutInProgress() || !client || !url) return;
+        if (signal.aborted || isNotificationSignOutInProgress(ownerId) || !client || !url) return;
         const token = await client.getAuthToken();
-        if (signal.aborted || isNotificationSignOutInProgress() || !token) return;
+        if (signal.aborted || isNotificationSignOutInProgress(ownerId) || !token) return;
         // Capture before asking the gateway so an alert that arrives while the
         // pages load cannot be declared absent by this reconciliation.
         const snapshot = expectedRuntime ? await capturePresented() : [];
         const open = await fetchOpenNotifications({ token, gatewayUrl: url, expectedRuntime, signal });
-        if (!open || isNotificationSignOutInProgress()) return;
+        if (!open || isNotificationSignOutInProgress(ownerId)) return;
         await commitOpenNotifications({ ...open, version: target.version, signal, snapshot });
       } catch (error: unknown) {
         if (signal.aborted) return;
@@ -68,7 +68,7 @@ export function NativeNotificationSync() {
       if (state !== "active") {
         wasActive = false;
         run?.abort();
-      } else if (!wasActive && !isNotificationSignOutInProgress()) {
+      } else if (!wasActive && !isNotificationSignOutInProgress(ownerId)) {
         wasActive = true;
         if (run !== null) scope = prepareScope();
         run = new AbortController();

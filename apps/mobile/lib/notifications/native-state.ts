@@ -5,6 +5,7 @@ import { MatrixComputerHandleSchema, NotificationRuntimeIdentitySchema } from "@
 
 import { mobileHostedStorageKey } from "@/lib/hosted-origin";
 import { parseHostedGatewayUrl } from "@/lib/storage";
+import { ownerDeliveryTargets, recordDeliveryTargets, retireDeliveryTarget } from "./delivery-targets";
 import { parseNotificationAlert, sameNotificationRuntime, type NotificationRuntime } from "./wire";
 
 export const DISMISS_TASK_NAME = "matrix-os-dismiss-notifications";
@@ -22,11 +23,13 @@ const ScopeSchema = z.strictObject({
   knownHandles: z.array(MatrixComputerHandleSchema).max(MAX_KNOWN_COMPUTERS).optional(),
   knownRuntimes: z.array(NotificationRuntimeIdentitySchema.required({ runtimeSlot: true }).strict())
     .max(MAX_KNOWN_COMPUTERS).default([]),
-  knownGateways: z.array(z.string().min(1).max(MAX_GATEWAY_URL_LENGTH)).max(MAX_KNOWN_COMPUTERS).default([]),
+  knownGateways: z.array(z.string().min(1).max(MAX_GATEWAY_URL_LENGTH)).max(MAX_KNOWN_COMPUTERS).optional(),
+  signingOut: z.literal(true).optional(),
 });
 type Scope = z.infer<typeof ScopeSchema>;
 
 let scopeVersion = 0;
+let signingOutVersion: number | null = null;
 let nativeChanges: Promise<unknown> = Promise.resolve();
 
 function queueNativeChange<T>(change: () => Promise<T>): Promise<T> {
@@ -155,34 +158,101 @@ async function setBadge(count: number): Promise<void> {
   }
 }
 
+function hasLegacyTargets(scope: Scope): boolean {
+  return scope.knownGateways !== undefined || scope.handle !== undefined || scope.knownHandles !== undefined;
+}
+
+async function migrateLegacyTargets(scope: Scope): Promise<void> {
+  if (!hasLegacyTargets(scope)) return;
+  const gatewayUrls = [...(scope.knownGateways ?? []), ...(scope.gatewayUrl ? [scope.gatewayUrl] : [])];
+  if (!await recordDeliveryTargets(scope.ownerId, gatewayUrls)) {
+    throw new Error("Push delivery targets could not be retained.");
+  }
+  const { ownerId, gatewayUrl, knownRuntimes, signingOut } = scope;
+  await storeScope({ ownerId, gatewayUrl, knownRuntimes, signingOut });
+}
+
+async function removeNativeScope(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(SCOPE_KEY, STORE_OPTIONS);
+  } finally {
+    await setDismissTaskRegistered(false);
+  }
+}
+
+export function notificationDeliveryGuard(): () => boolean {
+  const version = scopeVersion;
+  return () => version === scopeVersion && signingOutVersion !== version;
+}
+
+/** Fence writes immediately and keep the departing scope for a fresh post-detach sweep. */
+export function prepareNotificationSignOut(ownerId: string) {
+  const version = ++scopeVersion;
+  signingOutVersion = version;
+  const isCurrent = () => version === scopeVersion;
+  const ready = queueNativeChange(async () => {
+    const scope = await readScope();
+    if (!isCurrent() || (scope && scope.ownerId !== ownerId)) return null;
+    if (scope) {
+      const closing: Scope = { ...scope, signingOut: true };
+      await storeScope(closing);
+      await setDismissTaskRegistered(false);
+      if (!isCurrent()) return null;
+      await migrateLegacyTargets(closing);
+    }
+    return ownerDeliveryTargets(ownerId);
+  });
+  return {
+    ready,
+    isCurrent,
+    complete: () => queueNativeChange(async () => {
+      if (!isCurrent()) return false;
+      const scope = await readScope();
+      if (!isCurrent() || (scope && scope.ownerId !== ownerId)) return false;
+      if (scope) {
+        await clearPreviousNotifications(isCurrent);
+        if (!isCurrent()) return false;
+        // A failed migration leaves legacy detach targets available for a later authenticated retry.
+        if (!hasLegacyTargets(scope)) await removeNativeScope();
+        if (isCurrent() && scope.gatewayUrl) await setBadge(0);
+      }
+      return isCurrent();
+    }),
+    release: () => {
+      if (signingOutVersion === version) signingOutVersion = null;
+    },
+  };
+}
+
+export function confirmHostedDeliveryDetached(ownerId: string, gatewayUrl: string): Promise<void> {
+  return queueNativeChange(() => retireDeliveryTarget(ownerId, gatewayUrl));
+}
+
 /** Starts a new native scope before a preceding request can mutate the device. */
-export function beginNotificationScope(ownerId: string | null, gatewayUrl: string | null, expectedPreviousOwner?: string) {
+export function beginNotificationScope(ownerId: string | null, gatewayUrl: string | null) {
   const version = ++scopeVersion;
   const isCurrent = () => version === scopeVersion;
   const ready = queueNativeChange(async () => {
     if (!isCurrent()) return;
     const previous = await readScope();
-    if (!isCurrent() || (expectedPreviousOwner !== undefined && previous?.ownerId !== expectedPreviousOwner)) return;
+    if (!isCurrent()) return;
+    if (previous) await migrateLegacyTargets(previous);
+    if (!isCurrent()) return;
     const sameOwner = previous?.ownerId === ownerId;
     // Loading the active computer for an unchanged account is not a switch.
     if (sameOwner && ownerId !== null && gatewayUrl === null) return previous;
-    const sameComputer = sameOwner && previous?.gatewayUrl === gatewayUrl;
+    const sameComputer = sameOwner && previous?.gatewayUrl === gatewayUrl && !previous.signingOut;
     // Keep the prior binding until its native snapshot is cleared. A superseding
     // account transition can then retry the sweep before activating its scope.
     if (previous && !sameOwner) await clearPreviousNotifications(isCurrent);
     if (!isCurrent()) return;
     if (ownerId === null) {
-      try {
-        await SecureStore.deleteItemAsync(SCOPE_KEY, STORE_OPTIONS);
-      } finally {
-        await setDismissTaskRegistered(false);
-      }
+      await removeNativeScope();
     } else if (!sameComputer) {
       await storeScope({
         ownerId,
         gatewayUrl,
         knownRuntimes: sameOwner ? previous.knownRuntimes : [],
-        knownGateways: sameOwner ? previous.knownGateways : [],
       });
       if (!sameOwner) await setDismissTaskRegistered(false);
     }
@@ -196,15 +266,11 @@ export function beginNotificationScope(ownerId: string | null, gatewayUrl: strin
 export async function rememberHostedDeliveryTarget(ownerId: string, gatewayUrl: string): Promise<(() => boolean) | null> {
   const target = parseHostedGatewayUrl(gatewayUrl);
   if (!target?.handle || target.url !== gatewayUrl) return null;
-  const version = scopeVersion;
-  const isCurrent = () => version === scopeVersion;
+  const isCurrent = notificationDeliveryGuard();
   return queueNativeChange(async () => {
     const current = await readScope();
-    if (!isCurrent() || current?.ownerId !== ownerId || current.gatewayUrl !== gatewayUrl) return null;
-    if (current.knownGateways.at(-1) !== gatewayUrl) {
-      const knownGateways = [...current.knownGateways.filter((url) => url !== gatewayUrl), gatewayUrl];
-      await storeScope({ ...current, knownGateways: knownGateways.slice(-MAX_KNOWN_COMPUTERS) });
-    }
+    if (!isCurrent() || current?.ownerId !== ownerId || current.gatewayUrl !== gatewayUrl || current.signingOut) return null;
+    if (!await recordDeliveryTargets(ownerId, [gatewayUrl])) throw new Error("Push registration is unavailable for this computer.");
     return isCurrent() ? isCurrent : null;
   });
 }
@@ -222,7 +288,7 @@ export function commitOpenNotifications(input: {
   return queueNativeChange(async () => {
     if (!isCurrent()) return;
     const current = await readScope();
-    if (!isCurrent() || !current) return;
+    if (!isCurrent() || !current || current.signingOut) return;
     // A custom gateway can supply its own badge. Its self-assigned handle
     // cannot identify the hosted alerts already on the device.
     const expected = current.gatewayUrl ? parseHostedGatewayUrl(current.gatewayUrl) : null;
@@ -258,21 +324,21 @@ export function commitOpenNotifications(input: {
 }
 
 export function applyBackgroundDismiss(dismiss: { handle: string; runtimeSlot?: string; notificationIds: readonly string[] }) {
-  const version = scopeVersion;
+  const isCurrent = notificationDeliveryGuard();
   return queueNativeChange(async () => {
-    if (version !== scopeVersion) return { dismissed: 0, failed: false };
+    if (!isCurrent()) return { dismissed: 0, failed: false };
     const scope = await readScope();
-    if (!scope?.knownRuntimes.some((runtime) => sameNotificationRuntime(dismiss, runtime)) || version !== scopeVersion) {
+    if (!isCurrent() || scope?.signingOut || !scope?.knownRuntimes.some((runtime) => sameNotificationRuntime(dismiss, runtime))) {
       return { dismissed: 0, failed: false };
     }
     const presented = capturePresentedNotifications(await Notifications.getPresentedNotificationsAsync());
     return dismissPresented(
       presented.filter((alert) => sameNotificationRuntime(alert, dismiss) && dismiss.notificationIds.includes(alert.eventId)),
       async () => {
-        if (version !== scopeVersion) return false;
-        // A task can run in a different JS context from a foreground account switch.
+        if (!isCurrent()) return false;
+        // A task can run in a different JS context from the foreground account boundary.
         const current = await readScope();
-        return version === scopeVersion && current?.ownerId === scope.ownerId
+        return isCurrent() && current?.ownerId === scope.ownerId && !current.signingOut
           && current.knownRuntimes.some((runtime) => sameNotificationRuntime(dismiss, runtime));
       },
     );

@@ -4,7 +4,9 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
-import { rememberHostedDeliveryTarget } from "@/lib/notifications/native-state";
+import {
+  confirmHostedDeliveryDetached, notificationDeliveryGuard, rememberHostedDeliveryTarget,
+} from "@/lib/notifications/native-state";
 import { parseNotificationAlert, sameNotificationRuntime, type NotificationTarget } from "@/lib/notifications/wire";
 
 import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
@@ -231,7 +233,8 @@ export async function isPushNotificationsEnabled(input: PushRegistrationSession)
 
 const REGISTRATION_UNAVAILABLE = "Push registration is unavailable for this computer.";
 
-async function prepareDelivery(input: PushRegistrationSession, isCurrent = () => true) {
+async function prepareDelivery(input: PushRegistrationSession, isCurrent: () => boolean) {
+  if (!isCurrent()) return null;
   if (!input.ownerId) return { clerkToken: input.clerkToken, isCurrent };
   const clerkToken = await resolveRequestToken(input.clerkToken, REGISTRATION_UNAVAILABLE);
   if (!isCurrent()) return null;
@@ -242,13 +245,15 @@ async function prepareDelivery(input: PushRegistrationSession, isCurrent = () =>
 }
 
 export async function enablePushNotifications(input: PushRegistrationSession): Promise<void> {
+  const isCurrent = notificationDeliveryGuard();
+  if (!isCurrent()) throw new Error(REGISTRATION_UNAVAILABLE);
   await ensureNotificationChannels();
   const existing = await Notifications.getPermissionsAsync();
   const permission = existing.granted ? existing : await Notifications.requestPermissionsAsync();
   if (!permission.granted) throw new Error("Push notification permission was not granted.");
 
   const token = await readExpoPushIdentity();
-  const delivery = await prepareDelivery(input);
+  const delivery = await prepareDelivery(input, isCurrent);
   if (!delivery?.isCurrent()) throw new Error(REGISTRATION_UNAVAILABLE);
   const identity = await pushIdentity(token);
 
@@ -269,10 +274,13 @@ export async function enablePushNotifications(input: PushRegistrationSession): P
 
 /** Refresh delivery for an existing consent; the server makes the final check. */
 export async function refreshPushNotifications(input: PushRegistrationSession, isCurrent = () => true): Promise<boolean> {
+  const isDeliveryCurrent = notificationDeliveryGuard();
+  const canRegister = () => isCurrent() && isDeliveryCurrent();
+  if (!canRegister()) return false;
   const identity = await pushIdentity();
-  if (!isCurrent()) return false;
+  if (!canRegister()) return false;
   const token = await readExpoPushIdentity();
-  const delivery = await prepareDelivery(input, isCurrent);
+  const delivery = await prepareDelivery(input, canRegister);
   if (!delivery?.isCurrent()) return false;
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
   if (!delivery.isCurrent()) return false;
@@ -290,17 +298,17 @@ export async function disablePushNotifications(input: PushRegistrationSession): 
     enabled: false,
     ...(cached && cached !== token ? { deliveryToken: cached } : {}),
   });
-  // The identity is shared across computers, but this gateway records the
-  // explicit opt-out and removes all delivery tokens linked to it.
+  // The explicit opt-out removed the current computer's delivery.
+  if (input.ownerId) await confirmHostedDeliveryDetached(input.ownerId, input.gatewayUrl);
 }
 
 
-export async function unregisterPushDelivery(input: PushRegistrationSession & { signal: AbortSignal }): Promise<void> {
+export async function unregisterPushDelivery(input: PushRegistrationSession & { signal: AbortSignal }): Promise<boolean> {
   const identity = await SecureStore.getItemAsync(PUSH_IDENTITY_KEY);
   const cached = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
   const retained = identity ?? cached;
-  if (!retained || input.signal.aborted) return;
-  await unregisterPushRegistration({
+  if (!retained || input.signal.aborted) return false;
+  return unregisterPushRegistration({
     ...input,
     identity: retained,
     deliveryToken: cached && cached !== retained ? cached : undefined,

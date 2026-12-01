@@ -124,8 +124,8 @@ export async function unregisterPushRegistration(input: {
   identity: string;
   deliveryToken?: string;
   signal: AbortSignal;
-}): Promise<void> {
-  await fetchAuthenticatedResponse({
+}): Promise<boolean> {
+  return fetchAuthenticatedResponse({
     url: buildGatewayRequestUrl(input.gatewayUrl, "/api/push/register"),
     token: input.clerkToken,
     method: "DELETE",
@@ -139,7 +139,5 @@ export async function unregisterPushRegistration(input: {
       ...(input.deliveryToken ? { deliveryToken: input.deliveryToken } : {}),
     }),
     expectedStatuses: [400, 404, 405, 501],
-  }, async (response) => {
-    if (response.ok) OkResponseSchema.parse(await response.json());
-  });
+  }, async (response) => response.status === 200 && OkResponseSchema.safeParse(await response.json()).success);
 }
