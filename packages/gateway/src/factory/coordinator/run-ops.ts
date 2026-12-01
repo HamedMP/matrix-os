@@ -162,17 +162,22 @@ export interface FinishRunInput {
 
 /** End an active run with its outcome; open questions are cancelled. Null when it had already ended. */
 export async function finishRun(ctx: CoordinatorContext, runId: string, input: FinishRunInput): Promise<RunRow | null> {
-  const ended = await patchRun(ctx, runId, (run) => (isActiveRun(run) ? {
-    patch: {
-      status: input.status, outcome: input.outcome, failureCode: input.failureCode ?? null, finishedAt: ctx.now(),
-      ...(input.prState !== undefined ? { prState: input.prState } : {}),
-      ...(input.mergedAt !== undefined ? { mergedAt: input.mergedAt } : {}),
-      ...(input.interventionsDelta ? { interventionsDelta: input.interventionsDelta } : {}),
-    },
-    event: { type: `run.${input.status}`, data: { outcome: input.outcome, code: input.failureCode ?? null } },
-  } : null));
+  // The run's end and its questions' cancel commit together.
+  const ended = await ctx.store.transaction(async (store) => {
+    const row = await patchRunIn(store, runId, (run) => (isActiveRun(run) ? {
+      patch: {
+        status: input.status, outcome: input.outcome, failureCode: input.failureCode ?? null, finishedAt: ctx.now(),
+        ...(input.prState !== undefined ? { prState: input.prState } : {}),
+        ...(input.mergedAt !== undefined ? { mergedAt: input.mergedAt } : {}),
+        ...(input.interventionsDelta ? { interventionsDelta: input.interventionsDelta } : {}),
+      },
+      event: { type: `run.${input.status}`, data: { outcome: input.outcome, code: input.failureCode ?? null } },
+    } : null));
+    if (row) await store.cancelOpenQuestions(row.id);
+    return row;
+  });
   if (!ended) return null;
-  await ctx.store.cancelOpenQuestions(ended.id);
+  publishRun(ctx, ended);
   const message = input.message !== undefined ? input.message : input.failureCode ? factoryErrorCopy(input.failureCode) : null;
   if (message) await note(ctx, ended, message);
   return ended;

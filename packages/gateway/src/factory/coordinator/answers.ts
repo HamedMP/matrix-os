@@ -1,10 +1,7 @@
 /**
- * Delivering a member's answer to the stage that asked (spec 2730 "Talking to
- * employees"). The stage stays `waiting_human` until the runner accepts the
- * answer, so an unreachable employee computer never loses it: the answered
- * question plus the still-waiting stage are the durable record, and the
- * reconcile tick redelivers with the same message id (the runner drops a
- * message id it already queued).
+ * Delivering a member's answer to the stage that asked (spec 2730 "Talking to employees"). The stage stays `waiting_human` until the runner accepts
+ * the answer, so an unreachable employee computer never loses it: the answered question plus the still-waiting stage are the durable record, and the
+ * reconcile tick redelivers with the same message id (the runner drops a message id it already queued).
  */
 import { FACTORY_LIMITS, FactoryError, type ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow, StageRunRow } from "../store/repository.js";

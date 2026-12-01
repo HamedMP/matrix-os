@@ -60,7 +60,7 @@ export function decideCardChange(
   return { action: "none" };
 }
 
-export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEngine, ship?: { pollRun(run: RunRow): Promise<void> }) {
+export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEngine, ship?: { pollRun(run: RunRow): Promise<boolean> }) {
   /** The employee assignee when it holds a factory role (checked directly); unknown when the definition is unavailable. */
   async function employeesOf(run: RunRow, card: FactoryCard | null): Promise<ReadonlySet<string> | undefined> {
     const assignee = parseFactoryAssignee(card?.assignee);
@@ -85,9 +85,9 @@ export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEng
         });
         break;
       case "closed_by_person": {
-        // Board PR automation may mark the card Done on merge before the poller sees it: check the PR first.
+        // Our merge move or board PR automation may mark the card Done before the run ends: check the PR first (retry if unread).
         if (run.pr_number && ship) {
-          await ship.pollRun(run);
+          if (!(await ship.pollRun(run))) return { action: "none" };
           const current = await ctx.store.getRun(run.id);
           if (!current || !isActiveRun(current)) return { action: "none" };
         }

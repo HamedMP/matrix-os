@@ -1,10 +1,8 @@
 /**
- * In-process per-run serialization. The coordinator is the only writer of run
- * state, but its entry points (runner events, commands, the reconcile tick,
- * the ship poller) run concurrently; holding one run's lock while deciding and
- * acting keeps their read-decide-write steps from interleaving. Re-entrant
- * through AsyncLocalStorage, so a command applied inside an event is safe.
- * Database guards (revisions, unique indexes) still protect every write.
+ * In-process per-run serialization. The coordinator is the only writer of run state, but its entry points (runner events, commands, the reconcile
+ * tick, the ship poller) run concurrently; holding one run's lock while deciding and acting keeps their read-decide-write steps from interleaving.
+ * Re-entrant through AsyncLocalStorage, so a command applied inside an event is safe. Database guards (revisions, unique indexes) still protect every
+ * write.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 

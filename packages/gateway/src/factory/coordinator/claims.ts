@@ -1,10 +1,7 @@
 /**
- * Claims (spec 2730 "Always listening"): only the coordinator claims; a claim
- * is one transaction guarded by the card's revision, and the one-active-run
- * index makes the same card (board, Linear delegation and sync arriving at
- * once) start exactly one run. Eligible cards are assigned to the factory or
- * one of its employees, in `backlog` or `todo`, ordered by priority then age,
- * while `maxActiveRuns` and free employees allow.
+ * Claims (spec 2730 "Always listening"): only the coordinator claims; a claim is one transaction guarded by the card's revision, and the
+ * one-active-run index makes the same card (board, Linear delegation and sync arriving at once) start exactly one run. Eligible cards are assigned to
+ * the factory or one of its employees, in `backlog` or `todo`, ordered by priority then age, while `maxActiveRuns` and free employees allow.
  */
 import {
   FactoryError, parseFactoryAssignee,

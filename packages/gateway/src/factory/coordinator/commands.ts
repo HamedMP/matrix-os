@@ -1,9 +1,7 @@
 /**
- * Slash commands and answers (spec 2730 "Talking to employees" 2). Commands act
- * only for project members: `/stop` cancels the run (branch and PR kept),
- * `/pause` cancels the active stage and parks the run, `/resume` re-runs it,
- * `/retry` re-runs the failed stage, `/approve` answers the open approval,
- * `/status` replies with the run's state. The first member answer wins.
+ * Slash commands and answers (spec 2730 "Talking to employees" 2). Commands act only for project members: `/stop` cancels the run (branch and PR
+ * kept), `/pause` cancels the active stage and parks the run, `/resume` re-runs it, `/retry` re-runs the failed stage, `/approve` answers the open
+ * approval, `/status` replies with the run's state. The first member answer wins.
  */
 import { FactoryError, type FactoryCommandName, type ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow } from "../store/repository.js";
@@ -13,7 +11,7 @@ import type { FactoryEngine } from "./engine.js";
 import { cancelActiveStage, finishRun, isActiveRun, note, patchRun, patchRunIn } from "./run-ops.js";
 import type { FactoryCommandActor, FactoryCommandResult } from "./types.js";
 
-const REOPENABLE_FAILURES = new Set(["checks_failed", "human_timeout"]);
+const REOPENABLE_FAILURES = new Set(["checks_failed", "human_timeout", "cancelled"]);
 
 export function describeRun(run: RunRow): string {
   const parts = [`Run ${run.task_key ?? run.task_id}: ${run.status.replace("_", " ")}`];

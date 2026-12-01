@@ -1,8 +1,6 @@
 /**
- * The stage engine (spec 2730 "Stage engine"): schedule a stage on an
- * employee, advance on a valid result, follow review rounds, check failures
- * and the ship gate, retry retryable failures once on another employee, and
- * enforce budgets. Stages never overlap within a run: the one-active-stage
+ * The stage engine (spec 2730 "Stage engine"): schedule a stage on an employee, advance on a valid result, follow review rounds, check failures and
+ * the ship gate, retry retryable failures once on another employee, and enforce budgets. Stages never overlap within a run: the one-active-stage
  * index refuses a second dispatch, so restarts and races cannot double-dispatch.
  */
 import {
@@ -37,13 +35,13 @@ export interface ScheduleOptions {
   excludeEmployeeId?: string | null;
 }
 
-/** Findings that block the `findings_only` gate: `blocking` when given, else the number of findings. */
+/** Findings that block the `findings_only` gate: `blocking` when given, else the findings whose severity is `blocking`. */
 export function blockingFindings(result: unknown): number {
   if (!result || typeof result !== "object") return 0;
   const record = result as { blocking?: unknown; findings?: unknown };
   if (typeof record.blocking === "number" && Number.isFinite(record.blocking)) return Math.max(0, Math.floor(record.blocking));
   if (Array.isArray(record.findings)) {
-    return record.findings.filter((finding) => !(finding && typeof finding === "object" && (finding as { blocking?: unknown }).blocking === false)).length;
+    return record.findings.filter((finding) => (finding as { severity?: unknown } | null)?.severity === "blocking").length;
   }
   return typeof record.findings === "number" ? Math.max(0, Math.floor(record.findings)) : 0;
 }
@@ -418,15 +416,20 @@ export class FactoryEngine {
     const messages = input.messages.slice(0, 20).map((message) => ({
       authorName: message.authorName.slice(0, 120), channel: message.channel, body: message.body.slice(0, 1500),
     }));
-    // The status changes when the implement stage is created (dispatched or queued), never before it.
+    // The decision commits with the run leaving the gate, so repairIdleRun replays it if its implement stage is never created.
     const updated = await patchRun(ctx, run.id, (current) => (isActiveRun(current) ? {
-      patch: { interventionsDelta: 1 },
+      patch: { interventionsDelta: 1, status: "running", currentStage: implement.id, currentStageKind: implement.kind, failureCode: null },
       event: { type: "run.rework", data: { reason: input.reason, messages } },
     } : null));
     if (!updated) throw new FactoryError("run_not_active", 409);
-    await moveCard(ctx, updated, "rework");
-    await this.schedule(updated, def, implement);
+    await this.startRework(updated, def);
     return (await ctx.store.getRun(run.id)) ?? updated;
+  }
+
+  /** The card back to In progress and implement for the run's saved rework (also replayed by repairIdleRun). */
+  async startRework(run: RunRow, def: FactoryDefinition): Promise<void> {
+    await moveCard(this.ctx, run, "rework");
+    await this.schedule(run, def, this.firstImplement(def)!);
   }
 
   /** Re-run the run's latest stage (resume after pause, /retry); a run parked at its ship gate returns to the gate. */
