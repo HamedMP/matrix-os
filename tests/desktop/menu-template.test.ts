@@ -51,6 +51,17 @@ function accelerators(template: MenuItemConstructorOptions[], platform: Platform
 }
 
 describe("createAppMenuTemplate", () => {
+  // Spec 2716: Windows and Linux pair (2698) from the File menu, which also switches the link on.
+  it("offers pairing in the File menu on Windows and Linux", () => {
+    const openMacPairing = vi.fn();
+    for (const [platform, label] of [["win32", "Pair This PC…"], ["linux", "Pair This Desktop…"]] as const) {
+      const file = createAppMenuTemplate(options({ platform, openMacPairing })).find((entry) => entry.label === "File")!.submenu as Array<{ label?: string; click?: () => void }>;
+      file.find((entry) => entry.label === label)!.click!();
+    }
+    expect(openMacPairing).toHaveBeenCalledTimes(2);
+  });
+
+
   it("opens Mac pairing directly in installed and development Matrix clients", () => {
     const openMacPairing = vi.fn();
     const send = vi.fn();
@@ -386,6 +397,21 @@ describe("createAppMenuTemplate", () => {
       const hasTerminalWindow = walk(template).some((item) => item.label === "Terminal Window");
       expect(hasTerminalWindow, platform).toBe(isShortcutActionAvailable("terminal.window", platform));
       expect(isShortcutActionAvailable("app.next", platform)).toBe(true);
+    }
+  });
+
+  it("offers Stop Computers Using This Device in the macOS app menu when the Desktop link is wired (spec 2716)", () => {
+    const appMenu = (template: ReturnType<typeof createAppMenuTemplate>) =>
+      template[0]!.submenu as Array<{ label?: string; click?: () => void }>;
+    expect(appMenu(createAppMenuTemplate(options({ platform: "darwin" }))).some((item) => item.label === "Stop Computers Using This Device")).toBe(false);
+    const stopDesktopLink = vi.fn();
+    const item = appMenu(createAppMenuTemplate(options({ platform: "darwin", stopDesktopLink }))).find((entry) => entry.label === "Stop Computers Using This Device");
+    item!.click!();
+    expect(stopDesktopLink).toHaveBeenCalledTimes(1);
+    // Linux and Windows have it in the File menu.
+    for (const platform of ["linux", "win32"] as const) {
+      const file = createAppMenuTemplate(options({ platform, stopDesktopLink })).find((entry) => entry.label === "File")!.submenu as Array<{ label?: string }>;
+      expect(file.some((entry) => entry.label === "Stop Computers Using This Device")).toBe(true);
     }
   });
 

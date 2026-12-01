@@ -275,9 +275,11 @@ import { registerLifecycleRoutes } from "./server/lifecycle-routes.js";
 import { createLifecycleReadGuard, gatewayLifecycleSources, readLifecycleStatus } from "./lifecycle/status.js";
 import { createPlatformSpeechHostConfigRoutes } from "./speech/host-activation.js";
 import { createPlatformFundedAiHostConfigRoutes } from "./funded-host-activation.js";
+import { createHerdrChatTerminalRoute } from "./chat/herdr-terminal-route.js";
+import { HERDR_CHAT_ROUTE } from "./chat/herdr-chat-target.js";
 import { createExecutionAdmissionFence } from "./execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "./managed-feature-restart.js";
-import { registerTerminalSockets } from "./server/terminal-sockets.js";
+import { createDesktopLinkRegistryFromEnv, registerTerminalSockets } from "./server/terminal-sockets.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
@@ -332,7 +334,6 @@ export async function createGateway(config: GatewayConfig) {
   const allowedOriginController = createGatewayAllowedOriginController(process.env);
 
   const app = new Hono();
-  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities(process.env);
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-gateway",
   });
@@ -345,7 +346,10 @@ export async function createGateway(config: GatewayConfig) {
   // Assigned once collaboration is known (project fences); a startup failure before
   // then must still be able to run shutdown.
   let terminalAgentServices: TerminalAgentServices | null = null;
-  const herdrSessions = createHerdrSessionsFromEnv(process.env); // Owner's herdr-core (spec 2701); null unless MATRIX_HERDR=on.
+  const herdrSessions = createHerdrSessionsFromEnv(process.env), desktopLinks = createDesktopLinkRegistryFromEnv(process.env); // Owner's herdr-core (2701) and linked desktops (2716); null unless enabled.
+  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities(
+    process.env, Boolean(herdrSessions || desktopLinks),
+  );
   let herdrViewers: ReturnType<typeof registerTerminalSockets> | null = null;
   // Lets `matrix shell …` inside this machine's terminals call the gateway (spec 2692).
   let localTerminalAgentToken: LocalTerminalAgentToken | null = null;
@@ -851,7 +855,7 @@ export async function createGateway(config: GatewayConfig) {
       runtime: terminalWorkspaceRuntime,
       ...(gatewayCollaboration ? { projectOperationAdmission: gatewayCollaboration.projectOperationAdmission } : {}),
     }),
-    ...(herdrSessions ? { herdr: herdrSessions } : {}),
+    ...(herdrSessions ? { herdr: herdrSessions } : {}), ...(desktopLinks ? { desktopLinks } : {}),
   });
   terminalAgentServices = terminalAgents;
   herdrSessions?.start();
@@ -1205,7 +1209,8 @@ export async function createGateway(config: GatewayConfig) {
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
     },
   });
-  app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
+  app.route(HERDR_CHAT_ROUTE, createHerdrChatTerminalRoute(herdrSessions, terminalAgents.inputActivity, desktopLinks));
+  app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance, onPairingChanged: (state) => herdrViewers?.desktopLinks?.pairingChanged(state) }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
@@ -1678,7 +1683,7 @@ export async function createGateway(config: GatewayConfig) {
 
   herdrViewers = registerTerminalSockets({
     app, upgradeWebSocket, homePath, terminalWorkspaceRuntime, terminalLiveOwnership, workspaceSessionRuntimeBridge,
-    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions,
+    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions, ownerDatabase: kyselyInstance, desktopLinks,
     captureTerminalEvent, getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
