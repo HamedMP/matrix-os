@@ -109,8 +109,6 @@ export function createFactoryWiring() {
     }
     const terminal = input.testing?.terminal
       ?? (input.terminalAgents ? createTerminalPortForServices(input.terminalAgents, input.terminalRuntime, input.homePath) : null);
-    const usage = createRunnerUsage(input.db, input.ownerId);
-
     if (env.role === "runner") {
       if (!terminal) {
         log("terminal agents unavailable; the runner is off");
@@ -118,7 +116,7 @@ export function createFactoryWiring() {
       }
       const tokens = input.testing?.tokens ?? createRunnerTokens({ kind: "platform", ...env.platform });
       const runner = buildFactoryRunner({
-        homePath: input.homePath, store, terminal, tokens, usage, provisioningClass: "factory", localMode: false, log,
+        homePath: input.homePath, store, terminal, tokens, usage: createRunnerUsage(input.db, input.ownerId), provisioningClass: "factory", localMode: false, log,
         ...(input.testing?.git ? { git: input.testing.git } : {}), ...(input.testing?.githubApi ? { github: input.testing.githubApi } : {}),
         ...(input.testing?.runnerOverrides ? { overrides: input.testing.runnerOverrides } : {}),
       }, env.slot, createPlatformFactoryRelay(env.platform));
@@ -144,9 +142,10 @@ export function createFactoryWiring() {
     const githubTokens = input.testing?.tokens
       ?? (devToken ? createRunnerTokens({ kind: "dev", token: () => devToken.current() })
         : env.platform ? createRunnerTokens({ kind: "platform", ...env.platform }) : null);
+    // Local stages share this computer with the owner's chats and each other: its usage cannot be told apart, so they charge none (cost `unknown`).
     const pool = memory && terminal && githubTokens
       ? createLocalEmployeePool({
-          memory, homePath: input.homePath, store, terminal, tokens: githubTokens, usage, localMode: true, log,
+          memory, homePath: input.homePath, store, terminal, tokens: githubTokens, usage: null, localMode: true, log,
           ...(input.testing?.git ? { git: input.testing.git } : {}), ...(input.testing?.githubApi ? { github: input.testing.githubApi } : {}),
           ...(input.testing?.runnerOverrides ? { overrides: input.testing.runnerOverrides } : {}),
         })
