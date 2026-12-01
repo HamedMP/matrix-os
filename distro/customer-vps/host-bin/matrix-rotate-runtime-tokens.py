@@ -55,6 +55,16 @@ def host_verifier_digest(env_path):
 
 
 def apply_rotation(env_path, key_path, envelope_path):
+    return with_host_env_lock(env_path, lambda: _apply_rotation_unlocked(env_path, key_path, envelope_path))
+
+
+def apply_rollback_rotation(env_path, payload):
+    if not isinstance(payload, dict) or set(payload) != {'machineId', 'runtimeSlot', 'epoch', 'tokens'}:
+        raise ValueError('Invalid rollback rotation payload')
+    return with_host_env_lock(env_path, lambda: _install_runtime_credentials(env_path, payload, True))
+
+
+def with_host_env_lock(env_path, apply):
     # All managed host.env writers share this lock so independent features and
     # runtime-token rotation cannot overwrite one another's assignments.
     lock = os.open(os.path.join(os.path.dirname(os.path.abspath(env_path)), '.host.env.funded-repair.lock'),
@@ -65,13 +75,12 @@ def apply_rotation(env_path, key_path, envelope_path):
                 or stat.S_IMODE(info.st_mode) != 0o600 or (os.geteuid() == 0 and info.st_uid != 0)):
             raise ValueError('Unsafe host environment lock')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _apply_rotation_unlocked(env_path, key_path, envelope_path)
+        return apply()
     finally:
         os.close(lock)
 
 
 def _apply_rotation_unlocked(env_path, key_path, envelope_path):
-    env_bytes = read_regular(env_path, 65536)
     private_key = serialization.load_pem_private_key(read_regular(key_path, 8192, True), password=None)
     envelope = json.loads(read_regular(envelope_path, 65536))
     if not isinstance(envelope, dict) or set(envelope) != {'version', 'encryptedKey', 'nonce', 'ciphertext', 'tag'} or envelope['version'] != 1:
@@ -84,6 +93,10 @@ def _apply_rotation_unlocked(env_path, key_path, envelope_path):
     if len(key) != 32 or len(nonce) != 12 or len(tag) != 16:
         raise ValueError('Invalid rotation envelope')
     payload = json.loads(AESGCM(key).decrypt(nonce, decode(envelope['ciphertext']) + tag, None))
+    return _install_runtime_credentials(env_path, payload, False)
+
+
+def _install_runtime_credentials(env_path, payload, rollback):
     tokens = payload.get('tokens') if isinstance(payload, dict) else None
     if (not isinstance(payload, dict) or not isinstance(payload.get('machineId'), str) or
             not isinstance(payload.get('runtimeSlot'), str) or
@@ -94,25 +107,35 @@ def _apply_rotation_unlocked(env_path, key_path, envelope_path):
             any(not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{64}', token) for token in tokens.values())):
         raise ValueError('Invalid rotation payload')
 
-    lines = env_bytes.decode('utf-8').split('\n')
+    lines = read_regular(env_path, 65536).decode('utf-8').split('\n')
     if (one_value(lines, 'MATRIX_MACHINE_ID') != payload['machineId'] or
             one_value(lines, 'MATRIX_RUNTIME_SLOT') != payload['runtimeSlot']):
         raise ValueError('Rotation target does not match this host')
+    if rollback and (payload['runtimeSlot'] != 'primary' or one_value(lines, 'MATRIX_SERVER_PROVIDER') != 'metal'):
+        raise ValueError('Invalid rollback rotation target')
     epochs = [line for line in lines if line.startswith('MATRIX_RUNTIME_TOKEN_EPOCH=')]
     if len(epochs) > 1:
         raise ValueError('Invalid host environment')
     current_epoch = int(epochs[0].split('=', 1)[1]) if epochs else 1
-    if payload['epoch'] != current_epoch + 1:
-        raise ValueError('Unexpected runtime token epoch')
-    for key_name in TOKEN_KEYS.values():
-        one_value(lines, key_name)
     replacements = {key_name: tokens[field] for field, key_name in TOKEN_KEYS.items()}
     replacements['MATRIX_RUNTIME_TOKEN_EPOCH'] = str(payload['epoch'])
+    if rollback and payload['epoch'] == current_epoch:
+        if any(one_value(lines, key) != value for key, value in replacements.items()):
+            raise ValueError('Installed runtime token epoch does not match rollback payload')
+        return current_epoch
+    if payload['epoch'] != current_epoch + 1:
+        raise ValueError('Unexpected runtime token epoch')
+    missing = []
+    for key, value in replacements.items():
+        count = sum(line.startswith(key + '=') for line in lines)
+        if count > 1 or (not rollback and count == 0 and key != 'MATRIX_RUNTIME_TOKEN_EPOCH'):
+            raise ValueError('Invalid host environment')
+        if count == 0:
+            missing.append(key + '=' + value)
     next_lines = [line.split('=', 1)[0] + '=' + replacements[line.split('=', 1)[0]]
                   if line.split('=', 1)[0] in replacements else line for line in lines]
-    if not epochs:
-        next_lines.insert(-1 if next_lines[-1] == '' else len(next_lines),
-                          'MATRIX_RUNTIME_TOKEN_EPOCH=' + str(payload['epoch']))
+    index = len(next_lines) - 1 if next_lines[-1] == '' else len(next_lines)
+    next_lines[index:index] = missing
 
     original = os.lstat(env_path)
     directory = os.path.dirname(os.path.abspath(env_path))
@@ -167,7 +190,13 @@ def main():
         epoch = apply_rotation(ENV_PATH, KEY_PATH, sys.argv[2])
         print(f'Runtime token epoch {epoch} installed. Restart dependent services.')
         return
-    raise ValueError('Usage: matrix-rotate-runtime-tokens.py <init|public-key|verifier-digest|apply ENCRYPTED_FILE>')
+    if len(sys.argv) == 2 and sys.argv[1] == 'apply-free-rollback':
+        payload = sys.stdin.buffer.read(4097)
+        if len(payload) > 4096:
+            raise ValueError('Invalid rollback rotation payload')
+        apply_rollback_rotation(ENV_PATH, json.loads(payload))
+        return
+    raise ValueError('Invalid runtime token rotation command')
 
 
 if __name__ == '__main__':

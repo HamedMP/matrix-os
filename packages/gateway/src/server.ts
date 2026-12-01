@@ -899,8 +899,9 @@ export async function createGateway(config: GatewayConfig) {
       : process.env.GEMINI_API_KEY ?? "";
 
 
+  const upgradePaused = process.env.MATRIX_FREE_UPGRADE_STAGED === "true" || await guestIsFenced();
   const homeMirrorLifecycle = createGatewayHomeMirrorLifecycle({
-    enabled: process.env.MATRIX_HOME_MIRROR === "true" && process.env.MATRIX_FREE_UPGRADE_STAGED !== "true",
+    enabled: process.env.MATRIX_HOME_MIRROR === "true" && !upgradePaused,
     homeRoot: homePath,
     syncR2,
     kyselyInstance,
@@ -1079,7 +1080,6 @@ export async function createGateway(config: GatewayConfig) {
     },
   });
 
-  const upgradePaused = process.env.MATRIX_FREE_UPGRADE_STAGED === "true" || await guestIsFenced();
   if (!upgradePaused) heartbeat.start();
 
   const watchdog: Watchdog = createWatchdog({

@@ -112,12 +112,19 @@ async function processSessionEvent(options: {
     });
     return { received: true, processed: true };
   }
+  if (claim.payment_intent_id && session.paymentIntentId && claim.payment_intent_id !== session.paymentIntentId) {
+    throw new Error("Funded AI checkout payment intent conflicts with claim");
+  }
   await markClaimSession(options.trx, {
     requestId, sessionId: session.sessionId, paymentIntentId: session.paymentIntentId,
     status: "paid", at: options.at,
   });
+  const grantedAmount = Number(claim.granted_microusd);
+  if (grantedAmount === session.amountMicrousd) return { received: true, processed: true };
+  if (grantedAmount !== 0) throw new Error("Funded AI checkout grant conflicts with claim");
   await options.repository.grantCreditInTransaction(options.trx, {
-    entryId: `addon:${session.sessionId}`, identity: session.identity, kind: "addon_grant",
+    entryId: `addon:${session.sessionId}`,
+    identity: { ...session.identity, machineId: claim.funding_machine_id ?? claim.machine_id }, kind: "addon_grant",
     amountMicrousd: session.amountMicrousd, sourceReference: session.sessionId, expiresAt: null,
   }, options.at);
   const granted = await options.trx.executor.updateTable("ai_credit_checkout_claims").set({

@@ -15,6 +15,12 @@ function apply(paths: { envPath: string; keyPath: string; envelopePath: string }
     hostScript, paths.envPath, paths.keyPath, paths.envelopePath], { encoding: 'utf8' });
 }
 
+function applyRollback(envPath: string, payload: unknown) {
+  return spawnSync('python3', ['-c',
+    'import json,runpy,sys; runpy.run_path(sys.argv[1],run_name="rotation_test")["apply_rollback_rotation"](sys.argv[2], json.load(sys.stdin))',
+    hostScript, envPath], { encoding: 'utf8', input: JSON.stringify(payload) });
+}
+
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
@@ -32,7 +38,7 @@ async function fixture() {
     tokens: { sync: 'a'.repeat(64), fundedAi: 'b'.repeat(64), speech: 'c'.repeat(64) },
   };
   const envelope = encryptRuntimeTokenRotation(payload, publicKey.export({ type: 'spki', format: 'pem' }).toString());
-  await writeFile(envelopePath, JSON.stringify(envelope));
+  await writeFile(envelopePath, JSON.stringify(envelope), { mode: 0o600 });
   return { envPath, keyPath, envelopePath, payload, publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString() };
 }
 
@@ -92,5 +98,23 @@ describe('host runtime-token rotation', () => {
     await writeFile(paths.envPath, before);
     expect(apply(paths).stderr).toContain('Invalid host environment');
     expect(await readFile(paths.envPath, 'utf8')).toBe(before);
+  });
+
+  it('installs the current epoch on the returning Free host and safely replays the install', async () => {
+    const { envPath, payload } = await fixture();
+    const before = await readFile(envPath, 'utf8');
+    expect(applyRollback(envPath, payload).status).not.toBe(0);
+    await writeFile(envPath, before.replace('MATRIX_PLATFORM_SPEECH_RUNTIME_TOKEN=old\n', '') + 'MATRIX_SERVER_PROVIDER=metal\n');
+    expect(applyRollback(envPath, payload).status).toBe(0);
+    const installed = await readFile(envPath, 'utf8');
+    expect(installed).toContain('MATRIX_RUNTIME_TOKEN_EPOCH=2');
+    expect(installed).toContain('MATRIX_SYNC_RUNTIME_TOKEN=' + payload.tokens.sync);
+    expect(installed).toContain('MATRIX_FUNDED_AI_RUNTIME_TOKEN=' + payload.tokens.fundedAi);
+    expect(installed).toContain('MATRIX_PLATFORM_SPEECH_RUNTIME_TOKEN=' + payload.tokens.speech);
+    expect(installed).toContain('OTHER_SETTING=keep');
+    expect(applyRollback(envPath, payload).status).toBe(0);
+    expect(applyRollback(envPath, { ...payload, tokens: { ...payload.tokens, sync: 'd'.repeat(64) } }).status).not.toBe(0);
+    expect(applyRollback(envPath, { ...payload, epoch: 4 }).status).not.toBe(0);
+    expect(await readFile(envPath, 'utf8')).toBe(installed);
   });
 });

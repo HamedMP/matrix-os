@@ -44,7 +44,7 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
     await migrateFreeUpgrades(executor);
     await migrateFreeUpgradeArtifacts(executor);
   }, {
-    scope: 'free-upgrades', revision: { generation: 3, fingerprint: 'free-upgrade-artifacts-v3' }, deadlockAttempts: 12,
+    scope: 'free-upgrades', revision: { generation: 5, fingerprint: 'free-upgrade-credit-claims-v5' }, deadlockAttempts: 12,
   });
   // A preview may have recorded a newer core generation without this channel.
   // Keep its core marker intact while independently ensuring our channel schema.

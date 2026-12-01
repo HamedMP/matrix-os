@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -57,6 +57,62 @@ it.runIf(process.platform === 'linux')('starts the control gateway and shell wit
 
     await expect(launch('gateway')).resolves.toBe(`--import=tsx ${matrix}/app/packages/gateway/dist/free-upgrade/staged.js`);
     await expect(launch('shell')).resolves.toBe(`${matrix}/app/node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.runIf(process.platform === 'linux')('retries source recovery after reboot without a transient timer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'matrix-upgrade-recover-'));
+  try {
+    const matrix = join(root, 'matrix');
+    const helpers = join(root, 'helpers');
+    const gateway = join(matrix, 'app/packages/gateway/dist/free-upgrade');
+    const node = join(matrix, 'runtime/node/bin');
+    for (const dir of [join(matrix, 'env'), helpers, gateway, node]) await mkdir(dir, { recursive: true });
+    await writeFile(join(gateway, 'worker.js'), '');
+    await symlink('/usr/bin/true', join(node, 'node'));
+    await writeFile(join(matrix, 'env/postgres.env'), 'POSTGRES_PASSWORD=fixture\n');
+    const upgradeId = '39bb4a88-bd78-4b9f-8011-b6f73dbdf21c';
+    const fence = join(matrix, 'free-upgrade-fence');
+    await writeFile(fence, upgradeId);
+    await writeFile(join(root, 'restart-fails-once'), '');
+    const shims = {
+      install: 'if [[ $1 == -d ]]; then mkdir -p "${@: -1}"; else touch "${@: -1}"; fi',
+      psql: 'exit 0',
+      mountpoint: 'exit 0',
+      umount: 'exit 0',
+      runuser: 'shift 3; exec "$@"',
+      systemctl: [
+        'case "$1" in',
+        '  is-active) exit 3 ;;',
+        '  stop) exit 5 ;;',
+        '  restart)',
+        '    printf "%s\\n" "$*" >> "$UPGRADE_FIXTURE_ROOT/gateway-restarts"',
+        '    if [[ -f $UPGRADE_FIXTURE_ROOT/restart-fails-once ]]; then',
+        '      rm -- "$UPGRADE_FIXTURE_ROOT/restart-fails-once"; exit 4',
+        '    fi ;;',
+        'esac',
+      ].join('\n'),
+    };
+    for (const [command, body] of Object.entries(shims)) {
+      await writeFile(join(helpers, command), `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`, { mode: 0o700 });
+    }
+
+    const hostControl = join(root, 'host-control');
+    const script = await readFile('distro/customer-vps/host-bin/matrix-free-upgrade-host', 'utf8');
+    await writeFile(hostControl, script.replace('[[ $EUID = 0 && $id =~', '[[ $id =~')
+      .replaceAll('/opt/matrix', matrix).replaceAll('/var/lib/matrix', join(root, 'var'))
+      .replace('/usr/bin/psql', join(helpers, 'psql')));
+    const resume = () => run('bash', [hostControl, 'resume_source', upgradeId], {
+      timeout: 5000,
+      env: { ...process.env, PATH: `${helpers}:${process.env.PATH}`, UPGRADE_FIXTURE_ROOT: root },
+    });
+
+    await expect(resume()).rejects.toMatchObject({ code: 4 });
+    await expect(readFile(fence)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(resume()).resolves.toBeDefined();
+    expect(await readFile(join(root, 'gateway-restarts'), 'utf8')).toBe('restart --no-block matrix-gateway.service\n'.repeat(2));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

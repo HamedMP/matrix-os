@@ -5,7 +5,10 @@ import {
   FREE_UPGRADE_CONTROL_PATH, freeUpgradeCommandProofInput, type FreeUpgradeCommand, type FreeUpgradeOperation,
 } from '@matrix-os/contracts/free-upgrade-transfer';
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
-import { buildPlatformVerificationToken } from '../platform-token.js';
+import {
+  buildPlatformRuntimeVerificationToken, buildPlatformSpeechRuntimeVerificationToken,
+  buildPlatformSyncVerificationToken, buildPlatformVerificationToken,
+} from '../platform-token.js';
 import type { R2Client } from '../r2-client.js';
 import type { SubstrateRegistry } from '../substrates/registry.js';
 import type { OnDemandRuntimeSubstrate } from '../substrates/types.js';
@@ -35,7 +38,8 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
     id: string,
     operation: FreeUpgradeOperation,
     signal: AbortSignal,
-    role?: 'source' | 'target',
+    role?: 'source' | 'target' | 'rollback',
+    runtimeTokens?: FreeUpgradeCommand['runtimeTokens'],
   ) {
     const route = substrates.resolveUpstream(machine, { path: FREE_UPGRADE_CONTROL_PATH });
     if (route.kind !== 'upstream') return false;
@@ -46,6 +50,7 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         storageToken: freeUpgradeStorageToken(secret, id, machine.machineId, role),
         ...(operation !== 'quiesce' ? { dataKey: await getFreeUpgradeDataKey(db, id, secret) } : {}),
       } : {}),
+      ...(runtimeTokens ? { runtimeTokens } : {}),
     };
     const hmac = (part: string) => createHmac('sha256', token).update(part).digest('hex');
     const headers = new Headers({
@@ -108,6 +113,23 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
       return guest({ ...source, status: 'running' }, upgradeId, 'probe', AbortSignal.timeout(10_000));
     },
     ensureSourceAwake: awake,
+    async prepareRollbackSource(machine, upgradeId) {
+      if (machine.runtimeSlot !== FINAL_SOURCE_SLOT) return false;
+      const lookup = substrates.get('metal');
+      if (!lookup.ok) return false;
+      const signal = AbortSignal.timeout(25_000);
+      if ((await lookup.substrate.ensureRunning(ref(machine), signal)).state !== 'running') return false;
+      const identity = { handle: machine.handle, machineId: machine.machineId, runtimeSlot: 'primary' };
+      const epoch = machine.runtimeTokenEpoch;
+      return guest({ ...machine, status: 'running' }, upgradeId, 'refresh_source_tokens', signal, undefined, {
+        epoch,
+        tokens: {
+          sync: buildPlatformSyncVerificationToken(identity, secret, epoch),
+          fundedAi: buildPlatformRuntimeVerificationToken(identity, secret, epoch),
+          speech: buildPlatformSpeechRuntimeVerificationToken(identity, secret, epoch),
+        },
+      });
+    },
     retrieveStripeSubscription: options.retrieveStripeSubscription,
     async suspendSource(source) {
       if (source.runtimeSlot !== FINAL_SOURCE_SLOT) return false;
@@ -140,6 +162,11 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         case 'warm':
           return await guest(source, upgradeId, 'capture_warm', signal, 'source')
             && await guest(target, upgradeId, 'restore_warm', signal, 'target');
+        case 'export_rollback':
+          return await guest(target, upgradeId, 'quiesce', signal, 'rollback')
+            && await guest(target, upgradeId, 'capture_rollback', signal, 'rollback')
+            && (await storage.headObject(`matrixos-free-upgrades/${upgradeId}/rollback`, { signal })).exists;
+        case 'thaw_rollback': return guest(target, upgradeId, 'thaw_rollback', signal);
         case 'quiesce': return guest(source, upgradeId, 'quiesce', signal, 'source');
         case 'final': return guest(source, upgradeId, 'capture_final', signal, 'source');
         case 'restore': return guest(target, upgradeId, 'restore_final', signal, 'target');

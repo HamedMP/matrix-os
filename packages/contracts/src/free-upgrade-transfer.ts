@@ -6,17 +6,18 @@ export const FREE_UPGRADE_CHUNK_BYTES = 8 * 1024 * 1024;
 export const FREE_UPGRADE_MANIFEST_BYTES = 32 * 1024 * 1024;
 export const FREE_UPGRADE_DATA_LIMIT = 40 * 1024 ** 3;
 export const FREE_UPGRADE_READ_ONLY_MS = 15 * 60_000;
+export const FREE_UPGRADE_WATCH_MS = 24 * 60 * 60_000;
 export const FREE_UPGRADE_PAID_MS = 2 * 60 * 60_000;
 export const FREE_UPGRADE_CREDENTIAL_BYTES = 256 * 1024 ** 2;
 export const FREE_UPGRADE_MAX_OBJECTS = 150_000;
 export const FreeUpgradeDigest = z.string().regex(/^[0-9a-f]{64}$/);
 export const FreeUpgradeObjectName = z.union([
   FreeUpgradeDigest,
-  z.enum(["warm", "final"]),
+  z.enum(["warm", "final", "rollback"]),
 ]);
 export const FreeUpgradeOperation = z.enum([
   "capture_warm", "restore_warm", "quiesce", "capture_final", "restore_final",
-  "verify", "probe", "activate", "resume_source", "discard",
+  "verify", "probe", "activate", "resume_source", "discard", "capture_rollback", "thaw_rollback", "refresh_source_tokens",
 ]);
 export type FreeUpgradeOperation = z.infer<typeof FreeUpgradeOperation>;
 
@@ -28,13 +29,19 @@ export const FreeUpgradeCommand = z.strictObject({
   expiresAt: z.number().int().positive(),
   storageToken: FreeUpgradeDigest.optional(),
   dataKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
-});
+  runtimeTokens: z.strictObject({
+    epoch: z.number().int().min(2).max(2_147_483_647),
+    tokens: z.strictObject({ sync: FreeUpgradeDigest, fundedAi: FreeUpgradeDigest, speech: FreeUpgradeDigest }),
+  }).optional(),
+}).refine(command => (command.operation === "refresh_source_tokens") === (command.runtimeTokens !== undefined));
 export type FreeUpgradeCommand = z.infer<typeof FreeUpgradeCommand>;
 
 export function freeUpgradeCommandProofInput(command: FreeUpgradeCommand): string {
   return JSON.stringify([
     "matrix-free-upgrade-v1", command.id, command.owner, command.machine, command.operation,
     command.expiresAt, command.storageToken ?? null, command.dataKey ?? null,
+    ...(command.runtimeTokens ? [[command.runtimeTokens.epoch, command.runtimeTokens.tokens.sync,
+      command.runtimeTokens.tokens.fundedAi, command.runtimeTokens.tokens.speech]] : []),
   ]);
 }
 
