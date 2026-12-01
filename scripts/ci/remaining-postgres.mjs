@@ -26,7 +26,6 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
-  'tests/platform/factory/provisioning.integration.test.ts',
   'tests/platform/free-funded-policy.test.ts',
   'tests/platform/free-prepaid-unknown-usage.test.ts',
   'tests/platform/free-tier-invites-postgres.test.ts',
