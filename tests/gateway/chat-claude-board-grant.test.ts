@@ -1,4 +1,8 @@
 import { EventEmitter } from "node:events";
+import { readFileSync, statSync } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createClaudeChatProviderAdapter } from "../../packages/gateway/src/chat/claude-provider-adapter.js";
 import { createMatrixMcpCapabilityRegistry, type MatrixMcpCapabilityIssuer } from "../../packages/gateway/src/chat/matrix-mcp-launch.js";
@@ -75,5 +79,48 @@ describe("Claude chat run board grant", () => {
         expect(registry.resolveRunContext(issued[0]!.token!, "GET", "/api/project-tasks/session")).toBeNull();
       } finally { registry.close(); }
     }
+  });
+});
+
+// Fault detected: a retained Claude process keeps its launch environment, so Bash commands
+// such as `matrix tasks done` used the first turn's run token after it was revoked.
+describe("Claude chat run board token file", () => {
+  it("writes each turn's run token to an owner-only file named in the launch env and clears it at turn end", async () => {
+    const home = await mkdtemp(join(tmpdir(), "matrix-board-token-home-"));
+    try {
+      const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: "owner_fixture" });
+      const tokens: string[] = [];
+      const issuer: MatrixMcpCapabilityIssuer = {
+        issue(value) {
+          const capability = registry.issue(value);
+          if (capability) tokens.push(capability.token);
+          return capability;
+        },
+      };
+      const seen: Array<{ file?: string; content?: string; mode?: number }> = [];
+      const claude = fakeClaude();
+      const spawnFn = vi.fn((command: string, args: string[], options: { env?: Record<string, string> }) => {
+        // The gateway writes the turn's token before the process can run a Bash command.
+        const file = options.env?.MATRIX_AGENT_BOARD_TOKEN_FILE;
+        seen.push(file ? { file, content: readFileSync(file, "utf8").trim(), mode: statSync(file).mode & 0o777 } : {});
+        return claude(command, args, options);
+      });
+      const adapter = createClaudeChatProviderAdapter({
+        homePath: home, spawnFn: spawnFn as never, resolveCredentialEnv: async () => ({}), matrixMcpCapabilityIssuer: issuer,
+      });
+      for (const turn of [1, 2]) {
+        for await (const _ of adapter.start({
+          owner: { type: "personal", ownerId: "owner_fixture" }, chatId: "chat_fixture", turnId: `cturn_${turn}`, runId: `run_${turn}`,
+          prompt: "Work on the task", parts: [{ type: "text", text: "Work on the task" }],
+          selection: { instanceId: "claude_code_default", model: "claude-haiku-4-5" },
+          interactionMode: "default", permissionMode: "supervised", signal: new AbortController().signal, projectSlug: "alpha",
+        })) { /* Drain the native transport. */ }
+      }
+      const file = join(home, ".cache", "matrix", "chat-board-tokens", "chat_fixture.token");
+      expect(seen.map((entry) => entry.content)).toEqual(tokens);
+      expect(seen.every((entry) => entry.file === file && entry.mode === 0o600)).toBe(true);
+      await vi.waitFor(async () => { await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" }); });
+      registry.close();
+    } finally { await rm(home, { recursive: true, force: true }); }
   });
 });

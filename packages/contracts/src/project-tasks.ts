@@ -337,6 +337,12 @@ export const ProjectTaskSessionResponseSchema = z.object({ session: ProjectTaskS
  */
 export const TASK_SESSION_TOKEN_ENV = "MATRIX_TASK_SESSION_TOKEN";
 export const TASK_SESSION_TOKEN_HEADER = "x-matrix-task-session-token";
+/**
+ * Path of an owner-only file holding a project chat's current run token. A retained
+ * Claude process keeps its launch environment across turns, so `matrix tasks` reads
+ * the token the gateway rewrites for each turn instead of the launch-time variable.
+ */
+export const AGENT_BOARD_TOKEN_FILE_ENV = "MATRIX_AGENT_BOARD_TOKEN_FILE";
 
 /** Stable error codes; messages are generic. */
 export const PROJECT_TASK_ERROR_CODES = [

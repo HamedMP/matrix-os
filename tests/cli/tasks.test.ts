@@ -304,3 +304,40 @@ describe("matrix tasks inside a project chat", () => {
     expect(calls.some((call) => call.path === "/api/project-tasks/session")).toBe(false);
   });
 });
+
+// Fault detected: a retained Claude chat process keeps its first turn's environment, so
+// `matrix tasks` sent that turn's revoked run token on every later turn.
+describe("matrix tasks inside a retained project chat", () => {
+  it("reads the current turn's token from the gateway-written file over the launch environment", async () => {
+    const { writeFile, mkdtemp: makeDir } = await import("node:fs/promises");
+    const dir = await makeDir(join(tmpdir(), "matrix-board-token-"));
+    roots.push(dir);
+    const file = join(dir, "chat_fixture.token");
+    await writeFile(file, "tok\n", { mode: 0o600 });
+    vi.stubEnv("MATRIX_AGENT_INTEGRATIONS_TOKEN", "revoked-first-turn-token");
+    vi.stubEnv("MATRIX_AGENT_BOARD_TOKEN_FILE", file);
+    vi.stubEnv("GATEWAY_URL", "http://127.0.0.1:4000");
+    const calls = gateway((call) => call.path === "/api/project-tasks/session"
+      ? json({ session: { projectId: "proj_alpha", projectSlug: "matrix-os", taskId: "task_42" } })
+      : undefined);
+    capture();
+    await runBare("comment", { first: "Finished" });
+    expect(process.exitCode).toBeUndefined();
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toContain("POST /api/projects/matrix-os/tasks/task_42/comments");
+  });
+
+  it("refuses the launch token when the gateway has cleared the current token file", async () => {
+    const { mkdtemp: makeDir } = await import("node:fs/promises");
+    const dir = await makeDir(join(tmpdir(), "matrix-board-token-"));
+    roots.push(dir);
+    vi.stubEnv("MATRIX_AGENT_INTEGRATIONS_TOKEN", "tok");
+    vi.stubEnv("MATRIX_AGENT_BOARD_TOKEN_FILE", join(dir, "chat_fixture.token"));
+    vi.stubEnv("GATEWAY_URL", "http://127.0.0.1:4000");
+    const calls = gateway();
+    const { err } = capture();
+    await runBare("comment", { first: "Finished" });
+    expect(calls).toEqual([]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("run credential");
+  });
+});
