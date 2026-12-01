@@ -31,7 +31,7 @@ const actorOf = (author: Person): string | null => (author === NIMA ? "user_nima
 function event(kind: string, eventId: string, payload: Record<string, unknown>) {
   return {
     type: "linear.event" as const, eventId, kind, organizationId: ORG, receivedAt: "2026-11-29T10:00:00.000Z",
-    payload: { sessionId: null, commentId: null, activityId: null, issue: ISSUE, author: NIMA, actorId: "user_nima", body: "", ...payload },
+    payload: { sessionId: null as string | null, commentId: null as string | null, activityId: null as string | null, issue: ISSUE, author: NIMA, actorId: "user_nima", body: "", ...payload },
   };
 }
 const delegation = (author: Person = NIMA, actorId = actorOf(author)) => event("session.created", "session:sess-1:created", {

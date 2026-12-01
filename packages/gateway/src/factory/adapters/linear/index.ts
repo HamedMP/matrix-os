@@ -10,7 +10,9 @@ import { PendingLinearLinks } from "./links.js";
 import type { ThreadChannelAdapter } from "../../threads/types.js";
 import { createLinearThreadAdapter, type LinearAdapterStore } from "./thread-adapter.js";
 
-export { createLinearActivityClient, type LinearActivityClient, type LinearActivityKind, type LinearActivityRequest } from "./activity-client.js";
+export {
+  createLinearActivityClient, type LinearActivityClient, type LinearActivityKind, type LinearActivityRequest, type LinearActivityResult,
+} from "./activity-client.js";
 export {
   createTaskServiceLinearBoard, linearCardRequestId, linearCardTitle, type LinearBoardPort, type LinearCard, type LinearTaskServicePort,
 } from "./board-port.js";
