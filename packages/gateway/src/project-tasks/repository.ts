@@ -563,6 +563,8 @@ export class ProjectTaskRepository {
     const at = this.now();
     await this.ensureBoardInside(trx, to, defaultKey);
     await this.lockBoard(trx, to);
+    // An active task takes a slot on its new board, like a create or restore does.
+    if (row.archived_at === null) await this.assertBelowLimit(trx, to);
     const status = row.status as TaskStatus;
     const rank = await this.rankForInsert(trx, to, status);
     const number = await this.allocateNumber(trx, to);

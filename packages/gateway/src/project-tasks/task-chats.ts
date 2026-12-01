@@ -161,10 +161,14 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       if (owner.type !== "personal") return;
       const db = board(trx);
       if (after.projectId === null) {
+        // Most chats outside a project never had a task: look before taking any board lock.
+        if (!(await repository.findByChat(db, owner.ownerId, after.id))) return;
         const row = await lockedTask(db, owner.ownerId, after.id);
-        // A chat taken out of its project leaves its task archived on the old board.
-        if (row && row.archived_at === null) {
-          await repository.setArchivedInside(db, { ownerId: row.owner_id, projectId: row.project_id }, row.id, true, CHAT_ACTOR);
+        if (!row) return;
+        // A chat taken out of its project leaves its task archived on the old board, still carrying the chat's title.
+        const titled = await repository.mirrorTitleInside(db, row, after.title, CHAT_ACTOR);
+        if (titled.archived_at === null) {
+          await repository.setArchivedInside(db, { ownerId: titled.owner_id, projectId: titled.project_id }, titled.id, true, CHAT_ACTOR);
         }
         return;
       }
