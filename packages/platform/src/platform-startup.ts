@@ -322,6 +322,7 @@ type CreatePlatformApp = (deps: {
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
+  serverFlags?: Pick<import('./feature-flags/server-flags.js').ServerFeatureFlags, 'evaluate'>;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -1373,6 +1374,7 @@ async function startPlatformServerWithCleanup(
     substrateRegistry,
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
+    serverFlags,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
