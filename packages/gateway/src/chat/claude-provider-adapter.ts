@@ -1006,7 +1006,7 @@ export function createClaudeChatProviderAdapter(options: {
       resolveNativeProtocol: options.resolveNativeProtocol ?? resolveClaudeNativeProtocol,
       resolveSessionSource: options.resolveSessionSource ?? resolveClaudeSessionSource,
       spawnFn: options.spawnFn, matrixCustomMcp: options.matrixMcpCapabilityIssuer !== undefined,
-      sharedBrowser: options.sharedBrowser,
+      sharedBrowser: options.sharedBrowser, boardTokenFilePath: boardTokenFiles.path,
     }, input),
     parseState: (value) => ClaudeChatStateSchema.parse(value),
     serializeState: (value) => ClaudeChatStateSchema.parse(value),

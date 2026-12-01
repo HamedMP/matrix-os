@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { AGENT_BOARD_TOKEN_FILE_ENV } from "@matrix-os/contracts/project-tasks";
 import {
   CanonicalChatActionDigestSchema,
   CanonicalChatRunSchema,
@@ -125,6 +126,8 @@ export async function prepareClaudeNativeRecovery(options: {
   spawnFn?: CanonicalCliSpawn;
   matrixCustomMcp: boolean;
   sharedBrowser?: RecoveryBrowserBroker;
+  /** The chat's stable board token file. Later turns on the restored process rewrite it with each turn's token. */
+  boardTokenFilePath?: (chatId: string) => string | null;
 }, recovery: ClaudeNativeRecoveryLaunchInput): Promise<ClaudeNativeRecoveryLaunchPlan | null> {
   const owner = CanonicalOwnerScopeSchema.safeParse(recovery.owner);
   const run = CanonicalChatRunSchema.safeParse(recovery.run);
@@ -169,6 +172,13 @@ export async function prepareClaudeNativeRecovery(options: {
   finishClaudeChatLaunch(launch);
   const mergedEnv = claudeChatLaunchEnvironment(launch, credentialEnv);
   const env = Object.fromEntries(RECOVERY_ENV.flatMap(name => mergedEnv[name] === undefined ? [] : [[name, mergedEnv[name]!]]));
+  // A live run names this file whenever Matrix tools are issued; the restored process must name the same file.
+  const boardTokenFile = options.matrixCustomMcp ? options.boardTokenFilePath?.(input.chatId) : null;
+  if (boardTokenFile) {
+    env[AGENT_BOARD_TOKEN_FILE_ENV] = boardTokenFile;
+    // `matrix tasks` sends the token to this gateway, as it does from a live run.
+    if (mergedEnv.GATEWAY_URL) env.GATEWAY_URL = mergedEnv.GATEWAY_URL;
+  }
   const { command, qualified } = await options.resolveNativeProtocol({
     command: launch.command, cwd: launch.cwd, env, signal, spawnFn: options.spawnFn,
   });
