@@ -4,7 +4,7 @@ import { PLATFORM_FACTORY_PATHS } from "@matrix-os/contracts/factory";
 import { encryptSlackToken } from "../../../../packages/platform/src/slack/security.js";
 import { withFactorySlackIngress } from "../../../../packages/platform/src/factory/slack/index.js";
 import {
-  BOT, FACTORY_CHANNEL, NIMA_SLACK, ORG, OWNER, TEAM, config, createFactorySlackFixture, envelope, signedRequest, type FactorySlackFixture,
+  BOT, FACTORY_CHANNEL, MEMBER, NIMA_SLACK, ORG, OWNER, TEAM, config, createFactorySlackFixture, envelope, signedRequest, type FactorySlackFixture,
 } from "./helpers.js";
 
 let fx: FactorySlackFixture;
@@ -87,5 +87,37 @@ describe("factory channel bindings and the Slack installation", () => {
 
     expect(response.status).toBe(503);
     expect(fx.forwardToOwner).not.toHaveBeenCalled();
+  });
+
+  it("refuses to forward a sender's member rights when they disconnect Slack while thread context is being fetched", async () => {
+    fx.api.replies.mockImplementation(async () => {
+      await fx.slackRepository.removeLink(config.appId, TEAM, MEMBER);
+      return { messages: [], hasMore: false };
+    });
+
+    const response = await sendEvent(mention({ ts: "1712345678.000200", thread_ts: "1712345600.000100" }));
+
+    expect(response.status).toBe(503);
+    expect(fx.forwardToOwner).not.toHaveBeenCalled();
+  });
+
+  it("refuses to forward a sender's member rights when they leave the organization while thread context is being fetched", async () => {
+    fx.api.replies.mockImplementation(async () => {
+      fx.state.member = false;
+      return { messages: [], hasMore: false };
+    });
+
+    const response = await sendEvent(mention({ ts: "1712345678.000200", thread_ts: "1712345600.000100" }));
+
+    expect(response.status).toBe(503);
+    expect(fx.forwardToOwner).not.toHaveBeenCalled();
+  });
+
+  it("forwards the sender's member identity when nothing changed while thread context was fetched", async () => {
+    const response = await sendEvent(mention({ ts: "1712345678.000200", thread_ts: "1712345600.000100" }));
+
+    expect(response.status).toBe(200);
+    expect(fx.forwardToOwner).toHaveBeenCalledTimes(1);
+    expect(fx.forwardToOwner.mock.calls[0]![0].message.payload.actorId).toBe(MEMBER);
   });
 });
