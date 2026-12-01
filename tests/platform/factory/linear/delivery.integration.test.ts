@@ -12,7 +12,9 @@ import {
   registerPlatformFactoryLinear, type FactoryLinearDatabase, type LinearAgentApi, type LinearEventMessage, type PlatformFactoryLinear,
   type RelayToMain,
 } from "../../../../packages/platform/src/factory/linear/index.js";
+import { recoverLinearEvents, sealLinearEvent } from "../../../../packages/platform/src/factory/linear/outbox.js";
 import { LINEAR_DELIVERY_LEASE_MS } from "../../../../packages/platform/src/factory/linear/repository.js";
+import { parseLinearWebhook } from "../../../../packages/platform/src/factory/linear/webhook.js";
 import { APP_USER, ORG, sessionCreated, sessionPrompted, sign } from "./fixtures.js";
 
 const ORIGIN = "https://app.matrix-os.com";
@@ -35,9 +37,9 @@ const api: LinearAgentApi = {
   async userIdForEmail() { return null; },
 };
 
-async function instance(options: { relayToMain?: RelayToMain; sleep?: (ms: number) => Promise<void>; env?: NodeJS.ProcessEnv } = {}) {
+async function instance(options: { relayToMain?: RelayToMain; sleep?: (ms: number) => Promise<void>; env?: NodeJS.ProcessEnv; api?: LinearAgentApi } = {}) {
   const linear = await registerPlatformFactoryLinear({
-    db, api, startCleanup: false, env: options.env ?? {},
+    db, api: options.api ?? api, startCleanup: false, env: options.env ?? {},
     config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: "lin_wh_secret_0123456789abcdef", tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
     now: () => new Date(clock),
     sleep: options.sleep ?? (async (ms) => { clock += ms; }),
@@ -128,6 +130,54 @@ describe("Linear delivery outbox", () => {
     expect(row.encrypted_event).toMatch(/^v1\./);
     expect(row.encrypted_event).not.toContain("please take this");
     expect(row.session_id).toBe("sess-0001");
+  });
+});
+
+describe("Linear delivery recovery guards", () => {
+  it("keeps the event pending when the unreachable notice itself fails, so recovery retries", async () => {
+    const failingError: LinearAgentApi = { ...api, async createActivity(input) {
+      if (input.kind === "error") throw new Error("linear down");
+      return { activityId: "act-ok" };
+    } };
+    const linear = await instance({ api: failingError, relayToMain: async () => ({ status: 503 }) });
+    expect((await webhook(linear, sessionCreated(clock))).status).toBe(200);
+    await linear.idle();
+    const row = await db.selectFrom("factory_linear_event_receipts").selectAll().executeTakeFirstOrThrow();
+    expect(row.encrypted_event).not.toBeNull();
+  });
+
+  it("never recovers an event to a different owner who installed the workspace since", async () => {
+    const owners: string[] = [];
+    const crashed = await instance({ relayToMain: () => new Promise(() => {}) });
+    expect((await webhook(crashed, sessionPrompted(clock, "secret plan"))).status).toBe(200);
+    instances.splice(instances.indexOf(crashed), 1);
+    await flush();
+    // Revoked, then installed by another Matrix owner before recovery ran.
+    await db.updateTable("factory_linear_installations").set({ owner_id: "user_other" }).execute();
+    const survivor = await instance({ relayToMain: async ({ ownerId }) => { owners.push(ownerId); return { status: 202 }; } });
+    clock += LINEAR_DELIVERY_LEASE_MS + 1;
+    expect(await survivor.recoverPending()).toBe(0);
+    await survivor.idle();
+    expect(owners).toEqual([]);
+    const row = await db.selectFrom("factory_linear_event_receipts").selectAll().executeTakeFirstOrThrow();
+    expect(row.encrypted_event).toBeNull();
+  });
+
+  it("does not count an attempt against events a full forwarder could not start", async () => {
+    const linear = await instance();
+    for (const body of ["a", "bb", "ccc"]) {
+      const parsed = parseLinearWebhook(sessionPrompted(clock, body), { now: new Date(clock), appUserId: APP_USER });
+      if (!parsed.ok) throw new Error("fixture");
+      await linear.repository.markEventSeen(ORG, parsed.event.eventId, { sealedEvent: sealLinearEvent(parsed.event, KEY), sessionId: null, ownerId: "user_owner" });
+      clock += 1;
+    }
+    clock += LINEAR_DELIVERY_LEASE_MS + 1;
+    let slots = 1;
+    const forwarder = { hasCapacity: () => true, holds: () => false, accept: () => slots-- > 0, close: async () => {}, idle: async () => {} };
+    expect(await recoverLinearEvents({ repository: linear.repository, forwarder, encryptionKey: KEY })).toBe(1);
+    const rows = await db.selectFrom("factory_linear_event_receipts").select(["delivery_attempts", "delivery_claimed_until"]).orderBy("received_at").execute();
+    expect(rows.map((row) => row.delivery_attempts)).toEqual([1, 0, 0]);
+    expect(rows.slice(1).every((row) => row.delivery_claimed_until === null)).toBe(true);
   });
 });
 
