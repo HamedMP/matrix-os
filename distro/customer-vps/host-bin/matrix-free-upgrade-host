@@ -142,24 +142,26 @@ case "$action" in
     install -m 0600 /dev/null "$control/rollback-credentials"
     ;;
   resume_source)
-    if [[ ! -e $fence ]]; then
-      if [[ -f $control/rollback-credentials ]]; then
-        resume_writers
-        restart_source_gateway
-      fi
+    if [[ -e $fence ]]; then
+      [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]] || exit 2
+      source /opt/matrix/env/postgres.env
+      db="${POSTGRES_DB:-matrix}"
+      [[ $db =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
+      set_db_mode "ALTER DATABASE \"$db\" RESET default_transaction_read_only"
+      if mountpoint -q "$home"; then umount "$home"; fi
+      # Preserve enough state to restart the normal gateway after a partial resume.
+      install -m 0600 /dev/null "$control/resuming"
+      sync -f "$control/resuming"
+      rm -f -- "$fence"
+    elif [[ ! -f $control/resuming && ! -f $control/rollback-credentials ]]; then
       exit 0
     fi
-    [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]] || exit 2
-    source /opt/matrix/env/postgres.env
-    db="${POSTGRES_DB:-matrix}"
-    [[ $db =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
-    set_db_mode "ALTER DATABASE \"$db\" RESET default_transaction_read_only"
-    if mountpoint -q "$home"; then umount "$home"; fi
-    rm -f -- "$fence"
-    systemctl stop --no-block "matrix-free-upgrade-$id-recover.timer"
+    timer="matrix-free-upgrade-$id-recover.timer"
+    if systemctl is-active --quiet "$timer"; then systemctl stop --no-block "$timer"; fi
     runuser -u matrix -- rm -f -- "$job/recovery.json"
     resume_writers
     restart_source_gateway
+    rm -f -- "$control/resuming"
     ;;
   begin_restore)
     staged
