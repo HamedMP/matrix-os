@@ -146,6 +146,8 @@ export interface FactoryCommandActor {
   actor: string;
   member: boolean;
   channel?: ThreadChannel;
+  /** The thread message that carried the command: the confirmation replies to it, once (source `command:<id>`). */
+  replyToMessageId?: string;
 }
 
 export interface FactoryCommandResult {
