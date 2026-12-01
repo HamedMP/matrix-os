@@ -152,9 +152,11 @@ export class ProjectTaskSessionRepository {
    * With `options.onceKey` (a hex digest naming one start request) the move is decided at most once: the
    * marker commits with the move, so a retry of a finished start never overrules a later person
    * move, while a start that failed before this step still moves on its retry.
+   * With `options.once`, a task automation already moved is left where it is, so a person's later move wins.
    */
   async advance(
-    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus, options: { onceKey?: string } = {},
+    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus,
+    options: { onceKey?: string; once?: boolean } = {},
   ): Promise<TaskRow | null> {
     const { onceKey } = options;
     return this.db.transaction().execute(async (trx) => {
@@ -170,7 +172,14 @@ export class ProjectTaskSessionRepository {
           .returning("client_request_id").executeTakeFirst();
         if (!reserved) return null;
       }
-      return from.includes(current.status as TaskStatus) ? this.moveInside(trx, scope, current, to) : null;
+      if (!from.includes(current.status as TaskStatus)) return null;
+      if (options.once) {
+        const moved = await trx.selectFrom("project_task_activity").select("seq")
+          .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId)
+          .where("kind", "=", "moved").where("actor", "=", AUTOMATION_ACTOR).limit(1).executeTakeFirst();
+        if (moved) return null;
+      }
+      return this.moveInside(trx, scope, current, to);
     });
   }
 
