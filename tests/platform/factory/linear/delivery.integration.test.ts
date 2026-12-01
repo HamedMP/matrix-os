@@ -15,7 +15,7 @@ import {
 import { recoverLinearEvents, sealLinearEvent } from "../../../../packages/platform/src/factory/linear/outbox.js";
 import { LINEAR_DELIVERY_LEASE_MS } from "../../../../packages/platform/src/factory/linear/repository.js";
 import { parseLinearWebhook } from "../../../../packages/platform/src/factory/linear/webhook.js";
-import { APP_USER, ORG, sessionCreated, sessionPrompted, sign } from "./fixtures.js";
+import { APP_USER, ORG, commentCreated, sessionCreated, sessionPrompted, sign } from "./fixtures.js";
 
 const ORIGIN = "https://app.matrix-os.com";
 const KEY = randomBytes(32).toString("base64");
@@ -141,9 +141,11 @@ describe("Linear delivery recovery guards", () => {
     } };
     const linear = await instance({ api: failingError, relayToMain: async () => ({ status: 503 }) });
     expect((await webhook(linear, sessionCreated(clock))).status).toBe(200);
+    // An issue comment has no session to answer in, so it also stays pending for recovery.
+    expect((await webhook(linear, commentCreated(clock, { id: "cmt-offline", body: "use the blue palette" }))).status).toBe(200);
     await linear.idle();
-    const row = await db.selectFrom("factory_linear_event_receipts").selectAll().executeTakeFirstOrThrow();
-    expect(row.encrypted_event).not.toBeNull();
+    const rows = await db.selectFrom("factory_linear_event_receipts").select("encrypted_event").execute();
+    expect(rows).toEqual([{ encrypted_event: expect.any(String) }, { encrypted_event: expect.any(String) }]);
   });
 
   it("never recovers an event to a different owner who installed the workspace since", async () => {

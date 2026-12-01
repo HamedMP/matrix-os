@@ -152,12 +152,9 @@ export function createLinearForwarder(options: {
     }
     if (sessionId) await inSessionOrder(event, sessionId, previous);
     const delivered = await relay(event, installation);
-    if (!delivered && sessionId) {
-      // Neither delivered nor answered: keep it pending so recovery retries (bounded by its attempts).
-      if (!(await activity(installation, sessionId, "error", LINEAR_COPY.unreachable, `${event.eventId}:unreachable`))) return;
-    } else if (!delivered) {
-      console.warn("[factory-linear] event not delivered", event.kind);
-    }
+    // Neither delivered nor answered (an issue comment has no session to answer in): keep it
+    // pending so recovery retries, bounded by its attempts.
+    if (!delivered && !(sessionId && (await activity(installation, sessionId, "error", LINEAR_COPY.unreachable, `${event.eventId}:unreachable`)))) return;
     // Only now is the acknowledged event finished; a crash before this leaves it for recovery.
     await options.outbox.complete(event.organizationId, event.eventId);
   }
