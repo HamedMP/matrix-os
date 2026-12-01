@@ -126,6 +126,19 @@ describe("MessageList", () => {
     expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
   });
 
+  it("anchors a streaming reply to the successful prompt below a retained failed send", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const failed = message({ id: "msg_failed", role: "user", text: "An earlier send", delivery: "failed" });
+    const view = render(<MessageList messages={[failed, question]} chatId="chat_1" />);
+    const working = { ...reply, text: "The next opening line.", isRunning: true };
+    view.rerender(<MessageList messages={[failed, working, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(screen.getByText("An earlier send")).toBeTruthy();
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 1, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 2 });
+  });
+
   it("draws a footer after the newest message, which an inverted list takes as its header", () => {
     const view = render(
       <MessageList messages={[reply, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,

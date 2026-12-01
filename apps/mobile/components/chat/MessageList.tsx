@@ -33,7 +33,8 @@ export interface MessageListProps extends Pick<MessageAttachmentsProps, "renderC
   footer?: ReactNode;
 }
 
-const keyExtractor = (message: TranscriptMessage) => message.id;
+// Preserve the native prompt view that a reader may already be anchored to.
+const keyExtractor = (message: TranscriptMessage) => message.turnRequestId ?? message.id;
 
 /** Still arriving: sent from this phone and on its way, or a reply being written. Only these animate in. */
 const isArriving = (message: TranscriptMessage) =>

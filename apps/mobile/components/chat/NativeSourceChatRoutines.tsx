@@ -15,7 +15,7 @@ import type { MessageListProps } from "./MessageList";
 
 export interface NativeSourceChatRoutineScope {
   gatewayUrl: string;
-  chatId: string;
+  chatId: string | null;
   eligible: boolean;
 }
 
@@ -64,7 +64,7 @@ export function NativeSourceChatRoutines({ gatewayUrl, chatId, eligible, message
     if (current.current === scope.identity) setNotice({ identity: scope.identity, text });
   };
   const open = async (interactionId: string) => {
-    if (!eligible || !state.fresh || current.current !== scope.identity ||
+    if (!chatId || !eligible || !state.fresh || current.current !== scope.identity ||
         !state.view?.pending.some(({ interaction }) => interaction.interactionId === interactionId)) return;
     try {
       const gateway = new URL(gatewayUrl);

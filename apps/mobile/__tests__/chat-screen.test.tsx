@@ -1,7 +1,7 @@
 import React from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
-import { TextInput } from "react-native";
+import { FlatList, ScrollView, TextInput } from "react-native";
 
 import ChatScreenRoute from "../app/(drawer)/(tabs)/(chats)/index";
 import { ActiveChatProvider } from "../components/chat/active-chat";
@@ -282,6 +282,50 @@ describe("chat screen: new chat", () => {
       chatId: null,
       selection: { instanceId: "matrix_pi_default", model: "sonnet", options: [{ id: "effort", value: "low" }] },
     }), expect.anything());
+  });
+
+  it.each([false, true])("handles a first reply delivered complete after a new send (dragged: %s)", (dragged) => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    try {
+      const view = render(<ChatScreen />);
+      fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Ship it");
+      fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+      const outgoing = mockSendMessage.mock.lastCall![0] as {
+        turnRequestId: string;
+        onChatCreated: (chatId: string) => void;
+      };
+      const list = () => screen.UNSAFE_getByType(FlatList);
+      const optimisticKey = list().props.keyExtractor(list().props.data[0]);
+      if (dragged) {
+        const viewport = screen.UNSAFE_getByType(ScrollView);
+        fireEvent(viewport, "scrollBeginDrag", { nativeEvent: { contentOffset: { x: 0, y: 120 } } });
+        expect(list().props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+      }
+
+      act(() => {
+        outgoing.onChatCreated("chat_habits");
+        openChat({
+          messages: [
+            { ...reply("Ship it"), id: "msg_prompt", role: "user", seq: 1, runId: undefined, createdAt: finishedRun.createdAt },
+            reply("The opening. ".repeat(120)),
+          ],
+          turns: [{ id: "cturn_1", clientRequestId: outgoing.turnRequestId, inputMessageId: "msg_prompt", baseMessageSeq: 1, status: "completed" }],
+          runs: [finishedRun],
+        });
+        view.rerender(<ChatScreen />);
+      });
+
+      expect(screen.queryByText("Working…")).toBeNull();
+      fireEvent(screen.getByTestId("assistant-text"), "layout", {
+        nativeEvent: { layout: { x: 0, y: 0, width: 350, height: 900 } },
+      });
+      if (dragged) expect(scrollToIndex).not.toHaveBeenCalled();
+      else expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+      expect(list().props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+      expect(list().props.keyExtractor(list().props.data[1])).toBe(optimisticKey);
+    } finally {
+      scrollToIndex.mockRestore();
+    }
   });
 
   it("holds a new chat's model and Send until the choice saved on this phone has been read", async () => {
