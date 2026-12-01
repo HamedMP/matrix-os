@@ -2,8 +2,10 @@ import {
   createProjectTaskHttpClient, PROJECT_SLUG_PATTERN, ProjectTaskClientError, projectMatchesSession,
   resolveProjectSlug, resolveTaskId, type ProjectDirectory, type ProjectTaskClient,
 } from "@matrix-os/contracts/project-task-client";
+import { lstat, readFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import {
-  ProjectIdSchema, TASK_SESSION_TOKEN_ENV, TASK_SESSION_TOKEN_HEADER, TaskIdSchema, type ProjectTask,
+  AGENT_BOARD_TOKEN_FILE_ENV, ProjectIdSchema, TASK_SESSION_TOKEN_ENV, TASK_SESSION_TOKEN_HEADER, TaskIdSchema, type ProjectTask,
 } from "@matrix-os/contracts/project-tasks";
 import { requireCliAuthToken } from "./auth-state.js";
 import { resolveLocalTerminalConnection } from "./local-terminal-connection.js";
@@ -47,6 +49,31 @@ function gatewayUrlFrom(value: string | undefined): string | null {
   }
 }
 
+/**
+ * The chat run's current token. When the gateway names a token file it rewrites per turn,
+ * only that file counts: a retained process's launch-time token was revoked after its first
+ * turn. A missing or unusable file means no turn is active, so there is no token.
+ */
+async function chatRunToken(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const file = env[AGENT_BOARD_TOKEN_FILE_ENV];
+  if (file === undefined || file === "") {
+    const token = env.MATRIX_AGENT_INTEGRATIONS_TOKEN;
+    return token && token.length <= 4_096 ? token : undefined;
+  }
+  if (file.length > 4_096 || !isAbsolute(file)) return undefined;
+  try {
+    const info = await lstat(file);
+    if (!info.isFile() || info.size > 4_200 || (info.mode & 0o077) !== 0) return undefined;
+    const token = (await readFile(file, "utf8")).trim();
+    return /^[A-Za-z0-9_-]{1,4096}$/.test(token) ? token : undefined;
+  } catch (error: unknown) {
+    if ((error as { code?: unknown }).code !== "ENOENT") {
+      console.warn("[matrix tasks] chat run token file unreadable", error instanceof Error ? error.name : typeof error);
+    }
+    return undefined;
+  }
+}
+
 export async function resolveTaskCliContext(
   flags: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
@@ -81,11 +108,14 @@ export async function resolveTaskCliContext(
   }
 
   // A project chat's agent: its run token is bounded by the gateway to the chat's project and task.
-  const runToken = env.MATRIX_AGENT_INTEGRATIONS_TOKEN;
-  const runGateway = gatewayUrlFrom(env.GATEWAY_URL);
   // Any explicit connection flag means the caller picked a gateway or login: the chat's own token is not used.
   const explicitConnection = ["profile", "gateway", "token", "dev"].some((flag) => flags[flag] !== undefined && flags[flag] !== false && flags[flag] !== "");
-  if (runToken && runToken.length <= 4_096 && runGateway && !explicitConnection) {
+  const inChat = Boolean(env[AGENT_BOARD_TOKEN_FILE_ENV] || env.MATRIX_AGENT_INTEGRATIONS_TOKEN);
+  const runToken = inChat && !explicitConnection ? await chatRunToken(env) : undefined;
+  // A chat whose current token is gone (turn over, or revoked) must not fall back to the owner's login.
+  if (inChat && !explicitConnection && env[AGENT_BOARD_TOKEN_FILE_ENV] && !runToken) throw cliError("chat_unbound");
+  const runGateway = gatewayUrlFrom(env.GATEWAY_URL);
+  if (runToken && runGateway) {
     const client = createProjectTaskHttpClient({ baseUrl: runGateway, headers: () => ({ Authorization: `Bearer ${runToken}` }) });
     const session = await client.getSession().catch((error: unknown) => {
       if (error instanceof ProjectTaskClientError && error.code === "task_forbidden") throw cliError("chat_unbound");
