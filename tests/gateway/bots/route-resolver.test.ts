@@ -1,4 +1,4 @@
-import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
+import { MATRIX_BEDROCK_DISCLOSURE_KEY, type AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import { describe, expect, it } from "vitest";
 import { BotRouteError, resolveBotRoute, resolveManagedPiRoute } from "../../../packages/gateway/src/bots/route-resolver.js";
 import { resolveBotRouteForAccessSource } from "../../../packages/gateway/src/bots/route-resolver.js";
@@ -9,7 +9,8 @@ const ready = { state: "ready", checkedAt: null, staleAfter: null, action: "none
 function snapshot(overrides: {
   active?: { accessSourceId: string | null; modelId: string | null };
   sources?: Array<{ id: string; state?: string; staleAfter?: string | null; models: string[] }>;
-  models?: Array<{ id: string; vendor: string; capabilities?: string[]; status?: string; sources: string[] }>;
+  models?: Array<{ id: string; vendor: string; capabilities?: string[]; status?: string; sources: string[];
+    dataPolicies?: AiProviderSnapshotV3["models"][number]["dataPolicies"] }>;
   instances?: Array<{ accessSourceId: string; defaultModelId: string | null; state?: string }>;
   bedrockModels?: string[];
 } = {}): AiProviderSnapshotV3 {
@@ -24,7 +25,7 @@ function snapshot(overrides: {
       ...ready, id: source.id, state: source.state ?? "ready", staleAfter: source.staleAfter ?? null, eligibleModelIds: source.models,
     })),
     models: (overrides.models ?? []).map((model) => ({
-      id: model.id, vendor: model.vendor, status: model.status ?? "current",
+      id: model.id, vendor: model.vendor, status: model.status ?? "current", dataPolicies: model.dataPolicies,
       capabilities: model.capabilities ?? ["tools"], eligibleAccessSourceIds: model.sources,
     })),
     instances: (overrides.instances ?? []).map((instance, index) => ({
@@ -49,6 +50,22 @@ describe("bot route resolver", () => {
       contextWindow: 32_768, maxOutputTokens: 8_192,
     } });
   });
+  it("chooses ready customer Bedrock Opus without a developer preference or kernel instance", () => {
+    const model = "claude-opus-5";
+    const customer = snapshot({
+      sources: [{ id: "matrix_included", models: [model] }],
+      models: [{ id: model, vendor: "anthropic", capabilities: ["tools", "vision"], sources: ["matrix_included"],
+        dataPolicies: [{ accessSourceId: "matrix_included", route: "matrix_relay",
+          disclosureKey: MATRIX_BEDROCK_DISCLOSURE_KEY }] }],
+    });
+    expect(resolveBotRoute(customer, NOW)).toMatchObject({
+      accessSourceId: "matrix_included",
+      route: { modelId: model, api: "openai-completions", input: ["text"], contextWindow: 32_768 },
+    });
+    customer.models[0]!.dataPolicies = [];
+    expect(() => resolveBotRoute(customer, NOW)).toThrow(BotRouteError);
+  });
+
   it("uses the ready managed GLM source without a kernel harness instance", () => {
     const value = snapshot({
       sources: [{ id: "matrix_cloudflare", models: [GLM] }],
