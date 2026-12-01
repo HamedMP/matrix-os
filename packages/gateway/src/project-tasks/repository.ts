@@ -325,9 +325,12 @@ export class ProjectTaskRepository {
     return this.db.transaction().execute(async (trx) => {
       const at = this.now();
       if (!archived) {
-        // Restoring counts against the same active-task limit as creating.
+        // Restoring counts against the task limit; a retried restore adds nothing, so it skips the limit.
         await this.lockBoard(trx, scope);
-        await this.assertBelowLimit(trx, scope);
+        const target = await trx.selectFrom("project_tasks").select("archived_at")
+          .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId)
+          .where("id", "=", taskId).where("deleted_at", "is", null).executeTakeFirst();
+        if (target?.archived_at) await this.assertBelowLimit(trx, scope);
       }
       const row = await trx.updateTable("project_tasks")
         .set({ archived_at: archived ? at : null, updated_at: at, revision: sql<number>`revision + 1` })
