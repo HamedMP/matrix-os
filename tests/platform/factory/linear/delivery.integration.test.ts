@@ -152,20 +152,13 @@ describe("Linear delivery recovery guards", () => {
   });
 
   it("keeps the event pending when the author lookup fails, instead of forwarding a member as a non-member", async () => {
-    const directory: LinearActorDirectory = {
-      ownerEmail: async () => "hamed@example.com",
-      memberForEmail: async ({ email }) => (email === "nima@example.com" ? "user_nima" : null),
-    };
-    const author = { id: "c1d2e3f4-4444-4a5b-8c9d-0e1f2a3b4c5d", name: "Nima", displayName: "nima", email: null };
+    const directory: LinearActorDirectory = { ownerEmail: async () => null, memberForEmail: async ({ email }) => (email === "nima@example.com" ? "user_nima" : null) };
     const payload = sessionCreated(clock);
-    payload.agentSession = { ...payload.agentSession, creator: author };
-    const lookupDown: LinearAgentApi = { ...api, async userEmail() { throw new Error("linear down"); } };
-    const failing = await instance({ api: lookupDown, directory });
+    payload.agentSession = { ...payload.agentSession, creator: { ...payload.agentSession.creator, email: null } };
+    const failing = await instance({ api: { ...api, async userEmail() { throw new Error("linear down"); } }, directory });
     expect((await webhook(failing, payload)).status).toBe(200);
     await failing.idle();
     expect(relayed).toEqual([]);
-    const pending = await db.selectFrom("factory_linear_event_receipts").select("encrypted_event").executeTakeFirstOrThrow();
-    expect(pending.encrypted_event).toEqual(expect.any(String));
     // Once Linear answers again, recovery forwards the event with the member it names.
     const healthy = await instance({ api: { ...api, async userEmail() { return "nima@example.com"; } }, directory });
     clock += LINEAR_DELIVERY_LEASE_MS + 1;

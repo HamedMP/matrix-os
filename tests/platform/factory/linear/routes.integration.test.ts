@@ -97,6 +97,18 @@ function activity(body: Record<string, unknown>, auth = "Bearer main"): Promise<
   }));
 }
 
+/** Routes over the shared repository with a test forwarder; `beforeAdmission` runs inside the owner's admission first. */
+function routesWith(forwarder: LinearForwarder, beforeAdmission?: (ownerId: string) => Promise<void>) {
+  const api = fakeApi(calls);
+  return createFactoryLinearRoutes({
+    config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
+    repository: linear.repository, api, forwarder, now: () => new Date(clock),
+    tokens: createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) }),
+    resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
+    withOwnerAdmission: async (ownerId, work) => { await beforeAdmission?.(ownerId); return work(linear.repository); },
+  });
+}
+
 beforeEach(async () => {
   const instance = await KyselyPGlite.create();
   db = new Kysely({ dialect: instance.dialect });
@@ -260,14 +272,7 @@ describe("Linear webhook", () => {
       accept: (event) => { acceptCalls += 1; if (acceptCalls === 1) return false; accepted.push(event.eventId); return true; },
       holds: () => false, hasCapacity: () => true, close: async () => {}, idle: async () => {},
     };
-    const api = fakeApi(calls);
-    const tokens = createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) });
-    const routes = createFactoryLinearRoutes({
-      config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
-      repository: linear.repository, api, tokens, forwarder, now: () => new Date(clock),
-      resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
-      withOwnerAdmission: (_ownerId, work) => work(linear.repository),
-    });
+    const routes = routesWith(forwarder);
     const body = JSON.stringify(sessionCreated(clock));
     const send = () => routes.request("/webhooks/factory/linear", { method: "POST", headers: { "content-type": "application/json", "linear-signature": sign(body) }, body });
     expect((await send()).status).toBe(503);
@@ -298,15 +303,8 @@ describe("Linear webhook", () => {
       accept: (event) => { accepted.push(event.eventId); return true; },
       holds: () => false, hasCapacity: () => true, close: async () => {}, idle: async () => {},
     };
-    const api = fakeApi(calls);
-    const tokens = createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) });
-    const routes = createFactoryLinearRoutes({
-      config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
-      repository: linear.repository, api, tokens, forwarder, now: () => new Date(clock),
-      resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
-      // Erasure wins the owner's lock first; the webhook then runs its work after it committed.
-      withOwnerAdmission: async (ownerId, work) => { await eraseFactoryLinearOwnerData(db, ownerId); return work(linear.repository); },
-    });
+    // Erasure wins the owner's lock first; the webhook then runs its work after it committed.
+    const routes = routesWith(forwarder, async (ownerId) => { await eraseFactoryLinearOwnerData(db, ownerId); });
     const body = JSON.stringify(sessionCreated(clock));
     const response = await routes.request("/webhooks/factory/linear", { method: "POST", headers: { "content-type": "application/json", "linear-signature": sign(body) }, body });
     expect(response.status).toBe(200);

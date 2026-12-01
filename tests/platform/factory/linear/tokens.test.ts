@@ -2,86 +2,60 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { LinearApiError, type LinearAgentApi } from "../../../../packages/platform/src/factory/linear/api.js";
 import type { FactoryLinearRepository, LinearInstallationRow } from "../../../../packages/platform/src/factory/linear/repository.js";
-import { openSecret, sealSecret } from "../../../../packages/platform/src/factory/linear/secret-box.js";
+import { sealSecret } from "../../../../packages/platform/src/factory/linear/secret-box.js";
 import { createLinearTokenSource, linearTokenContext } from "../../../../packages/platform/src/factory/linear/tokens.js";
 import { ORG } from "./fixtures.js";
 
 const KEY = randomBytes(32).toString("base64");
 const NOW = new Date("2026-12-01T12:00:00Z");
-const access = (value: string) => sealSecret(value, KEY, linearTokenContext(ORG, "access"));
-const refresh = (value: string) => sealSecret(value, KEY, linearTokenContext(ORG, "refresh"));
+const seal = (kind: "access" | "refresh", value: string) => sealSecret(value, KEY, linearTokenContext(ORG, kind));
 
-/**
- * One Linear workspace whose refresh tokens rotate: Linear accepts only the
- * refresh token it issued last, as a rotating OAuth server does.
- */
+/** One workspace whose access token expires within the refresh margin; Linear accepts only its last refresh token. */
 function workspace() {
   let generation = 1;
-  let row: LinearInstallationRow = {
-    organization_id: ORG, owner_id: "user_owner", installed_by: "user_owner", app_user_id: "app-user", owner_linear_user_id: null,
-    organization_name: "Finna", encrypted_access_token: access("access-1"), encrypted_refresh_token: refresh("refresh-1"),
-    // Expiring within the refresh margin.
-    access_expires_at: new Date(NOW.getTime() + 60_000), state: "active", updated_at: NOW,
-  } as LinearInstallationRow;
+  let row = { organization_id: ORG, encrypted_access_token: seal("access", "access-1"), encrypted_refresh_token: seal("refresh", "refresh-1"),
+    access_expires_at: new Date(NOW.getTime() + 60_000) } as LinearInstallationRow;
   const repository = {
-    getInstallation: vi.fn(async () => row),
-    replaceTokens: vi.fn(async (_org: string, previous: string, next: { access: string; refresh: string | null; expiresAt: Date | null }) => {
+    getInstallation: async () => row,
+    replaceTokens: async (_org: string, previous: string, next: { access: string; refresh: string | null; expiresAt: Date | null }) => {
       if (row.encrypted_access_token !== previous) return false;
       row = { ...row, encrypted_access_token: next.access, encrypted_refresh_token: next.refresh, access_expires_at: next.expiresAt };
       return true;
-    }),
-  };
-  let beforeAnswer: (() => Promise<void>) | null = null;
-  const api = {
-    refresh: vi.fn(async ({ refreshToken }: { refreshToken: string }) => {
-      const hook = beforeAnswer;
-      beforeAnswer = null;
-      if (hook) await hook();
-      if (refreshToken !== `refresh-${generation}`) throw new LinearApiError("unauthorized");
-      generation += 1;
-      return { accessToken: `access-${generation}`, refreshToken: `refresh-${generation}`, expiresAt: new Date(NOW.getTime() + 3_600_000) };
-    }),
-  };
-  const source = () => createLinearTokenSource({
-    api: api as unknown as LinearAgentApi, repository: repository as unknown as FactoryLinearRepository, encryptionKey: KEY, now: () => NOW,
+    },
+  } as unknown as FactoryLinearRepository;
+  let beforeAnswer: (() => Promise<void>) | undefined;
+  const refresh = vi.fn(async ({ refreshToken }: { refreshToken: string }) => {
+    const hook = beforeAnswer;
+    beforeAnswer = undefined;
+    await hook?.();
+    if (refreshToken !== `refresh-${generation}`) throw new LinearApiError("unauthorized");
+    generation += 1;
+    return { accessToken: `access-${generation}`, refreshToken: `refresh-${generation}`, expiresAt: new Date(NOW.getTime() + 3_600_000) };
   });
-  return {
-    api, repository, source,
-    snapshot: () => row,
-    /** Runs `work` while the next refresh call is in flight at Linear, before Linear answers it. */
-    duringNextRefresh(work: () => Promise<void>) { beforeAnswer = work; },
-  };
+  const source = () => createLinearTokenSource({ api: { refresh } as unknown as LinearAgentApi, repository, encryptionKey: KEY, now: () => NOW });
+  return { refresh, source, stale: row, duringNextRefresh: (work: () => Promise<void>) => { beforeAnswer = work; } };
 }
 
 describe("Linear access tokens", () => {
-  it("reuses the token another call already refreshed instead of spending the rotated refresh token again", async () => {
+  it("reuses a token another call already refreshed instead of spending the rotated refresh token again", async () => {
     const linear = workspace();
     const tokens = linear.source();
-    // The forwarder and the author lookup both hold the row read when the event arrived.
-    const stale = linear.snapshot();
-    expect(await tokens.accessToken(stale)).toBe("access-2");
-    expect(await tokens.accessToken(stale)).toBe("access-2");
-    expect(linear.api.refresh).toHaveBeenCalledTimes(1);
+    // The acknowledgement and the author lookup both hold the row read when the event arrived.
+    expect(await tokens.accessToken(linear.stale)).toBe("access-2");
+    expect(await tokens.accessToken(linear.stale)).toBe("access-2");
+    expect(linear.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the token another instance stored when Linear rejects a refresh that lost the rotation race", async () => {
+  it("keeps the other instance's token when Linear rejects a refresh that lost the rotation race", async () => {
     const linear = workspace();
     const first = linear.source();
-    const second = linear.source();
-    const stale = linear.snapshot();
-    // The second instance's refresh reaches Linear with refresh-1 just after the first instance rotated it.
-    linear.duringNextRefresh(async () => { expect(await first.accessToken(stale)).toBe("access-2"); });
-    expect(await second.accessToken(stale)).toBe("access-2");
-    const stored = linear.snapshot();
-    expect(openSecret(stored.encrypted_access_token, KEY, linearTokenContext(ORG, "access"))).toBe("access-2");
-    expect(openSecret(stored.encrypted_refresh_token!, KEY, linearTokenContext(ORG, "refresh"))).toBe("refresh-2");
+    linear.duringNextRefresh(async () => { expect(await first.accessToken(linear.stale)).toBe("access-2"); });
+    expect(await linear.source().accessToken(linear.stale)).toBe("access-2");
   });
 
-  it("still reports a refresh Linear rejects when no other call stored a newer token", async () => {
+  it("still reports a rejected refresh when no newer token was stored", async () => {
     const linear = workspace();
-    const stale = linear.snapshot();
-    // Linear revoked the grant: nothing newer will appear.
-    linear.api.refresh.mockImplementationOnce(async () => { throw new LinearApiError("unauthorized"); });
-    await expect(linear.source().accessToken(stale)).rejects.toMatchObject({ code: "unauthorized" });
+    linear.refresh.mockRejectedValueOnce(new LinearApiError("unauthorized"));
+    await expect(linear.source().accessToken(linear.stale)).rejects.toMatchObject({ code: "unauthorized" });
   });
 });

@@ -80,17 +80,12 @@ describe("Linear author to Matrix actor", () => {
 });
 
 describe("Linear author lookup failures", () => {
-  it("throws instead of mapping a member whose email lookup failed to no one", async () => {
-    const failing = setup({ failEmail: true });
-    await expect(failing.resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: null }))
-      .rejects.toBeInstanceOf(LinearActorLookupError);
-  });
-
-  it("throws when the organization directory is unavailable", async () => {
+  it("throws instead of mapping a member to no one when the email or directory lookup failed", async () => {
+    const nima = { linearUserId: NIMA_LINEAR, name: "Nima", email: null };
+    await expect(setup({ failEmail: true }).resolver.resolve(installation(), nima)).rejects.toBeInstanceOf(LinearActorLookupError);
     const { resolver, directory } = setup();
     vi.mocked(directory.memberForEmail).mockRejectedValueOnce(new Error("connection terminated"));
-    await expect(resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: "nima@example.com" }))
-      .rejects.toBeInstanceOf(LinearActorLookupError);
+    await expect(resolver.resolve(installation(), nima)).rejects.toBeInstanceOf(LinearActorLookupError);
   });
 });
 
