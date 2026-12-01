@@ -3,14 +3,14 @@ import { useMemo } from "react";
 import { useShareOrganization } from "@matrix-os/ui/share";
 import { shellApi } from "../../api/http";
 import { useCollaborationOrganization } from "../../lib/collaboration-organization-state";
-import { sharedAppDisplayHint, sharedAppOpenPath } from "@matrix-os/contracts";
+import { sharedAppShareOpenPath } from "@matrix-os/contracts";
 import { useChatContext } from "../../stores/chat-context";
 import { useWindowManager } from "../../hooks/useWindowManager";
 import { useShellOrganizationsFor } from "../organization/useShellOrganizations";
 import { useOwnerCollaborationParticipant } from "../../lib/owner-collaboration-participant";
 
 /** Web Desktop / Web Canvas wiring for the shared Organization tab (spec 2693 phase 2). */
-export function useWebShareOrganization(appSlug: string, appName: string) {
+export function useWebShareOrganization(appSlug: string, appName: string, allowNewSharing = true) {
   const participant = useOwnerCollaborationParticipant();
   const listing = useShellOrganizationsFor(participant?.actorId ?? null);
   const active = useCollaborationOrganization();
@@ -20,7 +20,7 @@ export function useWebShareOrganization(appSlug: string, appName: string) {
     : listing.state === "failed" ? [] : null, [listing]);
   const openChat = () => useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   return useShareOrganization({
-    appSlug, appName, organizations,
+    appSlug, appName, organizations, allowNewSharing,
     preferredOrganizationId: active.status === "member" ? active.organizationId : null,
     collaborationApi: shellApi,
     fileApi: shellApi,
@@ -36,6 +36,6 @@ export function useWebShareOrganization(appSlug: string, appName: string) {
     },
     // Web hand-off page that opens the desktop app on /shared/app/<scopeId> (phase 4).
     orgLink: (share, hints) => typeof window === "undefined" ? null
-      : new URL(sharedAppOpenPath({ scopeId: share.scopeId, expectedShareRevision: share.shareRevision, app: sharedAppDisplayHint(hints.app), org: sharedAppDisplayHint(hints.org) }), window.location.origin).toString(),
+      : new URL(sharedAppShareOpenPath(share, hints), window.location.origin).toString(),
   });
 }

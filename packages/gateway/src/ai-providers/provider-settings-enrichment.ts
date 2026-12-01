@@ -56,7 +56,15 @@ export async function readProviderSettingsEnrichment(input: {
   ]);
   const hasMatrixSource = canonical.accessSources.some((source) =>
     source.fundingKind === "matrix_included" || source.fundingKind === "matrix_addon");
-  return { ...(hasMatrixSource ? funded : undefined), genericModelCatalog };
+  const entitledFunded = hasMatrixSource ? funded : undefined;
+  return {
+    ...(entitledFunded ? {
+      fundingSummary: entitledFunded.fundingSummary,
+      fundedPolicy: entitledFunded.fundedPolicy,
+      ...(entitledFunded.chatAvailability ? { chatAvailability: entitledFunded.chatAvailability } : {}),
+    } : {}),
+    genericModelCatalog,
+  };
 }
 
 export type ProviderSettingsEnrichment = Awaited<ReturnType<typeof readProviderSettingsEnrichment>>;

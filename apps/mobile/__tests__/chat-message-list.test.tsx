@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import { AccessibilityInfo, FlatList, StyleSheet as NativeStyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, FlatList, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
 
 import * as mockContextMenu from "./context-menu-test-utils";
+import type { ComputerPhotoRequest } from "../components/chat/MessageAttachments";
 import { MessageList } from "../components/chat/MessageList";
 import { messageEntering, messageEnteringReduced } from "../components/chat/message-motion";
 import { AnalyticsMask } from "../lib/analytics";
@@ -134,6 +135,30 @@ describe("MessageList", () => {
 
     expect(screen.queryByTestId("assistant-text")).toBeNull();
     expect(screen.getByText("Working…")).toBeTruthy();
+  });
+
+  it("draws a picture a reply made from the computer, whole, across the reply's width", () => {
+    const generated = {
+      id: "attachment_codex_1", label: "exec-1.png", kind: "image" as const,
+      path: "data/chat-artifacts/codex/sha256/0a1b.png",
+    };
+    const renderComputerPhoto = jest.fn(({ label, style, fit }: ComputerPhotoRequest) => (
+      <View testID={`computer-photo-${label}`} style={style} accessibilityHint={fit} />
+    ));
+    render(
+      <MessageList
+        messages={[message({ id: "msg_image", role: "assistant", text: "", attachments: [generated] })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(renderComputerPhoto).toHaveBeenCalledWith(expect.objectContaining({ path: generated.path, label: "exec-1.png" }));
+    const photo = screen.getByTestId("computer-photo-exec-1.png");
+    expect(flat(photo)).toMatchObject({ width: "100%", aspectRatio: 1 });
+    // A reply's picture is shown whole; a user's thumbnail may be cropped.
+    expect(photo.props.accessibilityHint).toBe("contain");
+    expect(flat(screen.getByTestId("message-attachments"))).toMatchObject({ maxWidth: "100%", justifyContent: "flex-start" });
   });
 
   it("writes system and tool messages in the subtle 13pt style, system ones centred", () => {
@@ -267,6 +292,83 @@ describe("MessageList", () => {
     fireEvent.press(menuItem(screen.getByText("Build an app that tracks my habits"), "Copy text"));
 
     await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith("Build an app that tracks my habits"));
+  });
+  describe("the actions under a finished reply", () => {
+    // 3:04 in the afternoon, wherever the test runs.
+    const at = new Date(2026, 10, 14, 15, 4).getTime();
+    const finished = { ...reply, endsTurn: true as const, createdAt: at };
+
+    it("draws Copy, Share and the reply's time at the end of its turn", () => {
+      render(
+        <MessageList
+          messages={[finished, question]}
+          chatId="chat_1"
+          renderResults={(item) => <View testID={`results-${item.id}`} />}
+        />,
+      );
+
+      const drawn = drawnTestIds(screen.getByTestId("assistant-message"))
+        .filter((id) => !CONTEXT_MENU_TEST_IDS.includes(id));
+      expect(drawn).toEqual(["assistant-text", "steps-block", "results-msg_reply", "reply-actions"]);
+      const row = within(screen.getByTestId("reply-actions"));
+      expect(row.getByRole("button", { name: "Copy reply" })).toBeTruthy();
+      expect(row.getByRole("button", { name: "Share reply" })).toBeTruthy();
+      const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(at);
+      expect(row.getByText(time)).toBeTruthy();
+      expect(time).toMatch(/(3|15):04/);
+    });
+
+    it("draws them in the quiet tones the app uses for times and secondary controls", () => {
+      render(<MessageList messages={[finished]} chatId="chat_1" />);
+
+      const row = screen.getByTestId("reply-actions");
+      expect(flat(row)).toMatchObject({ flexDirection: "row", alignItems: "center" });
+      // Each button fills a whole fingertip's square of its own, with no overlap.
+      for (const name of ["Copy reply", "Share reply"]) {
+        expect(flat(within(row).getByRole("button", { name }))).toMatchObject({ width: 44, height: 44 });
+      }
+      const time = within(row).getByText(/04/);
+      expect(flat(time)).toMatchObject({ fontSize: 13, color: "#8A8686" });
+    });
+
+    it("draws none while the reply is still coming in", () => {
+      const view = render(<MessageList messages={[{ ...finished, isRunning: true }]} chatId="chat_1" />);
+      expect(screen.queryByTestId("reply-actions")).toBeNull();
+
+      view.rerender(<MessageList messages={[finished]} chatId="chat_1" />);
+      expect(screen.getByTestId("reply-actions")).toBeTruthy();
+    });
+
+    it("draws none under an earlier reply of the same turn, or a reply with no text", () => {
+      render(
+        <MessageList
+          messages={[
+            message({ id: "msg_empty", role: "assistant", text: "  ", endsTurn: true }),
+            { ...reply, id: "msg_earlier", createdAt: at },
+          ]}
+          chatId="chat_1"
+        />,
+      );
+
+      expect(screen.queryByTestId("reply-actions")).toBeNull();
+    });
+
+    it("copies the reply's text", async () => {
+      render(<MessageList messages={[finished]} chatId="chat_1" />);
+
+      fireEvent.press(screen.getByRole("button", { name: "Copy reply" }));
+
+      await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith("Done. It has a daily checklist."));
+    });
+
+    it("shares the reply's text through the system share sheet", async () => {
+      const share = jest.spyOn(Share, "share").mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+      render(<MessageList messages={[finished]} chatId="chat_1" />);
+
+      fireEvent.press(screen.getByRole("button", { name: "Share reply" }));
+
+      await waitFor(() => expect(share).toHaveBeenCalledWith({ message: "Done. It has a daily checklist." }));
+    });
   });
 });
 
