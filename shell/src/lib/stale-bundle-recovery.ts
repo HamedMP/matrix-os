@@ -48,14 +48,17 @@ export function failedNextAssetUrl(error: unknown, origin: string): string | nul
   }
 }
 
-function refreshAssetInHttpCache(url: string): Promise<unknown> {
+async function refreshAssetInHttpCache(url: string): Promise<void> {
   // `cache: "reload"` skips the stored entry and overwrites it, so a failure
   // response an older platform cached as `immutable` cannot outlive the reload.
-  return fetch(url, {
+  const response = await fetch(url, {
     cache: "reload",
     credentials: "same-origin",
     signal: AbortSignal.timeout(ASSET_REFRESH_TIMEOUT_MS),
   });
+  // `fetch` settles on headers. Reading the body to the end lets the cache
+  // entry finish writing before the reload cancels in-flight requests.
+  await response.arrayBuffer();
 }
 
 export function classifyStaleBundleError(error: unknown): StaleBundleFailure | null {

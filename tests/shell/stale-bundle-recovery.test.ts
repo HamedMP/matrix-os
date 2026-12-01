@@ -168,6 +168,27 @@ describe("stale shell bundle recovery", () => {
       expect(failedNextAssetUrl(Object.assign(new Error(message), { name: "ChunkLoadError" }), origin)).toBeNull();
     });
 
+    it("finishes downloading the replacement chunk before it reloads", async () => {
+      const calls: string[] = [];
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        calls.push(`fetch cache=${init.cache}`);
+        return { arrayBuffer: async () => { calls.push("body read"); return new ArrayBuffer(0); } };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const reload = vi.fn(() => { calls.push("reload"); });
+
+      expect(recoverFromStaleBundleError(chunkError(), {
+        now: () => 1_000, origin, reload, storage: memoryStorage(),
+      })).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://app.matrix-os.com/_next/static/chunks/app/page-cdf816dfe3eaf563.js",
+        expect.objectContaining({ cache: "reload", credentials: "same-origin" }),
+      );
+      expect(calls).toEqual(["fetch cache=reload", "body read", "reload"]);
+    });
+
     it("keeps the device-auth return URL because it reloads in place", async () => {
       const reload = vi.fn();
       const refreshAsset = vi.fn().mockResolvedValue(undefined);
