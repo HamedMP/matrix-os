@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
 import { rememberHostedDeliveryTarget } from "@/lib/notifications/native-state";
-import { parseNotificationAlert, type NotificationTarget } from "@/lib/notifications/wire";
+import { parseNotificationAlert, sameNotificationRuntime, type NotificationTarget } from "@/lib/notifications/wire";
 
 import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
 import { ensureNotificationChannels } from "@/lib/notification-channels";
@@ -23,6 +23,7 @@ export type { NotificationTarget } from "@/lib/notifications/wire";
  */
 export interface NotificationDestination {
   handle: string | null;
+  runtimeSlot?: string;
   target: NotificationTarget | null;
 }
 
@@ -38,10 +39,16 @@ const PreRouterPayloadSchema = z.object({
 
 const CHAT_LIST: NotificationDestination = { handle: null, target: null };
 
+function hasNotificationVersion(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "v" in data;
+}
+
 export function parseNotificationDestination(data: unknown): NotificationDestination {
-  if (typeof data === "object" && data !== null && "v" in data) {
+  if (hasNotificationVersion(data)) {
     const alert = parseNotificationAlert(data);
-    return alert ? { handle: alert.handle, target: alert.target } : CHAT_LIST;
+    if (!alert) return CHAT_LIST;
+    const { handle, runtimeSlot, target } = alert;
+    return { handle, ...(runtimeSlot === undefined ? {} : { runtimeSlot }), target };
   }
   const payload = PreRouterPayloadSchema.safeParse(data);
   if (!payload.success) return CHAT_LIST;
@@ -59,9 +66,9 @@ export function isNotificationTap(response: Notifications.NotificationResponse):
 
 /** What is on screen that a notification could be about, and on which computer. */
 export type NotificationScreen =
-  | { kind: "chat"; handle: string | null; chatId: string }
+  | { kind: "chat"; handle: string | null; runtimeSlot?: string; chatId: string }
   /** A terminal tab, named `workspaceId:tabId` as the terminal screen names it. */
-  | { kind: "terminal"; handle: string | null; session: string };
+  | { kind: "terminal"; handle: string | null; runtimeSlot?: string; session: string };
 
 const SHOWN: Notifications.NotificationBehavior = {
   shouldShowBanner: true,
@@ -131,7 +138,7 @@ async function expoPushToken(
  */
 export function createNotificationHandler(input: {
   screen: () => NotificationScreen | null;
-  computerHandle: () => string | null;
+  currentRuntime: () => { handle: string | null; runtimeSlot?: string };
   threadTerminal: (threadId: string) => Promise<string | null>;
 }): Notifications.NotificationHandler {
   return {
@@ -139,15 +146,17 @@ export function createNotificationHandler(input: {
       const data = notification.request.content.data;
       if (isSilentDismissData(data)) return QUIET;
       const destination = parseNotificationDestination(data);
+      if (hasNotificationVersion(data) && !sameNotificationRuntime(destination, input.currentRuntime())) {
+        return SHOWN_WITHOUT_BADGE;
+      }
       if (await within(FOREGROUND_DECISION_MS, isOnScreen(destination, input), false)) return QUIET;
-      const alert = parseNotificationAlert(data);
-      return alert && alert.handle !== input.computerHandle() ? SHOWN_WITHOUT_BADGE : SHOWN;
+      return SHOWN;
     },
   };
 }
 
 async function isOnScreen(
-  { handle, target }: NotificationDestination,
+  { handle, runtimeSlot, target }: NotificationDestination,
   { screen, threadTerminal }: Parameters<typeof createNotificationHandler>[0],
 ): Promise<boolean> {
   const shown = screen();
@@ -155,6 +164,7 @@ async function isOnScreen(
   // Ids are per computer: a notification that names one is about this screen
   // only when this screen is known to be on it.
   if (handle !== null && shown.handle !== handle) return false;
+  if (runtimeSlot !== undefined && shown.runtimeSlot !== runtimeSlot) return false;
   if (target.type === "chat") return shown.kind === "chat" && shown.chatId === target.chatId;
   if (shown.kind !== "terminal") return false;
   try {

@@ -20,9 +20,9 @@ jest.mock("expo-notifications", () => ({
 const EVENT = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7a";
 const OTHER_EVENT = "0b4f2f3c-6a1e-4d55-9a57-2f1d1c3b5e7b";
 
-function presented(handle: string, id: string, osId: string): Notifications.Notification {
+function presented(handle: string, id: string, osId: string, runtimeSlot = "primary"): Notifications.Notification {
   return { request: { identifier: osId, content: {
-    data: { v: 1, handle, notificationId: id, target: { type: "chat", chatId: "chat_tapped" } },
+    data: { v: 1, handle, runtimeSlot, notificationId: id, target: { type: "chat", chatId: "chat_tapped" } },
   } } } as unknown as Notifications.Notification;
 }
 
@@ -31,12 +31,13 @@ describe("Native Mobile's actual Expo headless entry", () => {
 
   beforeEach(() => {
     jest.mocked(SecureStore.getItemAsync).mockResolvedValue(JSON.stringify({
-      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", handle: "alice", knownHandles: ["alice"],
+      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", knownRuntimes: [{ handle: "alice", runtimeSlot: "primary" }],
     }));
     jest.mocked(Notifications.getPresentedNotificationsAsync).mockResolvedValue([
       presented("alice", EVENT, "ios-native-1"),
       presented("bob", EVENT, "ios-native-2"),
       presented("alice", OTHER_EVENT, "ios-native-3"),
+      presented("alice", EVENT, "ios-staging", "staging"),
     ]);
     jest.mocked(Notifications.dismissNotificationAsync).mockClear().mockResolvedValue();
     jest.mocked(Notifications.setBadgeCountAsync).mockClear().mockResolvedValue(true);
@@ -51,7 +52,7 @@ describe("Native Mobile's actual Expo headless entry", () => {
     const [taskName, execute] = jest.mocked(TaskManager.defineTask).mock.calls[0];
     await execute({ error: null, executionInfo: { eventId: "received", taskName }, data: {
       notification: null,
-      data: { dataString: JSON.stringify({ v: 1, type: "dismiss", handle: "alice", notificationIds: [EVENT], badge: 3 }) },
+      data: { dataString: JSON.stringify({ v: 1, type: "dismiss", handle: "alice", runtimeSlot: "primary", notificationIds: [EVENT], badge: 3 }) },
       aps: { "content-available": 1 },
     } });
     expect(Notifications.dismissNotificationAsync).toHaveBeenCalledTimes(1);
@@ -60,8 +61,10 @@ describe("Native Mobile's actual Expo headless entry", () => {
   });
 
   it.each([
-    ["a different computer", { v: 1, type: "dismiss", handle: "bob", notificationIds: [EVENT], badge: 0 }],
-    ["malformed ids", { v: 1, type: "dismiss", handle: "alice", notificationIds: ["ios-native-1"], badge: 0 }],
+    ["a same-handle runtime without an account binding", { v: 1, type: "dismiss", handle: "alice", runtimeSlot: "staging", notificationIds: [EVENT], badge: 0 }],
+    ["an older message with an ambiguous runtime", { v: 1, type: "dismiss", handle: "alice", notificationIds: [EVENT], badge: 0 }],
+    ["a different computer", { v: 1, type: "dismiss", handle: "bob", runtimeSlot: "primary", notificationIds: [EVENT], badge: 0 }],
+    ["malformed ids", { v: 1, type: "dismiss", handle: "alice", runtimeSlot: "primary", notificationIds: ["ios-native-1"], badge: 0 }],
     ["a visible alert", { v: 1, handle: "alice", notificationId: EVENT, target: { type: "chat", chatId: "chat_tapped" } }],
   ])("fails closed for %s", async (_scenario, message) => {
     const [taskName, execute] = jest.mocked(TaskManager.defineTask).mock.calls[0];
@@ -74,12 +77,12 @@ describe("Native Mobile's actual Expo headless entry", () => {
 
   it("clears an exact alert from another authenticated hosted computer of the same account", async () => {
     jest.mocked(SecureStore.getItemAsync).mockResolvedValue(JSON.stringify({
-      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", handle: "alice", knownHandles: ["bob", "alice"],
+      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", knownRuntimes: [{ handle: "alice", runtimeSlot: "primary" }, { handle: "bob", runtimeSlot: "primary" }],
     }));
     const [taskName, execute] = jest.mocked(TaskManager.defineTask).mock.calls[0];
     await execute({ error: null, executionInfo: { eventId: "received", taskName }, data: {
       notification: null,
-      data: { v: 1, type: "dismiss", handle: "bob", notificationIds: [EVENT], badge: 5 },
+      data: { v: 1, type: "dismiss", handle: "bob", runtimeSlot: "primary", notificationIds: [EVENT], badge: 5 },
     } });
     expect(Notifications.dismissNotificationAsync).toHaveBeenCalledTimes(1);
     expect(Notifications.dismissNotificationAsync).toHaveBeenCalledWith("ios-native-2");
@@ -88,14 +91,14 @@ describe("Native Mobile's actual Expo headless entry", () => {
 
   it.each(["removed", "replaced"])("cannot apply a delayed dismiss after the account binding is %s", async (change) => {
     const original = {
-      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", handle: "alice", knownHandles: ["alice"],
+      ownerId: "user_abc", gatewayUrl: "https://app.matrix-os.com/vm/alice", knownRuntimes: [{ handle: "alice", runtimeSlot: "primary" }],
     };
     const next = change === "removed" ? null : JSON.stringify({ ...original, ownerId: "user_other" });
     jest.mocked(SecureStore.getItemAsync).mockResolvedValueOnce(JSON.stringify(original)).mockResolvedValueOnce(next);
     const [taskName, execute] = jest.mocked(TaskManager.defineTask).mock.calls[0];
     await execute({ error: null, executionInfo: { eventId: "ignored", taskName }, data: {
       notification: null,
-      data: { v: 1, type: "dismiss", handle: "alice", notificationIds: [EVENT], badge: 3 },
+      data: { v: 1, type: "dismiss", handle: "alice", runtimeSlot: "primary", notificationIds: [EVENT], badge: 3 },
     } });
     expect(Notifications.dismissNotificationAsync).not.toHaveBeenCalled();
   });

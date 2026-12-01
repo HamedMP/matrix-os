@@ -29,15 +29,17 @@ let oldAppState: typeof AppState.currentState;
 const notifications = jest.mocked(Notifications);
 const tasks = jest.mocked(TaskManager);
 
-function alert(handle: string, notificationId: string, identifier: string) {
-  return localNotification(identifier, { v: 1, handle, notificationId, target: { type: "chat", chatId: "chat_old" } });
+function alert(handle: string, notificationId: string, identifier: string, runtimeSlot: string | null = handle === "bob" ? "preview-1" : "primary") {
+  return localNotification(identifier, {
+    v: 1, handle, ...(runtimeSlot === null ? {} : { runtimeSlot }), notificationId, target: { type: "chat", chatId: "chat_old" },
+  });
 }
 function localNotification(identifier: string, data: unknown) {
   return { request: { identifier, content: { data } } } as unknown as Notifications.Notification;
 }
 
-function openPage(handle: string, ids: string[], badge: number, nextCursor: string | null = null) {
-  return jsonResponse({ handle, notifications: ids.map((id) => ({ id })), badge, nextCursor });
+function openPage(handle: string, ids: string[], badge: number, nextCursor: string | null = null, runtimeSlot: string | null = handle === "bob" ? "preview-1" : "primary") {
+  return jsonResponse({ handle, ...(runtimeSlot === null ? {} : { runtimeSlot }), notifications: ids.map((id) => ({ id })), badge, nextCursor });
 }
 
 function deferred<T>() {
@@ -113,6 +115,8 @@ describe("the app foreground and account lifecycle", () => {
     ["a transient server failure", jsonResponse({}, { status: 503, ok: false })],
     ["an invalid page", jsonResponse({ handle: "alice", notifications: [], nextCursor: null })],
     ["a different computer", openPage("bob", [], 2)],
+    ["another slot of the same handle", openPage("alice", [], 2, null, "staging")],
+    ["an omitted runtime slot", openPage("alice", [], 2, null, null)],
     ["a repeated cursor", openPage("alice", [], 2, "same")],
   ])("keeps alerts and the badge if pagination ends with %s", async (_reason, failedPage) => {
     request.mockResolvedValueOnce(openPage("alice", [], 2, "same")).mockResolvedValueOnce(failedPage);
@@ -141,12 +145,40 @@ describe("the app foreground and account lifecycle", () => {
     expect(notifications.registerTaskAsync).not.toHaveBeenCalled();
   });
 
-  it("does not remove a replacement delivered with the same OS identifier", async () => {
+  it.each([
+    ["a valid identity", "staging", ["ios-staging-alert"], [[4]]],
+    ["a missing slot", null, [], []],
+    ["a conflicting slot", "primary", [], []],
+  ] as const)("reconciles same-handle staging only with %s", async (_test, feedSlot, expectedDismissals, expectedBadges) => {
+    mockComputer.url = ALICE + "?runtime=staging";
+    const primary = alert("alice", EVENT, "ios-primary-alert");
+    const staging = alert("alice", EVENT, "ios-staging-alert", "staging");
+    const ambiguous = alert("alice", ARRIVING, "ios-unslotted-alert", null);
+    presented = [primary, staging, ambiguous];
+    request.mockResolvedValueOnce(openPage("alice", [], 4, null, feedSlot));
+
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      ALICE + "/api/notifications?runtime=staging&state=open&limit=100",
+      expect.objectContaining({ headers: { Authorization: "Bearer clerk-a" } }),
+    ));
+    await act(async () => {});
+
+    expect(notifications.dismissNotificationAsync.mock.calls.map(([id]) => id)).toEqual(expectedDismissals);
+    expect(notifications.setBadgeCountAsync.mock.calls).toEqual(expectedBadges);
+    expect(presented).toContain(primary);
+    expect(presented).toContain(ambiguous);
+  });
+
+  it.each([
+    ["a newer event", ARRIVING, "primary"],
+    ["another runtime", EVENT, "staging"],
+  ])("does not remove %s that replaced the same OS identifier", async (_replacement, notificationId, runtimeSlot) => {
     const page = deferred<Response>();
     request.mockReturnValueOnce(page.promise);
     render(<NativeNotificationSync />);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    presented[0] = alert("alice", ARRIVING, "ios-resolved");
+    presented[0] = alert("alice", notificationId, "ios-resolved", runtimeSlot);
     await act(async () => page.resolve(openPage("alice", [OPEN], 1)));
     expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
     expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(1);
@@ -181,6 +213,8 @@ describe("the account sign-out action", () => {
     stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
     stored.matrix_os_push_identity = "private-retained-id";
     stored.matrix_os_expo_push_token = "ExponentPushToken[recent]";
+    presented[0] = alert("alice", EVENT, "ios-resolved", null);
+    presented[1] = alert("alice", OPEN, "ios-open", null);
     tasks.isTaskRegisteredAsync.mockResolvedValue(true);
     request.mockResolvedValueOnce(jsonResponse({ ok: true }));
     const signOut = jest.fn(async () => {});
@@ -200,11 +234,12 @@ describe("the account sign-out action", () => {
     expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
   });
 
-  it("detaches devices enabled or refreshed across computers even if neither open feed worked", async () => {
+  it("clears enrolled previews despite failed open feeds and a failed detach", async () => {
     request.mockImplementation(async (input, init) => {
       const path = new URL(String(input)).pathname;
       if (path.endsWith("/api/notifications")) return jsonResponse({}, { status: 503, ok: false });
       if (path.endsWith("/api/push/status")) return jsonResponse({ enabled: true, registered: false });
+      if (init?.method === "DELETE" && path.startsWith("/vm/alice/")) return jsonResponse({}, { status: 503, ok: false });
       if (JSON.parse(String(init?.body)).mode === "refresh") return jsonResponse({ ok: true, registered: true });
       return jsonResponse({ ok: true });
     });
@@ -222,6 +257,13 @@ describe("the account sign-out action", () => {
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     await expect(syncPushRegistration({ ownerId, clerkToken, gatewayUrl: BOB })).resolves.toBe("registered");
 
+    const olderEnrolledAlert = alert("alice", OPEN, "ios-older-enrolled", null);
+    presented.push(olderEnrolledAlert, alert("other-computer", EVENT, "ios-other-account"),
+      alert("alice", EVENT, "ios-unenrolled-slot", "staging"));
+    notifications.getLastNotificationResponse.mockReturnValueOnce({
+      notification: olderEnrolledAlert, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
+    });
+
     await signOutWithNotifications({ ownerId, getToken: async () => clerkToken, signOut });
     const deletes = request.mock.calls.filter(([, options]) => options?.method === "DELETE");
     expect(deletes.map(([url]) => url)).toEqual([
@@ -231,6 +273,9 @@ describe("the account sign-out action", () => {
     expect(deletes.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
       { mode: "unregister", token: mockDeviceToken }, { mode: "unregister", token: mockDeviceToken },
     ]);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy", "ios-other-account", "ios-unenrolled-slot"]);
+    expect(notifications.clearLastNotificationResponse).toHaveBeenCalled();
+    expect(notifications.dismissNotificationAsync.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith(
       SCOPE_KEY, expect.stringContaining(mockDeviceToken), expect.anything(),
     );

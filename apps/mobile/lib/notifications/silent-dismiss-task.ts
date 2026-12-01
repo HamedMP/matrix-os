@@ -15,7 +15,7 @@ taskManager?.defineTask<Notifications.NotificationTaskPayload>(DISMISS_TASK_NAME
   try {
     // A delayed push can carry a count older than the current app icon.
     // Only the authenticated foreground snapshot updates the badge in JS.
-    const applied = await applyBackgroundDismiss(dismiss.handle, dismiss.notificationIds);
+    const applied = await applyBackgroundDismiss(dismiss);
     if (applied.failed) return result.Failed;
     return applied.dismissed > 0 ? result.NewData : result.NoData;
   } catch (failure: unknown) {

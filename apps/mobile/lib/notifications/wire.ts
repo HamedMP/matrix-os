@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import {
-  CanonicalChatIdSchema, MatrixComputerHandleSchema, NotificationDismissDataSchema, ThreadIdSchema,
+  CanonicalChatIdSchema, NotificationDismissDataSchema, NotificationRuntimeIdentitySchema, ThreadIdSchema,
 } from "@matrix-os/contracts";
 
 export const NotificationTargetSchema = z.discriminatedUnion("type", [
@@ -9,16 +9,28 @@ export const NotificationTargetSchema = z.discriminatedUnion("type", [
 ]);
 export type NotificationTarget = z.infer<typeof NotificationTargetSchema>;
 
-const NotificationAlertDataSchema = z.object({
+const NotificationAlertDataSchema = NotificationRuntimeIdentitySchema.extend({
   v: z.literal(1),
   notificationId: z.uuid(),
-  handle: MatrixComputerHandleSchema,
   target: NotificationTargetSchema,
 });
 
 export function parseNotificationAlert(data: unknown) {
   const parsed = NotificationAlertDataSchema.safeParse(data);
   return parsed.success ? parsed.data : null;
+}
+
+export interface NotificationRuntime {
+  handle: string;
+  runtimeSlot: string;
+}
+
+export function sameNotificationRuntime(
+  left: { handle: string | null; runtimeSlot?: string | null },
+  right: { handle: string | null; runtimeSlot?: string | null },
+): boolean {
+  return left.handle !== null && left.runtimeSlot != null
+    && left.handle === right.handle && left.runtimeSlot === right.runtimeSlot;
 }
 
 const TaskEnvelopeSchema = z.object({

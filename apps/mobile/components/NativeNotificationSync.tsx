@@ -42,7 +42,8 @@ export function NativeNotificationSync() {
 
     let run: AbortController | null = null;
     let wasActive = false;
-    const expectedHandle = parseHostedGatewayUrl(url)?.handle ?? null;
+    const route = parseHostedGatewayUrl(url);
+    const expectedRuntime = route?.handle ? { handle: route.handle, runtimeSlot: route.runtimeSlot } : null;
     async function reconcile(signal: AbortSignal, target: typeof scope) {
       try {
         await target.ready;
@@ -51,12 +52,10 @@ export function NativeNotificationSync() {
         if (signal.aborted || isNotificationSignOutInProgress() || !token) return;
         // Capture before asking the gateway so an alert that arrives while the
         // pages load cannot be declared absent by this reconciliation.
-        const snapshot = expectedHandle ? await capturePresented() : [];
-        const open = await fetchOpenNotifications({ token, gatewayUrl: url, expectedHandle, signal });
+        const snapshot = expectedRuntime ? await capturePresented() : [];
+        const open = await fetchOpenNotifications({ token, gatewayUrl: url, expectedRuntime, signal });
         if (!open || isNotificationSignOutInProgress()) return;
-        await commitOpenNotifications({
-          ...open, version: target.version, signal, snapshot, matchesTrustedRoute: expectedHandle !== null,
-        });
+        await commitOpenNotifications({ ...open, version: target.version, signal, snapshot });
       } catch (error: unknown) {
         if (signal.aborted) return;
         console.warn("[mobile] Notification reconciliation unavailable", error instanceof Error ? error.name : "UnknownError");

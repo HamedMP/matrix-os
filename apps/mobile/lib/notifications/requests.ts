@@ -1,6 +1,7 @@
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import type { z } from "zod/v4";
 import { NotificationOpenPageSchema } from "@matrix-os/contracts";
+import type { NotificationRuntime } from "./wire";
 
 const MAX_OPEN_PAGES = 100;
 const PAGE_SIZE = "100";
@@ -10,13 +11,14 @@ const UNSUPPORTED_STATUSES = [404, 405, 501];
 export async function fetchOpenNotifications(input: {
   token: string;
   gatewayUrl: string;
-  expectedHandle: string | null;
+  expectedRuntime: NotificationRuntime | null;
   signal: AbortSignal;
 }) {
   const ids = new Set<string>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
-  let handle = input.expectedHandle;
+  let handle = input.expectedRuntime?.handle ?? null;
+  let runtimeSlot: string | undefined;
   for (let index = 0; index < MAX_OPEN_PAGES; index += 1) {
     if (input.signal.aborted) return null;
     const query: Record<string, string> = { state: "open", limit: PAGE_SIZE };
@@ -30,10 +32,15 @@ export async function fetchOpenNotifications(input: {
     }, async (response) => response.ok ? NotificationOpenPageSchema.parse(await response.json()) : null);
     if (!page) return null;
     if (handle !== null && page.handle !== handle) throw new Error(READ_ERROR);
+    if (index > 0 && runtimeSlot !== page.runtimeSlot) throw new Error(READ_ERROR);
+    if (page.runtimeSlot !== undefined && input.expectedRuntime && page.runtimeSlot !== input.expectedRuntime.runtimeSlot) {
+      throw new Error(READ_ERROR);
+    }
     handle = page.handle;
+    runtimeSlot = page.runtimeSlot;
     page.notifications.forEach(({ id }) => ids.add(id));
     cursor = page.nextCursor;
-    if (cursor === null) return { handle, ids, badge: page.badge };
+    if (cursor === null) return { handle, runtimeSlot, ids, badge: page.badge };
     if (cursors.has(cursor)) throw new Error(READ_ERROR);
     cursors.add(cursor);
   }

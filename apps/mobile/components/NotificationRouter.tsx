@@ -89,22 +89,23 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   const { activeChatId, selectChat } = useCanonicalChatSession();
   const { computer, session: gatewaySession, userId, isComputerPending } = useActiveGateway();
   const handle = computer?.handle ?? null;
+  const runtimeSlot = computer?.runtimeSlot;
 
   const screen = useMemo<NotificationScreen | null>(() => {
-    if (activeChatId && isChatOnScreen(segments)) return { kind: "chat", handle, chatId: activeChatId };
+    if (activeChatId && isChatOnScreen(segments)) return { kind: "chat", handle, runtimeSlot, chatId: activeChatId };
     const session = [sessionParam].flat()[0];
-    if (segments[0] === "terminal-session" && session) return { kind: "terminal", handle, session };
+    if (segments[0] === "terminal-session" && session) return { kind: "terminal", handle, runtimeSlot, session };
     return null;
-  }, [activeChatId, segments, sessionParam, handle]);
+  }, [activeChatId, segments, sessionParam, handle, runtimeSlot]);
 
   const screenRef = useRef(screen);
-  const computerHandleRef = useRef(handle);
+  const runtimeRef = useRef({ handle, runtimeSlot });
   const gatewaySessionRef = useRef(gatewaySession);
   // Read after a lookup, by when another chat may have been chosen.
   const activeChatIdRef = useRef(activeChatId);
   useEffect(() => {
     screenRef.current = screen;
-    computerHandleRef.current = handle;
+    runtimeRef.current = { handle, runtimeSlot };
     gatewaySessionRef.current = gatewaySession;
     activeChatIdRef.current = activeChatId;
   });
@@ -112,7 +113,7 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   useEffect(() => {
     Notifications.setNotificationHandler(createNotificationHandler({
       screen: () => screenRef.current,
-      computerHandle: () => computerHandleRef.current,
+      currentRuntime: () => runtimeRef.current,
       threadTerminal: async (threadId) => {
         const session = await gatewaySessionRef.current();
         if (!session) return null;
@@ -131,15 +132,17 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
    * is on screen. Only the latest tap starts a switch, and a tap reads which
    * computer is on screen only once an earlier tap's switch has finished.
    */
-  const gatewayFor = useCallback(async (wanted: string | null, isLatest: () => boolean): Promise<GatewaySession | null> => {
+  const gatewayFor = useCallback(async (wanted: string | null, wantedSlot: string | undefined, isLatest: () => boolean): Promise<GatewaySession | null> => {
     await Promise.allSettled([switchingRef.current]);
     // Read now rather than from this render, which a switch since may have outdated.
     const current = queryClient.getQueryData<MatrixComputer | null>(mobileQueryKeys.activeComputer(userId)) ?? null;
     const session = current ? await gatewaySession() : null;
     if (!current || !session?.token) return null;
-    if (wanted === null || wanted === current.handle) return { ...session, gatewayUrl: hostedGatewayUrl(current) };
+    const matchesRuntime = (candidate: MatrixComputer) => candidate.handle === wanted
+      && (wantedSlot === undefined || candidate.runtimeSlot === wantedSlot);
+    if (wanted === null || matchesRuntime(current)) return { ...session, gatewayUrl: hostedGatewayUrl(current) };
     const inventory = await fetchComputers(session.token);
-    const matches = inventory.items.filter((computer) => computer.handle === wanted);
+    const matches = inventory.items.filter(matchesRuntime);
     // The account's own choice of computer outranks the phone's.
     if (matches.length !== 1 || (inventory.selectedSlot ?? matches[0].runtimeSlot) !== matches[0].runtimeSlot) {
       return null;
@@ -158,19 +161,19 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
    * Opens a tap's destination. Each lookup can be slow, so after every one a
    * tap that a later tap has replaced stops without changing anything.
    */
-  const open = useCallback(async ({ handle: wanted, target }: NotificationDestination, notificationId: string | undefined, isLatest: () => boolean) => {
+  const open = useCallback(async ({ handle: wanted, runtimeSlot: wantedSlot, target }: NotificationDestination, notificationId: string | undefined, isLatest: () => boolean) => {
     const showChatList = () => {
       if (isLatest()) showChatListFromRoot(navigation, router);
     };
     try {
-      const session = await gatewayFor(wanted, isLatest);
+      const session = await gatewayFor(wanted, wantedSlot, isLatest);
       if (!isLatest()) return;
       if (!session || !target) {
         showChatList();
         return;
       }
       const acknowledge = () => {
-        if (!notificationId || !isLatest()) return;
+        if (!notificationId || wantedSlot === undefined || !isLatest()) return;
         void recordNotificationOpened(session.gatewayUrl, session.token, notificationId)
           .catch((error: unknown) => warn("Notification acknowledgment failed", error));
       };
