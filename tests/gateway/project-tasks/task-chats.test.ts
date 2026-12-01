@@ -10,6 +10,7 @@ import { ProjectTaskService } from "../../../packages/gateway/src/project-tasks/
 import { ProjectTaskSessionRepository } from "../../../packages/gateway/src/project-tasks/sessions.js";
 import { createProjectChatHook } from "../../../packages/gateway/src/project-tasks/task-chats.js";
 import { ProjectTaskError } from "../../../packages/gateway/src/project-tasks/errors.js";
+import { TASK_LIMITS, spreadRanks } from "@matrix-os/contracts/project-tasks";
 import { createTaskSessionPorts } from "../../../packages/gateway/src/server/project-task-sessions.js";
 
 const OWNER = { type: "user" as const, id: "user_owner" };
@@ -177,6 +178,47 @@ describe("task chats over the owner chat store", () => {
     await chatRepository.hardDelete(CHAT_OWNER, { chatId: created.chat.id, clientRequestId: "req_delete_detached" });
     expect((await taskFor(created.chat.id))?.deleted_at).not.toBeNull();
   });
+
+  // Fault detected: a chat taken out of its project kept its archived task linked, but later
+  // renames skipped the hook (both project ids null), so the card kept the old title.
+  it("copies a detached chat's new title onto its archived task", async () => {
+    install();
+    const created = await createChat("req_detached_title", "proj_demo");
+    let chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: null });
+    chat = await chatRow(created.chat.id);
+    await chatRepository.rename(CHAT_OWNER, created.chat.id, { title: "Renamed after leaving", expectedTitleVersion: Number(chat!.title_version) });
+    const task = await taskFor(created.chat.id);
+    expect(task).toMatchObject({ title: "Renamed after leaving", project_id: "proj_demo" });
+    expect(task?.archived_at).not.toBeNull();
+    // A chat that never had a task stays without one.
+    const plain = await createChat("req_plain_rename");
+    chat = await chatRow(plain.chat.id);
+    await chatRepository.rename(CHAT_OWNER, plain.chat.id, { title: "Still plain", expectedTitleVersion: Number(chat!.title_version) });
+    expect(await taskFor(plain.chat.id)).toBeUndefined();
+  });
+
+  // Fault detected: moving a chat into a full board moved its active task past the limit
+  // that creates and restores enforce.
+  it("refuses to move a chat's active task into a full board", async () => {
+    install();
+    const created = await createChat("req_move_full", "proj_demo");
+    await createChat("req_full_seed", "proj_other");
+    const at = new Date();
+    const filler = spreadRanks(TASK_LIMITS.tasksPerProject - 1).map((rank, index) => ({
+      owner_id: OWNER.id, id: `task_fill${index}`, project_id: "proj_other", number: index + 10, title: "Fill", description: "",
+      status: "backlog", priority: "none", rank, assignee: null, labels: [], parent_task_id: null,
+      due_at: null, worktree_id: null, branch: null, pr_number: null, legacy_session_id: null, comment_count: 0,
+      created_by: "user:user_owner", created_at: at, updated_at: at, revision: 1, archived_at: null, deleted_at: null,
+    }));
+    const db = chatRepository.kysely as unknown as Kysely<ProjectTaskDatabase>;
+    for (let index = 0; index < filler.length; index += 500) await db.insertInto("project_tasks").values(filler.slice(index, index + 500) as never).execute();
+    const chat = await chatRow(created.chat.id);
+    await expect(chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: "proj_other" }))
+      .rejects.toMatchObject({ code: "task_limit_reached" });
+    expect((await chatRow(created.chat.id))?.project_id).toBe("proj_demo");
+    expect((await taskFor(created.chat.id))?.project_id).toBe("proj_demo");
+  }, 60_000);
 
   // Fault detected: chat titles can be longer than the old task limit, and the whole chat create rolled back.
   it("keeps a bounded copy of a long chat title", async () => {
