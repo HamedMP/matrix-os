@@ -981,7 +981,7 @@ export function getAuthPage(
         activeProvisionButton.disabled = loading;
         activeProvisionButton.dataset.loading = loading ? 'true' : 'false';
         activeProvisionButton.textContent = activeProvisionFree
-          ? (loading ? freePlanCopy.settingUpLabel : freePlanCopy.setupLabel)
+          ? (loading ? freePlanCopy.settingUpLabel : errorMessage ? freePlanCopy.retryLabel : freePlanCopy.setupLabel)
           : (loading ? 'Building VPS...' : 'Build VPS');
       }
       activeProvisionInputs.forEach(function(input) { input.disabled = loading; });
