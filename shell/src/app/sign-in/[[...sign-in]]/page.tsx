@@ -1,5 +1,7 @@
 import { slackLinkReturnTarget } from "../../../../../packages/platform/src/slack/link-return";
+import { gmailSignInReturnTarget } from "../../../../../packages/platform/src/gmail-sign-in-return";
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { SignIn } from "@clerk/nextjs";
 import { shellAuthAppearance } from "@/components/auth/auth-brand";
 import { ShellAuthLayout } from "@/components/auth/ShellAuthLayout";
@@ -13,10 +15,13 @@ export const metadata: Metadata = {
 };
 
 export default async function SignInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // Self-hosted computers are gated by the local reverse proxy and render without
+  // ClerkProvider, so there is no Matrix account to sign in to.
+  if (process.env.MATRIX_SELF_HOSTED === "1") redirect("/");
   const params = await searchParams;
   // Only exact allowlisted return addresses survive; everything else lands on "/".
   const returnTarget =
-    slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/";
+    gmailSignInReturnTarget(params.redirect_url) ?? slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/";
   return (
     <ShellAuthLayout
       eyebrow="Matrix OS"

@@ -1,3 +1,8 @@
+import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
+import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
+import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
+import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
+import { createConfiguredPlatformGmail, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -14,7 +19,10 @@ import { Hono, type Context } from 'hono';
 import type { Server } from 'node:http';
 import type Dockerode from 'dockerode';
 import type { Agent } from 'undici';
-import { shouldEnablePlatformBackgroundWorkers } from './platform-worker-mode.js';
+import {
+  createWorkerHealthApp, platformRole, refuseAllWebSocketUpgrades,
+  shouldEnableMetalBackgroundWorkers, shouldEnablePlatformBackgroundWorkers,
+} from './platform-worker-mode.js';
 import { resolvePlatformObjectStorage } from './object-storage-config.js';
 import { resolveSitesObjectStorage } from './sites/storage-config.js';
 import { createPlatformStartupWorkerCleanup, runPlatformStartupWithCleanup } from './platform-startup-cleanup.js';
@@ -31,6 +39,7 @@ import {
 import { createAtsDb, resolveAtsDatabaseUrl, type AtsDB } from './ats-db.js';
 import { startAtsBackgroundWorker } from './ats-background-worker.js';
 import { startGooglePurchaseWorker } from './billing/google-purchases.js';
+import { createFreeOwnerBillingRuntime } from './free-tier/free-owner-billing.js';
 import type { Orchestrator } from './orchestrator.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import {
@@ -51,6 +60,13 @@ import type { EntitlementAccessDecision } from './profile-routing.js';
 import type { BillingEntitlement } from './billing.js';
 import type { PlatformApp } from './platform-app-types.js';
 import { shutdownPlatformApp } from './shutdown-platform-app.js';
+import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
+import type { SubstrateRegistry } from './substrates/registry.js';
+import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
+import { loadConfiguredFreeTier } from './free-tier/config.js';
+import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
+import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
   PlatformStartupConfigError,
   loadPlatformRuntimeConfig,
@@ -61,6 +77,13 @@ import { createPreviewDriveIntegration } from './preview-drive-integration.js';
 import { createPreviewDriveStore } from './preview-drive-store.js';
 import type { PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createCustomMcpProjection } from './custom-mcp-projection.js';
+import { createPlatformCoreMcp, type GatewayCoreConnectedAppsModule, type GatewayCoreToolsModule } from './mcp-usage/startup.js';
+import type { ExternalCoreMcp } from './mcp-core-tools.js';
+import { createPlatformOrgMcp } from './org-mcp/startup.js';
+import { createOrgMcpPresetGate } from './org-mcp/preset-gate.js';
+import { BOKIO_PRESET } from './bokio-integration.js';
+import { createCoreRepoMachineAuthenticator, createPlatformCoreRepo } from './core-repo/startup.js';
+import { createJourneyUserResolver } from './journey-routes.js';
 import { listActivePrivatePreviewsForOwner } from './database/private-previews.js';
 import { createPrivatePreviewAccess } from './private-preview-wiring.js';
 import {
@@ -81,8 +104,8 @@ import {
   type CustomerVpsReconciliationWorker,
 } from './customer-vps-reconciliation-worker.js';
 import { createPrivatePreviewSweep } from './private-preview-sweep.js';
-import { createFundedHostActivationRoutes } from './funded-host-activation.js';
-import { createManagedFeatureActivator, createManagedFeatureReconciliationPass, type ManagedFeatureActivator } from './managed-feature-activation.js';
+import { createFundedHostActivationRoutes, fundedPlatformOrigin } from './funded-host-activation.js';
+import { createManagedFeatureActivator, createManagedFeatureReconciliationPass, createManagedFeatureResumeTrigger, type ManagedFeatureActivator, type ManagedFeatureResumeTrigger } from './managed-feature-activation.js';
 import { registerPlatformWebSocketUpgradeHandler } from './platform-websocket-upgrade.js';
 import { createAiFundedPolicyRepository, type AiFundedPolicyRepository } from './ai-funded-policy-repository.js';
 import { cleanupExpiredReservations } from './ai-funded-reservation-cleanup.js';
@@ -90,6 +113,7 @@ import { createAiFundedReservationCleanupWorker } from './ai-funded-reservation-
 import { createFundedPricingReviewStore } from './funded-pricing-review-store.js';
 import { fundedPricingReviewRuntimeConfig } from './funded-pricing-review-runtime.js';
 import { startFundedPricingReviewJob } from './funded-pricing-review-job.js';
+import { readOfficialFundedPreviewPricing } from './funded-pricing-review-job-sources.js';
 import { createFundedPricingReviewLinear } from './funded-pricing-review-linear.js';
 import {
   createAiFundedOperatorRoutes,
@@ -100,6 +124,11 @@ import {
 import { loadAiCreditCheckoutConfig } from './ai-credit-checkout.js';
 import { createFundedModelProbeService, loadFundedModelProbeLimits, type FundedModelProbeService } from './ai-funded-model-probes.js';
 import {
+  createAiFundedUpstreamPreferenceRepository,
+  loadAiFundedUpstreamPreferenceConfig,
+  type AiFundedUpstreamPreferenceRepository,
+} from './ai-funded-upstream-preference.js';
+import {
   createR2CapabilityGate,
   createStorageGatedHetznerClient,
   type R2CapabilityGate,
@@ -107,7 +136,7 @@ import {
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
-import { getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
+import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
 import { createSpeechRuntimeRoutes } from './speech/routes.js';
 import {
   PlatformSpeechConfigError,
@@ -120,6 +149,7 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
+import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 
 interface GatewayPlatformUser {
   id: string;
@@ -190,6 +220,10 @@ interface GatewayCustomMcpModules {
   approvalRoutes: {
     createCustomMcpApprovalRoutes(options: Record<string, unknown>): Hono;
   };
+  catalogPresets: {
+    RegisteredMcpOAuthClients: { fromEnv(env: NodeJS.ProcessEnv): unknown };
+  };
+  coreTools: GatewayCoreToolsModule;
 }
 
 interface GatewayPlatformDbModule {
@@ -208,15 +242,23 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
+  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
+    nativeMobileTarget?: NativeMobileTarget;
     db: GatewayPlatformDb;
     pipedream: unknown;
+    nativeGmail?: unknown;
+    pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
+    nativeGmailCleanup?: unknown;
+    nativeGmailEligible?: (userId: string) => Promise<boolean>;
     webhookSecret: string;
     resolveUserId: (c: Context) => Promise<string | null>;
     authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
     mcpPresetBroker?: unknown;
     verifiedConnectedWebhook?: ReturnType<typeof createAccountDeletionIntegrationWebhookAdmission>;
+    googleCollection?: InternalGoogleCollectionAdmission;
+    resolveManagedRoute?: (selector: ManagedGoogleRouteResolveRequest, signal: AbortSignal) => Promise<GoogleQualifiedFundedRoute>;
   }): Hono;
   executeIntegrationAction(opts: {
     pipedream: unknown; externalUserId: string;
@@ -246,11 +288,15 @@ type CreatePlatformApp = (deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   integrationRoutes?: Hono<any>;
+  gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
   customMcpRoutes?: Hono<any>;
   internalCustomMcpRoutes?: Hono<any>;
   internalCustomMcpApprovalRoutes?: Hono<any>;
+  externalCoreMcp?: ExternalCoreMcp;
+  orgMcpRoutes?: Hono<any>;
+  coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
   internalFundedAiRelayRoutes?: Hono<any>;
@@ -272,6 +318,8 @@ type CreatePlatformApp = (deps: {
   sitesObjectStore?: CustomerVpsObjectStore;
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
+  substrateRegistry?: SubstrateRegistry;
+  freeTier?: FreeTierRuntime;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -315,6 +363,7 @@ async function startPlatformServerWithCleanup(
   opts: StartPlatformServerOptions,
   registerCustomMcpStartupCleanup: (cleanup: () => Promise<void>) => void,
 ): Promise<void> {
+  const nativeMobileTarget = loadNativeMobileTarget(process.env);
   const {
     port,
     platformSecret,
@@ -345,6 +394,8 @@ async function startPlatformServerWithCleanup(
     process.exit(1);
   }
   const backgroundWorkersEnabled = shouldEnablePlatformBackgroundWorkers(process.env);
+  // Metal passes run wherever workers run, including a metal-scoped worker.
+  const metalWorkersEnabled = shouldEnableMetalBackgroundWorkers(process.env);
   let runtimeConfig;
   let speechConfig;
   try {
@@ -375,6 +426,14 @@ async function startPlatformServerWithCleanup(
     PLATFORM_SECRET: platformSecret,
   });
   const previewRuntimeAccess = loadPreviewRuntimeAccessConfig({ ...process.env, PLATFORM_SECRET: platformSecret });
+  const cloudflareBinding = previewRuntimeAccess.enabled ? previewRuntimeAccess.cloudflareBinding : undefined;
+  const pricingRegistryEnabled = process.env.MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED === 'true';
+  if (cloudflareBinding && (!fundedAiConfig.enabled || !pricingRegistryEnabled)) {
+    throw new Error('Cloudflare funded Preview requires the funded control plane and pricing registry');
+  }
+  const googleQualifiedRuntime = await createGoogleQualifiedPlatformRuntime({ env: process.env, funded: fundedAiConfig,
+    connectionString: runtimeConfig.platformDatabaseUrl });
+  if (googleQualifiedRuntime) registerCustomMcpStartupCleanup(() => googleQualifiedRuntime.close());
   let internalFundedAiRuntimeRoutes: Hono | undefined;
   let internalFundedAiRelayRoutes: Hono | undefined;
   let internalFundedAiOperatorRoutes: Hono | undefined;
@@ -384,25 +443,35 @@ async function startPlatformServerWithCleanup(
       ...(previewRuntimeAccess.enabled ? { previewRuntimeSecret: previewRuntimeAccess.runtimeSecret } : {}),
       service: speechService })
     : undefined;
+  // Read once at startup: free signup and free funded admission share it.
+  const appEnv = process.env;
+  const serverFlags = createServerFeatureFlags({ env: appEnv });
+  registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
+  const freeTierConfig = loadConfiguredFreeTier(appEnv);
   let fundedAiRepository: AiFundedPolicyRepository | undefined;
   let fundedModelProbes: FundedModelProbeService | undefined;
+  let fundedUpstreamPreferences: AiFundedUpstreamPreferenceRepository | undefined;
   let pricingJob: ReturnType<typeof startFundedPricingReviewJob> | undefined;
   const pricingJobConfig = fundedPricingReviewRuntimeConfig(process.env, fundedAiConfig.enabled, backgroundWorkersEnabled);
   if (fundedAiConfig.enabled) {
     const pricingStore = createFundedPricingReviewStore(db);
-    const pricingRegistryEnabled = process.env.MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED === 'true';
     if (pricingJobConfig) {
       pricingJob = startFundedPricingReviewJob({
         store: pricingStore, linear: createFundedPricingReviewLinear(pricingJobConfig.linear), mode: pricingJobConfig.mode,
+        ...(cloudflareBinding ? { readOfficial: readOfficialFundedPreviewPricing } : {}),
       });
       registerCustomMcpStartupCleanup(async () => { await pricingJob?.shutdown(); });
     }
+    const upstreamPreferenceConfig = loadAiFundedUpstreamPreferenceConfig(process.env);
     fundedAiRepository = createAiFundedPolicyRepository({
       db,
       credentialHashSecret: fundedAiConfig.credentialHashSecret,
       credentialTtlMs: fundedAiConfig.credentialTtlMs,
       issueCooldownMs: fundedAiConfig.issueCooldownMs,
       policyFreshnessMs: fundedAiConfig.policyFreshnessMs,
+      freeFunding: freeTierConfig?.dailyFundedSpendMicrousd === undefined
+        ? {} : { dailyFundedSpendMicrousd: freeTierConfig.dailyFundedSpendMicrousd },
+      verifyUpstream: input => fundedUpstreamPreferences?.verifyUpstream(input) ?? Promise.resolve(false),
     });
     const probeLimits = loadFundedModelProbeLimits(process.env);
     fundedModelProbes = createFundedModelProbeService({
@@ -410,7 +479,11 @@ async function startPlatformServerWithCleanup(
       credentials: fundedAiRepository,
       relayBaseUrl: process.env.MATRIX_FUNDED_AI_RELAY_URL,
       relayControlToken: fundedAiConfig.relayControlToken,
+      ...(upstreamPreferenceConfig.enabled
+        ? { bedrockModelIds: upstreamPreferenceConfig.bedrockModelIds }
+        : {}),
       ...probeLimits,
+      cloudflarePreviewEnabled: cloudflareBinding !== undefined,
       ...(pricingRegistryEnabled ? { readPricingReview: async (modelId: string, signal: AbortSignal) => {
         signal.throwIfAborted();
         const review = await pricingStore.readCurrent(modelId);
@@ -418,6 +491,22 @@ async function startPlatformServerWithCleanup(
         return review;
       } } : {}),
     });
+    if (upstreamPreferenceConfig.enabled) {
+      fundedUpstreamPreferences = createAiFundedUpstreamPreferenceRepository({
+        db,
+        config: upstreamPreferenceConfig,
+        featureFlags: serverFlags,
+        selectionSecret: process.env.AI_FUNDED_UPSTREAM_SELECTION_SECRET ?? "",
+        readCachedBedrock: modelId => {
+          const deadlineAtMs = Date.now() + 1_500;
+          return fundedModelProbes!.readCached!(modelId, {
+            upstream: "aws_bedrock",
+            signal: AbortSignal.timeout(1_500),
+            deadlineAtMs,
+          });
+        },
+      });
+    }
     internalFundedAiRuntimeRoutes = createAiFundedRuntimeRoutes({
       db,
       platformSecret: fundedAiConfig.platformSecret,
@@ -426,13 +515,18 @@ async function startPlatformServerWithCleanup(
       topUpEnabled: loadAiCreditCheckoutConfig(process.env).enabled,
       promotionalGrant: fundedAiConfig.promotionalGrant,
       routeProbes: fundedModelProbes,
+      cloudflareBinding,
+      ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
       isolatedChat: parseIsolatedChatEnvelope(process.env.MATRIX_ISOLATED_CHAT_ENVELOPE),
+      upstreamPreferences: fundedUpstreamPreferences,
     });
     internalFundedAiRelayRoutes = createAiFundedRelayRoutes({
+      ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
       relayControlToken: fundedAiConfig.relayControlToken,
       repository: fundedAiRepository,
       listPricingReviews: pricingStore.list,
       ...(pricingRegistryEnabled ? { invalidatePricingRoute: fundedModelProbes.invalidateAfterUpstreamFailure } : {}),
+      upstreamPreferences: fundedUpstreamPreferences,
     });
     internalFundedAiOperatorRoutes = createAiFundedOperatorRoutes({
       db,
@@ -521,6 +615,13 @@ async function startPlatformServerWithCleanup(
   const privatePreviewAccess = createPrivatePreviewAccess({
     env: process.env, collaboration, logError: logPlatformRouteError,
   });
+  // Spec 2691 layer 5: org governance of Matrix Core MCP (call-time policy + Organization → Connections routes).
+  const platformOrganizations = 'organizations' in collaboration ? collaboration.organizations : undefined;
+  const resolveSessionActor = createJourneyUserResolver({ clerkAuth, syncJwtSecret: platformJwtSecret });
+  const orgMcp = await createPlatformOrgMcp({ db: db.kysely as never,
+    organizations: platformOrganizations,
+    connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
+    resolveActor: resolveSessionActor });
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
@@ -545,14 +646,20 @@ async function startPlatformServerWithCleanup(
   }
 
   let deletionPipedream: AccountDeletionAdapterOptions['pipedream'];
+  let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
+  let gmailLaunchRoutes: Hono | undefined;
+  let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
   let previewDriveIntegration: PreviewDriveIntegration | undefined;
   let previewDriveSweepInterval: NodeJS.Timeout | undefined;
   let customMcpRoutes: Hono | undefined;
   let internalCustomMcpRoutes: Hono | undefined;
   let internalCustomMcpApprovalRoutes: Hono | undefined;
+  let externalCoreMcp: ExternalCoreMcp | undefined;
+  // Spec 2691: Connect Apps reach Matrix Core through the same platform-owned Pipedream client.
+  let coreConnectedAppDeps: { db: unknown; pipedream: unknown } | undefined;
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
@@ -572,10 +679,12 @@ async function startPlatformServerWithCleanup(
     },
     disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
   };
+  const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
+  if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
   if (integrationConfig) {
     const [
-      { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels },
+      { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
       { createPipedreamClient },
       { createPlatformDb: createGatewayPlatformDb },
       { getService, getAction },
@@ -586,15 +695,24 @@ async function startPlatformServerWithCleanup(
       importRuntimeModule<GatewayIntegrationRegistryModule>('../../gateway/dist/integrations/registry.js'),
     ]);
 
-    const trustedPlatformDb = createGatewayPlatformDb(integrationConfig.platformDatabaseUrl);
-    await trustedPlatformDb.migrate();
-    const pipedream = await createPipedreamClient({
+    const trustedPlatformDb = await initializeOwnedIntegrationDb({
+      create: () => createGatewayPlatformDb(integrationConfig.platformDatabaseUrl),
+      registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
+    });
+    const legacyPipedream = await createPipedreamClient({
       clientId: integrationConfig.pipedreamClientId,
       clientSecret: integrationConfig.pipedreamClientSecret,
       projectId: integrationConfig.pipedreamProjectId,
       environment: integrationConfig.pipedreamEnvironment,
     });
-    deletionPipedream = pipedream;
+    const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
+      env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
+      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
+    gmailLaunchRoutes = gmail.launchRoutes;
+    const pipedream = gmail.client;
+    deletionPipedream = legacyPipedream;
+    deletionNativeGmail = gmail.cleanup;
+    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
     const verifiedConnectedWebhook=process.env.ACCOUNT_DELETION_SECRET===undefined?undefined:
       createAccountDeletionIntegrationWebhookAdmission({db,pipedream,env:process.env});
     const webhookSecret = integrationConfig.pipedreamWebhookSecret;
@@ -622,8 +740,13 @@ async function startPlatformServerWithCleanup(
     };
 
     integrationRoutes = createIntegrationRoutes({
+      nativeMobileTarget,
       db: trustedPlatformDb,
       pipedream,
+      nativeGmail: gmail.oauth,
+      pipedreamGmailAttempts,
+      nativeGmailCleanup: gmail.cleanup,
+      nativeGmailEligible: gmail.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       resolveUserId: async (c) => {
@@ -634,8 +757,16 @@ async function startPlatformServerWithCleanup(
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
     internalIntegrationRoutes = createIntegrationRoutes({
+      nativeMobileTarget,
+      ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
       db: trustedPlatformDb,
+      googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
+        createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
+      nativeGmail: gmail.oauth,
+      pipedreamGmailAttempts,
+      nativeGmailCleanup: gmail.cleanup,
+      nativeGmailEligible: gmail.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       authorizeJevLabelCall: authorizeInternalJevLabels,
@@ -681,15 +812,22 @@ async function startPlatformServerWithCleanup(
     ].some((secret) => Boolean(secret) && secret === encryptionKeyRaw)) {
       throw new Error('MCP_CREDENTIAL_ENCRYPTION_KEY is required and must not reuse another platform secret');
     }
-    const [brokerModule, oauthModule, cryptoModule, routesModule, approvalRoutesModule, dbModule] = await Promise.all([
+    const [brokerModule, oauthModule, cryptoModule, routesModule, approvalRoutesModule, dbModule, catalogPresetsModule, coreToolsModule] = await Promise.all([
       importRuntimeModule<GatewayCustomMcpModules['broker']>('../../gateway/dist/integrations/custom-mcp/broker.js'),
       importRuntimeModule<GatewayCustomMcpModules['oauth']>('../../gateway/dist/integrations/custom-mcp/oauth.js'),
       importRuntimeModule<GatewayCustomMcpModules['crypto']>('../../gateway/dist/integrations/custom-mcp/crypto.js'),
       importRuntimeModule<GatewayCustomMcpModules['routes']>('../../gateway/dist/integrations/custom-mcp/routes.js'),
       importRuntimeModule<GatewayCustomMcpModules['approvalRoutes']>('../../gateway/dist/integrations/custom-mcp/approval-routes.js'),
       importRuntimeModule<GatewayPlatformDbModule>('../../gateway/dist/platform-db.js'),
+      importRuntimeModule<GatewayCustomMcpModules['catalogPresets']>('../../gateway/dist/integrations/custom-mcp/catalog-presets.js'),
+      importRuntimeModule<GatewayCustomMcpModules['coreTools']>('../../gateway/dist/integrations/custom-mcp/core-tools.js'),
     ]);
+    const connectedAppsModule = coreConnectedAppDeps
+      ? await importRuntimeModule<GatewayCoreConnectedAppsModule>('../../gateway/dist/integrations/custom-mcp/core-connected-apps.js')
+      : undefined;
     const encryptionKey = cryptoModule.parseCustomMcpEncryptionKey(encryptionKeyRaw);
+    // Spec 2691: Matrix-owned vendor apps are parsed once; a missing pair hides that preset.
+    const registeredMcpOAuthClients = catalogPresetsModule.RegisteredMcpOAuthClients.fromEnv(process.env);
     const customDb = dbModule.createPlatformDb(runtimeConfig.platformDatabaseUrl);
     let customDbClosed = false;
     const closeCustomMcpDb = async () => {
@@ -719,6 +857,7 @@ async function startPlatformServerWithCleanup(
       encryptionKey,
       clientId: oauthClientId,
       redirectUri: oauthRedirectUri,
+      registeredClients: registeredMcpOAuthClients,
       ...(MATRIX_OAUTH_CLIENT_METADATA.redirect_uris.includes(oauthRedirectUri) ? { clientMetadataUrl: MATRIX_OAUTH_CLIENT_METADATA_URL } : {}),
     });
     const bokioOAuth = new BokioOAuthManager({ db: customDb, encryptionKey, credentialCrypto: cryptoModule,
@@ -735,6 +874,10 @@ async function startPlatformServerWithCleanup(
       revokeOAuth: (credential: unknown) => oauthManager.revoke(credential),
       removeManagedPreset: managedLifecycle.removeManagedPreset,
     });
+    // Matrix Core MCP (spec 2691): one tool service over this broker; usage rows go to platform Postgres.
+    const coreMcp = await createPlatformCoreMcp({ db: db.kysely as never, coreModule: coreToolsModule, broker,
+      approvals: customDb, maintenance: backgroundWorkersEnabled, orgPolicy: orgMcp.policy,
+      ...(connectedAppsModule && coreConnectedAppDeps ? { connectedApps: { module: connectedAppsModule, ...coreConnectedAppDeps } } : {}) });
     let customMcpClosed = false;
     customMcpShutdown = async () => {
       if (customMcpClosed) return;
@@ -742,26 +885,33 @@ async function startPlatformServerWithCleanup(
       try {
         await broker.shutdown();
         await projection.drain();
+        // After the broker settles in-flight calls, so their usage rows are drained too.
+        await coreMcp.shutdown();
       } finally {
         await closeCustomMcpDb();
       }
     };
     registerCustomMcpStartupCleanup(customMcpShutdown);
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
-    const granolaBroker = createGranolaPresetBroker({ broker, oauth: oauthManager });
-    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker, oauth: oauthManager });
+    // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
+    const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
+      resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
+    const governedBroker = orgPresetGate.governBroker(broker);
+    const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
+    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: oauthManager });
     managedMcpPresetBroker = createManagedPresetRouter({
       granola: granolaBroker, posthog_oauth: managedOAuthBroker, loops: managedOAuthBroker, lemlist: managedOAuthBroker,
-      bokio: bokioBroker,
+      bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
     });
     const managedOAuthFlow = managedLifecycle.oauth;
     const publicCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
       oauth: managedOAuthFlow,
-      resolveUserId: async (c: Context) => resolveCustomMcpUserId(
-        c.get('platformUserId') as string | undefined,
-        c.get('platformHandle') as string | undefined,
-      ),
+      catalog: registeredMcpOAuthClients,
+      // Spec 2691: owner-session decisions for external `/mcp` writes (never on the internal router).
+      ownerApprovals: customDb,
+      coreServiceSlugs: coreMcp.serviceSlugs,
+      ...createOwnerCustomMcpRouteOptions(db, customDb),
     });
     customMcpRoutes=new Hono();
     customMcpRoutes.use('/oauth/callback',createAccountDeletionMutationGuard({db,env:process.env,isMutation:()=>true,
@@ -774,13 +924,17 @@ async function startPlatformServerWithCleanup(
     internalCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
       oauth: managedOAuthFlow,
+      catalog: registeredMcpOAuthClients,
       allowToolCalls: true,
+      core: coreMcp.core,
       resolveActorId: (c: Context) => c.get('internalContainerClerkUserId') as string | null,
       resolveUserId: async (c: Context) => resolveCustomMcpUserId(
         c.get('internalContainerClerkUserId') as string | undefined,
         c.get('internalContainerHandle') as string | undefined,
       ),
     });
+    externalCoreMcp = { core: coreMcp.core as ExternalCoreMcp['core'],
+      resolveUserId: async (clerkUserId: string) => (await customDb.getUserByClerkId(clerkUserId))?.id ?? null };
     internalCustomMcpApprovalRoutes = approvalRoutesModule.createCustomMcpApprovalRoutes(createInternalCustomMcpApprovalRouteOptions({
       db: customDb,
       broker,
@@ -801,26 +955,32 @@ async function startPlatformServerWithCleanup(
   let customerVpsObjectStore: CustomerVpsObjectStore | undefined;
   let hostBundleObjectStore: CustomerVpsObjectStore | undefined;
   let sitesObjectStore: GatewayR2Client | undefined;
+  // The primary R2 client, typed with deleteObject for Matrix Core tarball retention.
+  let coreRepoObjectStore: GatewayR2Client | undefined;
   let primaryStorageGate: R2CapabilityGate | undefined;
   let sitesStorageGate: R2CapabilityGate | undefined;
   const storageConfig = resolvePlatformObjectStorage(process.env);
   let createR2Client: GatewayR2ClientModule['createR2Client'] | undefined;
   if (storageConfig.primary && platformSecret) {
-    const [r2ClientModule, { createInternalSyncRoutes }] = await Promise.all([
-      importRuntimeModule<GatewayR2ClientModule>('./r2-client.js'),
-      import('./internal-sync-routes.js'),
-    ]);
+    const r2ClientModule = await importRuntimeModule<GatewayR2ClientModule>('./r2-client.js');
     createR2Client = r2ClientModule.createR2Client;
     const r2 = await createR2Client(storageConfig.primary);
-    internalSyncRoutes = createInternalSyncRoutes({
-      db,
-      r2,
-      platformSecret,
-      r2PrefixRoot: process.env.R2_PREFIX_ROOT ?? 'matrixos-sync',
-    });
     customerVpsObjectStore = r2;
     hostBundleObjectStore = r2;
+    coreRepoObjectStore = r2;
     primaryStorageGate = createR2CapabilityGate({ storage: r2 });
+  }
+  if (platformSecret) {
+    // Mounted even without owner sync storage, so a guest's restore gate gets a
+    // storage answer instead of falling through to session routing's 401.
+    const { createConfiguredInternalSyncRoutes } = await import('./internal-sync-routes.js');
+    internalSyncRoutes = createConfiguredInternalSyncRoutes({
+      db,
+      r2: coreRepoObjectStore ?? null,
+      platformSecret,
+      r2PrefixRoot: process.env.R2_PREFIX_ROOT ?? 'matrixos-sync',
+      env: process.env,
+    });
   }
 
   if (storageConfig.bundles) {
@@ -839,11 +999,25 @@ async function startPlatformServerWithCleanup(
     registerCustomMcpStartupCleanup(async () => { sitesObjectStore?.destroy(); });
   }
 
+  // Spec 2691 layer 6: Matrix Core repo sync (GitHub App + webhook) and the pinned-tarball routes VPSes install from.
+  const coreRepo = await createPlatformCoreRepo({ env: process.env, db: db.kysely as never, store: coreRepoObjectStore,
+    organizations: platformOrganizations, authenticateMachine: createCoreRepoMachineAuthenticator(db, platformSecret),
+    resolveActor: resolveSessionActor, backgroundWorkers: backgroundWorkersEnabled });
+  registerCustomMcpStartupCleanup(coreRepo.shutdown);
+
   // Runtime-only candidates reuse registration/status without provider clients,
   // paid lifecycle workers, or a second machine/organization source of truth.
   let customerVpsDependencies: CustomerVpsServiceDeps | undefined;
   let customerVpsService: CustomerVpsService | undefined = createPreviewPairRuntimeOnlyService({ db, env: process.env });
   let activateManagedFeatures: ManagedFeatureActivator | undefined;
+  // Bound below when the activator is built, before any wake source starts (the HTTP server
+  // and the metal sleeper both start later). With customer VPS off there is no activator and
+  // the hook stays a no-op.
+  let activateResumedRuntime: ManagedFeatureResumeTrigger | undefined;
+  // Built before the activator, which reaches metal runtimes through their host ingress.
+  const substrateRegistry = createPlatformSubstrateRegistry(db, process.env, {
+    onMetalResumed: (ref) => activateResumedRuntime?.(ref),
+  });
   let activatePreviewRuntimeAccess: PreviewRuntimeAccessActivator | undefined;
   let goldenSnapshotService: GoldenSnapshotService | undefined;
   let goldenSnapshotConfig: GoldenSnapshotRuntimeConfig | undefined;
@@ -855,6 +1029,7 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(createPlatformStartupWorkerCleanup(() => [
     customerVpsReconciliationWorker,
     managedFeatureReconciliationWorker,
+    activateResumedRuntime,
     {
       stop() { goldenSnapshotStopped = true; if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval); },
       drain: () => goldenSnapshotPromise ?? Promise.resolve(),
@@ -898,6 +1073,7 @@ async function startPlatformServerWithCleanup(
       config: customerVpsConfig,
       hetzner,
       objectStore: customerVpsObjectStore,
+      substrates: substrateRegistry,
       cloudInitTemplate,
       fetchDispatcher: customerVpsProxyDispatcher,
       resolveBillingEntitlement: stripeBillingEntitlementsEnabled(process.env)
@@ -912,15 +1088,19 @@ async function startPlatformServerWithCleanup(
       ...(activatePreviewRuntimeAccess ? { activatePreviewRuntimeAccess } : {}),
     });
     customerVpsService = createCustomerVpsService(customerVpsDependencies);
+    // Production configures guests against app.matrix-os.com; only a preview
+    // platform uses its own origin, which must pair with the reviewed preview relay.
+    const fundedOrigin = fundedPlatformOrigin(process.env);
     activateManagedFeatures = createManagedFeatureActivator({ db, platformSecret: customerVpsConfig.platformSecret,
-      relayOrigin: customerVpsConfig.fundedAiRelayUrl, fundedAiEnabled: customerVpsConfig.fundedAiEnabled,
+      relayOrigin: customerVpsConfig.fundedAiRelayUrl, platformOrigin: fundedOrigin, fundedAiEnabled: customerVpsConfig.fundedAiEnabled,
       speechEnabled: customerVpsConfig.platformSpeechEnabled, activateSpeech: target => customerVpsService!.activateSpeech(target),
-      fetchDispatcher: customerVpsProxyDispatcher });
+      fetchDispatcher: customerVpsProxyDispatcher, substrates: substrateRegistry });
+    activateResumedRuntime = createManagedFeatureResumeTrigger(activateManagedFeatures);
     if ((customerVpsConfig.fundedAiEnabled || previewRuntimeAccess.enabled) && internalFundedAiRuntimeRoutes) {
       internalFundedAiRuntimeRoutes.route('/', createFundedHostActivationRoutes({ db,
         platformSecret: customerVpsConfig.platformSecret,
         ...(previewRuntimeAccess.enabled ? { previewRuntimeSecret: previewRuntimeAccess.runtimeSecret } : {}),
-        relayOrigin: customerVpsConfig.fundedAiRelayUrl }));
+        relayOrigin: customerVpsConfig.fundedAiRelayUrl, platformOrigin: fundedOrigin }));
     }
     const reconcileManagedFeatures = createManagedFeatureReconciliationPass(activateManagedFeatures);
     if (backgroundWorkersEnabled) {
@@ -1103,7 +1283,6 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
-  const appEnv = process.env;
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
   const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth });
@@ -1111,7 +1290,7 @@ async function startPlatformServerWithCleanup(
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService;
   const accountDeletion = await createConfiguredAccountDeletionRuntime({
-    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, customMcp: deletionCustomMcp,
+    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, nativeGmail: deletionNativeGmail, customMcp: deletionCustomMcp,
   });
   registerCustomMcpStartupCleanup(async () => {
     accountDeletion?.stop();
@@ -1120,6 +1299,21 @@ async function startPlatformServerWithCleanup(
   });
   const atsBackgroundWorker = atsDb && backgroundWorkersEnabled ? startAtsBackgroundWorker(atsDb, appEnv) : undefined;
   registerCustomMcpStartupCleanup(async () => { await atsBackgroundWorker?.shutdown(); });
+  // Metal provisioning (spec 2691): free signup's provisioner, the stale-row and teardown maintenance pass,
+  // and the idle sleeper (MATRIX_FREE_TIER_SLEEP_ENABLED) that suspends idle free runtimes and wakes them for scheduled work.
+  const metalRuntime = createConfiguredMetalRuntime({
+    db, env: appEnv, backgroundWorkersEnabled: metalWorkersEnabled, substrates: substrateRegistry, platformSecret,
+    flags: serverFlags,
+    customerVps: customerVpsDependencies
+      ? { config: customerVpsDependencies.config, cloudInitTemplate: customerVpsDependencies.cloudInitTemplate }
+      : undefined,
+  });
+  registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
+  // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
+  const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
+  registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
+  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+    ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1129,11 +1323,15 @@ async function startPlatformServerWithCleanup(
     clerkAuth,
     matrixProvisioner,
     integrationRoutes,
+    gmailLaunchRoutes,
     internalIntegrationRoutes,
     previewDriveIntegration,
     customMcpRoutes,
     internalCustomMcpRoutes,
     internalCustomMcpApprovalRoutes,
+    externalCoreMcp,
+    orgMcpRoutes: orgMcp.routes,
+    coreRepoRoutes: coreRepo.routes,
     internalSyncRoutes,
     internalFundedAiRuntimeRoutes,
     internalFundedAiRelayRoutes,
@@ -1155,6 +1353,8 @@ async function startPlatformServerWithCleanup(
     sitesObjectStore,
     assertPrimaryStorageReady: primaryStorageGate?.assertReady,
     assertSitesStorageReady: sitesStorageGate?.assertReady,
+    substrateRegistry,
+    freeTier,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
@@ -1168,8 +1368,12 @@ async function startPlatformServerWithCleanup(
     service: 'matrix-platform',
   });
 
-  const server = serve({ fetch: app.fetch, hostname: process.env.MATRIX_BIND_HOST, port }, () => {
-    console.log(`Platform listening on :${port}`);
+  // A worker-role replica runs the background workers and serves only a
+  // health check: none of the platform's routes are reachable on it.
+  const role = platformRole(process.env);
+  const fetchHandler = role === 'worker' ? createWorkerHealthApp().fetch : app.fetch;
+  const server = serve({ fetch: fetchHandler, hostname: process.env.MATRIX_BIND_HOST, port }, () => {
+    console.log(`Platform listening on :${port} (${role})`);
   });
   configureEdgeRequestDeadlines(server);
   if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); }
@@ -1183,6 +1387,8 @@ async function startPlatformServerWithCleanup(
     customerVpsReconciliationWorker?.stop();
     previewPairRuntime?.stop();
     managedFeatureReconciliationWorker?.stop();
+    activateResumedRuntime?.stop();
+    metalRuntime?.stop();
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
@@ -1199,15 +1405,24 @@ async function startPlatformServerWithCleanup(
         console.error('[platform] HTTP server close failed:', err.message);
       }
       (async () => {
+        // Started first so a rejected step below cannot skip draining the metal maintenance pass.
+        const metalShutdown = metalRuntime?.shutdown().catch((metalErr: unknown) => {
+          exitCode = 1;
+          console.error('[platform] Metal runtime shutdown failed:', metalErr instanceof Error ? metalErr.name : 'unknown');
+        });
         await accountDeletion?.drain();
         accountDeletion?.close();
         await atsBackgroundWorker?.shutdown();
         await customerVpsReconciliationWorker?.drain();
         await previewPairRuntime?.close();
         await managedFeatureReconciliationWorker?.drain();
+        await activateResumedRuntime?.drain();
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
+        // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
+        await metalShutdown;
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
+          freeOwnerBilling.stop(),
           collaboration?.shutdown(),
           slack.close(),
           whatsappRuntime?.shutdown(),
@@ -1216,10 +1431,14 @@ async function startPlatformServerWithCleanup(
           Promise.resolve(speechService.shutdown()),
           containerProxyDispatcher.close(),
           customerVpsProxyDispatcher.close(),
+          closeUpstreamDispatchers(),
           customMcpShutdown?.(),
+          coreRepo.shutdown(),
+          serverFlags.shutdown(),
         ]);
+        await integrationShutdown?.();
         posthogProcessErrors.dispose();
-        await shutdownPlatformApp(app);
+        await shutdownPlatformApp(app, googleQualifiedRuntime);
         await processPosthogErrorTracker.shutdown();
         sitesObjectStore?.destroy();
         await Promise.all([closePrimaryDb(), atsDb?.destroy()]);
@@ -1240,21 +1459,26 @@ async function startPlatformServerWithCleanup(
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
 
-  registerPlatformWebSocketUpgradeHandler({
-    server: server as Server,
-    app,
-    db,
-    docker,
-    clerkAuth,
-    env: appEnv,
-    platformSecret,
-    platformJwtSecret,
-    legacyContainerRoutingEnabled,
-    codeServerPort,
-    getRuntimeEntitlementDecision,
-    getRuntimeEntitlementDecisionForUser,
-    collaborationDirect: collaboration?.direct,
-  });
+  if (role === 'worker') {
+    refuseAllWebSocketUpgrades(server as Server);
+  } else {
+    registerPlatformWebSocketUpgradeHandler({
+      server: server as Server,
+      app,
+      db,
+      docker,
+      clerkAuth,
+      env: appEnv,
+      platformSecret,
+      platformJwtSecret,
+      legacyContainerRoutingEnabled,
+      codeServerPort,
+      getRuntimeEntitlementDecision,
+      getRuntimeEntitlementDecisionForUser,
+      collaborationDirect: collaboration?.direct,
+      substrates: substrateRegistry,
+    });
+  }
 }
 
 export async function startPlatformServer(opts: StartPlatformServerOptions): Promise<void> {

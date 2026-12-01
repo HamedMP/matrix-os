@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
+import { BotToolResultSchema } from "@matrix-os/contracts";
+import { SlackEnrolledContextResponseSchema } from "@matrix-os/contracts/slack-bridge";
 import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { createSlackApp } from "../../packages/platform/src/slack/wiring.js";
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
@@ -79,9 +81,21 @@ it("uses native broker inventory/history/replies with the enrolled source while 
   expect(JSON.stringify(read)).toContain("Native-only discussion");
   expect(JSON.stringify(read)).toContain("untrusted");
   const thread = await f.call("integration.call", { service: "slack", action: "list_replies", connectionId: f.connectionId, params: { ts: f.root } });
-  expect(thread).toMatchObject({ ok: true, result: { ok: true } });
-  expect(JSON.stringify(thread)).toContain("prepare the checklist");
-  expect(JSON.stringify(thread)).toContain("message_ts");
+  if (!thread?.ok || !("result" in thread)) throw new Error("Expected enrolled native Slack tool response");
+  const result = BotToolResultSchema.parse(thread.result);
+  if (!result.ok) throw new Error("Expected the enrolled thread read to succeed");
+  expect(result.content).toHaveLength(1);
+  const response = SlackEnrolledContextResponseSchema.parse(JSON.parse(result.content[0]!.text));
+  expect(response).toMatchObject({
+    available: true, untrusted: true, partial: false, operation: "thread",
+    source: { appId: "A123", teamId: "T123", channelId: "C123" },
+    messages: [
+      { ts: f.root, url: `https://app.slack.com/client/T123/C123/${f.root}` },
+      { ts: "1795000001.000001", thread_ts: f.root, text: "I will prepare the checklist",
+        url: `https://app.slack.com/client/T123/C123/thread/C123-${f.root}/1795000001.000001` },
+    ],
+  });
+  expect(JSON.stringify(response)).not.toContain("Stored source grants access");
   expect(f.api.history).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", signal: expect.any(AbortSignal) }));
   expect(f.api.postMessage).not.toHaveBeenCalled();
   expect(f.api.addReaction).not.toHaveBeenCalled();

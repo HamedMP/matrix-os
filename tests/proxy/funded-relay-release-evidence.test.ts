@@ -110,6 +110,14 @@ try:
           "controlToken":"AI_RELAY_CONTROL_TOKEN", "metadataSecret":"AI_RELAY_METADATA_SECRET"}
         entries += [{"name": names[key], "valueFrom": {"secretKeyRef": {"name": secret, "key": config["secretVersions"][key]}}}
           for key, (_, secret) in gate.SECRETS.items()]
+        if data.get("bedrockCandidate"):
+            entries += [
+                {"name": "MATRIX_BEDROCK_AWS_ROLE_ARN", "valueFrom": {"secretKeyRef": {
+                  "name": "matrix-bedrock-relay-aws-role-production", "key": "4"}}},
+                {"name": "MATRIX_FUNDED_BEDROCK_ROUTES", "valueFrom": {"secretKeyRef": {
+                  "name": "matrix-funded-bedrock-routes-production", "key": data.get("bedrockCandidateVersion", "7")}}},
+            ]
+        os.environ.update(data.get("unreviewedEnv", {}))
         revision = {"metadata": {"labels": {"matrix-source-sha": "${sha}"}, "annotations": {"autoscaling.knative.dev/maxScale": "3"}},
           "spec": {"serviceAccountName": config["relayServiceAccount"], "containerConcurrency": 32, "timeoutSeconds": 900,
             "containers": [{"image": result["candidate"]["image"], "env": entries, "resources": {"limits": {"cpu":"1000m", "memory":"512Mi"}}}]},
@@ -345,6 +353,32 @@ ${script}
     "rejects drift in actual candidate %s", candidateChange => {
       expect(verify(productionFixture(), { promotion: true, exercisePromotion: true, candidateChange }).status).toBe(1);
     });
+  it("binds both production Bedrock secret versions to the reviewed candidate", () => {
+    const current = productionFixture();
+    const receipt = {
+      ...current,
+      configuration: { ...current.configuration, bedrock: { awsRoleSecretVersion: "4", routesSecretVersion: "7" } },
+      checks: { ...current.checks, bedrock_qualification: { status: "passed", path: "bedrock-qualification.json" } },
+    };
+    const unreviewedEnv = { MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION: "4", MATRIX_BEDROCK_ROUTES_SECRET_VERSION: "7" };
+    const preview = { ...receipt, stage: "preview", candidate: undefined };
+    const prepared = verify(preview, { exerciseConfiguration: true, unreviewedEnv });
+    expect(prepared.stderr).toBe("");
+    expect(prepared.status).toBe(0);
+    expect(prepared.stdout).toContain(
+      "RELAY_BEDROCK_SECRETS=,MATRIX_BEDROCK_AWS_ROLE_ARN=matrix-bedrock-relay-aws-role-production:4,MATRIX_FUNDED_BEDROCK_ROUTES=matrix-funded-bedrock-routes-production:7",
+    );
+    expect(verify(preview, {
+      exerciseConfiguration: true, unreviewedEnv: { ...unreviewedEnv, MATRIX_BEDROCK_ROUTES_SECRET_VERSION: "8" },
+    }).status).toBe(1);
+
+    const promoted = { promotion: true, exercisePromotion: true, bedrockCandidate: true, unreviewedEnv };
+    expect(verify(receipt, promoted).status).toBe(0);
+    expect(verify(receipt, { ...promoted, bedrockCandidateVersion: "8" }).status).toBe(1);
+    expect(verify(receipt, { ...promoted, bedrockCandidate: false }).status).toBe(1);
+    expect(verify(current, promoted).status).toBe(1);
+  });
+
   it("keeps production promotion separate from candidate rebuild and binds distinct upstream secrets", () => {
     const workflow = readFileSync(join(root, ".github/workflows/ai-relay-cloud-run.yml"), "utf8");
     expect(workflow).toContain("actions: read");
