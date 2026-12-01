@@ -135,6 +135,12 @@ Production deploys and profile reviews require Hamed.
 | Kernel (Agent SDK) | No run-scoped capability: not eligible | Blocked: run identity |
 | OpenClaw, Pi, OpenCode | No Matrix integration tools | Blocked: harness tool surface |
 
+Follow-up turns in a chat that holds Gmail data re-authorize every saved source for their own
+pinned route before the CLI launches, without a prompt, and must resume the chat's already-recorded
+native session. Claude transcript session ids are kept in a deletion-safe table, so purge still
+erases them after the chat is deleted. A fresh session or canonical-history replay is refused with a
+start-new-chat message.
+
 Residual risks recorded for profile review: subprocess harnesses are attested at launch and on
 each stream init line, not per inference request; a purge of a chat with an active Claude run
 retries until the run ends.
