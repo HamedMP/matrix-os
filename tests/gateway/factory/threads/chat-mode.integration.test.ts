@@ -68,6 +68,9 @@ describe("card chat factory mode", () => {
     expect(await fx.store.listMessages(fx.threadId)).toHaveLength(1);
     expect(await chatTexts()).toHaveLength(1);
     expect(await wrapped.cancelRun()).toBe("cancelled");
+    // Fault detected: a request id shared across callers matched the first caller's message, and the second message was dropped.
+    await expect(wrapped.admitTurn({ userId: "user_other" }, owner, CHAT_ID, turn("req_turn00001", "a different message"))).rejects.toBeInstanceOf(CanonicalChatOrchestrationError);
+    expect((await fx.store.listMessages(fx.threadId)).map((message) => message.body)).toEqual(["use the existing toggle", "a different message"]);
   });
 
   // Fault detected: a turn the factory never received is reported to the client as a hand-off.
