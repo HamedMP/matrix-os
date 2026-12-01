@@ -83,21 +83,21 @@ describe("stage message queue", () => {
     expect(calls).toBe(1);
     expect(queue.pending()).toBe(0);
   });
-  it("drops only pending messages when the queue overflows during a send, and never retypes a part", async () => {
-    const sent: string[] = [];
-    let release!: () => void;
+  it("refuses a delivery that would overflow the queue instead of dropping an accepted message, and never retypes a part", async () => {
+    const sent: string[] = []; let release!: () => void;
     const send = async (_ref: unknown, text: string) => { sent.push(text); if (sent.length === 2) await new Promise<void>((resolve) => { release = resolve; }); };
     const queue = createStageMessageQueue({ terminal: { send }, ref: REF, maxChars: 200, log: () => undefined });
     queue.enqueue([msg(0, { body: "z".repeat(450) })]);
-    const draining = queue.drain();
-    await Promise.resolve();
-    // 100 arrive while part 2 of message 0 is typed: the oldest pending message (1) is dropped, not message 0.
-    queue.enqueue(Array.from({ length: 100 }, (_, index) => msg(index + 1, { body: `n${index + 1}` })));
-    release();
-    await draining;
-    expect(new Set(sent).size).toBe(sent.length);
-    expect(sent.join("").split("z").length - 1).toBe(450);
-    expect([...sent.join("\n").matchAll(/ n(\d+)/g)].map((match) => Number(match[1]))).toEqual(Array.from({ length: 99 }, (_, index) => index + 2));
+    const draining = queue.drain(); await Promise.resolve();
+    // 100 arrive while part 2 of message 0 is typed: the whole delivery is refused (the sender retries), nothing is dropped.
+    expect(queue.enqueue(Array.from({ length: 100 }, (_, index) => msg(index + 1, { body: `n${index + 1}` })))).toBe("full");
+    expect(queue.enqueue(Array.from({ length: 99 }, (_, index) => msg(index + 1, { body: `n${index + 1}` })))).toBe(99);
+    release(); await draining;
+    expect(new Set(sent).size).toBe(sent.length); expect(sent.join("").split("z").length - 1).toBe(450);
+    expect([...sent.join("\n").matchAll(/ n(\d+)/g)].map((match) => Number(match[1]))).toEqual(Array.from({ length: 99 }, (_, index) => index + 1));
     expect(queue.pending()).toBe(0);
+    expect(queue.enqueue([msg(200)])).toBe(1);
+    expect(queue.close()).toEqual([msg(200).messageId]);
+    expect(queue.enqueue([msg(201)])).toBe("closed");
   });
 });
