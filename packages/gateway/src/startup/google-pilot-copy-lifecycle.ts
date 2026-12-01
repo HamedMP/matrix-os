@@ -33,7 +33,7 @@ const ACTIVE_RUN_STATUSES = ['accepted', 'running', 'waiting_for_input', 'waitin
 // Resolve only registered entity formats. The caller restricts c to the exact owner.
 const copyChats = sql`
     SELECT substring(c.entity_ref FROM 5) AS chat_id WHERE c.kind='session' AND left(c.entity_ref,9)='mpi_chat_'
-    UNION ALL SELECT substring(c.entity_ref FROM 5 FOR char_length(c.entity_ref)-41) WHERE c.kind='session' AND left(c.entity_ref,4)='ccs_'
+    UNION ALL SELECT substring(c.entity_ref FROM 5) AS chat_id WHERE c.kind='session' AND left(c.entity_ref,4)='ccs_'
     UNION ALL SELECT m.chat_id FROM chat_messages m
       WHERE c.kind='derived' AND left(c.entity_ref,3)='cm_' AND m.id=substring(c.entity_ref FROM 4)
     UNION ALL SELECT e.chat_id FROM chat_run_events e
@@ -295,7 +295,7 @@ export async function createGooglePilotCopyLifecycle(options: {
         }
         const handlerWork = new Set<Promise<unknown>>();
         function track(handler: NonNullable<PurgeHandlers['derived']>): NonNullable<PurgeHandlers['derived']> { return input => { admitted(); const work = handler({ ...input, signal: AbortSignal.any([input.signal, operationSignal!]) }); handlerWork.add(work); void work.then(() => { handlerWork.delete(work); }, (error: unknown) => { handlerWork.delete(work); console.warn('[google-data] Copy handler failed', { errorClass: error instanceof Error ? 'Error' : 'UnknownError' }); }); return work; }; }
-        const transcripts = options.homePath ? createClaudeTranscriptDeletionHandler({ homePath: options.homePath }) : undefined;
+        const transcripts = options.homePath ? createClaudeTranscriptDeletionHandler({ homePath: options.homePath, database: db }) : undefined;
         const handlers: PurgeHandlers = { session: track(input => input.entityRef.startsWith('ccs_') ? (transcripts ? transcripts(input) : Promise.resolve({ status: 'unavailable' as const })) : sessions(input)), derived: track(input => input.entityRef.startsWith('cm_') ? canonical(input) : input.entityRef.startsWith('gae_') ? options.storage.activity.delete(input) : /^(grc_|gqc_)/.test(input.entityRef) ? options.storage.context.delete(input) : Promise.resolve({ status: 'unavailable' })) };
         try {
             // Commit each erasure or proof backoff before the next stop wait so

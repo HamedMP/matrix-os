@@ -68,7 +68,7 @@ describe('Claude Code run registration', () => {
   async function setup(owner = { type: 'personal' as const, ownerId: 'user_owner' }) {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
     const routes = createChatRunRouteRegistry(); const emit = vi.fn(); const lifetime = new AbortController();
-    const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit, lifetime: lifetime.signal,
+    const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit, lifetime: lifetime.signal, onViolation: vi.fn(),
       input: { owner, chatId: 'chat_one', runId: 'run_one', selection: { instanceId: 'claude_code_default', model: 'opus' } as never } });
     return { routes, run, emit, homePath, lifetime };
   }
@@ -133,8 +133,7 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   async function setup(state: 'ordinary' | 'gmail' | 'unavailable', model = 'claude-opus-4-5-20251101') {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
     const routes = createChatRunRouteRegistry(); const onViolation = vi.fn(); const lifetime = new AbortController();
-    const continuation = { continuationState: vi.fn(async () => state), admitContinuation: vi.fn(async () => [claim]),
-      recordTranscript: vi.fn(async () => undefined) };
+    const continuation = { continuationState: vi.fn(async () => state), admitContinuation: vi.fn(async () => [claim]) };
     const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit: vi.fn(), lifetime: lifetime.signal, continuation, onViolation,
       input: { owner: { type: 'personal', ownerId: 'user_owner' }, chatId: 'chat_one', runId: 'run_one', selection: { instanceId: 'claude_code_default', model } as never } });
     return { routes, run, continuation, onViolation, homePath };
@@ -157,21 +156,13 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
     const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
     expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
   });
-  it('re-authorizes before launch, registers the new session transcript and ends the run on a model change', async () => {
+  it('re-authorizes before launch and ends the run on a later model change', async () => {
     const f = await setup('gmail');
     expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    expect(f.continuation.admitContinuation).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'user_owner', runId: 'run_one' }));
     expect(f.routes.lookup('user_owner', 'run_one')?.binding.route.modelId).toBe('claude-opus-4-5-20251101');
-    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
-    await vi.waitFor(() => expect(f.continuation.recordTranscript).toHaveBeenCalledWith({ harnessId: CLAUDE_GMAIL_HARNESS_ID,
-      chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000', claim }));
     f.run.observeModel('claude-opus-4-5-20251101'); expect(f.onViolation).not.toHaveBeenCalled();
     f.run.observeModel('claude-sonnet-4-5-20250929'); expect(f.onViolation).toHaveBeenCalledOnce();
-  });
-  it('ends the run when the new session transcript cannot be registered', async () => {
-    const f = await setup('gmail'); f.continuation.recordTranscript.mockRejectedValueOnce(new Error('registry full'));
-    await f.run.admitContinuation({ HOME: f.homePath });
-    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
-    await vi.waitFor(() => expect(f.onViolation).toHaveBeenCalledOnce());
   });
 });
 

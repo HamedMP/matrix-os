@@ -231,6 +231,7 @@ import { CanvasSubscriptionHub } from "./canvas/subscriptions.js";
 import { createIntegrationBridgeRoutes } from "./integrations/bridge-routes.js";
 import { proxyIntegrationRequest } from "./integrations/platform-proxy.js";
 import { createGmailChatRuntime } from "./google-data/runtime/chat-gmail-runtime.js";
+import { createChatGmailContextInspector } from "./google-data/runtime/chat-context-inspector.js";
 import type { PlatformDb } from "./platform-db.js";
 import {
   createHookRunner,
@@ -840,6 +841,7 @@ export async function createGateway(config: GatewayConfig) {
   canvasSubscriptionHub = ownerDatabaseServices?.canvasSubscriptionHub ?? null;
   canvasCleanupTimer = ownerDatabaseServices?.canvasCleanupTimer ?? null;
   chatRepository = ownerDatabaseServices?.chatRepository ?? null;
+  if (chatRepository) gmailChat.bindContexts(createChatGmailContextInspector(chatRepository.kysely));
   if (googlePilot.enabled && (!chatRepository || !ownerDatabaseServices?.googleCopies)) throw new Error('Google pilot unavailable');
   canonicalChatEventStream = ownerDatabaseServices?.chatEventStream ?? null;
   canonicalChatExecutionRoots = ownerDatabaseServices?.chatExecutionRoots ?? null;

@@ -71,8 +71,8 @@ export async function observeClaudeGmailRoute(input: { homePath: string; env: Re
 
 export interface ClaudeGmailContinuation {
   continuationState(ownerId: string, chatId: string, signal: AbortSignal): Promise<"ordinary" | "gmail" | "unavailable">;
+  /** Re-authorizes saved sources without a prompt and registers the chat's transcripts before launch. */
   admitContinuation(input: { ownerId: string; runId: string; signal: AbortSignal }): Promise<GoogleProcessingClaim[]>;
-  recordTranscript(input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }): Promise<void>;
 }
 /** Shown when a later turn would send saved Gmail data to a route that is not approved for it. */
 export const GMAIL_CONTINUATION_DENIED = { code: "capability_mismatch" as const, retryable: false, recoveryActions: ["start_new_chat" as const],
@@ -91,8 +91,8 @@ export function createClaudeGmailRunRoute(options: {
   onViolation(): void;
 }) {
   let env: Record<string, string | undefined> | undefined;
-  let model: string | undefined; let changed = false; let sessionId: string | undefined;
-  let delivered = false; let continuing: GoogleProcessingClaim[] | undefined;
+  let model: string | undefined; let changed = false;
+  let continuing: GoogleProcessingClaim[] | undefined;
   let consent: ReturnType<typeof createChatGmailConsentPrompter> | undefined;
   let unregister: (() => void) | undefined; let closed = false;
   const personal = options.input.owner.type === "personal";
@@ -108,11 +108,11 @@ export function createClaudeGmailRunRoute(options: {
     unregister = options.routes.register({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, runId: options.input.runId,
       instanceId: options.input.selection.instanceId, accessSourceId: route.accessSourceId, identity: route.identity,
       routeLabel: route.routeLabel, requestConsent: consent.requestConsent,
-      transcriptSessionId: () => { delivered = true; return sessionId; },
       reattest: async () => changed ? null : route.identity }, options.lifetime);
     return true;
   }
-  function violation() { changed = true; if (delivered || continuing) options.onViolation(); }
+  // Once a route is registered, Gmail data may reach this run; a later model change ends it.
+  function violation() { changed = true; if (unregister || continuing) options.onViolation(); }
   return {
     /** Before launch. `denied` means the chat holds Gmail data this route may not receive. */
     async admitContinuation(launchEnv: Record<string, string | undefined>): Promise<"allowed" | "denied"> {
@@ -133,20 +133,6 @@ export function createClaudeGmailRunRoute(options: {
     /** Called once the native protocol is qualified, with the exact launch environment. */
     prepare(launchEnv: Record<string, string | undefined>) {
       if (options.routes && options.eligible && personal && !closed && !unregister) env = capture(launchEnv);
-    },
-    /** The native session that receives tool results; a continuing chat registers it before use. */
-    observeSession(value: string) {
-      if (!z.uuid().safeParse(value).success) return;
-      const next = value.toLowerCase();
-      if (next === sessionId) return;
-      sessionId = next;
-      if (continuing && options.continuation) {
-        void Promise.all(continuing.map(claim => options.continuation!.recordTranscript({ harnessId: CLAUDE_GMAIL_HARNESS_ID,
-          chatId: options.input.chatId, sessionId: next, claim }))).catch((error: unknown) => {
-          console.warn("[chat-claude] Gmail transcript retention unavailable", error instanceof Error ? error.name : "UnknownError");
-          options.onViolation();
-        });
-      }
     },
     observeModel(value: string) {
       if (model === undefined) {

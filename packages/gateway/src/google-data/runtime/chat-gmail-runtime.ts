@@ -28,14 +28,15 @@ interface Bound {
   processingEnabled(ownerId: string): boolean;
   /** Harness ids whose native transcripts are registered and purged with Gmail retention. */
   transcriptCoverage: ReadonlySet<string>;
-  recordTranscript(input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }): Promise<void>;
-  inspectContext(ownerId: string, chatId: string, signal: AbortSignal): Promise<GoogleContext | null>;
+  recordTranscript(input: { harnessId: string; chatId: string; claim: GoogleProcessingClaim }): Promise<void>;
 }
+type InspectContext = (ownerId: string, chatId: string, signal: AbortSignal) => Promise<GoogleContext | null>;
 /** Created before the integrations proxy and chat adapters; the Google broker runtime
  * binds collection once it starts. Until then every native Gmail chat call is refused. */
 export function createGmailChatRuntime() {
   const routes = createChatRunRouteRegistry();
   let bound: Bound | undefined;
+  let inspectContext: InspectContext | undefined;
   const gate = createGmailChatProcessingGate({ routes,
     prepareCollection: (...args) => bound ? bound.prepareCollection(...args) : Promise.reject(new GoogleCollectionClientError()),
     eligibleRoutes: async (ownerId, account, signal) => bound ? gmailChatAlternatives(await bound.disclosures(ownerId, account, signal)) : [],
@@ -45,12 +46,13 @@ export function createGmailChatRuntime() {
     routes,
     proxy: { gate, processingEnabled: (ownerId: string) => bound?.processingEnabled(ownerId) ?? false },
     bind(value: Bound) { bound = value; },
-    recordTranscript: (input: Parameters<Bound['recordTranscript']>[0]) => bound ? bound.recordTranscript(input) : Promise.reject(new GoogleCollectionClientError()),
     /** Whether a chat already holds Gmail-derived context. Unknown runtime state is `unavailable`. */
+    /** Installed with the owner chat database, independent of the Google broker runtime. */
+    bindContexts(value: InspectContext) { inspectContext = value; },
     async continuationState(ownerId: string, chatId: string, signal: AbortSignal): Promise<'ordinary' | 'gmail' | 'unavailable'> {
-      if (!bound) return 'unavailable';
+      if (!inspectContext) return 'unavailable';
       try {
-        const context = await bound.inspectContext(ownerId, chatId, signal);
+        const context = await inspectContext(ownerId, chatId, signal);
         if (!context || context.availability === 'deleted' || context.sources.length === 0) return 'ordinary';
         return context.availability === 'available' ? 'gmail' : 'unavailable';
       } catch (error: unknown) {
@@ -63,8 +65,8 @@ export function createGmailChatRuntime() {
     async admitContinuation(input: { ownerId: string; runId: string; signal: AbortSignal }): Promise<GoogleProcessingClaim[]> {
       const found = routes.lookup(input.ownerId, input.runId);
       const harnessId = found?.entry.identity.harnessId;
-      if (!bound || !found || !harnessId || !bound.transcriptCoverage.has(harnessId)) throw new GoogleCollectionClientError('route_not_approved');
-      const context = await bound.inspectContext(input.ownerId, found.binding.chatId, input.signal);
+      if (!bound || !inspectContext || !found || !harnessId || !bound.transcriptCoverage.has(harnessId)) throw new GoogleCollectionClientError('route_not_approved');
+      const context = await inspectContext(input.ownerId, found.binding.chatId, input.signal);
       if (!context || context.availability !== 'available') throw new GoogleCollectionClientError();
       const accounts = [...new Set(context.sources.map(source => {
         if (source.purposeId !== 'mail-assistance' || source.state !== 'active') throw new GoogleCollectionClientError();
@@ -74,6 +76,8 @@ export function createGmailChatRuntime() {
       for (const account of accounts) {
         claims.push(await bound.prepareCollection(found.binding, account, input.signal, async () => false, 'search'));
       }
+      // Registered before launch: any native session this run creates is already covered by purge.
+      for (const claim of claims) await bound.recordTranscript({ harnessId, chatId: found.binding.chatId, claim });
       return claims;
     },
     close() { bound = undefined; routes.close(); },

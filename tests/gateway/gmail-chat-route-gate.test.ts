@@ -20,8 +20,7 @@ function fixture(options: { consentWaitMs?: number; maxRuns?: number } = {}) {
   const reattest = vi.fn<NonNullable<ChatRunRouteInput['reattest']>>(async () => structuredClone(identity));
   const lifetime = new AbortController();
   const register = (runId = 'run_one', overrides: Partial<ChatRunRouteInput> = {}) => routes.register({ ownerId, chatId: 'chat_one', runId,
-    accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent, reattest,
-    transcriptSessionId: () => '823e4567-e89b-42d3-a456-426614174000', ...overrides }, lifetime.signal);
+    accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent, reattest, ...overrides }, lifetime.signal);
   // Stands in for the real collection client: it calls requestConsent only when consent is missing.
   let consentRecorded = false;
   const prepareCollection = vi.fn(async (binding: { runId: string }, _account: string, signal: AbortSignal,
@@ -168,16 +167,17 @@ describe('late-bound Gmail chat runtime', () => {
     const runtime = createGmailChatRuntime();
     const requestConsent = vi.fn(async () => true);
     runtime.routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', accessSourceId: 'owner_claude_profile', identity,
-      routeLabel: 'Claude Code', requestConsent, transcriptSessionId: () => '823e4567-e89b-42d3-a456-426614174000' }, new AbortController().signal);
+      routeLabel: 'Claude Code', requestConsent }, new AbortController().signal);
     const ask = () => runtime.proxy.gate.prepare({ ownerId, runId: 'run_one', googleAccountId: account, actionId: 'search', signal: new AbortController().signal });
     expect(runtime.proxy.processingEnabled(ownerId)).toBe(false);
     expect(await ask()).toMatchObject({ status: 'route_not_eligible', reason: 'retention_unsupported' });
+    runtime.bindContexts(async () => null);
     const prepareCollection = vi.fn(async (binding: { runId: string }) => claim(binding.runId));
     const recordTranscript = vi.fn(async () => undefined);
-    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']), recordTranscript, inspectContext: async () => null });
+    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']), recordTranscript });
     expect(runtime.proxy.processingEnabled(ownerId)).toBe(true);
     expect(await ask()).toMatchObject({ status: 'authorized' });
-    expect(recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one', sessionId: '823e4567-e89b-42d3-a456-426614174000' }));
+    expect(recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one' }));
     runtime.close();
     expect(await ask()).toMatchObject({ status: 'route_not_eligible' });
     expect(gmailChatAlternatives([{ connectionType: 'byo', harnessId: 'scope-runtime:anthropic-messages' }, { connectionType: 'managed' },
@@ -191,14 +191,9 @@ describe('harness transcript retention before release', () => {
     const f = fixture(); f.register();
     expect(await f.prepare()).toMatchObject({ status: 'authorized' });
     expect(f.recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one',
-      sessionId: '823e4567-e89b-42d3-a456-426614174000', claim: expect.objectContaining({ runId: 'run_one' }) }));
+      claim: expect.objectContaining({ runId: 'run_one' }) }));
     f.recordTranscript.mockRejectedValueOnce(new Error('registry full'));
     expect(await f.prepare()).toEqual({ status: 'unavailable' });
-  });
-  it('refuses an external harness whose native session is not known yet', async () => {
-    const f = fixture(); f.register('run_one', { transcriptSessionId: () => undefined });
-    expect(await f.prepare()).toEqual({ status: 'unavailable' });
-    expect(f.recordTranscript).not.toHaveBeenCalled();
   });
 });
 
@@ -209,12 +204,14 @@ describe('Gmail chat continuation admission', () => {
     const prepareCollection = vi.fn(async (binding: { runId: string }, _account: string, _signal: AbortSignal, consent: (n: never, s: AbortSignal) => Promise<unknown>) => {
       expect(await consent({} as never, new AbortController().signal)).toBe(false); return claim(binding.runId);
     });
+    const recordTranscript = vi.fn(async () => undefined);
     value.bind({ prepareCollection: prepareCollection as never, disclosures: async () => [], processingEnabled: () => true, transcriptCoverage: new Set(['claude-code-cli']),
-      recordTranscript: async () => undefined, inspectContext: async () => ({ ownerId, chatId: 'chat_one', revision: 1, retentionDeadline: 'x', availability,
-        sources: sources.map(source => ({ originId: 'o', consentId: 'c', profileId: 'p', profileRevision: 1, expiresAt: 'x', state: 'active' as const, ...source })) }) });
+      recordTranscript });
+    value.bindContexts(async () => ({ ownerId, chatId: 'chat_one', revision: 1, retentionDeadline: 'x', availability,
+        sources: sources.map(source => ({ originId: 'o', consentId: 'c', profileId: 'p', profileRevision: 1, expiresAt: 'x', state: 'active' as const, ...source })) }));
     value.routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Code',
       requestConsent: async () => true }, new AbortController().signal);
-    return { value, prepareCollection };
+    return { value, prepareCollection, recordTranscript };
   }
   const signal = new AbortController().signal;
   it('reports chat state and re-authorizes each saved account without prompting', async () => {
@@ -222,6 +219,11 @@ describe('Gmail chat continuation admission', () => {
     expect(await f.value.continuationState(ownerId, 'chat_one', signal)).toBe('gmail');
     expect(await f.value.admitContinuation({ ownerId, runId: 'run_one', signal })).toHaveLength(1);
     expect(f.prepareCollection).toHaveBeenCalledOnce();
+    expect(f.recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one' }));
+  });
+  it('reports unavailable when the owner chat database is not bound', async () => {
+    const { createGmailChatRuntime } = await import('../../packages/gateway/src/google-data/runtime/chat-gmail-runtime.js');
+    expect(await createGmailChatRuntime().continuationState(ownerId, 'chat_one', signal)).toBe('unavailable');
   });
   it('treats purged context as ordinary and purging context as unavailable', async () => {
     expect(await (await runtime([], 'deleted')).value.continuationState(ownerId, 'chat_one', signal)).toBe('ordinary');

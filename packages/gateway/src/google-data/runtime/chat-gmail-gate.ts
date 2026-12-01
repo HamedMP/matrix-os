@@ -11,7 +11,6 @@ export type GmailChatOutcome =
   | { status: 'unavailable' };
 type PrepareCollection = (binding: GoogleChatRunBinding, googleAccountId: string, signal: AbortSignal,
   requestConsent: GoogleCollectionClientDependencies['requestConsent'], actionId: string) => Promise<GoogleProcessingClaim>;
-const MAX_DECLINED = 16;
 type Settled = { ok: true; claim: GoogleProcessingClaim } | { ok: false; error: unknown };
 
 /** One server-owned entry point for Gmail reads from any chat harness. It never
@@ -28,7 +27,7 @@ export function createGmailChatProcessingGate(options: {
   /** Harness transcripts this runtime can purge. Uncovered harnesses are never eligible. Absent: all covered. */
   retentionCovered?: (harnessId: string | undefined) => boolean;
   /** Registers the harness transcript as a Gmail copy before any data is released. Required for external harnesses. */
-  recordTranscript?: (input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }) => Promise<void>;
+  recordTranscript?: (input: { harnessId: string; chatId: string; claim: GoogleProcessingClaim }) => Promise<void>;
 }) {
   const waitMs = options.consentWaitMs ?? 15_000; // Plus the upstream call, stays inside the ~35 s harness tool deadline.
   const pending = new Map<string, Promise<Settled>>(); // key run+account; bounded by registered runs × accounts, removed on settle
@@ -53,9 +52,8 @@ export function createGmailChatProcessingGate(options: {
           alternatives: await alternatives(input.ownerId, input.googleAccountId.toLowerCase(), input.signal, entry.instanceId) };
       }
       const account = input.googleAccountId.toLowerCase();
-      if (entry.declined.has(account)) return { status: 'consent_declined' };
-      // Bounded per run: a run that has declined many accounts gets no further prompts.
-      if (entry.declined.size >= MAX_DECLINED) return { status: 'consent_declined' };
+      // Bounded per run (see chat-run-routes): at capacity, no further accounts are prompted.
+      if (entry.declined.has(account) || entry.declined.full) return { status: 'consent_declined' };
       const key = `${binding.runId}\0${account}`;
       let job = pending.get(key);
       if (!job) {
@@ -65,8 +63,7 @@ export function createGmailChatProcessingGate(options: {
         job = options.prepareCollection(binding, account, entry.lifetime.signal, requestConsent, input.actionId)
           .then(claim => ({ ok: true as const, claim }), (error: unknown) => ({ ok: false as const, error }))
           .then(settled => {
-            if (!settled.ok && settled.error instanceof GoogleCollectionClientError && settled.error.reason === 'consent_declined'
-              && entry.declined.size < MAX_DECLINED) entry.declined.add(account);
+            if (!settled.ok && settled.error instanceof GoogleCollectionClientError && settled.error.reason === 'consent_declined') entry.declined.add(account);
             return settled;
           })
           .finally(() => { if (pending.get(key) === job) pending.delete(key); });
@@ -80,11 +77,11 @@ export function createGmailChatProcessingGate(options: {
       if (waited === 'waiting') return { status: 'consent_pending' };
       if (waited === 'aborted') return { status: 'unavailable' };
       if (waited.ok) {
-        const harnessId = entry.identity.harnessId; const sessionId = entry.transcriptSessionId?.();
+        const harnessId = entry.identity.harnessId;
         if (harnessId) {
-          // Retention must cover the harness transcript before the first byte of Gmail data reaches it.
-          if (!options.recordTranscript || !sessionId) return { status: 'unavailable' };
-          try { await options.recordTranscript({ harnessId, chatId: binding.chatId, sessionId, claim: waited.claim }); }
+          // Retention must cover the chat's harness transcripts before the first byte of Gmail data reaches them.
+          if (!options.recordTranscript) return { status: 'unavailable' };
+          try { await options.recordTranscript({ harnessId, chatId: binding.chatId, claim: waited.claim }); }
           catch (error: unknown) {
             console.warn('[google-data] Chat transcript retention unavailable', error instanceof Error ? error.name : 'UnknownError');
             return { status: 'unavailable' };

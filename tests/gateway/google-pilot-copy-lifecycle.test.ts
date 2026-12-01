@@ -71,8 +71,11 @@ describe('durable exact-owner pilot copy cleanup', () => {
             const project = join(home, '.claude/projects/-home-matrix-home');
             await mkdir(project, { recursive: true }); await writeFile(join(project, `${session}.jsonl`), '{"gmail":"synthetic"}');
             const f = await fixture(true, home);
+            const state = JSON.stringify({ sessionId: session });
+            await sql `INSERT INTO chat_run_adapter_state(run_id,driver_kind,instance_id,schema_version,state,byte_count)
+                VALUES('run_one','claude_code','claude_code_default',1,${state}::jsonb,${state.length})`.execute(f.repository.kysely);
             const deadline = new Date(Date.now() + 60000).toISOString();
-            await f.history.googleCopies!.provenance.record(claudeTranscriptCopy({ chatId: 'chat_one', sessionId: session,
+            await f.history.googleCopies!.provenance.record(claudeTranscriptCopy({ chatId: 'chat_one',
                 claim: { ownerId: owner.ownerId, googleAccountId: account, consentId: 'consent_one', profileId: 'profile_one', profileRevision: 1,
                     purposeId: 'assistant', collectionExpiresAt: deadline } as never }));
             expect(await lifecycle!.purgeAccount(command)).toMatchObject({ complete: true, pending: 0, unresolved: 0 });

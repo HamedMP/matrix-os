@@ -413,7 +413,6 @@ export async function startBots(options: {
     processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId,
     // Only the pilot copy lifecycle purges harness transcripts; elsewhere external harness routes stay ineligible.
     transcriptCoverage: new Set<string>(pilot.enabled && options.googleCopies ? [CLAUDE_GMAIL_HARNESS_ID] : []),
-    inspectContext: (ownerId, chatId) => googleData.contexts.inspect(ownerId, chatId),
     async recordTranscript(input) {
       if (!pilot.enabled || !options.googleCopies || input.harnessId !== CLAUDE_GMAIL_HARNESS_ID) throw new Error('Transcript retention unavailable');
       await options.googleCopies.provenance.record(claudeTranscriptCopy(input));

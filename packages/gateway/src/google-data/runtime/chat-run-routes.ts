@@ -27,14 +27,12 @@ export interface ChatRunRouteInput {
   routeLabel: string;
   /** Shows the owner consent card in this chat and resolves with the platform approval proof. */
   requestConsent(notice: ChatGmailConsentRequest, signal: AbortSignal): Promise<boolean | { platformApprovalProof: string }>;
-  /** The harness's native session that will hold Gmail data, recorded for retention before release. */
-  transcriptSessionId?: () => string | undefined;
   /** Re-reads current launch facts before each collection; a change denies. */
   reattest?: (signal: AbortSignal) => Promise<GoogleInferenceIdentity | null>;
 }
 export interface ChatRunRouteEntry extends Omit<ChatRunRouteInput, 'identity'> {
   identity: GoogleInferenceIdentity; binding: GoogleChatRunBinding;
-  lifetime: AbortController; declined: Set<string>;
+  lifetime: AbortController; declined: BoundedDeclines;
 }
 const Input = z.object({
   ownerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/),
@@ -43,6 +41,15 @@ const Input = z.object({
   accessSourceId: GoogleRouteAccessSourceIdSchema,
   routeLabel: z.string().min(1).max(160).refine(value => !/[\u0000-\u001f\u007f-\u009f]/.test(value)),
 });
+const MAX_DECLINED_ACCOUNTS = 16;
+/** Accounts the owner declined in one run. Capped; at capacity it refuses new entries and reports
+ * `full`, so the gate stops prompting instead of forgetting an earlier decline. Dropped with the run. */
+interface BoundedDeclines { has(account: string): boolean; add(account: string): void; readonly full: boolean; readonly size: number }
+function boundedDeclines(): BoundedDeclines {
+  const accounts = new Set<string>(); // max MAX_DECLINED_ACCOUNTS; never evicts
+  return { has: account => accounts.has(account), add: account => { if (accounts.size < MAX_DECLINED_ACCOUNTS) accounts.add(account); },
+    get full() { return accounts.size >= MAX_DECLINED_ACCOUNTS; }, get size() { return accounts.size; } };
+}
 const ExternalIdentity = GoogleInferenceIdentitySchema.refine(value => Boolean(value.harnessId) && !value.managed, 'External harness identity required');
 
 /** Per-run attested chat routes for Gmail processing. Bounded (LRU by registration),
@@ -70,7 +77,7 @@ export function createChatRunRouteRegistry(options: { maxRuns?: number } = {}) {
       const binding: GoogleChatRunBinding = { ownerId: parsed.ownerId, chatId: parsed.chatId, runId: parsed.runId,
         runtimeHandle: `runtime_${randomBytes(16).toString('hex')}`, executionGeneration: '1', accessSourceId: parsed.accessSourceId,
         route: { api: identity.api, modelId: identity.modelId } };
-      const entry: ChatRunRouteEntry = { ...input, ...parsed, identity, binding, lifetime, declined: new Set() };
+      const entry: ChatRunRouteEntry = { ...input, ...parsed, identity, binding, lifetime, declined: boundedDeclines() };
       entries.set(parsed.runId, entry);
       const end = () => remove(parsed.runId, entry);
       runLifetime.addEventListener('abort', end, { once: true });
