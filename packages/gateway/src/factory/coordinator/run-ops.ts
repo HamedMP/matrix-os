@@ -109,12 +109,14 @@ export async function note(ctx: CoordinatorContext, run: RunRow, body: string, q
   }
 }
 
-/** Factory automation card move (a registered rule); failures are logged, never fatal. */
-export async function moveCard(ctx: CoordinatorContext, run: RunRow, rule: FactoryMoveRule): Promise<void> {
+/** Factory automation card move (a registered rule); failures are logged, never fatal. False when the write failed. */
+export async function moveCard(ctx: CoordinatorContext, run: RunRow, rule: FactoryMoveRule): Promise<boolean> {
   try {
     await ctx.board.moveCard(run.task_id, rule, factoryActorOf(run.factory_id));
+    return true;
   } catch (error) {
     ctx.log(`card move (${rule}) failed`, error);
+    return false;
   }
 }
 
