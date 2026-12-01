@@ -45,7 +45,11 @@ request and ordinary output budget inside its reviewed 128K provider window.
   Other customers receive the effective model catalog without preference data.
   A runtime must negotiate Bedrock routing evidence before advertising those
   models under the customer default. If no qualifying Bedrock route is ready,
-  current Cloudflare policy and readiness determine availability.
+  current Cloudflare policy and readiness determine availability. When
+  operators publish the global model policy, its configured `bedrock/` models
+  are added to ordinary paid customer runtime policies. New paid runtimes
+  inherit the same list. Explicitly restricted models and the separate free
+  tier model rule stay under their existing model policies.
 - Preference writes use optimistic revision checks and a bounded idempotency
   key, and persist the preference plus its content-free replay/audit event in
   one transaction. Renderers receive only the platform projection; they never

@@ -59,6 +59,21 @@ describe('customer starter policy initialization', () => {
     expect(await policies()).toHaveLength(1);
   });
 
+  it('initializes a new paid customer with the configured, globally enabled Bedrock model', async () => {
+    const bedrock = 'bedrock/openai.gpt-oss-120b-1:0';
+    const opus = 'anthropic/claude-opus-5';
+    await db.executor.updateTable('ai_funded_global_policy').set({
+      allowed_model_ids: JSON.stringify([...models, bedrock, opus]),
+    }).where('policy_id', '=', 'default').execute();
+    await expect(initialize({ ...enabledEnv,
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: 'true', AI_FUNDED_BEDROCK_DEFAULT_ENABLED: 'true',
+      AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS: 'user_dev1,user_dev2,user_dev3,user_dev4',
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: '2026-10-20T18:00:00.000Z',
+      AI_FUNDED_BEDROCK_MODEL_IDS: JSON.stringify([bedrock, opus]),
+    })).resolves.toBe(true);
+    expect(JSON.parse((await policies())[0]!.allowed_model_ids)).toEqual([...models, bedrock]);
+  });
+
   it('creates ordinary policy and permanent five-dollar lifetime entitlement atomically without a promotion campaign', async () => {
     expect(await initialize()).toBe(true);
     expect(await policies()).toEqual([expect.objectContaining({ enabled: true, owner_id: 'owner',

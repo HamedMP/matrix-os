@@ -62,7 +62,7 @@ export async function initializeCustomerFundedStarterPolicy(
     const free = await isFreeMetalRuntime(trx.executor, machineId);
     const models = free
       ? freeRuntimeModelIds(policy.allowedModelIds)
-      : ordinaryCustomerModelIds(policy.allowedModelIds);
+      : ordinaryCustomerModelIds(policy.allowedModelIds, new Date(atMs), env);
     if (models.length === 0) return false;
     const existing = await trx.executor.selectFrom('ai_funded_runtime_policies').selectAll()
       .where('machine_id', '=', machineId).forUpdate().executeTakeFirst();

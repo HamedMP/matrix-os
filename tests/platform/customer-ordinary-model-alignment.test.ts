@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
 import { createAiFundedPolicyRepository } from '../../packages/platform/src/ai-funded-policy-repository.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
@@ -12,7 +12,7 @@ const ordinary = [sonnet, ...MANAGED_WORKERS_AI_MODEL_IDS];
 describe('ordinary model updates reach existing formal customers', () => {
   let db: PlatformDB;
   beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { vi.unstubAllEnvs(); await destroyTestPlatformDb(db); });
   const repo = () => createAiFundedPolicyRepository({ db, credentialHashSecret: 'h'.repeat(32), now: () => new Date(now) });
 
   async function customer(id: string, models = [sonnet, flash]) {
@@ -51,6 +51,24 @@ describe('ordinary model updates reach existing formal customers', () => {
     expect(after.map(row => row.revision)).toEqual([2, 2]);
     expect(JSON.parse(after[0].allowed_model_ids)).toEqual([flash, sonnet, 'typesafe/jev', 'anthropic/claude-opus-5', ...ordinary.filter(x => x !== flash && x !== sonnet)]);
     expect(JSON.parse(after[1].allowed_model_ids)).toEqual(ordinary);
+  });
+
+  it('aligns existing paid runtimes to the configured Bedrock default without granting other specialized models', async () => {
+    const bedrock = 'bedrock/openai.gpt-oss-120b-1:0';
+    const unconfigured = 'bedrock/amazon.nova-pro-v1:0';
+    const opus = 'anthropic/claude-opus-5';
+    for (const [key, value] of Object.entries({
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: 'true', AI_FUNDED_BEDROCK_DEFAULT_ENABLED: 'true',
+      AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS: 'user_dev1,user_dev2,user_dev3,user_dev4',
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: '2026-10-30T14:00:00.000Z',
+      AI_FUNDED_BEDROCK_MODEL_IDS: JSON.stringify([bedrock, opus]),
+    })) vi.stubEnv(key, value);
+    await customer('alice');
+    const before = await limits();
+    await repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true,
+      allowedModelIds: [sonnet, flash, bedrock, unconfigured, opus] });
+    expect(JSON.parse((await policies())[0]!.allowed_model_ids)).toEqual([sonnet, flash, bedrock]);
+    expect(await limits()).toEqual(before);
   });
 
   it('preserves disabled, expired, zero-budget and suspended customer restrictions', async () => {
