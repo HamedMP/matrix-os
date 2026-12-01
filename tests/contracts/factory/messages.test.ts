@@ -56,11 +56,19 @@ describe("relay messages", () => {
       { kind: "review_round", round: 1, findings: 3, blocking: 1, summary: "3 findings" },
       { kind: "reply", body: "On it", replyTo: MSG }, { kind: "ask", questionKind: "approve", prompt: "Open the PR?", options: [] },
       { kind: "finished", result: { summary: "done" } }, { kind: "failed", code: "stalled", retryable: true },
+      { kind: "messages_untyped", messageIds: [MSG] },
     ];
     for (const event of events) {
       const value = { ...(SAMPLE_MESSAGES["stage.event"] as object), event };
       expect(parseFactoryRelayMessage(JSON.stringify(value)).ok).toBe(true);
     }
+  });
+
+  it("bounds the untyped message report to 1-100 valid message ids", () => {
+    const parse = (messageIds: unknown) => parseFactoryRelayMessage(JSON.stringify({ ...(SAMPLE_MESSAGES["stage.event"] as object), event: { kind: "messages_untyped", messageIds } })).ok;
+    expect(parse([])).toBe(false);
+    expect(parse(Array.from({ length: 101 }, () => MSG))).toBe(false);
+    expect(parse(["not an id"])).toBe(false);
   });
 
   it("rejects bodies over 64 KiB serialized, as a string or as an object", () => {
