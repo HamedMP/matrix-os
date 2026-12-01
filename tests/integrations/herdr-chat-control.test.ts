@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { DESKTOP_LINK_APPROVAL_TIMEOUT_MS, DESKTOP_LINK_CLIENT_TIMEOUT_MS } from "@matrix-os/contracts/desktop-link";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +12,67 @@ import { createTerminalInputActivity } from "../../packages/gateway/src/terminal
 import { createIntegrationsMcpServer } from "../../packages/integrations-mcp/src/server.js";
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("lets the selected desktop confirm an attach after the short HTTP deadline", async () => {
+  vi.stubEnv("MATRIX_AGENT_INTEGRATIONS_TOKEN", "a".repeat(64));
+  vi.stubEnv("GATEWAY_URL", "http://127.0.0.1:4000");
+  vi.stubEnv("MATRIX_HERDR_DESKTOP_LINK", "1");
+  const requested = Promise.withResolvers<AbortSignal>();
+  const allow = Promise.withResolvers<void>();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const signal = init.signal!;
+    if (JSON.parse(String(init.body)).action === "read") {
+      requested.resolve(signal);
+      await allow.promise;
+      signal.throwIfAborted();
+    }
+    return Response.json({ result: "selected terminal output" });
+  });
+  const server = createIntegrationsMcpServer({ toolSurface: "chat-herdr", fetcher });
+  const client = new Client({ name: "desktop-approval-deadline", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  vi.useFakeTimers();
+  // Node's AbortSignal.timeout uses an internal timer that fake timers cannot advance.
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Deadline elapsed", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  try {
+    await Promise.all([server.connect(left), client.connect(right)]);
+    const invoke = (name: string, args = {}) => client.callTool({ name, arguments: args });
+    expect((await invoke("terminal_list")).isError).toBeFalsy();
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
+
+    const read = invoke("terminal_read", { lines: 5 });
+    const signal = await requested.promise;
+    await vi.advanceTimersByTimeAsync(DESKTOP_LINK_APPROVAL_TIMEOUT_MS - 5_000);
+    allow.resolve();
+    const result = await read;
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toEqual([expect.objectContaining({
+      text: expect.stringContaining("selected terminal output"),
+    })]);
+    expect(signal.aborted).toBe(false);
+    expect(timeout).toHaveBeenLastCalledWith(DESKTOP_LINK_CLIENT_TIMEOUT_MS);
+
+    expect((await invoke("terminal_send", { text: "next" })).isError).toBeFalsy();
+    expect(timeout).toHaveBeenLastCalledWith(DESKTOP_LINK_CLIENT_TIMEOUT_MS);
+    expect((await invoke("terminal_interrupt")).isError).toBeFalsy();
+    expect(timeout).toHaveBeenLastCalledWith(DESKTOP_LINK_CLIENT_TIMEOUT_MS);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+
+    vi.stubEnv("MATRIX_HERDR_DESKTOP_LINK", "");
+    expect((await invoke("terminal_read")).isError).toBeFalsy();
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
+  } finally {
+    allow.resolve();
+    timeout.mockRestore();
+    vi.useRealTimers();
+    await client.close();
+    await server.close();
+  }
+});
 
 it("exposes only the selected terminal through the real MCP and authenticated Gateway, and stops on revoke", async () => {
   const owner = { type: "personal", ownerId: "user_owner" };
