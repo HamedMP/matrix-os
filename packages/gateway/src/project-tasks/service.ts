@@ -399,8 +399,12 @@ export class ProjectTaskService {
     const { row, changed } = await this.withChat(current, async (trx, chat) => {
       if (!trx || !chat) return this.options.repository.setArchived(context.scope, taskId, archived, caller.actor);
       const result = await this.options.repository.setArchivedInside(trx, context.scope, taskId, archived, caller.actor);
-      await chat.setArchived(context.ownerScope, current.chat_id!, archived);
-      return result;
+      // A restore brings a chat that left the project back into it; otherwise the chat hook
+      // would see a detached chat and archive the task again in this same transaction.
+      await chat.setArchived(context.ownerScope, current.chat_id!, archived, archived ? undefined : current.project_id);
+      // Answer with the row as committed: the chat hook may have written it after us.
+      const settled = await this.options.repository.findByChat(trx, current.owner_id, current.chat_id!);
+      return { row: settled ?? result.row, changed: result.changed };
     });
     const task = await this.task(context, row);
     if (changed) await this.signal("task.updated", context, task);
