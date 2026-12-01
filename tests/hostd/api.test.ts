@@ -7,6 +7,7 @@ import { ChError, type ChClient } from "../../packages/hostd/src/ch-client.js";
 import type { Exec } from "../../packages/hostd/src/exec.js";
 import { createVmLifecycle, LifecycleError, type VmLifecycle } from "../../packages/hostd/src/vm-lifecycle.js";
 import { createVmStore, type VmRecord, type VmStore } from "../../packages/hostd/src/vm-store.js";
+import { createVmSampleCache } from "../../packages/hostd/src/metrics.js";
 
 const TOKEN = "api-token-0123456789abcdef0123456789abcdef";
 const auth = { authorization: `Bearer ${TOKEN}` };
@@ -473,6 +474,37 @@ describe("hostd API", () => {
       runningVms: 1,
       suspendedVms: 1,
     });
+  });
+
+  it("GET /v1/metrics reports host performance and each VM's last sample (spec 2731)", async () => {
+    await store.put(record());
+    await store.put(record({ id: "vm_bbbbbbbbbbbbbbbbbbbbbbbb", machineId: "m2", handle: "bob", state: "running" }));
+    const samples = createVmSampleCache();
+    samples.record("vm_bbbbbbbbbbbbbbbbbbbbbbbb", { actualMiB: 3072, availableMiB: 900, psiSome10: 1.5, sampledAt: "2026-12-01T10:00:00.000Z" });
+    // A sample left over for a VM that is no longer running is never reported.
+    samples.record(record().id, { actualMiB: 1, availableMiB: 1, psiSome10: 0, sampledAt: "2026-12-01T09:00:00.000Z" });
+    const app = api({ metrics: { host: { read: async () => ({ cpuPercent: 42.5, load1: 3.2, memTotalMiB: 262_144 }) }, samples } });
+    const res = await send(app, "GET", "/v1/metrics", { headers: auth });
+    expect(res.status).toBe(200);
+    const json = await res.json() as { host: unknown; vms: Array<Record<string, unknown>>; truncated: boolean };
+    expect(json.host).toEqual({
+      cpuPercent: 42.5, load1: 3.2, memTotalMiB: 262_144, memAvailableMiB: 100_000,
+      poolFreeBytes: 5 * 1024 ** 3, thinPool: { dataPercent: 10, metadataPercent: 5 },
+    });
+    expect(json.truncated).toBe(false);
+    const byId = Object.fromEntries(json.vms.map((vm) => [vm.id, vm]));
+    expect(byId["vm_bbbbbbbbbbbbbbbbbbbbbbbb"]).toEqual({
+      id: "vm_bbbbbbbbbbbbbbbbbbbbbbbb", machineId: "m2", state: "running",
+      actualMiB: 3072, availableMiB: 900, psiSome10: 1.5, sampledAt: "2026-12-01T10:00:00.000Z",
+    });
+    expect(byId[record().id]).toMatchObject({ state: record().state, actualMiB: null, sampledAt: null });
+  });
+
+  it("GET /v1/metrics needs the bearer and is absent on hosts without the metrics wiring", async () => {
+    const samples = createVmSampleCache();
+    const app = api({ metrics: { host: { read: async () => ({ cpuPercent: null, load1: null, memTotalMiB: null }) }, samples } });
+    expect((await send(app, "GET", "/v1/metrics")).status).toBe(401);
+    expect((await send(api(), "GET", "/v1/metrics", { headers: auth })).status).toBe(404);
   });
 
   it("GET /v1/capacity answers thinPool null quickly when the pool read hangs", async () => {

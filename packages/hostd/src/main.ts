@@ -13,6 +13,7 @@ import { createGuestClient, type GuestClient } from "./guest-client.js";
 import { createIngress, type Ingress } from "./ingress.js";
 import { hostVmMemoryBudgetMiB } from "./memory-admission.js";
 import { createMemoryController, readHostAvailableMiB, type MemoryController } from "./memory-controller.js";
+import { createHostMetricsReader, createVmSampleCache } from "./metrics.js";
 import { reconcileVms } from "./reconcile.js";
 import { createVmLifecycle, DEFAULT_LIFECYCLE_CONFIG, type LifecycleConfig, type VmLifecycle } from "./vm-lifecycle.js";
 import { createVmStore, type VmRecord, type VmStore } from "./vm-store.js";
@@ -170,8 +171,10 @@ export async function startHostd(config: HostdConfig, overrides: HostdOverrides 
   const idleSeconds = (record: VmRecord) =>
     Math.max(0, (now() - (ingress.lastRequestAt(record.handle) ?? startedAt)) / 1000);
 
+  const samples = createVmSampleCache();
   const memory = createMemoryController({
     store,
+    samples,
     ch,
     guest,
     resize: (id, targetMiB, automatic) => lifecycle.resize(id, targetMiB, automatic),
@@ -181,7 +184,10 @@ export async function startHostd(config: HostdConfig, overrides: HostdOverrides 
     log,
   });
 
-  const app = createHostApi({ lifecycle, store, pool, hostAvailableMiB, apiToken: config.apiToken, log });
+  const app = createHostApi({
+    lifecycle, store, pool, hostAvailableMiB, apiToken: config.apiToken, log,
+    metrics: { host: createHostMetricsReader({ log }), samples },
+  });
   const api = serve({
     fetch: app.fetch,
     createServer: createHttpsServer,

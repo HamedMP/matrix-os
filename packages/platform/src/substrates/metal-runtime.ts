@@ -9,6 +9,7 @@ import { createMetalVmDeletionDrainer } from './metal-vm-deletions.js';
 import { createLifecycleReader } from './metal-lifecycle-reader.js';
 import { createMetalSleeper, startMetalSleeperWorker, type MetalSleeperDeps, type MetalSleeperWorker } from './metal-sleeper.js';
 import { METAL_MAINTENANCE_LOCK_KEY, METAL_SCHEDULED_WAKE_LOCK_KEY, METAL_SLEEPER_LOCK_KEY, runAsSingleton } from './metal-singleton.js';
+import { createFleetMetricsSampler, startFleetMetricsWorker, sweepFleetRetention } from '../fleet-admin/metrics-sampler.js';
 import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { createFreeTierSleepSwitch } from '../free-tier/switches.js';
 import type { SubstrateRegistry } from './registry.js';
@@ -175,6 +176,14 @@ export function createConfiguredMetalRuntime(input: {
       log,
     })
     : undefined;
+  // Spec 2731: fleet admin performance samples, worker role only.
+  const fleetMetrics = input.backgroundWorkersEnabled
+    ? startFleetMetricsWorker({
+      sampler: createFleetMetricsSampler({ db: input.db, hosts, clientFor }),
+      sweep: () => sweepFleetRetention(input.db, new Date()),
+      singleton: (key, run) => runAsSingleton(input.db, key, run),
+    })
+    : undefined;
   const sleeper = input.backgroundWorkersEnabled && isFreeTierSleepEnabled(input.env)
     ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, log, input.flags, input.onSlept)
     : undefined;
@@ -184,12 +193,14 @@ export function createConfiguredMetalRuntime(input: {
     stop() {
       worker?.stop();
       sleeper?.stop();
+      fleetMetrics?.stop();
     },
     shutdown() {
       return closing ??= (async () => {
         worker?.stop();
         sleeper?.stop();
-        await Promise.all([worker?.drain(), sleeper?.drain(), provisioner.drain()]);
+        fleetMetrics?.stop();
+        await Promise.all([worker?.drain(), sleeper?.drain(), fleetMetrics?.drain(), provisioner.drain()]);
         await dispatcher.close();
       })();
     },

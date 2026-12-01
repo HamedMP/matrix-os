@@ -103,3 +103,33 @@ export const HostdCapacityResponseSchema = z.object({
   suspendedVms: z.int().nonnegative(),
 });
 export type HostdCapacityResponse = z.infer<typeof HostdCapacityResponseSchema>;
+
+/** Spec 2731 (ENG-623): GET /v1/metrics, host performance plus each VM's last memory sample. */
+export const HOSTD_METRICS_MAX_VMS = 512;
+
+const NullableNonNegative = z.number().nonnegative().nullable();
+
+export const HostdMetricsVmSchema = z.object({
+  id: HostdVmIdSchema,
+  machineId: z.string().max(128),
+  state: HostdVmStateSchema,
+  actualMiB: NullableNonNegative,
+  availableMiB: NullableNonNegative,
+  psiSome10: z.number().min(0).max(100).nullable(),
+  sampledAt: z.string().max(64).nullable(),
+});
+export type HostdMetricsVm = z.infer<typeof HostdMetricsVmSchema>;
+
+export const HostdMetricsResponseSchema = z.object({
+  host: z.object({
+    cpuPercent: z.number().min(0).max(100).nullable(),
+    load1: NullableNonNegative,
+    memTotalMiB: NullableNonNegative,
+    memAvailableMiB: NullableNonNegative,
+    poolFreeBytes: z.number().nonnegative(),
+    thinPool: z.object({ dataPercent: PercentSchema, metadataPercent: PercentSchema }).nullable(),
+  }),
+  vms: z.array(HostdMetricsVmSchema).max(HOSTD_METRICS_MAX_VMS),
+  truncated: z.boolean(),
+});
+export type HostdMetricsResponse = z.infer<typeof HostdMetricsResponseSchema>;
