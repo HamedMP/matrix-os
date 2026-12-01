@@ -383,8 +383,16 @@ export class FactoryEngine {
       event: { type: "ship.ready", data: { prNumber: current.pr_number } },
     } : null));
     if (!updated) return;
-    await moveCard(this.ctx, updated, "ship_gate");
+    // Recorded only once the card reached In review: until then an In progress card is our failed move, not a person's rework.
+    if (await moveCard(this.ctx, updated, "ship_gate")) await this.ctx.store.appendRunEvent(run.id, { type: "ship.card_moved", data: {} });
     await note(this.ctx, updated, `Ready to merge?${updated.pr_url ? ` ${updated.pr_url}` : ""}`);
+  }
+
+  /** True once the card was moved to In review after the run's latest ship gate entry. */
+  async shipGateCardMoved(runId: string): Promise<boolean> {
+    const events = await this.ctx.store.listRunEvents(runId);
+    const gate = events.findLast((event) => event.type === "ship.ready")?.seq ?? 0;
+    return events.some((event) => event.type === "ship.card_moved" && event.seq > gate);
   }
 
   /** True when the run is parked at its ship gate. */
