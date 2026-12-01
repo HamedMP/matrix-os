@@ -171,6 +171,24 @@ describe("shared Chat composer parts", () => {
     expect(screen.getAllByRole("option")).toHaveLength(40);
   });
 
+  it("finds and selects a project by its repository name", async () => {
+    const onSelect = vi.fn();
+    const projects = [
+      { slug: "design-kit", name: "Design Kit" },
+      { slug: "release-tools", name: "Release Tools", kind: "github" as const, repository: "example/clockwork" },
+    ];
+    render(<ChatProjectContextPicker context={null} projects={projects}
+      listStatus="ready" onSelect={onSelect} onRemove={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to project" }));
+    const search = await screen.findByRole("searchbox", { name: "Search projects" });
+    fireEvent.change(search, { target: { value: "CLOCKWORK" } });
+    const result = screen.getByRole("option", { name: "Release Tools, GitHub, example/clockwork" });
+    expect(screen.getAllByRole("option")).toEqual([result]);
+    fireEvent.click(result);
+    expect(onSelect).toHaveBeenCalledWith("release-tools");
+  });
+
   it("explains an empty, failed or disconnected project list", async () => {
     const onRetry = vi.fn();
     const props = { context: null, compact: true, triggerLabel: "Choose project for chat", projects: [], onSelect: vi.fn(), onRemove: vi.fn() };
