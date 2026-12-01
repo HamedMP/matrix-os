@@ -67,7 +67,7 @@ export async function patchRunIn(
  */
 export async function orderedStageRuns(ctx: CoordinatorContext, runId: string): Promise<StageRunRow[]> {
   const rows = await ctx.store.listStageRuns(runId);
-  const events = await ctx.store.listRunEvents(runId);
+  const events = await ctx.store.listControlEvents(runId);
   const first = new Map<string, number>();
   for (const event of events) if (event.stage_run_id && !first.has(event.stage_run_id)) first.set(event.stage_run_id, event.seq);
   const at = (row: StageRunRow) => new Date(row.created_at).getTime();
