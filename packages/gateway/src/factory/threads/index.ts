@@ -117,7 +117,7 @@ export function createFactoryConversation(options: FactoryConversationOptions): 
   }
   return {
     threads,
-    respond: createRespondEventHandler(threads),
+    respond: createRespondEventHandler(threads, { db: options.db }),
     chatMode,
     controlTower: createControlTowerMessages({ store: options.store, threads }),
     coordinatorThreads: asCoordinatorThreadsPort(threads),

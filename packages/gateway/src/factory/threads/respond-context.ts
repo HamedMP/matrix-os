@@ -56,7 +56,7 @@ export function toRelayMessage(row: MessageRow): RelayThreadMessage {
 
 /** The newest thread messages, oldest first, as plain text within the 16 KiB digest limit. */
 export async function buildThreadDigest(store: FactoryRepository, thread: ThreadRow): Promise<string> {
-  const afterSeq = Math.max(0, Number(thread.next_seq) - 1 - DIGEST_MESSAGES);
+  const afterSeq = Math.max(0, Number(thread.next_seq) - DIGEST_MESSAGES); // next_seq is the last assigned seq
   const rows = await store.listMessages(thread.id, { afterSeq, limit: DIGEST_MESSAGES });
   const lines = rows.map((row) => digestLine(row));
   // Keep the newest lines when the digest is over budget.

@@ -13,6 +13,7 @@ import {
   type FactoryCommandName, type FactoryRelayMessageOf, type RespondAction, type ThreadChannel,
 } from "@matrix-os/contracts/factory";
 import type { MessageRow, StageRunRow, ThreadRow } from "../store/repository.js";
+import type { FactoryDb } from "../store/schema.js";
 import { notifyAnswered } from "./commands.js";
 import type { FactoryThreads } from "./thread-service.js";
 
@@ -32,7 +33,7 @@ export interface RespondEventHandler {
   handle(message: StageEventMessage): Promise<RespondEventResult>;
 }
 
-export function createRespondEventHandler(threads: FactoryThreads, options: { now?: () => Date } = {}): RespondEventHandler {
+export function createRespondEventHandler(threads: FactoryThreads, options: { db: FactoryDb; now?: () => Date }): RespondEventHandler {
   const { store, log } = threads.internals;
   const now = options.now ?? (() => new Date());
 
@@ -42,10 +43,10 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
     return { author: `employee:${stage.employee_id}`, authorName: employee?.name ?? null };
   }
 
-  /** The step's batch: delivery claims a new batch only after the previous one left `respond_queued`. */
+  /** The step's batch, selected by state (not a history window): delivery claims one only after the previous one settled. */
   async function batchOf(thread: ThreadRow): Promise<MessageRow[]> {
-    const rows = await store.listMessages(thread.id, { afterSeq: Math.max(0, Number(thread.next_seq) - 1 - 200), limit: 200 });
-    return rows.filter((row) => row.agent_delivery === "respond_queued").slice(-BATCH_LIMIT);
+    return options.db.selectFrom("factory_thread_messages").selectAll().where("thread_id", "=", thread.id)
+      .where("agent_delivery", "=", "respond_queued").orderBy("seq").limit(BATCH_LIMIT).execute();
   }
 
   async function applyAction(thread: ThreadRow, batch: MessageRow[], result: { action: RespondAction; answer?: string; questionId?: string }): Promise<void> {
@@ -141,10 +142,7 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { no
   }
 
   return {
-    async owns(stageRunId) {
-      const stage = await store.getStageRun(stageRunId);
-      return stage?.kind === "respond";
-    },
+    owns: async (stageRunId) => (await store.getStageRun(stageRunId))?.kind === "respond",
     async handle(message) {
       const stage = await store.getStageRun(message.stageRunId);
       if (!stage || stage.kind !== "respond" || !stage.thread_id) return { status: 404, code: "not_found" };

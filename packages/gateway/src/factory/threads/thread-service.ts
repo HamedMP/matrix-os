@@ -71,19 +71,11 @@ export interface FactoryThreads {
 }
 
 /** Thrown inside a transaction to roll it back when the message was already stored. */
-class DuplicateMessage extends Error {
-  constructor(readonly existing: MessageRow) {
-    super("duplicate message");
-  }
-}
+class DuplicateMessage extends Error { constructor(readonly existing: MessageRow) { super("duplicate message"); } }
 
-function normalizeOutcome(value: DeliveryState): DeliveryOutcome {
-  return typeof value === "string" ? { state: value } : value;
-}
+const normalizeOutcome = (value: DeliveryState): DeliveryOutcome => (typeof value === "string" ? { state: value } : value);
 
-function isFactoryAuthor(author: string): boolean {
-  return author.startsWith("factory:") || author.startsWith("employee:") || author.startsWith("system:") || author.startsWith("agent:");
-}
+const isFactoryAuthor = (author: string): boolean => ["factory:", "employee:", "system:", "agent:"].some((prefix) => author.startsWith(prefix));
 
 export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThreads {
   const { store } = options;
@@ -116,9 +108,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
     return run ? `factory:${run.factory_id}` : FACTORY_SYSTEM_AUTHOR;
   }
 
-  function retryDelay(attempts: number): number {
-    return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempts));
-  }
+  const retryDelay = (attempts: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempts));
 
   async function attempt(adapter: ThreadChannelAdapter, message: MessageRow, thread: ThreadRow, context: ThreadDeliveryContext, attempts: number): Promise<void> {
     let outcome: DeliveryOutcome;
@@ -353,10 +343,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
   }
 
   /** One flush at a time: a timer tick during a slow flush joins it instead of starting another. */
-  function flush(): Promise<number> {
-    flushing ??= flushOnce().finally(() => { flushing = null; });
-    return flushing;
-  }
+  const flush = (): Promise<number> => (flushing ??= flushOnce().finally(() => { flushing = null; }));
 
   return {
     async openRunThread(run, card) {
@@ -380,9 +367,7 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
       adapters.set(adapter.channel, adapter);
       return { dispose: () => { if (adapters.get(adapter.channel) === adapter) adapters.delete(adapter.channel); } };
     },
-    setCoordinator(next) {
-      coordinator = next;
-    },
+    setCoordinator(next) { coordinator = next; },
     flushDeliveries: flush,
     async idle() {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);

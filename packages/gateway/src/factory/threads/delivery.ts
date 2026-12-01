@@ -290,13 +290,8 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
 
   return {
     deliverPending: (threadId) => serialized(threadId, () => deliver(threadId)),
-    kick(threadId) {
-      void serialized(threadId, () => deliver(threadId)).catch((error: unknown) => log("delivery failed", error));
-    },
-    sweep() {
-      sweeping ??= sweepOnce().finally(() => { sweeping = null; });
-      return sweeping;
-    },
+    kick: (threadId) => { void serialized(threadId, () => deliver(threadId)).catch((error: unknown) => log("delivery failed", error)); },
+    sweep: () => (sweeping ??= sweepOnce().finally(() => { sweeping = null; })),
     start(intervalMs = 30_000) {
       if (timer) return;
       stopped = false;

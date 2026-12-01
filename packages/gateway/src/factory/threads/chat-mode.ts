@@ -152,13 +152,16 @@ export function createFactoryChatMode(options: FactoryChatModeOptions): FactoryC
     const binding = await bindingForChat(input.chatId);
     if (!binding) return { routed: false };
     const author = await options.membership.resolve(binding.projectId, { kind: "matrix", userId: input.userId });
-    const result = await threads.receiveMessage({
-      threadId: binding.threadId, channel: "chat", sourceId: input.clientRequestId, author: author.author, authorName: author.authorName,
-      member: author.member, body: input.text,
+    // The request id is scoped to the caller and chat, as normal chat admission scopes it.
+    const sourceId = `chat:${createHash("sha256").update(JSON.stringify([input.userId, input.chatId, input.clientRequestId])).digest("hex").slice(0, 48)}`;
+    const received = await threads.receiveMessage({
+      threadId: binding.threadId, channel: "chat", sourceId, author: author.author, authorName: author.authorName, member: author.member, body: input.text,
     });
+    // A duplicate stored on another thread (the chat was re-bound to a new run) was not received here.
+    const result: ReceiveMessageResult = received.ok && received.message.thread_id !== binding.threadId ? { ok: false, code: "not_found" } : received;
     let chatMessage: string | null = null;
     // Also on a duplicate: the chat write is idempotent (derived id), so a retry repairs a write that failed after the thread stored the message.
-    if (result.ok && result.message.thread_id === binding.threadId) {
+    if (result.ok) {
       const id = chatMessageId(`${input.chatId}:${result.message.id}`);
       const written = await writeChatMessage({
         id, chatId: input.chatId, role: "user", purpose: "discussion", actorId: chatActor(input.userId), text: input.text,
