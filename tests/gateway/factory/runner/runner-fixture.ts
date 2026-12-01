@@ -40,6 +40,8 @@ export interface RunnerFixture {
   store: FactoryRepository;
   liveTabs: Map<string, { ref: TerminalRef; status: FactoryTabStatus }>;
   setAgent(agent: FakeAgent): void;
+  /** Runs inside the next tab start, before the tab exists (shutdown-during-start races). */
+  beforeStart: (() => Promise<void>) | null;
   dispatch(message: FactoryRelayMessage): Promise<{ status: number; body?: unknown }>;
   events(stageRunId: string): Array<FactoryRelayMessageOf<"stage.event">["event"]>;
   restart(overrides?: Partial<FactoryRunnerOptions>): Promise<FactoryRunner>;
@@ -64,6 +66,7 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
   let runner!: FactoryRunner;
   const terminal: FactoryTerminalPort = {
     async start(input) {
+      const hook = fixture.beforeStart; fixture.beforeStart = null; await hook?.();
       starts.push({ ...input, templateText: await readFile(join(remote.home, "agents", "templates", `${input.template}.md`), "utf8") });
       const ref = { workspaceId: "w_main", tabId: `t_${starts.length}` };
       const stageRunId = input.labels.factory_stage_run!;
@@ -128,7 +131,8 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
   });
   runner = build();
   let unregister = relay.register("ada", createFactoryDeliverDispatcher({ role: "runner", handlers: runner.handlers() }));
-  return {
+  const fixture = {
+    beforeStart: null as (() => Promise<void>) | null,
     get runner() { return runner; },
     coordinatorEvents, starts, sent, github, remote, store, liveTabs,
     setAgent(next) { agent = next; },
@@ -147,6 +151,7 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
       await remote.destroy();
     },
   } as RunnerFixture;
+  return fixture;
 }
 export function dispatchMessage(overrides: Partial<FactoryRelayMessageOf<"stage.dispatch">> = {}): FactoryRelayMessageOf<"stage.dispatch"> {
   return {
