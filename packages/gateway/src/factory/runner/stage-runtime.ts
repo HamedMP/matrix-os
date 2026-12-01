@@ -94,6 +94,7 @@ export interface AgentStageDeps {
   onStarted: (ref: TerminalRef) => Promise<boolean>;
   now?: () => Date;
   monitorOptions?: { pollMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number };
+  closing?: () => boolean; // a tab that opens during shutdown is handed to the next start, never watched here
   log?: (message: string) => void;
 }
 
@@ -154,6 +155,7 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
   });
   monitor.onIdle(() => { if (queue.pending() > 0) void queue.drain(); });
   deps.active.set({ stageRunId: input.stageRunId, token: input.token, stageDir: input.stageDir, output: input.output, ref, monitor, queue });
+  if (deps.closing?.()) monitor.stop(); // close() ran before this watch existed, so it could not stop it
 
   const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness, reported });
   // One sample at a time: the baseline moves only after its delta is queued (then saved for a reattach).
