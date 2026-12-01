@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { LifecycleError, type ThinPoolUsage, type VmLifecycle } from "./vm-lifecycle.js";
 import { VM_ID_PATTERN, type VmRecord, type VmStore } from "./vm-store.js";
+import { MAX_METRICS_VMS, type HostMetrics, type VmSampleCache } from "./metrics.js";
 
 // The authenticated host API the platform calls (TLS port 8443). Every route
 // checks the bearer before anything else, mutating routes cap the body at
@@ -34,6 +35,8 @@ export interface HostApiDeps {
   apiToken: string;
   // Bound on each capacity probe; defaults to CAPACITY_TIMEOUT_MS.
   capacityTimeoutMs?: number;
+  // Spec 2731: GET /v1/metrics answers only when both are wired.
+  metrics?: { host: { read(signal: AbortSignal): Promise<HostMetrics> }; samples: Pick<VmSampleCache, "get"> };
   log?: (event: string, fields: Record<string, unknown>) => void;
 }
 
@@ -278,6 +281,41 @@ export function createHostApi(deps: HostApiDeps): Hono {
       thinPool,
       runningVms: records.filter((r) => r.state === "running").length,
       suspendedVms: records.filter((r) => r.state === "suspended").length,
+    });
+  });
+
+  // Spec 2731 (ENG-623): host and per-VM performance for the platform's fleet
+  // sampler. Read-only, same bearer, bounded like capacity. Per-VM values come
+  // from the memory controller's last sample; a VM not sampled yet reports null.
+  app.get("/v1/metrics", async (c) => {
+    if (deps.metrics === undefined) return fail(c, "not_found");
+    const probeMs = deps.capacityTimeoutMs ?? CAPACITY_TIMEOUT_MS;
+    const [host, memoryAvailableMiB, poolFreeBytes, records, thinPool] = await Promise.all([
+      deps.metrics.host.read(AbortSignal.timeout(probeMs)),
+      deps.hostAvailableMiB(AbortSignal.timeout(probeMs)).catch((error: unknown) => {
+        log("api.metrics_memory_failed", { error: error instanceof Error ? error.name : String(error) });
+        return null;
+      }),
+      deps.pool.freeBytes(),
+      store.list(),
+      thinPoolWithin(probeMs),
+    ]);
+    const samples = deps.metrics.samples;
+    return c.json({
+      host: { ...host, memAvailableMiB: memoryAvailableMiB, poolFreeBytes, thinPool },
+      vms: records.slice(0, MAX_METRICS_VMS).map((r) => {
+        const sample = r.state === "running" ? samples.get(r.id) : null;
+        return {
+          id: r.id,
+          machineId: r.machineId,
+          state: r.state,
+          actualMiB: sample?.actualMiB ?? null,
+          availableMiB: sample?.availableMiB ?? null,
+          psiSome10: sample?.psiSome10 ?? null,
+          sampledAt: sample?.sampledAt ?? null,
+        };
+      }),
+      truncated: records.length > MAX_METRICS_VMS,
     });
   });
 

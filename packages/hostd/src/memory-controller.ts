@@ -4,6 +4,7 @@ import type { ChClient } from "./ch-client.js";
 import type { GuestClient } from "./guest-client.js";
 import type { VmRecord, VmStore, VmTier } from "./vm-store.js";
 import { LifecycleError, type AutomaticResize } from "./vm-lifecycle.js";
+import type { VmSampleCache } from "./metrics.js";
 
 // Memory controller: every interval, samples each running VM (guest agent
 // stats plus Cloud Hypervisor's actual memory size) and hotplugs or unplugs
@@ -75,6 +76,9 @@ export interface MemoryControllerDeps {
   // resize can never race a suspend or a restore.
   resize: (id: string, targetMiB: number, automatic: AutomaticResize) => Promise<void>;
   hostAvailableMiB?: (signal: AbortSignal) => Promise<number>;
+  // Keeps each running VM's last sample for GET /v1/metrics (spec 2731).
+  samples?: VmSampleCache;
+  now?: () => number;
   // Seconds since the owner last interacted with the VM (wired in H5/P6).
   idleSeconds?: (record: VmRecord) => number | Promise<number>;
   log?: (event: string, fields: Record<string, unknown>) => void;
@@ -102,6 +106,7 @@ export function createMemoryController(deps: MemoryControllerDeps): MemoryContro
   const opTimeoutMs = deps.opTimeoutMs ?? 3_000;
   const hostAvailable = deps.hostAvailableMiB ?? ((signal: AbortSignal) => readHostAvailableMiB(signal));
   const idleSeconds = deps.idleSeconds ?? (() => 0);
+  const now = deps.now ?? Date.now;
   const log = deps.log ?? ((event, fields) => console.error(JSON.stringify({ event, ...fields })));
   const stopper = new AbortController();
   let loop: Promise<void> | null = null;
@@ -129,6 +134,9 @@ export function createMemoryController(deps: MemoryControllerDeps): MemoryContro
       if (info.state !== "Running") return;
       const stats = await deps.guest(record.id).stats(opSignal());
       const actualMiB = Math.floor(info.memoryActualBytes / MIB);
+      deps.samples?.record(record.id, {
+        actualMiB, availableMiB: stats.availableMiB, psiSome10: stats.psiSome10, sampledAt: new Date(now()).toISOString(),
+      });
       const idleSeconds = await readIdle(record);
       const current = await deps.store.get(record.id);
       if (current?.state !== "running") return;
@@ -169,6 +177,7 @@ export function createMemoryController(deps: MemoryControllerDeps): MemoryContro
       log("memory.list_failed", errorFields(error));
       return;
     }
+    deps.samples?.retain(new Set(records.map((r) => r.id)));
     if (records.length === 0) return;
     const budget = { mib: 0 };
     try {

@@ -99,6 +99,11 @@ export class MetalHostsRepositoryError extends Error {
 export interface MetalHostsRepository {
   /** Hosts that may admit new VMs, ordered by name. */
   listActive(): Promise<MetalHost[]>;
+  /**
+   * Hosts whose VMs may still be running (`active` or `draining`), ordered by
+   * name. For metrics only; placement must keep using listActive (spec 2731).
+   */
+  listSampleable(): Promise<MetalHost[]>;
   /** The host, or null when no host has this id. Database failures throw. */
   get(id: string): Promise<MetalHost | null>;
   /** Inserts the host, or updates every field of the host with the same id. */
@@ -160,6 +165,19 @@ export function createMetalHostsRepository(db: Kysely<PlatformDatabase>): MetalH
       try {
         rows = await db.selectFrom('metal_hosts').selectAll()
           .where('status', '=', 'active')
+          .orderBy('name')
+          .execute();
+      } catch (error: unknown) {
+        throw toRepositoryError(error);
+      }
+      return rows.map(mapRow);
+    },
+
+    async listSampleable() {
+      let rows: Selectable<MetalHostsTable>[];
+      try {
+        rows = await db.selectFrom('metal_hosts').selectAll()
+          .where('status', 'in', ['active', 'draining'])
           .orderBy('name')
           .execute();
       } catch (error: unknown) {
