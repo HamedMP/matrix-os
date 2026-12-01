@@ -150,6 +150,25 @@ describe("factory usage", () => {
       expect(sent).toEqual([2000]);
     });
 
+    // Fault: a history rebuild that briefly hid records lowered the baseline, so restored records were charged twice.
+    it("never lowers the baseline when a history rebuild briefly hides records", async () => {
+      const all = [event("a", "2026-11-29T10:00:30Z"), event("b", "2026-11-29T10:01:30Z")];
+      let rows = all;
+      const meter = createStageUsageMeter({ ...opts, source: { between: async () => rows } });
+      const sent: { tokens: number; usd: number }[] = [];
+      const report = async (delta: { inputTokens: number; costUsd: number }) => { sent.push({ tokens: delta.inputTokens, usd: delta.costUsd }); };
+      await meter.sample(new Date("2026-11-29T10:02:00Z"), report);
+      rows = all.slice(0, 1);
+      expect((await meter.sample(new Date("2026-11-29T10:03:00Z"), report)).delta).toBeNull();
+      rows = all;
+      expect((await meter.sample(new Date("2026-11-29T10:04:00Z"), report)).delta).toBeNull();
+      expect(sent.map((s) => s.tokens)).toEqual([2000]);
+      rows = [...all, event("c", "2026-11-29T10:04:30Z")];
+      const last = await meter.sample(new Date("2026-11-29T10:05:00Z"), report);
+      expect(last.delta?.inputTokens).toBe(1000);
+      expect(last.total.inputTokens).toBe(3000);
+      expect(sent.reduce((sum, s) => sum + s.usd, 0)).toBeCloseTo(last.total.costUsd, 6);
+    });
     it("a reattached stage starts from the saved baseline and does not report earlier usage again", async () => {
       const dir = await mkdtemp(join(tmpdir(), "factory-usage-"));
       try {
