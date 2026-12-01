@@ -7,7 +7,10 @@
  * - otherwise the author's email (from the payload, else fetched with the
  *   installation token) must name exactly one current member of the owner's
  *   Clerk organizations.
- * Every failure resolves to null: an unknown author is "anyone else".
+ * An author no lookup can place resolves to null ("anyone else"). A lookup that
+ * failed (Linear, token or directory unavailable) throws `LinearActorLookupError`
+ * instead, so the forwarder keeps the event pending for recovery rather than
+ * forwarding a member as a non-member.
  */
 import type { LinearAgentApi } from "./api.js";
 import type { FactoryLinearRepository, LinearInstallationRow } from "./repository.js";
@@ -19,6 +22,14 @@ export const LINEAR_EMAIL_CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_MATCHES = 8;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
+/** The author could not be looked up now; not the same as "not a member". */
+export class LinearActorLookupError extends Error {
+  constructor() {
+    super("Linear author lookup unavailable");
+    this.name = "LinearActorLookupError";
+  }
+}
+
 export interface LinearActorDirectory {
   /** The owner's primary Matrix (Clerk) email, lower-cased, or null. */
   ownerEmail(ownerId: string): Promise<string | null>;
@@ -27,6 +38,7 @@ export interface LinearActorDirectory {
 }
 
 export interface LinearActorResolver {
+  /** Throws `LinearActorLookupError` when a lookup failed, so the caller retries instead of treating the author as unknown. */
   resolve(installation: LinearInstallationRow, author: NormalizedLinearAuthor | null): Promise<string | null>;
   /** The owner's own Linear user id, looked up by the owner's email at install; null when not found. */
   ownerLinearUser(input: { ownerId: string; accessToken: string }): Promise<string | null>;
@@ -81,8 +93,8 @@ export function createLinearActorResolver(options: {
         }
         return await options.directory.memberForEmail({ ownerId, email });
       } catch (error) {
-        log(`author lookup failed; forwarding as a non-member: ${error instanceof Error ? error.name : "UnknownError"}`);
-        return null;
+        log(`author lookup failed; keeping the event for a retry: ${error instanceof Error ? error.name : "UnknownError"}`);
+        throw new LinearActorLookupError();
       }
     },
     async ownerLinearUser({ ownerId, accessToken }) {
