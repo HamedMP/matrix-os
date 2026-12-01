@@ -8,6 +8,7 @@ import {
   type CanonicalChatRun,
   type CanonicalOwnerScope,
 } from "@matrix-os/contracts";
+import { desktopLinkDevicePrefix } from "@matrix-os/contracts/desktop-link";
 import { isHerdrChatTerminalRef, isTerminalControlCommand } from "@matrix-os/contracts/herdr-terminals";
 import { isManagedTerminalRef, type ManagedTerminalTurnAuthority } from "@matrix-os/contracts/managed-terminal-control";
 import { MATRIX_MCP_LAUNCHER, type MatrixMcpCapabilityIssuer } from "./matrix-mcp-launch.js";
@@ -134,6 +135,7 @@ export function createCodexMcpRunScope(
           gatewayPort: options.gatewayPort,
           launcher: MATRIX_MCP_LAUNCHER,
           ...(discoveryOnly ? { discoveryOnly: true } : {}),
+          ...(desktopLinkDevicePrefix(selected?.ref.workspaceId) ? { desktopLink: true } : {}),
         });
       } catch (error: unknown) {
         capability.revoke();
