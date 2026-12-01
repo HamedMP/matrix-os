@@ -5,10 +5,8 @@ import {
 
 let fx: CoordinatorFixture;
 afterEach(async () => { await fx.destroy(); });
-
 const FINDINGS = { findings: [{ title: "Missing test" }, { title: "Unchecked error" }, { title: "Rename" }], blocking: 3 };
 const PR = { kind: "pr_opened" as const, prNumber: 3770, prUrl: "https://github.com/HamedMP/matrix-os/pull/3770", branch: "factory/run-x", headSha: "a".repeat(40) };
-
 async function startCard(taskId = "task_engine") {
   await fx.card(taskId);
   await fx.coordinator.tick();
@@ -16,7 +14,6 @@ async function startCard(taskId = "task_engine") {
   if (!run) throw new Error("run not started");
   return run;
 }
-
 describe("stage engine", () => {
   beforeEach(async () => {
     fx = await createCoordinatorFixture();
@@ -33,13 +30,11 @@ describe("stage engine", () => {
     await fx.emit(implement.stageRunId, { kind: "finished", result: IMPLEMENT_DONE });
     const review1 = lastDispatch(fx);
     expect(review1).toMatchObject({ stageKind: "review", slot: "rex", options: { reviewRound: 1, maxRounds: 3 }, prNumber: 3770 });
-
     await fx.complete(review1.stageRunId, FINDINGS);
     const fix = lastDispatch(fx);
     expect(fix).toMatchObject({ stageKind: "implement", stageId: "review", role: { id: "engineer" } });
     expect(["ada", "lin"]).toContain(fix.slot);
     expect(fix.prior).toMatchObject({ kind: "review_findings", findings: FINDINGS });
-
     await fx.complete(fix.stageRunId, IMPLEMENT_DONE);
     const review2 = lastDispatch(fx);
     expect(review2).toMatchObject({ stageKind: "review", options: { reviewRound: 2 } });
@@ -108,12 +103,10 @@ describe("stage engine", () => {
     await fx.complete(lastDispatch(fx).stageRunId, REVIEW_CLEAN);
     await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
     expect((await fx.store.getRun(run.id))?.status).toBe("waiting_ci");
-
     fx.github.prs.set(3770, { state: "open", mergedAt: null, checks: "failure", checksSummary: "lint failed" });
     await fx.coordinator.onPrEvent({ repo: "HamedMP/matrix-os", prNumber: 3770, action: "checks_completed" });
     const fix = lastDispatch(fx);
     expect(fix).toMatchObject({ stageKind: "implement", prior: { kind: "checks_failed", source: "ci", summary: "lint failed" } });
-
     await fx.complete(fix.stageRunId, IMPLEMENT_DONE);
     await fx.complete(lastDispatch(fx).stageRunId, REVIEW_CLEAN);
     await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
@@ -138,7 +131,6 @@ describe("stage engine", () => {
     fx.clock.now = new Date(fx.clock.now.getTime() + ms);
     await fx.coordinator.tick();
   };
-
   // Fault detected: an employee that was asleep or restarting lost the stage at once instead of being retried.
   it("retries an unreachable computer after 30 s, 2 min and 10 min, then on another employee once", async () => {
     fx.relay.reply = (slot) => (slot === "ada" ? { status: 503 } : { status: 202 });
@@ -245,7 +237,6 @@ describe("stage engine", () => {
     fx.clock.now = new Date(fx.clock.now.getTime() + 3 * 24 * 3_600_000);
     await fx.coordinator.tick();
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", current_stage: "ship" });
-
     await fx.coordinator.requestRework(run.id, { reason: "message", messages: [] });
     await fx.emit(lastDispatch(fx).stageRunId, { kind: "started", terminalRef: null });
     fx.clock.now = new Date(fx.clock.now.getTime() + 351 * 60_000);
@@ -316,7 +307,6 @@ describe("ship gate rework", () => {
     await fx.complete(lastDispatch(fx).stageRunId, REVIEW_CLEAN);
     await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
     expect(await fx.store.getRun(run.id)).toMatchObject({ status: "waiting_human", current_stage: "ship" });
-
     await fx.coordinator.requestRework(run.id, {
       reason: "pr_comment", messages: [{ authorName: "Nima", body: "Please rename useToggle to useSettingsToggle", channel: "github" }],
     });
@@ -356,7 +346,6 @@ describe("unverified harnesses in local test mode", () => {
       id, name: slot, runtimeSlot: slot, local, accessSource: "own_login", status: "ready", roles: [{ roleId, roleVersion: role.version }],
     });
   }
-
   async function threadBodies(runId: string) {
     const thread = (await fx.store.threadForRun(runId))!;
     return (await fx.store.listMessages(thread.id, { limit: 200 })).map((message) => message.body);

@@ -23,7 +23,6 @@ export const PROJECT_ID = "proj_demo";
 export const SCOPE = { ownerId: OWNER_ID, projectId: PROJECT_ID };
 const SHIPPED = join(import.meta.dirname, "../../../../home/agents/roles");
 const TEMPLATE = join(import.meta.dirname, "../../../../home/agents/factories/_template.yaml");
-
 export interface RecordingRelay extends FactoryRelay {
   sent: Array<{ slot: string; message: FactoryRelayMessage }>;
   /** Override the reply per send; default 202. */
@@ -180,7 +179,6 @@ export async function createCoordinatorFixture(options: { yaml?: (template: stri
   };
   return fixture;
 }
-
 /** The newest dispatch, failing loudly when there is none. */
 export function lastDispatch(fx: CoordinatorFixture) {
   const all = fx.relay.dispatches();
@@ -188,7 +186,6 @@ export function lastDispatch(fx: CoordinatorFixture) {
   if (!last) throw new Error("no dispatch sent");
   return last;
 }
-
 export const IMPLEMENT_DONE = { commits: 2, summary: "Implemented" };
 export const REVIEW_CLEAN = { findings: [], blocking: 0 };
 export const CHECKS_PASSED = { passed: true, exitCode: 0, outputTail: "ok" };
