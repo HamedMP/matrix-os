@@ -318,22 +318,29 @@ export class ProjectTaskService {
       return { row: existing, created: false };
     }
     const { title, ...fields } = input;
+    // This request's own task id: when an overlapping request with the same id commits first,
+    // the chat create returns its chat, and the committed record names its task, not this one.
+    const taskId = `task_${randomUUID()}`;
     const chat = await this.options.chats!.create(caller.ownerScope, {
       clientRequestId, title, projectId: context.project.id,
-      ticket: { ...fields, status: fields.status ?? "backlog", actor: caller.actor, operation: { clientRequestId, payloadHash: hash } },
+      ticket: { ...fields, status: fields.status ?? "backlog", actor: caller.actor, operation: { clientRequestId, payloadHash: hash, taskId } },
     });
+    // Recheck the committed record: a different payload under the same id is refused here too.
+    await repository.findCreate(context.scope, clientRequestId, hash);
     const row = await repository.findByChat(repository.db, context.scope.ownerId, chat.id);
     if (!row || row.project_id !== context.scope.projectId) throw new ProjectTaskError("board_unavailable");
-    return { row, created: recorded === null };
+    return { row, created: row.id === taskId };
   }
 
   /** Board writes that change the chat too run in one transaction with it; others are board-only. */
   private async withChat<T>(row: TaskRow, run: (trx: ProjectTaskTrx | null, chat: TaskChatTransaction | null) => Promise<T>): Promise<T> {
     if (!row.chat_id || !this.options.chats) return run(null, null);
     try {
-      // Chat row first, then the task: the order chat-side writes take, so paired writes never deadlock.
+      // Chat, then board, then task: the order chat-side writes take (the chat hook locks the
+      // board before the task), and board-only writes take board then task, so none deadlock.
       return await this.options.chats.transaction(async (tx) => {
         await tx.lock({ type: "user", id: row.owner_id }, row.chat_id!);
+        await this.options.repository.lockBoardInside(tx.board, { ownerId: row.owner_id, projectId: row.project_id });
         return run(tx.board, tx);
       });
     } catch (error: unknown) {
