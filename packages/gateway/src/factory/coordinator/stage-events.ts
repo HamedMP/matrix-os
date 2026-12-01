@@ -6,7 +6,7 @@
  * the runner's resend applies it again. Side effects (advance, failure rules,
  * thread posts, budgets) run after commit; a crash between commit and side
  * effect is repaired by the reconcile, which advances a run whose latest
- * stage finished.
+ * stage finished and reposts an open question its thread never got.
  */
 import {
   ACTIVE_STAGE_RUN_STATUSES, FactoryError, RespondResultSchema, factoryErrorBody,
@@ -14,6 +14,7 @@ import {
 } from "@matrix-os/contracts/factory";
 import type { FactoryRelayResult } from "../relay/types.js";
 import type { FactoryRepository, QuestionRow, RunRow, StageRunPatch, StageRunRow } from "../store/repository.js";
+import { postQuestion } from "./answers.js";
 import { publishRun, publishStage, type CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { isActiveRun, note, patchRunIn } from "./run-ops.js";
@@ -78,12 +79,9 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         return { question: null, run: null };
       case "pr_opened": {
         if (!row.run_id) return { question: null, run: null };
-        const run = await patchRunIn(store, row.run_id, (current) => ({
-          patch: {
-            branch: event.branch, prNumber: event.prNumber, prUrl: event.prUrl, prState: "open",
-            ...(current.pr_opened_at ? {} : { prOpenedAt: ctx.now() }),
-          },
-        }));
+        const run = await patchRunIn(store, row.run_id, (current) => ({ patch: {
+          branch: event.branch, prNumber: event.prNumber, prUrl: event.prUrl, prState: "open", ...(current.pr_opened_at ? {} : { prOpenedAt: ctx.now() }),
+        } }));
         return { question: null, run };
       }
       case "ask": {
@@ -96,9 +94,14 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         } : null));
         return { question, run };
       }
-      case "messages_untyped": // Accepted but never typed before the stage ended: the delivery sweep sends them again.
-        await store.setAgentDelivery(event.messageIds, ["typed"], "pending");
+      case "messages_untyped": { // Accepted but never typed before the stage ended: the delivery sweep sends them again.
+        // Only this stage's own thread: a runner never requeues another conversation's messages.
+        const threadId = row.thread_id ?? (row.run_id ? (await store.threadForRun(row.run_id))?.id : undefined);
+        const own = [];
+        for (const id of event.messageIds) if (threadId && (await store.getMessage(id))?.thread_id === threadId) own.push(id);
+        await store.setAgentDelivery(own, ["typed"], "pending");
         return { question: null, run: null };
+      }
       default:
         return { question: null, run: null };
     }
@@ -140,22 +143,14 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         return;
       case "reply":
         if (!threadId) return;
-        await ctx.threads.postFactoryMessage(threadId, event.body, {
-          author: `employee:${row.employee_id ?? "unknown"}`, authorName: employee?.name ?? null, sourceId: `stage:${row.id}:${message.seq}`,
-          replyToMessageId: event.replyTo,
-        });
+        await ctx.threads.postFactoryMessage(threadId, event.body, { author: `employee:${row.employee_id ?? "unknown"}`, authorName: employee?.name ?? null,
+          sourceId: `stage:${row.id}:${message.seq}`, replyToMessageId: event.replyTo });
         return;
       case "ask": {
         const question = recorded.question;
         if (!run || !question) return;
         ctx.events.publish({ event: { type: "question.updated", runId: run.id, questionId: question.id, at: ctx.now().toISOString() }, projectId: run.project_id });
-        if (threadId) {
-          await ctx.threads.postFactoryMessage(threadId, event.prompt, {
-            author: `employee:${row.employee_id ?? "unknown"}`, authorName: employee?.name ?? null, questionId: question.id,
-            sourceId: `stage:${row.id}:${message.seq}`,
-          });
-        }
-        return;
+        return postQuestion(ctx, run, question, row); // a failed post is reposted by the reconcile tick
       }
       case "finished":
         if (!changed) return;
@@ -164,11 +159,8 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         return;
       case "failed":
         if (!changed) return;
-        if (row.kind === "respond") {
-          if (run) await note(ctx, run, "The employee could not answer right now; the message is kept in the thread.");
-          return;
-        }
-        await engine.onStageFailed(row, event.code, event.retryable);
+        if (row.kind !== "respond") await engine.onStageFailed(row, event.code, event.retryable);
+        else if (run) await note(ctx, run, "The employee could not answer right now; the message is kept in the thread.");
         return;
       default:
         return;
@@ -181,11 +173,7 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
       ctx.log("respond step returned an invalid result");
       return;
     }
-    if (threadId) {
-      await ctx.threads.postFactoryMessage(threadId, parsed.data.reply, {
-        author: `employee:${row.employee_id ?? "unknown"}`, authorName: employeeName, sourceId: `respond:${row.id}`,
-      });
-    }
+    if (threadId) await ctx.threads.postFactoryMessage(threadId, parsed.data.reply, { author: `employee:${row.employee_id ?? "unknown"}`, authorName: employeeName, sourceId: `respond:${row.id}` });
     if (parsed.data.action !== "none") ctx.log(`respond action ${parsed.data.action} not applied: no conversation is bound`);
   }
 

@@ -69,12 +69,15 @@ export function createRepositoryBoardPort(options: {
       const board = await repository.getBoard({ ownerId, projectId: result.project.id });
       return { projectId: result.project.id, taskKey: board?.task_key ?? "TASK" };
     },
-    async listAssignedCards(projectId, assignees) {
-      if (assignees.length === 0) return [];
+    async listAssignedCards(projectId, assignees, employeeRoles = []) {
+      if (assignees.length === 0 && employeeRoles.length === 0) return [];
+      // Employees match by role inside the query: no capped employee list can hide a newer employee's cards.
+      const byRole = employeeRoles.length === 0 ? sql<boolean>`false` : sql<boolean>`assignee IN (SELECT 'employee:' || r.employee_id
+        FROM factory_employee_roles r JOIN factory_employees e ON e.id = r.employee_id WHERE e.retired_at IS NULL AND r.role_id IN (${sql.join([...employeeRoles])}))`;
       const rows = await db.selectFrom("project_tasks").selectAll()
         .where("owner_id", "=", ownerId).where("project_id", "=", projectId)
         .where("deleted_at", "is", null).where("archived_at", "is", null)
-        .where("assignee", "in", [...assignees])
+        .where(sql<boolean>`(${assignees.length === 0 ? sql`false` : sql`assignee IN (${sql.join([...assignees])})`} OR ${byRole})`)
         // Filter and order before the cap, so finished cards never hide newer or more urgent claimable ones.
         .where("status", "in", [...CLAIMABLE_CARD_STATUSES])
         .orderBy(sql`CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`)

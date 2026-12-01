@@ -7,17 +7,39 @@
  * message id it already queued).
  */
 import { FACTORY_LIMITS, FactoryError, type ThreadChannel } from "@matrix-os/contracts/factory";
-import type { QuestionRow, RunRow } from "../store/repository.js";
+import type { QuestionRow, RunRow, StageRunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { prLimitsAnswered } from "./pr-limits.js";
 import { publishRun, publishStage } from "./context.js";
-import { orderedStageRuns, patchRunIn } from "./run-ops.js";
+import { note, orderedStageRuns, patchRunIn, threadIdFor } from "./run-ops.js";
 import { truncateBytes } from "./threads-port.js";
 
 /** A stable message id per question, so redeliveries are deduped by the runner. */
 export function answerMessageId(questionId: string): `msg_${string}` {
   return `msg_ans_${questionId.replace(/^q_/, "").slice(0, 56)}`;
+}
+
+/** One thread source id per question, so a repost after a failed post never duplicates it. */
+export const questionSourceId = (questionId: string): string => `question:${questionId}`;
+
+/** Post a question to the run's thread: a waiting stage's `ask` as its employee, a PR-limits approval as the factory. */
+export async function postQuestion(ctx: CoordinatorContext, run: RunRow, question: QuestionRow, stage?: StageRunRow): Promise<void> {
+  const sourceId = questionSourceId(question.id);
+  if (stage?.status !== "waiting_human") return note(ctx, run, question.prompt, question.id, { sourceId });
+  const threadId = stage.thread_id ?? (await threadIdFor(ctx, run));
+  const employee = stage.employee_id ? await ctx.store.getEmployee(stage.employee_id) : undefined;
+  if (threadId) await ctx.threads.postFactoryMessage(threadId, question.prompt, { author: `employee:${stage.employee_id ?? "unknown"}`, authorName: employee?.name ?? null, questionId: question.id, sourceId });
+}
+
+/** Reconcile tick: the open question row is the durable record, so one whose thread post failed is posted again. */
+export async function repostQuestions(ctx: CoordinatorContext, run: RunRow): Promise<void> {
+  if (run.status !== "waiting_human") return;
+  for (const question of await ctx.store.listQuestions(run.id, { openOnly: true })) {
+    if (await ctx.store.findMessageBySource("control_tower", questionSourceId(question.id))) continue;
+    const stage = question.stage_run_id ? await ctx.store.getStageRun(question.stage_run_id) : undefined;
+    if (stage?.status === "waiting_human" || (question.kind === "approve" && stage?.status === "finished")) await postQuestion(ctx, run, question, stage);
+  }
 }
 
 /** Statuses that mean the delivery may succeed later (timeouts, a sleeping or restarting computer). */

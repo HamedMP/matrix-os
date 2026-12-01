@@ -10,7 +10,8 @@ import type { ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow, StageRunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { isActiveRun, loadDefinition, note, patchRun } from "./run-ops.js";
+import { postQuestion } from "./answers.js";
+import { isActiveRun, loadDefinition, patchRun } from "./run-ops.js";
 
 export const PR_LIMITS_APPROVED_EVENT = "pr_limits.approved";
 
@@ -45,7 +46,7 @@ export async function parkForPrLimits(ctx: CoordinatorContext, engine: FactoryEn
       id: ctx.newId("q"), runId: run.id, stageRunId: stageRun.id, kind: "approve",
       prompt: "This change is over the factory's PR limits. Approve to open the PR anyway, or ask for a smaller change.", options: ["Approve", "Make it smaller"],
     });
-    await note(ctx, run, question.prompt, question.id);
+    await postQuestion(ctx, run, question, stageRun);
   }
 }
 

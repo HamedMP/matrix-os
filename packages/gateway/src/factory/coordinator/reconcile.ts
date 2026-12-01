@@ -7,7 +7,7 @@
  * Ticks never overlap; timers are cleared on stop.
  */
 import type { RunRow } from "../store/repository.js";
-import { redeliverAnswers } from "./answers.js";
+import { redeliverAnswers, repostQuestions } from "./answers.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { factoryErrorCopy } from "@matrix-os/contracts/factory";
@@ -82,6 +82,7 @@ export function createFactoryReconciler(deps: ReconcilerDeps) {
           const current = await ctx.store.getRun(run.id);
           if (!current || !isActiveRun(current)) return;
           if (await engine.checkBudgets(current.id)) return;
+          await repostQuestions(ctx, current);
           await redeliverAnswers(ctx, engine, current);
           await repairIdleRun(ctx, engine, current, REPAIR_GRACE_MS);
         });
