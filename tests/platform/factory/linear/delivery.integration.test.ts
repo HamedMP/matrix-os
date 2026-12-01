@@ -12,6 +12,7 @@ import {
   registerPlatformFactoryLinear, type FactoryLinearDatabase, type LinearAgentApi, type LinearEventMessage, type PlatformFactoryLinear,
   type RelayToMain,
 } from "../../../../packages/platform/src/factory/linear/index.js";
+import type { LinearActorDirectory } from "../../../../packages/platform/src/factory/linear/actors.js";
 import { recoverLinearEvents, sealLinearEvent } from "../../../../packages/platform/src/factory/linear/outbox.js";
 import { LINEAR_DELIVERY_LEASE_MS } from "../../../../packages/platform/src/factory/linear/repository.js";
 import { parseLinearWebhook } from "../../../../packages/platform/src/factory/linear/webhook.js";
@@ -37,9 +38,11 @@ const api: LinearAgentApi = {
   async userIdForEmail() { return null; },
 };
 
-async function instance(options: { relayToMain?: RelayToMain; sleep?: (ms: number) => Promise<void>; env?: NodeJS.ProcessEnv; api?: LinearAgentApi } = {}) {
+async function instance(options: {
+  relayToMain?: RelayToMain; sleep?: (ms: number) => Promise<void>; env?: NodeJS.ProcessEnv; api?: LinearAgentApi; directory?: LinearActorDirectory;
+} = {}) {
   const linear = await registerPlatformFactoryLinear({
-    db, api: options.api ?? api, startCleanup: false, env: options.env ?? {},
+    db, api: options.api ?? api, startCleanup: false, env: options.env ?? {}, directory: options.directory,
     config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: "lin_wh_secret_0123456789abcdef", tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
     now: () => new Date(clock),
     sleep: options.sleep ?? (async (ms) => { clock += ms; }),
@@ -146,6 +149,29 @@ describe("Linear delivery recovery guards", () => {
     await linear.idle();
     const rows = await db.selectFrom("factory_linear_event_receipts").select("encrypted_event").execute();
     expect(rows).toEqual([{ encrypted_event: expect.any(String) }, { encrypted_event: expect.any(String) }]);
+  });
+
+  it("keeps the event pending when the author lookup fails, instead of forwarding a member as a non-member", async () => {
+    const directory: LinearActorDirectory = {
+      ownerEmail: async () => "hamed@example.com",
+      memberForEmail: async ({ email }) => (email === "nima@example.com" ? "user_nima" : null),
+    };
+    const author = { id: "c1d2e3f4-4444-4a5b-8c9d-0e1f2a3b4c5d", name: "Nima", displayName: "nima", email: null };
+    const payload = sessionCreated(clock);
+    payload.agentSession = { ...payload.agentSession, creator: author };
+    const lookupDown: LinearAgentApi = { ...api, async userEmail() { throw new Error("linear down"); } };
+    const failing = await instance({ api: lookupDown, directory });
+    expect((await webhook(failing, payload)).status).toBe(200);
+    await failing.idle();
+    expect(relayed).toEqual([]);
+    const pending = await db.selectFrom("factory_linear_event_receipts").select("encrypted_event").executeTakeFirstOrThrow();
+    expect(pending.encrypted_event).toEqual(expect.any(String));
+    // Once Linear answers again, recovery forwards the event with the member it names.
+    const healthy = await instance({ api: { ...api, async userEmail() { return "nima@example.com"; } }, directory });
+    clock += LINEAR_DELIVERY_LEASE_MS + 1;
+    expect(await healthy.recoverPending()).toBe(1);
+    await healthy.idle();
+    expect(relayed.map((message) => [message.kind, message.payload.actorId])).toEqual([["session.created", "user_nima"]]);
   });
 
   it("never recovers an event to a different owner who installed the workspace since", async () => {
