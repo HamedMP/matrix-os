@@ -83,6 +83,34 @@ it.each([["approve", "Approved"], ["approve_for_session", "Approved"], ["decline
   expect(screen.queryByText("Allow once")).toBeNull();
 });
 
+it("shows immediate feedback and blocks additional decisions until a slow submission is accepted", async () => {
+  let accept!: (response: Response) => void;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+  const view = { ...approval, allowedDecisions: [...approval.allowedDecisions] };
+  const { rerender } = render(<CanonicalApprovalMessage {...props} approval={view} />);
+  const approve = () => screen.getByRole("button", { name: "Allow once" });
+  const decline = () => screen.getByRole("button", { name: "Not now" });
+
+  fireEvent.press(approve());
+
+  expect(screen.getByText("Submitting decision…")).toBeTruthy();
+  expect(screen.queryByText("Needs your approval")).toBeNull();
+  expect(approve().props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+  expect(decline().props.accessibilityState).toMatchObject({ busy: false, disabled: true });
+  fireEvent.press(approve());
+  fireEvent.press(decline());
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("Approved")).toBeNull();
+
+  await act(async () => accept({ ok: true,
+    json: async () => ({ approvalId: approval.approvalId, decision: "approve", submission: "accepted" }) } as Response));
+  expect(screen.queryByText("Submitting decision…")).toBeNull();
+  expect(screen.getByText("Decision submitted. Waiting for confirmation.")).toBeTruthy();
+
+  rerender(<CanonicalApprovalMessage {...props} approval={{ ...view, pending: false, decision: "approve" }} />);
+  expect(screen.getByText("Approved")).toBeTruthy();
+});
+
 it("keeps an accepted submission neutral until the recorded decision arrives", async () => {
   jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ approvalId: "approval_test", decision: "approve", submission: "accepted" }) } as Response);
   render(<CanonicalApprovalMessage {...props} approval={{ ...approval, allowedDecisions: [...approval.allowedDecisions] }} />);
@@ -91,12 +119,22 @@ it("keeps an accepted submission neutral until the recorded decision arrives", a
   expect(screen.queryByText("Approved")).toBeNull();
 });
 
-it("keeps failed submissions recoverable and never displays a raw server error", async () => {
-  jest.spyOn(global, "fetch").mockRejectedValue(new Error("private upstream token"));
+it("restores approval actions after a failed submission and retries with the same request ID", async () => {
+  const fetchMock = jest.spyOn(global, "fetch").mockRejectedValueOnce(new Error("private upstream token"))
+    .mockResolvedValueOnce({ ok: true,
+      json: async () => ({ approvalId: approval.approvalId, decision: "cancel", submission: "accepted" }) } as Response);
   render(<CanonicalApprovalMessage {...props} approval={{ ...approval, allowedDecisions: [...approval.allowedDecisions] }} />);
-  fireEvent.press(screen.getByText("Cancel request"));
-  await waitFor(() => expect(screen.getByText("Could not submit approval. Try again.")).toBeTruthy());
+  const cancel = () => screen.getByRole("button", { name: "Cancel request" });
+  fireEvent.press(cancel());
+  await screen.findByText("Could not submit approval. Try again.");
   expect(screen.queryByText("private upstream token")).toBeNull();
+  expect(screen.queryByText("Submitting decision…")).toBeNull();
+  expect(cancel().props.accessibilityState).toMatchObject({ busy: false, disabled: false });
+
+  fireEvent.press(cancel());
+  await screen.findByText("Decision submitted. Waiting for confirmation.");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(fetchMock.mock.calls[0]?.[1]?.body);
 });
 
 it("recovers authoritative browser access without a recorded grant activity", async () => {
@@ -115,6 +153,8 @@ it("checks saved browser access after an uncertain native decision", async () =>
   render(<CanonicalApprovalMessage {...props} approval={{ ...approval, actionDigest: "a".repeat(64), allowedDecisions: [...approval.allowedDecisions], browserApproval: { kind: "shared_chrome", leaseEpoch: "178ca19d-9760-4e67-a221-62bedf393b90", challengeRevision: 0, scopeVersion: 1, expiresAt: new Date(Date.now()+60_000).toISOString() } }} />);
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   fireEvent.press(screen.getByText("Allow in this Chat"));
+  expect(screen.getByRole("button", { name: "Allow in this Chat" }).props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+  expect(screen.getByRole("button", { name: "Allow once" }).props.accessibilityState).toMatchObject({ busy: false, disabled: true });
   await screen.findByText("Undo");
   expect(screen.getByText("Could not submit approval. Try again.")).toBeTruthy();
 });
@@ -221,6 +261,7 @@ it.each(["modern", "expo-native", "native-minimal"])("loads and decides the exac
   expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("GET");
   expect(screen.queryByText("Approve for session")).toBeNull();
   fireEvent.press(await screen.findByText("Allow once"));
+  expect(screen.getByText("Submitting decision…")).toBeTruthy();
   await screen.findByText("This operation was allowed");
   expect(screen.queryByText("Needs your approval")).toBeNull();
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;

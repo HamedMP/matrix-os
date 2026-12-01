@@ -31,7 +31,7 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
   const { getToken } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   // The decision being sent, so its own button shows the spinner.
-  const [sending, setSending] = useState<CanonicalChatApprovalDecision | null>(null);
+  const [sending, setSending] = useState<CanonicalChatApprovalDecision | BrowserPermissionChoice | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [undo] = useState(createBrowserGrantUndoTracker);
@@ -72,10 +72,11 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
     const current = scope.current;
     inFlight.current = true;
     setSubmitting(true);
-    setSending(decision);
+    const action = browserChoice ?? decision;
+    setSending(action);
     setError(null);
     try {
-      const clientRequestId = requestIds.current[browserChoice ?? decision] ??= canonicalChatRequestId();
+      const clientRequestId = requestIds.current[action] ??= canonicalChatRequestId();
       const body = browserChoice ? browserPermissionRequest(approval, browserChoice, clientRequestId) : CanonicalSubmitChatApprovalRequestSchema.parse({ decision, clientRequestId,
         ...(approval.actionDigest !== undefined ? { actionDigest: approval.actionDigest } : {}) });
       await fetchAuthenticatedJson({
@@ -104,7 +105,7 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
     : approval.allowedDecisions.map(decision => ({ key: decision, label: labels[decision], canonical: decision, browserChoice: undefined }));
   const actions: ApprovalAction[] = choices.filter(choice => approval.allowedDecisions.includes(choice.canonical)).map(choice => ({
     key: choice.key, label: choice.label, primary: choice.canonical === "approve",
-    loading: submitting && sending === choice.canonical, disabled: submitting,
+    loading: sending === choice.key, disabled: submitting && sending !== choice.key,
     onPress: () => void submit(choice.canonical, choice.browserChoice),
   }));
   const expired = approval.reason === "expired" || tool?.kind === "expired" || (approval.pending && !pending);
@@ -119,7 +120,7 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
   } : undefined;
   return <ApprovalRequestCard title={tool?.kind === "waiting" || tool?.kind === "expired" ? tool.title : approval.title}
     summary={summary} details={details} waiting={pending} label={expired ? "Request expired" : undefined}
-    outcome={outcome} actions={actions} submitted={pending && submitted} error={error}>
+    outcome={outcome} actions={actions} submitting={sending !== null} submitted={pending && submitted} error={error}>
     {approval.browserApproval ? <>
     {grant?.state === "active" && !approval.browserGrant ? <Text style={styles.text}>Browser access is saved for this Chat</Text> : null}
     {grant?.state === "active" ? <Button label="Undo" variant="outline" fullWidth disabled={submitting} onPress={() => void (async () => {
