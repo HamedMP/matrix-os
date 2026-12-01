@@ -1046,9 +1046,10 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       if (input.lifecycle === "archived" && activeChatIdRef.current === id) await newChat();
       return updated;
     },
-    delete: async (id: string, requestId: string) => {
+    delete: async (...args: Parameters<typeof client.delete>) => {
+      const [id] = args;
       if (!isCurrent()) throw new Error("ChatAuthorityChanged");
-      const result = await client.delete(id, requestId);
+      const result = await client.delete(...args);
       if (!isCurrent()) throw new Error("ChatAuthorityChanged");
       setRecords(current => current.filter(row => row.chat.id !== id));
       return result;

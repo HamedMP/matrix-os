@@ -4,6 +4,7 @@ import {
   FUNDED_AI_AUDIENCE,
   FUNDED_AI_SCOPE,
   FundedAiGlobalPolicySchema,
+  FundedAiOperatorGlobalPolicyUpdateRequestSchema,
   IsoTimestampSchema,
   isManagedWorkersAiModel,
   type FundedAiGlobalPolicy,
@@ -33,11 +34,9 @@ const IdentitySchema = z.object({
   machineId: z.string().min(1).max(160),
   runtimeSlot: z.string().min(1).max(80),
 }).strict();
-const GlobalPolicyUpdateSchema = z.object({
-  expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
-  enabled: z.boolean(),
+const GlobalPolicyUpdateSchema = FundedAiOperatorGlobalPolicyUpdateRequestSchema.extend({
   allowedModelIds: ModelIdsSchema,
-}).strict();
+});
 const RuntimePolicyUpdateSchema = z.object({
   identity: IdentitySchema,
   expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
@@ -116,6 +115,7 @@ export function createAiFundedPolicyRepository(options: AiFundedPolicyRepository
       .selectAll().where("policy_id", "=", "default").executeTakeFirstOrThrow();
     return FundedAiGlobalPolicySchema.parse({
       enabled: row.enabled,
+      defaultUpstream: row.default_upstream,
       revision: row.revision,
       allowedModelIds: parseModels(row.allowed_model_ids),
       updatedAt: row.updated_at,
@@ -156,11 +156,9 @@ export function createAiFundedPolicyRepository(options: AiFundedPolicyRepository
     };
   }
 
-  async function updateGlobalPolicy(input: {
-    expectedRevision: number;
-    enabled: boolean;
-    allowedModelIds: string[];
-  }): Promise<FundedAiGlobalPolicy> {
+  async function updateGlobalPolicy(
+    input: z.input<typeof GlobalPolicyUpdateSchema>,
+  ): Promise<FundedAiGlobalPolicy> {
     const parsed = GlobalPolicyUpdateSchema.parse(input);
     const allowedModelIds = parsed.allowedModelIds;
     const updatedAt = now().toISOString();
@@ -168,17 +166,31 @@ export function createAiFundedPolicyRepository(options: AiFundedPolicyRepository
     return options.db.transaction(async trx => {
       await sql`set local statement_timeout = '5000ms'`.execute(trx.executor);
       await sql`set local lock_timeout = '1000ms'`.execute(trx.executor);
+      const previous = parsed.defaultUpstream
+        ? await trx.executor.selectFrom("ai_funded_global_policy").select("default_upstream")
+          .where("policy_id", "=", "default").where("revision", "=", parsed.expectedRevision)
+          .forUpdate().executeTakeFirst()
+        : undefined;
+      if (parsed.defaultUpstream && !previous) throw new AiFundedPolicyError("revision_conflict");
       const row = await trx.executor.updateTable("ai_funded_global_policy").set({
         enabled: parsed.enabled,
+        ...(parsed.defaultUpstream ? { default_upstream: parsed.defaultUpstream } : {}),
         allowed_model_ids: JSON.stringify(allowedModelIds),
         revision: parsed.expectedRevision + 1,
         updated_at: updatedAt,
       }).where("policy_id", "=", "default").where("revision", "=", parsed.expectedRevision)
         .returningAll().executeTakeFirst();
       if (!row) throw new AiFundedPolicyError("revision_conflict");
-      await alignCustomerOrdinaryModels(trx, allowedModelIds, updatedAt);
+      if (previous && previous.default_upstream !== row.default_upstream) {
+        await trx.executor.insertInto("ai_funded_global_upstream_audit").values({
+          revision: row.revision, previous_upstream: previous.default_upstream,
+          selected_upstream: row.default_upstream, created_at: updatedAt,
+        }).execute();
+      }
+      await alignCustomerOrdinaryModels(trx, allowedModelIds, row.default_upstream, updatedAt);
       return FundedAiGlobalPolicySchema.parse({
         enabled: row.enabled,
+        defaultUpstream: row.default_upstream,
         revision: row.revision,
         allowedModelIds,
         updatedAt: row.updated_at,

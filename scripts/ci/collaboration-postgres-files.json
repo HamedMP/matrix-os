@@ -1,4 +1,5 @@
 [
+  "tests/gateway/chat-archive-delete-postgres.test.ts",
   "tests/gateway/chat-attribution-postgres.test.ts",
   "tests/gateway/chat-mobile-read-state.test.ts",
   "tests/gateway/chat-native-scheduled-postgres.test.ts",

@@ -75,6 +75,9 @@ export function sitePage(site: SiteRecord, preview: { image?: string } = {}): st
     const reference = site.id;
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}">${previewTags(site, preview.image)}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
 const frame=document.querySelector('iframe');let inFlight=false;${pageDataHandler(site)}
+const frameBase=frame.getAttribute('src');
+const forwardHash=()=>{const hash=location.hash;if(hash.length>128||/^#access=/i.test(hash))return;const next=frameBase+(hash.length>1?hash:'');if(frame.getAttribute('src')!==next)frame.setAttribute('src',next)};
+forwardHash();addEventListener('hashchange',forwardHash);
 window.addEventListener('message',async(event)=>{
  if(event.source!==frame.contentWindow||event.origin!=='null'||event.ports.length!==1)return;
  const port=event.ports[0];const payload=event.data;${site.accessMode === 'public' ? `

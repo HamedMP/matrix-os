@@ -104,10 +104,10 @@ export function resolveBotRoute(snapshot: AiProviderSnapshotV3, now = Date.now()
       if (resolved) return resolved;
     }
     if (entry.id === "matrix_included" || entry.id === MATRIX_BEDROCK_SOURCE_ID) {
-      for (const modelId of snapshot.upstreamPreference?.effectiveBedrockModelIds ?? []) {
-        const canonicalId = modelId.replace(/^anthropic\//, "");
-        if (!isEffectiveBedrockModel(snapshot, entry.id, canonicalId)) continue;
-        const resolved = routeFor(snapshot, entry, canonicalId, now);
+      const source = snapshot.accessSources.find(candidate => candidate.id === entry.id);
+      for (const modelId of source?.eligibleModelIds ?? []) {
+        if (!isEffectiveBedrockModel(snapshot, entry.id, modelId)) continue;
+        const resolved = routeFor(snapshot, entry, modelId, now);
         if (resolved) return resolved;
       }
     }

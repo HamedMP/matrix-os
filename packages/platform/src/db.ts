@@ -18,7 +18,7 @@ import { runPlatformStartupMigrations } from './database/run-migrations.js';
 import { parseStringArray } from './database/json.js';
 import { mapUserMachine, type UserMachineProvisioningClass } from './database/user-machine-records.js';
 import { z } from 'zod/v4';
-import type { SubstrateKind } from '@matrix-os/contracts';
+import type { FundedAiUpstreamPreferenceValue, SubstrateKind } from '@matrix-os/contracts';
 import type {
   BillingEntitlementPlanSlug,
   BillingEntitlementSource,
@@ -120,10 +120,18 @@ export interface UserMachinesTable {
 
 export interface AiFundedGlobalPolicyTable {
   policy_id: string;
+  default_upstream: Generated<FundedAiUpstreamPreferenceValue>;
   enabled: boolean;
   allowed_model_ids: string;
   revision: number;
   updated_at: string;
+}
+
+export interface AiFundedGlobalUpstreamAuditTable {
+  revision: number;
+  previous_upstream: FundedAiUpstreamPreferenceValue;
+  selected_upstream: FundedAiUpstreamPreferenceValue;
+  created_at: string;
 }
 
 export interface AiFundedUpstreamPreferencesTable {
@@ -899,6 +907,7 @@ export interface PlatformDatabase {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
+  ai_funded_global_upstream_audit: AiFundedGlobalUpstreamAuditTable;
   ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;
   ai_funded_upstream_preference_audit: AiFundedUpstreamPreferenceAuditTable;
   ai_funded_runtime_policies: AiFundedRuntimePoliciesTable;

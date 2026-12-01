@@ -49,6 +49,8 @@ export interface TranscriptMessage {
   notice?: TranscriptNotice;
   id: string;
   role: "user" | "assistant" | "tool" | "system";
+  /** The prompt's identity across the local send and the computer's transcript. */
+  turnRequestId?: string;
   text: string;
   /** The photos and files sent with the message. Left out when there are none. */
   attachments?: TranscriptAttachment[];
@@ -169,6 +171,7 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
   if (!detail) return [];
   detail = { ...detail, messages: canonicalAssistantOutputMessages(detail.messages) };
   const runsById = new Map(detail.runs.map((run) => [run.id, run]));
+  const promptRequestIds = new Map(detail.turns.map((turn) => [turn.inputMessageId, turn.clientRequestId]));
   const ordered = [...detail.messages].sort((left, right) => left.seq - right.seq);
 
   // Activities are run-level, but a run can produce more than one assistant
@@ -213,8 +216,10 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
     const isRunsLastAssistantMessage = message.runId !== undefined
       && lastAssistantSeqByRun.get(message.runId) === message.seq;
     const attachments = messageAttachments(message);
+    const turnRequestId = message.role === "user" ? promptRequestIds.get(message.id) : undefined;
     return {
       id: message.id,
+      ...(turnRequestId ? { turnRequestId } : {}),
       ...(scheduledMessage ? { scheduledMessage } : {}),
       ...(receipt ? {routineReceipt:receipt} : {}),
       role: message.role,
@@ -323,6 +328,7 @@ export function optimisticTranscriptMessage(optimistic: OptimisticUserMessage): 
   return {
     id: optimistic.id,
     role: "user",
+    turnRequestId: optimistic.turnRequestId,
     text: optimistic.text,
     ...(attachments.length > 0 ? { attachments } : {}),
     toolCalls: [],

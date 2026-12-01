@@ -12,9 +12,56 @@ beforeEach(() => {
 afterEach(cleanup);
 const archived = { chat: { id: "chat_archive", title: "Archived design", lifecycle: "archived", revision: 3, archivedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, projectId: "project_alpha" };
 function client() {
-  return { list: vi.fn(async (): Promise<{ items: typeof archived[]; nextCursor?: string }> => ({ items: [archived] })), search: vi.fn(async () => ({ items: [archived] })),
+  return { list: vi.fn(async (_input?: { cursor?: string }): Promise<{ items: typeof archived[]; nextCursor?: string }> => ({ items: [archived] })), search: vi.fn(async () => ({ items: [archived] })),
     updateLifecycle: vi.fn(async (_id: string, _input: { baseRevision: number; lifecycle: "active" | "archived" }) => ({ ...archived, chat: { ...archived.chat, revision: 4, lifecycle: "active" } })), delete: vi.fn(async (_id: string, _requestId: string) => ({})) };
 }
+
+it.each([false, true])("clears stale selection and deletion confirmation after an external restore (dialog open: %s)", async openDialog => {
+  const api = client();
+  const view = render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={0}/>);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Archived design" }));
+  if (openDialog) fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Delete", exact: true }));
+  api.list.mockResolvedValue({ items: [] });
+  view.rerender(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={1}/>);
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Delete archived chats?" })).toBeNull();
+  expect(api.delete).not.toHaveBeenCalled();
+});
+
+it("names the deletion targets and submits the confirmed archive revision", async () => {
+  const api = client();
+  render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
+  expect(within(screen.getByRole("dialog")).getByText("Archived design")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/), 3));
+});
+
+it("retains a failed second-page selection for retry after the caller refreshes the archive list", async () => {
+  const rows = Array.from({ length: 52 }, (_, index) => ({ ...archived, chat: { ...archived.chat, id: `chat_${index}`, title: `Archive ${index}` } }));
+  const api = client();
+  api.list.mockImplementation(async input => input?.cursor ? { items: rows.slice(50) } : { items: rows.slice(0, 50), nextCursor: "second" });
+  api.updateLifecycle.mockImplementation(async id => {
+    if (id === "chat_51" && api.updateLifecycle.mock.calls.filter(([chatId]) => chatId === id).length === 1) throw new Error("offline");
+    return { ...archived, chat: { ...archived.chat, id, revision: 4, lifecycle: "active" } };
+  });
+  function Page() {
+    const [version, changed] = React.useReducer(value => value + 1, 0);
+    return <ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={[]} refreshVersion={version} onChanged={changed}/>;
+  }
+  render(<Page/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Archive 50" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Archive 51" }));
+  fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Restore", exact: true }));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(3));
+  expect(screen.getByRole("toolbar").textContent).toContain("1 selected");
+  fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Restore", exact: true }));
+  await waitFor(() => expect(api.updateLifecycle.mock.calls.filter(([id]) => id === "chat_51")).toHaveLength(2));
+  expect(api.updateLifecycle.mock.calls.filter(([id]) => id === "chat_50")).toHaveLength(1);
+});
 
 it("selects archives on the full page, clears with Escape and leaves a failed restore selected for retry", async () => {
   const api = client();
@@ -46,7 +93,7 @@ it("searches message history and requires an explicit permanent-delete confirmat
   fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
   expect(api.delete).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
-  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/)));
+  await waitFor(() => expect(api.delete).toHaveBeenCalledWith("chat_archive", expect.stringMatching(/^req_/), 3));
   await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
 });
 

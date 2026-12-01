@@ -242,8 +242,8 @@ describe("WorkRail", () => {
     await screen.findByRole("button", { name: "Chat with Research bot" });
     const orderedLabels = [...screen.getByRole("navigation").querySelectorAll("button")]
       .map(button => button.getAttribute("aria-label") ?? button.textContent?.trim())
-      .filter(label => ["New chat", "Search chats", "Agents", "Pinned", "Projects", "Needs you", "Working", "Done"].includes(label ?? ""));
-    expect(orderedLabels).toEqual(["New chat", "Search chats", "Agents", "Projects", "Needs you", "Working", "Done"]);
+      .filter(label => ["New chat", "Search chats", "Agents", "Pinned", "Projects", "Needs you", "Working", "Done", "Archived"].includes(label ?? ""));
+    expect(orderedLabels).toEqual(["New chat", "Search chats", "Agents", "Projects", "Needs you", "Working", "Done", "Archived"]);
     fireEvent.click(screen.getByRole("button", { name: "Collapse agents" }));
     expect(screen.queryByRole("button", { name: "Chat with Research bot" })).toBeNull();
     expect(screen.getByRole("button", { name: "Review Research bot approval" })).toBeTruthy();
@@ -317,7 +317,7 @@ describe("WorkRail", () => {
     expect(scroller.contains(screen.getByRole("button", { name: "New chat" }))).toBe(false);
     expect(scroller.contains(screen.getByRole("button", { name: "Search chats" }))).toBe(false);
     const labels = [...scroller.querySelectorAll('[data-slot="chat-sidebar-section-heading"] button')].map(button => button.getAttribute("aria-label"));
-    expect(labels.filter(label => label !== "Create project")).toEqual(["Pinned", "Projects", "Needs you", "Working", "Done"]);
+    expect(labels.filter(label => label !== "Create project")).toEqual(["Pinned", "Projects", "Needs you", "Working", "Done", "Archived"]);
   });
 
   it("moves projects between Projects and Pinned when pin state changes", async () => {

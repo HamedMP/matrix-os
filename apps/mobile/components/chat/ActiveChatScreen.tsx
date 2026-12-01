@@ -123,11 +123,11 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
       renderRequest={renderRequest}
       renderResults={renderResults}
       renderComputerPhoto={renderComputerPhoto}
-      renderThread={gatewayUrl && activeChatId ? (renderMessageList) => (
+      renderThread={gatewayUrl ? (renderMessageList) => (
         <NativeSourceChatRoutines
           gatewayUrl={gatewayUrl}
           chatId={activeChatId}
-          eligible={Boolean(routineOriginEligible)}
+          eligible={Boolean(activeChatId && routineOriginEligible)}
           messages={messages}
         >
           {renderMessageList}

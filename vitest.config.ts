@@ -174,6 +174,8 @@ export default defineConfig({
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
     exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // Mandatory Collaboration PostgreSQL lane owns the archive-delete lock race.
+      ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/chat-archive-delete-postgres.test.ts"] : []),
       // These real-driver suites run in the mandatory disposable PostgreSQL lane.
       // A WASM fallback cannot qualify row/advisory locks or transaction draining.
       ...(!process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL ? [

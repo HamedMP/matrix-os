@@ -3,7 +3,6 @@ import { MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAiFundedPolicyRepository } from '../../packages/platform/src/ai-funded-policy-repository.js';
 import { initializeCustomerFundedStarterPolicy } from '../../packages/platform/src/customer-funded-starter-policy.js';
-import { alignCustomerOrdinaryModels } from '../../packages/platform/src/customer-ordinary-model-policy.js';
 import { hashRegistrationToken } from '../../packages/platform/src/customer-vps-auth.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
@@ -159,11 +158,15 @@ describe('funded AI for a free metal runtime', () => {
     await initialize(db, 'vps-paid');
     await db.executor.updateTable('ai_funded_runtime_policies').set({ allowed_model_ids: JSON.stringify(['anthropic/claude-sonnet-5']) })
       .where('machine_id', '=', 'vps-paid').execute();
-    await db.transaction((trx) => alignCustomerOrdinaryModels(trx, MODELS, NOW));
+    const repo = createAiFundedPolicyRepository({ db, credentialHashSecret: 'h'.repeat(32), now: () => new Date(NOW) });
+    const bedrockModel = 'bedrock/openai.gpt-oss-120b-1:0';
+    await repo.updateGlobalPolicy({
+      expectedRevision: 1, enabled: true, allowedModelIds: [...MODELS, bedrockModel], defaultUpstream: 'aws_bedrock',
+    });
     const models = async (machineId: string) => JSON.parse((await db.executor.selectFrom('ai_funded_runtime_policies')
       .select('allowed_model_ids').where('machine_id', '=', machineId).executeTakeFirstOrThrow()).allowed_model_ids) as string[];
     expect(await models(MACHINE)).toEqual([GLM_FLASH]);
-    expect((await models('vps-paid')).length).toBeGreaterThan(1);
+    expect(await models('vps-paid')).toEqual([...MODELS, bedrockModel]);
   });
 
   it('refuses a credential for a stopped free metal runtime', async () => {
