@@ -134,6 +134,18 @@ describe("board session ports over the terminal runtime", () => {
     expect(await terminals.statuses()).toEqual({ [`term.${WS}.tt_live`]: "blocked" });
   });
 
+  it("finds a linked tab however many tabs the project workspace holds", async () => {
+    // A workspace holds up to 10,000 tabs; a linked tab late in the list must not read as closed.
+    const tabs = Array.from({ length: 5_000 }, (_, index) => ({ id: `tt_${index}`, workspaceId: WS, name: `t${index}`, status: "running" }));
+    const { terminals } = ports(vi.fn(), {
+      listWorkspaces: async () => [{ id: WS, scope: "project", projectId: "proj_demo", tabs }] as never,
+    });
+    const late = `term.${WS}.tt_4999`;
+    const gone = `term.${WS}.tt_gone`;
+    expect(await terminals.existingRefs("proj_demo", [late, gone])).toEqual([late]);
+    expect(await terminals.existingRefs("proj_demo")).toContain(late);
+  });
+
   it("reports chats as unavailable without the owner database", async () => {
     const { chats } = ports(vi.fn());
     await expect(chats.bindWorktree({ type: "user", id: "u" }, "chat_1", { projectId: "proj_demo", worktreeId: "wt_0123456789abcdef" }))

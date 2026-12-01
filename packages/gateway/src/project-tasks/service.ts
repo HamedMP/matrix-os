@@ -145,7 +145,7 @@ export class ProjectTaskService {
     const existingTabs = this.options.agentStatus?.terminals?.existingRefs;
     if (!existingTabs || links.length === 0) return new Set();
     try {
-      const live = new Set(await existingTabs(context.project.id));
+      const live = new Set(await existingTabs(context.project.id, links.map((link) => link.session_ref)));
       return new Set(links.map((link) => link.session_ref).filter((ref) => !live.has(ref)));
     } catch (error: unknown) {
       console.warn("[project-tasks] terminal liveness unavailable", error instanceof Error ? error.name : typeof error);
