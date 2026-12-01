@@ -4,7 +4,8 @@ import { Button, Spacer, Text } from "@/components/ui";
 import { SettingsSwitchRow } from "./SettingsSurface";
 import type { NotificationComputer } from "@/lib/use-notification-computer";
 import { disablePushNotifications, enablePushNotifications, isPushNotificationsEnabled, PushIdentityUnavailableError } from "@/lib/push";
-import { queuePushChange, subscribePushTurnedOff } from "@/lib/push-registration-sync";
+import { queuePushChange, subscribePushTurnedOff, waitForPushChanges } from "@/lib/push-registration-sync";
+import { notificationDeliveryGuard } from "@/lib/notifications/native-state";
 
 type Scope = { active: boolean; computer: NotificationComputer };
 type PushState = { scope: Scope; enabled: boolean | null; target: boolean | null; error: boolean; identityUnavailable?: boolean; consentUnknown?: boolean };
@@ -20,14 +21,13 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
   function change(update: Parameters<typeof setState>[0]) {
     if (scope.active && currentScope.current === scope) setState(update);
   }
-  function readStatus() {
-    return queuePushChange(async () => {
-      if (!active() || !computer.client) return null;
-      const session = await computer.session();
-      if (!active()) return null;
-      if (!session) throw new Error("Computer unavailable");
-      return isPushNotificationsEnabled(session);
-    });
+  async function readStatus() {
+    await waitForPushChanges();
+    if (!active() || !computer.client) return null;
+    const session = await computer.session();
+    if (!active()) return null;
+    if (!session) throw new Error("Computer unavailable");
+    return isPushNotificationsEnabled(session);
   }
   async function reload() {
     if (!active() || pending.current === scope) return;
@@ -54,19 +54,23 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
   }, [scope]);
   async function toggle(enabled: boolean) {
     if (!active() || !computer.client || (current.enabled === null && !(current.consentUnknown || enabled && current.identityUnavailable)) || pending.current === scope) return;
+    const isDeliveryCurrent = notificationDeliveryGuard();
+    const canChange = () => active() && isDeliveryCurrent();
+    if (!canChange()) return;
     pending.current = scope;
     change({ ...current, scope, target: enabled, error: false });
     try {
+      const session = await computer.session();
+      if (!canChange()) return;
+      if (!session) throw new Error("Computer unavailable");
       await queuePushChange(async () => {
-        if (!active()) return;
-        const session = await computer.session();
-        if (!active()) return;
-        if (!session) throw new Error("Computer unavailable");
+        if (!canChange()) return;
         if (enabled) await enablePushNotifications(session);
         else await disablePushNotifications(session);
       });
-      if (active()) change({ scope, enabled, target: null, error: false });
+      if (canChange()) change({ scope, enabled, target: null, error: false });
     } catch (error: unknown) {
+      if (!canChange()) return;
       console.warn("[mobile] Push setting failed", error instanceof Error ? error.name : "unknown");
       let enabled: boolean | null = null;
       let identityUnavailable = false;
@@ -78,9 +82,12 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
         console.warn("[mobile] Push reconciliation unavailable", statusError instanceof Error ? statusError.name : "unknown");
         identityUnavailable = statusError instanceof PushIdentityUnavailableError;
       }
-      if (active()) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
+      if (canChange()) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
     } finally {
-      if (pending.current === scope) pending.current = null;
+      if (pending.current === scope) {
+        pending.current = null;
+        if (!canChange() && active()) change((value) => ({ ...value, target: null }));
+      }
     }
   }
   return <DevicePushControls connected={computer.client !== null} current={current}

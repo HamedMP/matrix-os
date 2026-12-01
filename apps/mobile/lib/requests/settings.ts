@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts";
 
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
-import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
+import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
 export const MobileSystemInfoSchema = z.looseObject({
   version: z.string(),
@@ -125,13 +125,12 @@ export async function unregisterPushRegistration(input: {
   deliveryToken?: string;
   signal: AbortSignal;
 }): Promise<boolean> {
-  return fetchAuthenticatedResponse({
+  const detach = () => fetchAuthenticatedResponse({
     url: buildGatewayRequestUrl(input.gatewayUrl, "/api/push/register"),
     token: input.clerkToken,
     method: "DELETE",
     errorMessage: "Push delivery unavailable.",
     signal: input.signal,
-    timeoutMs: 5_000,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       mode: "unregister",
@@ -140,4 +139,11 @@ export async function unregisterPushRegistration(input: {
     }),
     expectedStatuses: [400, 404, 405, 501],
   }, async (response) => response.status === 200 && OkResponseSchema.safeParse(await response.json()).success);
+  try {
+    return await detach();
+  } catch (error: unknown) {
+    // Repeating this owner-scoped detach is safe if a transport failure hid its result.
+    if (input.signal.aborted || !(error instanceof AuthenticatedRequestError) || error.status !== undefined) throw error;
+    return detach();
+  }
 }

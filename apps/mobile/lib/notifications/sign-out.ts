@@ -1,9 +1,11 @@
+import { RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS, RUNTIME_WAKE_BUDGET_MS } from "@matrix-os/contracts/runtime-lifecycle";
 import { Platform } from "react-native";
 import { queuePushChange } from "@/lib/push-registration-sync";
 import { unregisterPushDelivery } from "@/lib/push";
 import { confirmHostedDeliveryDetached, prepareNotificationSignOut, SELF_HOSTED_NOTIFICATION_OWNER } from "./native-state";
 
-const DELIVERY_DETACH_DEADLINE_MS = 8_000;
+// A write can use the full wake retry budget and finish its last attempt.
+const PUSH_WRITE_DRAIN_MS = RUNTIME_WAKE_BUDGET_MS + RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS;
 let pendingSignOut: { ownerId: string; done: Promise<void> } | null = null;
 
 interface NotificationSignOut {
@@ -46,6 +48,20 @@ async function finishSignOut(input: NotificationSignOut, cleanup: ReturnType<typ
   if (cleanup.isCurrent()) await input.signOut();
 }
 
+function deadline(milliseconds: number) {
+  const controller = new AbortController();
+  let resolveExpiry!: () => void;
+  const expired = new Promise<void>((resolve) => { resolveExpiry = resolve; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => clearTimeout(timer);
+  const restart = (duration: number) => {
+    cancel();
+    timer = setTimeout(() => { controller.abort(); resolveExpiry(); }, duration);
+  };
+  restart(milliseconds);
+  return { signal: controller.signal, expired, cancel, restart };
+}
+
 async function detachDelivery(
   ownerId: string,
   gateways: string[],
@@ -53,29 +69,29 @@ async function detachDelivery(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (gateways.length === 0 || !isCurrent()) return;
-  const deadline = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<void>((resolve) => {
-    timer = setTimeout(() => { deadline.abort(); resolve(); }, DELIVERY_DETACH_DEADLINE_MS);
-  });
+  const limit = deadline(PUSH_WRITE_DRAIN_MS);
   try {
     const detach = queuePushChange(async () => {
-      if (deadline.signal.aborted || !isCurrent()) return;
-      const token = await Promise.race([getToken(), expired.then(() => null)]);
-      if (!token || deadline.signal.aborted || !isCurrent()) return;
+      if (limit.signal.aborted || !isCurrent()) return;
+      // Waiting for an earlier write does not spend the runtime wake budget.
+      limit.restart(RUNTIME_WAKE_BUDGET_MS);
+      const token = await Promise.race([getToken(), limit.expired.then(() => null)]);
+      if (!token || limit.signal.aborted || !isCurrent()) return;
+      // Keep the write queue occupied until the requests have settled, even if
+      // the local sign-out has reached its deadline.
       await Promise.all(gateways.map(async (gatewayUrl) => {
         try {
-          const detached = await unregisterPushDelivery({ gatewayUrl, clerkToken: token, signal: deadline.signal });
+          const detached = await unregisterPushDelivery({ gatewayUrl, clerkToken: token, signal: limit.signal });
           if (detached) await confirmHostedDeliveryDetached(ownerId, gatewayUrl);
         } catch (error: unknown) {
-          if (!deadline.signal.aborted) {
+          if (!limit.signal.aborted) {
             console.warn("[mobile] Push delivery unregister unavailable", error instanceof Error ? error.name : "UnknownError");
           }
         }
       }));
     });
-    await Promise.race([detach, expired]);
+    await Promise.race([detach, limit.expired]);
   } finally {
-    clearTimeout(timer);
+    limit.cancel();
   }
 }

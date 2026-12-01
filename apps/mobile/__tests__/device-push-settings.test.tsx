@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Text } from "react-native";
 import * as Haptics from "expo-haptics";
 import * as Notifications from "expo-notifications";
 
@@ -63,7 +64,8 @@ describe("Device push settings", () => {
   }
 
   function SelectedDevicePushSettings() {
-    return <DevicePushSettings computer={useNotificationComputer()} />;
+    const computer = useNotificationComputer();
+    return <><Text>{computer.address}</Text><DevicePushSettings computer={computer} /></>;
   }
 
   async function findEnabledSwitch(name: string) {
@@ -199,17 +201,28 @@ describe("Device push settings", () => {
   });
 
   it("ignores a prior computer's completed enable operation", async () => {
-    let finish!: () => void;
-    mockEnablePush.mockImplementationOnce(() => new Promise<boolean>((done) => { finish = () => done(true); }));
+    let finishEnable!: () => void;
+    let finishOtherStatus!: () => void;
+    const otherGateway = "https://app.matrix-os.com/vm/other";
+    const otherStatus = new Promise<boolean>((resolve) => { finishOtherStatus = () => resolve(false); });
+    jest.mocked(isPushNotificationsEnabled).mockImplementation(async (session) =>
+      session.gatewayUrl === otherGateway ? otherStatus : false);
+    mockEnablePush.mockImplementationOnce(() => new Promise<boolean>((done) => { finishEnable = () => done(true); }));
     renderScreen();
     fireEvent.press(await findEnabledSwitch("Push notifications"));
     await waitFor(() => expect(mockEnablePush).toHaveBeenCalledTimes(1));
     await act(async () => {
       queryClient.setQueryData(["active-computer", "user_1"], { handle: "other", runtimeSlot: "primary", gatewayPath: "/vm/other" });
     });
-    await act(async () => finish());
-    await findEnabledSwitch("Push notifications");
-    expect(screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState).toMatchObject({ checked: false });
+    await screen.findByText(otherGateway);
+    const switchState = () => screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState;
+    expect(switchState()).toMatchObject({ checked: false, disabled: true });
+
+    await act(async () => finishEnable());
+    await waitFor(() => expect(isPushNotificationsEnabled).toHaveBeenCalledWith(expect.objectContaining({ gatewayUrl: otherGateway })));
+    expect(switchState()).toMatchObject({ checked: false, disabled: true });
+    await act(async () => finishOtherStatus());
+    await waitFor(() => expect(switchState()).toMatchObject({ checked: false, disabled: false }));
   });
 
   it("reconciles an ambiguous disable failure with the computer's actual registration", async () => {
