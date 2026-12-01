@@ -3,6 +3,7 @@ import {
   PendingLinearLinks, createLinearActivityClient, createLinearThreadAdapter,
   type LinearActivityRequest, type LinearActivityResult,
 } from "../../../../../packages/gateway/src/factory/adapters/linear/index.js";
+import { KeyedSerializer, KeyedSerializerSaturatedError } from "../../../../../packages/gateway/src/factory/adapters/linear/links.js";
 import type { MessageRow, ThreadRow } from "../../../../../packages/gateway/src/factory/store/repository.js";
 import { endlessResponse } from "../stream-fixture.js";
 
@@ -164,6 +165,26 @@ describe("Linear thread adapter", () => {
     await adapter.deliver(msg({ body: "é".repeat(8000) }), row, ctx);
     expect(Buffer.byteLength(posts[0]!.body, "utf8")).toBeLessThanOrEqual(8 * 1024);
     expect(posts[0]!.body.endsWith("...")).toBe(true);
+  });
+});
+
+describe("KeyedSerializer", () => {
+  // Fault detected: calls for one busy key piled up without limit; only the number of keys was capped.
+  it("caps the work waiting behind one key and accepts new work once it drains", async () => {
+    const serializer = new KeyedSerializer(4, 3);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const order: number[] = [];
+    const accepted = [0, 1, 2].map((n) => serializer.run("issue", async () => { if (n === 0) await gate; order.push(n); }));
+    await expect(serializer.run("issue", async () => undefined)).rejects.toBeInstanceOf(KeyedSerializerSaturatedError);
+    // Other keys are not affected by one busy key.
+    await expect(serializer.run("other", async () => "done")).resolves.toBe("done");
+    release();
+    await Promise.all(accepted);
+    expect(order).toEqual([0, 1, 2]);
+    await expect(serializer.run("issue", async () => "again")).resolves.toBe("again");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(serializer.size).toBe(0);
   });
 });
 

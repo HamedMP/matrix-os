@@ -65,8 +65,11 @@ export class PendingLinearLinks {
   /** Keeps `message` for the run `taskId` will start; false when nothing is pending or the queue is full. */
   queue(taskId: string, message: QueuedLinearMessage): boolean {
     const link = this.peek(taskId);
-    if (!link || (link.queued?.length ?? 0) >= MAX_QUEUED) return false;
-    if (!link.queued?.some((queued) => queued.sourceId === message.sourceId)) link.queued = [...(link.queued ?? []), message];
+    if (!link) return false;
+    // A retry of a message already kept is accepted even when the queue is full.
+    if (link.queued?.some((queued) => queued.sourceId === message.sourceId)) return true;
+    if ((link.queued?.length ?? 0) >= MAX_QUEUED) return false;
+    link.queued = [...(link.queued ?? []), message];
     return true;
   }
 
@@ -90,26 +93,36 @@ export class KeyedSerializerSaturatedError extends Error {
   }
 }
 
-/** Serializes work per key (one Linear issue, or one thread, at a time); bounded by the number of keys in flight. */
+/**
+ * Serializes work per key (one Linear issue, or one thread, at a time). Bounded by the number of keys in flight
+ * and by the work waiting behind each key (the running call included); excess calls are rejected so callers retry.
+ */
 export class KeyedSerializer {
-  private readonly tails = new Map<string, Promise<unknown>>();
+  private readonly keys = new Map<string, { tail: Promise<void>; queued: number }>();
 
-  constructor(private readonly maxKeys = 1024) {}
+  constructor(private readonly maxKeys = 1024, private readonly maxQueuedPerKey = 32) {}
 
   run<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(key);
-    if (!previous && this.tails.size >= this.maxKeys) return Promise.reject(new KeyedSerializerSaturatedError());
-    const next = (previous ?? Promise.resolve()).then(work, work);
-    const tail = next.then(() => undefined, () => undefined);
-    this.tails.set(key, tail);
+    const existing = this.keys.get(key);
+    if (!existing && this.keys.size >= this.maxKeys) return Promise.reject(new KeyedSerializerSaturatedError());
+    if (existing && existing.queued >= this.maxQueuedPerKey) return Promise.reject(new KeyedSerializerSaturatedError());
+    const state = existing ?? { tail: Promise.resolve(), queued: 0 };
+    state.queued += 1;
+    const next = state.tail.then(work, work);
+    const settle = () => {
+      state.queued -= 1;
+    };
+    const tail = next.then(settle, settle);
+    state.tail = tail;
+    this.keys.set(key, state);
     void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
+      if (state.tail === tail && this.keys.get(key) === state) this.keys.delete(key);
     });
     return next;
   }
 
   get size(): number {
-    return this.tails.size;
+    return this.keys.size;
   }
 }
 
