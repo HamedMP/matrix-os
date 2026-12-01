@@ -45,6 +45,23 @@ describe("fleet funded model probe budget", () => {
     );
   });
 
+  it("probes only the pinned Bedrock model on the candidate and keeps Cloudflare at the serving relay", async () => {
+    const bedrockModel = "bedrock/openai.gpt-oss-120b-1:0";
+    const relay = "https://matrix-ai-relay-production-test-ey.a.run.app";
+    const bedrockRouteFingerprint = "b".repeat(64);
+    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({ ...pricedReady, bedrockRouteFingerprint }));
+    const probe = createFundedModelProbeService({ db, relayBaseUrl: relay,
+      pilotRelaySourceSha: "a".repeat(40), relayControlToken: "c".repeat(32),
+      dailyLimit: 5, minuteLimit: 5, bedrockModelIds: [bedrockModel], fetchFn, now: () => now });
+
+    await expect(probe.probe(sonnet)).resolves.toMatchObject({ ready: true });
+    await expect(probe.probe(bedrockModel, { upstream: "aws_bedrock" }))
+      .resolves.toMatchObject({ ready: true, bedrockRouteFingerprint });
+    const [ordinary, pilot] = fetchFn.mock.calls.map(([url]) => new URL(String(url)).origin);
+    expect(ordinary).toBe(relay);
+    expect(pilot).toBe("https://relay-aaaaaaaaaaaa---matrix-ai-relay-production-test-ey.a.run.app");
+  });
+
   it("rejects readiness from an older Bedrock relay without route evidence", async () => {
     const model = "bedrock/qualified-model";
     const probes = createFundedModelProbeService({ db, relayBaseUrl: "https://relay.example.test",

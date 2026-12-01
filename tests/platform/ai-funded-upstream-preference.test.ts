@@ -1,4 +1,9 @@
 import { sql } from "kysely";
+import { Hono } from "hono";
+import { FUNDED_AI_RELAY_CANDIDATE } from "@matrix-os/contracts";
+import { insertUserMachine } from "../../packages/platform/src/db.js";
+import { buildPlatformRuntimeVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { createAiFundedRuntimeRoutes } from "../../packages/platform/src/ai-funded-policy-routes.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAiFundedUpstreamPreferenceRepository,
@@ -29,7 +34,8 @@ describe("funded AI upstream preference", () => {
     await destroyTestPlatformDb(db);
   });
 
-  function repository(probeReady = true, routeFingerprint: string | null = "a".repeat(64), featureFlags = ENABLED_FLAGS, validThrough = VALID_THROUGH) {
+  function repository(probeReady = true, routeFingerprint: string | null = "a".repeat(64), featureFlags = ENABLED_FLAGS,
+    validThrough = VALID_THROUGH, pilot?: { ownerId: string; sourceSha: string }) {
     const observeBedrock = async () => ({
       ready: probeReady,
       checkedAt: NOW.toISOString(),
@@ -46,6 +52,7 @@ describe("funded AI upstream preference", () => {
         ownerIds: OWNER_IDS,
         bedrockModelIds: [MODEL_ID],
         validThrough,
+        ...(pilot ? { pilot } : {}),
       },
       readCachedBedrock: observeBedrock,
       featureFlags,
@@ -86,6 +93,57 @@ describe("funded AI upstream preference", () => {
       AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "true",
       AI_FUNDED_BEDROCK_MODEL_IDS: JSON.stringify([MODEL_ID]),
     }, NOW)).toEqual({ enabled: true, ownerIds: [], bedrockModelIds: [MODEL_ID] });
+  });
+
+  it("keeps a production pilot restricted to one active entitlement even when the flag is true for everyone", async () => {
+    const pilot = { ownerId: "user_nima", sourceSha: "b".repeat(40) };
+    const repo = repository(true, undefined, ENABLED_FLAGS, VALID_THROUGH, pilot);
+    await setDefault("aws_bedrock");
+    await expect(repo.getPilotRelaySource("user_nima")).resolves.toBe(pilot.sourceSha);
+    await expect(repo.getPilotRelaySource("user_hamed")).resolves.toBeUndefined();
+    await expect(repo.getPreference("user_hamed")).resolves.toBeNull();
+    await expect(repo.resolveUpstream({ ownerId: "user_hamed", modelId: MODEL_ID }))
+      .resolves.toMatchObject({ upstream: "cloudflare" });
+    await expect(repo.resolveUpstream({ ownerId: "user_nima", modelId: MODEL_ID }))
+      .resolves.toMatchObject({ upstream: "aws_bedrock" });
+
+    const expired = repository(true, undefined, ENABLED_FLAGS, NOW.toISOString(), pilot);
+    await expect(expired.getPilotRelaySource("user_nima")).resolves.toBeUndefined();
+    await expect(expired.resolveUpstream({ ownerId: "user_nima", modelId: MODEL_ID }))
+      .resolves.toMatchObject({ upstream: "cloudflare" });
+  });
+
+  it.each([
+    { ownerId: "user_nima", negotiates: true, receivesCandidate: true },
+    { ownerId: "user_hamed", negotiates: true, receivesCandidate: false },
+    { ownerId: "user_nima", negotiates: false, receivesCandidate: false },
+  ])("returns the pinned source only to the authorized supporting runtime ($ownerId, $negotiates)", async ({
+    ownerId, negotiates, receivesCandidate,
+  }) => {
+    const sourceSha = "b".repeat(40);
+    const platformSecret = "pilot-test-platform-secret".repeat(2);
+    const repo = repository(true, undefined, ENABLED_FLAGS, VALID_THROUGH, { ownerId: "user_nima", sourceSha });
+    const credentialPolicy = createAiFundedPolicyRepository({ db, credentialHashSecret: "a".repeat(32), now: () => NOW });
+    const machine = { machineId: "pilot_machine", runtimeSlot: "primary", handle: "pilot" };
+    await insertUserMachine(db, { ...machine, clerkUserId: ownerId, provisioningClass: "customer",
+      status: "running", imageVersion: "v1", provisionedAt: NOW.toISOString(), activationState: "authorized" });
+    await setDefault("cloudflare");
+    await credentialPolicy.setRuntimePolicy({
+      identity: { ownerId, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot },
+      expectedRevision: 0, enabled: true, allowedModelIds: [MODEL_ID], expiresAt: null, monthlyBudgetMicrousd: 1000,
+    });
+    const app = new Hono().route("/internal/containers/:handle/ai", createAiFundedRuntimeRoutes({
+      db, platformSecret, repository: credentialPolicy, upstreamPreferences: repo, now: () => NOW,
+    }));
+    const response = await app.request("/internal/containers/pilot/ai/funded-credential?runtimeSlot=primary", {
+      method: "POST",
+      body: JSON.stringify({ requestClass: "interactive" }),
+      headers: { authorization: `Bearer ${buildPlatformRuntimeVerificationToken(machine, platformSecret)}`,
+        "content-type": "application/json",
+        ...(negotiates ? { [FUNDED_AI_RELAY_CANDIDATE.header]: FUNDED_AI_RELAY_CANDIDATE.version } : {}) },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).relaySourceSha).toBe(receivesCandidate ? sourceSha : undefined);
   });
 
   it("migrates an existing global policy to Cloudflare and preserves later operator choices on rerun", async () => {

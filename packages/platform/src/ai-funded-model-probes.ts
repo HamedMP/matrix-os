@@ -1,5 +1,5 @@
 import {
-  FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS, MANAGED_WORKERS_AI_MODEL_IDS, FundedBedrockRouteFingerprintSchema,
+  FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS, MANAGED_WORKERS_AI_MODEL_IDS, FundedBedrockRouteFingerprintSchema, fundedProductionRelayCandidateOrigin,
 } from "@matrix-os/contracts";
 import { randomUUID } from "node:crypto";
 import {
@@ -171,6 +171,7 @@ async function readReadyEvidence(response: Response, signal: AbortSignal): Promi
 export function createFundedModelProbeService(input: {
   db: PlatformDB;
   relayBaseUrl?: string;
+  pilotRelaySourceSha?: string;
   relayControlToken?: string;
   dailyLimit?: number;
   minuteLimit?: number;
@@ -211,6 +212,12 @@ export function createFundedModelProbeService(input: {
   }
   const base = input.relayBaseUrl && URL.canParse(input.relayBaseUrl)
     ? new URL(input.relayBaseUrl) : undefined;
+  const pilotOrigin = input.pilotRelaySourceSha
+    ? fundedProductionRelayCandidateOrigin(input.relayBaseUrl ?? "", input.pilotRelaySourceSha)
+    : undefined;
+  if (pilotOrigin === null) throw new Error("Funded AI Bedrock pilot relay is misconfigured");
+  const probeOrigin = (upstream: FundedModelProbeCall["upstream"]) =>
+    upstream === "aws_bedrock" && pilotOrigin ? pilotOrigin : base!.origin;
   const enabled = base?.protocol === "https:" && !base.username && !base.password
     && base.pathname === "/" && !base.search && !base.hash
     && !!input.relayControlToken && input.relayControlToken.length >= 32
@@ -231,7 +238,7 @@ export function createFundedModelProbeService(input: {
       expiry,
       version: review?.version,
       key: fundedProbeCacheKey({ modelId: upstream ? `pinned:${upstream}:${modelId}` : modelId,
-        relayOrigin: base!.origin, controlToken: input.relayControlToken!,
+        relayOrigin: probeOrigin(upstream), controlToken: input.relayControlToken!,
         dailyLimit: input.dailyLimit!, minuteLimit: input.minuteLimit!, review: review ?? undefined }),
     };
   }
@@ -357,7 +364,7 @@ export function createFundedModelProbeService(input: {
               if (reviewedExpiry <= now().getTime()) return unavailable();
               attempt?.recordDispatch();
               entry.probeId = probeId;
-              const url = new URL(`/ready?model=${encodeURIComponent(modelId)}${call.upstream ? `&upstream=${call.upstream}` : ""}`, base!);
+              const url = new URL(`/ready?model=${encodeURIComponent(modelId)}${call.upstream ? `&upstream=${call.upstream}` : ""}`, probeOrigin(call.upstream));
               console.info(JSON.stringify({ event: "funded_readiness_dispatch", probeId, modelId,
                 ...(call.upstream ? { upstream: call.upstream } : {}) }));
               const response = await (input.fetchFn ?? fetch)(url.toString(), {

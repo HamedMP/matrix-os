@@ -5,7 +5,7 @@ import {
   FundedAiUpstreamPreferenceValueSchema,
   FundedAiUpstreamSelectionSchema,
   IsoTimestampSchema,
-  ProviderModelReferenceSchema,
+  ProviderModelReferenceSchema, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, fundedProductionRelayCandidateOrigin,
   type FundedAiUpstreamPreference,
   type FundedAiUpstreamSelection,
 } from "@matrix-os/contracts";
@@ -28,11 +28,17 @@ const BEDROCK_SWITCH: RuntimeSwitch = {
   whenUnknown: false,
 };
 
+const PilotSchema = z.object({
+  ownerId: OwnerIdSchema,
+  sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+}).strict();
+
 export type AiFundedUpstreamPreferenceConfig = { enabled: false } | {
   enabled: true;
   ownerIds: readonly string[];
   bedrockModelIds: readonly string[];
   validThrough?: string;
+  pilot?: z.infer<typeof PilotSchema>;
 };
 
 export interface FundedBedrockProbeResult {
@@ -59,14 +65,26 @@ export function loadAiFundedUpstreamPreferenceConfig(
   if (!bedrockModelIds.success) throw new Error("Funded AI upstream preference is misconfigured");
   const rawOwners = env.AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS;
   const rawExpiry = env.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH;
-  if (!rawOwners && !rawExpiry) return { enabled: true, ownerIds: [], bedrockModelIds: bedrockModelIds.data };
+  const pilotOwnerId = env.AI_FUNDED_BEDROCK_PILOT_OWNER_ID;
+  const pilotSourceSha = env.AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA;
+  const requestsPilot = !!(pilotOwnerId || pilotSourceSha);
+  if (!rawOwners && !rawExpiry && !requestsPilot) return { enabled: true, ownerIds: [], bedrockModelIds: bedrockModelIds.data };
   const ownerIds = CohortSchema.safeParse(rawOwners?.split(","));
   const validThrough = IsoTimestampSchema.safeParse(rawExpiry);
   if (!ownerIds.success || !validThrough.success
     || Date.parse(validThrough.data) - now.getTime() > MAX_CONFIG_WINDOW_MS) {
     throw new Error("Funded AI upstream preference is misconfigured");
   }
-  return { enabled: true, ownerIds: ownerIds.data, bedrockModelIds: bedrockModelIds.data, validThrough: validThrough.data };
+  const config = { enabled: true, ownerIds: ownerIds.data, bedrockModelIds: bedrockModelIds.data,
+    validThrough: validThrough.data } as const;
+  if (!requestsPilot) return config;
+  const pilot = PilotSchema.safeParse({ ownerId: pilotOwnerId, sourceSha: pilotSourceSha });
+  if (!pilot.success || !ownerIds.data.includes(pilot.data.ownerId)
+    || bedrockModelIds.data.length !== 1 || bedrockModelIds.data[0] !== MATRIX_PI_BEDROCK_GPT_OSS_120B_ID
+    || !fundedProductionRelayCandidateOrigin(env.MATRIX_FUNDED_AI_RELAY_URL ?? "", pilot.data.sourceSha)) {
+    throw new Error("Funded AI Bedrock pilot is misconfigured");
+  }
+  return { ...config, pilot: pilot.data };
 }
 
 const SetPreferenceSchema = z.object({
@@ -109,11 +127,20 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   }
   const config = options.config;
   const now = options.now ?? (() => new Date());
-  const rolloutActive = (ownerId: string) =>
-    resolveRuntimeSwitch(options.featureFlags, BEDROCK_SWITCH, { distinctId: ownerId });
   const developerExpiry = (ownerId: string) => config.validThrough
     && Date.parse(config.validThrough) > now().getTime() && config.ownerIds.includes(ownerId)
     ? config.validThrough : undefined;
+  const rolloutActive = (ownerId: string) => {
+    if (config.pilot && (config.pilot.ownerId !== ownerId || !developerExpiry(ownerId))) {
+      return Promise.resolve(false);
+    }
+    return resolveRuntimeSwitch(options.featureFlags, BEDROCK_SWITCH, { distinctId: ownerId });
+  };
+
+  async function getPilotRelaySource(ownerIdInput: string): Promise<string | undefined> {
+    return config.pilot?.ownerId === ownerIdInput
+      && await rolloutActive(ownerIdInput) && developerExpiry(ownerIdInput) ? config.pilot.sourceSha : undefined;
+  }
   const readGlobalDefault = (db: PlatformDB) => db.executor.selectFrom("ai_funded_global_policy")
     .select(["default_upstream", "revision"]).where("policy_id", "=", "default").executeTakeFirstOrThrow();
   const readOwnerPreference = (db: PlatformDB, ownerId: string) => db.executor.selectFrom("ai_funded_upstream_preferences")
@@ -349,7 +376,8 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   }
 
   return { getPreference, getPreferenceView, setPreference, resolveUpstream,
-    resolveUpstreamForReadiness, getEntitledBedrockModelIds, usesCustomerBedrockDefault, verifyUpstream };
+    resolveUpstreamForReadiness, getEntitledBedrockModelIds, usesCustomerBedrockDefault, verifyUpstream,
+    requiresCandidateTransport: config.pilot !== undefined, getPilotRelaySource };
 }
 
 export type AiFundedUpstreamPreferenceRepository = ReturnType<typeof createAiFundedUpstreamPreferenceRepository>;

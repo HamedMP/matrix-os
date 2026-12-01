@@ -1,5 +1,5 @@
 import {
-  FundedAiRuntimeCredentialIssueResponseSchema,
+  FundedAiRuntimeCredentialIssueResponseSchema, FUNDED_AI_RELAY_CANDIDATE, fundedProductionRelayCandidateOrigin,
   parseIsolatedChatEnvelope, type IsolatedChatEnvelope,
   type FundedAiRequestClass,
   type FundedAiRuntimeCredentialIssueResponse,
@@ -274,11 +274,15 @@ export function createFundedAiCredentialManager(
       || Date.parse(value.credential.expiresAt) - now() < minValidityMs) {
       throw new FundedAiCredentialError();
     }
+    const relayBaseUrl = value.relaySourceSha
+      ? fundedProductionRelayCandidateOrigin(config.relayBaseUrl, value.relaySourceSha)
+      : config.relayBaseUrl;
+    if (!relayBaseUrl) throw new FundedAiCredentialError();
     return {
       token: value.credential.token,
       tokenId: value.credential.tokenId,
       expiresAt: value.credential.expiresAt,
-      relayBaseUrl: config.relayBaseUrl,
+      relayBaseUrl,
       maxRunMs: config.maxRunMs,
       requestClass: value.requestClass ?? "interactive",
     };
@@ -307,6 +311,7 @@ export function createFundedAiCredentialManager(
             authorization: `Bearer ${config.runtimeAuthToken}`,
             "content-type": "application/json",
             accept: "application/json",
+            [FUNDED_AI_RELAY_CANDIDATE.header]: FUNDED_AI_RELAY_CANDIDATE.version,
           },
           body: legacy ? "{}" : JSON.stringify({ requestClass }),
         });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { IsolatedChatEnvelopeSchema, FUNDED_AI_READINESS_CATALOG, FUNDED_AI_READINESS_TIMEOUTS, FundedAiRouteReadinessReceiptSchema, FundedAiRouteReadinessRequestSchema, JEV_MODEL_ID, type FundedAiRouteReadinessReceipt } from "@matrix-os/contracts";
+import { IsolatedChatEnvelopeSchema, FUNDED_AI_RELAY_CANDIDATE, FUNDED_AI_READINESS_CATALOG, FUNDED_AI_READINESS_TIMEOUTS, FundedAiRouteReadinessReceiptSchema, FundedAiRouteReadinessRequestSchema, JEV_MODEL_ID, type FundedAiRouteReadinessReceipt } from "@matrix-os/contracts";
 import type { FundedAiRuntimeConfig } from "./funded-ai-credential-manager.js";
 import { createCanonicalPhaseReadiness, type CanonicalPhaseReadinessOptions } from "./chat/canonical-phase-readiness.js";
 import { readBoundedFundedJson } from "./funded-ai-funding-summary-client.js";
@@ -38,6 +38,7 @@ export function createFundedAiRouteReadinessClient(
             [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
             [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion,
             [FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader]: FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion,
+            [FUNDED_AI_RELAY_CANDIDATE.header]: FUNDED_AI_RELAY_CANDIDATE.version,
           } : {}),
           ...(bound ? { "x-matrix-isolated-chat-phase": phase!.phaseId,
             ...(scoped.canonical ? { "x-matrix-isolated-chat-config": scoped.digest! } : {}) } : {}) },

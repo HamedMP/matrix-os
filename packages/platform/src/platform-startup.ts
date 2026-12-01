@@ -480,7 +480,7 @@ async function startPlatformServerWithCleanup(
       relayBaseUrl: process.env.MATRIX_FUNDED_AI_RELAY_URL,
       relayControlToken: fundedAiConfig.relayControlToken,
       ...(upstreamPreferenceConfig.enabled
-        ? { bedrockModelIds: upstreamPreferenceConfig.bedrockModelIds }
+        ? { bedrockModelIds: upstreamPreferenceConfig.bedrockModelIds, pilotRelaySourceSha: upstreamPreferenceConfig.pilot?.sourceSha }
         : {}),
       ...probeLimits,
       cloudflarePreviewEnabled: cloudflareBinding !== undefined,

@@ -332,3 +332,23 @@ green, and no route/auth/database ownership semantics change.
 - Inference profiles: <https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html>
 - Runtime quotas: <https://docs.aws.amazon.com/en_en/bedrock/latest/userguide/quotas-runtime.html>
 - Pricing: <https://aws.amazon.com/bedrock/pricing/>
+
+
+## Owner-scoped production qualification
+
+Operators can qualify the isolated production relay for one existing developer
+owner. Set an exact candidate source and a pinned Secret Manager version for
+the owner ID. The developer entitlement window, server flag and PostgreSQL
+upstream policy must all allow the owner. During the pilot, all other owners
+resolve through Cloudflare even if the flag matches them. The pilot allows
+only the direct GPT-OSS 120B Bedrock model. Review the region, pricing and
+candidate readiness before enabling it.
+
+The existing authenticated runtime credential and route readiness endpoints
+negotiate candidate support. Platform attaches the candidate source only to
+interactive credentials for the selected owner's primary customer runtime.
+The Gateway derives the tag from its configured production relay, with no
+client-supplied host. Bedrock readiness and the credential use the same tag.
+The relay still requires Platform's signed upstream selection and reservation
+before dispatch. Disable the owner flag to stop new Bedrock admissions after flag propagation.
+Remove the pilot configuration to restore the normal deployment path.

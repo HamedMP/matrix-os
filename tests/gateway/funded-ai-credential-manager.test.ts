@@ -102,6 +102,26 @@ describe("funded AI runtime credential manager", () => {
     }))).toThrow("Funded AI runtime is misconfigured");
   });
 
+  it("pins the alternate origin to the local production relay and the authorized source", async () => {
+    const sourceSha = "a".repeat(40);
+    const relay = "https://matrix-ai-relay-production-test-ey.a.run.app";
+    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({
+      ...issueResponse(undefined, TOKEN_ID, "interactive"), relaySourceSha: sourceSha,
+    }));
+    const config = loadFundedAiRuntimeConfig(runtimeEnv({ MATRIX_FUNDED_AI_RELAY_URL: relay }))!;
+    const manager = createFundedAiCredentialManager(config, { fetchFn, now: () => NOW });
+    await expect(manager.getCredential({ requestClass: "interactive" })).resolves.toMatchObject({
+      relayBaseUrl: "https://relay-aaaaaaaaaaaa---matrix-ai-relay-production-test-ey.a.run.app",
+    });
+    expect(fetchFn).toHaveBeenCalledWith(config.issueUrl, expect.objectContaining({
+      headers: expect.objectContaining({ "x-matrix-funded-relay-candidate": "1" }),
+    }));
+
+    const nonProduction = createFundedAiCredentialManager(loadFundedAiRuntimeConfig(runtimeEnv())!,
+      { fetchFn, now: () => NOW });
+    await expect(nonProduction.getCredential({ requestClass: "interactive" })).rejects.toThrow(FundedAiCredentialError);
+  });
+
   it("singleflights acquisition, caches only a sufficiently fresh token, and can invalidate it", async () => {
     const fetchFn = vi.fn(async () => new Response(JSON.stringify(issueResponse()), { status: 200 }));
     const config = loadFundedAiRuntimeConfig(runtimeEnv())!;

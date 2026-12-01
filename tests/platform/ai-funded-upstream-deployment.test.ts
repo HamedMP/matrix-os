@@ -163,6 +163,33 @@ describe("funded upstream preference deployment", () => {
     expect(verify("production", enabledRevision, disabledEnvironment).status).not.toBe(0);
   });
 
+  it("binds the production pilot to a source and an immutable owner secret version", () => {
+    const sourceSha = "a".repeat(40);
+    const environment = {
+      PATH: process.env.PATH,
+      POSTHOG_SERVER_FLAGS_ENABLED: "true",
+      MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "true",
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "true",
+      AI_FUNDED_BEDROCK_MODEL_IDS: '["bedrock/openai.gpt-oss-120b-1:0"]',
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: new Date(Date.now() + 60_000).toISOString(),
+      AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA: sourceSha,
+      AI_FUNDED_BEDROCK_PILOT_OWNER_SECRET_VERSION: "3",
+    };
+    const run = (mode: string, target: string, extra: Record<string, string> = {}) =>
+      spawnSync("bash", ["scripts/ci/platform-funded-upstream-env.sh", mode, target], {
+        encoding: "utf8", timeout: 5000, env: { ...environment, ...extra },
+      });
+    expect(run("env-bindings", "production").stdout)
+      .toContain(`|AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA=${sourceSha}`);
+    expect(run("secret-bindings", "production").stdout)
+      .toContain(",AI_FUNDED_BEDROCK_PILOT_OWNER_ID=ai-funded-bedrock-pilot-owner-id:3");
+    expect(run("env-bindings", "preview").status).not.toBe(0);
+    expect(run("env-bindings", "production", {
+      AI_FUNDED_BEDROCK_PILOT_OWNER_SECRET_VERSION: "latest",
+    }).status).not.toBe(0);
+    expect(run("env-bindings", "production", { AI_FUNDED_BEDROCK_MODEL_IDS: '["other-model"]' }).status).not.toBe(0);
+  });
+
   it.each([
     ["invalid flag", { AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "yes" }],
     ["disabled control plane", { MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "false" }],

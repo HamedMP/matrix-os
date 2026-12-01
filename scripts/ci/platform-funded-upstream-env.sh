@@ -27,6 +27,16 @@ case "$enabled" in
     ;;
 esac
 
+pilot_source_sha="${AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA:-}"
+pilot_owner_secret_version="${AI_FUNDED_BEDROCK_PILOT_OWNER_SECRET_VERSION:-}"
+if [[ -n "$pilot_source_sha" || -n "$pilot_owner_secret_version" ]]; then
+  if [[ "$enabled" != "true" || "$target" != "production" ||
+    ! "$pilot_source_sha" =~ ^[a-f0-9]{40}$ || ! "$pilot_owner_secret_version" =~ ^[1-9][0-9]{0,9}$ ]]; then
+    echo "Bedrock pilot requires production, an exact source and a pinned owner secret." >&2
+    exit 1
+  fi
+fi
+
 if [[ "$enabled" == "false" ]]; then
   if [[ "$mode" == "env-bindings" ]]; then
     printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=false'
@@ -38,6 +48,7 @@ if [[ "$enabled" == "false" ]]; then
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_SELECTION_SECRET")] | length == 0)
+      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA" or .name == "AI_FUNDED_BEDROCK_PILOT_OWNER_ID")] | length == 0)
     ' <<< "$revision_json" >/dev/null; then
       echo "Deployed funded upstream preference contract is missing or incorrect." >&2
       exit 1
@@ -76,10 +87,19 @@ if [[ -n "$valid_through" ]] && ! node -e '
   exit 1
 fi
 
+if [[ -n "$pilot_source_sha" && ( -z "$valid_through" ||
+  "$canonical_bedrock_models" != '["bedrock/openai.gpt-oss-120b-1:0"]' ) ]]; then
+  echo "Bedrock pilot requires an expiring developer cohort and the GPT-OSS 120B route." >&2
+  exit 1
+fi
+
 if [[ "$mode" == "env-bindings" ]]; then
   printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=true|AI_FUNDED_BEDROCK_MODEL_IDS=%s' "$canonical_bedrock_models"
   if [[ -n "$valid_through" ]]; then
     printf '|AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=%s' "$valid_through"
+  fi
+  if [[ -n "$pilot_source_sha" ]]; then
+    printf '|AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA=%s' "$pilot_source_sha"
   fi
   exit 0
 fi
@@ -94,6 +114,8 @@ if [[ "$mode" == "verify-revision" ]]; then
   if ! jq -e \
     --arg models "$canonical_bedrock_models" \
     --arg valid_through "$valid_through" \
+    --arg pilot_source_sha "$pilot_source_sha" \
+    --arg pilot_owner_secret_version "$pilot_owner_secret_version" \
     --arg owner_secret "$owner_secret" \
     --arg selection_secret "$selection_secret" \
     --arg flag_secret "$posthog_flag_secret" \
@@ -104,6 +126,11 @@ if [[ "$mode" == "verify-revision" ]]; then
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH") | .value] == (if $valid_through == "" then [] else [$valid_through] end))
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")
              | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == (if $valid_through == "" then [] else [($owner_secret + ":latest")] end))
+      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_PILOT_SOURCE_SHA") | .value]
+        == (if $pilot_source_sha == "" then [] else [$pilot_source_sha] end))
+      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_PILOT_OWNER_ID")
+             | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"]
+        == (if $pilot_owner_secret_version == "" then [] else [("ai-funded-bedrock-pilot-owner-id:" + $pilot_owner_secret_version)] end))
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_SELECTION_SECRET")
              | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($selection_secret + ":latest")])
       and ([$env[] | select(.name == "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY")
@@ -121,6 +148,9 @@ if [[ -n "$valid_through" ]]; then
   printf ',AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS=ai-funded-upstream-preference-owner-ids%s:latest' "$suffix"
 fi
 printf ',AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret%s:latest' "$suffix"
+if [[ -n "$pilot_source_sha" ]]; then
+  printf ',AI_FUNDED_BEDROCK_PILOT_OWNER_ID=ai-funded-bedrock-pilot-owner-id:%s' "$pilot_owner_secret_version"
+fi
 if [[ "$target" == "preview" ]]; then
   printf ',POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=%s:latest,POSTHOG_PROJECT_TOKEN=%s:latest' \
     "$posthog_flag_secret" "$posthog_project_secret"

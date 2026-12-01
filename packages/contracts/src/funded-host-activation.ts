@@ -32,6 +32,12 @@ export function fundedOriginPairKind(platformOrigin: unknown, relayOrigin: unkno
   return null;
 }
 
+/** Derive only a source tag of the already trusted production relay. */
+export function fundedProductionRelayCandidateOrigin(relayOrigin: string, sourceSha: string): string | null {
+  if (!PRODUCTION_RELAY_PATTERN.test(relayOrigin) || !/^[a-f0-9]{40}$/.test(sourceSha)) return null;
+  return `https://relay-${sourceSha.slice(0, 12)}---${relayOrigin.slice("https://".length)}`;
+}
+
 /**
  * Whether a configuration's platform origin is the guest's own platform. A
  * guest whose PLATFORM_INTERNAL_URL is a reviewed preview platform accepts only

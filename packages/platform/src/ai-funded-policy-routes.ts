@@ -22,7 +22,7 @@ import {
   FundedAiRouteReadinessReceiptSchema,
   FundedAiRouteReadinessRequestSchema,
   FUNDED_AI_LEGACY_READINESS_MODEL_IDS,
-  FUNDED_AI_READINESS_CATALOG,
+  FUNDED_AI_READINESS_CATALOG, FUNDED_AI_RELAY_CANDIDATE,
   FUNDED_AI_READINESS_TIMEOUTS,
   FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS,
   isFundedCloudflarePreviewCohortModel,
@@ -34,7 +34,7 @@ import {
   FundedAiSettlementRequestSchema,
   FundedAiStartRequestSchema,
   IsoTimestampSchema,
-  FundedAiRuntimeCredentialIssueRequestSchema,
+  FundedAiRuntimeCredentialIssueRequestSchema, FundedAiRuntimeCredentialIssueResponseSchema,
   type FundedAiSafeError,
   IsolatedChatEnvelopeSchema, type IsolatedChatEnvelope,
 } from "@matrix-os/contracts";
@@ -309,6 +309,13 @@ export function createAiFundedRuntimeRoutes(options: {
         machineId: machine.machineId,
         runtimeSlot: machine.runtimeSlot,
       }, explicitClass ? { requestClass: body.data.requestClass } : undefined);
+      const relaySourceSha = explicitClass && body.data.requestClass === "interactive"
+        && machine.runtimeSlot === "primary" && machine.provisioningClass === "customer"
+        && c.req.header(FUNDED_AI_RELAY_CANDIDATE.header) === FUNDED_AI_RELAY_CANDIDATE.version
+        ? await options.upstreamPreferences?.getPilotRelaySource(machine.clerkUserId) : undefined;
+      if (relaySourceSha) {
+        return c.json(FundedAiRuntimeCredentialIssueResponseSchema.parse({ ...issued, relaySourceSha }), 200);
+      }
       return c.json(issued, 200);
     } catch (error) {
       return policyErrorResponse(c, error);
@@ -453,8 +460,11 @@ export function createAiFundedRuntimeRoutes(options: {
       const first = await read();
       const firstNow = now().getTime();
       const expandedCatalog = c.req.header(FUNDED_AI_READINESS_CATALOG.header) === FUNDED_AI_READINESS_CATALOG.version;
-      const bedrockCatalog = expandedCatalog && !options.cloudflareBinding && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockHeader)
-        === FUNDED_AI_READINESS_CATALOG.bedrockVersion;
+      const supportsPilot = !options.upstreamPreferences?.requiresCandidateTransport
+        || (machine.runtimeSlot === "primary" && machine.provisioningClass === "customer"
+          && c.req.header(FUNDED_AI_RELAY_CANDIDATE.header) === FUNDED_AI_RELAY_CANDIDATE.version);
+      const bedrockCatalog = supportsPilot && expandedCatalog && !options.cloudflareBinding
+        && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockHeader) === FUNDED_AI_READINESS_CATALOG.bedrockVersion;
       const bedrockRoutingReceipt = bedrockCatalog && c.req.header(FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader)
         === FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion;
       const aggregateModels = bedrockCatalog ? [...new Set([

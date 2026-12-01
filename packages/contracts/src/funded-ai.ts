@@ -302,6 +302,11 @@ export const FundedAiEffectivePolicySchema = z.object({
 export const FundedAiRequestClassSchema = z.enum(["interactive", "background"]);
 export const FundedAiClaimKeySchema = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
 
+export const FUNDED_AI_RELAY_CANDIDATE = {
+  header: "x-matrix-funded-relay-candidate",
+  version: "1",
+} as const;
+
 /** Legacy gateways send `{}`; that remains interactive during rollout. */
 export const FundedAiRuntimeCredentialIssueRequestSchema = z.object({
   requestClass: FundedAiRequestClassSchema.default("interactive"),
@@ -321,7 +326,11 @@ export const FundedAiRuntimeCredentialIssueResponseSchema = z.object({
   policy: FundedAiEffectivePolicySchema,
   /** Returned only when the request named a class, so strict legacy parsers keep working. */
   requestClass: FundedAiRequestClassSchema.optional(),
+  relaySourceSha: z.string().regex(/^[a-f0-9]{40}$/).optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.relaySourceSha && value.requestClass !== "interactive") {
+    ctx.addIssue({ code: "custom", path: ["relaySourceSha"], message: "Only interactive credentials can use a candidate relay" });
+  }
   if (Date.parse(value.credential.expiresAt) <= Date.parse(value.credential.issuedAt)) {
     ctx.addIssue({ code: "custom", path: ["credential", "expiresAt"], message: "Credential must expire after issuance" });
   }
