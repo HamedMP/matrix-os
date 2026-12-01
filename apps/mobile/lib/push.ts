@@ -5,9 +5,12 @@ import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
 
-import { updatePushRegistration } from "@/lib/requests/settings";
+import { fetchPushRegistrationStatus, refreshPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
+import { ensureNotificationChannels } from "@/lib/notification-channels";
+import type { RequestToken } from "@/lib/requests/http";
 
 const PUSH_TOKEN_KEY = "matrix_os_expo_push_token";
+const PUSH_IDENTITY_KEY = "matrix_os_push_identity";
 
 export const NotificationTargetSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }),
@@ -106,6 +109,22 @@ function within<T>(ms: number, promise: Promise<T>, fallback: T): Promise<T> {
 }
 
 /**
+ * Fetching the push token has no time limit of its own and can hang when the
+ * phone cannot reach Apple or Google. Push changes run one at a time, so one
+ * that never ends would hold the switch and every later re-registration.
+ */
+const PUSH_TOKEN_TIMEOUT_MS = 15_000;
+
+/** Expo's push token for this install, or an error once the time limit passes. */
+async function expoPushToken(
+  options: Notifications.ExpoPushTokenOptions | undefined,
+): Promise<Notifications.ExpoPushToken> {
+  const token = await within(PUSH_TOKEN_TIMEOUT_MS, Notifications.getExpoPushTokenAsync(options), null);
+  if (!token) throw new Error("Push token unavailable.");
+  return token;
+}
+
+/**
  * Shows a notification that arrives while the app is open, unless it is about
  * the chat or thread already on screen. `threadTerminal` finds the terminal a
  * coding-agent thread runs in; a notification it cannot place in time shows.
@@ -147,55 +166,96 @@ export function addNotificationResponseListener(
   return Notifications.addNotificationResponseReceivedListener(handler);
 }
 
-export async function isPushNotificationsEnabled(): Promise<boolean> {
-  return Boolean(await SecureStore.getItemAsync(PUSH_TOKEN_KEY));
+export interface PushRegistrationSession {
+  clerkToken: RequestToken;
+  gatewayUrl: string;
+  /** Client-only account/computer identity for stale-response and event guards. */
+  scopeKey?: string;
 }
 
-export async function enablePushNotifications(input: {
-  clerkToken: string;
-  gatewayUrl: string;
-}): Promise<void> {
+export class PushIdentityUnavailableError extends Error {
+  constructor() {
+    super("Push registration identity unavailable.");
+    this.name = "PushIdentityUnavailableError";
+  }
+}
+
+async function readExpoPushIdentity(): Promise<string> {
+  const projectId = Constants.easConfig?.projectId
+    ?? (Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined)?.projectId;
+  return (await expoPushToken(projectId ? { projectId } : undefined)).data;
+}
+
+async function pushIdentity(currentDelivery?: string): Promise<string> {
+  const identity = await SecureStore.getItemAsync(PUSH_IDENTITY_KEY);
+  if (identity) return identity;
+  const cached = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+  const retained = cached ?? currentDelivery;
+  if (retained) {
+    await SecureStore.setItemAsync(PUSH_IDENTITY_KEY, retained);
+    return retained;
+  }
+  // Older opt-out deleted the shared cache while other computers could still
+  // have this phone registered. A cache miss is not proof of revocation.
+  const permission = await Notifications.getPermissionsAsync();
+  if (!permission.granted) throw new PushIdentityUnavailableError();
+  await ensureNotificationChannels();
+  const token = await readExpoPushIdentity();
+  await SecureStore.setItemAsync(PUSH_IDENTITY_KEY, token);
+  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
+  return token;
+}
+
+/** null requires a deliberate per-computer choice; cached identity is not consent. */
+export async function isPushNotificationsEnabled(input: PushRegistrationSession): Promise<boolean | null> {
+  const token = await pushIdentity();
+  return fetchPushRegistrationStatus({ ...input, expoPushToken: token });
+}
+
+export async function enablePushNotifications(input: PushRegistrationSession): Promise<void> {
+  await ensureNotificationChannels();
   const existing = await Notifications.getPermissionsAsync();
   const permission = existing.granted ? existing : await Notifications.requestPermissionsAsync();
   if (!permission.granted) throw new Error("Push notification permission was not granted.");
 
-  const projectId = Constants.easConfig?.projectId
-    ?? (Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined)?.projectId;
-  const token = (await Notifications.getExpoPushTokenAsync(
-    projectId ? { projectId } : undefined,
-  )).data;
+  const token = await readExpoPushIdentity();
+  const identity = await pushIdentity(token);
 
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("default", {
-      name: "Matrix OS",
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#2B3715",
-    });
-  }
-
+  // A saved identity is not opt-in. Persist it before the remote write so a
+  // lost response or storage failure cannot leave an unidentifiable device row.
+  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
   await updatePushRegistration({
     clerkToken: input.clerkToken,
     gatewayUrl: input.gatewayUrl,
     expoPushToken: token,
+    identity,
     platform: Platform.OS,
     enabled: true,
   });
-  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
 }
 
-export async function disablePushNotifications(input: {
-  clerkToken: string;
-  gatewayUrl: string;
-}): Promise<void> {
-  const token = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
-  if (!token) return;
+/** Refresh delivery for an existing consent; the server makes the final check. */
+export async function refreshPushNotifications(input: PushRegistrationSession, isCurrent = () => true): Promise<boolean> {
+  const identity = await pushIdentity();
+  if (!isCurrent()) return false;
+  const token = await readExpoPushIdentity();
+  if (!isCurrent()) return false;
+  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
+  if (!isCurrent()) return false;
+  return refreshPushRegistration({ ...input, identity, expoPushToken: token, platform: Platform.OS });
+}
+
+export async function disablePushNotifications(input: PushRegistrationSession): Promise<void> {
+  const token = await pushIdentity();
+  const cached = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
   await updatePushRegistration({
     clerkToken: input.clerkToken,
     gatewayUrl: input.gatewayUrl,
     expoPushToken: token,
     platform: Platform.OS,
     enabled: false,
+    ...(cached && cached !== token ? { deliveryToken: cached } : {}),
   });
-  await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY);
+  // The identity is shared across computers, but this gateway records the
+  // explicit opt-out and removes all delivery tokens linked to it.
 }

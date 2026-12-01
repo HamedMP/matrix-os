@@ -1,3 +1,4 @@
+import { randomUUID } from "../random-uuid.js";
 import {
   CollaborativeAppReadinessSchema,
   CollaborativeAppShareSchema,
@@ -37,6 +38,7 @@ const PreflightSchema = z.discriminatedUnion("eligible", [
   }),
 ]);
 const SAFE_UNAVAILABLE = "App collaboration readiness is unavailable.";
+const isShareableStatus = (status: CollaborativeAppReadiness["status"]) => status === "ready" || status === "blocked";
 const CHECKING_POLL_MS = 5_000;
 const MAX_CHECKING_POLLS = 36;
 const SAFE_SHARE_UNAVAILABLE = "App sharing is unavailable. Try again.";
@@ -196,7 +198,7 @@ export function useCollaborativeAppSharing(input: {
         ?? CurrentRegistrationSchema.parse(await input.api.get(`${path}/registration`)).registrationIncarnation;
       const response = await input.api.post(`${path}/check`, {
         organizationId: parsed.organizationId,
-        clientRequestId: parsed.clientRequestId ?? crypto.randomUUID(),
+        clientRequestId: parsed.clientRequestId ?? randomUUID(),
         expectedRegistrationIncarnation,
       });
       const next = CollaborativeAppReadinessSchema.parse(response);
@@ -220,7 +222,7 @@ export function useCollaborativeAppSharing(input: {
     if (!path || !input.api.delete) return null;
     try {
       return CollaborativeAppShareSchema.parse(await input.api.delete(path.replace(/\/readiness$/, "/share"), {
-        clientRequestId: crypto.randomUUID(),
+        clientRequestId: randomUUID(),
         expectedShareRevision: target.shareRevision,
         expectedBindingRevision: target.bindingRevision,
       }));
@@ -242,7 +244,8 @@ export function useCollaborativeAppSharing(input: {
     setActionMessage(null);
     try {
       const parsed = CreateShareInputSchema.parse(rawInput);
-      if (!path || currentReadiness?.status !== "ready") throw new Error("ReadinessUnavailable");
+      // ENG-579: a completed check shares; `blocked` (not collaborative) opens view-only for members.
+      if (!path || !currentReadiness || !isShareableStatus(currentReadiness.status)) throw new Error("ReadinessUnavailable");
       const sharePath = path.replace(/\/readiness$/, "/share");
       const preflight = PreflightSchema.parse(await input.api.post(`${sharePath}/preflight`, {
         organizationId: parsed.organizationId,
@@ -256,7 +259,7 @@ export function useCollaborativeAppSharing(input: {
       }
       const next = preflight.existingShare ?? CollaborativeAppShareSchema.parse(await input.api.post(sharePath, {
         organizationId: parsed.organizationId,
-        clientRequestId: parsed.clientRequestId ?? crypto.randomUUID(),
+        clientRequestId: parsed.clientRequestId ?? randomUUID(),
         expectedResourceRevision: preflight.resourceRevision,
         expectedReadinessRevision: currentReadiness.revision,
         readinessId: preflight.readinessId,
@@ -299,7 +302,7 @@ export function useCollaborativeAppSharing(input: {
       const next = CollaborativeAppShareSchema.parse(await input.api.delete(
         path.replace(/\/readiness$/, "/share"),
         {
-          clientRequestId: clientRequestId ?? crypto.randomUUID(),
+          clientRequestId: clientRequestId ?? randomUUID(),
           expectedShareRevision: share.shareRevision,
           expectedBindingRevision: share.bindingRevision,
         },
@@ -328,7 +331,9 @@ export function useCollaborativeAppSharing(input: {
     safeMessage,
     actionState,
     actionMessage,
-    canShare: readinessRequestKey === requestKey && phase === "idle" && currentReadiness?.status === "ready",
+    canShare: readinessRequestKey === requestKey && phase === "idle" && !!currentReadiness && isShareableStatus(currentReadiness.status),
+    /** The current build passed every collaborative gate: members can edit, not only view. */
+    collaborative: readinessRequestKey === requestKey && currentReadiness?.status === "ready",
     refresh,
     refreshShare,
     recheck,

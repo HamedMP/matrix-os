@@ -3,6 +3,7 @@ import {
   Kysely,
   PostgresDialect,
   sql,
+  type ColumnType,
   type Generated,
   type Insertable,
   type InsertObject,
@@ -17,7 +18,9 @@ import { runPlatformStartupMigrations } from './database/run-migrations.js';
 import { parseStringArray } from './database/json.js';
 import { mapUserMachine, type UserMachineProvisioningClass } from './database/user-machine-records.js';
 import { z } from 'zod/v4';
+import type { SubstrateKind } from '@matrix-os/contracts';
 import type {
+  BillingEntitlementPlanSlug,
   BillingEntitlementSource,
   BillingEntitlementStatus,
   MatrixBillingInterval,
@@ -100,6 +103,19 @@ export interface UserMachinesTable {
   activation_state: Generated<string>;
   prebilling_intent_id: Generated<string | null>;
   activation_authorized_at: Generated<string | null>;
+  substrate: Generated<string>;
+  generation: Generated<number>;
+  substrate_ref: Generated<string | null>;
+  private_address: Generated<string | null>;
+  last_activity_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  metal_host_id: Generated<string | null>;
+  metal_vm_id: Generated<string | null>;
+  next_wake_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  awake_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  wake_failures: Generated<number>;
 }
 
 export interface AiFundedGlobalPolicyTable {
@@ -110,12 +126,31 @@ export interface AiFundedGlobalPolicyTable {
   updated_at: string;
 }
 
+export interface AiFundedUpstreamPreferencesTable {
+  owner_id: string;
+  selected_upstream: "cloudflare" | "aws_bedrock";
+  revision: number;
+  updated_at: string;
+}
+
+export interface AiFundedUpstreamPreferenceAuditTable {
+  event_id: string;
+  owner_id: string;
+  actor_owner_id: string;
+  previous_upstream: "cloudflare" | "aws_bedrock";
+  selected_upstream: "cloudflare" | "aws_bedrock";
+  previous_revision: number;
+  revision: number;
+  created_at: string;
+}
+
 export interface AiFundedRuntimePoliciesTable {
   machine_id: string;
   owner_id: string;
   runtime_slot: string;
   enabled: boolean;
   allowed_model_ids: string;
+  uses_free_model_default: Generated<boolean>;
   monthly_budget_microusd: number;
   expires_at: string | null;
   next_issue_at: string;
@@ -167,6 +202,8 @@ export interface AiFundedPriorityClaimsTable {
 }
 
 export interface AiFundedUsageReservationsTable {
+  /** The free plan funded this reservation (spec 2691), recorded at creation. */
+  free_funded: Generated<boolean>;
   terminal_outcome: Generated<string | null>;
   charge_waiver: Generated<string | null>;
   customer_charge_release: Generated<string | null>;
@@ -193,8 +230,14 @@ export interface AiFundedUsageReservationsTable {
   promotional_reserved_microusd: number | null;
   addon_reserved_microusd: number | null;
   actual_microusd: number | null;
+  selected_upstream: "cloudflare_anthropic" | "cloudflare_workers_ai" | "aws_bedrock" | null;
+  upstream: Generated<string | null>;
+  route_id: Generated<string | null>;
   resolved_model: string | null;
+  inference_profile: Generated<string | null>;
+  region: Generated<string | null>;
   pricing_version: string | null;
+  provider_request_id: Generated<string | null>;
   period_start: string;
   status: string;
   created_at: string;
@@ -851,7 +894,13 @@ export interface PlatformDatabase {
   users: UsersTable;
   containers: ContainersTable;
   user_machines: UserMachinesTable;
+  metal_hosts: import('./database/migrations/metal-hosts.js').MetalHostsTable;
+  metal_vm_deletions: import('./database/migrations/metal-hosts.js').MetalVmDeletionsTable;
+  free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
+  billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
+  ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;
+  ai_funded_upstream_preference_audit: AiFundedUpstreamPreferenceAuditTable;
   ai_funded_runtime_policies: AiFundedRuntimePoliciesTable;
   ai_runtime_credentials: AiRuntimeCredentialsTable;
   preview_runtime_allocations: PreviewRuntimeAllocationsTable;
@@ -1026,6 +1075,23 @@ export interface UserMachineRecord {
   activationState: 'awaiting_billing' | 'authorized';
   prebillingIntentId: string | null;
   activationAuthorizedAt: string | null;
+  substrate: SubstrateKind;
+  /** Bumped whenever the runtime's compute is replaced. */
+  generation: number;
+  substrateRef: string | null;
+  privateAddress: string | null;
+  lastActivityAt: string | null;
+  startedAt: string | null;
+  /** Metal substrate host (metal_hosts.id); null for every other substrate. */
+  metalHostId: string | null;
+  /** hostd VM id on that host; null until the VM is created. */
+  metalVmId: string | null;
+  /** Metal sleep: when the sleeper must wake this sleeping runtime; null when nothing is scheduled. */
+  nextWakeAt: string | null;
+  /** Metal sleep: when the runtime last became running. */
+  awakeSince: string | null;
+  /** Metal sleep: when the 6 h idle guard last suspended a runtime that still reported work. */
+  idleGuardAt: string | null;
 }
 
 export type BillingCheckoutAttemptStatus = 'creating' | 'open' | 'paid' | 'expired' | 'abandoned';
@@ -1150,7 +1216,7 @@ export interface NewBillingCustomer {
 export interface BillingEntitlementRecord {
   clerkUserId: string;
   source: BillingEntitlementSource;
-  planSlug: MatrixBillingPlanSlug | 'internal';
+  planSlug: BillingEntitlementPlanSlug;
   status: BillingEntitlementStatus;
   maxRuntimeSlots: number;
   includedRuntimeSlots: number;
@@ -1325,6 +1391,17 @@ export interface NewUserMachine {
   activationState?: 'awaiting_billing' | 'authorized';
   prebillingIntentId?: string | null;
   activationAuthorizedAt?: string | null;
+  substrate?: SubstrateKind;
+  generation?: number;
+  substrateRef?: string | null;
+  privateAddress?: string | null;
+  lastActivityAt?: string | null;
+  startedAt?: string | null;
+  metalHostId?: string | null;
+  metalVmId?: string | null;
+  nextWakeAt?: string | null;
+  awakeSince?: string | null;
+  idleGuardAt?: string | null;
 }
 
 export interface NewProviderDeletionQueueRecord {
