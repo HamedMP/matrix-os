@@ -41,7 +41,6 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/sites-postgres.test.ts',
   'tests/platform/sites-publish-admission-postgres.test.ts',
   'tests/platform/sites-recovery-postgres.test.ts',
-  'tests/platform/slack-mention-summary.test.ts',
   'tests/platform/speech-postgres-concurrency.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
 ];
