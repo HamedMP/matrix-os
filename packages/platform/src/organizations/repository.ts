@@ -353,6 +353,17 @@ export class PlatformOrganizationRepository {
     return rows.map((row) => ({ organizationId: row.organization_id, actorId: row.actor_id }));
   }
 
+  /** Active memberships of these actors in these organizations; at most 100 organizations and 200 actors are read. */
+  async listActiveMembershipsAmong(input: { organizationIds: readonly string[]; actorIds: readonly string[] }): Promise<Array<{ organizationId: string; actorId: string }>> {
+    const organizationIds = [...new Set(input.organizationIds)].slice(0, ORGANIZATION_LIST_LIMIT);
+    const actorIds = [...new Set(input.actorIds)].slice(0, 2 * MEMBERSHIP_PAGE_LIMIT);
+    if (organizationIds.length === 0 || actorIds.length === 0) return [];
+    const rows = await this.db.selectFrom("organization_memberships").select(["organization_id", "actor_id"])
+      .where("organization_id", "in", organizationIds).where("actor_id", "in", actorIds).where("state", "=", "active")
+      .orderBy("organization_id").orderBy("actor_id").limit(organizationIds.length * actorIds.length).execute();
+    return rows.map((row) => ({ organizationId: row.organization_id, actorId: row.actor_id }));
+  }
+
   async listMemberCounts(organizationIds: readonly string[]): Promise<Map<string, number>> {
     if (organizationIds.length === 0) return new Map();
     const rows = await this.db.selectFrom("organization_memberships")
