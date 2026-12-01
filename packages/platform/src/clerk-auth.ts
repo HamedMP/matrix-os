@@ -12,7 +12,20 @@ export interface VerifyResult {
   tokenExpiresAt?: number;
   issuer?: string;
   expiresAt?: number;
+  /**
+   * Minutes since the session's most recent factor verification, from the
+   * Clerk session token `fva` claim (first and second factor ages; -1 means
+   * never). Absent when the token has no usable claim. Spec 2731 step-up.
+   */
+  factorVerificationAgeMinutes?: number;
   error?: string;
+}
+
+/** The freshest verified factor age from Clerk's `fva` claim, or undefined. */
+export function factorVerificationAgeMinutes(fva: unknown): number | undefined {
+  if (!Array.isArray(fva) || fva.length === 0 || fva.length > 2) return undefined;
+  const ages = fva.filter((age): age is number => typeof age === 'number' && Number.isSafeInteger(age) && age >= 0);
+  return ages.length > 0 ? Math.min(...ages) : undefined;
 }
 
 /** Positive human-session evidence only; ordinary user routing stays unchanged. */
@@ -107,6 +120,9 @@ function verifiedResultFromPayload(payload: ClerkTokenPayload): VerifyResult {
     ...(typeof payload.exp === "number" && Number.isSafeInteger(payload.exp) ? { expiresAt: payload.exp * 1000 } : {}),
     ...(typeof payload.sid === "string" && payload.sid.length > 0
       ? { sessionId: payload.sid }
+      : {}),
+    ...(factorVerificationAgeMinutes(payload.fva) !== undefined
+      ? { factorVerificationAgeMinutes: factorVerificationAgeMinutes(payload.fva) }
       : {}),
   };
 }
