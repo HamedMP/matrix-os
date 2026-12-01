@@ -347,8 +347,9 @@ candidate readiness before enabling it.
 The existing authenticated runtime credential and route readiness endpoints
 negotiate candidate support. Platform attaches the candidate source only to
 interactive credentials for the selected owner's primary customer runtime.
-The Gateway derives the tag from its configured production relay, with no
-client-supplied host. Bedrock readiness and the credential use the same tag.
+The Gateway derives the tag from its configured production relay and uses it
+only for the dedicated GPT-OSS 120B model. All Cloudflare models use the serving
+relay. Bedrock readiness and dispatch use the same tag.
 The relay still requires Platform's signed upstream selection and reservation
 before dispatch. Disable the owner flag to stop new Bedrock admissions after flag propagation.
 Remove the pilot configuration to restore the normal deployment path.

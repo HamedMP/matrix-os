@@ -11,6 +11,7 @@ import { buildKernelCredentialLaunch } from "../../../packages/gateway/src/kerne
 
 const glm = "@cf/zai-org/glm-5.3-flash";
 const sonnet = "claude-sonnet-5";
+const bedrock = "bedrock/openai.gpt-oss-120b-1:0";
 const relay = "https://funded.example.invalid";
 const leaseToken = "test-only-gateway-lease";
 let homePath: string;
@@ -22,11 +23,12 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllEnvs(); await rm(homePath, { recursive: true, force: true }); });
 
 function setup(model = glm, requestClass: "interactive" | "background" = "interactive", recipe = false, now = Date.now) {
+  const openAiCompletions = model === glm || model === bedrock;
   const identity = {
     runtimeHandle: `runtime_${"e".repeat(32)}`, executionGeneration: "6", ownerId: "owner",
     chatId: "chat_funded", runId: "run_funded", rootFingerprint: "f".repeat(64),
     accessSourceId: "matrix_included" as const, capabilities: ["artifact.read" as const], requestClass,
-    route: { api: model === glm ? "openai-completions" as const : "anthropic-messages" as const,
+    route: { api: openAiCompletions ? "openai-completions" as const : "anthropic-messages" as const,
       modelId: model, input: ["text" as const], contextWindow: 128_000, maxOutputTokens: 4_096 },
   };
   const binding: PiRuntimeBinding = recipe
@@ -34,9 +36,9 @@ function setup(model = glm, requestClass: "interactive" | "background" = "intera
     : { ...identity, kind: "managed_chat", workspace: { kind: "chat_workspace" } };
   const frame: ScopeRuntimeBotInferenceRequest = {
     version: 1, requestId: "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1", ...identity,
-    action: model === glm ? "inference.chat_completions" : "inference.messages", method: "POST",
-    path: model === glm ? "/v1/chat/completions" : "/v1/messages?beta=true",
-    headers: model === glm ? {} : { "anthropic-version": "2023-06-01" },
+    action: openAiCompletions ? "inference.chat_completions" : "inference.messages", method: "POST",
+    path: openAiCompletions ? "/v1/chat/completions" : "/v1/messages?beta=true",
+    headers: openAiCompletions ? {} : { "anthropic-version": "2023-06-01" },
     body: JSON.stringify({ model, stream: true, messages: [] }),
   };
   // Inference frames carry no owner, route, or credential supplied by the worker.
@@ -70,6 +72,20 @@ function setup(model = glm, requestClass: "interactive" | "background" = "intera
 }
 
 describe("owned Pi default funded credential path", () => {
+  it("uses the candidate only for the authenticated Bedrock chat model", async () => {
+    const fixture = setup(bedrock);
+    const candidate = "https://relay-aaaaaaaaaaaa---matrix-ai-relay-production-test-ey.a.run.app";
+    fixture.getCredential.mockImplementation(async options => options.modelId === bedrock
+      ? { ...fixture.lease, relayBaseUrl: candidate } : fixture.lease);
+    try {
+      await expect(fixture.actions().handleFrame(fixture.request)).resolves.toMatchObject({ ok: true, status: 200 });
+      expect(fixture.getCredential).toHaveBeenCalledWith({
+        requestClass: "interactive", modelId: bedrock, signal: expect.any(AbortSignal),
+      });
+      expect(fixture.fetchImpl).toHaveBeenCalledWith(`${candidate}/v1/chat/completions`, expect.any(Object));
+    } finally { fixture.close(); }
+  });
+
   it.each([glm, sonnet])("refreshes the real manager before a second %s inference in the same live run after its old credential expires", async model => {
     let clock = Date.parse("2026-10-21T00:00:00.000Z");
     const fixture = setup(model, "interactive", false, () => clock);

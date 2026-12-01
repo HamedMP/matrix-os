@@ -1,5 +1,6 @@
 import {
   FundedAiRuntimeCredentialIssueResponseSchema, FUNDED_AI_RELAY_CANDIDATE, fundedProductionRelayCandidateOrigin,
+  MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
   parseIsolatedChatEnvelope, type IsolatedChatEnvelope,
   type FundedAiRequestClass,
   type FundedAiRuntimeCredentialIssueResponse,
@@ -45,11 +46,22 @@ export interface FundedAiCredentialLease {
   requestClass: FundedAiRequestClass;
 }
 
+interface IssuedFundedAiCredentialLease extends FundedAiCredentialLease {
+  pilotRelayBaseUrl?: string;
+}
+
+function leaseForModel(issued: IssuedFundedAiCredentialLease, modelId: string | undefined): FundedAiCredentialLease {
+  const { pilotRelayBaseUrl, ...lease } = issued;
+  return pilotRelayBaseUrl && modelId === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID
+    ? { ...lease, relayBaseUrl: pilotRelayBaseUrl } : lease;
+}
+
 export interface MatrixFundedCredentialProvider {
   readonly enabled: true;
   readonly maxRunMs: number;
   getCredential(options: {
     requestClass: FundedAiRequestClass;
+    modelId?: string;
     minValidityMs?: number;
     forceRefresh?: boolean;
     signal?: AbortSignal;
@@ -257,8 +269,8 @@ export function createFundedAiCredentialManager(
   const sleep = dependencies.sleep ?? defaultSleep;
   const makeTimeoutSignal = dependencies.makeTimeoutSignal ?? AbortSignal.timeout;
   // One lease per class; both maps hold at most two entries.
-  const cached = new Map<FundedAiRequestClass, FundedAiCredentialLease>();
-  const inFlight = new Map<FundedAiRequestClass, Promise<FundedAiCredentialLease>>();
+  const cached = new Map<FundedAiRequestClass, IssuedFundedAiCredentialLease>();
+  const inFlight = new Map<FundedAiRequestClass, Promise<IssuedFundedAiCredentialLease>>();
   let legacyIssuanceUntil = 0;
   let closed = false;
   const lifetime = new AbortController();
@@ -266,7 +278,7 @@ export function createFundedAiCredentialManager(
   function validateIssued(
     value: FundedAiRuntimeCredentialIssueResponse,
     minValidityMs: number,
-  ): FundedAiCredentialLease {
+  ): IssuedFundedAiCredentialLease {
     if (!value.policy.enabled
       || value.identity.ownerId !== config.identity.ownerId
       || value.identity.machineId !== config.identity.machineId
@@ -274,15 +286,16 @@ export function createFundedAiCredentialManager(
       || Date.parse(value.credential.expiresAt) - now() < minValidityMs) {
       throw new FundedAiCredentialError();
     }
-    const relayBaseUrl = value.relaySourceSha
+    const pilotRelayBaseUrl = value.relaySourceSha
       ? fundedProductionRelayCandidateOrigin(config.relayBaseUrl, value.relaySourceSha)
-      : config.relayBaseUrl;
-    if (!relayBaseUrl) throw new FundedAiCredentialError();
+      : undefined;
+    if (pilotRelayBaseUrl === null) throw new FundedAiCredentialError();
     return {
       token: value.credential.token,
       tokenId: value.credential.tokenId,
       expiresAt: value.credential.expiresAt,
-      relayBaseUrl,
+      relayBaseUrl: config.relayBaseUrl,
+      ...(pilotRelayBaseUrl ? { pilotRelayBaseUrl } : {}),
       maxRunMs: config.maxRunMs,
       requestClass: value.requestClass ?? "interactive",
     };
@@ -292,7 +305,7 @@ export function createFundedAiCredentialManager(
     requestClass: FundedAiRequestClass,
     minValidityMs: number,
     callerSignal?: AbortSignal,
-  ): Promise<FundedAiCredentialLease> {
+  ): Promise<IssuedFundedAiCredentialLease> {
     const callerAndLifetime = callerSignal
       ? AbortSignal.any([callerSignal, lifetime.signal])
       : lifetime.signal;
@@ -368,7 +381,7 @@ export function createFundedAiCredentialManager(
       const legacyExpired = current !== undefined && current.requestClass !== requestClass && now() >= legacyIssuanceUntil;
       if (!options.forceRefresh && current && !legacyExpired
         && Date.parse(current.expiresAt) - now() >= minValidityMs + refreshJitter) {
-        return current;
+        return leaseForModel(current, options.modelId);
       }
       let pending = inFlight.get(requestClass);
       if (!pending) {
@@ -383,7 +396,7 @@ export function createFundedAiCredentialManager(
           });
         inFlight.set(requestClass, pending);
       }
-      return await pending;
+      return leaseForModel(await pending, options.modelId);
     },
     invalidate(tokenId) {
       for (const [requestClass, lease] of cached) {

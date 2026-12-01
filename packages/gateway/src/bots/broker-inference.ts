@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
+import { validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID } from "@matrix-os/contracts";
 /**
  * Model calls from bot workloads (spec 536, contracts/bot-broker-protocol.md).
  * The worker's loopback bridge sends each provider request as a broker frame;
@@ -110,6 +110,7 @@ export interface BotInferenceDependencies {
 async function resolveInferenceCredentials(
   accessSourceId: KernelCredentialAccessSourceId,
   funding: KernelFundingContext,
+  modelId: string,
   lifecycle: AbortSignal,
   deps: BotInferenceDependencies,
 ): Promise<KernelCredentialLaunch> {
@@ -120,7 +121,8 @@ async function resolveInferenceCredentials(
     return buildKernelCredentialLaunch(deps.homePath, process.env, accessSourceId, deps.fundedCredentialProvider, funding);
   }
   if (!deps.fundedCredentialProvider?.enabled) throw new FundedAiCredentialError();
-  const lease = await deps.fundedCredentialProvider.getCredential({ requestClass: funding.requestClass, signal: lifecycle });
+  const lease = await deps.fundedCredentialProvider.getCredential({ requestClass: funding.requestClass, signal: lifecycle,
+    ...(modelId === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID ? { modelId } : {}) });
   if (!lease.token || !lease.relayBaseUrl) throw new FundedAiCredentialError();
   // Do not inherit ambient or saved owner credentials into the funded request.
   return { env: { ANTHROPIC_AUTH_TOKEN: lease.token, ANTHROPIC_BASE_URL: lease.relayBaseUrl } };
@@ -320,7 +322,7 @@ export async function forwardBotInference(
       ? { env: { ANTHROPIC_AUTH_TOKEN: managedInitial.lease.token, ANTHROPIC_BASE_URL: managedInitial.lease.relayBaseUrl } } : binding.openaiApi
       ? { env: { OPENAI_API_KEY: await deps.matrixOpenAi!.credential(binding, signal) } } : binding.anthropicApi
       ? { env: { ANTHROPIC_API_KEY: await deps.matrixAnthropic!.credential(binding, signal) } }
-      : resolveInferenceCredentials(accessSourceId as KernelCredentialAccessSourceId, { requestClass: binding.requestClass, claimKey: request.runtimeHandle }, signal, deps));
+      : resolveInferenceCredentials(accessSourceId as KernelCredentialAccessSourceId, { requestClass: binding.requestClass, claimKey: request.runtimeHandle }, modelId, signal, deps));
     const env = launch.env;
     if (lifecycle.aborted) return failure(request.requestId, "action_denied");
     const apiKey = binding.openaiApi ? env?.OPENAI_API_KEY : env?.ANTHROPIC_API_KEY;

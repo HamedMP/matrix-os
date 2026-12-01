@@ -103,6 +103,7 @@ describe("funded AI runtime credential manager", () => {
   });
 
   it("pins the alternate origin to the local production relay and the authorized source", async () => {
+    const modelId = "bedrock/openai.gpt-oss-120b-1:0";
     const sourceSha = "a".repeat(40);
     const relay = "https://matrix-ai-relay-production-test-ey.a.run.app";
     const fetchFn = vi.fn<typeof fetch>(async () => Response.json({
@@ -110,12 +111,18 @@ describe("funded AI runtime credential manager", () => {
     }));
     const config = loadFundedAiRuntimeConfig(runtimeEnv({ MATRIX_FUNDED_AI_RELAY_URL: relay }))!;
     const manager = createFundedAiCredentialManager(config, { fetchFn, now: () => NOW });
-    await expect(manager.getCredential({ requestClass: "interactive" })).resolves.toMatchObject({
+    await expect(manager.getCredential({ requestClass: "interactive", modelId })).resolves.toMatchObject({
       relayBaseUrl: "https://relay-aaaaaaaaaaaa---matrix-ai-relay-production-test-ey.a.run.app",
     });
     expect(fetchFn).toHaveBeenCalledWith(config.issueUrl, expect.objectContaining({
       headers: expect.objectContaining({ "x-matrix-funded-relay-candidate": "1" }),
     }));
+
+    await expect(manager.getCredential({ requestClass: "interactive", modelId: "anthropic/claude-sonnet-5" }))
+      .resolves.toMatchObject({ relayBaseUrl: relay });
+    await expect(manager.getCredential({ requestClass: "interactive", modelId }))
+      .resolves.toMatchObject({ relayBaseUrl: "https://relay-aaaaaaaaaaaa---matrix-ai-relay-production-test-ey.a.run.app" });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
 
     const nonProduction = createFundedAiCredentialManager(loadFundedAiRuntimeConfig(runtimeEnv())!,
       { fetchFn, now: () => NOW });
