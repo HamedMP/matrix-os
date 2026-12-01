@@ -23,7 +23,8 @@ export interface StageMessageQueue {
   /** Type what is pending now (called on arrival and whenever the agent goes idle). */
   drain(): Promise<void>;
   pending(): number;
-  close(): void;
+  /** Stop typing; returns the ids still queued that no part of was typed (a batch being typed is never reported). */
+  close(): string[];
 }
 
 export function createStageMessageQueue(options: {
@@ -47,8 +48,7 @@ export function createStageMessageQueue(options: {
   const seen = new Set<string>();
   const queue: RelayThreadMessage[] = [];
   let draining: Promise<void> | null = null;
-  let retry: { cancel(): void } | null = null;
-  let failedOnce = false;
+  let retry: { cancel(): void } | null = null, failedOnce = false;
   let typedParts = 0, held = 0; // held: leading messages being (or partly) typed, which overflow never drops
   let queuedNotice = false;
   let closed = false;
@@ -90,8 +90,7 @@ export function createStageMessageQueue(options: {
         continue;
       }
       queue.splice(0, count); typedParts = 0; held = 0;
-      failedOnce = false;
-      queuedNotice = false;
+      failedOnce = false; queuedNotice = false;
       options.onTyped?.(batch);
     }
   }
@@ -121,8 +120,8 @@ export function createStageMessageQueue(options: {
     pending: () => queue.length,
     close() {
       closed = true;
-      retry?.cancel();
-      retry = null;
+      retry?.cancel(); retry = null;
+      return queue.slice(held).map((message) => message.messageId);
     },
   };
 }

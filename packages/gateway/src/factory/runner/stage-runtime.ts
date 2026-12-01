@@ -6,7 +6,7 @@
  * local CLI routes and `stage.message` deliveries can reach it; one stage or
  * respond step runs per computer.
  */
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { TerminalRef } from "@matrix-os/contracts";
 import {
@@ -123,14 +123,16 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     ref = input.reattach;
   } else {
     const command = buildStageCommand({ harness: input.harness, model: input.model, mode: input.mode, stageRunId: input.stageRunId, stageDir: input.stageDir, unset: stageEnvUnsets(process.env) });
-    await writeFactoryTemplate(input.homePath, input.roleId, renderFactoryTemplate({ roleId: input.roleId, roleName: input.roleName, command }));
+    const file = await writeFactoryTemplate(input.homePath, input.roleId, input.stageRunId, renderFactoryTemplate({ roleId: input.roleId, stageRunId: input.stageRunId, roleName: input.roleName, command }));
     const started = await deps.terminal.start({
       name: `factory ${input.stageId} ${input.stageRunId.slice(-6)}`,
       cwd: homeRelative(input.homePath, input.cwd),
-      template: factoryTemplateName(input.roleId),
+      template: factoryTemplateName(input.roleId, input.stageRunId),
       task: pointerMessage(input.relativeStageDir),
       labels: { [FACTORY_STAGE_RUN_LABEL]: input.stageRunId },
-    });
+    }).finally(() => unlink(file).catch((error: unknown) => { // the tab has read it; keep no file per stage
+      if ((error as { code?: unknown }).code !== "ENOENT") log(`template cleanup failed: ${error instanceof Error ? error.name : "unknown"}`);
+    }));
     ref = started.ref;
     if (!started.firstMessageSent) log("stage first message was not confirmed; the watch nudges if the agent stays idle");
   }
@@ -155,15 +157,13 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
 
   const meter = createStageUsageMeter({ source: deps.usage, startedAt: input.startedAt ?? now(), accessSource: input.accessSource, harness: input.harness, reported });
   // One sample at a time: the baseline moves only after its delta is queued (then saved for a reattach).
-  let sampling: Promise<void> = Promise.resolve();
-  let overBudget = false;
+  let sampling: Promise<void> = Promise.resolve(), overBudget = false;
   const reportUsage = () => (sampling = sampling.then(() => meter.sample(now(), async (delta, total) => {
     if (total.costUsd > input.budgets.maxCostUsd) { overBudget = true; monitor.fail("budget_exceeded"); }
     await deps.emit({ kind: "usage", ...delta });
     await saveReportedUsage(input.stageDir, total).catch((error: unknown) => { log(`usage baseline save failed: ${error instanceof Error ? error.name : "unknown"}`); });
   })).then(() => undefined, (error: unknown) => { log(`usage sample failed: ${error instanceof Error ? error.name : "unknown"}`); }));
-  const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS);
-  usageTimer.unref?.();
+  const usageTimer = setInterval(() => { void reportUsage(); }, USAGE_EVERY_MS); usageTimer.unref?.();
   let handoff = false; // only the shutdown handoff (`runner_restarted`) leaves the tab running for the next start to reattach
   try {
     if (!await deps.onStarted(ref)) monitor.fail("cancelled");
@@ -179,7 +179,9 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     return outcome;
   } finally {
     clearInterval(usageTimer);
-    queue.close(); monitor.stop(); // no-op once settled; ends the watch if onStarted threw
+    const untyped = queue.close(); monitor.stop(); // no-op once settled; ends the watch if onStarted threw
+    // Messages accepted for this stage but never typed go back to pending, so the thread delivers them again.
+    if (untyped.length > 0) await deps.emit({ kind: "messages_untyped", messageIds: untyped }).catch((error: unknown) => { log(`untyped report failed: ${error instanceof Error ? error.name : "unknown"}`); });
     // Every other end, a thrown error included, ends the tab: no agent keeps working in a worktree a retry may reset.
     if (!handoff) await deps.terminal.terminate(ref).catch((error: unknown) => { log(`tab end failed: ${error instanceof Error ? error.name : "unknown"}`); });
     deps.active.clear(input.stageRunId);

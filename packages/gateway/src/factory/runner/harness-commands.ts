@@ -1,7 +1,7 @@
 /**
  * Stage launch commands (spec 2730 "Role templates", "Employee computer
  * isolation"). The runner derives a terminal template
- * (`~/agents/templates/factory-<role>.md`) whose `command` starts the role's
+ * (`~/agents/templates/factory-<role>-<stage hash>.md`) whose `command` starts the role's
  * harness and model. Full-auto flags are used only on computers of
  * provisioning class `factory`; local test mode runs the normal interactive
  * mode; any other computer is refused.
@@ -10,7 +10,7 @@
  * pattern, stage run id, a path built from ids) and is single-quoted. Card,
  * ticket and comment text never reach the command.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
@@ -77,35 +77,34 @@ export function buildStageCommand(input: StageCommandInput): string {
   return ["exec", "env", ...unset, ...env, ...buildHarnessArgv(input.harness, input.model, input.mode).map(shellQuote)].join(" ");
 }
 
-export function factoryTemplateName(roleId: string): string {
-  return `factory-${RoleIdSchema.parse(roleId)}`;
+/** One template per stage run: local employees share a home, and two stages of one role must never read each other's. */
+export function factoryTemplateName(roleId: string, stageRunId: string): string {
+  return `factory-${RoleIdSchema.parse(roleId)}-${createHash("sha256").update(StageRunIdSchema.parse(stageRunId)).digest("hex").slice(0, 12)}`;
 }
 
 /** The derived template file: front matter only. The first message is the runner's short pointer. */
-export function renderFactoryTemplate(input: { roleId: string; roleName: string; command: string }): string {
+export function renderFactoryTemplate(input: { roleId: string; stageRunId: string; roleName: string; command: string }): string {
   const frontMatter = stringifyYaml({
-    name: factoryTemplateName(input.roleId),
+    name: factoryTemplateName(input.roleId, input.stageRunId),
     description: `Factory role ${input.roleName.slice(0, 80)}`,
     command: input.command,
   }, { lineWidth: 0 });
   return `---\n${frontMatter}---\n`;
 }
 
-/** Write `~/agents/templates/factory-<role>.md` atomically, owner-only. One stage runs per computer at a time. */
-export async function writeFactoryTemplate(homePath: string, roleId: string, content: string): Promise<string> {
+/** Write the stage's template atomically, owner-only; the stage removes it once its tab has started. */
+export async function writeFactoryTemplate(homePath: string, roleId: string, stageRunId: string, content: string): Promise<string> {
   const dir = join(homePath, "agents", "templates");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const info = await lstat(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) throw new FactoryError("internal_error", 500);
-  const file = join(dir, `${factoryTemplateName(roleId)}.md`);
+  const file = join(dir, `${factoryTemplateName(roleId, stageRunId)}.md`);
   const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   const handle = await open(temporary, "wx", 0o600);
   let renamed = false;
   try {
-    await handle.writeFile(content);
-    await handle.close();
-    await rename(temporary, file);
-    renamed = true;
+    await handle.writeFile(content); await handle.close();
+    await rename(temporary, file); renamed = true;
   } finally {
     if (!renamed) {
       await handle.close().catch((error: unknown) => { console.warn("[factory-runner] template close failed", error instanceof Error ? error.name : "unknown"); });
