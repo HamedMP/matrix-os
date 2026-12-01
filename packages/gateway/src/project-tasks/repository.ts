@@ -324,13 +324,21 @@ export class ProjectTaskRepository {
     await this.lockBoard(trx, scope);
   }
 
-  /** Backlog and To do tasks whose chat already has a run: their first turn's move did not land. */
+  /**
+   * Backlog and To do tasks whose chat already has a run but whose status never
+   * moved: their first turn's move did not land. A task with any recorded move
+   * (the first-turn move itself, or a person moving the card) is left where it is.
+   */
   async startedButWaiting(scope: TaskScope, limit: number): Promise<string[]> {
     const result = await sql<{ id: string }>`
       SELECT task.id FROM project_tasks AS task
       WHERE task.owner_id = ${scope.ownerId} AND task.project_id = ${scope.projectId}
         AND task.status IN ('backlog', 'todo') AND task.deleted_at IS NULL AND task.chat_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM chat_runs AS run WHERE run.chat_id = task.chat_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM project_task_activity AS activity
+          WHERE activity.owner_id = task.owner_id AND activity.task_id = task.id AND activity.kind = 'moved'
+        )
       ORDER BY task.number ASC LIMIT ${limit}`.execute(this.db);
     return result.rows.map((row) => row.id);
   }
