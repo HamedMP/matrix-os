@@ -29,6 +29,7 @@ export function FreeUpgradeWebRows() {
 
   async function next() {
     if (pending) return;
+    setPicker(null);
     setPending(true);
     setError(false);
     try {

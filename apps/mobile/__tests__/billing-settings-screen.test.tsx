@@ -21,7 +21,7 @@ jest.mock("@/lib/queries/use-settings-billing", () => ({
 }));
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Linking, Platform } from "react-native";
 
@@ -119,6 +119,34 @@ describe("billing settings", () => {
       expect(screen.getByText(FREE_PLAN_COPY.morePlans)).toBeTruthy();
       expect(screen.queryByLabelText("Change plan")).toBeNull();
       expect(screen.queryByText(/upgrade|change plan|always.on|pricing|paid plan/i)).toBeNull();
+    });
+
+    it.each([
+      ["Upgrade plan", "Builder"],
+      ["Upgrade region", "Ashburn, Virginia"],
+    ])("closes the %s picker while requesting a quote", async (picker, option) => {
+      jest.replaceProperty(Platform, "OS", "web");
+      mockUseSettingsBilling.mockReturnValue(freeBillingState());
+      mockMobileAvailability.mockResolvedValue(true);
+      const quote = {
+        upgradeId: "pending", expiresAt: "2026-11-30T11:30:00.000Z",
+        quote: { planSlug: "matrix_starter", regionSlug: "region_fsn1", vcpus: 2, memoryGb: 4, diskGb: 80, monthlyUsd: 25 },
+      };
+      let finishQuote!: (result: typeof quote) => void;
+      mockMobileHold.mockReturnValueOnce(new Promise<typeof quote>((resolve) => { finishQuote = resolve; }));
+      mockMobileCheckout.mockResolvedValueOnce("https://checkout.stripe.test/session");
+      jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+      renderBilling();
+
+      fireEvent.press(await screen.findByLabelText(`Open ${picker}`));
+      expect(screen.getByLabelText(`Open ${option}`)).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Open Review configuration"));
+      expect(screen.queryByLabelText(`Open ${option}`)).toBeNull();
+      expect(screen.queryByLabelText(`Open ${picker}`)).toBeNull();
+
+      await act(async () => { finishQuote(quote); });
+      fireEvent.press(screen.getByLabelText("Open Continue to Checkout"));
+      await waitFor(() => expect(mockMobileCheckout).toHaveBeenCalledWith(expect.any(Function), quote));
     });
 
     it("requests a fresh quote for the same configuration after Checkout rejects an expired one", async () => {
