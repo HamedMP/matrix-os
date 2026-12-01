@@ -28,7 +28,7 @@ describe("member commands and answers", () => {
     fx = await createThreadsFixture();
     const result = await fx.threads.receiveMessage({ runId: fx.run.id, channel: "chat", sourceId: "req_stop0001", body: " /stop ", ...member() });
     expect(result.ok && result.handling).toBe("command");
-    expect(fx.coordinator.applyCommand).toHaveBeenCalledWith(fx.run.id, "stop", { actor: "user:hamed", member: true, channel: "chat" }, undefined);
+    expect(fx.coordinator.applyCommand).toHaveBeenCalledWith(fx.run.id, "stop", { actor: "user:hamed", member: true, channel: "chat", replyToMessageId: result.ok ? result.message.id : "" }, undefined);
     if (result.ok) {
       expect(result.message.command).toBe("stop");
       expect(result.message.agent_delivery).toBe("handled");
