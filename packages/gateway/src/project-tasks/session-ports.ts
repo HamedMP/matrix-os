@@ -51,7 +51,11 @@ export interface TaskChatTransaction {
   /** Lock the chat row; paired writes take it before touching the task. */
   lock(ownerScope: OwnerScope, chatId: string): Promise<void>;
   rename(ownerScope: OwnerScope, chatId: string, title: string): Promise<void>;
-  setArchived(ownerScope: OwnerScope, chatId: string, archived: boolean): Promise<void>;
+  /**
+   * Archive or restore the chat. A restore with `projectId` also brings a chat that left
+   * its project back into it, so the chat hook does not archive the restored task again.
+   */
+  setArchived(ownerScope: OwnerScope, chatId: string, archived: boolean, projectId?: string): Promise<void>;
   remove(ownerScope: OwnerScope, chatId: string, clientRequestId: string): Promise<void>;
 }
 

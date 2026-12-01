@@ -198,6 +198,56 @@ describe("task chats over the owner chat store", () => {
     expect(await taskFor(plain.chat.id)).toBeUndefined();
   });
 
+  // Fault detected: restoring a task whose chat had left its project reported success, but the
+  // chat write's hook saw a detached chat and archived the task again in the same transaction.
+  it("restores a detached chat's task by bringing the chat back into the task's project", async () => {
+    install();
+    for (const lifecycle of ["archived", "active"] as const) {
+      const created = await createChat(`req_restore_detached_${lifecycle}`, "proj_demo");
+      let chat = await chatRow(created.chat.id);
+      await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: null, lifecycle });
+      const archived = (await taskFor(created.chat.id))!;
+      expect(archived.archived_at).not.toBeNull();
+
+      const restored = await service.setArchived(CALLER, "board-demo", archived.id, false);
+      expect(restored.archivedAt).toBeNull();
+      const saved = await taskFor(created.chat.id);
+      expect(saved?.archived_at).toBeNull();
+      expect(restored.revision).toBe(Number(saved!.revision));
+      chat = await chatRow(created.chat.id);
+      expect(chat).toMatchObject({ project_id: "proj_demo", lifecycle: "active" });
+    }
+  });
+
+  // Fault detected: a chat moved to another project kept its old repository's pull request on the card.
+  it("clears the saved pull request when a chat moves its task to another project", async () => {
+    install();
+    const created = await createChat("req_move_pr", "proj_demo");
+    const task = (await taskFor(created.chat.id))!;
+    await sql`UPDATE project_tasks SET branch = 'feat/x', pr_number = 7, pr_state = 'open', pr_checks = 'passing',
+      pr_review = 'approved', pr_url = 'https://github.com/o/r/pull/7', pr_refreshed_at = now() WHERE id = ${task.id}`.execute(chatRepository.kysely);
+    const chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: "proj_other" });
+    expect(await taskFor(created.chat.id)).toMatchObject({
+      project_id: "proj_other", branch: null, worktree_id: null,
+      pr_number: null, pr_state: null, pr_checks: null, pr_review: null, pr_url: null, pr_refreshed_at: null,
+    });
+    const moved = await service.getTask(CALLER, "other-work", task.id);
+    expect(moved.pullRequest ?? null).toBeNull();
+  });
+
+  // Fault detected: backfill took the run status from its earlier batch query, so a run that
+  // started before the chat lock landed the task in Done while the agent worked.
+  it("backfills with the run status read under the chat lock, not the listed one", async () => {
+    const created = await createChat("req_backfill_race", "proj_demo", "Started meanwhile");
+    await tasks.ensureBoard({ ownerId: OWNER.id, projectId: "proj_demo" }, "BD");
+    const [listed] = await tasks.unlinkedChats({ ownerId: OWNER.id, projectId: "proj_demo" }, 10);
+    expect(listed).toMatchObject({ id: created.chat.id, runStatus: null });
+    await addRun(created.chat.id, "race1", "running", "2026-11-01T00:00:03.000Z");
+    const row = await tasks.db.transaction().execute((trx) => tasks.insertBackfilledInside(trx, { ownerId: OWNER.id, projectId: "proj_demo" }, listed!));
+    expect(row?.status).toBe("in_progress");
+  });
+
   // Fault detected: moving a chat into a full board moved its active task past the limit
   // that creates and restores enforce.
   it("refuses to move a chat's active task into a full board", async () => {

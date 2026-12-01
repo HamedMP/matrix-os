@@ -261,7 +261,7 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
       return requireChats().repository.withTransaction(async (scoped) => {
         const trx = scoped.kysely;
         const current = async (ownerScope: OwnerScope, chatId: string) => {
-          const row = await trx.selectFrom("chats").select(["revision", "title_version", "lifecycle", "title"])
+          const row = await trx.selectFrom("chats").select(["revision", "title_version", "lifecycle", "title", "project_id"])
             .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", chatOwner(ownerScope).ownerId)
             .forUpdate().executeTakeFirst();
           if (!row) throw new TaskPortUnavailableError("chats", "chat_not_found");
@@ -275,11 +275,14 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
             if (row.title === title) return;
             await scoped.rename(chatOwner(ownerScope), chatId, { title, expectedTitleVersion: Number(row.title_version) });
           },
-          async setArchived(ownerScope, chatId, archived) {
+          async setArchived(ownerScope, chatId, archived, projectId) {
             const row = await current(ownerScope, chatId);
             const lifecycle = archived ? "archived" : "active";
-            if (row.lifecycle === lifecycle) return;
-            await scoped.update(chatOwner(ownerScope), chatId, { baseRevision: Number(row.revision), lifecycle });
+            const reattach = !archived && projectId !== undefined && row.project_id !== projectId;
+            if (row.lifecycle === lifecycle && !reattach) return;
+            await scoped.update(chatOwner(ownerScope), chatId, {
+              baseRevision: Number(row.revision), lifecycle, ...(reattach ? { projectId } : {}),
+            });
           },
           async remove(ownerScope, chatId, clientRequestId) {
             await scoped.hardDelete(chatOwner(ownerScope), { chatId, clientRequestId });
