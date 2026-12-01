@@ -41,7 +41,8 @@ describe('central Google processing policy', () => {
     await db.repository.recordConsent(consentInput(profile.id), 0); const { post } = setup();
     expect((await post('authorize', input())).status).toBe(200);
     expect((await post('authorize', { ...input(), purposeId: 'email-archiving' })).status).toBe(428);
-    expect((await post('authorize', { ...input(), purposeId: 'unknown' })).status).toBe(503);
+    // No reviewed profile is a policy answer, not an outage.
+    const unknown = await post('authorize', { ...input(), purposeId: 'unknown' }); expect(unknown.status).toBe(403); expect(await unknown.json()).toEqual({ error: 'route_not_approved' });
     await reviewed(); expect((await post('authorize', input())).status).toBe(503);
   });
   it('never accepts caller owner/approval/profile fields or forged owner headers as authority', async () => {
@@ -59,7 +60,7 @@ describe('central Google processing policy', () => {
   });
   it('denies unresolved, changed and ambiguous provider identities even when another profile has consent', async () => {
     const profile = await reviewed(); await db.repository.recordConsent(consentInput(profile.id), 0); const { post } = setup();
-    for (const changed of [identity({ endpoint: 'https://api.example.invalid/v1/messages' }), identity({ modelId: 'other' }), identity({ harnessVersion: 'other' }), identity({ credential: { ...identity().credential, generation: null } })]) expect((await post('authorize', { ...input(), identity: changed })).status).toBe(503);
+    for (const changed of [identity({ endpoint: 'https://api.example.invalid/v1/messages' }), identity({ modelId: 'other' }), identity({ harnessVersion: 'other' }), identity({ credential: { ...identity().credential, generation: null } })]) expect((await post('authorize', { ...input(), identity: changed })).status).toBe(403);
     await reviewed(); expect((await post('authorize', input())).status).toBe(503);
   });
   it('denies current managed relay identities until generation and downstream proof exist', async () => {

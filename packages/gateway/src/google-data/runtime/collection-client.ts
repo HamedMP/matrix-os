@@ -1,20 +1,21 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod/v4';
-import type { BotRuntimeRegistry, PiRuntimeBinding } from '../../bots/runtime-registry.js';
+import type { GoogleChatRunBinding } from './chat-run-routes.js';
 import { GoogleDataKindsSchema, GoogleDataStampSchema, type GoogleDataStamp } from '../profiles.js';
 import { googleContextOriginId, type GoogleContext, type GoogleContextStore } from './contexts.js';
 import type { GoogleProcessingClaim } from './envelope.js';
 import type { GoogleInferenceIdentity } from './inference-policy.js';
 import { googleOwnerConsentDigest, type createGoogleOwnerConsentClient, type GoogleOwnerProfileDisclosure } from './owner-consent-client.js';
-import type { createGooglePlatformPolicyClient } from './platform-client.js';
+import { GooglePlatformPolicyError, type createGooglePlatformPolicyClient } from './platform-client.js';
 import { GoogleInferenceIdentitySchema, GooglePolicyDisclosureSchema } from './profile-resolution.js';
 import { googleRuntimeIdentityDigest } from './runtime-authority.js';
 import type { GoogleRunPin, GoogleRunPinStore } from './run-pins.js';
 
 type Disclosure = z.infer<typeof GooglePolicyDisclosureSchema>;
 export interface GoogleCollectionClientDependencies {
-  registry: Pick<BotRuntimeRegistry, 'lookupRun' | 'inferenceSignal'>;
-  resolveIdentity(binding: PiRuntimeBinding, signal: AbortSignal): Promise<GoogleInferenceIdentity | null>;
+  /** The Pi runtime registry or the chat run route registry. */
+  registry: { lookupRun(binding: GoogleChatRunBinding): GoogleChatRunBinding | null; inferenceSignal(binding: GoogleChatRunBinding): AbortSignal | null };
+  resolveIdentity(binding: GoogleChatRunBinding, signal: AbortSignal): Promise<GoogleInferenceIdentity | null>;
   policyClient: Pick<ReturnType<typeof createGooglePlatformPolicyClient>, 'authorize' | 'revalidate'>;
   contexts: Pick<GoogleContextStore, 'inspect' | 'mark'>;
   pins: Pick<GoogleRunPinStore, 'get'>;
@@ -27,8 +28,10 @@ export interface GoogleCollectionClientDependencies {
   requiredDataKinds?: z.infer<typeof GoogleDataKindsSchema>;
   now?: () => Date;
 }
+/** Safe refusal reasons for the owner-facing outcome. Every other failure stays `unavailable`. */
+export type GoogleCollectionRefusal = 'unavailable' | 'route_not_approved' | 'consent_declined';
 export class GoogleCollectionClientError extends Error {
-  constructor() { super('Google data processing unavailable'); this.name = 'GoogleCollectionClientError'; }
+  constructor(readonly reason: GoogleCollectionRefusal = 'unavailable') { super('Google data processing unavailable'); this.name = 'GoogleCollectionClientError'; }
 }
 function deny(): never { throw new GoogleCollectionClientError(); }
 const MAX_AGE = 30 * 86400_000;
@@ -50,7 +53,7 @@ export function createGoogleCollectionClient(deps: GoogleCollectionClientDepende
   if (!requiredKinds.includes('google-derived-context')) deny();
   const now = deps.now ?? (() => new Date());
   return {
-    async prepare(bindingValue: PiRuntimeBinding, accountValue: string, inputSignal: AbortSignal): Promise<GoogleProcessingClaim> {
+    async prepare(bindingValue: GoogleChatRunBinding, accountValue: string, inputSignal: AbortSignal): Promise<GoogleProcessingClaim> {
       try {
         const binding = structuredClone(bindingValue);
         const googleAccountId = z.uuid().parse(accountValue).toLowerCase();
@@ -123,6 +126,7 @@ export function createGoogleCollectionClient(deps: GoogleCollectionClientDepende
             purposeId, dataKinds: disclosure.dataKinds, expiresAt };
           const actionDigest = googleOwnerConsentDigest(consent);
           const accepted = await checked(() => deps.requestConsent(structuredClone({ disclosure, expiresAt, actionDigest }), signal));
+          if (accepted === false) throw new GoogleCollectionClientError('consent_declined');
           const proof = accepted && typeof accepted === 'object' ? accepted.platformApprovalProof : undefined;
           if ((accepted !== true && (typeof proof !== 'string' || !proof || proof.length > 1500))
             || Date.parse(expiresAt) <= now().getTime()) deny();
@@ -167,7 +171,9 @@ export function createGoogleCollectionClient(deps: GoogleCollectionClientDepende
           executionGeneration: binding.executionGeneration, profileId: stamp.profileId, profileRevision: stamp.profileRevision,
           consentId: stamp.consentId, consentRevision: stamp.consentRevision, purposeId, routeDigest: stamp.routeDigest, policyExpiresAt: stamp.expiresAt };
       } catch (error: unknown) {
-        if (!(error instanceof GoogleCollectionClientError)) console.warn('[google-data] Collection request unavailable', error instanceof Error ? 'Error' : 'UnknownError');
+        if (error instanceof GoogleCollectionClientError) throw new GoogleCollectionClientError(error.reason);
+        if (error instanceof GooglePlatformPolicyError && error.reason === 'route_not_approved') throw new GoogleCollectionClientError('route_not_approved');
+        console.warn('[google-data] Collection request unavailable', error instanceof Error ? 'Error' : 'UnknownError');
         throw new GoogleCollectionClientError();
       }
     },

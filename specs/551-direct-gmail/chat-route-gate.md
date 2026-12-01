@@ -19,6 +19,11 @@ refusal to 503. Only `managed-pi-owner-tools.ts` reaches the consent flow.
   that exactly matches the observed route, plus current owner consent.
 - The Claude Code harness on an owner Anthropic API key is in scope.
 - Live verification uses Hamed's production runtime.
+- Subprocess harnesses become eligible only with transcript coverage: a gated chat of
+  any harness gets a Google model-history birth record, and its harness-native session
+  transcripts are purged on retention expiry, consent revocation and account deletion.
+- Runtimes without the Gmail processing pilot get a clear "not enabled on this
+  computer" outcome instead of a generic failure.
 
 ## Intended behavior
 
@@ -48,6 +53,8 @@ Outcomes the agent and owner see:
 | Owner declines consent | `gmail_consent_declined`; nothing sent | Connected |
 | Consent revoked / expired / changed route | `gmail_consent_required` on next read; prompt again | Connected |
 | Model changed mid-chat | New run → new registered route → its own authorization and consent | Connected |
+| Owner hasn't answered yet (tool deadline) | `gmail_consent_pending`: the card stays open; call again after the owner answers | Connected |
+| Gmail processing not enabled on this computer | `gmail_processing_not_enabled` | Connected |
 | Platform/policy unreachable | `gmail_processing_unavailable` (retryable) | Connected |
 
 No route is switched automatically. A chat stays bound to its provider instance;
@@ -74,6 +81,11 @@ instance, never an implicit model change.
   credential kind, credential reference/generation, endpoint, harness id/revision,
   model, recipient chain). New credential kinds: `subscription` (stable vendor
   account reference, never a rotating token) and `harness_profile`.
+- **Refusal reasons**: platform authorize returns `403 route_not_approved` only when no
+  reviewed profile covers the exact route; ambiguity and storage failures stay 503.
+- **Consent timing**: harness tool calls have ~30 s deadlines, shorter than the
+  10-minute owner wait. The gate runs consent as one background job per run and
+  account; the call returns `gmail_consent_pending` and the next call completes.
 - **Subprocess harnesses**: Matrix cannot intercept each inference request of an
   external CLI. Their identity is the attested launch configuration (pinned model,
   Matrix-set endpoint, credential source, no fallback model), rechecked at every
@@ -103,8 +115,9 @@ instance, never an implicit model change.
 
 ## Delivery
 
-GitHub native stack sharing ENG-355: (1) route identity and profile schema,
-(2) shared gate + Claude Code/Kernel wiring, (3) Codex/Hermes/Matrix plan adapters,
-(4) Chat outcome and switch UI across Web Canvas, Web Desktop and Electron Desktop.
+GitHub native stack sharing ENG-355: (1) route identity, profile schema and refusal
+reasons, (2) shared gate, route registry and integrations proxy signing, (3) harness
+transcript retention coverage, (4) Claude Code/Kernel/Codex/Hermes adapters,
+(5) Chat outcome and switch UI across Web Canvas, Web Desktop and Electron Desktop.
 Platform changes need a platform deploy; runtime changes need a host bundle.
 Production deploys and profile reviews require Hamed.

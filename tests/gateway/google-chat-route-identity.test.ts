@@ -43,7 +43,7 @@ afterEach(async () => { vi.restoreAllMocks(); await db.destroy(); });
 
 describe('chat route identities for Gmail processing', () => {
   it.each(Object.entries(routes))('qualifies %s only through its own reviewed profile and consent', async (_name, route) => {
-    expect((await post(input(route))).status).toBe(503);
+    expect((await post(input(route))).status).toBe(403);
     const profile = await reviewed(route);
     const required = await post(input(route));
     expect(required.status).toBe(428);
@@ -56,29 +56,29 @@ describe('chat route identities for Gmail processing', () => {
 
   it('never lets a subscription identity use an API-key profile or the reverse', async () => {
     const byo = await reviewed(routes.claudeApiKey); await db.repository.recordConsent(consentInput(byo.id), 0);
-    expect((await post(input(routes.claudeSubscription))).status).toBe(503);
-    expect((await post(input(routes.claudeApiKey, { credential: { kind: 'subscription', fingerprint: 'a'.repeat(64), generation } }))).status).toBe(503);
+    expect((await post(input(routes.claudeSubscription))).status).toBe(403);
+    expect((await post(input(routes.claudeApiKey, { credential: { kind: 'subscription', fingerprint: 'a'.repeat(64), generation } }))).status).toBe(403);
   });
 
   it('denies access sources paired with the wrong credential kind', async () => {
     for (const route of Object.values(routes)) await reviewed(route);
-    expect((await post(input(routes.claudeSubscription, {}, 'owner_anthropic_key'))).status).toBe(503);
-    expect((await post(input(routes.claudeApiKey, {}, 'owner_claude_profile'))).status).toBe(503);
-    expect((await post(input(routes.hermesProfile, {}, 'owner_claude_profile'))).status).toBe(503);
-    expect((await post(input(routes.codexPlan, {}, 'harness_profile'))).status).toBe(503);
+    expect((await post(input(routes.claudeSubscription, {}, 'owner_anthropic_key'))).status).toBe(403);
+    expect((await post(input(routes.claudeApiKey, {}, 'owner_claude_profile'))).status).toBe(403);
+    expect((await post(input(routes.hermesProfile, {}, 'owner_claude_profile'))).status).toBe(403);
+    expect((await post(input(routes.codexPlan, {}, 'harness_profile'))).status).toBe(403);
   });
 
   it('keeps rotating relay tokens and missing generations ineligible', async () => {
     await reviewed(routes.claudeSubscription);
-    expect((await post(input(routes.claudeSubscription, { credential: { kind: 'auth_token', fingerprint: 'a'.repeat(64), generation } }))).status).toBe(503);
-    expect((await post(input(routes.claudeSubscription, { credential: { kind: 'subscription', fingerprint: 'a'.repeat(64), generation: null } }))).status).toBe(503);
+    expect((await post(input(routes.claudeSubscription, { credential: { kind: 'auth_token', fingerprint: 'a'.repeat(64), generation } }))).status).toBe(403);
+    expect((await post(input(routes.claudeSubscription, { credential: { kind: 'subscription', fingerprint: 'a'.repeat(64), generation: null } }))).status).toBe(403);
   });
 
   it('binds external harness identity and refuses a reserved broker harness id', async () => {
     await reviewed(routes.claudeSubscription);
-    expect((await post(input(routes.claudeSubscription, { harnessId: 'codex-cli' }))).status).toBe(503);
-    expect((await post(input(routes.claudeSubscription, { harnessVersion: 'other-build' }))).status).toBe(503);
-    expect((await post(input(routes.claudeSubscription, { modelId: 'model-b' }))).status).toBe(503);
+    expect((await post(input(routes.claudeSubscription, { harnessId: 'codex-cli' }))).status).toBe(403);
+    expect((await post(input(routes.claudeSubscription, { harnessVersion: 'other-build' }))).status).toBe(403);
+    expect((await post(input(routes.claudeSubscription, { modelId: 'model-b' }))).status).toBe(403);
     expect((await post(input(routes.claudeSubscription, { harnessId: GOOGLE_POLICY_HARNESS_ID['anthropic-messages'] }))).status).toBe(400);
   });
 
@@ -89,6 +89,18 @@ describe('chat route identities for Gmail processing', () => {
     const profile = await db.repository.reviewProfile(value, 0); await db.repository.recordConsent(consentInput(profile.id), 0);
     const { harnessId: _omit, ...broker } = identity(routes.claudeApiKey);
     expect((await post({ ...input(routes.claudeApiKey), identity: broker })).status).toBe(200);
-    expect((await post(input(routes.claudeApiKey))).status).toBe(503);
+    expect((await post(input(routes.claudeApiKey))).status).toBe(403);
+  });
+});
+
+describe('route approval refusals', () => {
+  it('reports a missing reviewed profile as route_not_approved, never as an outage', async () => {
+    const response = await post(input(routes.claudeSubscription));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'route_not_approved' });
+  });
+  it('keeps ambiguous reviewed profiles a generic failure', async () => {
+    await reviewed(routes.claudeSubscription); await reviewed(routes.claudeSubscription);
+    expect((await post(input(routes.claudeSubscription))).status).toBe(503);
   });
 });

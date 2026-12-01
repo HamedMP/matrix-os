@@ -3,7 +3,9 @@ import type { BotIntegrationTransport } from '../../bots/integration-client.js';
 import { GooglePolicyAuthorizeSchema, GooglePolicyConsentRequiredSchema, GooglePolicyGrantedSchema, GooglePolicyRevalidateSchema, matchesGoogleObservedRoute } from './profile-resolution.js';
 import { routeDigest } from '../profiles.js';
 import type { z } from 'zod/v4';
-export class GooglePlatformPolicyError extends Error { constructor() { super('Google data processing unavailable'); this.name = 'GooglePlatformPolicyError'; } }
+export class GooglePlatformPolicyError extends Error {
+  constructor(readonly reason: 'unavailable' | 'route_not_approved' = 'unavailable') { super('Google data processing unavailable'); this.name = 'GooglePlatformPolicyError'; }
+}
 const MAX_RESPONSE = 65536;
 async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.race([Promise.reject(new GooglePlatformPolicyError()), promise]);
@@ -40,6 +42,10 @@ export function createGooglePlatformPolicyClient(transport: BotIntegrationTransp
       const pending = transport(ownerId, { method: 'POST', path: `/gmail/processing/${action}`, body: parsed.data, signal: bounded });
       void pending.then(response => { if (bounded.aborted) discardGooglePolicyResponse(response); }, () => undefined);
       const response = await abortable(pending, bounded);
+      if (action === 'authorize' && response.status === 403 && response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+        const refusal = await readJson(response, bounded) as { error?: unknown } | null;
+        throw new GooglePlatformPolicyError(refusal?.error === 'route_not_approved' ? 'route_not_approved' : 'unavailable');
+      }
       if (response.status !== 200 && !(action === 'authorize' && response.status === 428)) { discardGooglePolicyResponse(response); throw new GooglePlatformPolicyError(); }
       const body = await readJson(response, bounded);
       if (response.status === 428) {

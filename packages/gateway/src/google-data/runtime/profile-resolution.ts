@@ -110,7 +110,7 @@ export async function resolveGooglePolicyProfile(repository: GoogleDataRepositor
   } else {
     const source = GOOGLE_ROUTE_SOURCES[binding.data.accessSourceId];
     if (!source || !source.apis.includes(identity.api) || identity.managed
-      || identity.credential.kind !== source.kind || identity.credential.generation === null) throw new GoogleDataAuthorityError();
+      || identity.credential.kind !== source.kind || identity.credential.generation === null) throw new GoogleDataAuthorityError('unapproved');
   }
   const profiles = await repository.listReviewedProfiles(ownerId);
   const matches = profiles.filter(({ input }) => input.purposeId === purpose.data && input.allowedModels.includes(identity.modelId)
@@ -118,6 +118,8 @@ export async function resolveGooglePolicyProfile(repository: GoogleDataRepositor
     && (!identity.managed || input.evidence.referenceDigest === identity.managed.descriptor.evidence.referenceDigest
       && Date.parse(input.evidence.reviewedAt) >= Date.parse(identity.managed.descriptor.evidence.reviewedAt)
       && Date.parse(input.evidence.expiresAt) <= Date.parse(identity.managed.evidenceExpiresAt)));
+  // No reviewed profile is a policy answer; ambiguity stays a generic failure.
+  if (matches.length === 0) throw new GoogleDataAuthorityError('unapproved');
   if (matches.length !== 1) throw new GoogleDataAuthorityError();
   const selected = matches[0]!;
   const route = ResolvedGoogleRouteSchema.safeParse({ ...selected.input.binding, model: identity.modelId });
