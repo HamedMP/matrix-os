@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Linking } from "react-native";
-import { useAuth } from "@clerk/clerk-expo";
 import { Button, Spacer, Text } from "@/components/ui";
 import { SettingsSwitchRow } from "./SettingsSurface";
 import type { NotificationComputer } from "@/lib/use-notification-computer";
@@ -8,17 +7,13 @@ import {
   disablePushNotifications, enablePushNotifications, isPushNotificationsEnabled, PushIdentityUnavailableError, type PushRegistrationSession,
 } from "@/lib/push";
 import { queuePushChange, subscribePushTurnedOff, waitForPushChanges } from "@/lib/push-registration-sync";
-import {
-  matchesNotificationDeliveryScope, notificationDeliveryGuard, SELF_HOSTED_NOTIFICATION_OWNER,
-} from "@/lib/notifications/native-state";
+import { matchesNotificationDeliveryScope, notificationDeliveryGuard } from "@/lib/notifications/native-state";
 
 type Scope = { active: boolean; computer: NotificationComputer };
 type StatusRecovery = { ownerId: string; session: PushRegistrationSession; revision: number };
 type PushState = { scope: Scope; enabled: boolean | null; target: boolean | null; error: boolean; identityUnavailable?: boolean; consentUnknown?: boolean };
 
 export function DevicePushSettings({ computer }: { computer: NotificationComputer }) {
-  const { isSignedIn, userId } = useAuth();
-  const nativeOwner = isSignedIn ? userId ?? null : computer.client ? SELF_HOSTED_NOTIFICATION_OWNER : null;
   const scope = useMemo<Scope>(() => ({ active: true, computer }), [computer]);
   const currentScope = useRef(scope);
   useLayoutEffect(() => { currentScope.current = scope; }, [scope]);
@@ -88,7 +83,7 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
       if (!session) throw new Error("Computer unavailable");
       await queuePushChange(async () => {
         if (!canChange()) return;
-        if (nativeOwner) recovery = { ownerId: nativeOwner, session, revision: statusRevision.current };
+        if (computer.nativeOwnerId) recovery = { ownerId: computer.nativeOwnerId, session, revision: statusRevision.current };
         if (enabled) await enablePushNotifications(session);
         else await disablePushNotifications(session);
       });

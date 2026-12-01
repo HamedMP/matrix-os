@@ -10,6 +10,7 @@ import { beginNotificationScope } from "../lib/notifications/native-state";
 import { signOutWithNotifications } from "../lib/notifications/sign-out";
 import { enablePushNotifications } from "../lib/push";
 import { queuePushChange, syncPushRegistration } from "../lib/push-registration-sync";
+import { useNotificationComputer } from "../lib/use-notification-computer";
 import { jsonResponse } from "./mobile-shell-test-utils";
 
 const GATEWAY = "https://app.matrix-os.com/vm/alice";
@@ -21,7 +22,12 @@ const SCOPE_KEY = "matrix_os_native_notification_scope";
 const mockClerk = { isLoaded: true, isSignedIn: true, userId: SESSION.ownerId };
 const mockComputer = { url: GATEWAY, client: { getAuthToken: jest.fn(async () => SESSION.clerkToken) } };
 jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockClerk }));
-jest.mock("@/lib/use-notification-computer", () => ({ useNotificationComputer: () => mockComputer }));
+jest.mock("@/app/_layout", () => ({
+  useGateway: () => ({ client: mockComputer.client, gateway: { url: mockComputer.url, name: "Computer" } }),
+}));
+jest.mock("@/lib/queries/use-active-gateway", () => ({
+  useActiveGateway: () => ({ computer: null, gatewayUrl: null }),
+}));
 
 
 function deferred<T>() {
@@ -99,7 +105,7 @@ it.each(["settings", "foreground sync"])("unregisters while a %s status read is 
   const sync = source === "foreground sync" ? syncPushRegistration(SESSION) : null;
   if (source === "settings") {
     render(<DevicePushSettings computer={{
-      ...SESSION, url: GATEWAY, key: "user_A:alice", name: "Main Computer", address: GATEWAY,
+      nativeOwnerId: SESSION.ownerId, url: GATEWAY, key: "user_A:alice", name: "Main Computer", address: GATEWAY,
       session: async () => SESSION, client: new GatewayClient(GATEWAY, SESSION.clerkToken),
     }} />);
   }
@@ -231,11 +237,15 @@ describe("a pending Settings save across native foreground and scope changes", (
   function computerFor(session: { ownerId?: string; gatewayUrl: string; clerkToken: string } = SESSION) {
     return {
       url: session.gatewayUrl, key: mockClerk.userId + ":" + session.gatewayUrl, name: "Computer", address: session.gatewayUrl,
+      nativeOwnerId: mockClerk.userId,
       session: async () => session, client: new GatewayClient(session.gatewayUrl, session.clerkToken),
     };
   }
   function settings(computer = computerFor()) {
     return <><NativeNotificationSync /><DevicePushSettings computer={computer} /></>;
+  }
+  function SelectedDeviceSettings() {
+    return <DevicePushSettings computer={useNotificationComputer()} />;
   }
   const pushSwitch = () => screen.getByRole("switch", { name: "Push notifications" });
   const switchState = () => pushSwitch().props.accessibilityState;
@@ -288,7 +298,7 @@ describe("a pending Settings save across native foreground and scope changes", (
       }
       return jsonResponse({ handle: "custom-computer", notifications: [], badge: 0, nextCursor: null });
     });
-    render(settings(computerFor(custom)));
+    render(<><NativeNotificationSync /><SelectedDeviceSettings /></>);
     await waitFor(() => expect(switchState()).toMatchObject({ checked: false, disabled: false }));
     fireEvent.press(pushSwitch());
     await waitFor(() => expect(fetchRequest).toHaveBeenCalledWith(
