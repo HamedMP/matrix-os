@@ -99,7 +99,7 @@ describe("factory conversation recovery", () => {
     await send("please rename the flag", 1);
     await fx.delivery.deliverPending(fx.threadId);
     const dispatch = fx.relay.sent.at(-1)!.message as RespondDispatch;
-    const respond = createRespondEventHandler(fx.threads);
+    const respond = createRespondEventHandler(fx.threads, { db: fx.db });
     const finished = {
       type: "stage.event" as const, stageRunId: dispatch.stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq: 1, at,
       event: { kind: "finished" as const, result: { reply: "Will do.", action: "rework" as const } },
@@ -120,7 +120,7 @@ describe("factory conversation recovery", () => {
     await send("status please", 1);
     await fx.delivery.deliverPending(fx.threadId);
     const dispatch = fx.relay.sent.at(-1)!.message as RespondDispatch;
-    const respond = createRespondEventHandler(fx.threads);
+    const respond = createRespondEventHandler(fx.threads, { db: fx.db });
     const usage = {
       type: "stage.event" as const, stageRunId: dispatch.stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq: 1, at,
       event: { kind: "usage" as const, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.25, costBasis: "metered" as const },
