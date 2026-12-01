@@ -23,6 +23,7 @@ export async function countUnreadNotificationChats(db: Kysely<NotificationDataba
   const result = await (db as unknown as Kysely<ChatDatabase>).selectFrom("chats")
     .select(({ fn }) => fn.countAll<string>().as("count"))
     .where("owner_type", "=", "personal").where("owner_id", "=", ownerId)
+    .where("chats.lifecycle", "=", "active")
     .where(publicChatIdPredicate(sql.ref("chats.id"))).where(unreadChatPredicate(ownerId))
     .executeTakeFirstOrThrow();
   return Number(result.count);

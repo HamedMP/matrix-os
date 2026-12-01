@@ -135,6 +135,23 @@ describe("owner notification reconciliation HTTP API", () => {
     expect(await (await request("?state=open")).json()).toMatchObject({ badge: 1 });
   });
 
+  it("counts only active unread Chats in the phone badge", async () => {
+    const archivedId = "chat_to_archive";
+    const activeId = "chat_still_active";
+    for (const id of [archivedId, activeId]) {
+      await repository.create(owner, { id, clientRequestId: `req_${id}`, title: "Unread Chat" });
+      await repository.updateReadState(owner, id, { type: "mark_unread" });
+    }
+    expect(await (await request("?state=open")).json()).toMatchObject({ badge: 2 });
+
+    const before = (await repository.get(owner, archivedId))!;
+    const archived = await repository.update(owner, archivedId, { baseRevision: before.chat.revision, lifecycle: "archived" });
+    expect(await (await request("?state=open")).json()).toMatchObject({ badge: 1 });
+
+    await repository.update(owner, archivedId, { baseRevision: archived.chat.revision, lifecycle: "active" });
+    expect(await (await request("?state=open")).json()).toMatchObject({ badge: 2 });
+  });
+
   it("resolves a single owned ID idempotently and rejects foreign actors and invalid input", async () => {
     await seedEvent(opened, "pushed");
     await seedEvent(queued, "open");
