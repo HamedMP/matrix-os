@@ -6,7 +6,7 @@ import type { PlatformMigrationExecutor } from '../database/migration-types.js';
  * core schema generations on other branches never collide with it. Bump the
  * generation with every change: the runner skips a recorded generation.
  */
-export const FLEET_ADMIN_SCHEMA_REVISION = { generation: 1, fingerprint: 'fleet-admin-foundation-v1' } as const;
+export const FLEET_ADMIN_SCHEMA_REVISION = { generation: 2, fingerprint: 'fleet-admin-metrics-v2' } as const;
 export const FLEET_ADMIN_SCHEMA_SCOPE = 'fleet-admin';
 
 export async function migrateFleetAdmin(db: PlatformMigrationExecutor): Promise<void> {
@@ -153,4 +153,36 @@ export async function migrateFleetAdmin(db: PlatformMigrationExecutor): Promise<
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_fleet_admin_detail_views_at ON fleet_admin_detail_views (at)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_fleet_admin_detail_views_owner ON fleet_admin_detail_views (target_owner_clerk_user_id) WHERE target_owner_clerk_user_id IS NOT NULL`.execute(db);
+
+  // Generation 2: sampled metal host and VM performance, bounded by retention.
+  await sql`
+    CREATE TABLE IF NOT EXISTS fleet_host_samples (
+      metal_host_id TEXT NOT NULL REFERENCES metal_hosts(id),
+      sampled_at TIMESTAMPTZ NOT NULL,
+      cpu_percent REAL CHECK (cpu_percent IS NULL OR cpu_percent BETWEEN 0 AND 100),
+      load1 REAL CHECK (load1 IS NULL OR load1 >= 0),
+      mem_total_mib INTEGER CHECK (mem_total_mib IS NULL OR mem_total_mib >= 0),
+      mem_available_mib INTEGER CHECK (mem_available_mib IS NULL OR mem_available_mib >= 0),
+      pool_free_bytes BIGINT CHECK (pool_free_bytes IS NULL OR pool_free_bytes >= 0),
+      thin_data_percent REAL CHECK (thin_data_percent IS NULL OR thin_data_percent BETWEEN 0 AND 100),
+      thin_meta_percent REAL CHECK (thin_meta_percent IS NULL OR thin_meta_percent BETWEEN 0 AND 100),
+      running_vms INTEGER NOT NULL CHECK (running_vms >= 0),
+      suspended_vms INTEGER NOT NULL CHECK (suspended_vms >= 0),
+      PRIMARY KEY (metal_host_id, sampled_at)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_fleet_host_samples_sampled ON fleet_host_samples (sampled_at)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS fleet_vm_samples (
+      machine_id TEXT NOT NULL CHECK (char_length(machine_id) BETWEEN 1 AND 128),
+      metal_host_id TEXT NOT NULL,
+      sampled_at TIMESTAMPTZ NOT NULL,
+      state TEXT NOT NULL CHECK (char_length(state) BETWEEN 1 AND 32),
+      actual_mib INTEGER CHECK (actual_mib IS NULL OR actual_mib >= 0),
+      available_mib INTEGER CHECK (available_mib IS NULL OR available_mib >= 0),
+      psi_some10 REAL CHECK (psi_some10 IS NULL OR psi_some10 BETWEEN 0 AND 100),
+      PRIMARY KEY (machine_id, sampled_at)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_fleet_vm_samples_sampled ON fleet_vm_samples (sampled_at)`.execute(db);
 }
