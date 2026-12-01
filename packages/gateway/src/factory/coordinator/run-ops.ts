@@ -7,7 +7,7 @@ import {
   ACTIVE_RUN_STATUSES, ACTIVE_STAGE_RUN_STATUSES, FactoryError, factoryErrorCopy,
   type FactoryDefinition, type FactoryErrorCode, type RunOutcome, type RunStatus, type StageRunStatus,
 } from "@matrix-os/contracts/factory";
-import type { FactoryMoveRule } from "./types.js";
+import type { FactoryMessageOptions, FactoryMoveRule } from "./types.js";
 import type { FactoryRepository, RunEventInput, RunPatch, RunRow, StageRunRow } from "../store/repository.js";
 import { factoryActorOf, publishRun, publishStage, type CoordinatorContext } from "./context.js";
 
@@ -96,13 +96,13 @@ export async function threadIdFor(ctx: CoordinatorContext, run: RunRow): Promise
   return thread?.id ?? null;
 }
 
-/** A coordinator note in the run thread; delivery problems never block the run. */
-export async function note(ctx: CoordinatorContext, run: RunRow, body: string, questionId?: string): Promise<void> {
+/** A coordinator note in the run thread (a command's confirmation replies to the command); delivery problems never block the run. */
+export async function note(ctx: CoordinatorContext, run: RunRow, body: string, questionId?: string, reply: Pick<FactoryMessageOptions, "replyToMessageId" | "sourceId"> = {}): Promise<void> {
   try {
     const threadId = await threadIdFor(ctx, run);
     if (!threadId) return;
     await ctx.threads.postFactoryMessage(threadId, body, {
-      author: factoryActorOf(run.factory_id), authorName: "Factory", ...(questionId ? { questionId } : {}),
+      author: factoryActorOf(run.factory_id), authorName: "Factory", ...(questionId ? { questionId } : {}), ...reply,
     });
   } catch (error) {
     ctx.log("thread note failed", error);
