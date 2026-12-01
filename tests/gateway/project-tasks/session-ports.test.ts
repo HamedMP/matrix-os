@@ -83,6 +83,32 @@ describe("board session ports over gh and git", () => {
       .toEqual({ status: "unavailable" });
   });
 
+  // Fault detected: an earlier closed or merged PR of the branch was returned as if it were
+  // open, so `gh pr create` never ran and the task kept pointing at the old PR.
+  it("opens a new PR when the branch's earlier PR is closed or merged, and reuses only a live one", async () => {
+    for (const state of ["CLOSED", "MERGED"]) {
+      const old = JSON.stringify({ number: 2, url: "https://github.com/o/r/pull/2", state });
+      const fresh = JSON.stringify({ number: 9, url: "https://github.com/o/r/pull/9", state: "OPEN" });
+      const run = vi.fn<TaskCommandRunner>()
+        .mockResolvedValueOnce({ stdout: "", stderr: "" })
+        .mockResolvedValueOnce({ stdout: old, stderr: "" })
+        .mockResolvedValueOnce({ stdout: "https://github.com/o/r/pull/9", stderr: "" })
+        .mockResolvedValueOnce({ stdout: fresh, stderr: "" });
+      expect(await ports(run).pullRequests.open({ cwd: "/repo", branch: "task/bd-1", baseBranch: "main", title: "T", body: "", draft: false }))
+        .toMatchObject({ status: "ok", pullRequest: { number: 9, state: "open" } });
+      expect(run.mock.calls[2]?.[1]?.slice(0, 2)).toEqual(["pr", "create"]);
+    }
+    for (const live of [{ state: "OPEN" }, { state: "OPEN", isDraft: true }]) {
+      const existing = JSON.stringify({ number: 5, url: "https://github.com/o/r/pull/5", ...live });
+      const run = vi.fn<TaskCommandRunner>()
+        .mockResolvedValueOnce({ stdout: "", stderr: "" })
+        .mockResolvedValueOnce({ stdout: existing, stderr: "" });
+      expect(await ports(run).pullRequests.open({ cwd: "/repo", branch: "task/bd-1", baseBranch: "main", title: "T", body: "", draft: false }))
+        .toMatchObject({ status: "ok", pullRequest: { number: 5 } });
+      expect(run).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("summarizes the working tree and divergence, falling back to the local default branch", async () => {
     const run = vi.fn<TaskCommandRunner>(async (_command, args) => {
       if (args[0] === "status") return { stdout: " M a.ts\n?? b.ts\n", stderr: "" };
