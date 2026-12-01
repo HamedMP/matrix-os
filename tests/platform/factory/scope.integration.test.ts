@@ -22,7 +22,6 @@ beforeEach(async () => {
   await insertMachine(db, ADA);
 });
 afterEach(async () => destroyTestPlatformDb(db));
-
 describe("factory runtime token scope", () => {
   // Fault: an employee computer opens the owner's integrations with its own bearer.
   it("is refused by the integrations proxy, which still serves the main computer", async () => {

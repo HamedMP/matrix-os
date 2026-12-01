@@ -22,7 +22,6 @@ async function startCard(taskId = "task_cmd") {
   await fx.coordinator.tick();
   return (await fx.activeRun(taskId))!;
 }
-
 describe("commands and answers", () => {
   // Fault detected: a non-member's "/stop" in Slack or a PR comment stopped the run.
   it("refuses commands and answers from non-members and changes nothing", async () => {
@@ -87,7 +86,6 @@ describe("commands and answers", () => {
     stopConversation = () => conversation.stop();
     return { run, conversation };
   }
-
   async function respondTo(conversation: FactoryConversation, run: { id: string }, body: string, member: boolean) {
     const before = fx.relay.ofType("respond.dispatch").length;
     await conversation.coordinatorThreads.receiveMessage!({
@@ -99,7 +97,6 @@ describe("commands and answers", () => {
     expect(fx.relay.ofType("respond.dispatch")).toHaveLength(before + 1);
     return dispatch;
   }
-
   // Fault detected: a respond step's action at the ship gate was dropped, or its reply never reached the thread.
   it("applies a respond step's rework action for a member's message and posts its reply", async () => {
     const { run, conversation } = await atShipGate();
