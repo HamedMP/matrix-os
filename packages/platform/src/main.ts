@@ -98,6 +98,7 @@ import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
 import { createLegacyContainerRoutes } from './legacy-container-routes.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
+import { registerFleetAdminRoutes } from './fleet-admin/wiring.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
@@ -314,6 +315,8 @@ export function createApp(deps: {
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Server-side PostHog flags; fleet admin routes fail closed without them (spec 2731). */
+  serverFlags?: Pick<import('./feature-flags/server-flags.js').ServerFeatureFlags, 'evaluate'>;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -708,6 +711,16 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  // Fleet admin (spec 2731) is platform-owned staff tooling: mounted before
+  // personal session routing so it is never proxied to a customer VPS.
+  registerFleetAdminRoutes(app, {
+    db, env: appEnv, platformSecret, logError: logPlatformRouteError,
+    ...(clerkAuth ? { clerkAuth } : {}),
+    ...(platformJwtSecret ? { platformJwtSecret } : {}),
+    ...(deps.collaboration && 'organizations' in deps.collaboration && deps.collaboration.organizations
+      ? { organizations: deps.collaboration.organizations } : {}),
+    ...(deps.serverFlags ? { flags: deps.serverFlags } : {}),
+  });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

@@ -41,7 +41,8 @@
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
-    "./herdr-terminals": "./src/herdr-terminals.ts"
+    "./herdr-terminals": "./src/herdr-terminals.ts",
+    "./fleet-admin": "./src/fleet-admin.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
