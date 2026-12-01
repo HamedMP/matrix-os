@@ -15,6 +15,7 @@ import {
 import { startStageMonitor, type StageMonitor, type StageOutcome } from "./completion.js";
 import { stageEnvUnsets } from "./child-env.js";
 import { buildStageCommand, factoryTemplateName, renderFactoryTemplate, writeFactoryTemplate, type FactoryCommandMode } from "./harness-commands.js";
+import type { MessageLedger } from "./message-ledger.js";
 import { createStageMessageQueue, type StageMessageQueue } from "./messages.js";
 import { STAGE_TOKEN_FILE, pointerMessage, type StageOutput } from "./stage-inputs.js";
 import { FACTORY_STAGE_RUN_LABEL, type FactoryTerminalPort } from "./terminal-port.js";
@@ -34,7 +35,7 @@ export interface ActiveStage {
 }
 
 /** The one active agent stage on this computer, plus messages held while it has no open queue (returned untyped when it ends). */
-export function createActiveStages() {
+export function createActiveStages(ledger?: Pick<MessageLedger, "remove">) {
   let active: ActiveStage | null = null;
   const early = new Map<string, RelayThreadMessage[]>(), released = new Set<string>();
   return {
@@ -47,6 +48,8 @@ export function createActiveStages() {
       if (waiting?.length && stage.queue.enqueue(waiting) !== "closed") void stage.queue.drain();
     },
     clear(stageRunId: string) { if (active?.stageRunId === stageRunId) active = null; },
+    /** A batch is about to be typed: forget it in the crash ledger first, so a restart never reports a typed message as untyped. */
+    typing: async (stageRunId: string, messages: readonly RelayThreadMessage[]) => { await ledger?.remove(stageRunId, messages.map((message) => message.messageId)); },
     /** Hold all of `messages` or none: refused once the stage run ended, or when the hold is full (the sender retries). */
     hold(stageRunId: string, messages: readonly RelayThreadMessage[]): "held" | "full" | "ended" {
       if (released.has(stageRunId)) return "ended";
@@ -147,7 +150,7 @@ export async function runAgentStage(input: AgentStageInput, deps: AgentStageDeps
     ...deps.monitorOptions,
   });
   const queue = createStageMessageQueue({
-    terminal: deps.terminal, ref,
+    terminal: deps.terminal, ref, onTyping: (messages) => deps.active.typing(input.stageRunId, messages),
     onQueued: (count) => {
       void deps.emit({ kind: "progress", summary: `${count} message(s) are queued for the agent's next idle moment.` }).catch((error: unknown) => {
         log(`queued notice failed: ${error instanceof Error ? error.name : "unknown"}`);
