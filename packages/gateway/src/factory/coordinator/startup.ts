@@ -30,6 +30,13 @@ export async function repairIdleRun(ctx: CoordinatorContext, engine: FactoryEngi
     await engine.startRun(run);
     return "started";
   }
+  // An interrupted /resume or /retry reopened the run after its latest stage ended but never created the replacement.
+  const events = await ctx.store.listRunEvents(run.id);
+  const stageSeq = events.findLast((event) => event.stage_run_id === latest.id)?.seq ?? 0;
+  if (events.some((event) => (event.type === "run.resumed" || event.type === "run.retried") && event.seq > stageSeq)) {
+    await engine.rerunLatest(run);
+    return "started";
+  }
   const endedAt = latest.finished_at ? new Date(latest.finished_at).getTime() : 0;
   if (graceMs > 0 && ctx.now().getTime() - endedAt < graceMs) return "none";
   if (latest.status === "finished") {
@@ -41,7 +48,7 @@ export async function repairIdleRun(ctx: CoordinatorContext, engine: FactoryEngi
     await engine.onStageFailed(latest, code, isRetryableFactoryCode(code));
     return "failed";
   }
-  // A cancelled latest stage while running means a command (pause, stop) is in flight; leave it to that command.
+  // Otherwise a cancelled latest stage while running means a command (pause, stop) is in flight; leave it to that command.
   return "none";
 }
 
