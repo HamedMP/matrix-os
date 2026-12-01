@@ -1577,7 +1577,7 @@ export async function createGateway(config: GatewayConfig) {
         ...(jevInboxRuntime ? { jev: jevInboxRuntime.launch } : {}),
         ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}), gatewayPort: port },
       providers: codingAgentProviders, threads: codingAgentThreadStore,
-      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities, gmailChatRoutes: gmailChat.routes,
+      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities, gmailChatRoutes: gmailChat.routes, gmailChatContinuation: gmailChat,
         ...(previewDriveClient ? { previewDriveClient } : {}) },
       ...(internalPlatformUrl && internalPlatformToken && internalHandle
         ? { customMcpApproval: { platformUrl: internalPlatformUrl, token: internalPlatformToken, handle: internalHandle } } : {}),

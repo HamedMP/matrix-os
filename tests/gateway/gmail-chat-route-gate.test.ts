@@ -174,7 +174,7 @@ describe('late-bound Gmail chat runtime', () => {
     expect(await ask()).toMatchObject({ status: 'route_not_eligible', reason: 'retention_unsupported' });
     const prepareCollection = vi.fn(async (binding: { runId: string }) => claim(binding.runId));
     const recordTranscript = vi.fn(async () => undefined);
-    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']), recordTranscript });
+    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']), recordTranscript, inspectContext: async () => null });
     expect(runtime.proxy.processingEnabled(ownerId)).toBe(true);
     expect(await ask()).toMatchObject({ status: 'authorized' });
     expect(recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one', sessionId: '823e4567-e89b-42d3-a456-426614174000' }));
@@ -199,5 +199,36 @@ describe('harness transcript retention before release', () => {
     const f = fixture(); f.register('run_one', { transcriptSessionId: () => undefined });
     expect(await f.prepare()).toEqual({ status: 'unavailable' });
     expect(f.recordTranscript).not.toHaveBeenCalled();
+  });
+});
+
+describe('Gmail chat continuation admission', () => {
+  async function runtime(sources: Array<{ googleAccountId: string; purposeId: string; state?: 'active' | 'purging' }>, availability: 'available' | 'purging' | 'deleted' = 'available') {
+    const { createGmailChatRuntime } = await import('../../packages/gateway/src/google-data/runtime/chat-gmail-runtime.js');
+    const value = createGmailChatRuntime();
+    const prepareCollection = vi.fn(async (binding: { runId: string }, _account: string, _signal: AbortSignal, consent: (n: never, s: AbortSignal) => Promise<unknown>) => {
+      expect(await consent({} as never, new AbortController().signal)).toBe(false); return claim(binding.runId);
+    });
+    value.bind({ prepareCollection: prepareCollection as never, disclosures: async () => [], processingEnabled: () => true, transcriptCoverage: new Set(['claude-code-cli']),
+      recordTranscript: async () => undefined, inspectContext: async () => ({ ownerId, chatId: 'chat_one', revision: 1, retentionDeadline: 'x', availability,
+        sources: sources.map(source => ({ originId: 'o', consentId: 'c', profileId: 'p', profileRevision: 1, expiresAt: 'x', state: 'active' as const, ...source })) }) });
+    value.routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Code',
+      requestConsent: async () => true }, new AbortController().signal);
+    return { value, prepareCollection };
+  }
+  const signal = new AbortController().signal;
+  it('reports chat state and re-authorizes each saved account without prompting', async () => {
+    const f = await runtime([{ googleAccountId: account, purposeId: 'mail-assistance' }, { googleAccountId: account, purposeId: 'mail-assistance' }]);
+    expect(await f.value.continuationState(ownerId, 'chat_one', signal)).toBe('gmail');
+    expect(await f.value.admitContinuation({ ownerId, runId: 'run_one', signal })).toHaveLength(1);
+    expect(f.prepareCollection).toHaveBeenCalledOnce();
+  });
+  it('treats purged context as ordinary and purging context as unavailable', async () => {
+    expect(await (await runtime([], 'deleted')).value.continuationState(ownerId, 'chat_one', signal)).toBe('ordinary');
+    expect(await (await runtime([{ googleAccountId: account, purposeId: 'mail-assistance' }], 'purging')).value.continuationState(ownerId, 'chat_one', signal)).toBe('unavailable');
+  });
+  it('denies other purposes and unregistered runs', async () => {
+    await expect((await runtime([{ googleAccountId: account, purposeId: 'archiving' }])).value.admitContinuation({ ownerId, runId: 'run_one', signal })).rejects.toThrow();
+    await expect((await runtime([{ googleAccountId: account, purposeId: 'mail-assistance' }])).value.admitContinuation({ ownerId, runId: 'run_other', signal })).rejects.toThrow();
   });
 });

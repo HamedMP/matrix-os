@@ -11,6 +11,7 @@ export type GmailChatOutcome =
   | { status: 'unavailable' };
 type PrepareCollection = (binding: GoogleChatRunBinding, googleAccountId: string, signal: AbortSignal,
   requestConsent: GoogleCollectionClientDependencies['requestConsent'], actionId: string) => Promise<GoogleProcessingClaim>;
+const MAX_DECLINED = 16;
 type Settled = { ok: true; claim: GoogleProcessingClaim } | { ok: false; error: unknown };
 
 /** One server-owned entry point for Gmail reads from any chat harness. It never
@@ -53,6 +54,8 @@ export function createGmailChatProcessingGate(options: {
       }
       const account = input.googleAccountId.toLowerCase();
       if (entry.declined.has(account)) return { status: 'consent_declined' };
+      // Bounded per run: a run that has declined many accounts gets no further prompts.
+      if (entry.declined.size >= MAX_DECLINED) return { status: 'consent_declined' };
       const key = `${binding.runId}\0${account}`;
       let job = pending.get(key);
       if (!job) {
@@ -62,7 +65,8 @@ export function createGmailChatProcessingGate(options: {
         job = options.prepareCollection(binding, account, entry.lifetime.signal, requestConsent, input.actionId)
           .then(claim => ({ ok: true as const, claim }), (error: unknown) => ({ ok: false as const, error }))
           .then(settled => {
-            if (!settled.ok && settled.error instanceof GoogleCollectionClientError && settled.error.reason === 'consent_declined') entry.declined.add(account);
+            if (!settled.ok && settled.error instanceof GoogleCollectionClientError && settled.error.reason === 'consent_declined'
+              && entry.declined.size < MAX_DECLINED) entry.declined.add(account);
             return settled;
           })
           .finally(() => { if (pending.get(key) === job) pending.delete(key); });

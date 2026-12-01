@@ -3,6 +3,7 @@ import { createGmailChatProcessingGate, type GmailChatRouteAlternative } from '.
 import { GoogleCollectionClientError, type GoogleCollectionClientDependencies } from './collection-client.js';
 import type { GoogleProcessingClaim } from './envelope.js';
 import type { GoogleOwnerProfileDisclosure } from './owner-consent-client.js';
+import type { GoogleContext } from './contexts-contracts.js';
 
 /** Closed map from a reviewed profile's adapter identity to the chat route an owner can start. */
 const ROUTES: Array<{ match: (profile: Pick<GoogleOwnerProfileDisclosure, 'connectionType' | 'harnessId'>) => boolean } & GmailChatRouteAlternative> = [
@@ -28,6 +29,7 @@ interface Bound {
   /** Harness ids whose native transcripts are registered and purged with Gmail retention. */
   transcriptCoverage: ReadonlySet<string>;
   recordTranscript(input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }): Promise<void>;
+  inspectContext(ownerId: string, chatId: string, signal: AbortSignal): Promise<GoogleContext | null>;
 }
 /** Created before the integrations proxy and chat adapters; the Google broker runtime
  * binds collection once it starts. Until then every native Gmail chat call is refused. */
@@ -43,6 +45,37 @@ export function createGmailChatRuntime() {
     routes,
     proxy: { gate, processingEnabled: (ownerId: string) => bound?.processingEnabled(ownerId) ?? false },
     bind(value: Bound) { bound = value; },
+    recordTranscript: (input: Parameters<Bound['recordTranscript']>[0]) => bound ? bound.recordTranscript(input) : Promise.reject(new GoogleCollectionClientError()),
+    /** Whether a chat already holds Gmail-derived context. Unknown runtime state is `unavailable`. */
+    async continuationState(ownerId: string, chatId: string, signal: AbortSignal): Promise<'ordinary' | 'gmail' | 'unavailable'> {
+      if (!bound) return 'unavailable';
+      try {
+        const context = await bound.inspectContext(ownerId, chatId, signal);
+        if (!context || context.availability === 'deleted' || context.sources.length === 0) return 'ordinary';
+        return context.availability === 'available' ? 'gmail' : 'unavailable';
+      } catch (error: unknown) {
+        console.warn('[google-data] Chat Gmail context unavailable', error instanceof Error ? error.name : 'UnknownError');
+        return 'unavailable';
+      }
+    },
+    /** Before a run in a Gmail-bearing chat starts: every saved source must already be authorized and
+     * consented for this run's own registered route. Never prompts. Returns the claims, or throws. */
+    async admitContinuation(input: { ownerId: string; runId: string; signal: AbortSignal }): Promise<GoogleProcessingClaim[]> {
+      const found = routes.lookup(input.ownerId, input.runId);
+      const harnessId = found?.entry.identity.harnessId;
+      if (!bound || !found || !harnessId || !bound.transcriptCoverage.has(harnessId)) throw new GoogleCollectionClientError('route_not_approved');
+      const context = await bound.inspectContext(input.ownerId, found.binding.chatId, input.signal);
+      if (!context || context.availability !== 'available') throw new GoogleCollectionClientError();
+      const accounts = [...new Set(context.sources.map(source => {
+        if (source.purposeId !== 'mail-assistance' || source.state !== 'active') throw new GoogleCollectionClientError();
+        return source.googleAccountId;
+      }))];
+      const claims: GoogleProcessingClaim[] = [];
+      for (const account of accounts) {
+        claims.push(await bound.prepareCollection(found.binding, account, input.signal, async () => false, 'search'));
+      }
+      return claims;
+    },
     close() { bound = undefined; routes.close(); },
   };
 }

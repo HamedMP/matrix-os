@@ -127,3 +127,58 @@ describe('chat Gmail consent card', () => {
     expect(await prompter.requestConsent(notice, new AbortController().signal)).toBe(false);
   });
 });
+
+describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () => {
+  const claim = { ownerId: 'user_owner', runId: 'run_one' } as never;
+  async function setup(state: 'ordinary' | 'gmail' | 'unavailable', model = 'claude-opus-4-5-20251101') {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
+    const routes = createChatRunRouteRegistry(); const onViolation = vi.fn(); const lifetime = new AbortController();
+    const continuation = { continuationState: vi.fn(async () => state), admitContinuation: vi.fn(async () => [claim]),
+      recordTranscript: vi.fn(async () => undefined) };
+    const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit: vi.fn(), lifetime: lifetime.signal, continuation, onViolation,
+      input: { owner: { type: 'personal', ownerId: 'user_owner' }, chatId: 'chat_one', runId: 'run_one', selection: { instanceId: 'claude_code_default', model } as never } });
+    return { routes, run, continuation, onViolation, homePath };
+  }
+  it('lets an ordinary chat start without registering a route', async () => {
+    const f = await setup('ordinary');
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    expect(f.routes.size).toBe(0); expect(f.continuation.admitContinuation).not.toHaveBeenCalled();
+  });
+  it.each(['unavailable'] as const)('denies a chat whose Gmail context is %s', async state => {
+    const f = await setup(state);
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+  });
+  it('denies a Gmail-bearing chat on a moving model alias', async () => {
+    const f = await setup('gmail', 'opus');
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+    expect(f.continuation.admitContinuation).not.toHaveBeenCalled();
+  });
+  it('denies when saved Gmail sources are not authorized for this route', async () => {
+    const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+  });
+  it('re-authorizes before launch, registers the new session transcript and ends the run on a model change', async () => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    expect(f.routes.lookup('user_owner', 'run_one')?.binding.route.modelId).toBe('claude-opus-4-5-20251101');
+    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
+    await vi.waitFor(() => expect(f.continuation.recordTranscript).toHaveBeenCalledWith({ harnessId: CLAUDE_GMAIL_HARNESS_ID,
+      chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000', claim }));
+    f.run.observeModel('claude-opus-4-5-20251101'); expect(f.onViolation).not.toHaveBeenCalled();
+    f.run.observeModel('claude-sonnet-4-5-20250929'); expect(f.onViolation).toHaveBeenCalledOnce();
+  });
+  it('ends the run when the new session transcript cannot be registered', async () => {
+    const f = await setup('gmail'); f.continuation.recordTranscript.mockRejectedValueOnce(new Error('registry full'));
+    await f.run.admitContinuation({ HOME: f.homePath });
+    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
+    await vi.waitFor(() => expect(f.onViolation).toHaveBeenCalledOnce());
+  });
+});
+
+describe('Claude transcript location is the one purge erases', () => {
+  it('refuses a custom Claude config directory or a foreign HOME', async () => {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath, CLAUDE_CONFIG_DIR: '/elsewhere' }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: '/home/someone-else' }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+  });
+});

@@ -12,7 +12,7 @@ import { validateOpaque, type PurgeHandlers, type PurgeOutcome, type RecordGoogl
  * records after collection is Gmail-derived. Purge erases the whole native session. */
 const PREFIX = 'ccs_';
 const SessionId = z.uuid();
-const MAX_PROJECT_DIRS = 1000;
+const MAX_PROJECT_DIRS = 10_000;
 /** Fails closed when a long chat id would exceed the registry's 160-character reference. */
 export const claudeTranscriptEntityRef = (chatId: string, sessionId: string) =>
   validateOpaque(`${PREFIX}${CanonicalChatIdSchema.parse(chatId)}_${SessionId.parse(sessionId).toLowerCase()}`);
@@ -42,10 +42,14 @@ async function removeDirectory(path: string): Promise<boolean> {
     await rm(path, { recursive: true, force: true }); return true;
   } catch (error: unknown) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
-async function directories(path: string): Promise<string[]> {
+class TooManyEntries extends Error { constructor() { super('Transcript store too large'); this.name = 'TooManyEntries'; } }
+/** Every entry is examined or the purge is not attempted: a partial scan must never report `missing`. */
+async function entries(path: string, directoriesOnly: boolean): Promise<string[]> {
   try {
-    const entries = await readdir(path, { withFileTypes: true });
-    return entries.filter(entry => entry.isDirectory()).slice(0, MAX_PROJECT_DIRS).map(entry => join(path, entry.name));
+    const listed = await readdir(path, { withFileTypes: true });
+    const selected = directoriesOnly ? listed.filter(entry => entry.isDirectory()) : listed;
+    if (selected.length > MAX_PROJECT_DIRS) throw new TooManyEntries();
+    return selected.map(entry => entry.name);
   } catch (error: unknown) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
 }
 
@@ -59,17 +63,16 @@ export function createClaudeTranscriptDeletionHandler(options: { homePath: strin
     if (!SessionId.safeParse(sessionId).success || entityRef !== claudeTranscriptEntityRef(entityRef.slice(PREFIX.length, -37), sessionId)) return { status: 'unavailable' };
     try {
       let removed = false;
-      for (const project of await directories(join(root, 'projects'))) {
+      for (const name of await entries(join(root, 'projects'), true)) {
         if (signal.aborted) return { status: 'unavailable' };
+        const project = join(root, 'projects', name);
         removed = await removeFile(join(project, `${sessionId}.jsonl`)) || removed;
         removed = await removeDirectory(join(project, sessionId)) || removed;
       }
       removed = await removeDirectory(join(root, 'file-history', sessionId)) || removed;
-      try {
-        for (const entry of await readdir(join(root, 'todos'))) {
-          if (entry.startsWith(`${sessionId}-`) && entry.endsWith('.json')) removed = await removeFile(join(root, 'todos', entry)) || removed;
-        }
-      } catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      for (const entry of await entries(join(root, 'todos'), false)) {
+        if (entry.startsWith(`${sessionId}-`) && entry.endsWith('.json')) removed = await removeFile(join(root, 'todos', entry)) || removed;
+      }
       return { status: removed ? 'deleted' : 'missing' };
     } catch (error: unknown) {
       console.warn('[google-data] Claude transcript purge unavailable', error instanceof Error ? error.name : 'UnknownError');

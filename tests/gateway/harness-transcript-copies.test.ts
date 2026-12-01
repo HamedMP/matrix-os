@@ -80,3 +80,13 @@ describe('Claude Code transcript Gmail copies', () => {
     expect(await exists(join(root, '.claude/projects/-home-matrix-home', `${sessionId}.jsonl`))).toBe(true);
   });
 });
+
+describe('Claude transcript purge never reports a partial scan as missing', () => {
+  it('reports unavailable when the project store is larger than the scan bound', async () => {
+    const root = await home();
+    await Promise.all(Array.from({ length: 10_001 }, (_, index) => mkdir(join(root, '.claude/projects', `p${index}`), { recursive: true })));
+    const entityRef = claudeTranscriptEntityRef(chatId, sessionId);
+    expect(await createClaudeTranscriptDeletionHandler({ homePath: root })({ ownerId: 'user_owner', entityRef,
+      expectedHash: claudeTranscriptHash(entityRef), signal: new AbortController().signal })).toEqual({ status: 'unavailable' });
+  }, 60_000);
+});
