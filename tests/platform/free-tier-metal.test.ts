@@ -160,7 +160,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   } = {}) {
     const config = options.config ?? loadConfiguredFreeTier(options.env ?? ENABLED_ENV, () => {});
     const metal = options.metalUnavailable ? undefined : metalProvisioner();
-    const freeTier = createFreeTierRuntime({ db, config, metal, env: {}, log: () => {} });
+    const freeTier = createFreeTierRuntime({ db, config, metal, env: {}, now: () => clock, log: () => {} });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
       machineId: 'vps-machine', status: 'provisioning',
     }) as unknown as Awaited<ReturnType<CustomerVpsService['provision']>>);
@@ -435,7 +435,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   it('gives a former paid owner with an open paid checkout no free admission', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     await upsertBillingEntitlement(db, endedPaid());
-    await insertCheckoutAttempt(db, { id: 'att-resub', clerkUserId: OWNER, stripeSessionId: 'cs_resub', createdAt: new Date(Date.now() - 60_000).toISOString() });
+    await insertCheckoutAttempt(db, { id: 'att-resub', clerkUserId: OWNER, stripeSessionId: 'cs_resub', createdAt: new Date(clock.getTime() - 60_000).toISOString() });
     const explicit = await request(routesFor().routes, FREE);
     expect(explicit.status).toBe(409);
     expect(await explicit.json()).toMatchObject({ code: 'checkout_pending' });
@@ -462,7 +462,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     await insertSubscriptionRow(db, { id: 'sub_old', runtimeSlot: 'primary', status: 'canceled' });
     // Paid after the old subscription's last event: the new subscription's webhook has not landed.
     await insertCheckoutAttempt(db, { id: 'att-new', clerkUserId: OWNER, stripeSessionId: 'cs_new', status: 'paid',
-      createdAt: new Date(Date.now() - 60_000).toISOString(), resolvedAt: new Date(Date.now() - 30_000).toISOString() });
+      createdAt: new Date(clock.getTime() - 60_000).toISOString(), resolvedAt: new Date(clock.getTime() - 30_000).toISOString() });
     const response = await request(routesFor().routes, FREE);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: 'checkout_pending' });
@@ -567,7 +567,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
 
   it.each(['creating', 'open'] as const)('blocks free admission while checkout is %s', async (status) => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
-    await insertCheckoutAttempt(db, { id: 'att-1', clerkUserId: OWNER, stripeSessionId: 'cs_open', status, createdAt: new Date(Date.now() - 60_000).toISOString() });
+    await insertCheckoutAttempt(db, { id: 'att-1', clerkUserId: OWNER, stripeSessionId: 'cs_open', status, createdAt: new Date(clock.getTime() - 60_000).toISOString() });
     const routes = routesFor().routes;
 
     expect((await request(routes)).status).toBe(402);
@@ -584,13 +584,13 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     { ageHours: 49, expectedStatus: 202, storedStatus: 'abandoned' },
   ])('handles an unattached checkout claim that is $ageHours hours old', async ({ ageHours, expectedStatus, storedStatus }) => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
-    const createdAt = new Date(Date.now() - ageHours * 60 * 60_000).toISOString();
+    const createdAt = new Date(clock.getTime() - ageHours * 60 * 60_000).toISOString();
     await claimCheckoutAttempt(db, {
       id: 'unattached', clerkUserId: OWNER, runtimeSlot: 'primary',
       planSlug: 'matrix_starter', billingInterval: 'monthly', regionSlug: 'eu', createdAt,
     });
     const free = createFreeRuntimeProvisioner({
-      db, config: { maxRuntimes: 10, inviteRequired: true }, metal: metalProvisioner(), env: {},
+      db, config: { maxRuntimes: 10, inviteRequired: true }, metal: metalProvisioner(), env: {}, now: () => clock,
     });
 
     expect(await free.isEligible(OWNER)).toBe(expectedStatus === 202);
@@ -604,7 +604,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   it('gives no free admission while an older paid checkout session is still open', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     // Stripe sessions stay open for up to 24 hours, well past the settling screen's window.
-    await insertCheckoutAttempt(db, { id: 'att-old', clerkUserId: OWNER, stripeSessionId: 'cs_open_old', createdAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString() });
+    await insertCheckoutAttempt(db, { id: 'att-old', clerkUserId: OWNER, stripeSessionId: 'cs_open_old', createdAt: new Date(clock.getTime() - 2 * 60 * 60_000).toISOString() });
     expect((await request(routesFor().routes)).status).toBe(402);
     expect(await getBillingEntitlement(db, OWNER)).toBeUndefined();
     expect(hostd.createVm).not.toHaveBeenCalled();

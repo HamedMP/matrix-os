@@ -289,6 +289,7 @@ export function createFreeTierRuntime(input: {
   /** Server-side PostHog flags (ENG-608); unconfigured or absent keeps the env behavior. */
   flags?: ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
+  now?: FreeRuntimeProvisionerDeps['now'];
   log?: (message: string) => void;
   afterAdmitted?: FreeRuntimeProvisionerDeps['afterAdmitted'];
 }): FreeTierRuntime | undefined {
@@ -303,6 +304,7 @@ export function createFreeTierRuntime(input: {
     provisioner: createFreeRuntimeProvisioner({
       db: input.db, config: input.config, metal: input.metal,
       switches: createFreeTierSwitches(input.flags, input.config), ...(input.env ? { env: input.env } : {}),
+      ...(input.now ? { now: input.now } : {}),
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
     }),
   };
