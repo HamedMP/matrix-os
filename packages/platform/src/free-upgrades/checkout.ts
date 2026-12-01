@@ -20,6 +20,7 @@ const UpgradeCheckoutRequest = z.strictObject({
 });
 
 export interface FreeUpgradePrebilling {
+  canStart?(owner: string, upgradeId: string): Promise<boolean>;
   /** Schedules preparation against the staged slot. A capacity refusal leaves payment available. */
   startPreparation(input: {
     upgradeId: string;
@@ -55,6 +56,15 @@ export async function createFreeUpgradeCheckout(
     const preparation = options.preparation;
     const { upgradeId, planSlug, regionSlug, returnPath } = request.data;
     const at = options.now.toISOString();
+    if (preparation.canStart) {
+      const current = await options.db.executor.selectFrom('free_upgrades')
+        .innerJoin('upgrade_holds', 'upgrade_holds.upgrade_id', 'free_upgrades.id')
+        .select(['free_upgrades.state', 'free_upgrades.quote', 'upgrade_holds.expires_at'])
+        .where('free_upgrades.id', '=', upgradeId).where('free_upgrades.clerk_user_id', '=', owner)
+        .executeTakeFirst();
+      if (!current || current.quote.planSlug !== planSlug || current.quote.regionSlug !== regionSlug) return pending;
+      if (current.state === 'held' && (current.expires_at <= at || !await preparation.canStart(owner, upgradeId))) return unavailable;
+    }
     const claim = await withAccountDeletionOwnerLock(options.db, owner, async (trx, admission) => {
       if (!admission.newWorkAllowed) return null;
       const source = await activeFreeSource(trx, owner);

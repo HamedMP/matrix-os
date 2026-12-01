@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { FREE_UPGRADE_PAID_MS, FREE_UPGRADE_READ_ONLY_MS } from '@matrix-os/contracts/free-upgrade-transfer';
 import { sql, type Selectable } from 'kysely';
 import { withAccountDeletionOwnerLock, getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
@@ -10,8 +11,6 @@ import type { createFreeUpgradePreparation } from './preparation.js';
 import type { FreeUpgradeState, FreeUpgradesTable } from './schema.js';
 import { FREE_UPGRADE_SOURCE_SLOT } from './slots.js';
 
-const PAYMENT_DEADLINE_MS = 2 * 60 * 60_000;
-const FINAL_SYNC_DEADLINE_MS = 15 * 60_000;
 const RETENTION_MS = 48 * 60 * 60_000;
 const LEASE_MS = 5 * 60_000;
 const RETRY_MS = 10_000;
@@ -25,6 +24,8 @@ type Upgrade = Selectable<FreeUpgradesTable>;
 type Phase = 'warm' | 'quiesce' | 'final' | 'restore' | 'verify' | 'activate' | 'resume_source' | 'delete_artifacts';
 
 export interface UpgradeGuestTransfer {
+  canStart?(owner: string, upgradeId: string): Promise<boolean>;
+  sweepArtifacts?(): Promise<void>;
   /** Guest operations are idempotent by upgrade ID and phase. The transport must enforce guest identity and bounded I/O. */
   run(phase: Phase, input: { upgradeId: string; source: UserMachineRecord; target?: UserMachineRecord; signal: AbortSignal }): Promise<boolean>;
   retrieveStripeSubscription(subscriptionId: string): Promise<unknown>;
@@ -116,6 +117,8 @@ export function startFreeUpgradeRunner(options: {
 }): () => Promise<void> {
   const { db, env, transfer, preparation } = options;
   let active: Promise<void> | undefined;
+  let sweeping: Promise<void> | undefined;
+  let sweepAfter = 0;
   let closed = false;
   const lifetime = new AbortController();
 
@@ -126,8 +129,8 @@ export function startFreeUpgradeRunner(options: {
     const source = await getUserMachine(db, upgrade.source_machine_id);
     if (!source || source.generation !== upgrade.source_generation) throw new Error('upgrade_source_changed');
     const shouldAbort = state !== 'aborting' && state !== 'switched' && state !== 'verified' && (
-      (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + PAYMENT_DEADLINE_MS)
-      || (upgrade.read_only_at && now.getTime() >= Date.parse(upgrade.read_only_at) + FINAL_SYNC_DEADLINE_MS)
+      (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + FREE_UPGRADE_PAID_MS)
+      || (upgrade.read_only_at && now.getTime() >= Date.parse(upgrade.read_only_at) + FREE_UPGRADE_READ_ONLY_MS)
       || !(await getAccountDeletionAdmission(db, owner, env)).newWorkAllowed
     );
     if (shouldAbort) {
@@ -232,6 +235,12 @@ export function startFreeUpgradeRunner(options: {
   async function tick() {
     const now = new Date();
     await expireUnclaimedHolds(db, now.toISOString());
+    if (transfer.sweepArtifacts && !sweeping && now.getTime() >= sweepAfter) {
+      sweepAfter = now.getTime() + 60_000;
+      sweeping = transfer.sweepArtifacts().catch((error: unknown) => {
+        console.warn('[free-upgrade] artifact sweep unavailable', error instanceof Error ? error.name : typeof error);
+      }).finally(() => { sweeping = undefined; });
+    }
     const jobs = await lease(db, now, options.fleetLimit ?? MAX_TRACKED, options.hostLimit ?? MAX_PER_METAL_HOST);
     const results = await Promise.allSettled(jobs.map(async upgrade => {
       try {
@@ -261,6 +270,6 @@ export function startFreeUpgradeRunner(options: {
     closed = true;
     clearInterval(timer);
     lifetime.abort();
-    await active;
+    await Promise.all([active, sweeping]);
   };
 }

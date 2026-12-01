@@ -2,6 +2,9 @@
 set -euo pipefail
 
 source /opt/matrix/env/host.env
+if [ -f /opt/matrix/free-upgrade-promoted ]; then
+  export MATRIX_FREE_UPGRADE_STAGED=false
+fi
 if [ -f /opt/matrix/env/postgres.env ]; then
   source /opt/matrix/env/postgres.env
 fi
@@ -15,6 +18,12 @@ GATEWAY_PORT="${PORT:-4000}"
 
 export NODE_ENV="${NODE_ENV:-production}"
 export MATRIX_HOME="${MATRIX_HOME:-/home/matrix/home}"
+if [ -e /opt/matrix/free-upgrade-fence ] || {
+  [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ]
+}; then
+  cd "$APP_DIR"
+  exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/free-upgrade/staged.js"
+fi
 if declare -F matrix_export_owner_env >/dev/null 2>&1; then
   matrix_export_owner_env
   if declare -F matrix_reconcile_owner_home >/dev/null 2>&1; then

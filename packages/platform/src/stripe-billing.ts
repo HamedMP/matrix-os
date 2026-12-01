@@ -202,6 +202,9 @@ export function createStripeBillingClient(options: {
       };
     },
 
+    async retrieveUpgradeSubscription(id) {
+      return stripe.subscriptions.retrieve(id);
+    },
     async retrieveTrackingCheckout(id) {
       return stripe.checkout.sessions.retrieve(id, { expand: ['line_items.data.price', 'subscription'] });
     },

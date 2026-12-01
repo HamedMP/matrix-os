@@ -28,7 +28,7 @@ export function createFreeUpgradeRuntime(input: {
   const stop = input.backgroundWorkersEnabled ? startFreeUpgradeRunner({ db, env, transfer, preparation }) : undefined;
   return {
     admission: (owner) => isFreeUpgradeEnabled(flags, owner),
-    preparation,
+    preparation: { ...preparation, canStart: transfer.canStart },
     shutdown: async () => { await stop?.(); },
   };
 }

@@ -290,7 +290,7 @@ if [ -f "$terminal_activation_marker" ] && [ ! -L "$terminal_activation_marker" 
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${matrix_uid}/bus" systemctl --user daemon-reload
 fi
 
-for unit in matrix-postgres.service matrix-restore.service matrix-terminal-runtime.service matrix-gateway.service matrix-shell.service matrix-sync-agent.service; do
+for unit in matrix-postgres.service matrix-restore.service matrix-terminal-runtime.service matrix-gateway.service matrix-shell.service matrix-sync-agent.service matrix-free-upgrade-fence.service; do
   install -o root -g root -m 0644 "/opt/matrix/systemd/$unit" "/etc/systemd/system/$unit"
 done
 install -d -o root -g root -m 0755 /usr/local/libexec

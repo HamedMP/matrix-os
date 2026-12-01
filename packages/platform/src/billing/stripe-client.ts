@@ -112,6 +112,7 @@ export interface StripeBillingClient {
   expireCheckoutSession?(id: string): Promise<StripeCheckoutSessionProjection>;
   /** ENG-520 launch guard compensation for one blocked Checkout session (free-owner-stripe-compensation.ts). */
   compensateFreeOwnerCheckout?(input: FreeOwnerCheckoutCompensationInput): Promise<FreeOwnerCheckoutCompensation>;
+  retrieveUpgradeSubscription?(id: string): Promise<unknown>;
   retrieveTrackingCheckout?(id: string): Promise<unknown>;
   retrieveTrackingInvoice?(id: string): Promise<unknown>;
   retrieveCheckoutSession(id: string): Promise<StripeCheckoutSessionProjection>;

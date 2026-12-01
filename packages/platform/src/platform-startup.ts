@@ -1,3 +1,6 @@
+import { createFreeUpgradeArtifactRoutes } from './free-upgrades/artifacts.js';
+import { createPlatformFreeUpgradeGuestTransfer } from './free-upgrades/guest-transfer.js';
+import { createStripeBillingClient } from './stripe-billing.js';
 import { createFreeUpgradeRuntime, type FreeUpgradeRuntime } from './free-upgrades/runtime.js';
 import type { UpgradeGuestTransfer } from './free-upgrades/runner.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
@@ -323,6 +326,7 @@ type CreatePlatformApp = (deps: {
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
   freeUpgrade?: FreeUpgradeRuntime;
+  freeUpgradeArtifactRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -1318,9 +1322,22 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
+  const stripeUpgrade = appEnv.STRIPE_SECRET_KEY
+    ? createStripeBillingClient({ secretKey: appEnv.STRIPE_SECRET_KEY }).retrieveUpgradeSubscription
+    : undefined;
+  const artifactStorage = coreRepoObjectStore;
+  const builtinUpgradeTransfer = artifactStorage && stripeUpgrade && platformSecret && customerVpsService
+    ? createPlatformFreeUpgradeGuestTransfer({
+        db, secret: platformSecret, storage: artifactStorage, substrates: substrateRegistry,
+        dispatcher: customerVpsProxyDispatcher, retrieveStripeSubscription: stripeUpgrade,
+      })
+    : undefined;
+  const freeUpgradeArtifactRoutes = artifactStorage && platformSecret
+    ? createFreeUpgradeArtifactRoutes({ db, secret: platformSecret, storage: artifactStorage, env: appEnv })
+    : undefined;
   const freeUpgrade = createFreeUpgradeRuntime({
     db, env: appEnv, flags: serverFlags, provisioner: customerVpsService,
-    transfer: opts.freeUpgradeTransfer, backgroundWorkersEnabled,
+    transfer: opts.freeUpgradeTransfer ?? builtinUpgradeTransfer, backgroundWorkersEnabled,
   });
   if (freeUpgrade) registerCustomMcpStartupCleanup(freeUpgrade.shutdown);
   const app = createPlatformApp({
@@ -1365,6 +1382,7 @@ async function startPlatformServerWithCleanup(
     substrateRegistry,
     freeTier,
     freeUpgrade,
+    freeUpgradeArtifactRoutes,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
