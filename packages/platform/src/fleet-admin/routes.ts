@@ -1,9 +1,15 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod/v4';
 import {
   FLEET_ADMIN_REQUEST_HEADER,
   FLEET_PANEL_PERMISSION,
+  FLEET_ADMIN_BODY_LIMIT_BYTES,
   FleetActionListQuerySchema,
+  FleetExecuteRequestSchema,
+  FleetExecuteResponseSchema,
+  FleetPrepareRequestSchema,
+  FleetPrepareResponseSchema,
   FleetActionListResponseSchema,
   FleetAdminSessionResponseSchema,
   FleetHostDetailResponseSchema,
@@ -24,6 +30,7 @@ import type { FleetClerkAdapter } from './adapters.js';
 import { FLEET_EXTERNAL_TIMEOUT_MS } from './adapters.js';
 import { FleetAdminError, fleetAdminErrorResponse } from './errors.js';
 import type { FleetPanels } from './panels.js';
+import type { FleetActionService } from './actions.js';
 import { createFleetReadLimiter, type FleetRateLimiter } from './rate-limit.js';
 import {
   getVmRow,
@@ -47,6 +54,7 @@ export interface FleetAdminRoutesOptions {
   /** Absent only in auth-focused tests; every read route then answers 503. */
   db?: PlatformDB;
   panels?: FleetPanels;
+  actions?: FleetActionService;
   clerk?: FleetClerkAdapter;
   readLimiter?: FleetRateLimiter;
   now?: () => Date;
@@ -92,8 +100,8 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
   };
 
   /** Authorizes, checks `fleet:read` and the per-actor read budget. */
-  async function reader(c: Context): Promise<FleetActor> {
-    const actor = await options.auth.authorize(c);
+  async function reader(c: Context, allowPlatformPage = false): Promise<FleetActor> {
+    const actor = await options.auth.authorize(c, { allowPlatformPage });
     requirePermission(actor, 'fleet:read');
     if (!limiter.allow(actor.actorId)) throw new FleetAdminError('rate_limited');
     return actor;
@@ -116,7 +124,7 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
 
   app.get('/session', async (c) => {
     if (Object.keys(c.req.query()).length > 0) throw new FleetAdminError('invalid_request');
-    const actor = await options.auth.authorize(c);
+    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
     return c.json(FleetAdminSessionResponseSchema.parse({
       actorId: actor.actorId,
       role: actor.role,
@@ -222,9 +230,50 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
 
   app.get('/app-builds', async (c) => {
     noQuery(c);
-    const actor = await reader(c);
+    const actor = await reader(c, true);
     requirePermission(actor, 'fleet:grants');
     return c.json({ builds: await listAppBuilds(db()) }, 200);
+  });
+
+  const actionBodyLimit = bodyLimit({
+    maxSize: FLEET_ADMIN_BODY_LIMIT_BYTES,
+    onError: () => { throw new FleetAdminError('invalid_request'); },
+  });
+
+  async function readJson<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch (err: unknown) {
+      if (err instanceof SyntaxError) throw new FleetAdminError('invalid_request');
+      throw err;
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) throw new FleetAdminError('invalid_request');
+    return parsed.data;
+  }
+
+  function actionService(): FleetActionService {
+    if (!options.actions) throw new FleetAdminError('unavailable');
+    return options.actions;
+  }
+
+  app.post('/actions/prepare', actionBodyLimit, async (c) => {
+    noQuery(c);
+    const body = await readJson(c, FleetPrepareRequestSchema);
+    // The platform-page context is allowed through; the service then admits it for build approval only.
+    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
+    return c.json(FleetPrepareResponseSchema.parse(await actionService().prepare(actor, body)), 201);
+  });
+
+  app.post('/actions/:actionId/execute', actionBodyLimit, async (c) => {
+    noQuery(c);
+    const actionId = c.req.param('actionId');
+    if (!/^fa_[A-Za-z0-9_-]{8,64}$/.test(actionId)) throw new FleetAdminError('invalid_request');
+    const body = await readJson(c, FleetExecuteRequestSchema);
+    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
+    const result = await actionService().execute(actor, actionId, body);
+    return c.json(FleetExecuteResponseSchema.parse(result), result.status === 'executing' ? 202 : 200);
   });
 
   // Unknown admin paths end here: they must never fall through to personal

@@ -1,0 +1,330 @@
+import { Hono } from 'hono';
+import { sql } from 'kysely';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FleetRole } from '../../packages/contracts/src/fleet-admin.js';
+import { factorVerificationAgeMinutes } from '../../packages/platform/src/clerk-auth.js';
+import type { PlatformDB } from '../../packages/platform/src/db.js';
+import type { FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
+import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
+import { expirePreparedActions } from '../../packages/platform/src/fleet-admin/action-store.js';
+import { createFleetAdminAuth, type FleetActor } from '../../packages/platform/src/fleet-admin/auth.js';
+import { FleetAdminError } from '../../packages/platform/src/fleet-admin/errors.js';
+import { createFleetAdminRoutes } from '../../packages/platform/src/fleet-admin/routes.js';
+import { bootstrapFleetOwner, getActiveFleetGrant, getLiveFleetAppBuild } from '../../packages/platform/src/fleet-admin/store.js';
+import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
+
+/**
+ * Spec 2731 §5.2, §7.2 and §10 (ENG-623): audited fleet actions.
+ * Faults detected: an action executed twice or by another person; a role,
+ * money flag or step-up bypass; a refund of another customer's charge or over
+ * a cap; a confirmed action whose stored params changed; a crash after Stripe
+ * succeeded producing a second refund; the last owner removed; build
+ * approval from inside an app; a comp for a free owner; and any transition
+ * without its audit event.
+ */
+
+const NOW = new Date('2026-12-01T10:00:00.000Z');
+const STAFF = 'user_staff1';
+const OWNER = 'user_cust1';
+const CUSTOMER = 'cus_owner1';
+const CHARGE = 'ch_owner1';
+const KEY = '11111111-1111-4111-8111-111111111111';
+let db: PlatformDB;
+let clock: Date;
+
+beforeEach(async () => {
+  ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
+  clock = NOW;
+  await sql`INSERT INTO billing_customers (clerk_user_id, stripe_customer_id, created_at, updated_at)
+    VALUES (${OWNER}, ${CUSTOMER}, ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+});
+afterEach(async () => { await destroyTestPlatformDb(db); });
+
+function actor(role: FleetRole, overrides: Partial<FleetActor> = {}): FleetActor {
+  return {
+    actorId: STAFF, provenance: 'clerk-browser', factorAgeMinutes: 1, role,
+    permissions: [], appContext: { kind: 'owner', appId: 'matrix-fleet-admin', buildId: 'a'.repeat(64) },
+    features: { panel: true, money: true }, ...overrides,
+  };
+}
+
+function fakeStripe(overrides: Partial<FleetStripeActions> = {}): FleetStripeActions & { refunds: unknown[] } {
+  const refunds: unknown[] = [];
+  return {
+    refunds,
+    retrieveCharge: async (id) => (id === CHARGE ? {
+      id: CHARGE, customerId: CUSTOMER, amountMinor: 3000, amountRefundedMinor: 0, currency: 'usd',
+      status: 'succeeded', disputed: false, createdAt: NOW.toISOString(),
+    } : { id, customerId: 'cus_someone_else', amountMinor: 3000, amountRefundedMinor: 0, currency: 'usd', status: 'succeeded', disputed: false, createdAt: NOW.toISOString() }),
+    createRefund: async (input) => { refunds.push(input); return { id: `re_${refunds.length}` }; },
+    createCredit: async () => ({ id: 'cbtxn_1' }),
+    findRefund: async () => null,
+    findCredit: async () => null,
+    ...overrides,
+  };
+}
+
+function service(extra: Partial<Parameters<typeof createFleetActionService>[0]> = {}) {
+  return createFleetActionService({
+    db, now: () => clock, isStaffCandidate: async () => true,
+    refundMaxMinor: 2500, refundDailyMaxMinor: 4000, log: () => {}, ...extra,
+  });
+}
+
+const refund = (amountMinor: number) => ({
+  action: { type: 'billing.refund' as const, clerkUserId: OWNER, chargeId: CHARGE, amountMinor, stripeReason: 'requested_by_customer' as const },
+  reasonCode: 'customer_request' as const, reason: 'Asked for a refund',
+});
+
+async function events(actionId: string) {
+  return (await db.executor.selectFrom('fleet_admin_action_events').select('status').where('action_id', '=', actionId).orderBy('event_id').execute()).map((e) => e.status);
+}
+
+describe('prepare and execute', () => {
+  it('runs a database action once, with an audit event for every transition', async () => {
+    const svc = service();
+    const prepared = await svc.prepare(actor('operator'), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'support_incident', reason: 'Beta access' });
+    expect(prepared.requiresStepUp).toBe(false);
+    const result = await svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: KEY });
+    expect(result).toEqual({ actionId: prepared.actionId, status: 'succeeded', resultCode: 'invited' });
+    expect(await svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: KEY })).toEqual(result);
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'succeeded']);
+    const invite = await db.executor.selectFrom('free_tier_invites').selectAll().executeTakeFirst();
+    expect(invite).toMatchObject({ clerk_user_id: OWNER, invited_by: STAFF });
+  });
+
+  it('refuses a second execution with a different key and execution by another person', async () => {
+    const svc = service();
+    const prepared = await svc.prepare(actor('operator'), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' });
+    await expect(svc.execute(actor('operator', { actorId: 'user_other1' }), prepared.actionId, { idempotencyKey: KEY }))
+      .rejects.toMatchObject({ code: 'not_found' });
+    await svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: KEY });
+    await expect(svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: '22222222-2222-4222-8222-222222222222' }))
+      .rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('enforces the minimum role, the money flag and the build-approval context', async () => {
+    const svc = service({ stripe: fakeStripe() });
+    await expect(svc.prepare(actor('viewer'), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' }))
+      .rejects.toMatchObject({ code: 'forbidden' });
+    await expect(svc.prepare(actor('operator'), refund(100))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(svc.prepare(actor('billing', { features: { panel: true, money: false } }), refund(100))).rejects.toMatchObject({ code: 'forbidden' });
+    const build = { action: { type: 'app.approve_build' as const, ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin', buildId: 'b'.repeat(64) }, reasonCode: 'other' as const, reason: 'x' };
+    await expect(svc.prepare(actor('owner'), build)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(svc.prepare(actor('owner', { appContext: { kind: 'platform_page' } }), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' }))
+      .rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('re-checks the role at execute and records the refusal', async () => {
+    const svc = service();
+    const prepared = await svc.prepare(actor('operator'), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' });
+    await expect(svc.execute(actor('viewer'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'refused']);
+    expect(await db.executor.selectFrom('free_tier_invites').selectAll().execute()).toHaveLength(0);
+  });
+
+  it('requires the typed confirmation and refuses tampered stored params', async () => {
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running',
+    } as never).execute();
+    const destroy = vi.fn(async () => {});
+    const svc = service({ lifecycle: { wake: vi.fn(), sleep: vi.fn(), resize: vi.fn(), destroy } });
+    const prepared = await svc.prepare(actor('owner'), { action: { type: 'vm.destroy', machineId: 'mach-1' }, reasonCode: 'abuse', reason: 'ToS' });
+    expect(prepared.confirmText).toBe('alice');
+    await expect(svc.execute(actor('owner'), prepared.actionId, { idempotencyKey: KEY, confirmText: 'bob' })).rejects.toMatchObject({ code: 'invalid_request' });
+    await db.executor.updateTable('fleet_admin_actions').set({ params: JSON.stringify({ type: 'vm.destroy', machineId: 'mach-2' }) })
+      .where('action_id', '=', prepared.actionId).execute();
+    await expect(svc.execute(actor('owner'), prepared.actionId, { idempotencyKey: KEY, confirmText: 'alice' })).rejects.toMatchObject({ code: 'conflict' });
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('expires a prepared action after five minutes', async () => {
+    const svc = service();
+    const prepared = await svc.prepare(actor('operator'), { action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' });
+    clock = new Date(NOW.getTime() + 5 * 60_000 + 1);
+    await expect(svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'expired' });
+    expect(await expirePreparedActions(db, clock)).toBe(1);
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'expired']);
+  });
+});
+
+describe('refunds', () => {
+  it('refunds only the owner own charge within the per-action cap', async () => {
+    const svc = service({ stripe: fakeStripe() });
+    await expect(svc.prepare(actor('billing'), { ...refund(100), action: { ...refund(100).action, chargeId: 'ch_other1' } }))
+      .rejects.toMatchObject({ code: 'not_found' });
+    await expect(svc.prepare(actor('billing'), refund(2600))).rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('needs a fresh reverification and keeps the action prepared until then', async () => {
+    const stripe = fakeStripe();
+    const svc = service({ stripe });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    expect(prepared.requiresStepUp).toBe(true);
+    for (const stale of [actor('billing', { factorAgeMinutes: 11 }), actor('billing', { factorAgeMinutes: undefined }), actor('billing', { provenance: 'clerk-device' })]) {
+      await expect(svc.execute(stale, prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'step_up_required' });
+    }
+    expect(stripe.refunds).toHaveLength(0);
+    const done = await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    expect(done).toMatchObject({ status: 'succeeded', resultCode: 'refunded' });
+    expect(stripe.refunds).toEqual([expect.objectContaining({
+      chargeId: CHARGE, amountMinor: 1000, actionId: prepared.actionId, idempotencyKey: `matrix-fleet-refund:${prepared.actionId}`,
+    })]);
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'succeeded', external_ref: 're_1', currency: 'usd' });
+  });
+
+  it('refuses a refund that would pass the actor daily cap', async () => {
+    const stripe = fakeStripe();
+    const svc = service({ stripe });
+    const first = await svc.prepare(actor('billing'), refund(2500));
+    await svc.execute(actor('billing'), first.actionId, { idempotencyKey: KEY });
+    const second = await svc.prepare(actor('billing'), refund(2000));
+    await expect(svc.execute(actor('billing'), second.actionId, { idempotencyKey: '33333333-3333-4333-8333-333333333333' }))
+      .rejects.toMatchObject({ code: 'limit' });
+    expect(stripe.refunds).toHaveLength(1);
+    expect(await events(second.actionId)).toEqual(['prepared', 'executing', 'refused']);
+  });
+
+  it('recovers an interrupted refund by its marker and never refunds twice', async () => {
+    let calls = 0;
+    const stripe = fakeStripe({
+      createRefund: async () => { calls += 1; throw new Error('socket hang up'); },
+      findRefund: async (_charge, actionId) => ({ id: `re_found_${actionId.slice(-4)}` }),
+    });
+    const svc = service({ stripe });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'executing' });
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    expect(await svc.reconcileOne()).toBe(true);
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row.status).toBe('succeeded');
+    expect(row.external_ref).toMatch(/^re_found_/);
+    expect(calls).toBe(1);
+    expect(await svc.reconcileOne()).toBe(false);
+  });
+
+  it('retries with the same key inside the window and gives up as unknown after it', async () => {
+    const keys: string[] = [];
+    let fail = true;
+    const stripe = fakeStripe({
+      createRefund: async (input) => { keys.push(input.idempotencyKey); if (fail) throw new Error('timeout'); return { id: 're_retry' }; },
+    });
+    const svc = service({ stripe });
+    const a = await svc.prepare(actor('billing'), refund(500));
+    await svc.execute(actor('billing'), a.actionId, { idempotencyKey: KEY });
+    fail = false;
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    await svc.reconcileOne();
+    expect(keys).toEqual([`matrix-fleet-refund:${a.actionId}`, `matrix-fleet-refund:${a.actionId}`]);
+
+    fail = true;
+    const b = await svc.prepare(actor('billing'), refund(500));
+    await svc.execute(actor('billing'), b.actionId, { idempotencyKey: '44444444-4444-4444-8444-444444444444' });
+    clock = new Date(clock.getTime() + 24 * 60 * 60_000);
+    const before = keys.length;
+    await svc.reconcileOne();
+    expect(keys.length).toBe(before);
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', b.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'failed', result_code: 'outcome_unknown' });
+  });
+});
+
+describe('add a month', () => {
+  async function entitlement(source: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, ${source}, ${source === 'free' ? 'free' : 'builder'}, 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+  }
+
+  it('grants a 30-day comp to a lapsed paid owner in the same transaction as its audit', async () => {
+    await entitlement('stripe');
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode: 'comp_override' }, reasonCode: 'billing_error', reason: 'Outage' });
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    const override = await db.executor.selectFrom('billing_entitlement_overrides').selectAll().executeTakeFirstOrThrow();
+    expect(override).toMatchObject({ clerk_user_id: OWNER, plan_slug: 'builder', created_by: STAFF, expires_at: '2026-12-31T10:00:00.000Z' });
+  });
+
+  it('is refused for a free owner and needs a live subscription for a credit', async () => {
+    await entitlement('free');
+    const svc = service({ stripe: fakeStripe() });
+    for (const mode of ['comp_override', 'stripe_credit'] as const) {
+      await expect(svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode }, reasonCode: 'other', reason: 'x' }))
+        .rejects.toMatchObject({ code: 'conflict' });
+    }
+  });
+});
+
+describe('staff grants and build approval', () => {
+  it('never removes the last owner', async () => {
+    await bootstrapFleetOwner(db, { clerkUserId: STAFF, now: NOW });
+    const svc = service();
+    const prepared = await svc.prepare(actor('owner'), { action: { type: 'staff.revoke', clerkUserId: STAFF }, reasonCode: 'other', reason: 'x' });
+    await expect(svc.execute(actor('owner'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
+    expect((await getActiveFleetGrant(db, STAFF))?.role).toBe('owner');
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'refused']);
+  });
+
+  it('grants only internal-org staff candidates', async () => {
+    const svc = service({ isStaffCandidate: async (id) => id === 'user_member1' });
+    await expect(svc.prepare(actor('owner'), { action: { type: 'staff.grant', clerkUserId: 'user_guest1', role: 'viewer' }, reasonCode: 'other', reason: 'x' }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    const ok = await svc.prepare(actor('owner'), { action: { type: 'staff.grant', clerkUserId: 'user_member1', role: 'viewer' }, reasonCode: 'other', reason: 'x' });
+    await svc.execute(actor('owner'), ok.actionId, { idempotencyKey: KEY });
+    expect((await getActiveFleetGrant(db, 'user_member1'))?.role).toBe('viewer');
+  });
+
+  it('approves a build from the platform page and revokes the previous one', async () => {
+    await bootstrapFleetOwner(db, { clerkUserId: STAFF, now: NOW });
+    const svc = service();
+    const page = actor('owner', { appContext: { kind: 'platform_page' } });
+    for (const [i, build] of ['b', 'c'].entries()) {
+      const prepared = await svc.prepare(page, { action: { type: 'app.approve_build', ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin', buildId: build.repeat(64) }, reasonCode: 'other', reason: 'release' });
+      await svc.execute(page, prepared.actionId, { idempotencyKey: `5555555${i}-5555-4555-8555-555555555555` });
+    }
+    expect((await getLiveFleetAppBuild(db, { ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin' }))?.buildId).toBe('c'.repeat(64));
+    expect(await db.executor.selectFrom('fleet_admin_app_builds').selectAll().where('revoked_at', 'is not', null).execute()).toHaveLength(1);
+  });
+});
+
+describe('action routes', () => {
+  it('prepares and executes over HTTP with the admin header and body limit', async () => {
+    const auth = createFleetAdminAuth({
+      resolveViewer: async () => ({ actorId: STAFF, provenance: 'clerk-device' }),
+      internalOrganizationId: 'org_internal1',
+      membership: { isCurrentMember: async () => true, membershipRole: async () => 'org:member' },
+      grants: { activeRole: async () => 'operator' },
+      flags: { panelEnabled: async () => true, moneyEnabled: async () => false },
+      appContext: { verify: async () => 'ok' },
+    });
+    const host = new Hono();
+    host.route('/api/admin/fleet', createFleetAdminRoutes({ auth, db, actions: service(), allowedOrigins: [], logError: () => {} }));
+    const headers = { 'content-type': 'application/json', 'x-matrix-admin': '1', 'x-matrix-app-context': `owner;matrix-fleet-admin;${'a'.repeat(64)}` };
+    const prepared = await host.request('/api/admin/fleet/actions/prepare', {
+      method: 'POST', headers, body: JSON.stringify({ action: { type: 'free.invite_add', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' }),
+    });
+    expect(prepared.status).toBe(201);
+    const { actionId } = await prepared.json() as { actionId: string };
+    const executed = await host.request(`/api/admin/fleet/actions/${actionId}/execute`, { method: 'POST', headers, body: JSON.stringify({ idempotencyKey: KEY }) });
+    expect(await executed.json()).toEqual({ actionId, status: 'succeeded', resultCode: 'invited' });
+    const big = await host.request('/api/admin/fleet/actions/prepare', { method: 'POST', headers, body: JSON.stringify({ pad: 'x'.repeat(5000) }) });
+    expect(big.status).toBe(400);
+    const bad = await host.request('/api/admin/fleet/actions/prepare', { method: 'POST', headers, body: JSON.stringify({ action: { type: 'vm.nuke' }, reasonCode: 'other', reason: 'x' }) });
+    expect(await bad.json()).toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('Clerk factor verification age', () => {
+  it('reads the freshest verified factor from the fva claim', () => {
+    expect(factorVerificationAgeMinutes([3, -1])).toBe(3);
+    expect(factorVerificationAgeMinutes([20, 5])).toBe(5);
+    expect(factorVerificationAgeMinutes([-1, -1])).toBeUndefined();
+    expect(factorVerificationAgeMinutes('3')).toBeUndefined();
+    expect(factorVerificationAgeMinutes([1, 2, 3])).toBeUndefined();
+  });
+
+  it('is a typed FleetAdminError at the boundary', () => {
+    expect(new FleetAdminError('limit').code).toBe('limit');
+  });
+});
