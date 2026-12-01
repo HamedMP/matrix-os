@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ProjectBoardRequestError, TaskConflictError } from "../../packages/ui/src/project-board/client";
 import { createFixtureProjectBoardClient } from "../../packages/ui/src/project-board/fixture-client";
 import { groupTasksByStatus, rollUpTaskAgentStatus } from "../../packages/ui/src/project-board/board-model";
+import { AttachableSessionsResponseSchema } from "../../packages/contracts/src/project-tasks";
 
 const fast = () => createFixtureProjectBoardClient({ latencyMs: 0 });
 
@@ -28,6 +29,12 @@ describe("createFixtureProjectBoardClient", () => {
 
   it("starts empty when asked, for the empty state", async () => {
     expect(await createFixtureProjectBoardClient({ latencyMs: 0, empty: true }).listTasks()).toEqual([]);
+  });
+
+  it("offers only attachable sessions the gateway contract allows", async () => {
+    const sessions = await fast().listAttachableSessions();
+    expect(sessions.length).toBeGreaterThan(0);
+    expect(AttachableSessionsResponseSchema.safeParse({ sessions }).success).toBe(true);
   });
 
   it("leaves archived tasks out unless asked for them", async () => {
