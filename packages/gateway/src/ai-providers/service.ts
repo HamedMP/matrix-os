@@ -467,7 +467,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
       ...(funded?.discoverableModelIds ?? []),
       ...(funded?.allowedModelIds ?? []),
     ])];
-    const effectiveBedrockModelIds = new Set((funded?.upstreamPreference?.effectiveBedrockModelIds ?? [])
+    const effectiveBedrockModelIds = new Set((funded?.effectiveBedrockModelIds ?? funded?.upstreamPreference?.effectiveBedrockModelIds ?? [])
       .map((modelId) => modelId.replace(/^anthropic\//, "")));
     const catalog = buildBundledModelCatalog(observedMatrixIncludedModelIds,
       new Set(observedMatrixIncludedModelIds.filter(modelId => effectiveBedrockModelIds.has(modelId))))
