@@ -72,6 +72,7 @@ export interface PrivateBotRunRequest {
   subscription?: import("./chatgpt-plan.js").ChatGptPlanBinding;
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
   readonlySummary?: true;
+  readonlyReviewDigest?: string;
   capabilities: readonly BotToolCapability[];
   requestClass: "interactive" | "background";
   /** The fingerprint stored with the task; a drift blocks the run as `root_changed`. */
@@ -335,6 +336,7 @@ export function createPrivateBotAdmission(deps: {
           ...(input.subscription ? { subscription: input.subscription } : {}),
           ...(input.anthropicApi ? { anthropicApi: input.anthropicApi } : {}),
           ...(input.readonlySummary ? { readonlySummary: true as const } : {}),
+          ...(input.readonlyReviewDigest ? { readonlyReviewDigest: input.readonlyReviewDigest } : {}),
           capabilities: input.capabilities,
           requestClass: input.requestClass,
           ...(group ? { group } : {}),

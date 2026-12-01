@@ -20,6 +20,7 @@ export type SummaryIdentity = {
   botId?: string;
   chatId: string;
   runId: string;
+  readonlyReviewDigest?: string;
 };
 export type SummarySubmission = {
   ownerId: string;
@@ -65,6 +66,9 @@ function access(envelope: SlackThreadContextEnvelope, policy?: SlackRule): Summa
 }
 type SavedJob = import("kysely").Selectable<Job>;
 function source(row: SavedJob) { return SlackThreadContextEnvelopeSchema.parse(typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope); }
+function reviewReferenceDigest(row: SavedJob) {
+  return row.routed?.kind === "review" && row.review_patch ? digest(routedReference(row)) : undefined;
+}
 function submission(row: SavedJob): SummarySubmission {
   let text = row.policy ? RULE_SUMMARY_INSTRUCTION : SUMMARY_INSTRUCTION;
   if (row.routed?.workspace) text = WORKSPACE_SUMMARY_INSTRUCTION;
@@ -242,7 +246,11 @@ export async function createSlackMentionSummaries(options: {
         return undefined;
       if (!await currentJob(row,input.signal))
         throw new SummaryDenied();
-      if (row.routed?.kind === "review" && !row.review_patch) throw new SummaryDenied();
+      if (row.routed?.kind === "review") {
+        const readonlyReviewDigest = reviewReferenceDigest(row);
+        if (!readonlyReviewDigest) throw new SummaryDenied();
+        return { readonlySummary: true as const, readonlyReviewDigest };
+      }
       return { readonlySummary: true as const };
     },
     async routedResult(identity: SummaryIdentity, text: string) {
@@ -262,7 +270,7 @@ export async function createSlackMentionSummaries(options: {
       if (!await authorized(identity))
         return false;
       const row = await forRun(identity);
-      if (!row)
+      if (!row || reviewReferenceDigest(row) !== identity.readonlyReviewDigest)
         return false;
       return options.db.transaction().execute(async tx=>{
         if (stopping) return false;
@@ -280,6 +288,8 @@ export async function createSlackMentionSummaries(options: {
     async prompt(identity: SummaryIdentity, signal: AbortSignal) {
       const row = await forRun(identity);
       if (!row || !await currentJob(row,signal))
+        throw new SummaryDenied();
+      if (reviewReferenceDigest(row) !== identity.readonlyReviewDigest)
         throw new SummaryDenied();
       if (row.routed) return routedReference(row);
       const envelope = source(row);

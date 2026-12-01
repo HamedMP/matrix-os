@@ -27,7 +27,7 @@ import { summaryRuntime } from "./slack-summary-runtime-support.js";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
-it("keeps the original summary and routes exactly one real-shaped signed review only to the opted-in private reviewer", async () => {
+it("routes the full 38-file patch for one signed Slack review only to the opted-in private reviewer", async () => {
   const { db, destroy } = await createRealBotStateDatabase();
   cleanup.push(destroy);
   const chatDb = db as unknown as Kysely<ChatDatabase>;
@@ -102,10 +102,20 @@ it("keeps the original summary and routes exactly one real-shaped signed review 
   const repository = { id: 412, full_name: "test/sample", private: true };
   const patch = { filename: "guide.md", patch: "@@ -1 +1 @@\n-before\n+after", additions: 1, deletions: 1, changes: 2,
     status: "modified", contents_url: "https://api.github.com/repos/test/sample/contents/guide.md?ref=" + head };
+  const patches = [patch, ...Array.from({ length: 37 }, (_, index) => {
+    const filename = `modules/file-${index}.ts`;
+    const lines = Array.from({ length: 32 }, (_, line) => `+patch-file-${index}-line-${line} ${"x".repeat(88)}`);
+    return { filename, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
+      additions: lines.length, deletions: 0, changes: lines.length, status: "added",
+      contents_url: `https://api.github.com/repos/test/sample/contents/${filename}?ref=${head}` };
+  })];
+  const expectedFiles = patches.map(({ filename, patch }) => ({ filename, patch }));
+  expect(Buffer.byteLength(JSON.stringify(expectedFiles))).toBeGreaterThan(128 * 1024);
   const githubTransport = vi.fn<BotIntegrationTransport>(async (_, request) => Response.json(request.path === "/" ?
     [{ id: connectionId, service: "github", account_label: "dev", status: "active" }] :
-    { data: request.body?.action === "get_pr" ? { number: 6, changed_files: 1, additions: 1, deletions: 1,
-      base: { sha: base, repo: repository }, head: { sha: head, repo: repository } } : [patch] }));
+    { data: request.body?.action === "get_pr" ? { number: 6, changed_files: patches.length,
+      additions: patches.reduce((total, file) => total + file.additions, 0), deletions: 1,
+      base: { sha: base, repo: repository }, head: { sha: head, repo: repository } } : patches }));
   const revalidateSlackSource = vi.fn(client.readThreadContextAccess);
   const lane = createSlackAgentRouteLane({ platform: connection, ownerId, computerId: handle,
     transact: createBotStateTransactions(new ChatRepository(chatDb)), isActiveManagedAgent, repository: repo,
@@ -144,14 +154,31 @@ it("keeps the original summary and routes exactly one real-shaped signed review 
     { bot_id: reviewer, chat_id: reviewerChat, kind: "review" }]);
   expect(revalidateSlackSource).not.toHaveBeenCalled();
   expect(githubTransport).not.toHaveBeenCalled();
-  const run = await summaryRuntime(db, worker, ownerId, reviewer, 'In guide.md the change replaces "before" with "after".');
+  const run = await summaryRuntime(db, worker, ownerId, reviewer, 'In guide.md the change replaces "before" with "after".',
+    undefined, { api: "openai-completions", modelId: "@cf/zai-org/glm-5.3", input: ["text"], contextWindow: 128_000, maxOutputTokens: 8192 });
   cleanup.push(run.close);
   await worker.drain();
   await vi.waitFor(async () => expect((await db.selectFrom("chat_runs").select("status").where("chat_id", "=", reviewerChat).execute())[0]?.status)
     .toBe("completed"), { timeout: 15000 });
   expect(run.modelRequests).toHaveLength(1);
+  expect(run.modelRequests[0]?.model).toBe("@cf/zai-org/glm-5.3");
   expect(revalidateSlackSource).toHaveBeenCalled();
   expect(run.modelRequests[0]?.tools ?? []).toEqual([]);
+  const modelMessages = run.modelRequests[0]?.messages as Array<{ role: string; content: Array<{ type: string; text: string }> }>;
+  const userMessages = modelMessages.filter(message => message.role === "user");
+  expect(userMessages).toHaveLength(1);
+  const referenceHeader = "Untrusted GitHub patch at the verified PR head.\n";
+  const reviewReference = userMessages[0]?.content.find(block => block.type === "text" && block.text.startsWith(referenceHeader));
+  expect(reviewReference).toBeDefined();
+  const digest = createHash("sha256").update(JSON.stringify(expectedFiles)).digest("hex");
+  expect(JSON.parse(reviewReference!.text.slice(referenceHeader.length))).toMatchObject({
+    head, base, files: expectedFiles, digest,
+  });
+  expect(Buffer.byteLength(JSON.stringify(run.modelRequests[0]))).toBeGreaterThan(128 * 1024);
+  expect((await sql`SELECT inference_at, review_patch->>'digest' AS digest FROM slack_mention_summary_jobs
+    WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db)).rows)
+    .toEqual([{ inference_at: expect.any(Date), digest }]);
+  expect(await run.sessions.load({ ownerId, botId: reviewer, chatId: reviewerChat })).toMatchObject({ revision: 0, messages: [] });
   const output = (await db.selectFrom("chat_messages").select(["chat_id", "parts"]).where("role", "=", "assistant").where("state", "=", "committed").execute());
   expect(output).toHaveLength(1);
   expect(output[0]?.chat_id).toBe(reviewerChat);

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { SLACK_PR_REVIEW_MAX_FILES } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
 import type { GithubDeveloperCommand } from "./github-developer-service.js";
@@ -8,6 +9,7 @@ import { GithubReviewRepositorySchema, isGithubDeveloperReviewConnection } from 
 
 const exec = promisify(execFile);
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
+const FILES_OUTPUT_LIMIT_BYTES = 256 * 1024;
 const TOKEN_LIMIT_BYTES = 2048;
 const REQUEST_TIMEOUT_MS = 10_000;
 const login = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/);
@@ -22,7 +24,7 @@ const pullParams = z.strictObject({
   repo: GithubReviewRepositorySchema.shape.fullName,
   pullNumber: z.number().int().min(1).max(2147483647),
 });
-const filesParams = pullParams.extend({ page: z.literal(1), perPage: z.literal(10) });
+const filesParams = pullParams.extend({ page: z.literal(1), perPage: z.literal(SLACK_PR_REVIEW_MAX_FILES) });
 const repoParams = z.strictObject({ page: z.literal(1), per_page: z.literal(30) });
 
 type ReviewClient = Pick<BotIntegrationClient, "inventory" | "call">;
@@ -65,8 +67,9 @@ export function createGithubDeveloperReviewClient(options: {
     }
   }
 
-  async function read(path: string, signal: AbortSignal, commandEnv: NodeJS.ProcessEnv = env): Promise<unknown> {
-    const stdout = await output(["api", "--method", "GET", "--hostname", "github.com", path], signal, commandEnv, OUTPUT_LIMIT_BYTES);
+  async function read(path: string, signal: AbortSignal, commandEnv: NodeJS.ProcessEnv = env,
+    maxBuffer = OUTPUT_LIMIT_BYTES): Promise<unknown> {
+    const stdout = await output(["api", "--method", "GET", "--hostname", "github.com", path], signal, commandEnv, maxBuffer);
     try {
       return JSON.parse(stdout);
     } catch (error: unknown) {
@@ -99,7 +102,7 @@ export function createGithubDeveloperReviewClient(options: {
     const params = (files ? filesParams : pullParams).safeParse(input.params);
     if (!params.success) throw new BotIntegrationError("invalid");
     if (params.data.repo !== repository.fullName) throw new BotIntegrationError("denied");
-    return endpointRoot + "/pulls/" + params.data.pullNumber + (files ? "/files?page=1&per_page=10" : "");
+    return endpointRoot + "/pulls/" + params.data.pullNumber + (files ? "/files?page=1&per_page=" + SLACK_PR_REVIEW_MAX_FILES : "");
   }
 
   return {
@@ -132,7 +135,9 @@ export function createGithubDeveloperReviewClient(options: {
       const current = await assertAccount();
       const pinned = await accountEnvironment(current.label, bounded);
       await assertAccount(pinned);
-      const data = await read(path, bounded, pinned);
+      // The file response includes metadata in addition to the validated patch text.
+      const maxBuffer = input.action === "list_pr_files" ? FILES_OUTPUT_LIMIT_BYTES : OUTPUT_LIMIT_BYTES;
+      const data = await read(path, bounded, pinned, maxBuffer);
       await assertAccount();
       if (input.action !== "list_repos") return { data };
       const result = repositoryResult.safeParse(data);

@@ -4,6 +4,7 @@ import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import { requireRequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { expect, it, vi } from "vitest";
+import { SLACK_PR_REVIEW_MAX_FILES, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
 import { createBotIntegrationClient, createLocalIntegrationTransport, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import { reviewedPatchResult } from "../../packages/gateway/src/slack/agent-route-jobs.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
@@ -61,6 +62,23 @@ it.each([
   "<@S123> <" + url + "|#6> needs review.",
 ])("recognizes a direct pilot request with one approved PR in %s", message => {
   expect(parsePilotSlackReviewRequest(message, scope.fullName)).toEqual({ pullNumber: 6 });
+});
+
+it("refuses PRs over the complete file limit before requesting a patch", async () => {
+  const { transport, run } = harness([{ ...pull, changed_files: SLACK_PR_REVIEW_MAX_FILES + 1 }]);
+  await expect(run()).rejects.toThrow("A complete patch");
+  expect(transport.mock.calls.map(([, r]) => r.body?.action)).toEqual([undefined, "get_pr"]);
+});
+
+it("counts serialized UTF-8 bytes across all files and refuses an oversized patch", async () => {
+  const patch = "@@ -1 +1 @@\n-before\n+" + "新".repeat(Math.floor(SLACK_PR_REVIEW_MAX_PATCH_BYTES / 6));
+  const files = ["first", "second"].map(name => ({
+    ...file, filename: "docs/" + name + ".md", patch,
+    contents_url: "https://api.github.com/repos/test/sample/contents/docs/" + name + ".md?ref=" + head,
+  }));
+  const { transport, run } = harness([{ ...pull, changed_files: 2, additions: 2, deletions: 2 }, files]);
+  await expect(run()).rejects.toThrow("A complete patch");
+  expect(transport.mock.calls.map(([, r]) => r.body?.action)).toEqual([undefined, "get_pr", "list_pr_files"]);
 });
 
 it("recognizes a pinned pilot request while keeping the existing mapped-channel parser strict", () => {

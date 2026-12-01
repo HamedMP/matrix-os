@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ScopeRuntimeBotCommandSchema } from "@matrix-os/scope-runtime";
+import { ROUTED_REVIEW_INSTRUCTION } from "@matrix-os/contracts/slack-bridge";
 import {
   BOT_IMAGE_CHUNK_CHARS,
   BotBrokerRequestSchema,
@@ -51,6 +52,26 @@ describe("bot worker and broker envelopes", () => {
     for (const cap of [0, -1, 1.5, 64, "12", null]) {
       expect(BotWorkerCommandSchema.safeParse({ ...run, limits: { maxToolActions: 60, maxInferenceCalls: cap } }).success).toBe(false);
     }
+  });
+
+  it("transports large PR references only in single-inference, tool-free review runs", () => {
+    const large = "p".repeat(136 * 1024);
+    const review = { ...run, route: { ...run.route, maxOutputTokens: 2048 },
+      capabilities: [], limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      slackReviewReference: large, turn: { kind: "prompt", text: ROUTED_REVIEW_INSTRUCTION } };
+    const { version: _version, kind: _kind, runId: _runId, ...spec } = review;
+    expect(BotWorkerCommandSchema.safeParse(review).success).toBe(true);
+    expect(BotRunSpecSchema.safeParse(spec).success).toBe(true);
+    expect(BotRunSpecSchema.safeParse({ ...spec, capabilities: ["artifact.read"] }).success).toBe(false);
+    expect(BotRunSpecSchema.safeParse({ ...spec, turn: { kind: "prompt", text: "summarize" } }).success).toBe(false);
+    expect(BotRunSpecSchema.safeParse({ ...spec, limits: { ...spec.limits, maxInferenceCalls: 2 } }).success).toBe(false);
+    expect(BotRunSpecSchema.safeParse({ ...spec, slackThreadReference: "Other Slack context" }).success).toBe(false);
+    expect(BotRunSpecSchema.safeParse({ ...spec, slackReviewReference: "p".repeat(149 * 1024) }).success).toBe(false);
+    expect(BotWorkerCommandSchema.safeParse({ ...review, turn: {
+      ...review.turn, images: [{ mimeType: "image/png", data: "AAAA" }],
+    } }).success).toBe(false);
+    const { slackReviewReference: _patch, ...ordinary } = spec;
+    expect(BotRunSpecSchema.safeParse({ ...ordinary, slackThreadReference: large }).success).toBe(false);
   });
 
   it("frames bot broker actions with the workload identity and rejects unknown actions", () => {

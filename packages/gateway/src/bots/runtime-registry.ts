@@ -90,6 +90,8 @@ export interface BotRuntimeBinding {
   subscription?: import("./chatgpt-plan.js").ChatGptPlanBinding;
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
   readonlySummary?: true;
+  /** SHA-256 of the server-built source reference for an admitted Slack review. */
+  readonlyReviewDigest?: string;
   capabilities: readonly BotToolCapability[];
   /** Funded priority for this run: a person waiting in chat, or a routine. */
   requestClass: "interactive" | "background";
@@ -144,6 +146,7 @@ const BindingSchema = z.object({
   subscription: z.object({peerId: z.uuid(), accountId: ReferenceSchema, computerId: ReferenceSchema, grantRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)}).strict().optional(),
   anthropicApi: z.object({ connectionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), credentialGeneration: z.uuid() }).strict().optional(),
   readonlySummary: z.literal(true).optional(),
+  readonlyReviewDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   capabilities: z.array(BotToolCapabilitySchema).max(16),
   requestClass: z.enum(["interactive", "background"]),
   group: GroupBotAuthoritySchema.optional(),
@@ -194,6 +197,7 @@ export class BotRuntimeRegistry {
 
   /** Expired bindings are swept before the capacity check, so stale runs never block admission. */
   bind(input: PiRuntimeBinding, releaseTracking?: () => void): void {
+    if (input.readonlyReviewDigest && !input.readonlySummary) throw new BotRuntimeRegistryError("invalid_binding");
     if (input.readonlySummary && (isManagedPiBinding(input) || input.group || input.capabilities.length || input.requestClass !== "interactive" || input.route.maxOutputTokens > 2048)) throw new BotRuntimeRegistryError("invalid_binding");
 
     const parsed = (isManagedPiBinding(input) ? ManagedBindingSchema : BindingSchema).safeParse(input);

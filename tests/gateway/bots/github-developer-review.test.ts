@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { SLACK_PR_REVIEW_MAX_FILES, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
 import { createGithubDeveloperReviewClient } from "../../../packages/gateway/src/bots/github-developer-review.js";
 import type { GithubDeveloperCommand } from "../../../packages/gateway/src/bots/github-developer-service.js";
 import { readRoutedReviewPatch } from "../../../packages/gateway/src/slack/review-patch.js";
@@ -26,13 +27,14 @@ const listRepos = { ...getPr, action: "list_repos", params: { page: 1, per_page:
 const commandPrefix = ["api", "--method", "GET", "--hostname", "github.com"];
 const fixtureToken = "gho_owner_review_fixture";
 const tokenArgs = ["auth", "token", "--hostname", "github.com", "--user", account.login];
+const filesEndpoint = "repositories/328/pulls/6/files?page=1&per_page=" + SLACK_PR_REVIEW_MAX_FILES;
 
 function harness(responses: Record<string, unknown> = {}) {
   const payloads: Record<string, unknown> = {
     user: account,
     "repositories/328": repo,
     "repositories/328/pulls/6": pull,
-    "repositories/328/pulls/6/files?page=1&per_page=10": [file],
+    [filesEndpoint]: [file],
     ...responses,
   };
   const status = vi.fn(async () => ({ ready: true, user: account.login }));
@@ -62,7 +64,7 @@ it("provides a bounded exact-head patch using only the authenticated GitHub Deve
     current: async () => true, signal: AbortSignal.timeout(5000),
   })).resolves.toMatchObject({ head, base, files: [{ filename: file.filename, patch: file.patch }] });
   expect(endpoints().filter(endpoint => endpoint !== "user")).toEqual([
-    "repositories/328/pulls/6", "repositories/328/pulls/6/files?page=1&per_page=10", "repositories/328/pulls/6",
+    "repositories/328/pulls/6", filesEndpoint, "repositories/328/pulls/6",
   ]);
   expect(status).toHaveBeenCalledTimes(1);
   for (const [, args, options] of run.mock.calls) {
@@ -70,11 +72,55 @@ it("provides a bounded exact-head patch using only the authenticated GitHub Deve
       cwd: "/owner/home",
       env: { GH_HOST: "github.com", GH_CONFIG_DIR: "/owner/home/.config/gh", GH_PROMPT_DISABLED: "1" },
     });
-    expect(options.maxBuffer).toBeLessThanOrEqual(64 * 1024);
+    const expectedMaxBuffer = args.at(-1) === filesEndpoint ? 256 * 1024 : 64 * 1024;
+    expect(options.maxBuffer).toBeLessThanOrEqual(expectedMaxBuffer);
     if (args[0] === "auth") expect(options.env).not.toHaveProperty("GH_TOKEN");
     if (args.at(-1)?.startsWith("repositories/")) expect(options.env.GH_TOKEN).toBe(fixtureToken);
     expect(options.env).not.toHaveProperty("GITHUB_TOKEN");
   }
+});
+
+it("reads all 38 files of a large same-head PR without trimming the patch", async () => {
+  const modifiedLines = 17;
+  const updatedFiles = Array.from({ length: 38 }, (_, fileIndex) => {
+    const filename = "src/feature-" + fileIndex + ".ts";
+    const width = fileIndex === 0 ? 485 : 86;
+    const before = Array.from({ length: modifiedLines }, (_, line) => "-old_" + line + " " + "a".repeat(width));
+    const after = Array.from({ length: modifiedLines }, (_, line) => "+new_" + line + " " + "b".repeat(width));
+    return {
+      ...file, filename, additions: modifiedLines, deletions: modifiedLines, changes: 2 * modifiedLines,
+      contents_url: "https://api.github.com/repos/owner/review/contents/" + filename + "?ref=" + head,
+      patch: ["@@ -1,17 +1,17 @@", ...before, ...after].join("\n"),
+    };
+  });
+  const updatedPull = { ...pull, changed_files: updatedFiles.length, additions: updatedFiles.length * modifiedLines,
+    deletions: updatedFiles.length * modifiedLines };
+  const { client, endpoints, run } = harness({
+    "repositories/328/pulls/6": updatedPull,
+    [filesEndpoint]: updatedFiles,
+  });
+  const expectedFiles = updatedFiles.map(({ filename, patch }) => ({ filename, patch }));
+  const result = await readRoutedReviewPatch({
+    client, ownerId: "owner", scope: { ...repository, connectionId }, request: { pullNumber: 6, expectedHead: head },
+    current: async () => true, signal: AbortSignal.timeout(5000),
+  });
+  const patchBytes = Buffer.byteLength(JSON.stringify(expectedFiles));
+  expect(patchBytes).toBeGreaterThan(130 * 1024);
+  expect(patchBytes).toBeLessThan(SLACK_PR_REVIEW_MAX_PATCH_BYTES);
+  expect(result).toMatchObject({ head, base, files: expectedFiles });
+  expect(result.digest).toMatch(/^[a-f0-9]{64}$/);
+  expect(endpoints().filter(endpoint => endpoint !== "user")).toEqual([
+    "repositories/328/pulls/6", filesEndpoint, "repositories/328/pulls/6",
+  ]);
+  expect(run.mock.calls.find(([, args]) => args.at(-1) === filesEndpoint)?.[2].maxBuffer).toBe(256 * 1024);
+});
+
+it("rejects an oversized provider file response before returning its contents", async () => {
+  const { client } = harness({ [filesEndpoint]: "x".repeat(256 * 1024) });
+  await expect(client.call("owner", {
+    ...getPr, action: "list_pr_files",
+    params: { ...getPr.params, page: 1, perPage: SLACK_PR_REVIEW_MAX_FILES },
+  })).rejects.toMatchObject({ code: "unavailable" });
 });
 
 it("publishes only the pinned repository in discovery and refuses a changed repository ID", async () => {

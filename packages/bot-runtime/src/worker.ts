@@ -73,6 +73,7 @@ export function runCommandFromSpec(runId: string, spec: BotRunSpec, images: read
     ...(spec.isolatedTurn ? { isolatedTurn: spec.isolatedTurn } : {}),
     ...(spec.selectedChatReference ? { selectedChatReference: spec.selectedChatReference } : {}),
     ...(spec.slackThreadReference ? { slackThreadReference: spec.slackThreadReference } : {}),
+    ...(spec.slackReviewReference ? { slackReviewReference: spec.slackReviewReference } : {}),
     turn,
   });
   if (!command.success || command.data.kind !== "bot.run") throw new BotRunInputError();

@@ -1,21 +1,20 @@
 import { createHash } from "node:crypto";
+import { SLACK_PR_REVIEW_MAX_FILES, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { BotIntegrationClient } from "../bots/integration-client.js";
 
-const MAX_FILES = 10;
-const MAX_PATCH_BYTES = 14_000;
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const repository = z.object({ id: z.number().int().positive().safe(), full_name: z.string().max(256), private: z.boolean() });
 const revision = z.object({ sha, repo: repository });
 const count = z.number().int().nonnegative().max(100_000);
 const metadata = z.object({
-  number: z.number().int().positive(), changed_files: z.number().int().min(1).max(MAX_FILES),
+  number: z.number().int().positive(), changed_files: z.number().int().min(1).max(SLACK_PR_REVIEW_MAX_FILES),
   additions: count, deletions: count, head: revision, base: revision
 });
 const fileSchema = z.object({
   filename: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
   status: z.enum(["modified", "added"]), additions: count, deletions: count, changes: count,
-  contents_url: z.string().max(4096), patch: z.string().min(1).max(MAX_PATCH_BYTES)
+  contents_url: z.string().max(4096), patch: z.string().min(1).max(SLACK_PR_REVIEW_MAX_PATCH_BYTES)
 });
 
 export type ReviewRequest = { pullNumber: number; expectedHead?: string };
@@ -149,7 +148,8 @@ export async function readRoutedReviewPatch(input: {
   if (!account || connections.length !== 1) throw new RoutedPatchUnavailable();
   const call = async (action: "get_pr" | "list_pr_files") => {
     await check();
-    const params = { repo: scope.fullName, pullNumber: request.pullNumber, ...(action === "list_pr_files" ? { page: 1, perPage: MAX_FILES } : {}) };
+    const params = { repo: scope.fullName, pullNumber: request.pullNumber,
+      ...(action === "list_pr_files" ? { page: 1, perPage: SLACK_PR_REVIEW_MAX_FILES } : {}) };
     return (await client.call(ownerId, {
       service: "github", action, read: true, label: account.label,
       connectionId: scope.connectionId, params
@@ -164,7 +164,7 @@ export async function readRoutedReviewPatch(input: {
     return result.data;
   };
   const before = await readMetadata();
-  const page = z.array(fileSchema).min(1).max(MAX_FILES).safeParse(await call("list_pr_files"));
+  const page = z.array(fileSchema).min(1).max(SLACK_PR_REVIEW_MAX_FILES).safeParse(await call("list_pr_files"));
   if (!page.success || page.data.length !== before.changed_files || new Set(page.data.map(f => f.filename)).size !== before.changed_files
     || !page.data.every(f => completeHunks(f) && hasPinnedFileUrl(f, scope.fullName, before.head.sha))
     || page.data.reduce((a, f) => a + f.additions, 0) !== before.additions || page.data.reduce((a, f) => a + f.deletions, 0) !== before.deletions) {
@@ -172,7 +172,7 @@ export async function readRoutedReviewPatch(input: {
   }
   const files = page.data.map(({ filename, patch }) => ({ filename, patch }));
   const body = JSON.stringify(files);
-  if (Buffer.byteLength(body) > MAX_PATCH_BYTES) throw new RoutedPatchUnavailable();
+  if (Buffer.byteLength(body) > SLACK_PR_REVIEW_MAX_PATCH_BYTES) throw new RoutedPatchUnavailable();
   const after = await readMetadata();
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new RoutedPatchUnavailable();
   await check();
