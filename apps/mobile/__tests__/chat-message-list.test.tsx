@@ -112,6 +112,20 @@ describe("MessageList", () => {
     expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
   });
 
+  it("positions the opening when a completed reply replaces a working placeholder", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, text: "The complete opening. ".repeat(120) }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
   it("draws a footer after the newest message, which an inverted list takes as its header", () => {
     const view = render(
       <MessageList messages={[reply, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
