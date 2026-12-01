@@ -1705,7 +1705,10 @@ export async function createGateway(config: GatewayConfig) {
 
   registerProjectTaskRoutes({ app, homePath, repository: ownerDatabaseServices?.projectTaskRepository ?? null, projectManager: codingAgentProjectManager,
     eventPublisher: workspaceEventPublisher, collaboration: gatewayCollaboration, sendPush: (reply) => channelManager.send(reply), worktreeManager: codingAgentWorktreeManager,
-    chatRepository, chatOrchestrator: canonicalChatOrchestrator, chatExecutionRoots: canonicalChatExecutionRoots, terminalRuntime: terminalWorkspaceRuntime });
+    chatRepository, chatOrchestrator: canonicalChatOrchestrator, chatExecutionRoots: canonicalChatExecutionRoots,
+    // The catalog chat admission uses, so a task's first turn picks modes its agent supports.
+    chatCatalog: botServices?.adapter ? withBotProviderInstance(canonicalChatProviderCatalog) : canonicalChatProviderCatalog,
+    terminalRuntime: terminalWorkspaceRuntime });
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
   const githubSettingsStore = providerSettingsStore;
   const githubDeveloperSetup = registerGithubDeveloperSetup({
