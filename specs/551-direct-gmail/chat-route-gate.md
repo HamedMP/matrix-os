@@ -121,3 +121,20 @@ transcript retention coverage, (4) Claude Code/Kernel/Codex/Hermes adapters,
 (5) Chat outcome and switch UI across Web Canvas, Web Desktop and Electron Desktop.
 Platform changes need a platform deploy; runtime changes need a host bundle.
 Production deploys and profile reviews require Hamed.
+
+## Route status (this change)
+
+| Harness · access source | Outcome | Evidence |
+| --- | --- | --- |
+| Claude Code · Claude subscription | Eligible with reviewed profile, consent and transcript retention (pilot runtime) | Automated; live pending |
+| Claude Code · owner Anthropic API key | Same as above | Automated; live pending |
+| Matrix AI · managed / owner Anthropic key / owner OpenAI key | Unchanged broker path; missing profile now reports `route_not_approved` | Existing + updated automated tests |
+| Matrix AI · ChatGPT plan | Policy accepts a reviewed subscription profile, but the broker does not observe a plan identity yet: not eligible | Automated (policy); blocked (broker identity) |
+| Codex | Native Gmail is not exposed to its Core MCP surface | Blocked: harness tool surface |
+| Hermes | No route registration or transcript purge yet: not eligible | Blocked: adapter + transcript store |
+| Kernel (Agent SDK) | No run-scoped capability: not eligible | Blocked: run identity |
+| OpenClaw, Pi, OpenCode | No Matrix integration tools | Blocked: harness tool surface |
+
+Residual risks recorded for profile review: subprocess harnesses are attested at launch and on
+each stream init line, not per inference request; a purge of a chat with an active Claude run
+retries until the run ends.
