@@ -36,10 +36,8 @@ const MAX_SESSIONS_PER_TASK = 16;
 
 const clone = <T>(value: T): T => structuredClone(value);
 
-/** Project chats and tabs that exist outside any task, offered by "Attach existing". */
+/** Project terminal tabs that exist outside any task, offered by "Attach existing". Chats are never attachable. */
 const FIXTURE_ATTACHABLE: readonly AttachableSession[] = [
-  { ref: "chat_fixture_loose_1", kind: "chat", title: "Explore Linear webhooks" },
-  { ref: "chat_fixture_loose_2", kind: "chat", title: "Why is CI slow?" },
   { ref: "term.tws_fixture.tt_loose_1", kind: "terminal", title: "main · dev server" },
 ];
 
@@ -275,7 +273,7 @@ export function createFixtureProjectBoardClient(options: FixtureProjectBoardOpti
         const task = find(taskId);
         if (task.sessions.some((session) => session.ref === input.ref)) return task.sessions.find((session) => session.ref === input.ref)!;
         if (task.sessions.length >= MAX_SESSIONS_PER_TASK) throw new ProjectBoardRequestError("A task can hold up to 16 chats and terminals.");
-        const session: TaskSession = { ...input, role: task.sessions.length === 0 ? "main" : "extra", agentStatus: "idle", harness: input.kind === "chat" ? "Claude Code" : "Shell" };
+        const session: TaskSession = { ...input, role: task.sessions.length === 0 ? "main" : "extra", agentStatus: "idle", harness: "Shell" };
         const next = replace({ ...task, sessions: [...task.sessions, session], updatedAt: stamp(), revision: task.revision + 1 });
         log(taskId, "session_attached", `Attached ${session.title}`);
         emit({ type: "task.updated", taskId, revision: next.revision });
