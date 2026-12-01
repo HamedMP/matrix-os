@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_TARGET_SLOT } from './free-upgrades/slots.js';
 import { isPreviewPairBundle } from "@matrix-os/contracts/preview-pair";
 import { withAccountDeletionAdmission } from './account-deletion/admission.js';
 /** Customer VPS provisioning requests, split from customer-vps.ts. */
@@ -138,6 +139,7 @@ export function createCustomerVpsProvisioner(
     if (
       provisioningClass === 'customer'
       && hasExplicitDeveloperTools
+      && prebillingIntent?.runtimeSlot !== FREE_UPGRADE_TARGET_SLOT
       && !developerToolsAllowedForServerType(resolvedServerType, request.developerTools)
     ) {
       throw new CustomerVpsError(400, 'invalid_state', 'Invalid request');
@@ -315,6 +317,7 @@ export function createCustomerVpsProvisioner(
         : request.developerTools;
       if (
         provisioningClass === 'customer'
+        && transactionPrebillingIntent?.runtimeSlot !== FREE_UPGRADE_TARGET_SLOT
         && !developerToolsAllowedForServerType(serverType, developerTools)
       ) {
         throw new CustomerVpsError(400, 'invalid_state', 'Invalid request');
