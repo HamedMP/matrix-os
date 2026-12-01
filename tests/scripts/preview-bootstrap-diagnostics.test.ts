@@ -3,12 +3,13 @@ import { expect,it } from 'vitest';
 import { parse } from 'yaml';
 import { gunzipSync } from 'node:zlib';
 import { preparePreviewBootstrapDiagnostics } from '../../scripts/task-preview-bootstrap-diagnostics.mjs';
-import { renderCloudInitTemplate } from '../../packages/platform/src/customer-vps-cloud-init.js';
+import { loadCustomerVpsCloudInitTemplate, renderCloudInitTemplate } from '../../packages/platform/src/customer-vps-cloud-init.js';
+import { SUPPORT_PUBLIC_KEY_FIXTURE } from '../platform/support-public-key-fixture.js';
 const key=Buffer.concat([Buffer.from([0,0,0,11]),Buffer.from('ssh-ed25519'),Buffer.from([0,0,0,32]),Buffer.alloc(32,7)]).toString('base64');
 const guard={provisioningClass:'preview',handle:'pr-3482',runtimeSlot:'pr-3482',ownerId:'user_diag_fixture',machineId:'11111111-2222-4333-8444-555555555555',attemptId:'a'.repeat(32),expiresAt:'2026-11-23T03:00:00.000Z',publicKey:`ssh-ed25519 ${key}`,now:new Date('2026-11-23T02:00:00.000Z')};
-async function rendered(template?:string,overrides:Record<string,string>={}){
- template ??= await readFile('distro/customer-vps/cloud-init.yaml','utf8');
- const input={machineId:guard.machineId,clerkUserId:guard.ownerId,handle:guard.handle,runtimeSlot:guard.runtimeSlot,previewRuntimeEnv:'MATRIX_PREVIEW_RUNTIME=true',registrationToken:'r'.repeat(64),postgresPassword:'p'.repeat(48),platformVerificationToken:'v'.repeat(64),syncRuntimeToken:'s'.repeat(64),fundedAiRuntimeToken:'f'.repeat(64),platformSpeechRuntimeToken:'t'.repeat(64),registrationTokenExpiresAt:'2026-11-23T04:00:00Z',hostBundleUrl:'https://preview.invalid/bundle.tar.gz'};
+async function rendered(overrides:Record<string,string>={}){
+ const template = await loadCustomerVpsCloudInitTemplate();
+ const input={machineId:guard.machineId,clerkUserId:guard.ownerId,handle:guard.handle,runtimeSlot:guard.runtimeSlot,previewRuntimeEnv:'MATRIX_PREVIEW_RUNTIME=true',registrationToken:'r'.repeat(64),postgresPassword:'p'.repeat(48),platformVerificationToken:'v'.repeat(64),syncRuntimeToken:'s'.repeat(64),fundedAiRuntimeToken:'f'.repeat(64),platformSpeechRuntimeToken:'t'.repeat(64),registrationTokenExpiresAt:'2026-11-23T04:00:00Z',hostBundleUrl:'https://preview.invalid/bundle.tar.gz',supportPublicKey:SUPPORT_PUBLIC_KEY_FIXTURE};
  return renderCloudInitTemplate(template,{...input,...overrides} as never).replace(/\{\{\w+\}\}/g,'fixture');
 }
 it('injects a non-deferred forced collector while preserving startup bytes and provider limit',async()=>{
@@ -124,12 +125,10 @@ it('dot-sourced scripts retain variables, shell options, order and startup failu
 });
 
 it('fits the actual tracked creation template with wide synthetic tokens and URLs while preserving scripts',async()=>{
- const tracked=spawnSync('git',['show','acd63981dcacb7d30a1f42f7814c1887254929d2:distro/customer-vps/cloud-init.yaml'],{encoding:'utf8',maxBuffer:256*1024});
- expect(tracked.status,tracked.stderr).toBe(0);
- const overrides:Record<string,string>={supportPublicKey:`ssh-ed25519 ${Buffer.concat([Buffer.from([0,0,0,11]),Buffer.from('ssh-ed25519'),Buffer.from([0,0,0,32]),Buffer.alloc(32,9)]).toString('base64')}`};
+ const overrides:Record<string,string>={};
  for(const name of ['registrationToken','postgresPassword','platformVerificationToken','syncRuntimeToken','fundedAiRuntimeToken','platformSpeechRuntimeToken'])overrides[name]=randomBytes(512).toString('hex');
  for(const name of ['hostBundleUrl','platformRegisterUrl','platformInternalUrl','fundedAiRelayUrl'])overrides[name]='https://preview.invalid/'+randomBytes(name==='hostBundleUrl'?1000:128).toString('hex');
- const before=parse(await rendered(tracked.stdout,overrides));
+ const before=parse(await rendered(overrides));
  const result=await preparePreviewBootstrapDiagnostics('#cloud-config\n'+(await import('yaml')).stringify(before,{lineWidth:0}),guard),after=parse(result);
  expect(Buffer.byteLength(result)).toBeLessThanOrEqual(32768);
  for(let index=0;index<before.runcmd.length;index++){

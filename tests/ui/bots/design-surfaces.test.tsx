@@ -178,33 +178,31 @@ it("keeps duplicate-label account rows attached to their identity across reorder
   expect(screen.getByText("second@example.test").parentElement?.parentElement).toBe(secondRow);
 });
 
-it("opens Edit bot from its private Chat in the same full-page setup and returns on cancel", async () => {
+it("opens saved settings from a Bot's private Chat and returns on cancel", async () => {
   const { ChatAgentsWorkspace } = await import("../../../packages/ui/src/chat-agents/ChatAgentsNavigation.js");
   const { ChatAgentsContent } = await import("../../../packages/ui/src/chat-agents/ChatAgentsContent.js");
   const base = clientFixture({ matrix: true });
-  const ref = { recipeId: "writing-bot", version: "1" };
-  const agent = { ...saved, recipeRef: ref };
+  const agent = { ...saved, recipeRef: { recipeId: "writing-bot", version: "1" } };
   base.list.mockResolvedValue({ enabled: true, agents: [agent] });
-  const context = { ...ref, name: "Writing Bot", description: "Writes drafts.", instructions: "Use the approved sources.", output: "A draft",
-    skills: [], integrations: [], capabilities: [], mcpServers: [] };
-  const record = { chat: { id: "chat_setup01", ownerScope: { type: "personal", ownerId: "owner" }, revision: 0 } };
-  const admitTurn = vi.fn(() => new Promise(() => {}));
-  const client = { ...base, bots: { recipes: vi.fn(async () => []), interactions: vi.fn(async () => []), tasks: vi.fn(async () => []),
-      authority: vi.fn(async () => ({ grants: [], connections: [], memory: { items: [] }, routines: [], pendingInteractions: [] })),
-      recipeSetupContext: vi.fn(async () => context) } as never,
-    setupChat: { create: vi.fn(async () => record), detail: vi.fn(async () => ({ record, runs: [], turns: [], activities: [], messages: [] })), admitTurn, cancelRun: vi.fn() } as never };
+  const startSetup = vi.fn();
+  const client = { ...base, bots: {
+    recipes: vi.fn(async () => []), interactions: vi.fn(async () => []), tasks: vi.fn(async () => []),
+    authority: vi.fn(async () => ({ grants: [], connections: [], memory: { items: [] }, routines: [], pendingInteractions: [] })),
+  } as never, setupChat: { create: startSetup } as never };
   render(<ChatAgentsWorkspace><ChatAgentsContent client={client} scopeKey="owner/chat_writing">
     <BotChatPanel chatId="chat_writing" directBotId={agent.id} client={client} />
   </ChatAgentsContent></ChatAgentsWorkspace>);
   await screen.findByText(agent.name);
   fireEvent.click(screen.getByRole("button", { name: "Details" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit bot" }));
-  await screen.findByRole("region", { name: "Agent setup conversation" });
+  const editor = within(await screen.findByRole("region", { name: "Edit Agent" }));
+  const instructions = editor.getByRole("textbox", { name: "Instructions" }) as HTMLTextAreaElement;
+  expect(instructions.value).toBe(agent.instructions);
   expect(screen.queryByRole("dialog")).toBeNull();
-  await waitFor(() => expect(admitTurn).toHaveBeenCalledWith("chat_setup01", expect.objectContaining({
-    botCreation: expect.objectContaining({ seed: { kind: "recipe", ...ref }, draft: expect.objectContaining({ instructions: agent.instructions }) }),
-  })));
-  fireEvent.click(screen.getByRole("button", { name: "Close agent settings" }));
+  expect(screen.queryByRole("region", { name: "Agent setup conversation" })).toBeNull();
+  fireEvent.change(instructions, { target: { value: "Temporary draft" } });
+  fireEvent.click(editor.getByRole("button", { name: "Cancel" }));
   expect(await screen.findByRole("button", { name: "Details" })).toBeTruthy();
+  expect(startSetup).not.toHaveBeenCalled();
   expect(client.update).not.toHaveBeenCalled();
 });

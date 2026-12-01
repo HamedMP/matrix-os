@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalChatOrchestrationError, CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
@@ -77,11 +78,20 @@ describe("M1 shared Chat AI gate", () => {
       adapters: new CanonicalChatProviderRegistry([]),
       collaborationGuard: disabledGuard(),
     });
-    await expect(orchestrator.admitTurn(principal, owner, chatId, {} as never))
+    const input: CanonicalCreateChatTurnRequest = {
+      clientRequestId: "req_shared_gate",
+      baseRevision: 0,
+      parts: [{ type: "text", text: "Can this shared Chat run?" }],
+      selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" },
+      interactionMode: "default",
+      permissionMode: "supervised",
+    };
+    await expect(orchestrator.admitTurn(principal, owner, chatId, input))
       .rejects.toBeInstanceOf(CanonicalChatOrchestrationError);
-    await expect(orchestrator.enqueueQueuedTurn(principal, owner, chatId, {} as never))
+    await expect(orchestrator.enqueueQueuedTurn(principal, owner, chatId, input))
       .rejects.toMatchObject({ status: 409 });
-    await expect(orchestrator.retryTurn(principal, owner, chatId, "cturn_one", {} as never))
-      .rejects.toMatchObject({ status: 409 });
+    await expect(orchestrator.retryTurn(principal, owner, chatId, "cturn_one", {
+      clientRequestId: "req_shared_retry", baseRevision: 0,
+    })).rejects.toMatchObject({ status: 409 });
   });
 });

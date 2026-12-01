@@ -68,7 +68,7 @@ it("opens saved scoped access from the existing managed Agent Details", async ()
  await openDetails();
  const scopedApps = await screen.findByRole("region", { name: "Scoped app access" });
  expect(await within(scopedApps).findByText("demo/reviewer · Read only")).toBeVisible();
- expect(request).toHaveBeenCalledExactlyOnceWith(`/api/chat-agents/${saved.id}/resource-grants`, "GET", undefined);
+ expect(request).toHaveBeenCalledExactlyOnceWith(`/api/chat-agents/${saved.id}/resource-grants?pilotReview=1`, "GET", undefined);
 });
 
 it("keeps the full Details connection switch local, then uses the real client to persist complete model selections at each revision", async () => {

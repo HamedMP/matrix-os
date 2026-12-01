@@ -31,8 +31,11 @@ describe("owner Slack bridge", () => {
     const receiveContext = vi.fn().mockResolvedValue(true);
     const bridge = createSlackBridgeRoutes({ ownerId, token, receive: vi.fn(), receiveContext, authority: { authorize: vi.fn() } });
     const home = createSlackHomeTransport({ fetchImpl: (url, init) => Promise.resolve(bridge.fetch(new Request(url, init))) });
-    expect(await home({ ownerId, origin: "https://192.0.2.1", token }, "context", envelope)).toEqual({ accepted: true });
-    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope);
+    const controller = new AbortController();
+    expect(await home({ ownerId, origin: "https://192.0.2.1", token }, "context", envelope, controller.signal)).toEqual({ accepted: true });
+    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope, expect.any(AbortSignal));
+    controller.abort();
+    expect(receiveContext.mock.calls[0]![1].aborted).toBe(true);
   });
 
   it("rejects missing, forged, oversized or conflicting source extensions before context storage", async () => {
@@ -118,7 +121,7 @@ describe("owner Slack bridge", () => {
     expect((await bridge.request(path, await request(path, { ...envelope, ownerId: "user_other" }))).status).toBe(403);
     expect(receiveContext).not.toHaveBeenCalled();
     expect((await bridge.request(path, signedContext)).status).toBe(202);
-    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope);
+    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope, expect.any(AbortSignal));
     expect(receive).not.toHaveBeenCalled();
   });
   it("rejects owner substitution, missing signature, oversized input and expired signatures",async()=>{
