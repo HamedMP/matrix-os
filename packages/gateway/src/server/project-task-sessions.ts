@@ -9,10 +9,11 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "kysely";
 import { z } from "zod/v4";
-import type { CanonicalOwnerScope, TerminalWorkspace } from "@matrix-os/contracts";
+import { canonicalChatTurnModes, type CanonicalOwnerScope, type TerminalWorkspace } from "@matrix-os/contracts";
 import { ProjectIdSchema, TaskIdSchema, type TaskAgentStatus, type TaskPullRequest } from "@matrix-os/contracts/project-tasks";
 import { clearChatExecutionDefault, writeChatExecutionDefault } from "../chat/execution-defaults.js";
 import type { ChatRepository } from "../chat/repository.js";
+import type { ChatProviderCatalogService } from "../chat/provider-catalog.js";
 import type { CanonicalChatRouteService } from "../chat/routes.js";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
 import type { createProjectManager } from "../project-manager.js";
@@ -121,8 +122,15 @@ export interface TaskSessionPortOptions {
   homePath: string;
   projectManager: Pick<ReturnType<typeof createProjectManager>, "resolveProjectWorkingDirectory" | "getCodeMetadata">;
   worktreeManager: Pick<ReturnType<typeof createWorktreeManager>, "createWorktree" | "getWorktree">;
-  /** The canonical chat service and the owner chat repository; null without the owner database. */
-  chats: { service: Pick<CanonicalChatRouteService, "admitTurn">; repository: ChatRepository } | null;
+  /**
+   * The canonical chat service and the owner chat repository; null without the owner database.
+   * `catalog` is the provider catalog admission validates against; without it first turns go to the composer.
+   */
+  chats: {
+    service: Pick<CanonicalChatRouteService, "admitTurn">;
+    repository: ChatRepository;
+    catalog?: Pick<ChatProviderCatalogService, "getCatalog">;
+  } | null;
   terminalRuntime: TerminalRuntime;
   runCommand?: TaskCommandRunner;
 }
@@ -238,13 +246,19 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
       return row ? Number(row.revision) : null;
     },
     async admitFirstTurn(input) {
-      await requireChats().service.admitTurn(input.principal, chatOwner(input.ownerScope), input.chatId, {
+      const { service, catalog } = requireChats();
+      if (!catalog) throw new TaskPortUnavailableError("chats", "provider_catalog_unavailable");
+      // Each agent lists its own modes (coding agents have no "default" permission mode), so the
+      // first turn takes the same defaults the composer would offer for this selection.
+      const modes = canonicalChatTurnModes(await catalog.getCatalog(input.principal, input.selection), input.selection);
+      if (!modes) throw new TaskPortUnavailableError("chats", "provider_unavailable");
+      await service.admitTurn(input.principal, chatOwner(input.ownerScope), input.chatId, {
         clientRequestId: input.clientRequestId,
         baseRevision: input.baseRevision,
         parts: [{ type: "text", text: input.text }],
         selection: input.selection,
-        interactionMode: "default",
-        permissionMode: "default",
+        interactionMode: modes.interactionMode,
+        permissionMode: modes.permissionMode,
         executionRoot: input.executionRoot,
       });
     },
