@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  MATRIX_BEDROCK_SOURCE_ID,
   ProviderDependencyCountsSchema,
   ProviderManagedCreditObservationSchema,
   ProviderSettingsMutationSchema,
@@ -19,11 +20,18 @@ const ManagedCreditQuerySchema = z.object({}).strict();
 const RefreshQuerySchema = z.enum(["true", "false"]).optional();
 
 function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, includeModels = false,
-  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false): ProviderSettingsSnapshot {
-  const { matrixModelInventory, matrixAnthropicConnection, ...baseSnapshot } = snapshot;
+  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false): ProviderSettingsSnapshot {
+  const { matrixOpenAiConnection, matrixModelInventory, matrixAnthropicConnection, upstreamPreference, ...baseSnapshot } = snapshot;
+  const hiddenModels = new Set(includeUpstreamPreference ? [] :
+    snapshot.accessSources.find(source => source.id === MATRIX_BEDROCK_SOURCE_ID)?.eligibleModelIds ?? []);
   const publicSnapshot = {
     ...baseSnapshot,
+    supportedActions: includeUpstreamPreference
+      ? snapshot.supportedActions
+      : snapshot.supportedActions.filter((action) => action !== "set_gateway_upstream"),
+    ...(includeOpenAiConnection && matrixOpenAiConnection ? { matrixOpenAiConnection: projectConnectionModelInputs(matrixOpenAiConnection) } : {}),
     ...(includeMatrixConnection && matrixAnthropicConnection ? { matrixAnthropicConnection: projectConnectionModelInputs(matrixAnthropicConnection) } : {}),
+    ...(includeUpstreamPreference && upstreamPreference ? { upstreamPreference } : {}),
     accounts: snapshot.accounts.map(({ connectionDetails, ...account }) => {
       // Historical details clients have a closed ChatGPT-only plan enum. Email
       // remains compatible; new Claude plan names require their own opt-in.
@@ -34,12 +42,18 @@ function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, 
       }
       return { ...account, ...(includeAccountDetails && details ? { connectionDetails: details } : {}) };
     }),
-    ...(includeInventory && matrixModelInventory ? { matrixModelInventory } : {}),
-    modelProviders: snapshot.modelProviders.map(provider => ({ ...provider,
-      models: provider.models.map(({ capabilities, ...model }) => includeModels
-        ? { ...model, ...(capabilities ? { capabilities } : {}) } : model),
-    })),
-    accessSources: snapshot.accessSources.map(source => {
+    ...(includeInventory && matrixModelInventory ? {
+      matrixModelInventory: matrixModelInventory.filter(model => includeUpstreamPreference || model.accessSourceId !== MATRIX_BEDROCK_SOURCE_ID),
+    } : {}),
+    gatewayPolicy: snapshot.gatewayPolicy && { ...snapshot.gatewayPolicy,
+      allowedModelIds: snapshot.gatewayPolicy.allowedModelIds.filter(id => !hiddenModels.has(id)) },
+    modelProviders: snapshot.modelProviders.flatMap(provider => {
+      const models = provider.models.filter(model => !hiddenModels.has(model.id))
+        .map(({ capabilities, ...model }) => includeModels
+          ? { ...model, ...(capabilities ? { capabilities } : {}) } : model);
+      return provider.models.length > 0 && models.length === 0 ? [] : [{ ...provider, models }];
+    }),
+    accessSources: snapshot.accessSources.filter(source => includeUpstreamPreference || source.id !== MATRIX_BEDROCK_SOURCE_ID).map(source => {
       const safeReason = source.readiness.safeReason === "credit_reserved" && !includeFundingState
         ? "credit_required" as const
         : source.readiness.safeReason === "budget_exceeded" && !includeChatFunding
@@ -71,6 +85,7 @@ export interface ProviderSettingsRouteOptions {
   store: ProviderSettingsStoreWriter;
   canReadManagedCredit?: (context: Context) => boolean;
   canReadNativeAccountMetadata?: (context: Context) => boolean;
+  canAccessUpstreamPreference?: (context: Context) => boolean;
   getPrincipal: (context: Context) => unknown;
 }
 
@@ -84,6 +99,12 @@ function invalidRequest(context: Context) {
   return context.json({
     error: { code: "invalid_request", message: "Invalid provider settings request." },
   }, 400);
+}
+
+function preferenceNotFound(context: Context) {
+  return context.json({
+    error: { code: "not_found", message: "Provider settings item was not found." },
+  }, 404);
 }
 
 function authorize(context: Context, options: ProviderSettingsRouteOptions): Response | null {
@@ -213,8 +234,10 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const fundingState = RefreshQuerySchema.safeParse(context.req.query("includeFundingState"));
     const chatFunding = RefreshQuerySchema.safeParse(context.req.query("includeChatFunding"));
     const inventory = RefreshQuerySchema.safeParse(context.req.query("includeMatrixModelInventory"));
+    const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
-    if (!claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success) return invalidRequest(context);
+    const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
+    if (!claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     try {
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
       const snapshot = await options.store.getSnapshot({ refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true } : {}) });
@@ -228,7 +251,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
           : account.accessSourceId === "owner_openai_profile"
             ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
       }
-      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true"));
+      const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
+      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true"));
     } catch (error) {
       return handleStoreError(context, error);
     }
@@ -242,13 +266,19 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const fundingState = RefreshQuerySchema.safeParse(context.req.query("includeFundingState"));
     const chatFunding = RefreshQuerySchema.safeParse(context.req.query("includeChatFunding"));
     const inventory = RefreshQuerySchema.safeParse(context.req.query("includeMatrixModelInventory"));
+    const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
-    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success) return invalidRequest(context);
+    const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
+    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     const mutation = ProviderSettingsMutationSchema.safeParse(await readJson(context));
     if (!mutation.success) return invalidRequest(context);
     try {
+      const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
+      if (mutation.data.type === "set_gateway_upstream" && !ownerPreference) {
+        return preferenceNotFound(context);
+      }
       const result = await options.store.mutate(mutation.data);
-      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true) });
+      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true") });
     } catch (error) {
       return handleStoreError(context, error);
     }
@@ -262,8 +292,10 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const fundingState = RefreshQuerySchema.safeParse(context.req.query("includeFundingState"));
     const chatFunding = RefreshQuerySchema.safeParse(context.req.query("includeChatFunding"));
     const inventory = RefreshQuerySchema.safeParse(context.req.query("includeMatrixModelInventory"));
+    const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
-    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success) return invalidRequest(context);
+    const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
+    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     const body = DeleteAccountBodySchema.safeParse(await readJson(context));
     if (!body.success) return invalidRequest(context);
     const mutation = ProviderSettingsMutationSchema.safeParse({
@@ -276,8 +308,9 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     } satisfies ProviderSettingsMutation);
     if (!mutation.success) return invalidRequest(context);
     try {
+      const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
       const result = await options.store.mutate(mutation.data);
-      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true) });
+      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true") });
     } catch (error) {
       return handleStoreError(context, error);
     }

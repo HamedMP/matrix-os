@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
+import { gmailPostgresFiles } from "../../scripts/ci/gmail-postgres.mjs";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -34,6 +35,18 @@ function executor(root: string, change: (report: ReturnType<typeof passingReport
 }
 
 describe("remaining real PostgreSQL qualification", () => {
+  it("accounts for the actual Gmail runner only when its command is enabled", () => {
+    const { root, write } = fixture();
+    for (const file of gmailPostgresFiles(process.cwd())) write(file, "process.env.MATRIX_TEST_POSTGRES_URL;");
+    const assign = (command: string, condition = "true") => write(".github/workflows/ci.yml",
+      `jobs:\n  funded-postgres:\n    steps:\n      - run: pnpm exec vitest run ${funded}\n      - if: ${condition}\n        run: ${command}\n`);
+    for (const [command, condition] of [["echo node scripts/ci/gmail-postgres.mjs", "true"], ["node scripts/ci/gmail-postgres.mjs", "false"]]) {
+      assign(command!, condition);
+      expect(() => remainingPostgresInventory(root, [remaining])).toThrow(/unassigned/i);
+    }
+    assign("node scripts/ci/gmail-postgres.mjs");
+    expect(() => remainingPostgresInventory(root, [remaining])).not.toThrow();
+  });
   it("assigns every required suite without duplicating existing hosted lanes", () => {
     const { root } = fixture();
     const inventory = remainingPostgresInventory(root, [remaining]);
@@ -51,7 +64,7 @@ describe("remaining real PostgreSQL qualification", () => {
   it("assigns routine integration only with its dedicated config, mapped URL and bounded selection", () => {
     const file = "tests/gateway/bots/routine-cli-example.postgres.integration.ts";
     const { root, write } = fixture({ [file]: "process.env.MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL;" });
-    const command = "pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1 --no-file-parallelism";
+    const command = "pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1";
     const assign = (run = command, mapping = "${{ env.MATRIX_TEST_POSTGRES_URL }}", condition = "true") => write(".github/workflows/ci.yml",
       `jobs:\n  funded-postgres:\n    steps:\n      - run: pnpm exec vitest run ${funded}\n      - if: ${condition}\n        env:\n          MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL: '${mapping}'\n        run: ${run}\n`);
     for (const [run, mapping, condition] of [
@@ -61,6 +74,7 @@ describe("remaining real PostgreSQL qualification", () => {
       [command, "", undefined],
       [command, undefined, "false"],
       [command.replace(" --maxWorkers=1", ""), undefined, undefined],
+      [command.replace("--maxWorkers=1", "--maxWorkers=8"), undefined, undefined],
       [command.replace("routine-cli-*", "*"), undefined, undefined],
     ]) {
       assign(run, mapping, condition);
@@ -68,6 +82,10 @@ describe("remaining real PostgreSQL qualification", () => {
     }
     assign();
     expect(remainingPostgresInventory(root, [remaining]).requirements.map(row => row.file)).toContain(file);
+    // The routine suites run in their own hosted lane beside funded-postgres.
+    write(".github/workflows/ci.yml", `jobs:\n  funded-postgres:\n    steps:\n      - run: pnpm exec vitest run ${funded}\n  routine-postgres:\n    steps:\n      - env:\n          MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL: '\${{ env.MATRIX_TEST_POSTGRES_URL }}'\n        run: ${command}\n`);
+    expect(remainingPostgresInventory(root, [remaining]).requirements.map(row => row.file)).toContain(file);
+    assign();
     expect(() => remainingPostgresInventory(root, [file, remaining].sort())).toThrow(/already assigned.*routine-cli-example/i);
     write("tests/gateway/bots/routine-cli-new.postgres.integration.ts", "process.env.MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL;");
     expect(remainingPostgresInventory(root, [remaining]).requirements).toHaveLength(5);
@@ -190,6 +208,17 @@ describe("remaining real PostgreSQL qualification", () => {
     const report = JSON.parse(readFileSync(join(output, "inventory.json"), "utf8"));
     expect(report.qualified).toBe(false);
     expect(report.batches[1].error).toMatch(/total.*budget/i);
+  });
+
+  it("gives each batch a share of the total deadline", () => {
+    const files = Array.from({ length: 21 }, (_, index) => `tests/gateway/budget-${String(index).padStart(2, "0")}.test.ts`);
+    const { root } = fixture({ [remaining]: "// no real database needed", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });
+    let clock = 0;
+    const writeReport = executor(root);
+    // Six batches at 50s each need 300s: more than the old fixed 240s, within 6 x 60s.
+    const execute = vi.fn((...args: Parameters<typeof writeReport>) => { const result = writeReport(...args); clock += 50_000; return result; });
+    expect(runRemainingPostgres(root, env, execute, join(root, "output"), files, () => clock)).toBe(0);
+    expect(execute).toHaveBeenCalledTimes(6);
   });
 });
 

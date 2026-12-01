@@ -1,3 +1,8 @@
+import { revokeGoogleConnectedAccount } from './google-data/revoke-connected-account.js';
+import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integrations/pipedream-attempts/store.js";
+import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
+import { createNativeGmailStore } from "./integrations/native-gmail/store.js";
+import type { NativeGmailStore } from "./integrations/native-gmail/types.js";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql, type InsertObject } from "kysely";
 import pg from "pg";
@@ -9,6 +14,10 @@ import {
   type CustomMcpRunLeasesTable,
   type CustomMcpToolApprovalsTable,
 } from "./integrations/custom-mcp/approval-store.js";
+import {
+  createCustomMcpExternalApprovalStore,
+  type CustomMcpExternalApprovalStore,
+} from "./integrations/custom-mcp/external-approval-store.js";
 import type {
   CustomMcpAuthMode,
   CustomMcpServer,
@@ -180,7 +189,10 @@ export type CustomMcpServerBrokerRow = CustomMcpServersTable;
 // PlatformDb interface
 // ---------------------------------------------------------------------------
 
-export interface PlatformDb extends CustomMcpApprovalStore {
+export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApprovalStore {
+  googleData?: GooglePlatformServices;
+  nativeGmailStore?: NativeGmailStore;
+  pipedreamGmailAttempts?: PipedreamAttemptStore;
   migrate(): Promise<void>;
 
   createUser(input: CreateUserInput): Promise<UsersTable>;
@@ -296,8 +308,15 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     };
   }
 
+  const nativeGmailStore = createNativeGmailStore(kysely);
+  const pipedreamGmailAttempts = createPipedreamAttemptStore(kysely);
+  const googleData = createGooglePlatformServices(kysely);
   const db: PlatformDb = {
+    googleData,
+    nativeGmailStore,
+    pipedreamGmailAttempts,
     ...createCustomMcpApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
+    ...createCustomMcpExternalApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
     async migrate(): Promise<void> {
       await sql`
         CREATE TABLE IF NOT EXISTS users (
@@ -433,6 +452,24 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       // shape. These idempotent additions make re-running migrate safe.
       await sql`ALTER TABLE custom_mcp_run_leases ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1)`.execute(kysely);
       await sql`ALTER TABLE custom_mcp_tool_approvals ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 1 CHECK (lease_generation >= 1)`.execute(kysely);
+      // Spec 2691 Connect Apps: an external write approval targets either a custom
+      // MCP server or a Connect Apps connection, never both and never neither.
+      await sql`ALTER TABLE custom_mcp_tool_approvals ADD COLUMN IF NOT EXISTS integration_connection_id UUID REFERENCES connected_services(id) ON DELETE CASCADE`.execute(kysely);
+      await sql`ALTER TABLE custom_mcp_tool_approvals ALTER COLUMN server_id DROP NOT NULL`.execute(kysely);
+      await sql`
+        DO $custom_mcp_approval_subject$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'custom_mcp_tool_approvals_one_subject'
+              AND conrelid = 'custom_mcp_tool_approvals'::regclass
+          ) THEN
+            ALTER TABLE custom_mcp_tool_approvals ADD CONSTRAINT custom_mcp_tool_approvals_one_subject
+              CHECK ((server_id IS NULL) <> (integration_connection_id IS NULL));
+          END IF;
+        END
+        $custom_mcp_approval_subject$
+      `.execute(kysely);
       // Existing rows predate this marker. Treat them as already discovered so
       // a later sync cannot silently undo a user's disabled server policy.
       await sql`
@@ -465,6 +502,9 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_live ON custom_mcp_tool_approvals(lease_id, expires_at) WHERE status = 'pending'`.execute(kysely);
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_expiry ON custom_mcp_tool_approvals(expires_at)`.execute(kysely);
       await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_receipt ON custom_mcp_tool_approvals(receipt_hash) WHERE receipt_hash IS NOT NULL`.execute(kysely);
+      await nativeGmailStore.migrate();
+      await pipedreamGmailAttempts.migrate();
+      await googleData.migrate();
     },
 
     async createUser(input: CreateUserInput): Promise<UsersTable> {
@@ -589,19 +629,17 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async disconnectService(id: string): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status: "revoked" })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status:'revoked'}).where('id','=',id).execute();
+      });
     },
 
     async updateServiceStatus(id: string, status: ServiceStatus): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        if(status!=='active')await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status}).where('id','=',id).execute();
+      });
     },
 
     async updateAccountEmail(id: string, email: string): Promise<void> {
@@ -899,6 +937,8 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async destroy(): Promise<void> {
+      await googleData.close();
+      await pipedreamGmailAttempts.shutdown();
       await kysely.destroy();
       if (pool) {
         await pool.end();

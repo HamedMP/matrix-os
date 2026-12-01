@@ -192,6 +192,15 @@ it("allows explicitly granted writes only through the mutation transport", async
   expect((await request({kind:"integrations.call",service:"google_drive",action:"share_file",label:"Work",params:{fileId:"doc",email:"x@example.test"}})).status).toBe(200);
   expect(calls.at(-1)).toMatchObject({owner:"owner",path:"/call",body:{connectionId:"conn_work",label:"Work",action:"share_file"}});
 });
+it("tells the app a write was refused because the item changed, with a generic message", async () => {
+  await writeFile(join(home,"system/app-capabilities.json"),JSON.stringify({apps:{"drive-chat":{services:{google_drive:["share_file"]}}}}));
+  transport.mockImplementationOnce(async()=>Response.json([{id:"google_drive",actions:{share_file:{description:"Share file",risk:"write",params:{fileId:{type:"string",required:true},email:{type:"string",required:true}}}}}]));
+  transport.mockImplementationOnce(async()=>Response.json([{id:"conn_work",service:"google_drive",account_label:"Work",status:"active"}]));
+  transport.mockImplementationOnce(async()=>Response.json({error:"Precondition Failed at googleapis tenant-42",code:"conflict"},{status:412}));
+  const response=await request({kind:"integrations.call",service:"google_drive",action:"share_file",label:"Work",params:{fileId:"doc",email:"x@example.test"}});
+  expect(response.status).toBe(412);
+  expect(await response.json()).toEqual({error:"This item changed. Reload it and try again.",code:"conflict"});
+});
 
 it("admits capabilities and denied grants before policy I/O and releases slots", async () => {
   let release!: (value: boolean) => void;
@@ -234,4 +243,14 @@ it("reads actual512KiB Drive content through the bounded integration client", as
   const response=await request({kind:"integrations.call",service:"google_drive",action:"read_file",params:{fileId:"doc"}});
   expect(response.status).toBe(200);
   expect((await response.json()).data.content).toBe(content);
+});
+
+it("preserves Gmail history recovery without claiming a current app snapshot", async () => {
+  await writeFile(join(home,"system/app-capabilities.json"),JSON.stringify({apps:{"drive-chat":{services:{gmail:["list_history"]}}}}));
+  transport.mockImplementationOnce(async()=>Response.json([{id:"gmail",actions:{list_history:{description:"History",risk:"read",params:{startHistoryId:{type:"string",required:true}}}}}]));
+  transport.mockImplementationOnce(async()=>Response.json([{id:"mail",service:"gmail",account_label:"Work",status:"active"}]));
+  transport.mockImplementationOnce(async()=>Response.json({code:"gmail_history_expired",resync_required:true},{status:409}));
+  const response=await request({kind:"integrations.call",service:"gmail",action:"list_history",params:{startHistoryId:"9007199254740993"}});
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({code:"gmail_history_expired",resync_required:true});
 });

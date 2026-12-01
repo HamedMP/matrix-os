@@ -98,11 +98,20 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     const machineIds = trx.executor.selectFrom('user_machines').select('machine_id').where('clerk_user_id','=',owner);
     const pending = await trx.executor.selectFrom('provider_deletion_queue').select('id')
       .where('machine_id','in',machineIds).where('completed_at','is',null).limit(1).execute();
-    if (pending.length) throw new Error('runtime_cleanup_pending');
+    const metalPending = await trx.executor.selectFrom('metal_vm_deletions').select('id')
+      .where('machine_id','in',machineIds).where('completed_at','is',null).limit(1).execute();
+    if (pending.length || metalPending.length) throw new Error('runtime_cleanup_pending');
     if (await hasTable(trx, 'preview_pair_members')) await eraseRetiredPreviewPairBindings(trx, owner);
+    // Host deletion and pending provider cleanup have been verified above. Erase private Google
+    // authority/transport metadata too; pending commands cannot be delivered to a destroyed host.
+    await sql`SELECT pg_advisory_xact_lock(5510356)`.execute(trx.executor);
+    for(const table of ['google_processing_requests','google_data_profiles','google_data_purge_commands','google_data_purge_runtime_pins']) {
+      if(await hasTable(trx,table)) await sql`DELETE FROM ${sql.table(table)} WHERE owner_id=${owner}`.execute(trx.executor);
+    }
     await trx.executor.deleteFrom('billing_runtime_actions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provisioning_jobs').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provider_deletion_queue').where('machine_id','in',machineIds).execute();
+    await trx.executor.deleteFrom('metal_vm_deletions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_create_intents').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_leases').where('machine_id','in',machineIds).execute();
     // Maintain counts on other people's surviving content before deleting this owner's edges.
@@ -151,9 +160,15 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
         (SELECT denial_id FROM collaboration_denials WHERE actor_id = ${owner})`.execute(trx.executor);
       await sql`DELETE FROM collaboration_denials WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    // Free plan invites (spec 2691) name the owner; consumed ones too.
+    await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner).execute();
     if (await hasTable(trx, 'slack_employee_links')) {
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    await trx.executor.deleteFrom('ai_funded_upstream_preference_audit')
+      .where('owner_id', '=', owner).execute();
+    await trx.executor.deleteFrom('ai_funded_upstream_preferences')
+      .where('owner_id', '=', owner).execute();
     await sql`DELETE FROM ai_funded_reservation_promotional_allocations WHERE reservation_id IN
       (SELECT reservation_id FROM ai_funded_usage_reservations WHERE owner_id = ${owner}) OR grant_entry_id IN
       (SELECT entry_id FROM ai_funded_credit_ledger WHERE owner_id = ${owner})`.execute(trx.executor);
