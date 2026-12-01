@@ -261,8 +261,12 @@ export class ProjectTaskService {
     if (!(context.board.automation.startMovesToInProgress ?? DEFAULT_AUTOMATION.startMovesToInProgress)) return;
     const waiting = await this.options.repository.startedButWaiting(context.scope, STARTED_CATCH_UP_BATCH);
     if (waiting.length === 0) return;
+    const moved: TaskRow[] = [];
     const move = async () => {
-      for (const taskId of waiting) await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+      for (const taskId of waiting) {
+        const row = await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+        if (row) moved.push(row);
+      }
     };
     try {
       await (this.options.admit ? this.options.admit(caller, context.project, move) : move());
@@ -270,6 +274,8 @@ export class ProjectTaskService {
       // A fenced or failed catch-up never fails the read; the next read retries.
       console.warn("[project-tasks] first-turn catch-up skipped", error instanceof Error ? error.name : typeof error);
     }
+    // Committed moves reach every open board, including those that did not read.
+    for (const row of moved) await this.signal("task.updated", context, toProjectTask(row, context.board.task_key));
   }
 
   async listTasks(caller: TaskCaller, slug: string, query: ListQuery): Promise<{ tasks: ProjectTask[]; nextCursor: string | null }> {
@@ -441,7 +447,8 @@ export class ProjectTaskService {
     if (eventType === "turn.accepted" && row.deleted_at === null && (row.status === "backlog" || row.status === "todo") && this.options.sessions) {
       const board = await this.options.repository.getBoard(scope);
       if (board && (board.automation.startMovesToInProgress ?? DEFAULT_AUTOMATION.startMovesToInProgress)) {
-        row = await this.options.sessions.advance(scope, row.id, ["backlog", "todo"], "in_progress") ?? row;
+        // Only the first start moves the card: a later turn keeps a person's move back to Backlog or To do.
+        row = await this.options.sessions.advance(scope, row.id, ["backlog", "todo"], "in_progress", { once: true }) ?? row;
       }
     }
     if (fromProjectId && fromProjectId !== row.project_id) {
