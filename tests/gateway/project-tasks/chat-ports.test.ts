@@ -4,6 +4,9 @@ import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { createCanonicalChatService } from "../../../packages/gateway/src/chat/service.js";
 import { createTaskSessionPorts } from "../../../packages/gateway/src/server/project-task-sessions.js";
+import { CanonicalProviderCatalogSchema, type CanonicalChatModelSelection } from "@matrix-os/contracts";
+import { validateChatProviderSelection } from "../../../packages/gateway/src/chat/provider-catalog.js";
+import type { CanonicalChatRouteService } from "../../../packages/gateway/src/chat/routes.js";
 
 const OWNER = { type: "user" as const, id: "user_owner" };
 const CHAT_OWNER = { type: "personal" as const, ownerId: OWNER.id };
@@ -62,5 +65,69 @@ describe("board chat port over the owner chat store", () => {
 
     expect(await chats.revision(OWNER, chat.chat.id)).toBe(chat.chat.revision);
     expect(await chats.revision({ type: "user", id: "someone_else" }, chat.chat.id)).toBeNull();
+  });
+
+  describe("first turn modes", () => {
+    const supports = (permissionModes: string[]) => ({
+      rootChat: true, resume: true, cancellation: true, steering: "same_run" as const, attachments: ["file"], tools: [], approvals: true,
+      userInput: true, worktrees: "optional" as const, resources: [], interactionModes: ["default", "plan"], permissionModes,
+    });
+    const instance = (id: string, driverKind: string, permissionModes: string[]) => ({
+      id, driverKind, displayName: id, availability: "available", workspaceRequirement: "project_optional", catalogRevision: "task_catalog",
+      models: [{ id: "fixture-model", displayName: "Fixture", availability: "available", capabilities: ["tools"], supportsVision: false, supportsToolUse: true }],
+      options: [], skills: [], commands: [], setupActions: [], supports: supports(permissionModes),
+    });
+    // The coding agents' real permission modes (provider-catalog codingSupports): none lists "default".
+    const catalog = CanonicalProviderCatalogSchema.parse({
+      revision: "task_catalog",
+      drivers: (["claude_code", "codex", "pi", "opencode"] as const).map((kind) => ({ kind, displayName: kind, adapterVersion: "1.0.0", capabilityClass: "coding_agent" })),
+      instances: [
+        instance("claude_code_default", "claude_code", ["supervised", "auto_accept_edits", "auto", "full_access"]),
+        instance("codex_default", "codex", ["supervised", "auto_accept_edits", "auto", "full_access"]),
+        instance("pi_default", "pi", ["supervised"]),
+        instance("opencode_default", "opencode", ["supervised"]),
+      ],
+    });
+
+    function portsAdmittingThroughCatalog() {
+      const admitted: Array<{ interactionMode: string; permissionMode: string }> = [];
+      // Admission's own capability check: the same validator the canonical turn admission runs.
+      const admitTurn = (async (_principal, _owner, _chatId, body) => {
+        const validated = validateChatProviderSelection({
+          catalog, selection: body.selection, requirements: { interactionMode: body.interactionMode, permissionMode: body.permissionMode },
+        });
+        if (!validated.ok) throw new Error(validated.error.code);
+        admitted.push({ interactionMode: body.interactionMode, permissionMode: body.permissionMode });
+        return {} as never;
+      }) as CanonicalChatRouteService["admitTurn"];
+      const ports = createTaskSessionPorts({
+        homePath: "/home/owner", projectManager: {} as never, worktreeManager: {} as never,
+        chats: { service: { admitTurn }, repository, catalog: { getCatalog: async () => catalog } }, terminalRuntime: {} as never,
+      });
+      return { chats: ports.chats, admitted };
+    }
+
+    it.each(["claude_code_default", "codex_default", "pi_default", "opencode_default"])(
+      "admits the first turn for %s with a permission mode the agent supports",
+      async (instanceId) => {
+        const { chats: port, admitted } = portsAdmittingThroughCatalog();
+        const selection: CanonicalChatModelSelection = { instanceId, model: "fixture-model" };
+        await port.admitFirstTurn({
+          principal: { userId: OWNER.id, source: "configured" } as never, ownerScope: OWNER, chatId: "chat_task", baseRevision: 1,
+          clientRequestId: "req_turn_task", text: "Start BD-1", selection, executionRoot: { kind: "project", projectId: "proj_demo" },
+        });
+        expect(admitted).toEqual([{ interactionMode: "default", permissionMode: "supervised" }]);
+      },
+    );
+
+    it("does not send a turn the catalog cannot place", async () => {
+      const { chats: port, admitted } = portsAdmittingThroughCatalog();
+      await expect(port.admitFirstTurn({
+        principal: { userId: OWNER.id, source: "configured" } as never, ownerScope: OWNER, chatId: "chat_task", baseRevision: 1,
+        clientRequestId: "req_turn_task", text: "Start BD-1", selection: { instanceId: "missing_instance", model: "fixture-model" },
+        executionRoot: { kind: "project", projectId: "proj_demo" },
+      })).rejects.toThrow();
+      expect(admitted).toEqual([]);
+    });
   });
 });
