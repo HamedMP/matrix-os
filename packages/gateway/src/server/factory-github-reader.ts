@@ -21,11 +21,11 @@ const CommitsSchema = z.array(z.object({ author: z.object({ login: z.string().ma
 const UserSchema = z.object({ login: z.string().min(1).max(100) }).loose();
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
-const SUMMARY_BYTES = 8 * 1024, MAX_CHECK_PAGES = 5; // 100 checks per page; past 5 pages the read is incomplete, never `success`.
+const SUMMARY_BYTES = 8 * 1024, MAX_CHECK_PAGES = 5, MAX_LOGINS = 8; // 100 checks per page; past 5 pages the read is incomplete, never `success`.
 
 export interface FactoryGithubReaderOptions {
   tokens: FactoryGithubTokens;
-  /** Logins that count as the factory (the app's bot login). The token's bot login is added once known. */
+  /** Logins that count as the factory (first MAX_LOGINS kept). Token logins learned later sit in an LRU of MAX_LOGINS, oldest evicted. */
   appLogins?: readonly string[];
   /** Local test mode: the development token's own login counts as the factory. */
   resolveTokenLogin?: boolean;
@@ -38,17 +38,18 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiBase = (options.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
   const log = options.log ?? ((message: string) => console.warn(`[factory-github-reader] ${message}`));
-  const logins = new Set((options.appLogins ?? []).map((login) => login.toLowerCase()));
+  const configured = new Set((options.appLogins ?? []).slice(0, MAX_LOGINS).map((login) => login.toLowerCase())), learned = new Set<string>();
+  const learn = (login: string) => { const key = login.toLowerCase(); learned.delete(key); learned.add(key); if (learned.size > MAX_LOGINS) learned.delete(learned.values().next().value as string); };
   let tokenLoginResolved = !options.resolveTokenLogin;
 
   async function get(repo: string, path: string): Promise<unknown> {
     GithubRepoSchema.parse(repo);
     const token = await options.tokens.get(repo, "read");
-    if (token.botLogin && token.botLogin !== "dev" && logins.size < 8) logins.add(token.botLogin.toLowerCase());
+    if (token.botLogin && token.botLogin !== "dev") learn(token.botLogin);
     if (!tokenLoginResolved) {
       tokenLoginResolved = true;
       const user = UserSchema.safeParse(await call(token.token, "/user"));
-      if (user.success && logins.size < 8) logins.add(user.data.login.toLowerCase());
+      if (user.success) learn(user.data.login);
     }
     return call(token.token, `/repos/${repo}${path}`);
   }
@@ -93,9 +94,7 @@ export function createFactoryGithubReader(options: FactoryGithubReaderOptions): 
   }
 
   return {
-    get appLogins() {
-      return [...logins];
-    },
+    get appLogins() { return [...new Set([...configured, ...learned])]; },
     async pullRequest(repo, prNumber): Promise<FactoryPullRequestState | null> {
       const raw = await get(repo, `/pulls/${prNumber}`);
       if (raw === null) return null;
