@@ -1,15 +1,11 @@
 /**
- * The factory thread service (spec 2730 "Talking to employees"). Each run has
- * one thread bound to its card's chat; each employee has a direct thread.
- * Every message is stored once (dedupe on channel + source id) and mirrored to
- * every registered channel adapter through the `factory_deliveries` outbox,
- * with per-channel delivery state on the message. Delivery failures never
- * block a run: the card chat and Control Tower always hold the full thread.
+ * The factory thread service (spec 2730 "Talking to employees"). Each run has one thread bound to its card's chat; each employee has a direct
+ * thread. Every message is stored once (dedupe on channel + source id) and mirrored to every registered channel adapter through the
+ * `factory_deliveries` outbox, with per-channel delivery state on the message. Delivery failures never block a run: the card chat and Control
+ * Tower always hold the full thread.
  *
- * People's messages: member slash commands act at once through the
- * coordinator; the first member reply after an open question answers it;
- * anything else is delivered to an agent (`delivery.ts`). Non-members'
- * messages reach agents only as labelled information.
+ * People's messages: member slash commands act at once through the coordinator; the first member reply after an open question answers it;
+ * anything else is delivered to an agent (`delivery.ts`). Non-members' messages reach agents only as labelled information.
  */
 import {
   FACTORY_LIMITS, FactoryError, factoryErrorCopy, newFactoryId, parseFactoryCommand, utf8Bytes,
@@ -135,9 +131,8 @@ export function createFactoryThreads(options: FactoryThreadsOptions): FactoryThr
   }
 
   /**
-   * Claim one (message, channel) delivery in this process before calling its
-   * adapter, so the outbox flush and a fresh mirror never send it twice. The
-   * row is re-read after the claim: only a still-pending, due row is sent.
+   * Claim one (message, channel) delivery in this process before calling its adapter, so the outbox flush and a fresh mirror never send it
+   * twice. The row is re-read after the claim: only a still-pending, due row is sent.
    */
   function claimAndAttempt(adapter: ThreadChannelAdapter, message: MessageRow, thread: ThreadRow, context: ThreadDeliveryContext): Promise<boolean> | null {
     const key = `${message.id}:${adapter.channel}`;
