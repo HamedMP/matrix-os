@@ -53,7 +53,9 @@ it.each([
   ].map(response => context => { contexts.push(JSON.stringify(context)); return response; }));
   let generation = 0;
   const createRuntime = vi.fn(async (input: unknown) => { void input; return { runtimeHandle: `runtime_${(++generation).toString(16).padStart(32, "0")}`, executionGeneration: "1", state: "running" }; });
-  const host = { available: true, client: { createRuntime, renewRuntime: vi.fn(async () => undefined), stopRuntime: vi.fn(async () => undefined), runBot: async (request: { runtimeHandle: string; executionGeneration: string; command: { runId: string } }) => {
+  const host = { available: true, client: { createRuntime, renewRuntime: vi.fn(async () => undefined),
+    stopRuntime: vi.fn(async ({ runtimeHandle }: { runtimeHandle: string }) => ({ runtimeHandle, executionGeneration: "1", state: "stopped" as const })),
+    runBot: async (request: { runtimeHandle: string; executionGeneration: string; command: { runId: string } }) => {
     const binding = registry.lookupRun({ ...request, runId: request.command.runId });
     if (!binding || !("kind" in binding)) throw new Error("Missing managed binding");
     const spec = await runtime.runs.loadRunSpec(binding);

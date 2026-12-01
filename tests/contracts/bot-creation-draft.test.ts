@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { BotCreationSnapshotSchema, BotSetupQuestionSchema, BotCreationDraftSchema, BotCreationDraftPatchSchema, CanonicalCreateChatTurnRequestSchema, BotToolRequestSchema } from "@matrix-os/contracts";
+import { BotCreationSnapshotSchema, BotSetupQuestionSchema, BotCreationDraftSchema, BotCreationDraftPatchSchema, CanonicalCreateChatTurnRequestSchema, BotToolRequestSchema, projectChatBotCreationResponse, projectChatBotCreationFrame, chatBotCreationVersionUrl } from "@matrix-os/contracts";
+import type { CanonicalChatTransportFrame } from "@matrix-os/contracts";
 
-export const snapshot = { sessionId: "creation_test", draftRevision: 0, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } };
+const snapshot = { sessionId: "creation_test", draftRevision: 0, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } };
 it("accepts incomplete bounded drafts and lossless options, recipe removal and executor intent", () => {
   expect(BotCreationSnapshotSchema.parse(snapshot)).toEqual(snapshot);
   const draft = { ...snapshot.draft, selection: { instanceId: "matrix_pi_default", model: "test", options: [{ id: "account", value: "exact" }] }, recipe: null, taskExecutor: { connectionId: "claude_code_tasks", model: null }, coordinatorInstanceId: "matrix_pi_default" };
@@ -42,4 +43,45 @@ it("keeps new setup questions compact while reopening older saved suggestions wi
   expect(request({ ...question, question: "Here are the current settings.\nWhich customers do you support?" })).toBe(false);
   const stored = { ...longer, proposalId: "proposal_previous", sessionId: "setup_previous", baseDraftRevision: 0 };
   expect(BotSetupQuestionSchema.parse(stored)).toEqual(stored);
+});
+
+const wireSnapshot = BotCreationSnapshotSchema.parse({ sessionId: "creation_wire", draftRevision: 0, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } });
+const proposal = { type: "bot.draft.proposed", proposalId: "proposal_wire", sessionId: wireSnapshot.sessionId, baseDraftRevision: 0, patch: { name: "Planner" }, id: "activity_wire", chatId: "chat_wire", runId: "run_wire", occurredAt: "2026-10-14T00:00:00.000Z" };
+const context = { version: 1, requestHash: "a".repeat(64), chats: [], botCreation: wireSnapshot };
+it("strips proposal and admitted draft context for released strict clients in every response position", () => {
+  const detail = { runs: [{ context }], activities: [proposal], messages: [{ parts: [{ type: "text", text: "botCreation" }] }] };
+  const value = projectChatBotCreationResponse(detail, "0");
+  expect(value.activities).toEqual([]); expect(value.runs[0]?.context).not.toHaveProperty("botCreation");
+  expect(value.messages).toEqual(detail.messages); expect(detail.runs[0]?.context).toHaveProperty("botCreation");
+  for (const key of ["run", "queuedTurn"]) expect(projectChatBotCreationResponse({ [key]: { context } }, "0")[key]?.context).not.toHaveProperty("botCreation");
+  expect(projectChatBotCreationResponse(detail, "1")).toEqual(detail);
+});
+it("projects live/replay content frames identically and current URL composition opts in", () => {
+  const frame = { type: "chat.content", event: { cursor: 1 }, content: { runs: [{ context }], activities: [proposal] } } as unknown as CanonicalChatTransportFrame;
+  expect(projectChatBotCreationFrame(frame, "0")).toMatchObject({ content: { activities: [], runs: [{ context: { chats: [] } }] } });
+  expect(projectChatBotCreationFrame(frame, "0")).not.toHaveProperty("content.runs.0.context.botCreation");
+  expect(projectChatBotCreationFrame(frame, "2")).toEqual(frame);
+  expect(chatBotCreationVersionUrl("/api/chats?limit=20")).toContain("&botCreationVersion=3");
+});
+
+it("keeps recipe context and structured setup questions on the opted-in wire only", () => {
+  const recipeDraft = { ...wireSnapshot, intent: "open", seed: { kind: "recipe", recipeId: "personal-daily-brief", version: "2026-09-27.1" } };
+  expect(BotCreationSnapshotSchema.safeParse(recipeDraft).success).toBe(true);
+  const event = { type: "bot.setup.question", question: "What should the brief cover?", suggestedReplies: ["Email", "Calendar"] };
+  const detail = { runs: [{ context: { ...context, botCreation: recipeDraft } }], activities: [proposal, event] };
+  expect(projectChatBotCreationResponse(detail, "2")).toEqual(detail);
+  for (const version of ["0", "1"] as const) {
+    const result = projectChatBotCreationResponse(detail, version);
+    expect(result.runs[0]?.context).not.toHaveProperty("botCreation");
+    expect(result.activities).toEqual(version === "1" ? [proposal] : []);
+  }
+  expect(projectChatBotCreationResponse({ context: { ...context, botCreation: { ...wireSnapshot, intent: "reply" } } }, "1").context.botCreation).toEqual(wireSnapshot);
+});
+
+
+it("exposes connection requests to opted-in clients while keeping released clients compatible", () => {
+  const event = { type: "bot.connection.requested", resource: { kind: "integration", service: "linear" } };
+  const detail = { activities: [proposal, event] };
+  expect(projectChatBotCreationResponse(detail, "2")).toEqual({ activities: [proposal] });
+  expect(projectChatBotCreationResponse(detail, "3")).toBe(detail);
 });

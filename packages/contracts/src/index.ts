@@ -1,10 +1,11 @@
+export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
 import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 export * from "#browser-chat-approval";
 export { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
-export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient } from "#app-capabilities";
-export type { AppCapabilityInput, AppCapabilities, AppServiceDescription } from "#app-capabilities";
+export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
+export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";
 export * from "#chat-drive-project";
 import { TerminalScrollLineSchema, TerminalScrollStateSchema } from "#terminal-scroll";
@@ -45,7 +46,7 @@ import {
   textEncoder,
 } from "#legacy-contract-primitives";
 
-export const CODEX_VERIFIED_VERSION = "0.162.1";
+export const CODEX_VERIFIED_VERSION = "0.171.0";
 export const CODEX_VERIFIED_NPM_PACKAGE = `@openai/codex@${CODEX_VERIFIED_VERSION}`;
 /** Keep Codex output in xterm's normal buffer so scrollback remains selectable. */
 export const CODEX_TERMINAL_LAUNCH_COMMAND = "codex --no-alt-screen";
@@ -56,6 +57,7 @@ export * from "#billing-public";
 export * from "#agent-runtime-config";
 export * from "#agent-thread-contracts";
 export * from "#canonical-chat";
+export * from "#desktop-pairing";
 export * from "#canonical-chat-execution-controls";
 export * from "#chat-agents";
 export * from "#chat-agent-context";
@@ -83,6 +85,8 @@ export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
 export * from "#organization-management";
+export * from "#organization-mcp";
+export * from "#core-repo";
 export * from "#custom-mcp-policy";
 export * from "#hermes-configuration";
 export * from "#jev-hermes-route";
@@ -472,26 +476,6 @@ export const RuntimeLimitsSchema = z.object({
   maxTerminalInputBytes: z.number().int().min(1).max(256 * 1024),
   maxListItems: z.number().int().min(1).max(200),
 }).strict();
-
-export const CodingAgentAttentionNotificationKindSchema = z.enum(["approval", "input", "failed", "completed"]);
-
-export const CodingAgentNotificationPreferencesSchema = z.object({
-  attentionPush: z.object({
-    approval: z.boolean(),
-    input: z.boolean(),
-    failed: z.boolean(),
-    completed: z.boolean().default(true),
-  }).strict(),
-}).strict();
-
-export const CodingAgentNotificationPreferencesUpdateSchema = CodingAgentNotificationPreferencesSchema;
-
-export type CodingAgentAttentionNotificationKind =
-  z.infer<typeof CodingAgentAttentionNotificationKindSchema>;
-export type CodingAgentNotificationPreferences =
-  z.infer<typeof CodingAgentNotificationPreferencesSchema>;
-export type CodingAgentNotificationPreferencesUpdate =
-  z.infer<typeof CodingAgentNotificationPreferencesUpdateSchema>;
 
 export const ProviderKindSchema = z.enum(["claude", "codex", "opencode", "cursor", "pi", "custom"]);
 export const ProviderAvailabilitySchema = z.enum([
@@ -1001,6 +985,12 @@ export const RuntimeSummarySchema = z.object({
     items: [],
     hasMore: false,
     limit: 20,
+  }),
+  /** Recently completed or aborted runs, newest first; empty from older gateways. */
+  recentThreads: boundedListSchema(AgentThreadSummarySchema, 20).default({
+    items: [],
+    hasMore: false,
+    limit: 10,
   }),
   terminalWorkspaces: boundedListSchema(TerminalWorkspaceSchema, 100).default({
     items: [],
@@ -1520,5 +1510,19 @@ export * from "#routine-full-access-view";
 export * from "#routine-chat-origin";
 export * from "#routine-origin-proof";
 
+export * from "#runtime-substrate";
+export * from "#hostd-api";
+
+export * from "#project-setup";
+
+export * from '#managed-google-route';
+export * from '#managed-google-route-control';
+export * from '#google-qualified-funded';
+export * from '#google-qualified-authorization';
+export * from '#gmail-consent-revocation';
+export * from '#pilot-cohort';
+export * from "#native-mobile-target";
+
+export * from "#matrix-openai-connection";
 export * from "#bot-creation-draft";
 export * from "#bot-creation-wire";

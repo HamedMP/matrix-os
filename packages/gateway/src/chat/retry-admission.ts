@@ -41,6 +41,10 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     if (!context) {
       throw new CanonicalChatOrchestrationError(safeError("run_not_found", "Run not found."), 404);
     }
+    // Project Setup links the accepted run to its draft. A regular Chat retry cannot replace that link.
+    if (context.latestRun.context?.projectSetupDraft) {
+      throw new CanonicalChatOrchestrationError(safeError("run_unavailable", "Retry from project setup.", false, []), 409);
+    }
     if (context.latestRun.context?.botCreation) throw new CanonicalChatOrchestrationError(
       safeError("capability_mismatch", "Send a new message with the current Bot draft instead of retrying this run."), 400);
     // Retry keeps the original Turn even when the Run has a caller-selected request ID.
@@ -96,9 +100,12 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         );
       }
     }
+    await deps.modelHistory?.assertRun({ owner, chatId, adapter });
     const resumeState = context.latestRun.context?.agent ? undefined : await loadChatResumeState({
       ...context.latestRun, selection: validated.selection,
       repository: deps.repository, owner, chatId, adapter,
+      modelHistory: deps.modelHistory,
+      instanceId: context.latestRun.instanceId,
       executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
       mode: "retry",
     });
@@ -106,6 +113,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     try {
       sessionContext = await prepareChatSessionContext({
         repository: deps.repository, owner, chatId, throughSeq: context.turn.baseMessageSeq,
+        modelHistory: deps.modelHistory, adapter,
         requestHash: context.latestRun.context?.requestHash ?? chatContextRequestHash({
           parts: context.message.parts, selection: context.latestRun.selection,
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
@@ -182,7 +190,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     try {
       if (!admitted.alreadyAccepted) {
         const stopping = deps.hasStoppingExecution(owner, chatId);
-        if (stopping || deps.atCapacity(owner)) {
+        if (stopping || deps.atCapacity(owner, run.id)) {
           await deps.repository.finishRun(owner, {
             chatId,
             runId: admitted.run.id,
