@@ -1,15 +1,13 @@
 /**
- * Coordinator restart (spec 2730 "Robustness", "Failure modes"): every
- * unfinished run is reconciled against its card, and a run whose last stage
- * ended without the engine acting on it is advanced (or failed) exactly once.
- * Stages still dispatched or running are left alone: their runners keep
+ * Coordinator restart (spec 2730 "Robustness", "Failure modes"): every unfinished run is reconciled against its card, and a run whose last stage
+ * ended without the engine acting on it is advanced (or failed) exactly once. Stages still dispatched or running are left alone: their runners keep
  * working and report through their outboxes, so nothing is dispatched twice.
  */
 import { isRetryableFactoryCode, type FactoryErrorCode } from "@matrix-os/contracts/factory";
 import type { RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
-import { isActiveRun, orderedStageRuns } from "./run-ops.js";
+import { failRun, isActiveRun, loadDefinition, note, orderedStageRuns, patchRun } from "./run-ops.js";
 
 export interface RunRepairResult {
   runId: string;
@@ -30,13 +28,13 @@ export async function repairIdleRun(ctx: CoordinatorContext, engine: FactoryEngi
     await engine.startRun(run);
     return "started";
   }
-  // An interrupted /resume or /retry reopened the run after its latest stage ended but never created the replacement.
+  // An interrupted /resume, /retry or rework reopened the run after its latest stage ended but never created the replacement.
   const events = await ctx.store.listRunEvents(run.id);
   const stageSeq = events.findLast((event) => event.stage_run_id === latest.id)?.seq ?? 0;
-  if (events.some((event) => (event.type === "run.resumed" || event.type === "run.retried") && event.seq > stageSeq)) {
-    await engine.rerunLatest(run);
-    return "started";
-  }
+  const reopened = events.findLast((event) => ["run.resumed", "run.retried", "run.rework"].includes(event.type) && event.seq > stageSeq);
+  const def = reopened?.type === "run.rework" ? await loadDefinition(ctx, run) : null;
+  if (reopened) await (def ? engine.startRework(run, def) : engine.rerunLatest(run));
+  if (reopened) return "started";
   const endedAt = latest.finished_at ? new Date(latest.finished_at).getTime() : 0;
   if (graceMs > 0 && ctx.now().getTime() - endedAt < graceMs) return "none";
   if (latest.status === "finished") {
@@ -48,8 +46,13 @@ export async function repairIdleRun(ctx: CoordinatorContext, engine: FactoryEngi
     await engine.onStageFailed(latest, code, isRetryableFactoryCode(code));
     return "failed";
   }
-  // Otherwise a cancelled latest stage while running means a command (pause, stop) is in flight; leave it to that command.
-  return "none";
+  // A cancelled latest stage is a step interrupted after the cancel: a failure ends the run, a command or timeout parks it for /retry.
+  const code = (latest.failure_code ?? "cancelled") as FactoryErrorCode;
+  if (code !== "cancelled" && code !== "human_timeout") return (await failRun(ctx, run, code), "failed");
+  const parked = await patchRun(ctx, run.id, (current) => (current.status === run.status ? {
+    patch: { status: "waiting_human", failureCode: code }, event: { type: "run.waiting_human", data: { code } } } : null));
+  if (parked) await note(ctx, parked, "The run stopped without a next step. Use /retry to continue or /stop to end it.");
+  return "failed";
 }
 
 export function createCoordinatorStartup(
