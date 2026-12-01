@@ -29,9 +29,14 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const LIST_PAGE_SIZE = TASK_LIMITS.listMax;
 const ACTIVE_LIST_PAGES = Math.ceil(TASK_LIMITS.tasksPerProject / LIST_PAGE_SIZE);
-/** Archived history is a bounded extra: it walks this many pages and keeps this many archived tasks at most. */
-const ARCHIVE_LIST_PAGES = 2;
+/** Archived history is a bounded extra: it keeps this many archived tasks at most. */
 const MAX_ARCHIVED_TASKS = 1_000;
+/**
+ * The archive walk reads the combined listing (oldest first), so active rows
+ * share its pages. Active tasks are capped at `tasksPerProject`, so this many
+ * pages always reach `MAX_ARCHIVED_TASKS` archived tasks when they exist.
+ */
+const ARCHIVE_LIST_PAGES = Math.ceil((TASK_LIMITS.tasksPerProject + MAX_ARCHIVED_TASKS) / LIST_PAGE_SIZE);
 /** Comments and activity follow `nextCursor` this many pages at most. */
 const MAX_DETAIL_PAGES = 20;
 
@@ -148,13 +153,16 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     return new ProjectBoardRequestError((code && ERROR_COPY[code]) ?? GENERIC_BOARD_ERROR, code);
   }
 
-  /** Follows `nextCursor` through a paged list up to `maxItems` or `maxPages`. */
-  async function collect<T>(load: (cursor: string | undefined) => Promise<{ items: readonly T[]; nextCursor: string | null }>, maxPages: number, maxItems = Number.POSITIVE_INFINITY): Promise<T[]> {
+  /** Follows `nextCursor` through a paged list, keeping items that pass `keep`, up to `maxItems` or `maxPages`. */
+  async function collect<T>(
+    load: (cursor: string | undefined) => Promise<{ items: readonly T[]; nextCursor: string | null }>,
+    maxPages: number, maxItems = Number.POSITIVE_INFINITY, keep: (item: T) => boolean = () => true,
+  ): Promise<T[]> {
     const items: T[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < maxPages && items.length < maxItems; page += 1) {
       const result = await load(cursor);
-      items.push(...result.items);
+      items.push(...result.items.filter(keep));
       if (!result.nextCursor) break;
       cursor = result.nextCursor;
     }
@@ -244,21 +252,21 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
 
   return {
     async listTasks(listOptions = {}) {
-      const walk = (includeArchived: boolean, maxPages: number) => collect(async (pageCursor) => {
+      const walk = (includeArchived: boolean, maxPages: number, maxItems?: number, keep?: (task: ProjectTask) => boolean) => collect(async (pageCursor) => {
         const page = await request(tasks, {
           query: { limit: String(LIST_PAGE_SIZE), includeArchived: includeArchived ? "true" : "false", cursor: pageCursor },
           schema: ListTasksResponseSchema,
         });
         return { items: page.tasks, nextCursor: page.nextCursor };
-      }, maxPages);
+      }, maxPages, maxItems, keep);
       // The server's task cap counts active tasks only, so they get their own
       // walk: archived history, listed oldest first, cannot crowd them out.
       const active = (await walk(false, ACTIVE_LIST_PAGES)).slice(0, TASK_LIMITS.tasksPerProject);
       if (!listOptions.includeArchived) return active;
       const seen = new Set(active.map((task) => task.id));
-      const archived = (await walk(true, ARCHIVE_LIST_PAGES))
-        .filter((task) => task.archivedAt !== null && !seen.has(task.id))
-        .slice(0, MAX_ARCHIVED_TASKS);
+      // Only archived rows count toward the archive allowance, so older active
+      // rows on the same pages cannot hide newer archived tasks.
+      const archived = await walk(true, ARCHIVE_LIST_PAGES, MAX_ARCHIVED_TASKS, (task) => task.archivedAt !== null && !seen.has(task.id));
       return [...active, ...archived].sort((left, right) => left.number - right.number);
     },
 

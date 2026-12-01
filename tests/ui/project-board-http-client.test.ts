@@ -90,6 +90,22 @@ describe("createHttpProjectBoardClient requests", () => {
     expect(calls).toHaveLength(12);
   });
 
+  it("finds archived tasks behind 1,000 older active tasks", async () => {
+    const older = (start: number) => Array.from({ length: 500 }, (_, index) => task(start + index));
+    const archived = task(1_001, { archivedAt: "2026-11-02T00:00:00.000Z" });
+    const { fetch } = fakeFetch(
+      () => json({ tasks: older(1), nextCursor: "active_2" }),
+      () => json({ tasks: older(501), nextCursor: null }),
+      // The combined listing is oldest first, so the archived task sits on page three.
+      () => json({ tasks: older(1), nextCursor: "all_2" }),
+      () => json({ tasks: older(501), nextCursor: "all_3" }),
+      () => json({ tasks: [archived], nextCursor: null }),
+    );
+    const tasks = await client(fetch).listTasks({ includeArchived: true });
+    expect(tasks).toHaveLength(1_001);
+    expect(tasks.at(-1)!.id).toBe("task_1001");
+  });
+
   it("dedupes tasks seen in both the active and archive listings by id", async () => {
     const { fetch } = fakeFetch(
       () => json({ tasks: [task(1), task(3)], nextCursor: null }),
