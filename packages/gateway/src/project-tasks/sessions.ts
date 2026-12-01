@@ -176,23 +176,29 @@ export class ProjectTaskSessionRepository {
   /**
    * Store a refreshed pull request summary. Automation fires on a state change
    * only, so a person who moves the card back is not overruled by later refreshes.
+   * `observedAt` is when the summary was observed (a lookup's start, or the end of
+   * opening a PR); `pr_refreshed_at` keeps the newest one stored, and a summary
+   * observed before it is stale: it changes nothing and returns `stale: true`.
    */
   async storePullRequest(
-    scope: TaskScope, taskId: string, pullRequest: TaskPullRequest | null, automation: BoardAutomationColumn,
-  ): Promise<{ row: TaskRow; changed: boolean }> {
+    scope: TaskScope, taskId: string, pullRequest: TaskPullRequest | null, automation: BoardAutomationColumn, observedAt: Date,
+  ): Promise<{ row: TaskRow; changed: boolean; stale: boolean }> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockBoardFor(trx, scope);
       const current = await this.lockTask(trx, scope, taskId);
+      if (current.pr_refreshed_at !== null && new Date(current.pr_refreshed_at).getTime() > observedAt.getTime()) {
+        return { row: current, changed: false, stale: true };
+      }
       const before = pullRequestFromRow(current);
       const at = this.now();
       if (JSON.stringify(before) === JSON.stringify(pullRequest)) {
-        const row = await trx.updateTable("project_tasks").set({ pr_refreshed_at: at })
+        const row = await trx.updateTable("project_tasks").set({ pr_refreshed_at: observedAt })
           .where("owner_id", "=", scope.ownerId).where("id", "=", taskId).returningAll().executeTakeFirstOrThrow();
-        return { row, changed: false };
+        return { row, changed: false, stale: false };
       }
       let row = await trx.updateTable("project_tasks").set({
         pr_number: pullRequest?.number ?? null, pr_state: pullRequest?.state ?? null, pr_checks: pullRequest?.checks ?? null,
-        pr_review: pullRequest?.review ?? null, pr_url: pullRequest?.url ?? null, pr_refreshed_at: at,
+        pr_review: pullRequest?.review ?? null, pr_url: pullRequest?.url ?? null, pr_refreshed_at: observedAt,
         updated_at: at, revision: sql<number>`revision + 1`,
       }).where("owner_id", "=", scope.ownerId).where("id", "=", taskId).returningAll().executeTakeFirstOrThrow();
       const wasLive = before?.state === "open" || before?.state === "draft";
@@ -212,7 +218,7 @@ export class ProjectTaskSessionRepository {
           row = await this.moveInside(trx, scope, row, "done");
         }
       }
-      return { row, changed: true };
+      return { row, changed: true, stale: false };
     });
   }
 

@@ -36,4 +36,15 @@ describe("PullRequestCache", () => {
     for (let index = 0; index < 2_000; index += 1) cache.set(`k${index}`, ok);
     expect(cache.size).toBe(500);
   });
+
+  // Fault detected: a slow lookup that started earlier replaced a newer cached answer.
+  it("keeps a newer observation when an older one arrives later", () => {
+    const cache = new PullRequestCache(10, 60_000, () => 0);
+    const newer = { status: "ok" as const, pullRequest: { number: 2, url: "https://github.com/o/r/pull/2", state: "open" as const, checks: "pending" as const, review: "none" as const } };
+    cache.set("a", newer, 200);
+    cache.set("a", ok, 100);
+    expect(cache.get("a")).toEqual(newer);
+    cache.set("a", ok, 300);
+    expect(cache.get("a")).toEqual(ok);
+  });
 });
