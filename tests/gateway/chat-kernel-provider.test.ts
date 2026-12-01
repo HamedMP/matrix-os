@@ -19,6 +19,18 @@ function runInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe("kernel canonical Chat adapter", () => {
+  // Fault detected: the factory binding got no turn id, so a retried run of the turn that drafted a proposal could confirm it.
+  it("binds the factory tools to the canonical user turn, not the run", async () => {
+    const dispatch = vi.fn(async () => undefined);
+    const factory = vi.fn(async () => null);
+    const adapter = createKernelChatProviderAdapter({ dispatcher: { dispatch } as unknown as Dispatcher, factory });
+    const iterator = adapter.start(runInput({ runId: "run_retry_2", turnId: "turn_7" }))[Symbol.asyncIterator]();
+    void iterator.next();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalled());
+    expect(factory).toHaveBeenCalledWith({ owner: { type: "personal", ownerId: "owner_1" }, chatId: "chat_1", turnId: "turn_7" });
+    void iterator.return?.(undefined);
+  });
+
   it("streams dispatcher events and persists the Agent SDK resume session", async () => {
     const dispatch = vi.fn(async (_prompt, _sessionId, onEvent) => {
       await onEvent({ type: "init", sessionId: "session_1" });
