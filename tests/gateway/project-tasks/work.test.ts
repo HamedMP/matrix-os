@@ -37,6 +37,8 @@ function fakePorts() {
     opened: [] as Array<{ branch: string; title: string }>,
     failTabCreate: 0,
     failLinkOnce: false,
+    /** When set, `find` reads its answer at call time and returns it only once the gate opens. */
+    findGate: null as Promise<void> | null,
   };
   const ports: TaskSessionPorts = {
     projectRoot: { resolve: async () => (state.rootUnavailable ? null : { path: "/home/owner/projects/board-demo/repo", git: state.git }) },
@@ -71,7 +73,12 @@ function fakePorts() {
       async statuses() { return { ...state.statuses }; },
     },
     pullRequests: {
-      async find() { state.prCalls += 1; return state.pr; },
+      async find() {
+        state.prCalls += 1;
+        const answer = state.pr;
+        if (state.findGate) await state.findGate;
+        return answer;
+      },
       async open(input) {
         state.opened.push({ branch: input.branch, title: input.title });
         return state.pr;
@@ -113,7 +120,7 @@ describe("project task start work, sessions and pull requests", () => {
       agentStatus: { terminals: fake.ports.terminals },
     });
     clock = 1_000_000;
-    const work = new ProjectTaskWork({ tasks, sessions, ports: fake.ports, cache: new PullRequestCache(500, 60_000, () => clock) });
+    const work = new ProjectTaskWork({ tasks, sessions, ports: fake.ports, cache: new PullRequestCache(500, 60_000, () => clock), now: () => new Date(clock) });
     app = new Hono();
     fenceClosed = false;
     fenced.length = 0;
@@ -416,6 +423,37 @@ describe("project task start work, sessions and pull requests", () => {
     const log = await activity(task);
     expect(log.map((entry) => entry.kind)).toEqual(expect.arrayContaining(["pr_opened", "pr_merged"]));
     expect(log.at(-1)).toMatchObject({ kind: "moved", actor: "system:automation", summary: "In review → Done" });
+  });
+
+  // Fault detected: a refresh that looked the branch up before a PR was opened finished afterwards
+  // and replaced the new open PR with the branch's older merged one, moving the card to Done.
+  it("keeps a newly opened PR when an older refresh of the branch finishes after it", async () => {
+    const task = await create("Reopen", { status: "in_progress" });
+    await start(task, { kind: "terminal", clientRequestId: "req_reopen" });
+    const merged: PullRequestLookup = { status: "ok", pullRequest: { number: 1, url: "https://github.com/o/r/pull/1", state: "merged", checks: "passing", review: "approved" } };
+    const opened: PullRequestLookup = { status: "ok", pullRequest: { number: 2, url: "https://github.com/o/r/pull/2", state: "open", checks: "pending", review: "none" } };
+    let release!: () => void;
+    fake.state.findGate = new Promise<void>((resolve) => { release = resolve; });
+    fake.state.pr = merged;
+    const slowRefresh = call("GET", `/tasks/${task.id}/git`);
+    await expect.poll(() => fake.state.prCalls).toBe(1);
+
+    clock += 1_000;
+    fake.state.pr = opened;
+    const created = TaskPullRequestResponseSchema.parse(await (await call("POST", `/tasks/${task.id}/pull-request`, {})).json());
+    expect(created.task).toMatchObject({ status: "in_review", pullRequest: { number: 2 } });
+
+    release();
+    fake.state.findGate = null;
+    const stale = TaskGitResponseSchema.parse(await (await slowRefresh).json()).git;
+    expect(stale.pullRequest).toMatchObject({ number: 2, state: "open" });
+    expect(await get(task)).toMatchObject({ status: "in_review", pullRequest: { number: 2, state: "open" } });
+    expect((await activity(task)).map((entry) => entry.kind)).not.toContain("pr_merged");
+
+    // The cache still holds the opened PR, not the older lookup.
+    const cached = TaskGitResponseSchema.parse(await (await call("GET", `/tasks/${task.id}/git`)).json()).git;
+    expect(fake.state.prCalls).toBe(1);
+    expect(cached.pullRequest).toMatchObject({ number: 2 });
   });
 
   it("answers prStatus unavailable, not an error, when gh is missing or signed out", async () => {
