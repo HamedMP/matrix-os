@@ -60,6 +60,8 @@ export interface AiFundedPolicyRepositoryOptions {
   reservationIdFactory?: () => string;
   /** Free metal runtimes' funded admission settings (ENG-520 P7); unset refuses free funded work. */
   freeFunding?: FreeFundingConfig;
+  /** Reports a free runtime refused for its daily or monthly allowance (ENG-520 telemetry). */
+  onFreeAllowanceRefused?: (input: { ownerId: string; code: "insufficient_credit" | "budget_exceeded"; at: Date }) => void;
   verifyUpstream?: (input: { ownerId: string; modelId: string; selection: FundedAiUpstreamSelection }) => Promise<boolean>;
 }
 
@@ -285,6 +287,7 @@ export function createAiFundedPolicyRepository(options: AiFundedPolicyRepository
     inFlightTtlMs,
     reservationIdFactory: options.reservationIdFactory,
     freeFunding: options.freeFunding,
+    ...(options.onFreeAllowanceRefused ? { onFreeAllowanceRefused: options.onFreeAllowanceRefused } : {}),
     verifyUpstream: options.verifyUpstream,
   });
   return {

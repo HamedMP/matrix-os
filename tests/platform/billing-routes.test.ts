@@ -1901,6 +1901,8 @@ describe('platform billing routes', () => {
     expect(res.status).toBe(200);
     expect(captureEvent).toHaveBeenCalledWith(MATRIX_TELEMETRY_EVENTS.BILLING_SUBSCRIPTION_UPDATED, {
       distinctId: 'user_123',
+      // ENG-520: every paid owner shows their stored plan as PostHog person properties.
+      set: { matrix_plan: 'matrix_builder', matrix_plan_status: 'active' },
       properties: {
         plan_slug: 'matrix_builder',
         subscription_status: 'active',

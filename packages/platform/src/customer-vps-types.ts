@@ -1,5 +1,5 @@
 /** Public customer VPS service contracts, split from customer-vps.ts. */
-import type { PlatformDB, UserMachineProvisioningClass } from './db.js';
+import type { PlatformDB, UserMachineProvisioningClass, UserMachineRecord } from './db.js';
 import type { CustomerVpsConfig } from './customer-vps-config.js';
 import { type RegistrationToken } from './customer-vps-auth.js';
 import type { HetznerClient } from './customer-vps-hetzner.js';
@@ -156,4 +156,6 @@ export interface CustomerVpsServiceDeps {
   ) => Promise<BillingEntitlement | null | undefined>;
   /** Activates exact-machine bounded AI and speech for owner-only Private Previews after registration. */
   activatePreviewRuntimeAccess?: PreviewRuntimeAccessActivator;
+  /** Called after a registration commits (ENG-520 free runtime telemetry). Fire-and-forget; must not throw. */
+  onRegistered?: (machine: UserMachineRecord, at: Date) => void;
 }

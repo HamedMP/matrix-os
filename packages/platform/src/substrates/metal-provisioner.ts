@@ -135,6 +135,18 @@ export interface MetalProvisionerDeps {
   poolMaxMetadataPercent?: number;
   log?: Log;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Build lifecycle hooks (ENG-520 telemetry). Called after the write
+   * committed; fire-and-forget, a throwing hook is logged and ignored.
+   */
+  lifecycle?: MetalBuildLifecycle;
+}
+
+export interface MetalBuildLifecycle {
+  /** A new build row was claimed and its VM is being created. */
+  buildStarted?(input: { clerkUserId: string; machineId: string; tier: MetalTier; attempt: number }): void;
+  /** A build row was failed (its `failure_code`). */
+  buildFailed?(input: { clerkUserId: string; machineId: string; failureCode: string }): void;
 }
 
 function errorCode(error: unknown): string {
@@ -213,6 +225,19 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   // Per-instance; the DB attempt ceiling is the bound across instances.
   const lastBuildStart = new Map<string, number>();
   const backgroundDestroys = new Set<Promise<void>>();
+
+  function notify(event: string, call: (lifecycle: MetalBuildLifecycle) => void): void {
+    if (!deps.lifecycle) return;
+    try {
+      call(deps.lifecycle);
+    } catch (error: unknown) {
+      log('lifecycle_hook_failed', { event, code: errorCode(error) });
+    }
+  }
+
+  function notifyFailed(clerkUserId: string, machineId: string, failureCode: string): void {
+    notify('build_failed', (lifecycle) => lifecycle.buildFailed?.({ clerkUserId, machineId, failureCode }));
+  }
 
   /** Admits one build start per owner per window. */
   function admitBuildStart(clerkUserId: string): boolean {
@@ -363,7 +388,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     }
   }
 
-  type Claim = { created: true } | { existing: string } | { error: 'unavailable' | 'support_required' | 'retry_exhausted' };
+  type Claim = { created: true; attempt: number } | { existing: string } | { error: 'unavailable' | 'support_required' | 'retry_exhausted' };
 
   /** Inserts the provisioning row under the owner's provisioning lock, or reports the runtime already in the slot. */
   async function claimSlot(row: {
@@ -435,7 +460,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
           .onConflict((oc) => oc.doNothing())
           .returning('machine_id')
           .executeTakeFirst();
-        if (inserted) return { created: true };
+        if (inserted) return { created: true, attempt };
         const winner = await getActiveUserMachineByClerkId(trx, row.clerkUserId, row.runtimeSlot);
         return winner?.substrate === 'metal' && winner.status !== 'failed'
           ? { existing: winner.machineId }
@@ -514,7 +539,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * Marks a row whose create failed as failed and queues its teardown in one
    * transaction. A row the guest already registered is left running.
    */
-  async function failCreate(machineId: string, host: MetalHost, createError: unknown): Promise<MetalProvisionResult> {
+  async function failCreate(clerkUserId: string, machineId: string, host: MetalHost, createError: unknown): Promise<MetalProvisionResult> {
     const code = errorCode(createError);
     log('hostd_create_failed', { machineId, hostId: host.id, code });
     const at = now();
@@ -541,6 +566,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         });
         return true;
       });
+      if (failed) notifyFailed(clerkUserId, machineId, 'provider_unavailable');
       if (!failed && (await getUserMachine(db, machineId))?.status === 'running') return { machineId };
     } catch (error: unknown) {
       // The row stays provisioning; reconcileStale fails it and queues teardown after the registration window.
@@ -557,7 +583,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * teardown in one transaction, so no VM runs unrecorded; registration also
    * refuses a metal row without a VM id.
    */
-  async function recordCreated(machineId: string, host: MetalHost, vm: { id: string; privateIPv4: string }): Promise<MetalProvisionResult> {
+  async function recordCreated(clerkUserId: string, machineId: string, host: MetalHost, vm: { id: string; privateIPv4: string }): Promise<MetalProvisionResult> {
     for (let attempt = 1; attempt <= METAL_VM_RECORD_ATTEMPTS; attempt += 1) {
       try {
         const recorded = await db.executor.updateTable('user_machines')
@@ -585,8 +611,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       }
     }
     const at = now();
+    let rowFailed = false;
     try {
       const kept = await runInPlatformTransaction(db, async (trx) => {
+        rowFailed = false;
         const failed = await trx.executor.updateTable('user_machines')
           .set({ status: 'failed', failure_code: 'provider_unavailable', failure_at: at.toISOString() })
           .where('machine_id', '=', machineId)
@@ -611,8 +639,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         await enqueueMetalVmDeletion(trx, {
           metalHostId: host.id, machineId, generation: 1, metalVmId: vm.id, reason: 'create_unrecorded', now: at,
         });
+        rowFailed = failed !== undefined;
         return false;
       });
+      if (rowFailed) notifyFailed(clerkUserId, machineId, 'provider_unavailable');
       if (kept) {
         log('create_record_recovered', { machineId, hostId: host.id });
         return { machineId };
@@ -636,7 +666,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   ): Promise<boolean> {
     if (!row.metalHostId) return false;
     const metalHostId = row.metalHostId;
-    return runInPlatformTransaction(db, async (trx) => {
+    const owner = await runInPlatformTransaction(db, async (trx) => {
       const updated = await trx.executor.updateTable('user_machines')
         .set({ status: 'failed', failure_code: 'registration_timeout', failure_at: at.toISOString() })
         .where('machine_id', '=', row.machineId)
@@ -644,9 +674,9 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         .where('status', '=', 'provisioning')
         .where('registration_token_expires_at', '<', at.toISOString())
         .where('deleted_at', 'is', null)
-        .returning('machine_id')
+        .returning('clerk_user_id')
         .executeTakeFirst();
-      if (!updated) return false;
+      if (!updated) return null;
       await enqueueMetalVmDeletion(trx, {
         metalHostId,
         machineId: row.machineId,
@@ -655,8 +685,11 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         reason: 'registration_timeout',
         now: at,
       });
-      return true;
+      return updated.clerk_user_id;
     });
+    if (owner === null) return false;
+    notifyFailed(owner, row.machineId, 'registration_timeout');
+    return true;
   }
 
   /**
@@ -752,6 +785,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       });
       if ('error' in claim) return claim;
       if ('existing' in claim) return { machineId: claim.existing };
+      notify('build_started', (lifecycle) => lifecycle.buildStarted?.({ clerkUserId, machineId, tier, attempt: claim.attempt }));
 
       const createSpec = {
         machineId,
@@ -771,9 +805,9 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       for (;;) {
         try {
           const vm = await deps.clientFor(target).createVm(createSpec);
-          return recordCreated(machineId, target, vm);
+          return recordCreated(clerkUserId, machineId, target, vm);
         } catch (error: unknown) {
-          if (!(error instanceof HostdError && error.code === 'capacity')) return failCreate(machineId, target, error);
+          if (!(error instanceof HostdError && error.code === 'capacity')) return failCreate(clerkUserId, machineId, target, error);
           log('hostd_create_capacity', { machineId, hostId: target.id });
           excluded.add(target.id);
         }
