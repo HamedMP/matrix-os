@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import { AccessibilityInfo, FlatList, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
+import { AccessibilityInfo, FlatList, ScrollView, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
 
@@ -48,6 +48,44 @@ describe("MessageList", () => {
     expect(content).toMatchObject({ paddingHorizontal: 20, paddingVertical: 20, gap: 14 });
     // A short chat rests on the composer, as drawn, rather than under the top bar.
     expect(content.justifyContent).toBeUndefined();
+  });
+
+  it("anchors the transcript above a growing reply through its final update", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
+    const view = render(<MessageList messages={[question]} chatId="chat_1" />);
+    const anchor = () => screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition;
+    expect(anchor()).toBeUndefined();
+
+    view.rerender(<MessageList messages={[working, question]} chatId="chat_1" />);
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+
+    const final = { ...working, text: `${working.text}\n\n${"More detail. ".repeat(120)}`, isRunning: false };
+    view.rerender(<MessageList messages={[final, question]} chatId="chat_1" />);
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+    expect(scrollToOffset).not.toHaveBeenCalled();
+
+    const nextQuestion = { ...question, id: "msg_next", delivery: "sending" as const };
+    view.rerender(<MessageList messages={[nextQuestion, final, question]} chatId="chat_1" />);
+    expect(anchor()).toBeUndefined();
+    expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+  });
+
+  it("uses the preceding prompt as the native anchor across reply sections and a footer", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const later = { ...working, id: "msg_later", text: "More details." };
+    const view = render(
+      <MessageList messages={[working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+    view.rerender(
+      <MessageList messages={[later, working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 3 });
+
+    view.rerender(<MessageList messages={[reply, question]} chatId="chat_2" />);
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toBeUndefined();
   });
 
   it("draws a footer after the newest message, which an inverted list takes as its header", () => {

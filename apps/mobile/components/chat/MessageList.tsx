@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { FlatList, Text, type ListRenderItemInfo } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FlatList, Text, View, type ListRenderItemInfo } from "react-native";
 import Animated from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -52,6 +52,20 @@ export function MessageList({
   const reduceMotion = useReduceMotion();
   const entering = reduceMotion ? messageEnteringReduced : messageEntering;
   const [seen] = useState(createSeenMessages);
+  const list = useRef<FlatList<TranscriptMessage>>(null);
+  const anchorIndex = useReplyScrollAnchor(messages, chatId);
+  const earlierContent = earlier
+    ? <AnalyticsMask>{earlier}</AnalyticsMask>
+    : anchorIndex === messages.length ? <View /> : undefined;
+
+  const newestMessage = messages[0];
+  const sendingId = newestMessage?.role === "user" && newestMessage.delivery === "sending"
+    ? newestMessage.id
+    : undefined;
+  useLayoutEffect(() => {
+    // A user who sends from higher in the transcript needs to see their new turn.
+    if (sendingId) list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [sendingId]);
 
   const renderItem = useCallback(({ item }: ListRenderItemInfo<TranscriptMessage>) => (
     <MessageMotion id={item.id} arriving={isArriving(item)} seen={seen} entering={entering}>
@@ -76,14 +90,18 @@ export function MessageList({
 
   return (
     <FlatList
+      ref={list}
       style={styles.list}
       data={messages}
       renderItem={renderAfterMessage ? renderItemWithAfterMessage : renderItem}
       keyExtractor={keyExtractor}
       inverted
+      // In an inverted list, growth moves the prompt's native frame. Preserve
+      // that frame instead of the growing reply's bottom edge.
+      maintainVisibleContentPosition={anchorIndex === undefined ? undefined : { minIndexForVisible: anchorIndex }}
       // The list is drawn from the bottom up, so its header is what comes last.
       ListHeaderComponent={footer ? <AnalyticsMask>{footer}</AnalyticsMask> : undefined}
-      ListFooterComponent={earlier ? <AnalyticsMask>{earlier}</AnalyticsMask> : undefined}
+      ListFooterComponent={earlierContent}
       // In a chat that exists, a tap on the messages closes the keyboard. One
       // that is still being created shows only what was just sent, and a tap
       // there goes to whatever it lands on.
@@ -91,6 +109,20 @@ export function MessageList({
       contentContainerStyle={styles.content}
     />
   );
+}
+
+function useReplyScrollAnchor(messages: TranscriptMessage[], chatId: MessageListProps["chatId"]) {
+  const promptIndex = messages.findIndex((message) => message.role === "user");
+  const anchorIndex = promptIndex === -1 ? messages.length : promptIndex;
+  const promptId = messages[anchorIndex]?.id;
+  const isStreaming = messages.some((message, index) =>
+    index < anchorIndex && message.role === "assistant" && message.isRunning,
+  );
+  const [turn, setTurn] = useState<{ chatId: typeof chatId; promptId: string | undefined } | null>(null);
+  const sameTurn = turn !== null && turn.chatId === chatId && turn.promptId === promptId;
+  // Keep the anchor through the final layout, which can add text or reply actions.
+  if (!sameTurn && (isStreaming || turn)) setTurn(isStreaming ? { chatId, promptId } : null);
+  return isStreaming || sameTurn ? anchorIndex : undefined;
 }
 
 /**
