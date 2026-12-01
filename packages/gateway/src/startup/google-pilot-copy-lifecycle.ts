@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
 import { createClaudeTranscriptDeletionHandler } from '../google-data/provenance/harness-transcript-copies.js';
 import { z } from 'zod/v4';
 import { sql, type Kysely, type RawBuilder } from 'kysely';
@@ -66,6 +67,8 @@ export async function createGooglePilotCopyLifecycle(options: {
     const db = options.database;
     const stops = createGoogleStoppedRunReceipts(db, options.ownerId);
     await stops.migrate();
+    const transcriptSessions = createHarnessTranscriptSessions(db);
+    await transcriptSessions.migrate();
     await boundedProvenanceTransaction(db, async (tx) => {
         await sql `CREATE TABLE IF NOT EXISTS google_pilot_purge_commands(owner_id TEXT NOT NULL,command_id UUID NOT NULL,
       revision INTEGER NOT NULL CHECK(revision>0),account_id UUID NOT NULL,input_digest TEXT NOT NULL,
@@ -295,7 +298,7 @@ export async function createGooglePilotCopyLifecycle(options: {
         }
         const handlerWork = new Set<Promise<unknown>>();
         function track(handler: NonNullable<PurgeHandlers['derived']>): NonNullable<PurgeHandlers['derived']> { return input => { admitted(); const work = handler({ ...input, signal: AbortSignal.any([input.signal, operationSignal!]) }); handlerWork.add(work); void work.then(() => { handlerWork.delete(work); }, (error: unknown) => { handlerWork.delete(work); console.warn('[google-data] Copy handler failed', { errorClass: error instanceof Error ? 'Error' : 'UnknownError' }); }); return work; }; }
-        const transcripts = options.homePath ? createClaudeTranscriptDeletionHandler({ homePath: options.homePath, database: db }) : undefined;
+        const transcripts = options.homePath ? createClaudeTranscriptDeletionHandler({ homePath: options.homePath, database: db, sessions: transcriptSessions }) : undefined;
         const handlers: PurgeHandlers = { session: track(input => input.entityRef.startsWith('ccs_') ? (transcripts ? transcripts(input) : Promise.resolve({ status: 'unavailable' as const })) : sessions(input)), derived: track(input => input.entityRef.startsWith('cm_') ? canonical(input) : input.entityRef.startsWith('gae_') ? options.storage.activity.delete(input) : /^(grc_|gqc_)/.test(input.entityRef) ? options.storage.context.delete(input) : Promise.resolve({ status: 'unavailable' })) };
         try {
             // Commit each erasure or proof backoff before the next stop wait so

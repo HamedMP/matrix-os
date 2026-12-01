@@ -195,6 +195,12 @@ describe('harness transcript retention before release', () => {
     f.recordTranscript.mockRejectedValueOnce(new Error('registry full'));
     expect(await f.prepare()).toEqual({ status: 'unavailable' });
   });
+  it('withholds authorization when the harness cannot record its session before release', async () => {
+    const f = fixture(); const beforeRelease = vi.fn(async () => { throw new Error('no session'); });
+    f.register('run_one', { beforeRelease });
+    expect(await f.prepare()).toEqual({ status: 'unavailable' });
+    expect(beforeRelease).toHaveBeenCalledOnce();
+  });
 });
 
 describe('Gmail chat continuation admission', () => {

@@ -9,6 +9,7 @@ import { copySchema } from '../../packages/gateway/src/google-data/provenance/co
 import { googleContextOriginId } from '../../packages/gateway/src/google-data/runtime/contexts.js';
 import { createOwnerChatHistoryRepository } from '../../packages/gateway/src/startup/chat-history.js';
 import { createAuthorityFixture } from './google-data/fixture-db.js';
+import { createHarnessTranscriptSessions } from '../../packages/gateway/src/google-data/provenance/harness-transcript-sessions.js';
 
 const sessionId = '823e4567-e89b-42d3-a456-426614174000';
 const otherSession = '923e4567-e89b-42d3-a456-426614174000';
@@ -61,12 +62,32 @@ async function chatDatabase(sessions: unknown[] = [sessionId]) {
     await sql`INSERT INTO chat_run_adapter_state(run_id,driver_kind,instance_id,schema_version,state,byte_count)
       VALUES(${run.id},'claude_code','claude_code_default',1,${state}::jsonb,${state.length})`.execute(repository.kysely);
   }
-  return repository.kysely;
+  const transcriptSessions = createHarnessTranscriptSessions(repository.kysely); await transcriptSessions.migrate();
+  return { kysely: repository.kysely, sessions: transcriptSessions };
 }
+const handler = (root: string, database: { kysely: never; sessions: ReturnType<typeof createHarnessTranscriptSessions> } | Awaited<ReturnType<typeof chatDatabase>>) =>
+  createClaudeTranscriptDeletionHandler({ homePath: root, database: database.kysely, sessions: database.sessions });
 const purgeInput = () => { const entityRef = claudeTranscriptEntityRef(chatId);
   return { ownerId: owner.ownerId, entityRef, expectedHash: claudeTranscriptHash(entityRef), signal: new AbortController().signal }; };
 
 describe('Claude Code transcript Gmail copies', () => {
+  it('still erases the transcript after its chat was deleted (review: cascade removed run state)', async () => {
+    const root = await home(); const database = await chatDatabase();
+    await database.sessions.record({ ownerId: owner.ownerId, chatId, sessionId });
+    await sql`DELETE FROM chats WHERE id=${chatId}`.execute(database.kysely);
+    expect((await sql`SELECT 1 FROM chat_run_adapter_state`.execute(database.kysely)).rows).toHaveLength(0);
+    expect(await handler(root, database)(purgeInput())).toEqual({ status: 'deleted' });
+    expect(await exists(join(root, '.claude/projects/-home-matrix-home', `${sessionId}.jsonl`))).toBe(false);
+    expect(await database.sessions.list(owner.ownerId, chatId, 10)).toEqual([]);
+  });
+  it('bounds and deduplicates the deletion-safe session record', async () => {
+    const database = await chatDatabase();
+    await database.sessions.record({ ownerId: owner.ownerId, chatId, sessionId });
+    await database.sessions.record({ ownerId: owner.ownerId, chatId, sessionId: sessionId.toUpperCase() });
+    expect(await database.sessions.list(owner.ownerId, chatId, 10)).toEqual([sessionId]);
+    await expect(database.sessions.record({ ownerId: owner.ownerId, chatId, sessionId: '../x' })).rejects.toThrow();
+  });
+
   it('names the chat and carries the claim origin and retention deadline', () => {
     const copy = claudeTranscriptCopy({ chatId, claim });
     expect(copySchema.parse(copy)).toEqual(copy);
@@ -78,7 +99,7 @@ describe('Claude Code transcript Gmail copies', () => {
   });
 
   it('erases every native session the chat recorded, in every project, and leaves other sessions alone', async () => {
-    const root = await home(); const purge = createClaudeTranscriptDeletionHandler({ homePath: root, database: await chatDatabase() });
+    const root = await home(); const purge = handler(root, await chatDatabase());
     expect(await purge(purgeInput())).toEqual({ status: 'deleted' });
     for (const project of ['-home-matrix-home', '-home-matrix-home-projects-app']) {
       expect(await exists(join(root, '.claude/projects', project, `${sessionId}.jsonl`))).toBe(false);
@@ -92,7 +113,7 @@ describe('Claude Code transcript Gmail copies', () => {
   });
 
   it('ignores stored session ids that cannot name a native transcript', async () => {
-    const root = await home(); const purge = createClaudeTranscriptDeletionHandler({ homePath: root, database: await chatDatabase(['../../etc']) });
+    const root = await home(); const purge = handler(root, await chatDatabase(['../../etc']));
     expect(await purge(purgeInput())).toEqual({ status: 'missing' });
     expect(await exists(join(root, '.claude/projects/-home-matrix-home', `${sessionId}.jsonl`))).toBe(true);
   });
@@ -103,12 +124,12 @@ describe('Claude Code transcript Gmail copies', () => {
     const project = join(root, '.claude/projects/-home-matrix-home');
     await rm(join(project, `${sessionId}.jsonl`)); await symlink(join(outside, 'precious'), join(project, `${sessionId}.jsonl`));
     await rm(join(project, sessionId), { recursive: true }); await symlink(outside, join(project, sessionId));
-    await createClaudeTranscriptDeletionHandler({ homePath: root, database: await chatDatabase() })(purgeInput());
+    await handler(root, await chatDatabase())(purgeInput());
     expect(await readFile(join(outside, 'precious'), 'utf8')).toBe('keep');
   });
 
   it('refuses foreign refs, mismatched hashes and another owner', async () => {
-    const root = await home(); const purge = createClaudeTranscriptDeletionHandler({ homePath: root, database: await chatDatabase() });
+    const root = await home(); const purge = handler(root, await chatDatabase());
     expect(await purge({ ...purgeInput(), expectedHash: 'f'.repeat(64) })).toEqual({ status: 'unavailable' });
     expect(await purge({ ...purgeInput(), entityRef: 'mpi_chat_chat_one', expectedHash: claudeTranscriptHash('mpi_chat_chat_one') })).toEqual({ status: 'unavailable' });
     expect(await purge({ ...purgeInput(), ownerId: 'user_other' })).toEqual({ status: 'missing' });
@@ -118,6 +139,6 @@ describe('Claude Code transcript Gmail copies', () => {
   it('reports unavailable when the project store is larger than the scan bound', async () => {
     const root = await home();
     await Promise.all(Array.from({ length: 10_001 }, (_, index) => mkdir(join(root, '.claude/projects', `p${index}`), { recursive: true })));
-    expect(await createClaudeTranscriptDeletionHandler({ homePath: root, database: await chatDatabase() })(purgeInput())).toEqual({ status: 'unavailable' });
+    expect(await handler(root, await chatDatabase())(purgeInput())).toEqual({ status: 'unavailable' });
   }, 60_000);
 });

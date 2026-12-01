@@ -27,6 +27,8 @@ export interface ChatRunRouteInput {
   routeLabel: string;
   /** Shows the owner consent card in this chat and resolves with the platform approval proof. */
   requestConsent(notice: ChatGmailConsentRequest, signal: AbortSignal): Promise<boolean | { platformApprovalProof: string }>;
+  /** Runs after authorization and before any Gmail data is released (e.g. a deletion-safe session record). */
+  beforeRelease?: () => Promise<void>;
   /** Re-reads current launch facts before each collection; a change denies. */
   reattest?: (signal: AbortSignal) => Promise<GoogleInferenceIdentity | null>;
 }

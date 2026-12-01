@@ -133,7 +133,8 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   async function setup(state: 'ordinary' | 'gmail' | 'unavailable', model = 'claude-opus-4-5-20251101') {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
     const routes = createChatRunRouteRegistry(); const onViolation = vi.fn(); const lifetime = new AbortController();
-    const continuation = { continuationState: vi.fn(async () => state), admitContinuation: vi.fn(async () => [claim]) };
+    const continuation = { continuationState: vi.fn(async () => state), admitContinuation: vi.fn(async () => [claim]),
+      recordSession: vi.fn(async () => undefined) };
     const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit: vi.fn(), lifetime: lifetime.signal, continuation, onViolation,
       input: { owner: { type: 'personal', ownerId: 'user_owner' }, chatId: 'chat_one', runId: 'run_one', selection: { instanceId: 'claude_code_default', model } as never } });
     return { routes, run, continuation, onViolation, homePath };
@@ -155,6 +156,26 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   it('denies when saved Gmail sources are not authorized for this route', async () => {
     const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
     expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+  });
+  it('records a continuing chat session where chat deletion cannot remove it, and ends the run if it cannot', async () => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
+    expect(f.continuation.recordSession).toHaveBeenCalledWith({ ownerId: 'user_owner', chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000' });
+    f.continuation.recordSession.mockRejectedValueOnce(new Error('full'));
+    f.run.observeSession('a23e4567-e89b-42d3-a456-426614174000');
+    await vi.waitFor(() => expect(f.onViolation).toHaveBeenCalledOnce());
+  });
+  it('records the session before a tool read releases Gmail data, and refuses without one', async () => {
+    const f = await setup('ordinary');
+    f.run.prepare({ HOME: f.homePath }); f.run.observeModel('claude-opus-4-5-20251101');
+    await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
+    const entry = f.routes.lookup('user_owner', 'run_one')!.entry;
+    await expect(entry.beforeRelease!()).rejects.toThrow();
+    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
+    expect(f.continuation.recordSession).not.toHaveBeenCalled();
+    await entry.beforeRelease!();
+    expect(f.continuation.recordSession).toHaveBeenCalledWith({ ownerId: 'user_owner', chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000' });
   });
   it('re-authorizes before launch and ends the run on a later model change', async () => {
     const f = await setup('gmail');

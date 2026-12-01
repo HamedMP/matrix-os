@@ -1,4 +1,5 @@
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
+import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
 import { CLAUDE_GMAIL_HARNESS_ID } from '../chat/claude-gmail-route.js';
 import { claudeTranscriptCopy } from '../google-data/provenance/harness-transcript-copies.js';
 import { createRoutineOriginStartup, type RoutineOriginStartup } from "./routine-origin.js";
@@ -409,6 +410,8 @@ export async function startBots(options: {
     ...(options.integrations ? { transport: options.integrations } : {}),
     ...(options.gmailChat ? { chatRoutes: options.gmailChat.routes } : {}) });
   startupCleanup.push(() => googleData.close());
+  const transcriptSessions = createHarnessTranscriptSessions(options.repository.kysely);
+  if (pilot.enabled && options.googleCopies) await transcriptSessions.migrate();
   options.gmailChat?.bind({ prepareCollection: googleData.prepareChatCollection, disclosures: googleData.disclosures,
     processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId,
     // Only the pilot copy lifecycle purges harness transcripts; elsewhere external harness routes stay ineligible.
@@ -416,6 +419,10 @@ export async function startBots(options: {
     async recordTranscript(input) {
       if (!pilot.enabled || !options.googleCopies || input.harnessId !== CLAUDE_GMAIL_HARNESS_ID) throw new Error('Transcript retention unavailable');
       await options.googleCopies.provenance.record(claudeTranscriptCopy(input));
+    },
+    async recordSession(input) {
+      if (!pilot.enabled || !options.googleCopies) throw new Error('Transcript retention unavailable');
+      await transcriptSessions.record(input);
     } });
   startupCleanup.push(() => options.gmailChat?.close());
   const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,

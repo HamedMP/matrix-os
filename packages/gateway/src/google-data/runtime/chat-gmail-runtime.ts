@@ -29,6 +29,8 @@ interface Bound {
   /** Harness ids whose native transcripts are registered and purged with Gmail retention. */
   transcriptCoverage: ReadonlySet<string>;
   recordTranscript(input: { harnessId: string; chatId: string; claim: GoogleProcessingClaim }): Promise<void>;
+  /** Deletion-safe record of a native session that holds or will hold Gmail data. */
+  recordSession(input: { ownerId: string; chatId: string; sessionId: string }): Promise<void>;
 }
 type InspectContext = (ownerId: string, chatId: string, signal: AbortSignal) => Promise<GoogleContext | null>;
 /** Created before the integrations proxy and chat adapters; the Google broker runtime
@@ -47,6 +49,7 @@ export function createGmailChatRuntime() {
     proxy: { gate, processingEnabled: (ownerId: string) => bound?.processingEnabled(ownerId) ?? false },
     bind(value: Bound) { bound = value; },
     /** Whether a chat already holds Gmail-derived context. Unknown runtime state is `unavailable`. */
+    recordSession: (input: { ownerId: string; chatId: string; sessionId: string }) => bound ? bound.recordSession(input) : Promise.reject(new GoogleCollectionClientError()),
     /** Installed with the owner chat database, independent of the Google broker runtime. */
     bindContexts(value: InspectContext) { inspectContext = value; },
     async continuationState(ownerId: string, chatId: string, signal: AbortSignal): Promise<'ordinary' | 'gmail' | 'unavailable'> {

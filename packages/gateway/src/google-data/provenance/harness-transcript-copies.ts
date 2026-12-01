@@ -6,12 +6,13 @@ import { z } from 'zod/v4';
 import { CanonicalChatIdSchema } from '@matrix-os/contracts';
 import { googleContextOriginId } from '../runtime/contexts.js';
 import type { GoogleProcessingClaim } from '../runtime/envelope.js';
+import type { HarnessTranscriptSessions } from './harness-transcript-sessions.js';
 import { validateOpaque, type PurgeHandlers, type PurgeOutcome, type RecordGoogleCopy } from './contracts.js';
 
 /** Claude Code native transcripts of a chat that received Gmail data. One copy per chat, recorded
  * before any Gmail data is released, so a session created later in that chat is never unregistered.
  * Its hash names the chat, not content: everything recorded after collection is Gmail-derived.
- * Purge erases every native Claude session the chat's runs recorded. */
+ * Purge erases every native Claude session the chat's runs recorded, including sessions of a deleted chat. */
 const PREFIX = 'ccs_';
 const SessionId = z.uuid();
 const MAX_PROJECT_DIRS = 10_000;
@@ -71,7 +72,9 @@ async function eraseSession(root: string, sessionId: string, signal: AbortSignal
 
 /** Erase every Claude Code native session of one chat: transcripts in every project, subagent
  * transcripts, todos and file history. Session ids come from the chat's stored run state. Idempotent. */
-export function createClaudeTranscriptDeletionHandler<DB>(options: { homePath: string; database: Kysely<DB> }): NonNullable<PurgeHandlers['session']> {
+export function createClaudeTranscriptDeletionHandler<DB>(options: { homePath: string; database: Kysely<DB>;
+  /** Deletion-safe session record; survives chat deletion. */
+  sessions: Pick<HarnessTranscriptSessions, 'list' | 'forget'> }): NonNullable<PurgeHandlers['session']> {
   const root = join(options.homePath, '.claude');
   return async ({ ownerId, entityRef, expectedHash, signal }): Promise<PurgeOutcome> => {
     if (!entityRef.startsWith(PREFIX) || expectedHash !== claudeTranscriptHash(entityRef)) return { status: 'unavailable' };
@@ -82,14 +85,16 @@ export function createClaudeTranscriptDeletionHandler<DB>(options: { homePath: s
         FROM chat_run_adapter_state s JOIN chat_runs r ON r.id=s.run_id JOIN chats c ON c.id=r.chat_id
         WHERE r.chat_id=${chatId.data} AND c.owner_type='personal' AND c.owner_id=${ownerId} AND s.driver_kind='claude_code'
         LIMIT ${MAX_SESSIONS + 1}`.execute(options.database)).rows;
-      if (rows.length > MAX_SESSIONS) return { status: 'unavailable' };
+      const recorded = await options.sessions.list(ownerId, chatId.data, MAX_SESSIONS + 1);
+      if (rows.length > MAX_SESSIONS || recorded.length > MAX_SESSIONS) return { status: 'unavailable' };
       let removed = false;
-      for (const row of rows) {
-        const session = SessionId.safeParse(row.session_id);
+      for (const value of new Set([...rows.map(row => row.session_id), ...recorded])) {
+        const session = SessionId.safeParse(value);
         // A stored id that is not a native session UUID cannot name a file; never guess a path from it.
         if (!session.success) continue;
         removed = await eraseSession(root, session.data.toLowerCase(), signal) || removed;
       }
+      await options.sessions.forget(ownerId, chatId.data);
       return { status: removed ? 'deleted' : 'missing' };
     } catch (error: unknown) {
       console.warn('[google-data] Claude transcript purge unavailable', error instanceof Error ? error.name : 'UnknownError');

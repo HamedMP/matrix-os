@@ -81,7 +81,7 @@ export function createGmailChatProcessingGate(options: {
         if (harnessId) {
           // Retention must cover the chat's harness transcripts before the first byte of Gmail data reaches them.
           if (!options.recordTranscript) return { status: 'unavailable' };
-          try { await options.recordTranscript({ harnessId, chatId: binding.chatId, claim: waited.claim }); }
+          try { await options.recordTranscript({ harnessId, chatId: binding.chatId, claim: waited.claim }); await entry.beforeRelease?.(); }
           catch (error: unknown) {
             console.warn('[google-data] Chat transcript retention unavailable', error instanceof Error ? error.name : 'UnknownError');
             return { status: 'unavailable' };
