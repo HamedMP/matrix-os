@@ -11,11 +11,9 @@ import {
 import {
   FACTORY_CALLER_PANE_HEADER as RUNNER_PANE, FACTORY_CALLER_SESSION_HEADER as RUNNER_SESSION, FACTORY_STAGE_TOKEN_HEADER as RUNNER_HEADER,
 } from "../../packages/gateway/src/factory/runner/local-routes.js";
-
 const STAGE = "stg_implement001";
 const TOKEN = "a".repeat(64);
 const SESSION = `matrix-w-${"c".repeat(32)}`;
-
 describe("matrix factory CLI", () => {
   let root: string;
   let env: NodeJS.ProcessEnv;
@@ -23,7 +21,6 @@ describe("matrix factory CLI", () => {
   let reply: Response;
   const fetchImpl = (async (url: string, init: RequestInit) => { calls.push({ url, init }); return reply.clone(); }) as unknown as typeof fetch;
   const connection = { gatewayUrl: "http://127.0.0.1:4000", token: "b".repeat(64) };
-
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "factory-cli-"));
     const stageDir = join(root, ".matrix", "factory", STAGE);
@@ -34,12 +31,10 @@ describe("matrix factory CLI", () => {
     reply = Response.json({ ok: true });
   });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });
-
   it("uses the same stage token and caller headers as the runner", () => {
     expect(CLI_HEADER).toBe(RUNNER_HEADER);
     expect([CLI_SESSION, CLI_PANE]).toEqual([RUNNER_SESSION, RUNNER_PANE]);
   });
-
   // Fault detected: the runner binds each call to the stage's own tab, so a CLI that did not say which tab it runs in was refused.
   it("sends the terminal caller identity of its tab, and refuses to run outside a Matrix terminal", async () => {
     await postFactoryLocal("reply", { body: "On it" }, { env, fetchImpl, connection });
@@ -48,14 +43,12 @@ describe("matrix factory CLI", () => {
     await expect(postFactoryLocal("reply", { body: "On it" }, { env: outside, fetchImpl, connection })).rejects.toMatchObject({ code: "not_in_stage" });
     expect(calls).toHaveLength(1);
   });
-
   it("posts each subcommand's body with both tokens and a timeout", async () => {
     await postFactoryLocal("reply", { body: "On it", replyTo: "msg_message0001" }, { env, fetchImpl, connection });
     await postFactoryLocal("ask", { kind: "approve", prompt: "Open the PR?", options: ["Yes", "No"] }, { env, fetchImpl, connection });
     await postFactoryLocal("evidence", { path: "shots/login.png", kind: "screenshot", caption: "Login" }, { env, fetchImpl, connection });
     reply = Response.json({ accepted: false, problems: ["result.json is missing"] });
     expect(await postFactoryLocal("done", {}, { env, fetchImpl, connection })).toEqual({ accepted: false, problems: ["result.json is missing"] });
-
     expect(calls.map((call) => call.url)).toEqual([
       "http://127.0.0.1:4000/api/factory/local/reply",
       "http://127.0.0.1:4000/api/factory/local/ask",
@@ -73,7 +66,6 @@ describe("matrix factory CLI", () => {
       expect(call.init.signal).toBeInstanceOf(AbortSignal);
     }
   });
-
   it("refuses oversize text, bad paths and a stage id the caller tries to swap, before any request", async () => {
     await expect(postFactoryLocal("reply", { body: "x".repeat(8 * 1024 + 1) }, { env, fetchImpl, connection })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(postFactoryLocal("ask", { kind: "answer", prompt: "q".repeat(4097) }, { env, fetchImpl, connection })).rejects.toMatchObject({ code: "invalid_input" });
@@ -84,14 +76,12 @@ describe("matrix factory CLI", () => {
     expect(calls).toHaveLength(1);
     expect(JSON.parse(String(calls[0]!.init.body)).stageRunId).toBe(STAGE);
   });
-
   it("works only inside a stage tab with an owner-only token file", async () => {
     await expect(resolveFactoryStage({})).rejects.toMatchObject({ code: "not_in_stage" });
     await expect(resolveFactoryStage({ ...env, MATRIX_FACTORY_STAGE_DIR: "/tmp/elsewhere" })).rejects.toMatchObject({ code: "not_in_stage" });
     await chmod(join(env.MATRIX_FACTORY_STAGE_DIR!, ".token"), 0o644);
     await expect(resolveFactoryStage(env)).rejects.toMatchObject({ code: "not_in_stage" });
   });
-
   it("shows fixed copy for gateway errors", async () => {
     reply = Response.json({ error: { code: "forbidden" } }, { status: 403 });
     await expect(postFactoryLocal("reply", { body: "hi" }, { env, fetchImpl, connection })).rejects.toMatchObject({
@@ -99,7 +89,6 @@ describe("matrix factory CLI", () => {
     });
   });
 });
-
 describe("matrix CLI entry point", () => {
   // Fault: `matrix factory` was not registered, so every stage command failed before reaching the gateway.
   it("routes `factory` to the stage commands", async () => {
@@ -108,7 +97,6 @@ describe("matrix CLI entry point", () => {
     expect(`${out.stdout}${out.stderr}`).toMatch(/inside a factory stage tab/);
   }, 30_000);
 });
-
 describe("matrix-factory host wrapper", () => {
   it("runs the bundled CLI's factory command with the arguments unchanged", async () => {
     const { stdout } = await promisify(execFile)("sh", ["distro/customer-vps/host-bin/matrix-factory", "reply", "it's; done"], {

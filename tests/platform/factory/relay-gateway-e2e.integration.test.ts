@@ -25,24 +25,20 @@ import {
   ADA, LIN, MAIN, SECRET, STAGE_DISPATCH, STAGE_EVENT, createFactoryPlatformDb, destroyTestPlatformDb, handleToken, insertMachine,
   relaySecretFor, runtimeHeaders, runtimeTokenFor, type MachineSpec,
 } from "./fixtures.js";
-
 const PLATFORM_URL = "https://platform.test";
 const ADDRESSES: Record<string, string> = { [MAIN.machineId]: "203.0.113.10", [ADA.machineId]: "203.0.113.20", [LIN.machineId]: "203.0.113.30" };
-
 interface Computer {
   spec: MachineSpec;
   app: Hono;
   received: Array<{ type: string; origin: string; stageRunId?: string }>;
   relay: FactoryRelay;
 }
-
 let db: PlatformDB;
 let platformApp: Hono;
 let platform: PlatformFactory;
 const computers = new Map<string, Computer>();
 const upstreamCalls: Array<{ url: string; authorization: string | null }> = [];
 const savedEnv = { ...process.env };
-
 /** A gateway for one computer: real auth middleware (its MATRIX_AUTH_TOKEN), integration guard, deliver route. */
 function gatewayApp(input: { authToken: string; factory: boolean; machineId: string; relaySecret: string; handlers: FactoryDeliverHandlers }): Hono {
   const app = new Hono();
@@ -54,9 +50,7 @@ function gatewayApp(input: { authToken: string; factory: boolean; machineId: str
   app.get("/api/integrations", (c) => c.json({ connections: ["gmail"] }));
   return app;
 }
-
 const platformFetch = ((url: string | URL | Request, init?: RequestInit) => platformApp.fetch(new Request(url, init))) as typeof fetch;
-
 function recordingHandlers(received: Computer["received"]): FactoryDeliverHandlers {
   const record = async (message: FactoryRelayMessage, origin: { slot: string }) => {
     received.push({ type: message.type, origin: origin.slot, ...("stageRunId" in message ? { stageRunId: message.stageRunId } : {}) });
@@ -64,7 +58,6 @@ function recordingHandlers(received: Computer["received"]): FactoryDeliverHandle
   };
   return { "stage.dispatch": record, "stage.cancel": record, "stage.event": record, "employee.status": record } as FactoryDeliverHandlers;
 }
-
 beforeEach(async () => {
   db = await createFactoryPlatformDb();
   for (const spec of [MAIN, ADA, LIN]) await insertMachine(db, { ...spec, publicIPv4: ADDRESSES[spec.machineId] });
@@ -85,7 +78,6 @@ beforeEach(async () => {
   // The gateway auth middleware reads identity from process.env; keep it neutral for these apps.
   delete process.env.MATRIX_HANDLE;
   delete process.env.MATRIX_RUNTIME_SLOT;
-
   // The main computer predates the factory: its host env has only the handle token.
   const mainEnv = await resolveFactoryStartupEnv({
     MATRIX_RUNTIME_SLOT: "primary", MATRIX_MACHINE_ID: MAIN.machineId, PLATFORM_INTERNAL_URL: PLATFORM_URL,
@@ -109,7 +101,6 @@ beforeEach(async () => {
     });
   }
 });
-
 afterEach(async () => {
   platform.shutdown();
   computers.clear();
@@ -117,20 +108,16 @@ afterEach(async () => {
   process.env = { ...savedEnv };
   await destroyTestPlatformDb(db);
 });
-
 const computer = (spec: MachineSpec) => computers.get(spec.machineId)!;
-
 describe("platform relay to gateway deliver, end to end", () => {
   // Fault: a main computer installed before the factory cannot dispatch, or its employees' replies fail verification.
   it("carries a dispatch to the employee and its event back to the main computer that fetched its secrets at startup", async () => {
     const dispatched = await computer(MAIN).relay.send(ADA.runtimeSlot, STAGE_DISPATCH as unknown as FactoryRelayMessage);
     expect(dispatched).toEqual({ status: 202, body: { accepted: true } });
     expect(computer(ADA).received).toEqual([{ type: "stage.dispatch", origin: "primary", stageRunId: STAGE_DISPATCH.stageRunId }]);
-
     const event = await computer(ADA).relay.send("primary", STAGE_EVENT as unknown as FactoryRelayMessage);
     expect(event).toEqual({ status: 202, body: { accepted: true } });
     expect(computer(MAIN).received).toEqual([{ type: "stage.event", origin: ADA.runtimeSlot, stageRunId: STAGE_EVENT.stageRunId }]);
-
     // The platform presents each gateway's own bearer: the per-machine token to the factory computer, the handle token to the main one.
     expect(upstreamCalls.map((call) => [new URL(call.url).hostname, call.authorization])).toEqual([
       [ADDRESSES[ADA.machineId], `Bearer ${runtimeTokenFor(ADA)}`],
@@ -138,7 +125,6 @@ describe("platform relay to gateway deliver, end to end", () => {
     ]);
     expect(computer(LIN).received).toEqual([]);
   });
-
   // Fault: employees reach each other, send coordinator messages, or fetch coordinator secrets.
   it("applies factory-machine scope rules on the real routes", async () => {
     expect(await computer(ADA).relay.send(LIN.runtimeSlot, STAGE_EVENT as unknown as FactoryRelayMessage))
@@ -155,7 +141,6 @@ describe("platform relay to gateway deliver, end to end", () => {
     expect(computer(LIN).received).toEqual([]);
     expect(computer(MAIN).received).toEqual([]);
   });
-
   // Fault: a captured, altered or misdirected delivery is accepted by a gateway.
   it("verifies every delivery at the gateway: replay, tampering, wrong target and missing envelope", async () => {
     let captured: { url: string; init: RequestInit; body: string } | null = null;
@@ -174,28 +159,23 @@ describe("platform relay to gateway deliver, end to end", () => {
     const headers = new Headers(original.init.headers);
     const deliver = (app: Hono, body: string, init: Headers = headers) =>
       app.fetch(new Request("http://gateway.local/api/internal/factory/deliver", { method: "POST", headers: init, body }));
-
     const replay = await deliver(computer(ADA).app, original.body);
     expect(replay.status).toBe(401);
     expect(await replay.json()).toEqual({ error: { code: "envelope_replayed" } });
-
     const tampered = await deliver(computer(ADA).app, original.body.replace("Fix login", "Delete prod"));
     expect(tampered.status).toBe(401);
     expect(await tampered.json()).toEqual({ error: { code: "envelope_invalid" } });
-
     // ADA's envelope at LIN's gateway, with LIN's own bearer so only the envelope check decides.
     const toLin = new Headers(headers);
     toLin.set("authorization", `Bearer ${runtimeTokenFor(LIN)}`);
     const misdirected = await deliver(computer(LIN).app, original.body, toLin);
     expect(misdirected.status).toBe(401);
     expect(await misdirected.json()).toEqual({ error: { code: "envelope_wrong_target" } });
-
     const unsigned = new Headers(headers);
     unsigned.delete(FACTORY_ENVELOPE_HEADER);
     const missing = await deliver(computer(ADA).app, original.body, unsigned);
     expect(missing.status).toBe(401);
     expect(await missing.json()).toEqual({ error: { code: "envelope_missing" } });
-
     // The handle token is not a factory computer's bearer: its gateway auth refuses it before the envelope check.
     const handleBearer = new Headers(headers);
     handleBearer.set("authorization", `Bearer ${handleToken()}`);
@@ -203,7 +183,6 @@ describe("platform relay to gateway deliver, end to end", () => {
     expect(computer(ADA).received).toHaveLength(1);
     expect(computer(LIN).received).toEqual([]);
   });
-
   // Fault: rotating a factory computer's epoch leaves its old runtime token and relay key usable.
   it("revokes a factory computer's relay access when its epoch rotates", async () => {
     await db.executor.updateTable("user_machines").set({ runtime_token_epoch: 2 }).where("machine_id", "=", ADA.machineId).execute();
@@ -215,7 +194,6 @@ describe("platform relay to gateway deliver, end to end", () => {
     expect(computer(ADA).received).toEqual([]);
     expect(computer(MAIN).received).toEqual([]);
   });
-
   // Fault: an agent on a factory computer reads the owner's connected accounts through its own gateway.
   it("refuses integration routes on factory computers and serves them on the main computer", async () => {
     const ask = (spec: MachineSpec, token: string) => computer(spec).app.fetch(new Request("http://gateway.local/api/integrations", {
@@ -225,5 +203,4 @@ describe("platform relay to gateway deliver, end to end", () => {
     expect((await ask(MAIN, handleToken())).status).toBe(200);
   });
 });
-
 vi.setConfig({ testTimeout: 30_000 });
