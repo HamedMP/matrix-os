@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { CreateTaskBodySchema, ListTasksQuerySchema, UpdateTaskBodySchema, type CreateTaskBody } from "@matrix-os/contracts/project-tasks";
 import { createLinearFactoryAdapter, createTaskServiceLinearBoard, type LinearTaskServicePort } from "../factory/adapters/linear/index.js";
 import {
-  createPlatformFactorySlackClient, createSlackIntakeHandler, createSlackThreadAdapter,
+  createPlatformFactorySlackClient, createSlackIntakeHandler, createSlackThreadAdapter, type SlackIntakeOptions,
 } from "../factory/adapters/slack/index.js";
 import type { FactoryCoordinator } from "../factory/coordinator/index.js";
 import type { FactoryRegistry } from "../factory/files/registry.js";
@@ -107,15 +107,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
     async createCard(card) {
       const served = await input.registry.getFactory(card.factoryId);
       if (!served) throw new Error("FactoryNotFound");
-      const { task } = await taskPort.createTask(served.definition.project, {
-        title: card.title, description: card.description, status: "todo", assignee: `factory:${card.factoryId}`,
-        // The board's idempotency key format; the same Slack message always maps to the same key.
-        clientRequestId: `req_slack_${createHash("sha256").update(card.retryKey).digest("hex").slice(0, 40)}`,
-      } satisfies CreateTaskBody);
-      // Record the Slack origin before the run can post its first message.
-      await card.onCreated?.(task.id);
-      const claim = await input.coordinator.startRunFromCard(task.id, "slack");
-      return { taskId: task.id, runId: claim.ok || claim.code === "run_already_active" ? claim.run.id : null };
+      return createSlackCard(taskPort, input.coordinator, served.definition.project, card);
     },
   });
   handlers["slack.event"] = slackIntake as FactoryDeliverHandler as never;
@@ -126,4 +118,25 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
       for (const close of closers) close();
     },
   };
+}
+
+/**
+ * A Slack mention's card, created unassigned and assigned only after `onCreated` stores its Slack origin: an assigned
+ * card is claimable by any reconcile tick, and a run started first would post its own Slack root.
+ */
+export async function createSlackCard(
+  taskPort: Pick<LinearTaskServicePort, "createTask" | "updateTask">, coordinator: Pick<FactoryCoordinator, "startRunFromCard">,
+  project: string, card: Parameters<SlackIntakeOptions["createCard"]>[0],
+): Promise<{ taskId: string; runId: string | null }> {
+  const { task } = await taskPort.createTask(project, {
+    title: card.title, description: card.description, status: "todo",
+    // The board's idempotency key format; the same Slack message always maps to the same key.
+    clientRequestId: `req_slack_${createHash("sha256").update(card.retryKey).digest("hex").slice(0, 40)}`,
+  } satisfies CreateTaskBody);
+  await card.onCreated?.(task.id);
+  const assignee = `factory:${card.factoryId}` as const;
+  // A redelivered mention replays the create and finds the card already assigned.
+  if (task.assignee !== assignee) await taskPort.updateTask(project, task.id, { baseRevision: task.revision, assignee });
+  const claim = await coordinator.startRunFromCard(task.id, "slack");
+  return { taskId: task.id, runId: claim.ok || claim.code === "run_already_active" ? claim.run.id : null };
 }
