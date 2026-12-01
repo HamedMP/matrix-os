@@ -26,6 +26,10 @@ describe('metal runtime shutdown wiring', () => {
     expect(drainIndex).toBeGreaterThan(startIndex);
     expect(drainIndex).toBeLessThan(shutdown.indexOf('await Promise.allSettled(['));
     expect(drainIndex).toBeLessThan(shutdown.indexOf('closePrimaryDb()'));
+    // Spec 2730: SIGTERM closes the factory so accepted Linear and Slack forwards finish before the dispatchers and pool close.
+    const factoryStart = shutdown.indexOf('const factoryClose = factory.close();'), factoryDrain = shutdown.indexOf('await factoryClose;');
+    expect(factoryStart).toBeGreaterThan(closeIndex); expect(factoryDrain).toBeGreaterThan(factoryStart);
+    for (const later of ['slack.close()', 'customerVpsProxyDispatcher.close()', 'closeUpstreamDispatchers()', 'closePrimaryDb()']) expect(factoryDrain).toBeLessThan(shutdown.indexOf(later));
   });
 
   it('gives the idle sleeper the substrate registry and platform secret, and drains it with the metal runtime', async () => {
