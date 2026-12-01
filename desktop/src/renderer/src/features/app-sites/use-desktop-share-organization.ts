@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { sharedAppDisplayHint, sharedAppOpenPath } from "@matrix-os/contracts";
+import { sharedAppShareOpenPath } from "@matrix-os/contracts";
 import { useShareOrganization } from "@matrix-os/ui/share";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
@@ -12,8 +12,8 @@ import { useDesktopOrganizations } from "../collaboration/useDesktopOrganization
 const openChats = () => { useDesktopSurfaces.getState().activateSurface(openChatIndex()); };
 
 /** Electron Desktop wiring for the shared Organization tab (spec 2693 phase 2). */
-export function useDesktopShareOrganization({ appSlug, appName, api, buildEpoch }: {
-  appSlug: string; appName: string; api: ApiClient | null; buildEpoch: number;
+export function useDesktopShareOrganization({ appSlug, appName, api, buildEpoch, allowNewSharing = true }: {
+  appSlug: string; appName: string; api: ApiClient | null; buildEpoch: number; allowNewSharing?: boolean;
 }) {
   const listing = useDesktopOrganizations();
   const activeOrganizationId = useConnection((state) => state.organizationStatus === "member" ? state.organizationId : null);
@@ -22,7 +22,7 @@ export function useDesktopShareOrganization({ appSlug, appName, api, buildEpoch 
     ? listing.organizations.map(({ organizationId, name, memberCount }) => ({ organizationId, name, memberCount }))
     : listing.state === "failed" ? [] : null, [listing]);
   return useShareOrganization({
-    appSlug, appName, organizations, buildEpoch,
+    appSlug, appName, organizations, buildEpoch, allowNewSharing,
     preferredOrganizationId: activeOrganizationId,
     collaborationApi: api,
     fileApi: api,
@@ -32,7 +32,7 @@ export function useDesktopShareOrganization({ appSlug, appName, api, buildEpoch 
     orgLink: (share, hints) => {
       const origin = import.meta.env.VITE_CHAT_SHARE_ORIGIN || platformHost;
       if (!origin) return null;
-      return new URL(sharedAppOpenPath({ scopeId: share.scopeId, expectedShareRevision: share.shareRevision, app: sharedAppDisplayHint(hints.app), org: sharedAppDisplayHint(hints.org) }), origin).toString();
+      return new URL(sharedAppShareOpenPath(share, hints), origin).toString();
     },
   });
 }

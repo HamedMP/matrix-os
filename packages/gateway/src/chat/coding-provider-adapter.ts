@@ -1,3 +1,4 @@
+import { codexChatRunnerModelOptions } from "./codex-chat-speed.js";
 import { createCodexRoutineSources } from "./codex-routine-source.js";
 import { createPiRoutineSources } from "./pi-routine-source.js";
 import { createOpenCodeRoutineSources } from "./opencode-routine-source.js";
@@ -33,6 +34,7 @@ import { projectCodingActivity } from "./coding-activity-projection.js";
 import { createAssistantTextStreamProjector, sanitizeAssistantText } from "./safe-activity-projection.js";
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
 import { CodingChatStateSchema, recoveryState, recoverCodingRun, type CodingChatState } from "./coding-run-recovery.js";
+import { recordCodexRunnerLink } from "./send-timing.js";
 import {
   CanonicalProviderRunEventSchema,
   parseCanonicalProviderRunInput,
@@ -61,6 +63,11 @@ function driverKind(providerId: string): "codex" | "claude_code" | "opencode" | 
   throw new Error("Unsupported canonical coding Provider");
 }
 
+function chatModelOptions(input: CanonicalProviderRunInput, providerId: string) {
+  const options = input.selection.options ?? [];
+  return providerId === "codex" ? codexChatRunnerModelOptions(options) : options;
+}
+
 function legacyRequestId(runId: string): string {
   return `req_${runId.slice("run_".length)}`;
 }
@@ -72,7 +79,9 @@ function principal(ownerId: string) {
 function permissions(
   permissionMode: string,
   providerId: "codex" | "claude" | "opencode" | "pi",
+  setupDraft = false,
 ): Pick<CreateAgentThreadRequest, "approvalPolicy" | "sandboxMode"> {
+  if (setupDraft) return { approvalPolicy: "never", sandboxMode: "read_only" };
   if (providerId === "pi" || providerId === "opencode") {
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
@@ -564,12 +573,13 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           ...(input.worktreeId ? { worktreeId: input.worktreeId } : {}),
           mode,
           model: input.selection.model,
-          modelOptions: input.selection.options ?? [],
-          ...permissions(input.permissionMode, options.providerId),
+          modelOptions: chatModelOptions(input, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
           attachments: attachments(input),
           clientRequestId: requestId,
         }));
         targetThreadId = created.snapshot.thread.id;
+        if (options.providerId === "codex") recordCodexRunnerLink(input.runId, targetThreadId);
         releaseSteerRun = registerSteerRun(input.runId, {
           ownerId: input.owner.ownerId,
           chatId: input.chatId,
@@ -629,11 +639,12 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           message: input.prompt,
           attachments: attachments(input),
           model: input.selection.model,
-          modelOptions: input.selection.options ?? [],
-          ...permissions(input.permissionMode, options.providerId),
+          modelOptions: chatModelOptions(input, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
           clientRequestId: requestId,
         }));
         admittedTurnId = accepted.turnId;
+        if (options.providerId === "codex") recordCodexRunnerLink(input.runId, targetThreadId, accepted.turnId);
         releaseSteerRun = registerSteerRun(input.runId, {
           ownerId: input.owner.ownerId,
           chatId: input.chatId,

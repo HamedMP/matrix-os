@@ -8,7 +8,7 @@ import {
   CanonicalChatRunSchema, CanonicalChatTurnAdmissionResponseSchema,
   type CanonicalCreateChatTurnRequest, type CanonicalChatMessage, type CanonicalChatRun,
   type CanonicalChatTurnAdmissionResponse,
-  canonicalExecutionRootProjectId,
+  canonicalExecutionRootProjectId, type ProjectSetupMarkdownKind,
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOwner } from "./records.js";
@@ -21,6 +21,10 @@ import type { ChatExecutionRootResolver, ResolvedChatExecutionRoot } from "./exe
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, requirementsFor } from "./orchestration-input.js";
 import { loadChatResumeState } from "./resume-checkpoint.js";
 import { unsupportedAgentPermissionMode } from "./agent-permission.js";
+import { supportsProjectSetupInterviewProvider } from "./project-setup-interview-context.js";
+import { performance } from "node:perf_hooks";
+import { chatSendTimingsEnabled, createChatSendTimer, type ChatSendTimer } from "./send-timing.js";
+import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 
 export interface TurnAdmissionOptions {
   repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">;
@@ -28,13 +32,14 @@ export interface TurnAdmissionOptions {
   adapters: CanonicalChatProviderRegistry;
   executionRoots?: ChatExecutionRootResolver;
   agentContext?: ChatAgentContext;
+  modelHistory?: GoogleModelHistoryReader;
   now?: () => Date;
   assertOpen(): void;
   assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
   reconcileActiveRuns(owner: ChatOwner): Promise<unknown>;
   reservePendingDispatch(runId: string): void;
   releasePendingDispatch(runId: string): void;
-  atCapacity(owner: ChatOwner): boolean;
+  atCapacity(owner: ChatOwner, reservedRunId?: string): boolean;
   hasStoppingExecution(owner: ChatOwner, chatId: string, admissionKey?: string): boolean;
   beforePreviewDispatch?: (input: { actorId: string; chatId: string; turnId: string; runId: string;
     clientRequestId: string; body: CanonicalCreateChatTurnRequest; proof: string }) => Promise<void | (() => void)>;
@@ -45,7 +50,13 @@ export interface TurnAdmissionOptions {
     promptOverride?: string, admissionKey?: string): Promise<void>;
 }
 
+export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
+
 export interface CanonicalTurnProvenance {
+  [PROJECT_SETUP_DRAFTING]?: { revision: number; mode?: never } | {
+    revision: number; mode: "interview"; prompt: string;
+    withheldMarkdown: ProjectSetupMarkdownKind[];
+  };
   [ROUTINE_DIRECT_DISPATCH]?: RoutineDirectDispatch;
   routineCreationProof?: string;
   previewTurnProof?: string;
@@ -69,9 +80,34 @@ export async function admitCanonicalTurn(
   chatId: string, inputValue: CanonicalCreateChatTurnRequest,
   provenance?: CanonicalTurnProvenance,
 ): Promise<CanonicalChatTurnAdmissionResponse> {
+  if (!chatSendTimingsEnabled()) return admitTimedTurn(deps, principal, owner, chatId, inputValue, provenance, undefined);
+  const timer = createChatSendTimer(String(inputValue.clientRequestId));
+  const startedAt = performance.now();
+  try {
+    return await admitTimedTurn(deps, principal, owner, chatId, inputValue, provenance, timer);
+  } finally {
+    timer.mark("admission_total", startedAt);
+  }
+}
+
+async function admitTimedTurn(
+  deps: TurnAdmissionOptions, principal: RequestPrincipal, owner: ChatOwner,
+  chatId: string, inputValue: CanonicalCreateChatTurnRequest,
+  provenance: CanonicalTurnProvenance | undefined,
+  timer: ChatSendTimer | undefined,
+): Promise<CanonicalChatTurnAdmissionResponse> {
+    let phaseStartedAt = timer ? performance.now() : 0;
     deps.assertOpen();
     await deps.assertPersonalExecutionAllowed(owner, chatId);
     const input = CanonicalCreateChatTurnRequestSchema.parse(inputValue);
+    const setup = provenance?.[PROJECT_SETUP_DRAFTING];
+    const interview = setup?.mode === "interview" ? setup : undefined;
+    if (interview && (owner.type !== "personal" || principal.userId !== owner.ownerId
+      || input.executionRoot?.kind !== "project" || input.permissionMode !== "supervised"
+      || input.routineCreation || input.parts.some(part => part.type !== "text")
+      || !interview.prompt.trim() || Buffer.byteLength(interview.prompt) > 60 * 1024)) {
+      throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Project setup is unavailable."), 400);
+    }
     if (input.routineCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Persistent task selection is unavailable."), 400);
     }
@@ -93,18 +129,26 @@ export async function admitCanonicalTurn(
       return mapRepositoryError(new ChatBusyError(chatId));
     }
     const record = await deps.repository.get(owner, chatId);
-    if (!record) return mapRepositoryError(new ChatNotFoundError(chatId));
+    if (!record || (interview && (!record.projectId || record.chat.collaboration))) return mapRepositoryError(new ChatNotFoundError(chatId));
     let prepared;
-    try { prepared = await deps.agentContext?.prepare(owner, chatId, input); }
+    try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input); }
     catch (error: unknown) { return mapRepositoryError(error); }
     const effective = { ...input, ...prepared };
-    const catalog = await deps.catalog.getCatalog(principal, effective.selection);
+    timer?.mark("admission_pre_catalog", phaseStartedAt);
+    const catalogStartedAt = timer ? performance.now() : 0;
+    const catalog = timer
+      ? await timer.run(() => deps.catalog.getCatalog(principal, effective.selection))
+      : await deps.catalog.getCatalog(principal, effective.selection);
+    if (timer) {
+      timer.mark("catalog_admission", catalogStartedAt);
+      phaseStartedAt = performance.now();
+    }
     const requirements = requirementsFor({ ...effective, parts: prepared ? input.parts.filter((part) =>
       part.type !== "resource_reference" || !["agent", "chat"].includes(part.resource.kind)) : input.parts });
     const validated = validateChatProviderSelection({
       catalog,
       selection: effective.selection,
-      ...(!prepared?.context?.agent && record.providerBinding ? { boundInstanceId: record.providerBinding.instanceId } : {}),
+      ...(!interview && !prepared?.context?.agent && record.providerBinding ? { boundInstanceId: record.providerBinding.instanceId } : {}),
       requirements,
     });
     if (!validated.ok) {
@@ -114,6 +158,10 @@ export async function admitCanonicalTurn(
       throw new CanonicalChatOrchestrationError(agentModeError ?? validated.error, validated.error.code === "provider_instance_locked" ? 409 : 400);
     }
     const adapter = deps.adapters.get(validated.instance.driverKind);
+    if (interview && (!supportsProjectSetupInterviewProvider(validated.instance.driverKind)
+      || input.interactionMode !== (validated.instance.driverKind === "matrix_pi" ? "default" : "review"))) {
+      throw new CanonicalChatOrchestrationError(safeError("provider_unavailable", "This Provider is unavailable for project setup.", false, ["select_provider"]), 400);
+    }
     if (!adapter) {
       throw new CanonicalChatOrchestrationError(
         safeError("provider_unavailable", "The selected Provider cannot run yet.", false, ["select_provider"]),
@@ -161,8 +209,10 @@ export async function admitCanonicalTurn(
         );
       }
     }
-    const resumeState = prepared?.context?.agent ? undefined : await loadChatResumeState({
+    await deps.modelHistory?.assertRun({ owner, chatId, adapter });
+    const resumeState = prepared?.context?.agent || setup ? undefined : await loadChatResumeState({
       repository: deps.repository, owner, chatId, adapter,
+      modelHistory: deps.modelHistory,
       instanceId: validated.instance.id,
       selection: validated.selection, interactionMode: effective.interactionMode, permissionMode: effective.permissionMode,
       context: prepared?.context,
@@ -171,11 +221,17 @@ export async function admitCanonicalTurn(
     });
     let sessionContext: CanonicalChatRun["context"];
     try {
-      sessionContext = await prepareChatSessionContext({
+      sessionContext = interview ? undefined : await prepareChatSessionContext({
         repository: deps.repository, owner, chatId, throughSeq: record.chat.messageCount,
+        modelHistory: deps.modelHistory, adapter,
         requestHash, instanceId: validated.instance.id, resumeState, context: routineCreationContext(input, prepared?.context),
       });
     } catch (error: unknown) { return mapRepositoryError(error); }
+    if (setup) {
+      sessionContext = { version: 1, requestHash, chats: [], ...sessionContext,
+        projectSetupDraft: { revision: setup.revision,
+          ...(interview ? { mode: "interview", withheldMarkdown: interview.withheldMarkdown } : {}) } };
+    }
     const adapterState = resumeState === undefined ? undefined : {
       schemaVersion: adapter.stateSchemaVersion,
       state: adapter.serializeState(resumeState),
@@ -244,6 +300,8 @@ export async function admitCanonicalTurn(
     deps.reservePendingDispatch(run.id);
     try {
       deps.assertOpen();
+      timer?.mark("admission_post_catalog", phaseStartedAt);
+      const repositoryStartedAt = timer ? performance.now() : 0;
       admitted = await deps.repository.admitTurn(owner, {
         chatId,
         baseRevision: input.baseRevision,
@@ -253,6 +311,8 @@ export async function admitCanonicalTurn(
         run,
         ...(adapterState ? { adapterState } : {}),
       });
+      timer?.mark("repository_admission", repositoryStartedAt);
+      timer?.linkRun(admitted.run.id, admitted.run.driverKind);
     } catch (error: unknown) {
       deps.releasePendingDispatch(run.id);
       return mapRepositoryError(error);
@@ -276,7 +336,7 @@ export async function admitCanonicalTurn(
     try {
       if (!admitted.alreadyAccepted) {
         const stopping = deps.hasStoppingExecution(owner, chatId);
-        if (stopping || deps.atCapacity(owner)) {
+        if (stopping || deps.atCapacity(owner, run.id)) {
           await deps.repository.finishRun(owner, {
             chatId,
             runId: admitted.run.id,
@@ -315,7 +375,7 @@ export async function admitCanonicalTurn(
         try {
           deps.assertOpen();
           if (deps.hasStoppingExecution(owner, chatId)) return mapRepositoryError(new ChatBusyError(chatId));
-          if (deps.atCapacity(owner)) {
+          if (deps.atCapacity(owner, run.id)) {
             throw new CanonicalChatOrchestrationError(
               safeError("run_unavailable", "Chat execution is temporarily busy.", true, ["retry"]),
               503,
@@ -335,7 +395,7 @@ export async function admitCanonicalTurn(
           adapter,
           resolvedRoot,
           resumeState,
-          undefined,
+          interview?.prompt,
           admissionKey,
         );
         // Startup may fail before a provider issues the capability. Disposal

@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProviderSettingsSnapshotSchema } from "@matrix-os/contracts";
+import { sessionProviderSettingsSnapshotCache } from "@matrix-os/ui";
 import nativeInput from "../fixtures/claude-native-authenticated-off.json";
 
 // Keep the Web adapter, shared view, controller and cadence real. Only the
@@ -13,6 +14,8 @@ const service = vi.hoisted(() => ({
   getSnapshot: vi.fn(), mutate: vi.fn(), capabilities: vi.fn(), connections: vi.fn(),
   refreshConnections: vi.fn(), authorizeConnection: vi.fn(),
 }));
+// This cadence scenario keeps the separate owner-only Chat Usage panel at its sign-in boundary.
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ isLoaded: true, userId: null, sessionId: null }) }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => service.gateway }));
 vi.mock("@/lib/ai-credit-checkout", () => ({ currentAiCreditRuntimeSlot: () => "primary", openWebAiCreditCheckout: vi.fn() }));
 vi.mock("@/lib/provider-settings-transport", () => ({
@@ -49,7 +52,7 @@ beforeEach(() => {
   service.connections.mockReset().mockResolvedValue({ connections: [] });
   service.refreshConnections.mockReset(); service.authorizeConnection.mockReset();
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); sessionProviderSettingsSnapshotCache.clear(); });
 
 it("renews Web native proof every 20 seconds without repeating workflow or Bot discovery, then explicitly refreshes once", async () => {
   render(<AgentSection automaticCreditRefreshEnabled />); await advance();
