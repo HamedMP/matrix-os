@@ -7,13 +7,10 @@ import {
 
 let fx: CoordinatorFixture;
 afterEach(async () => { await fx.destroy(); });
-
 const PR = { kind: "pr_opened" as const, prNumber: 41, prUrl: "https://github.com/HamedMP/matrix-os/pull/41", branch: "factory/run-a", headSha: "b".repeat(40) };
-
 async function cardStatus(taskId: string) {
   return (await fx.tasks.getTask(SCOPE, taskId))?.status;
 }
-
 /** Start a run and take it to the ship gate (PR opened, clean review, passing checks). */
 async function toShipGate(taskId: string) {
   await fx.card(taskId);
@@ -26,7 +23,6 @@ async function toShipGate(taskId: string) {
   await fx.complete(lastDispatch(fx).stageRunId, CHECKS_PASSED);
   return (await fx.activeRun(taskId))!;
 }
-
 describe("card automation rules", () => {
   beforeEach(async () => {
     fx = await createCoordinatorFixture();
@@ -166,7 +162,6 @@ describe("decideCardChange", () => {
     assignee: "factory:matrix-os", revision: 1, archived: false, chatId: null, createdAt: new Date(), ...patch,
   }) as Parameters<typeof decideCardChange>[1];
   const run = { factory_id: "matrix-os", status: "running" };
-
   it("maps every card state to its rule", () => {
     expect(decideCardChange(run, null, false)).toEqual({ action: "cancel", reason: "card_removed" });
     expect(decideCardChange(run, card({ archived: true }), false)).toEqual({ action: "cancel", reason: "card_removed" });
