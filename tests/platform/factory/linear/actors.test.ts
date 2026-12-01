@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  createLinearActorResolver, createOwnerOrganizationMemberLookup, type LinearActorDirectory,
+  createLinearActorResolver, createOwnerOrganizationMemberLookup, LinearActorLookupError, type LinearActorDirectory,
 } from "../../../../packages/platform/src/factory/linear/actors.js";
 import { LinearApiError, type LinearAgentApi } from "../../../../packages/platform/src/factory/linear/api.js";
 import type { LinearInstallationRow } from "../../../../packages/platform/src/factory/linear/repository.js";
@@ -70,14 +70,27 @@ describe("Linear author to Matrix actor", () => {
     expect(userEmail).not.toHaveBeenCalled();
   });
 
-  it("leaves strangers, missing authors and failed lookups unmapped", async () => {
+  it("leaves strangers and missing authors unmapped", async () => {
     const { resolver } = setup();
     expect(await resolver.resolve(installation(), { linearUserId: STRANGER_LINEAR, name: "Eve", email: null })).toBeNull();
     expect(await resolver.resolve(installation(), null)).toBeNull();
-    const failing = setup({ failEmail: true });
-    expect(await failing.resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: null })).toBeNull();
     // A Linear user id that matches another owner's stored id is not this owner.
     expect(await resolver.resolve(installation({ owner_linear_user_id: OWNER_LINEAR }), { linearUserId: STRANGER_LINEAR, name: "Eve", email: null })).toBeNull();
+  });
+});
+
+describe("Linear author lookup failures", () => {
+  it("throws instead of mapping a member whose email lookup failed to no one", async () => {
+    const failing = setup({ failEmail: true });
+    await expect(failing.resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: null }))
+      .rejects.toBeInstanceOf(LinearActorLookupError);
+  });
+
+  it("throws when the organization directory is unavailable", async () => {
+    const { resolver, directory } = setup();
+    vi.mocked(directory.memberForEmail).mockRejectedValueOnce(new Error("connection terminated"));
+    await expect(resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: "nima@example.com" }))
+      .rejects.toBeInstanceOf(LinearActorLookupError);
   });
 });
 
