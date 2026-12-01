@@ -1,4 +1,4 @@
-import { BotSetupQuestionSchema, BotDraftProposalSchema, BotConnectionRequestedSchema, ChatRunContextSchema } from "@matrix-os/contracts";
+import { BotSetupQuestionSchema, BotProposalActivitySchema, BotConnectionRequestedSchema, ChatRunContextSchema } from "@matrix-os/contracts";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "@matrix-os/contracts";
 import { PlaintextToolPreviewSchema } from "./plaintext-tool-preview.js";
 import {
@@ -27,7 +27,7 @@ import { SealedAssistantCredentialSchema } from "./assistant-credential-crypto.j
 const SafeProviderRefSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
 
 export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
-  BotDraftProposalSchema.extend({ type: z.literal("bot.draft.proposed") }).strict(),
+  BotProposalActivitySchema.extend({ type: z.literal("bot.draft.proposed") }).strict(),
   BotSetupQuestionSchema.extend({ type: z.literal("bot.setup.question") }).strict(),
   BotConnectionRequestedSchema.extend({ type: z.literal("bot.connection.requested") }).strict(),
   z.object({

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { SLACK_RULE_PILOT_LIMITS, CanonicalChatMessageSchema } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../bots/database.js";
-import { jsonb } from "../chat/records.js";
+import { jsonb, toOutbox } from "../chat/records.js";
 import type { SlackRule, SlackRuleTarget } from "./rules.js";
 /** Callers hold the exact private Chat lock and own the surrounding transaction. */
 export async function appendSlackRuleChatNotice(tx: Transaction<OwnerBotDatabase>, target: SlackRuleTarget, text: string, at: string) {
@@ -10,8 +10,10 @@ export async function appendSlackRuleChatNotice(tx: Transaction<OwnerBotDatabase
     const message = CanonicalChatMessageSchema.parse({ id: `msg_${randomUUID().replaceAll("-", "")}`, chatId: target.chatId, seq: Number(latest?.seq ?? 0) + 1, role: "system", state: "committed", purpose: "system", parts: [{ type: "text", text }], createdAt: at });
     await tx.insertInto("chat_messages").values({ id: message.id, chat_id: target.chatId, seq: message.seq, role: "system", purpose: "system", state: "committed", actor_id: null, run_id: null, turn_id: null, parts: jsonb(message.parts), byte_count: Buffer.byteLength(text), search_text: text, created_at: at }).execute();
     const changed = await tx.updateTable("chats").set({ revision: sql<number> `revision+1`, message_count: sql<number> `message_count+1`, last_message_preview: text.slice(0, 280), activity_at: at, updated_at: at }).where("id", "=", target.chatId).returning("revision").executeTakeFirstOrThrow();
-    await tx.insertInto("chat_outbox").values({ owner_type: "personal", owner_id: target.ownerId, chat_id: target.chatId, revision: Number(changed.revision), event_type: "chat.updated", payload: jsonb({ messageId: message.id, seq: message.seq }), created_at: at }).execute();
-    return { message, revision: Number(changed.revision) };
+    const outbox = await tx.insertInto("chat_outbox").values({ owner_type: "personal", owner_id: target.ownerId,
+        chat_id: target.chatId, revision: Number(changed.revision), event_type: "chat.updated",
+        payload: jsonb({ messageId: message.id, seq: message.seq }), created_at: at }).returningAll().executeTakeFirstOrThrow();
+    return { message, revision: Number(changed.revision), event: toOutbox(outbox) };
 }
 
 /** The receipt and policy revision share one transaction. No Run or Slack effect. */

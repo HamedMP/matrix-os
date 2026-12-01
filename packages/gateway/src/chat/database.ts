@@ -231,6 +231,7 @@ export interface ChatRunEventsTable {
   run_id: string;
   run_seq: Generated<number | null>;
   event: JsonValue;
+  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -692,7 +693,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
+    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
   `.execute(db);
   await sql`
     WITH existing_max AS (

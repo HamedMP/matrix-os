@@ -117,6 +117,7 @@ import type { NativeProviderProfileGuard } from '../ai-providers/native-provider
 import type { createCompanyBotRuntime } from "./company-bot-runtime.js";
 import type { OwnedInferenceAnalytics } from '../bots/inference-analytics.js';
 import { createBotInferenceComposition } from './bot-inference-composition.js';
+import { createSlackPilotReviewDecision } from "../slack/pilot-review-decision.js";
 import { closeOwnedInferenceAnalytics, createBotConnectionReconciler, createBotServicesCloser, startBotInteractionSweeper } from './bot-services-close.js';
 
 /** Passes before the first run is admitted; any rest is finished in the background. */
@@ -369,6 +370,9 @@ export async function startBots(options: {
       pilotReviewRules = await createSlackPilotReviewRules({
         db, ownerId: devTarget.ownerId, runtimeId: devTarget.machineId, repository: githubReview,
         discoverEnrollment: createDevPilotEnrollmentReader(enrolledPlatform), isActiveManagedAgent, now,
+        async readReviewPolicy(agentId) {
+          return (await options.agents.get({ type: "personal", ownerId: devTarget.ownerId }, agentId))?.slackReviewPolicy;
+        },
       });
     } catch (error: unknown) {
       console.warn("[slack-pilot-review] rule storage unavailable:", error instanceof Error ? error.name : "UnknownError");
@@ -528,7 +532,19 @@ export async function startBots(options: {
         const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
         return Boolean(bot?.recipeRef && !bot.archived);
       };
-      const routed = devTarget ? slackAgentRoutes?.worker : createSlackWorkspaceRouteResolver({
+      const funded = options.qualifiedFundedConfig;
+      const decidePilotReview = devTarget && slackAgentRoutes && options.fundedCredentialProvider
+        && funded?.identity.ownerId === options.runtimeOwnerId && funded.identity.machineId === platform.machineId
+        && funded.identity.runtimeSlot === platform.runtimeSlot
+        ? createSlackPilotReviewDecision({ homePath: options.homePath, relayBaseUrl: funded.relayBaseUrl,
+          fundedCredentialProvider: options.fundedCredentialProvider, fundedAdmission: options.fundedAdmission })
+        : undefined;
+      const routed = devTarget
+        ? slackAgentRoutes && { ...slackAgentRoutes.worker, decidePilotReview,
+          publishChatNotice: (event: import("../chat/records.js").ChatOutboxEvent) =>
+            options.repository.publishCommittedExternalOutbox({ type: "personal", ownerId: devTarget.ownerId }, event),
+        }
+        : createSlackWorkspaceRouteResolver({
         ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, transact,
         verifyChannel: slackClient.verifyWorkspaceChannel,
         async isActiveManagedAgent(ownerId, agentId) {

@@ -36,6 +36,8 @@ export function slackDevOAuthCompletionPath(handle: string): string {
   return `/vm/${SlackDevHandleSchema.parse(handle)}${SLACK_OAUTH_COMPLETION_PATH}`;
 }
 
+export const SLACK_REVIEW_NOTICE_HEADER = "Slack PR review:\n";
+
 const Timestamp = z.string().regex(/^\d{1,16}\.\d{1,8}$/);
 /** Deep link for validated Slack workspace, channel and message identities. */
 export function slackMessageUrl({ teamId, channelId, ts, threadTs }: {

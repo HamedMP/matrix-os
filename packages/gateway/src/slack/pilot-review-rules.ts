@@ -14,6 +14,7 @@ import { toSafeInteger, type BotExecutor } from "../bots/repositories/shared.js"
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
 import { privateBotSourceChat } from "../chat/private-routine-authority.js";
+import { slackReviewPolicyIdentity } from "./pilot-review-policy-authority.js";
 
 export const SLACK_PILOT_REVIEW_GRANT_PREFIX = "rgr_7ec000000000";
 const DISCOVERY_TIMEOUT_MS = 7_500;
@@ -27,6 +28,9 @@ type ReviewTarget = {
 };
 export type SlackPilotReviewRule = PilotSource & ReviewTarget & {
   runtimeId: string; routeId: string; revision: number; enabled: boolean; enabledAfter: string;
+  policyIdentity?: string;
+  /** Enriched from owner settings during resolution; the watch document stores only its identity. */
+  reviewPolicy?: string | null;
 };
 type RuleView = { rule?: SlackPilotReviewRule; eligible: boolean; authority?: string };
 type SetPilotRule = { ownerId: string; agentId: string; enabled: boolean; baseRevision: number; expectedAuthority?: string };
@@ -43,15 +47,17 @@ async function bootstrap(db: Kysely<OwnerBotDatabase>) {
       PRIMARY KEY (owner_id, runtime_id, agent_id),
       FOREIGN KEY (owner_id, agent_id, chat_id) REFERENCES bot_chat_bindings(owner_id, bot_id, chat_id) ON DELETE CASCADE
     )`.execute(tx);
-    await sql`CREATE UNIQUE INDEX IF NOT EXISTS slack_pilot_review_active_owner_runtime
-      ON slack_pilot_review_rules (owner_id, runtime_id) WHERE enabled`.execute(tx);
+    await sql`ALTER TABLE slack_pilot_review_rules ADD COLUMN IF NOT EXISTS contextual_enabled BOOLEAN NOT NULL DEFAULT FALSE`.execute(tx);
+    // Earlier Gateways select enabled rows and cannot interpret a saved contextual policy.
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS slack_pilot_review_effective_owner_runtime
+      ON slack_pilot_review_rules (owner_id, runtime_id) WHERE enabled OR contextual_enabled`.execute(tx);
   });
 }
 
 async function readRule(db: QueryExecutorProvider, ownerId: string, runtimeId: string, agentId?: string, lock = false) {
   const row = (await sql<{ document: SlackPilotReviewRule }>`
     SELECT document FROM slack_pilot_review_rules
-    WHERE owner_id=${ownerId} AND runtime_id=${runtimeId} AND ${agentId === undefined ? sql`enabled` : sql`agent_id=${agentId}`}
+    WHERE owner_id=${ownerId} AND runtime_id=${runtimeId} AND ${agentId === undefined ? sql`(enabled OR contextual_enabled)` : sql`agent_id=${agentId}`}
     ${lock ? sql`FOR SHARE` : sql``}`.execute(db)).rows[0];
   return row?.document;
 }
@@ -83,7 +89,9 @@ export async function pilotReviewPublicationCurrent(executor: QueryExecutorProvi
   const target = await reviewerTarget(db, rule.ownerId, rule.agentId);
   if (!target || target.chatId !== rule.chatId || target.bindingCreatedAt !== rule.bindingCreatedAt
     || !isDeepStrictEqual(target.github, rule.github) || !await pilotPrivate(db, rule.ownerId, rule)) return false;
-  return isDeepStrictEqual(await readRule(db, rule.ownerId, rule.runtimeId, rule.agentId, true), rule);
+  const stored = { ...rule };
+  delete stored.reviewPolicy;
+  return isDeepStrictEqual(await readRule(db, rule.ownerId, rule.runtimeId, rule.agentId, true), stored);
 }
 
 function sourceMatches(rule: SlackPilotReviewRule, envelope: SlackThreadContextEnvelope) {
@@ -108,6 +116,7 @@ export async function createSlackPilotReviewRules(options: {
   repository: ReviewRepository;
   discoverEnrollment(signal: AbortSignal): Promise<SlackThreadContextEnrollmentResponse>;
   isActiveManagedAgent(ownerId: string, agentId: string): Promise<boolean>;
+  readReviewPolicy?(agentId: string): Promise<string | null | undefined>;
   now?(): Date;
 }) {
   const { db, ownerId, runtimeId, repository } = options;
@@ -146,11 +155,14 @@ export async function createSlackPilotReviewRules(options: {
     }
   }
   async function persist(tx: BotExecutor, previous: SlackPilotReviewRule | undefined, rule: SlackPilotReviewRule) {
+    const contextualEnabled = rule.enabled && rule.policyIdentity !== undefined;
+    const legacyEnabled = rule.enabled && !contextualEnabled;
     const row = previous ? await sql`UPDATE slack_pilot_review_rules SET
-      chat_id=${rule.chatId}, revision=${rule.revision}, enabled=${rule.enabled}, document=${JSON.stringify(rule)}::jsonb
+      chat_id=${rule.chatId}, revision=${rule.revision}, enabled=${legacyEnabled}, contextual_enabled=${contextualEnabled},
+      document=${JSON.stringify(rule)}::jsonb
       WHERE owner_id=${ownerId} AND runtime_id=${runtimeId} AND agent_id=${rule.agentId} AND revision=${previous.revision} RETURNING route_id`.execute(tx)
-      : await sql`INSERT INTO slack_pilot_review_rules (owner_id,runtime_id,agent_id,chat_id,route_id,revision,enabled,document)
-      VALUES (${ownerId},${runtimeId},${rule.agentId},${rule.chatId},${rule.routeId},${rule.revision},${rule.enabled},${JSON.stringify(rule)}::jsonb)
+      : await sql`INSERT INTO slack_pilot_review_rules (owner_id,runtime_id,agent_id,chat_id,route_id,revision,enabled,contextual_enabled,document)
+      VALUES (${ownerId},${runtimeId},${rule.agentId},${rule.chatId},${rule.routeId},${rule.revision},${legacyEnabled},${contextualEnabled},${JSON.stringify(rule)}::jsonb)
       ON CONFLICT DO NOTHING RETURNING route_id`.execute(tx);
     if (!row.rows.length) throw new BotResourceGrantError("conflict");
     return rule;
@@ -174,7 +186,9 @@ export async function createSlackPilotReviewRules(options: {
     if (previous?.enabled && ruleAuthority(previous, previous) === expected
       && [previous.revision, previous.revision - 1].includes(input.baseRevision)) return previous;
     if ((previous?.revision ?? 0) !== input.baseRevision) throw new BotResourceGrantError("conflict");
+    const policyIdentity = slackReviewPolicyIdentity(await options.readReviewPolicy?.(input.agentId));
     return persist(tx, previous, { ...source, ...target, runtimeId, enabled: true, enabledAfter: now().toISOString(),
+      ...(policyIdentity ? { policyIdentity } : {}),
       routeId: previous?.routeId ?? SLACK_PILOT_REVIEW_GRANT_PREFIX + randomBytes(10).toString("hex"),
       revision: input.baseRevision + 1 });
   }
@@ -216,11 +230,14 @@ export async function createSlackPilotReviewRules(options: {
       if (!rule || rule.github.repositoryId !== repository.repositoryId || rule.github.fullName !== repository.fullName
         || !sourceMatches(rule, envelope) || !await options.isActiveManagedAgent(ownerId, rule.agentId)
         || !await pilotReviewPublicationCurrent(executor, rule)) return null;
-      return rule;
+      const reviewPolicy = await options.readReviewPolicy?.(rule.agentId);
+      if (slackReviewPolicyIdentity(reviewPolicy) !== rule.policyIdentity) return null;
+      return reviewPolicy === undefined ? rule : { ...rule, reviewPolicy };
     },
     async current(rule: SlackPilotReviewRule, executor?: QueryExecutorProvider) {
       if (rule.ownerId !== ownerId || rule.runtimeId !== runtimeId || rule.github.repositoryId !== repository.repositoryId
         || rule.github.fullName !== repository.fullName || !await options.isActiveManagedAgent(ownerId, rule.agentId)) return false;
+      if (slackReviewPolicyIdentity(await options.readReviewPolicy?.(rule.agentId)) !== rule.policyIdentity) return false;
       return executor ? pilotReviewPublicationCurrent(executor, rule)
         : db.transaction().execute(tx => pilotReviewPublicationCurrent(tx, rule));
     },

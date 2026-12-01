@@ -157,7 +157,7 @@ export class ChatDetailRepository {
       messages: selectedMessageRows.map(toMessage),
       turns: turnRows.map(toTurn),
       runs: runRows.map(toRun),
-      activities: toActivities(boundedActivityRows),
+      activities: toActivities(boundedActivityRows, record),
       queuedTurns: queuedTurnRows.map(toQueuedTurn),
       terminalSessionIds: terminalBindings.reverse().map((binding) => binding.session_id),
       ...(hasOlder && selectedMessageRows[0]

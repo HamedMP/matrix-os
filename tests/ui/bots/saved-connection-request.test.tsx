@@ -101,3 +101,32 @@ it("does not let a result from an earlier Chat survive a Chat switch", async () 
   expect(screen.queryByRole("button", { name: /connect gmail/i })).toBeNull();
   expect(f.open).not.toHaveBeenCalled();
 });
+
+it.each([false, true])("shows the exact Slack review policy and waits for owner Save (already saved: %s)", async alreadySaved => {
+  const f = fixture();
+  const detail = await f.fetchDetail();
+  const activity = detail.activities[0];
+  if (activity?.type !== "bot.connection.requested") throw new Error("Expected the direct Chat fixture activity");
+  const { id, chatId, runId, occurredAt, sessionId, baseDraftRevision, proposalId } = activity;
+  const slackReviewPolicy = "Review follow-ups in the linked Slack thread and answer in this Chat.";
+  detail.activities = [{ id, chatId, runId, occurredAt, type: "bot.draft.proposed",
+    sessionId, baseDraftRevision, proposalId, patch: { slackReviewPolicy } }];
+  const client = {
+    ...f.props.client,
+    bots: { ...f.props.client.bots, directBot: vi.fn(async () => saved.id) },
+  } as ChatAgentClient;
+  if (alreadySaved) {
+    const current = { ...saved, slackReviewPolicy };
+    f.list.mockResolvedValue({ enabled: true, agents: [current] });
+  }
+  const updated = { ...saved, revision: saved.revision + 1, slackReviewPolicy };
+  f.update.mockResolvedValue(updated);
+  render(<BotChatPanel {...f.props} client={client} connectionRunId={undefined} settingsRunId={f.runId}>
+    <BotRunMessageBody runIds={[f.runId]}/>
+  </BotChatPanel>);
+  const save = await screen.findByRole("button", { name: "Save changes" });
+  expect(screen.getByText(slackReviewPolicy)).toBeTruthy();
+  expect(f.update).not.toHaveBeenCalled();
+  fireEvent.click(save);
+  await waitFor(() => expect(f.update).toHaveBeenCalledExactlyOnceWith(saved.id, { baseRevision: saved.revision, slackReviewPolicy }));
+});

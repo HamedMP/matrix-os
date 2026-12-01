@@ -1,5 +1,5 @@
 import { ROUTED_REVIEW_INSTRUCTION, ROUTED_SUMMARY_INSTRUCTION, WORKSPACE_SUMMARY_INSTRUCTION } from "../bots/slack-summary-run.js";
-import { createRoutedSlackJobs, reviewCitesPatch, routedReference, reviewedPatchResult, SLACK_REVIEW_PREPARE_TIMEOUT_MS, type RoutedJob, type RoutedSlackDependencies } from "./agent-route-jobs.js";
+import { createRoutedSlackJobs, reviewCitesPatch, routedReference, reviewedPatchResult, SLACK_REVIEW_DECISION_TIMEOUT_MS, SLACK_REVIEW_PREPARE_TIMEOUT_MS, type RoutedJob, type RoutedSlackDependencies } from "./agent-route-jobs.js";
 import { RoutedPatchUnavailable } from "./review-patch.js";
 import { RULE_SUMMARY_INSTRUCTION, parseRulePolicy, currentRulePolicy, receiveRuleJob } from "./rule-jobs.js";
 import { lockSlackRuleChat, type SlackRule } from "./rules.js";
@@ -54,6 +54,7 @@ interface Job {
   inference_at: Date | string | null;
   policy: unknown; sources: unknown;
   routed: ColumnType<RoutedJob["routed"], undefined, never>;
+  review_decision: ColumnType<RoutedJob["review_decision"], undefined, never>;
   review_patch: ColumnType<RoutedJob["review_patch"], undefined, never>;
   review_batch_plan: ColumnType<NonNullable<RoutedJob["review_batch_plan"]> | null, undefined, never>;
 }
@@ -115,6 +116,7 @@ export async function createSlackMentionSummaries(options: {
     await sql `CREATE INDEX IF NOT EXISTS slack_summary_owner_pending ON slack_mention_summary_jobs(owner_id,state,next_at)`.execute(trx);
     await sql`ALTER TABLE slack_mention_summary_jobs ADD COLUMN IF NOT EXISTS routed JSONB, ADD COLUMN IF NOT EXISTS review_patch JSONB,
       ADD COLUMN IF NOT EXISTS review_batch_plan JSONB,
+      ADD COLUMN IF NOT EXISTS review_decision JSONB, ADD COLUMN IF NOT EXISTS review_decision_started_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS review_started_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS routed_failure TEXT`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_review_patch_batches(
       job_id TEXT NOT NULL REFERENCES slack_mention_summary_jobs(id) ON DELETE CASCADE,
@@ -212,7 +214,8 @@ export async function createSlackMentionSummaries(options: {
         .orderBy("created_at").limit(1).forUpdate().skipLocked().executeTakeFirst();
       if (!candidate)
         return undefined;
-      const leaseMs = candidate.routed?.kind === "review" ? SLACK_REVIEW_PREPARE_TIMEOUT_MS + 30_000 : 30_000;
+      const contextualTimeout = candidate.routed?.pilotReview?.rule.reviewPolicy ? SLACK_REVIEW_DECISION_TIMEOUT_MS : 0;
+      const leaseMs = 30_000 + (candidate.routed?.kind === "review" ? SLACK_REVIEW_PREPARE_TIMEOUT_MS + contextualTimeout : 0);
       return trx.updateTable("slack_mention_summary_jobs").set({ state: "processing", attempts: candidate.attempts + 1, lease: randomUUID(), lease_until: new Date(now().getTime() + leaseMs) })
         .where("id", "=", candidate.id).returningAll().executeTakeFirst();
     });
@@ -221,7 +224,7 @@ export async function createSlackMentionSummaries(options: {
     try {
       if (!await currentJob(row)) throw new SummaryDenied();
       if (row.routed?.kind === "review" && !row.review_patch && !row.review_batch_plan) {
-        try { await routeJobs.prepare(row); }
+        try { if (!await routeJobs.prepare(row)) return; }
         catch (error) {
           console.warn("[slack-agent-review] Patch unavailable:", error instanceof Error ? error.name : "UnknownError");
           const reason = error instanceof RoutedPatchUnavailable && error.reason === "provider_file_coverage"
@@ -231,6 +234,7 @@ export async function createSlackMentionSummaries(options: {
               WHERE id=${row.id} AND lease=${row.lease} AND review_patch IS NULL AND review_batch_plan IS NULL RETURNING id`.execute(tx);
             if (failed.rows.length) await sql`DELETE FROM slack_review_patch_batches WHERE job_id=${row.id}`.execute(tx);
           });
+          if (await currentJob(row) && await routeJobs.reportUnavailable(row)) return;
           throw new SummaryDenied();
         }
       }

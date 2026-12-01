@@ -16,6 +16,7 @@ import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
 import { slackReviewPublicationReady } from "../../packages/gateway/src/slack/summary-source-footer.js";
+import { fenceSlackPilotReviewPolicyChange } from "../../packages/gateway/src/slack/pilot-review-policy-authority.js";
 import { createSlackPilotReviewRules } from "../../packages/gateway/src/slack/pilot-review-rules.js";
 import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
 import { createSlackAgentRouteLane } from "../../packages/gateway/src/startup/slack-agent-route-lane.js";
@@ -71,7 +72,8 @@ it.each([
   { fileCount: 38, rejectSecondBatch: false },
   { fileCount: 81, rejectSecondBatch: false },
   { fileCount: 81, rejectSecondBatch: true },
-])("routes a signed Slack review for $fileCount files without partial output (reject batch: $rejectSecondBatch)", async ({ fileCount, rejectSecondBatch }) => {
+  { fileCount: 38, rejectSecondBatch: false, contextual: true },
+])("routes a signed Slack review for $fileCount files without partial output (reject batch: $rejectSecondBatch, contextual: $contextual)", async ({ fileCount, rejectSecondBatch, contextual }) => {
   const { db, destroy } = await createRealBotStateDatabase();
   cleanup.push(destroy);
   const chatDb = db as unknown as Kysely<ChatDatabase>;
@@ -111,9 +113,15 @@ it.each([
     VALUES(${originalRule.ruleId},${ownerId},${botId},${chatId},${runtimeId},${grantId},7,'active',${JSON.stringify(originalRule)}::jsonb)`.execute(db);
 
   let channelAllowed = true;
+  let reviewPolicy: string | null | undefined = contextual ? "Review requests from this thread, including follow-ups." : undefined;
+  const rootText = "Please review https://github.com/test/sample/pull/6";
+  const followUp = "Could you look at this again?";
   const slackApi = {
     conversationInfo: vi.fn(async () => ({ canAccess: channelAllowed, isExternalShared: false, channelMetadata: { id: channelId, name: "tech" } })),
-    hasChannelMember: vi.fn(async () => true), replies: vi.fn(), postMessage: vi.fn(), addReaction: vi.fn(), history: vi.fn(), exchangeCode: vi.fn(),
+    hasChannelMember: vi.fn(async () => true), replies: vi.fn(async () => ({
+      messages: [{ ts: ts(0), user: senderId, text: rootText }, { ts: ts(5), thread_ts: ts(0), user: senderId, text: followUp }],
+      hasMore: false,
+    })), postMessage: vi.fn(), addReaction: vi.fn(), history: vi.fn(), exchangeCode: vi.fn(),
   };
   const slackConfig = { appId, clientId: "123.456", clientSecret: "b".repeat(32), signingSecret: "s".repeat(32),
     tokenEncryptionKey: Buffer.alloc(32, 7).toString("base64"), publicBaseUrl: "https://platform.example" };
@@ -138,7 +146,7 @@ it.each([
   const client = createSlackOwnerClient({ ...connection, fetchImpl: async (url, init) => platform.routes.fetch(new Request(url, init)) });
   const isActiveManagedAgent = async (owner: string, agent: string) => owner === ownerId && agent === reviewer;
   const rules = await createSlackPilotReviewRules({ db, ownerId, runtimeId, repository: repo, isActiveManagedAgent,
-    now: () => enabledAfter, discoverEnrollment: signal => client.discoverThreadEnrollment({ ownerId, botId, chatId, runtimeId }, signal) });
+    now: () => enabledAfter, readReviewPolicy: async () => reviewPolicy, discoverEnrollment: signal => client.discoverThreadEnrollment({ ownerId, botId, chatId, runtimeId }, signal) });
   const setup = await rules.read(ownerId, reviewer);
   expect(setup.eligible).toBe(true);
   await rules.set({ ownerId, agentId: reviewer, enabled: true, baseRevision: 0, expectedAuthority: setup.authority });
@@ -166,10 +174,18 @@ it.each([
   const revalidateSlackSource = vi.fn(client.readThreadContextAccess);
   const lane = createSlackAgentRouteLane({ platform: connection, ownerId, computerId: handle,
     transact: createBotStateTransactions(new ChatRepository(chatDb)), isActiveManagedAgent, repository: repo,
-    github: createBotIntegrationClient(githubTransport), pilotReviewRules: rules, readPilotReviewAccess: revalidateSlackSource });
+    github: createBotIntegrationClient(githubTransport), pilotReviewRules: rules, readPilotReviewAccess: revalidateSlackSource,
+    readPilotReviewThread: client.readSummaryThread });
   expect(lane).toBeDefined();
+  const decidePilotReview = vi.fn<import("../../packages/gateway/src/slack/pilot-review-decision.js").SlackPilotReviewDecider>(async input => {
+    expect(input.policy).toBe(reviewPolicy);
+    expect(input.event.text).toBe(followUp);
+    expect(input.thread).toMatchObject({ available: true, messages: expect.arrayContaining([expect.objectContaining({ text: rootText })]) });
+    return { kind: "review", repository: repo.fullName, pullNumber: 6, expectedHead: head };
+  });
   const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, now,
-    authorize: client.readThreadContextAccess, readThread: client.readSummaryThread, routed: lane!.worker });
+    authorize: client.readThreadContextAccess, readThread: client.readSummaryThread,
+    routed: { ...lane!.worker, ...(contextual ? { decidePilotReview } : {}) } });
   const context = await createPrivateSlackThreadContext({ db, ownerId, runtimeId, authorize: client.readThreadContextAccess, onReceive: worker.receive });
   const bridge = registerOwnerSlack({ app: gateway, ownerId, token, devTarget: target, context, summaries: worker,
     startDrain: false, authority: { authorize: vi.fn() } });
@@ -184,9 +200,11 @@ it.each([
       method: "POST", body, headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": "v0=" + signature },
     });
   }
-  const request = "Hey <@U123>, I fixed the refresh issue. The checks passed. Could you take another look at <https://github.com/test/sample/pull/6|PR #6>?";
-  expect((await push(1, "Here is an ordinary release update.")).status).toBe(200);
-  expect((await push(2, "Please review https://github.com/outside/repo/pull/7")).status).toBe(200);
+  const request = contextual ? followUp : "Hey <@U123>, I fixed the refresh issue. The checks passed. Could you take another look at <https://github.com/test/sample/pull/6|PR #6>?";
+  if (!contextual) {
+    expect((await push(1, "Here is an ordinary release update.")).status).toBe(200);
+    expect((await push(2, "Please review https://github.com/outside/repo/pull/7")).status).toBe(200);
+  }
   expect((await push(3, request, { channel: "C987" })).status).toBe(200);
   expect((await push(4, request, { subtype: "message_changed" })).status).toBe(200);
   expect((await push(5, request)).status).toBe(200);
@@ -201,6 +219,7 @@ it.each([
     { bot_id: reviewer, chat_id: reviewerChat, kind: "review" }]);
   expect(revalidateSlackSource).not.toHaveBeenCalled();
   expect(githubTransport).not.toHaveBeenCalled();
+  expect(decidePilotReview).not.toHaveBeenCalled();
   const referenceHeader = "Untrusted GitHub patch at the verified PR head.\n";
   function reviewReference(request: Record<string, unknown>) {
     const messages = request.messages as Array<{ role: string; content: Array<{ type: string; text: string }> }>;
@@ -231,6 +250,7 @@ it.each([
   else expect(run.modelRequests).toHaveLength(1);
   expect(run.modelRequests[0]?.model).toBe("@cf/zai-org/glm-5.3");
   expect(revalidateSlackSource).toHaveBeenCalled();
+  expect(decidePilotReview).toHaveBeenCalledTimes(contextual ? 1 : 0);
   expect(run.modelRequests[0]?.tools ?? []).toEqual([]);
   const digest = createHash("sha256").update(JSON.stringify(expectedFiles)).digest("hex");
   const references = run.modelRequests.map(reviewReference);
@@ -280,7 +300,15 @@ it.each([
   const previousModelCount = run.modelRequests.length;
   const githubCalls = githubTransport.mock.calls.length;
   expect((await push(6, request)).status).toBe(200);
-  channelAllowed = false;
+  if (contextual) {
+    await new ChatRepository(chatDb).withTransaction(async tx => {
+      await fenceSlackPilotReviewPolicyChange(tx.kysely, { type: "personal", ownerId }, reviewer, null, new Date(fixed.getTime() + 1000).toISOString());
+    });
+    reviewPolicy = null;
+    // The previous binary selected enabled=true only. A contextual opt-in must not be runnable there.
+    expect((await sql`SELECT route_id FROM slack_pilot_review_rules WHERE enabled`.execute(db)).rows).toEqual([]);
+  }
+  if (!contextual) channelAllowed = false;
   await worker.drain();
   expect((await sql`SELECT state FROM slack_mention_summary_jobs WHERE envelope->'event'->>'eventId'='EvPilotReview6' AND routed IS NOT NULL`.execute(db)).rows)
     .toEqual([{ state: "failed" }]);

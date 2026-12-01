@@ -1,4 +1,4 @@
-import { ChatBotCreationWireVersionSchema, projectChatBotCreationResponse } from "@matrix-os/contracts";
+import { acceptsBotSlackReviewPolicy, ChatBotCreationWireVersionSchema, projectChatBotCreationResponse } from "@matrix-os/contracts";
 import { ownerHttpInputProvenance } from "./owner-http-input.js";
 import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
@@ -326,8 +326,9 @@ function handleError(c: Context, error: unknown) {
 }
 
 function chatJson(context: Context, value: object, status: 200 | 201 | 202 = 200) {
+  context.header("Vary", "Accept", { append: true });
   return context.json(projectChatReadStateResponse(projectChatRecipeSources(projectChatImportSource(projectChatBotCreationResponse(value,
-    ChatBotCreationWireVersionSchema.parse(context.req.query("botCreationVersion"))),
+    ChatBotCreationWireVersionSchema.parse(context.req.query("botCreationVersion")), acceptsBotSlackReviewPolicy(context.req.header("Accept"))),
     ChatImportSourceVersionSchema.parse(context.req.query("importSourceVersion")))),
     ChatReadStateWireVersionSchema.parse(context.req.query("readStateVersion"))), status);
 }

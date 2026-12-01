@@ -67,7 +67,7 @@ export function useSavedBotProposal(client: ChatAgentClient | undefined, chatId:
   return { proposal, error: Boolean(runId && error), retry: () => retry(value => value + 1) };
 }
 
-const labels = { name: "Name", description: "Description", instructions: "Instructions" } as const;
+const labels = { name: "Name", description: "Description", instructions: "Instructions", slackReviewPolicy: "Slack review policy" } as const;
 
 export function BotSettingsProposal({ proposal, agent, save }: { proposal: SavedBotProposal; agent: ChatAgent; save(): Promise<void> }) {
   const [pending, setPending] = useState(false);
@@ -75,13 +75,17 @@ export function BotSettingsProposal({ proposal, agent, save }: { proposal: Saved
   const [error, setError] = useState("");
   if (proposal.agentId !== agent.id || agent.archived) return null;
   const matches = (Object.keys(proposal.patch) as (keyof BotSavedSettingsPatch)[]).every(key => agent[key] === proposal.patch[key]);
+  const savesSlackPolicy = proposal.patch.slackReviewPolicy !== undefined;
   if (saved || agent.revision > proposal.revision && matches) return <p role="status" className="text-sm">Agent settings match this suggestion.</p>;
   if (agent.revision !== proposal.revision) return <p role="status" className="text-sm">Agent settings have changed since this suggestion.</p>;
   return <section aria-label="Suggested Agent changes" className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
     <p className="font-medium">Suggested changes</p>
     <dl className="grid gap-2">{(Object.keys(proposal.patch) as (keyof BotSavedSettingsPatch)[]).map(key =>
-      <div key={key}><dt className="font-medium">{labels[key]}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{proposal.patch[key] || "(empty)"}</dd></div>)}</dl>
-    <Button size="sm" className="justify-self-start" disabled={pending || matches} onClick={async () => {
+      <div key={key}><dt className="font-medium">{labels[key]}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {key === "slackReviewPolicy" && proposal.patch[key] === null ? "Paused" : proposal.patch[key] || "(empty)"}
+      </dd></div>)}</dl>
+    {proposal.patch.slackReviewPolicy ? <p>When Slack review is enabled, this Agent can review automatically using Slack threads and repositories you authorized.</p> : null}
+    <Button size="sm" className="justify-self-start" disabled={pending || (matches && !savesSlackPolicy)} onClick={async () => {
       if (pending) return;
       setPending(true); setError("");
       try { await save(); setSaved(true); }

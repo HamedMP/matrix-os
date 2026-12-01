@@ -215,3 +215,22 @@ it("identifies the workspace for Save and keeps IDs out of the saved notice in e
     else expect(JSON.stringify(notice)).not.toContain("T98765432");
   }
 });
+
+it("shows a linked automatic PR review question in Web and Electron", () => {
+  const question = "Which PR should I review?";
+  const sourceUrl = "https://app.slack.com/client/T123/C456/thread/C456-1795000000.000001/1795000001.000001";
+  const text = `Slack PR review:\n${question}\n\n[View Slack message](${sourceUrl})`;
+  renderSystemNotice(text);
+  expect(screen.getByText(question)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "View Slack message" }).getAttribute("href")).toBe(sourceUrl);
+  expect(canonicalChatPresentation(noticeDetail(text)).find(view => view.id === "msg_slack_receipt")?.final)
+    .toMatchObject({ kind: "notice", tone: "neutral", label: "Slack PR review",
+      markdown: `${question}\n\n[View Slack message](${sourceUrl})` });
+});
+
+it("does not link a Slack PR review notice to an unrelated origin", () => {
+  const text = "Slack PR review:\nWhich PR should I review?\n\n[View Slack message](https://example.org/)";
+  renderSystemNotice(text);
+  expect(screen.queryByRole("link", { name: "View Slack message" })).toBeNull();
+  expect(canonicalChatPresentation(noticeDetail(text))).not.toContainEqual(expect.objectContaining({ id: "msg_slack_receipt" }));
+});

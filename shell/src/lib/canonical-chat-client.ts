@@ -5,7 +5,7 @@ import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
-import { botRoutineOriginReadAccept, chatBotCreationVersionUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { BOT_SLACK_REVIEW_POLICY_ACCEPT, botRoutineOriginReadAccept, botSlackReviewPolicyAgentAccept, chatBotCreationVersionUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalChatQueueAdmissionResponseSchema, CanonicalChatQueueCancellationResponseSchema,
   CanonicalQueueChatTurnRequestSchema, CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatQueuedTurnIdSchema,
@@ -225,10 +225,10 @@ export function createCanonicalShellChatClient(options: {
   const client: CanonicalShellChatClient = {
     browserPermissions: createBrowserPermissionClient((path, method, body) => request(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
-      const accept = botRoutineOriginReadAccept(path, method);
+      const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);
       return request(path, { method,
-        ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-        ...(accept ? { headers: { Accept: accept } } : {}),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(accept ? { Accept: accept } : {}) },
       }, requestOptions);
     }, {
       create: input => client.create(input),
@@ -293,7 +293,8 @@ export function createCanonicalShellChatClient(options: {
       const query = new URLSearchParams({ limit: "200" });
       if (cursor !== undefined) query.set("cursor", CanonicalChatApiCursorSchema.parse(cursor));
       const path = `/api/chats/${encodeURIComponent(id)}?${query}`;
-      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(includeSetupProposals ? chatBotCreationVersionUrl(path) : path, true)));
+      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(includeSetupProposals ? chatBotCreationVersionUrl(path) : path, true),
+        includeSetupProposals ? { headers: { Accept: BOT_SLACK_REVIEW_POLICY_ACCEPT } } : undefined));
     },
     async updateReadState(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);

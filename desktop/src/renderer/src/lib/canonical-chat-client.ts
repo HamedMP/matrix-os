@@ -5,7 +5,7 @@ import { postWithProviderCatalogRecovery } from "../features/chat/provider-catal
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, type ChatAgentClient } from "@matrix-os/ui";
 import { CanonicalSubmitChatInputRequestSchema, CanonicalChatInputSubmissionResponseSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
-import { botRoutineOriginReadAccept, chatBotCreationVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { BOT_SLACK_REVIEW_POLICY_ACCEPT, botRoutineOriginReadAccept, botSlackReviewPolicyAgentAccept, chatBotCreationVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -253,12 +253,12 @@ export function createCanonicalChatClient(
   const client: CanonicalChatClient = {
     browserPermissions: createBrowserPermissionClient((path, method, body) => method === "GET" ? transport.get(path) : transport.delete(path, body)),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
-      const accept = botRoutineOriginReadAccept(path, method);
-      if (accept) return transport.get(path, { ...requestOptions, headers: { Accept: accept } });
+      const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);
+      const options = accept ? { ...requestOptions, headers: { Accept: accept } } : requestOptions;
       if (method === "DELETE") return body === undefined ? transport.delete(path) : transport.delete(path, body);
-      return method === "GET" ? requestOptions ? transport.get(path, requestOptions) : transport.get(path)
-        : method === "POST" ? requestOptions ? transport.post(path, body, requestOptions) : transport.post(path, body)
-          : transport.patch(path, body);
+      return method === "GET" ? options ? transport.get(path, options) : transport.get(path)
+        : method === "POST" ? options ? transport.post(path, body, options) : transport.post(path, body)
+          : options ? transport.patch(path, body, options) : transport.patch(path, body);
     }, {
       create: input => client.create(input),
       detail: id => client.getDetail(id, { limit: 200 }, true),
@@ -411,7 +411,8 @@ export function createCanonicalChatClient(
       const parsedChatId = CanonicalChatIdSchema.parse(chatId);
       const parsed = CanonicalChatDetailInputSchema.parse(input);
       const path = withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, { limit: parsed.limit, cursor: parsed.cursor });
-      const response = await api.get(chatMessageVersionUrl(includeSetupProposals ? chatBotCreationVersionUrl(path) : path, true));
+      const responsePath = chatMessageVersionUrl(includeSetupProposals ? chatBotCreationVersionUrl(path) : path, true);
+      const response = includeSetupProposals ? await api.get(responsePath, { headers: { Accept: BOT_SLACK_REVIEW_POLICY_ACCEPT } }) : await api.get(responsePath);
       return CanonicalChatDetailResponseSchema.parse(response);
     },
 

@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import { sql, type Kysely, type QueryExecutorProvider } from "kysely";
-import { RoutedSlackEventSchema, SlackThreadContextEnvelopeSchema, type RoutedSlackEvent, type SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
+import { RoutedSlackEventSchema, SLACK_REVIEW_NOTICE_HEADER, SlackThreadContextEnvelopeSchema, slackMessageUrl, type SlackPrivateThreadContextResponse, type RoutedSlackEvent, type SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotIntegrationClient } from "../bots/integration-client.js";
+import type { ChatOutboxEvent } from "../chat/records.js";
 import { matchesSlackRouteSender, type SlackAgentRouteSnapshot, type SlackPilotReviewSnapshot } from "./agent-routes.js";
-import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch, RoutedPatchUnavailable, type ReviewPatch } from "./review-patch.js";
+import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch, RoutedPatchUnavailable, type ReviewPatch, type ReviewRequest } from "./review-patch.js";
+import type { SlackPilotReviewDecider, SlackPilotReviewDecision } from "./pilot-review-decision.js";
+import { appendSlackRuleChatNotice } from "./rule-receipt.js";
+import { lockSlackRuleChat } from "./rules.js";
 import { collectReviewBatches, reviewBatchReference, reviewPatchReference, reviewReferenceHash } from "./review-batches.js";
 
 export interface RoutedSlackDependencies {
@@ -13,14 +17,18 @@ export interface RoutedSlackDependencies {
   current(route: SlackAgentRouteSnapshot, tx?: QueryExecutorProvider): Promise<boolean>;
   verifySource(route: SlackAgentRouteSnapshot, signal: AbortSignal): Promise<boolean>;
   github?: Pick<BotIntegrationClient, "inventory" | "call">;
+  readPilotThread?(route: SlackPilotReviewSnapshot, signal: AbortSignal): Promise<SlackPrivateThreadContextResponse | null>;
+  decidePilotReview?: SlackPilotReviewDecider;
+  publishChatNotice?(event: ChatOutboxEvent): void;
 }
 
 export type SavedReviewBatchPlan = Omit<ReviewPatch, "files"> & { batchPlan: { count: number; fileCount: number; digest: string } };
 export const SLACK_REVIEW_PREPARE_TIMEOUT_MS = 15 * 60_000;
+export const SLACK_REVIEW_DECISION_TIMEOUT_MS = 45_000;
 export type RoutedJob = {
   id: string; owner_id: string; bot_id: string; chat_id: string; envelope: unknown;
   routed: SlackAgentRouteSnapshot | null; review_patch: ReviewPatch | null;
-  review_batch_plan?: SavedReviewBatchPlan | null; lease: string | null
+  review_batch_plan?: SavedReviewBatchPlan | null; review_decision?: SlackPilotReviewDecision | null; lease: string | null
 };
 
 const digest = (key: unknown[]) => createHash("sha256").update(JSON.stringify(key)).digest("hex");
@@ -93,6 +101,55 @@ export function createRoutedSlackJobs(options: {
       return true;
     });
   }
+  async function decide(row: RoutedJob, route: SlackPilotReviewSnapshot, event: SlackThreadContextEnvelope["event"], policy: string) {
+    if (row.review_decision) return row.review_decision;
+    if (!routed?.decidePilotReview || !routed.readPilotThread) throw new RoutedPatchUnavailable();
+    const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(SLACK_REVIEW_DECISION_TIMEOUT_MS)]);
+    const stillAuthorized = () => current(row, signal);
+    if (!await stillAuthorized()) throw new RoutedPatchUnavailable();
+    const thread = await routed.readPilotThread(route, signal);
+    if (!thread?.available || !await stillAuthorized()) throw new RoutedPatchUnavailable();
+    // A lost worker after dispatch may fail this job, but cannot spend again.
+    const claim = await sql`UPDATE slack_mention_summary_jobs SET review_decision_started_at=${options.now()}
+      WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND expires_at>${options.now()}
+      AND review_decision_started_at IS NULL RETURNING id`.execute(db);
+    if (!claim.rows.length) throw new RoutedPatchUnavailable();
+    const decision = await routed.decidePilotReview({
+      policy, event, thread, approvedRepository: route.github.fullName, jobId: row.id, signal, stillAuthorized,
+    });
+    if (!await stillAuthorized()) throw new RoutedPatchUnavailable();
+    const saved = await sql`UPDATE slack_mention_summary_jobs SET review_decision=${JSON.stringify(decision)}::jsonb
+      WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND expires_at>${options.now()}
+      AND review_decision IS NULL RETURNING id`.execute(db);
+    if (!saved.rows.length) throw new RoutedPatchUnavailable();
+    return decision;
+  }
+
+  async function finishDecision(row: RoutedJob, route: SlackPilotReviewSnapshot, notice?: string, failed = false) {
+    const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(10_000)]);
+    if (!routed || !await current(row, signal)) throw new RoutedPatchUnavailable();
+    const publication = await db.transaction().execute(async tx => {
+      const target = { ownerId, runtimeId, botId: route.agentId, chatId: route.chatId };
+      await lockSlackRuleChat(tx, target);
+      if (signal.aborted || !await routed.current(route, tx)) throw new RoutedPatchUnavailable();
+      const updated = await sql`UPDATE slack_mention_summary_jobs
+        SET state=${failed ? 'failed' : 'completed'}, lease=NULL, lease_until=NULL
+        WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND expires_at>${options.now()} RETURNING id`.execute(tx);
+      if (updated.rows.length && notice) {
+        const event = SlackThreadContextEnvelopeSchema.parse(row.envelope).event;
+        const text = SLACK_REVIEW_NOTICE_HEADER + notice + "\n\n[View Slack message](" + slackMessageUrl(event) + ")";
+        return (await appendSlackRuleChatNotice(tx, target, text, options.now().toISOString())).event;
+      }
+    });
+    if (publication) {
+      try { routed.publishChatNotice?.(publication); }
+      catch (error) {
+        console.warn("[slack-agent-review] Chat notice notification unavailable", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+    return false;
+  }
+
   return {
     current,
     async receive(eventInput: RoutedSlackEvent, requestSignal?: AbortSignal) {
@@ -135,7 +192,11 @@ export function createRoutedSlackJobs(options: {
           const route = await resolve(envelope, tx);
           if (!route || route.kind !== "review" || route.ownerId !== ownerId || route.runtimeId !== runtimeId || route.senderId !== event.userId
             || route.channelId !== event.channelId || route.teamId !== event.teamId || route.appId !== event.appId
-            || route.sourceId !== envelope.grantId || !parsePilotSlackReviewRequest(event.text, route.github.fullName)) return null;
+            || route.sourceId !== envelope.grantId) return null;
+          const policy = route.pilotReview?.rule.reviewPolicy;
+          if (policy === null || (policy === undefined
+            ? !parsePilotSlackReviewRequest(event.text, route.github.fullName)
+            : !routed.decidePilotReview || !routed.readPilotThread)) return null;
           return route;
         },
       });
@@ -143,11 +204,25 @@ export function createRoutedSlackJobs(options: {
     /** Claim once before external reads. Lease loss or a partial fetch cannot replay a read or release incomplete evidence. */
     async prepare(row: RoutedJob) {
       const route = row.routed;
-      if (route?.kind !== "review" || row.review_patch || row.review_batch_plan) return;
-      const request = route.github && (route.pilotReview
-        ? parsePilotSlackReviewRequest(SlackThreadContextEnvelopeSchema.parse(row.envelope).event.text, route.github.fullName)
-        : parseSlackReviewRequest(RoutedSlackEventSchema.parse(row.envelope).text, route.github.fullName));
-      if (!routed?.github || !route.github || !request) throw new RoutedPatchUnavailable();
+      if (route?.kind !== "review" || row.review_patch || row.review_batch_plan) return true;
+      if (!routed?.github || !route.github) throw new RoutedPatchUnavailable();
+      let request: ReviewRequest | null;
+      if (route.pilotReview) {
+        const policy = route.pilotReview.rule.reviewPolicy;
+        const { event } = SlackThreadContextEnvelopeSchema.parse(row.envelope);
+        if (policy === null) throw new RoutedPatchUnavailable();
+        if (policy === undefined) request = parsePilotSlackReviewRequest(event.text, route.github.fullName);
+        else {
+          const decision = await decide(row, route, event, policy);
+          if (decision.kind === "skip") return finishDecision(row, route);
+          if (decision.kind === "clarify") return finishDecision(row, route, "Which PR should I review?");
+          if (decision.repository.toLowerCase() !== route.github.fullName.toLowerCase()) {
+            return finishDecision(row, route, "I don't have read access to the repository for this review request.");
+          }
+          request = decision;
+        }
+      } else request = parseSlackReviewRequest(RoutedSlackEventSchema.parse(row.envelope).text, route.github.fullName);
+      if (!request) throw new RoutedPatchUnavailable();
       const claimed = await sql`UPDATE slack_mention_summary_jobs SET review_started_at=${options.now()}
         WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_started_at IS NULL RETURNING id`.execute(db);
       if (!claimed.rows.length) throw new RoutedPatchUnavailable();
@@ -202,6 +277,15 @@ export function createRoutedSlackJobs(options: {
         return result.rows.length === 1;
       });
       if (!saved) throw new RoutedPatchUnavailable();
+      return true;
+    },
+    async reportUnavailable(row: RoutedJob) {
+      const route = row.routed;
+      if (route?.pilotReview && route.pilotReview.rule.reviewPolicy) {
+        await finishDecision(row, route, "I couldn't complete this PR review. Check the repository access and whether GitHub can provide the full diff.", true);
+        return true;
+      }
+      return false;
     },
   };
 }

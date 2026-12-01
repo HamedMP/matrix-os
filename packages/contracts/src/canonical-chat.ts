@@ -1,6 +1,6 @@
 import { CanonicalChatModelSelectionSchema } from "#canonical-chat-selection";
 export { CanonicalChatModelSelectionSchema } from "#canonical-chat-selection";
-import { BotSetupQuestionSchema, BotDraftProposalSchema, BotConnectionRequestedSchema } from "#bot-creation-draft";
+import { BotSetupQuestionSchema, BotProposalActivitySchema, BotConnectionRequestedSchema } from "#bot-creation-draft";
 import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";
@@ -508,7 +508,7 @@ export const CanonicalChatAgentActivityPayloadSchema = z.object({
 export const CanonicalChatToolOutputTextSchema = canonicalSafeErrorText(4_000, 16 * 1024);
 
 export const CanonicalChatRunActivitySchema = z.discriminatedUnion("type", [
-  CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.draft.proposed"), ...BotDraftProposalSchema.shape }).strict(),
+  CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.draft.proposed"), ...BotProposalActivitySchema.shape }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.setup.question"), ...BotSetupQuestionSchema.shape }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.connection.requested"), ...BotConnectionRequestedSchema.shape }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({

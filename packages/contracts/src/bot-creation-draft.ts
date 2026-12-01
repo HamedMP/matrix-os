@@ -21,11 +21,15 @@ export const BotCreationDraftPatchSchema = BotCreationDraftSchema.pick({ name: t
   .refine(value => value.recipe?.jevInboxLabeling !== true, { message: "Model proposals cannot grant inbox labeling" });
 
 export const BOT_SETTINGS_PROPOSAL_ACTIVITY_ID = "bot_settings_proposal";
-/** A direct Bot can propose text fields. The owner manages access and execution settings. */
+/** Null pauses Slack review; omission preserves the existing behavior, including legacy watches. */
+export const BotSlackReviewPolicySchema = canonicalBoundedText(2_000, 8_000).nullable();
+
+/** A direct Bot can propose settings. The owner grants access and explicitly saves the policy. */
 export const BotSavedSettingsPatchSchema = z.object({
   name: canonicalSafeLabel(80, 320).optional(),
   description: BotCreationDraftSchema.shape.description.optional(),
   instructions: canonicalBoundedText(8_000, 24 * 1024).optional(),
+  slackReviewPolicy: BotSlackReviewPolicySchema.optional(),
 }).strict().refine(patch => Object.keys(patch).length > 0, { message: "Choose a setting to change" });
 export type BotSavedSettingsPatch = z.infer<typeof BotSavedSettingsPatchSchema>;
 
@@ -71,6 +75,11 @@ export const BotDraftProposalSchema = z.object({
   baseDraftRevision: BotCreationSnapshotSchema.shape.draftRevision,
   patch: BotCreationDraftPatchSchema,
 }).strict();
+export const BotSavedSettingsProposalSchema = BotDraftProposalSchema.extend({ patch: BotSavedSettingsPatchSchema });
+/** The wire carries both proposal kinds; engine-specific authority validates the exact patch. */
+export const BotProposalActivitySchema = BotDraftProposalSchema.extend({
+  patch: z.union([BotCreationDraftPatchSchema, BotSavedSettingsPatchSchema]),
+});
 export const BotConnectionRequestedSchema = BotDraftProposalSchema.omit({ patch: true }).extend(BotConnectionRequestInputSchema.shape);
 
 function setupQuestionFields(questionLimit: number, replyLimit: number) {

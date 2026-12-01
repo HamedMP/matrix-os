@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
-import { CanonicalChatRecordSchema, type CanonicalChatRunActivity } from "@matrix-os/contracts";
+import { BOT_SLACK_REVIEW_POLICY_ACCEPT, CanonicalChatRecordSchema, type CanonicalChatRunActivity } from "@matrix-os/contracts";
 import { createCanonicalChatRoutes, type CanonicalChatRouteService } from "../../../packages/gateway/src/chat/routes.js";
 import { registerCanonicalChatEventHttpRoute } from "../../../packages/gateway/src/chat/event-http-route.js";
 const stamp = "2026-10-14T00:00:00.000Z";
@@ -29,9 +29,22 @@ it.each([undefined, "0", "1", "2"])("negotiates live/replay SSE activity project
     expect(frame.content.activities).toEqual(projected(version));
   } finally { await reader.cancel(); }
 });
-it.each(["3", "1&botCreationVersion=0"])("rejects unsupported/duplicate drafting versions before transport attach", async version => {
+it.each(["4", "1&botCreationVersion=0"])("rejects unsupported/duplicate drafting versions before transport attach", async version => {
   const getDetail = vi.fn();
   const app = createCanonicalChatRoutes({ getPrincipal: () => ({ userId: "owner", source: "jwt" }), service: { getDetail } as unknown as CanonicalChatRouteService });
   expect((await app.request(`/api/chats/chat_wire?botCreationVersion=${version}`)).status).toBe(400);
   expect(getDetail).not.toHaveBeenCalled();
+});
+
+it("negotiates an owner's saved Agent review proposal without changing the drafting wire version", async () => {
+  const policy: CanonicalChatRunActivity = { ...proposal, sessionId: "bot_reviewer01", baseDraftRevision: 1,
+    patch: { slackReviewPolicy: "Review the linked PR." } };
+  const data = { ...detail, activities: [policy] };
+  const app = createCanonicalChatRoutes({ getPrincipal: () => ({ userId: "owner", source: "jwt" }),
+    service: { getDetail: async () => data } as unknown as CanonicalChatRouteService });
+  const path = "/api/chats/chat_wire?botCreationVersion=3";
+  const current = await app.request(path, { headers: { Accept: BOT_SLACK_REVIEW_POLICY_ACCEPT } });
+  expect(current.headers.get("vary")).toContain("Accept");
+  expect((await current.json()).activities).toEqual([policy]);
+  expect((await (await app.request(path)).json()).activities).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BotCreationSnapshotSchema, BotSetupQuestionSchema, BotCreationDraftSchema, BotCreationDraftPatchSchema, CanonicalCreateChatTurnRequestSchema, BotToolRequestSchema, projectChatBotCreationResponse, projectChatBotCreationFrame, chatBotCreationVersionUrl } from "@matrix-os/contracts";
+import { BotCreationSnapshotSchema, BotSetupQuestionSchema, BotCreationDraftSchema, BotCreationDraftPatchSchema, BotSavedSettingsPatchSchema, CanonicalChatRunActivitySchema, CanonicalCreateChatTurnRequestSchema, BotToolRequestSchema, projectChatBotCreationResponse, projectChatBotCreationFrame, chatBotCreationVersionUrl } from "@matrix-os/contracts";
 import type { CanonicalChatTransportFrame } from "@matrix-os/contracts";
 
 const snapshot = { sessionId: "creation_test", draftRevision: 0, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } };
@@ -48,6 +48,19 @@ it("keeps new setup questions compact while reopening older saved suggestions wi
 const wireSnapshot = BotCreationSnapshotSchema.parse({ sessionId: "creation_wire", draftRevision: 0, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } });
 const proposal = { type: "bot.draft.proposed", proposalId: "proposal_wire", sessionId: wireSnapshot.sessionId, baseDraftRevision: 0, patch: { name: "Planner" }, id: "activity_wire", chatId: "chat_wire", runId: "run_wire", occurredAt: "2026-10-14T00:00:00.000Z" };
 const context = { version: 1, requestHash: "a".repeat(64), chats: [], botCreation: wireSnapshot };
+it("accepts a bounded standing review policy only for a saved Agent settings proposal", () => {
+  const patch = { slackReviewPolicy: "Use the linked Slack discussion to identify the PR and review privately." };
+  expect(BotSavedSettingsPatchSchema.parse(patch)).toEqual(patch);
+  expect(BotSavedSettingsPatchSchema.parse({ slackReviewPolicy: null })).toEqual({ slackReviewPolicy: null });
+  for (const slackReviewPolicy of ["", "   ", "x".repeat(2_001), { repository: "owner/repo" }]) {
+    expect(BotSavedSettingsPatchSchema.safeParse({ slackReviewPolicy }).success).toBe(false);
+  }
+  expect(BotCreationDraftPatchSchema.safeParse(patch).success).toBe(false);
+  expect(BotToolRequestSchema.parse({ toolCallId: "settings", capability: "bot.settings.propose", args: { patch } }))
+    .toMatchObject({ args: { patch } });
+  expect(CanonicalChatRunActivitySchema.parse({ ...proposal, sessionId: "bot_reviewer01", baseDraftRevision: 1, patch }))
+    .toMatchObject({ patch });
+});
 it("strips proposal and admitted draft context for released strict clients in every response position", () => {
   const detail = { runs: [{ context }], activities: [proposal], messages: [{ parts: [{ type: "text", text: "botCreation" }] }] };
   const value = projectChatBotCreationResponse(detail, "0");
@@ -84,4 +97,12 @@ it("exposes connection requests to opted-in clients while keeping released clien
   const detail = { activities: [proposal, event] };
   expect(projectChatBotCreationResponse(detail, "2")).toEqual({ activities: [proposal] });
   expect(projectChatBotCreationResponse(detail, "3")).toBe(detail);
+});
+
+it("hides an entire saved review proposal from released strict clients", () => {
+  const policy = { ...proposal, sessionId: "bot_reviewer01", baseDraftRevision: 1,
+    patch: { name: "PR reviewer", slackReviewPolicy: "Review the linked PR." } };
+  const detail = { activities: [proposal, policy] };
+  expect(projectChatBotCreationResponse(detail, "3")).toEqual({ activities: [proposal] });
+  expect(projectChatBotCreationResponse(detail, "3", true)).toBe(detail);
 });

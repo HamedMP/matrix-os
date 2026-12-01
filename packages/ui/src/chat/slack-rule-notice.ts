@@ -2,7 +2,7 @@ import {
   SLACK_RULE_DRAFT_HEADER, SLACK_RULE_DRAFT_TTL_MINUTES, SlackRuleDefinitionSchema, SlackRuleDraftPreviewSchema,
   SlackWorkspaceRuleSelectionSchema, slackRuleDraftReply, type CanonicalChatMessage,
 } from "@matrix-os/contracts";
-import { SlackChannelMetadataSchema } from "@matrix-os/contracts/slack-bridge";
+import { SLACK_REVIEW_NOTICE_HEADER, SlackChannelMetadataSchema } from "@matrix-os/contracts/slack-bridge";
 import { z } from "zod/v4";
 
 const operationLabels = {
@@ -31,6 +31,7 @@ export interface SlackRuleNotice {
   title: string;
   detail?: string;
   plainText?: true;
+  sourceUrl?: string;
 }
 
 function readableDuration(seconds: number): string {
@@ -53,7 +54,12 @@ export function slackRuleReceiptMessage(message: CanonicalChatMessage, chatId: s
   return slackRuleNotice(part.text);
 }
 
+const reviewSource = /^([^\n]{1,300})\n\n\[View Slack message\]\((https:\/\/app\.slack\.com\/client\/T[A-Z0-9]{2,63}\/([CG][A-Z0-9]{2,63})\/(?:thread\/\3-\d{1,16}\.\d{1,8}\/)?\d{1,16}\.\d{1,8})\)$/;
 function slackRuleNotice(content: string): SlackRuleNotice | undefined {
+  if (content.startsWith(SLACK_REVIEW_NOTICE_HEADER)) {
+    const review = reviewSource.exec(content.slice(SLACK_REVIEW_NOTICE_HEADER.length));
+    return review ? { title: "Slack PR review", detail: review[1], sourceUrl: review[2] } : undefined;
+  }
   const header = receiptHeader.exec(content);
   const isDraft = content.startsWith(SLACK_RULE_DRAFT_HEADER);
   if (!header && !isDraft) return undefined;
