@@ -19,13 +19,10 @@ import {
 } from "../platform-token.js";
 import { getFactoryMachineById, handleTokenIsShared, type FactoryMachineRow } from "./database.js";
 import { assertFactoryScope, factoryComputerRole, type FactoryScopeRoute } from "./isolation.js";
-
 const MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-
 export type FactoryRuntimeAuthResult =
   | { ok: true; machine: FactoryMachineRow; role: "coordinator" | "employee" }
   | { ok: false; status: 400 | 401 | 403; code: "invalid_request" | "forbidden" };
-
 export async function authenticateFactoryRuntime(input: {
   db: PlatformDB;
   platformSecret: string;
@@ -56,7 +53,6 @@ export async function authenticateFactoryRuntime(input: {
   if (!role || !assertFactoryScope(input.route, machine)) return { ok: false, status: 403, code: "forbidden" };
   return { ok: true, machine, role };
 }
-
 /** Reads the runtime headers from a Hono request. */
 export function factoryRuntimeHeaders(c: Context): { authorization: string | undefined; machineId: string | undefined; runtimeSlot: string | undefined } {
   return {

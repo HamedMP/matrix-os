@@ -101,25 +101,21 @@ function mapRow(row: Record<(typeof MACHINE_COLUMNS)[number], unknown>): Factory
     metalHostId: (row.metal_host_id as string | null) ?? null, metalVmId: (row.metal_vm_id as string | null) ?? null,
   };
 }
-
 function machines(db: PlatformDB) {
   return db.executor.selectFrom("user_machines").select([...MACHINE_COLUMNS]).where("deleted_at", "is", null);
 }
-
 /** A non-deleted machine by id. */
 export async function getFactoryMachineById(db: PlatformDB, machineId: string): Promise<FactoryMachineRow | undefined> {
   await db.ready;
   const row = await machines(db).where("machine_id", "=", machineId).executeTakeFirst();
   return row ? mapRow(row) : undefined;
 }
-
 /** The owner's non-deleted machine in one runtime slot (unique per owner). */
 export async function getFactoryMachineBySlot(db: PlatformDB, clerkUserId: string, runtimeSlot: string): Promise<FactoryMachineRow | undefined> {
   await db.ready;
   const row = await machines(db).where("clerk_user_id", "=", clerkUserId).where("runtime_slot", "=", runtimeSlot).executeTakeFirst();
   return row ? mapRow(row) : undefined;
 }
-
 /** The owner's customer main computer, which runs the coordinator. */
 export async function getFactoryCoordinatorMachine(db: PlatformDB, clerkUserId: string): Promise<FactoryMachineRow | undefined> {
   await db.ready;
@@ -142,25 +138,20 @@ export async function countFactoryComputers(db: PlatformDB, clerkUserId: string)
     .executeTakeFirst();
   return Number(row?.count ?? 0);
 }
-
 export interface FactoryComputerRequestRow {
   machineId: string;
   runtimeSlot: string;
 }
-
 type RequestTableDb = {
   factory_computer_requests: {
     clerk_user_id: string; client_request_id: string; machine_id: string; runtime_slot: string; employee_name: string; created_at: string;
   };
   factory_computer_settings: { machine_id: string; access_source: FactoryComputerAccessSource; created_at: string };
 };
-
 export type FactoryComputerAccessSource = "matrix_ai" | "own_login";
-
 function requests(db: PlatformDB): Kysely<RequestTableDb> {
   return db.executor as unknown as Kysely<RequestTableDb>;
 }
-
 export async function findFactoryComputerRequest(
   db: PlatformDB,
   clerkUserId: string,
@@ -174,7 +165,6 @@ export async function findFactoryComputerRequest(
     .executeTakeFirst();
   return row ? { machineId: row.machine_id, runtimeSlot: row.runtime_slot } : undefined;
 }
-
 /** Records a hire request; false when the same (owner, request id) already exists. */
 export async function insertFactoryComputerRequest(db: PlatformDB, input: {
   clerkUserId: string; clientRequestId: string; machineId: string; runtimeSlot: string; employeeName: string; now: string;
@@ -190,7 +180,6 @@ export async function insertFactoryComputerRequest(db: PlatformDB, input: {
   }).onConflict((oc) => oc.columns(["clerk_user_id", "client_request_id"]).doNothing()).returning("machine_id").executeTakeFirst();
   return Boolean(inserted);
 }
-
 /** Records the hire's access source for a new factory computer (inside the hire transaction). */
 export async function insertFactoryComputerSettings(db: PlatformDB, input: {
   machineId: string; accessSource: FactoryComputerAccessSource; now: string;
@@ -200,7 +189,6 @@ export async function insertFactoryComputerSettings(db: PlatformDB, input: {
     machine_id: input.machineId, access_source: input.accessSource, created_at: input.now,
   }).onConflict((oc) => oc.column("machine_id").doNothing()).execute();
 }
-
 /**
  * The extra `buildHostConfig` input for a machine: a factory computer's
  * recorded access source (own login when none is recorded, so the funded-AI
@@ -216,13 +204,11 @@ export async function factoryHostConfigInput(
     .where("machine_id", "=", machine.machineId).executeTakeFirst();
   return { factoryAccessSource: row?.access_source === "matrix_ai" ? "matrix_ai" : "own_login" };
 }
-
 export async function pruneFactoryComputerRequests(db: PlatformDB, now: Date): Promise<void> {
   await db.ready;
   const cutoff = new Date(now.getTime() - FACTORY_REQUEST_RETENTION_DAYS * 86_400_000).toISOString();
   await requests(db).deleteFrom("factory_computer_requests").where("created_at", "<", cutoff).execute();
 }
-
 /**
  * True when another non-deleted, non-factory computer shares `handle`. Such a
  * computer holds the same handle-wide token, so that token cannot prove which

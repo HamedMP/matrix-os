@@ -17,21 +17,17 @@ import { applyUpstreamCredentials, needsVerifiedTransport, verifiedDispatcher } 
 import type { FactoryMachineRow } from "./database.js";
 import { buildFactoryMachineSecrets, upstreamBearerForMachine } from "./isolation.js";
 import { readCappedText } from "./read-capped.js";
-
 export const MAX_FACTORY_WAKE_WAITS = 64;
 const WAKE_POLL_MS = 2_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
-
 export interface FactoryDeliveryResult {
   status: number;
   body?: unknown;
 }
-
 export interface FactoryMachineDelivery {
   deliver(target: FactoryMachineRow, message: FactoryRelayMessage, options: { originSlot: string; wake?: boolean }): Promise<FactoryDeliveryResult>;
   readonly pendingWakes: number;
 }
-
 export interface FactoryMachineDeliveryOptions {
   db: PlatformDB;
   platformSecret: string;
@@ -44,11 +40,9 @@ export interface FactoryMachineDeliveryOptions {
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
 }
-
 const withUpstreamCredentials = (upstream: RuntimeUpstream, init: Record<string, string>): Headers => {
   const headers = new Headers(init); applyUpstreamCredentials(headers, upstream); return headers; }; // metal ingress auth, VM target
 const unreachable = (): FactoryDeliveryResult => ({ status: 503, body: factoryErrorBody("dispatch_unreachable") });
-
 export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOptions): FactoryMachineDelivery {
   // Callers always pass a deadline; the fallback keeps an unbounded call impossible.
   const fetchUpstream = options.fetchUpstream
@@ -58,7 +52,6 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? ((message: string) => console.warn(`[platform-factory] ${message}`));
   let pendingWakes = 0;
-
   async function wake(target: FactoryMachineRow, deadline: number): Promise<boolean> {
     const lookup = options.substrates.get(target.substrate);
     if (!lookup.ok) return false;
@@ -80,7 +73,6 @@ export function createFactoryMachineDelivery(options: FactoryMachineDeliveryOpti
       pendingWakes -= 1;
     }
   }
-
   return {
     get pendingWakes() {
       return pendingWakes;
