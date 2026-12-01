@@ -218,6 +218,82 @@ describe("task chats over the owner chat store", () => {
     expect(listed.tasks.find((candidate) => candidate.id === task.id)?.status).toBe("in_progress");
   });
 
+  // Fault detected: the board-read catch-up matched any past run, so a card the person moved
+  // back to To do after its chat started jumped to In progress on the next board read.
+  it("leaves a started task where the person moved it when the board is read", async () => {
+    install();
+    const { task } = await service.createTask(CALLER, "board-demo", { title: "Moved back", clientRequestId: "req_moved_back" });
+    await addRun(task.chatId!, "mb1", "completed", "2026-11-01T00:00:01.000Z");
+    await service.chatChanged(OWNER, task.chatId!, "turn.accepted");
+    expect((await service.getTask(CALLER, "board-demo", task.id)).status).toBe("in_progress");
+    await service.moveTask(CALLER, "board-demo", task.id, { status: "todo" });
+
+    const listed = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(listed.tasks.find((candidate) => candidate.id === task.id)?.status).toBe("todo");
+  });
+
+  // Fault detected: a chat move locked its source board, then its task, then the destination
+  // board, so two chats moved in opposite directions locked the boards in opposite orders.
+  it("locks both boards in one stable order before the task when a chat moves projects", async () => {
+    install();
+    const created = await createChat("req_move_order", "proj_other");
+    const order: string[] = [];
+    const lockBoard = (tasks as unknown as { lockBoard(trx: unknown, scope: { projectId: string }): Promise<void> }).lockBoard.bind(tasks);
+    vi.spyOn(tasks as never, "lockBoard" as never).mockImplementation((async (trx: unknown, scope: { projectId: string }) => {
+      order.push(`board:${scope.projectId}`);
+      return lockBoard(trx, scope);
+    }) as never);
+    const findByChat = tasks.findByChat.bind(tasks);
+    vi.spyOn(tasks, "findByChat").mockImplementation(async (executor, ownerId, chatId, lock) => {
+      if (lock) order.push("task");
+      return findByChat(executor, ownerId, chatId, lock);
+    });
+    const chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: "proj_demo" });
+
+    expect(order.slice(0, order.indexOf("task") + 1)).toEqual(["board:proj_demo", "board:proj_other", "task"]);
+    expect((await taskFor(created.chat.id))?.project_id).toBe("proj_demo");
+  });
+
+  // Fault detected: board edits paired with a chat write locked the chat, then the task, and
+  // only then the board (in the chat hook), the reverse of person moves (board, then task).
+  it("locks the board before the task in board writes paired with a chat write", async () => {
+    install();
+    const { task } = await service.createTask(CALLER, "board-demo", { title: "Lock order", clientRequestId: "req_lock_order" });
+    const order: string[] = [];
+    const lockBoard = (tasks as unknown as { lockBoard(trx: unknown, scope: unknown): Promise<void> }).lockBoard.bind(tasks);
+    vi.spyOn(tasks as never, "lockBoard" as never).mockImplementation((async (trx: unknown, scope: unknown) => {
+      order.push("board");
+      return lockBoard(trx, scope);
+    }) as never);
+    for (const method of ["updateTaskInside", "setArchivedInside"] as const) {
+      const original = (tasks[method] as (...args: unknown[]) => Promise<unknown>).bind(tasks);
+      vi.spyOn(tasks, method).mockImplementation((async (...args: unknown[]) => {
+        order.push("task");
+        return original(...args);
+      }) as never);
+    }
+    const current = await service.getTask(CALLER, "board-demo", task.id);
+    await service.updateTask(CALLER, "board-demo", task.id, { baseRevision: current.revision, title: "Lock order renamed" });
+    expect(order[0]).toBe("board");
+    order.length = 0;
+    await service.setArchived(CALLER, "board-demo", task.id, true);
+    expect(order[0]).toBe("board");
+  });
+
+  // Fault detected: two creates with one request id that both read "no record" before
+  // either committed both reported created, and the loser's changed fields were ignored.
+  it("checks the committed request record after an overlapping board create", async () => {
+    install();
+    const body = { title: "Overlap", clientRequestId: "req_overlap" };
+    const first = await service.createTask(CALLER, "board-demo", body);
+    // The second request read the record before the first committed.
+    vi.spyOn(tasks, "findCreate").mockResolvedValueOnce(null);
+    await expect(service.createTask(CALLER, "board-demo", { ...body, title: "Changed" })).rejects.toMatchObject({ code: "invalid_request" });
+    vi.spyOn(tasks, "findCreate").mockResolvedValueOnce(null);
+    expect(await service.createTask(CALLER, "board-demo", body)).toMatchObject({ created: false, task: { id: first.task.id } });
+  });
+
   // Fault detected: a deleted task's backfill still committed a chat with no task.
   it("rolls back a linking chat when its task is gone", async () => {
     install();

@@ -36,7 +36,12 @@ export const TicketSeedSchema = z.object({
   /** Backfill: link this existing task, which has no chat yet, instead of inserting one. */
   linkTaskId: TaskIdSchema.optional(),
   /** Board create: its request id and payload hash, recorded with the new task. */
-  operation: z.object({ clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/), payloadHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().optional(),
+  operation: z.object({
+    clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/),
+    payloadHash: z.string().regex(/^[0-9a-f]{64}$/),
+    /** The id this request gives its task, so it can tell its own create from an overlapping one. */
+    taskId: TaskIdSchema.optional(),
+  }).strict().optional(),
 }).strict();
 export type TicketSeed = z.output<typeof TicketSeedSchema>;
 
@@ -97,7 +102,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       }
       return;
     }
-    const taskId = `task_${randomUUID()}`;
+    const taskId = seed.operation?.taskId ?? `task_${randomUUID()}`;
     await repository.insertTaskInside(trx, scope, {
       id: taskId, chatId: chat.id, title: boundedTitle(chat.title), archived: chat.lifecycle === "archived",
       status: seed.status ?? DIRECT_CHAT_STATUS,
@@ -110,17 +115,27 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       ...(seed.afterTaskId !== undefined ? { afterTaskId: seed.afterTaskId } : {}),
     }, seed.actor ?? CHAT_ACTOR);
     // A board create records its request id with the task, in the same transaction as the chat and task.
-    if (seed.operation) await repository.recordCreateInside(trx, scope, seed.operation, taskId);
+    if (seed.operation) {
+      await repository.recordCreateInside(trx, scope, { clientRequestId: seed.operation.clientRequestId, payloadHash: seed.operation.payloadHash }, taskId);
+    }
   }
 
   /**
    * The chat's live task, locked board first and then task: the order person
    * moves and automation take, so a chat write never waits on them in reverse.
    */
-  async function lockedTask(db: ProjectTaskTrx, ownerId: string, chatId: string): Promise<TaskRow | undefined> {
+  async function lockedTask(db: ProjectTaskTrx, ownerId: string, chatId: string, destination?: ProjectConfig): Promise<TaskRow | undefined> {
     const seen = await repository.findByChat(db, ownerId, chatId);
     if (!seen) return undefined;
-    await repository.lockBoardInside(db, { ownerId, projectId: seen.project_id });
+    // A move needs both boards. Take them in one stable order (by project id), so two chats
+    // moved in opposite directions never hold one board each while waiting for the other.
+    const boards = new Set([seen.project_id]);
+    if (destination && destination.id !== seen.project_id) {
+      // Create the destination board before any lock, so its insert never waits under one.
+      await repository.ensureBoardInside(db, { ownerId, projectId: destination.id }, defaultTaskKey(destination.slug));
+      boards.add(destination.id);
+    }
+    for (const projectId of [...boards].sort()) await repository.lockBoardInside(db, { ownerId, projectId });
     return repository.findByChat(db, ownerId, chatId, true);
   }
 
@@ -145,8 +160,8 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
     async updated(trx, owner, _before, after) {
       if (owner.type !== "personal") return;
       const db = board(trx);
-      const row = await lockedTask(db, owner.ownerId, after.id);
       if (after.projectId === null) {
+        const row = await lockedTask(db, owner.ownerId, after.id);
         // A chat taken out of its project leaves its task archived on the old board.
         if (row && row.archived_at === null) {
           await repository.setArchivedInside(db, { ownerId: row.owner_id, projectId: row.project_id }, row.id, true, CHAT_ACTOR);
@@ -154,7 +169,9 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
         return;
       }
       const config = await project(owner.ownerId, after.projectId);
+      // The project is gone for this owner: leave its task as it is (nothing to mirror onto).
       if (!config) return;
+      const row = await lockedTask(db, owner.ownerId, after.id, config);
       if (!row) {
         await insert(db, owner.ownerId, after, config, {});
         return;
