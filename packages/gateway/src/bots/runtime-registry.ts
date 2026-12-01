@@ -89,6 +89,7 @@ export interface BotRuntimeBinding {
   recipeRef?: import("@matrix-os/contracts").BotRecipeRef;
   subscription?: import("./chatgpt-plan.js").ChatGptPlanBinding;
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
+  openaiApi?: import("@matrix-os/contracts").MatrixOpenAiBinding;
   readonlySummary?: true;
   capabilities: readonly BotToolCapability[];
   /** Funded priority for this run: a person waiting in chat, or a routine. */
@@ -99,6 +100,8 @@ export interface BotRuntimeBinding {
 
 export interface ManagedPiRuntimeBinding extends Omit<BotRuntimeBinding, "botId" | "taskId"> {
   kind: "managed_chat";
+  /** Server-validated no-tools setup source; never supplied by the worker. */
+  projectSetupDraft?: { revision: number; fingerprint: string; mode?: "interview" };
   botCreation?: import("@matrix-os/contracts").BotCreationSnapshot;
   workspace: { kind: "chat_workspace" } | import("../chat/execution-root.js").ChatExecutionRootProvenance;
 }
@@ -108,7 +111,7 @@ export function isManagedPiBinding(binding: PiRuntimeBinding): binding is Manage
 }
 export type PiInferenceIdentity = Pick<PiRuntimeBinding, "runtimeHandle" | "executionGeneration" | "runId" | "ownerId" | "chatId">;
 export type PiRuntimeRenewalIdentity = PiInferenceIdentity & Pick<PiRuntimeBinding, "rootFingerprint">;
-type StoredBinding = PiRuntimeBinding & { expiresAt: number; inference: AbortController; releaseTracking?: () => void };
+type StoredBinding = PiRuntimeBinding & { expiresAt: number; hardExpiresAt?: number; deadlineTimer?: ReturnType<typeof setTimeout>; inference: AbortController; releaseTracking?: () => void };
 
 export class BotRuntimeRegistryError extends Error {
   constructor(readonly code: "capacity_exceeded" | "invalid_binding") {
@@ -142,6 +145,7 @@ const BindingSchema = z.object({
   recipeRef: BotRecipeRefSchema.optional(),
   managedDefinitionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   subscription: z.object({peerId: z.uuid(), accountId: ReferenceSchema, computerId: ReferenceSchema, grantRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)}).strict().optional(),
+  openaiApi: z.object({ connectionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), credentialGeneration: z.uuid() }).strict().optional(),
   anthropicApi: z.object({ connectionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), credentialGeneration: z.uuid() }).strict().optional(),
   readonlySummary: z.literal(true).optional(),
   capabilities: z.array(BotToolCapabilitySchema).max(16),
@@ -151,6 +155,8 @@ const BindingSchema = z.object({
 
 const ManagedBindingSchema = BindingSchema.omit({ botId: true, taskId: true }).extend({
   kind: z.literal("managed_chat"),
+  projectSetupDraft: z.object({ revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/), mode: z.literal("interview").optional() }).strict().optional(),
   botCreation: BotCreationSnapshotSchema.optional(),
   workspace: z.union([
     z.object({ kind: z.literal("chat_workspace") }).strict(),
@@ -199,7 +205,12 @@ export class BotRuntimeRegistry {
     const parsed = (isManagedPiBinding(input) ? ManagedBindingSchema : BindingSchema).safeParse(input);
     if (!parsed.success || !isManagedPiBinding(parsed.data) && parsed.data.capabilities.includes("routine.cli") || (parsed.data.accessSourceId === "matrix_chatgpt_plan") !== Boolean(parsed.data.subscription)
       || parsed.data.subscription && parsed.data.route.api !== "openai-responses"
+      || (parsed.data.accessSourceId === "owner_openai_key") !== Boolean(parsed.data.openaiApi)
+      || parsed.data.openaiApi && (parsed.data.route.api === "anthropic-messages" || parsed.data.subscription || parsed.data.anthropicApi)
       || parsed.data.anthropicApi && (parsed.data.accessSourceId !== "owner_anthropic_key" || parsed.data.route.api !== "anthropic-messages" || parsed.data.subscription)) throw new BotRuntimeRegistryError("invalid_binding");
+    if (isManagedPiBinding(parsed.data) && parsed.data.projectSetupDraft
+      && (parsed.data.capabilities.length !== 0 || parsed.data.group !== undefined || parsed.data.requestClass !== "interactive"
+        || !("ref" in parsed.data.workspace) || parsed.data.workspace.ref.kind !== "project")) throw new BotRuntimeRegistryError("invalid_binding");
     if (parsed.data.capabilities.includes("bot.settings.propose")
       && (isManagedPiBinding(parsed.data) || parsed.data.requestClass !== "interactive" || parsed.data.group || parsed.data.readonlySummary)) {
       throw new BotRuntimeRegistryError("invalid_binding");
@@ -207,7 +218,7 @@ export class BotRuntimeRegistry {
     const draft = isManagedPiBinding(parsed.data) ? parsed.data.botCreation : undefined;
     if (parsed.data.capabilities.includes("bot.creation.propose") !== Boolean(draft)
       || draft && (parsed.data.capabilities.length !== 1 || parsed.data.accessSourceId !== "matrix_included"
-        || parsed.data.recipeRef || parsed.data.managedDefinitionRevision || parsed.data.subscription || parsed.data.anthropicApi
+        || parsed.data.recipeRef || parsed.data.managedDefinitionRevision || parsed.data.subscription || parsed.data.anthropicApi || parsed.data.openaiApi
         || !isManagedPiBinding(parsed.data) || !("kind" in parsed.data.workspace))) throw new BotRuntimeRegistryError("invalid_binding");
     this.sweep();
     if (!this.entries.has(parsed.data.runtimeHandle) && this.entries.size >= this.capacity) {
@@ -225,7 +236,7 @@ export class BotRuntimeRegistry {
     this.sweep();
     const entry = this.entries.get(runtimeHandle.data);
     if (!entry || entry.executionGeneration !== generation.data) return null;
-    const { expiresAt: _expiresAt, inference: _inference, releaseTracking: _releaseTracking, ...binding } = entry;
+    const { expiresAt: _expiresAt, hardExpiresAt: _hardExpiresAt, deadlineTimer: _deadlineTimer, inference: _inference, releaseTracking: _releaseTracking, ...binding } = entry;
     return structuredClone(binding);
   }
 
@@ -245,7 +256,24 @@ export class BotRuntimeRegistry {
     if (!entry || entry.inference.signal.aborted || entry.executionGeneration !== generation.data
       || entry.ownerId !== input.ownerId || entry.chatId !== input.chatId || entry.runId !== input.runId
       || entry.rootFingerprint !== input.rootFingerprint) return false;
-    entry.expiresAt = this.now() + this.ttlMs;
+    entry.expiresAt = Math.min(this.now() + this.ttlMs, entry.hardExpiresAt ?? Infinity);
+    return true;
+  }
+
+  /** A pinned grant may shorten this exact run's lifetime; heartbeats cannot extend it. */
+  limitLifetime(input: PiInferenceIdentity, deadline: number): boolean {
+    const binding = this.lookupRun(input);
+    if (!binding || binding.ownerId !== input.ownerId || binding.chatId !== input.chatId || !Number.isSafeInteger(deadline)) return false;
+    const entry = this.entries.get(binding.runtimeHandle)!;
+    if (deadline <= this.now()) { this.release(binding.runtimeHandle); return false; }
+    if (entry.hardExpiresAt !== undefined && entry.hardExpiresAt <= deadline) return true;
+    entry.hardExpiresAt = deadline;
+    entry.expiresAt = Math.min(entry.expiresAt, deadline);
+    if (entry.deadlineTimer) clearTimeout(entry.deadlineTimer);
+    entry.deadlineTimer = setTimeout(() => {
+      if (this.entries.get(binding.runtimeHandle) === entry) this.release(binding.runtimeHandle);
+    }, Math.min(deadline - this.now(), 2_147_483_647));
+    entry.deadlineTimer.unref?.();
     return true;
   }
 
@@ -265,6 +293,11 @@ export class BotRuntimeRegistry {
   cancelAnthropicInference(): void {
     this.sweep();
     for (const entry of this.entries.values()) if (entry.anthropicApi) entry.inference.abort();
+  }
+
+  cancelOpenAiInference(): void {
+    this.sweep();
+    for (const entry of this.entries.values()) if (entry.openaiApi) entry.inference.abort();
   }
 
   /** Inference only on the route's own action and model; bot runtimes never use egress. */
@@ -292,6 +325,7 @@ export class BotRuntimeRegistry {
     if (runtimeHandle.success) {
       const entry = this.entries.get(runtimeHandle.data);
       this.entries.delete(runtimeHandle.data);
+      if (entry?.deadlineTimer) clearTimeout(entry.deadlineTimer);
       entry?.inference.abort();
       try { entry?.releaseTracking?.(); }
       catch (error: unknown) { console.warn("[bots] runtime tracking release failed", error instanceof Error ? error.name : "UnknownError"); }

@@ -71,6 +71,7 @@ export interface PrivateBotRunRequest {
   recipeRef?: import("@matrix-os/contracts").BotRecipeRef;
   subscription?: import("./chatgpt-plan.js").ChatGptPlanBinding;
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
+  openaiApi?: import("@matrix-os/contracts").MatrixOpenAiBinding;
   readonlySummary?: true;
   capabilities: readonly BotToolCapability[];
   requestClass: "interactive" | "background";
@@ -333,7 +334,7 @@ export function createPrivateBotAdmission(deps: {
           ...(input.recipeRef ? { recipeRef: input.recipeRef } : {}),
           ...(input.managedDefinitionRevision !== undefined ? { managedDefinitionRevision: input.managedDefinitionRevision } : {}),
           ...(input.subscription ? { subscription: input.subscription } : {}),
-          ...(input.anthropicApi ? { anthropicApi: input.anthropicApi } : {}),
+          ...(input.anthropicApi ? { anthropicApi: input.anthropicApi } : {}), ...(input.openaiApi ? { openaiApi: input.openaiApi } : {}),
           ...(input.readonlySummary ? { readonlySummary: true as const } : {}),
           capabilities: input.capabilities,
           requestClass: input.requestClass,

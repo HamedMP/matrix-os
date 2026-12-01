@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { priceActualUsageMicrousd, type FundedTokenUsage } from "./funded-relay-model.js";
-import { isManagedWorkersAiModel } from "@matrix-os/contracts";
+import { isManagedFundedOpenAiModel } from "@matrix-os/contracts";
 import { createFundedOpenAiUsageTracker } from "./funded-relay-openai-usage.js";
 
 const DEFAULT_CAPTURE_LIMIT = 1024 * 1024;
@@ -61,8 +61,11 @@ export function createFundedUsageTracker(options: {
   canonicalModelId: string;
   pricingVersion: string;
   maxCaptureBytes?: number;
+  priceUsage?: (usage: FundedTokenUsage) => number;
 }): FundedUsageTracker {
-  if (isManagedWorkersAiModel(options.nativeModelId)) return createFundedOpenAiUsageTracker(options);
+  if (isManagedFundedOpenAiModel(options.nativeModelId) || options.priceUsage) {
+    return createFundedOpenAiUsageTracker(options);
+  }
   const maxCaptureBytes = options.maxCaptureBytes ?? DEFAULT_CAPTURE_LIMIT;
   const isSse = options.contentType.toLowerCase().startsWith("text/event-stream");
   const decoder = new TextDecoder("utf-8", { fatal: true });

@@ -6,7 +6,7 @@ import { BotRecipeSetup, type RecipeConfiguration, type RecipeSetupResources } f
 import type { BotExecutorSelection } from "./BotTaskExecutorField.js";
 import type { BotClient } from "./client.js";
 import { configureCreatedExecutor } from "./configure-created-executor.js";
-import { botModelChoiceMatchesSelection, isAutomaticBotSelection, matrixBotSelectableModelChoices, matrixBotModelSelection } from "./MatrixBotModelField.js";
+import { botModelChoiceMatchesSelection, isAutomaticBotSelection, matrixBotInitialModelChoice, matrixBotSelectableModelChoices, matrixBotModelSelection } from "./MatrixBotModelField.js";
 
 export type InstantiateRecipe = (recipe: BotRecipeRef, requestId: string, selection?: CanonicalChatModelSelection,
   name?: string, configuration?: RecipeConfiguration) => Promise<string>;
@@ -21,7 +21,8 @@ export function BotRecipeCreation({ recipe, includeName, setupResources, botClie
   const choices = matrixBotSelectableModelChoices(models, catalog);
   const [chosen, setChosen] = useState<CanonicalChatModelSelection | null | undefined>();
   // Initialize only once from the loaded catalog. Later refreshes preserve an explicit choice.
-  if (chosen === undefined && !catalogLoading && choices[0]) setChosen(matrixBotModelSelection(choices[0]));
+  const initialChoice = matrixBotInitialModelChoice(models, catalog);
+  if (chosen === undefined && !catalogLoading && initialChoice) setChosen(matrixBotModelSelection(initialChoice));
   const selection = chosen ?? null;
   const available = !catalogUnavailable && selection && (isAutomaticBotSelection(selection) || choices.some(choice => botModelChoiceMatchesSelection(choice, selection)));
   const transport = botClient ?? onInstantiate;

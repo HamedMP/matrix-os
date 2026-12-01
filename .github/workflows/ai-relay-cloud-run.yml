@@ -47,6 +47,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       MATRIX_FUNDED_AI_ACCEPTANCE_RUN_ID: ${{ vars.MATRIX_FUNDED_AI_ACCEPTANCE_RUN_ID }}
       MATRIX_FUNDED_AI_ACCEPTANCE_RECEIPT_SHA256: ${{ vars.MATRIX_FUNDED_AI_ACCEPTANCE_RECEIPT_SHA256 }}
+      MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION: ${{ inputs.environment == 'production' && vars.MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION || '' }}
+      MATRIX_BEDROCK_ROUTES_SECRET_VERSION: ${{ inputs.environment == 'production' && vars.MATRIX_BEDROCK_ROUTES_SECRET_VERSION || '' }}
       MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED: ${{ vars.MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED }}
       MATRIX_FUNDED_SONNET_PRICING_REVIEW_VERSION: ${{ inputs.environment == 'staging' && vars.MATRIX_FUNDED_SONNET_PRICING_REVIEW_VERSION || '' }}
       MATRIX_FUNDED_SONNET_PRICING_REVIEWED_AT: ${{ inputs.environment == 'staging' && vars.MATRIX_FUNDED_SONNET_PRICING_REVIEWED_AT || '' }}
@@ -198,6 +200,12 @@ jobs:
             "${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION}"
             "${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}"
           )
+          if [ -n "${RELAY_BEDROCK_SECRETS:-}" ]; then
+            IFS=',' read -r -a bedrock_bindings <<< "${RELAY_BEDROCK_SECRETS#,}"
+            for binding in "${bedrock_bindings[@]}"; do
+              required_secrets+=("${binding#*=}")
+            done
+          fi
           for binding in "${required_secrets[@]}"; do
             secret_name="${binding%:*}"
             secret_version="${binding##*:}"
@@ -274,7 +282,7 @@ jobs:
             --allow-unauthenticated \
             "${traffic_flags[@]}" \
             --set-env-vars "^|^MATRIX_FUNDED_AI_ENABLED=true|MATRIX_FUNDED_AI_RESERVATION_MODE=usage|MATRIX_FUNDED_AI_BETAS=claude-code-20250219,structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,advisor-tool-2026-03-01,effort-2025-11-24|PLATFORM_INTERNAL_URL=${PLATFORM_INTERNAL_URL}|CLOUDFLARE_AI_GATEWAY_URL=${CLOUDFLARE_AI_GATEWAY_URL}|MATRIX_FUNDED_AI_GLOBAL_CONCURRENCY=16|MATRIX_FUNDED_AI_RUNTIME_CONCURRENCY=2|MATRIX_FUNDED_AI_GLOBAL_RATE_LIMIT=60|MATRIX_FUNDED_AI_RATE_LIMIT=20${RELAY_PRICING_BINDINGS:?Missing validated Relay pricing bindings}" \
-            --set-secrets "CLOUDFLARE_AI_GATEWAY_TOKEN=${GATEWAY_TOKEN_SECRET}:${GATEWAY_TOKEN_VERSION},CLOUDFLARE_WORKERS_AI_TOKEN=${WORKERS_TOKEN_SECRET}:${WORKERS_TOKEN_VERSION},AI_RELAY_CONTROL_TOKEN=${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION},AI_RELAY_METADATA_SECRET=${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}" \
+            --set-secrets "CLOUDFLARE_AI_GATEWAY_TOKEN=${GATEWAY_TOKEN_SECRET}:${GATEWAY_TOKEN_VERSION},CLOUDFLARE_WORKERS_AI_TOKEN=${WORKERS_TOKEN_SECRET}:${WORKERS_TOKEN_VERSION},AI_RELAY_CONTROL_TOKEN=${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION},AI_RELAY_METADATA_SECRET=${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}${RELAY_BEDROCK_SECRETS:-}" \
             --quiet
           candidate_url=""
           candidate_revision=""
