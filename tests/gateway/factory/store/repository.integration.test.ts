@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FactoryError } from "@matrix-os/contracts/factory";
 import { bootstrapFactoryDatabase } from "../../../../packages/gateway/src/factory/store/database.js";
+import { RUN_EVENT_CEILING } from "../../../../packages/gateway/src/factory/store/runs-store.js";
 import { claimInput, createFactoryStoreFixture, employeeInput, type FactoryStoreFixture } from "./helpers.js";
 
 const code = (promise: Promise<unknown>) => promise.then(
@@ -91,16 +92,20 @@ describe("factory store", () => {
     expect({ tokens: Number(after!.input_tokens), basis: after!.cost_basis }).toEqual({ tokens: 11, basis: "unknown" });
   });
 
-  it("caps events at 1000 with one truncated marker", async () => {
+  // Fault: control events (stage lifecycle, run.resumed, ship.card_moved) were dropped with display events once the log was full.
+  it("caps display events at 1000 with one truncated marker and keeps control events", async () => {
     const card = await fx.card("task_h");
     const run = await fx.store.claimRun(claimInput(card.id, card.revision, "run_hhhhhhhh1"));
     for (let i = 0; i < 1005; i++) await fx.store.appendRunEvent(run.id, { type: "stage.progress", data: { i } });
     const events = await fx.store.listRunEvents(run.id);
     expect(events).toHaveLength(1000);
     expect(events.filter((event) => event.type === "truncated").map((event) => event.seq)).toEqual([1000]);
-    expect(await fx.store.appendRunEvent(run.id, { type: "stage.finished" })).toBeNull();
-    const big = await fx.store.appendRunEvent("run_hhhhhhhh1", { type: "x" });
-    expect(big).toBeNull();
+    expect(await fx.store.appendRunEvent(run.id, { type: "stage.reply" })).toBeNull();
+    expect(await fx.store.appendRunEvent(run.id, { type: "stage.finished" })).toBe(1001);
+    expect(await fx.store.appendRunEvent(run.id, { type: "ship.card_moved" })).toBe(1002);
+    expect((await fx.store.listControlEvents(run.id)).map((event) => event.type)).toEqual(["run.claimed", "stage.finished", "ship.card_moved"]);
+    await fx.db.updateTable("factory_runs").set({ event_seq: RUN_EVENT_CEILING }).where("id", "=", run.id).execute();
+    expect(await fx.store.appendRunEvent(run.id, { type: "run.resumed" })).toBeNull();
   }, 60_000);
 
   it("bounds oversize event data instead of failing the state change", async () => {
