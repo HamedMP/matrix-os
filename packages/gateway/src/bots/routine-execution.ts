@@ -20,7 +20,7 @@ import { assertCurrentRoutinePhase } from "./routine-phase.js";
 import { createBotRoutineManagement } from "./routine-management.js";
 import { describeRoutineChatPhase } from "./routine-chat-context.js";
 import { routineApprovalReply } from "./routine-approval-receipt.js";
-import { createBotStateTransactions, type BotStateTransaction, type BotStateTransactions } from "./events.js";
+import { createBotStateTransactions, publishBotInteractionResolved, type BotStateTransaction, type BotStateTransactions } from "./events.js";
 import { ChatRepository } from "../chat/repository.js";
 import type { ChatDatabase } from "../chat/database.js";
 import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
@@ -84,7 +84,7 @@ export function createBotRoutineExecution(deps: {
       for (const pending of await interactions.listPending({ ownerId: input.ownerId, chatId: routine.chatId, now: input.now }, tx.db)) {
         if (pending.taskId !== fire.taskId || !await interactions.cancel({ ownerId: input.ownerId, interactionId: pending.interactionId, now: input.now }, tx.db)) continue;
         const cancelled = await interactions.get({ ownerId: input.ownerId, interactionId: pending.interactionId }, tx.db);
-        if (cancelled) await tx.publish(routine.chatId, "interaction.resolved", { interactionId: cancelled.interactionId, chatId: routine.chatId, status: cancelled.status, revision: cancelled.revision });
+        if (cancelled) await publishBotInteractionResolved(tx, cancelled);
       }
       await tx.publish(routine.chatId, "bot.authority.changed", {
         agentId: routine.botId,
