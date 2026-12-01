@@ -35,13 +35,11 @@ export const PROJECT_ID = "proj_demo";
 export const SCOPE = { ownerId: OWNER_ID, projectId: PROJECT_ID };
 const SHIPPED = join(import.meta.dirname, "../../../../home/agents/roles");
 const TEMPLATE = join(import.meta.dirname, "../../../../home/agents/factories/_template.yaml");
-
 export interface TestRelay extends FactoryRelay {
   sent: Array<{ slot: string; message: FactoryRelayMessage }>;
   reply: (slot: string, message: FactoryRelayMessage) => FactoryRelayResult;
   ofType<T extends FactoryRelayMessage["type"]>(type: T): Array<FactoryRelayMessageOf<T>>;
 }
-
 export function engineFactoryYaml(template: string, edits: Array<[string, string]> = []): string {
   let yaml = template.replace("requireCi: true", "requireCi: false");
   for (const [from, to] of edits) {
@@ -50,7 +48,6 @@ export function engineFactoryYaml(template: string, edits: Array<[string, string
   }
   return yaml;
 }
-
 export async function createEngineFixture(options: { yaml?: (template: string) => string } = {}) {
   const db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
   const taskDb = db as unknown as Kysely<ProjectTaskDatabase>;
@@ -105,7 +102,6 @@ export async function createEngineFixture(options: { yaml?: (template: string) =
   const onStageEvent = createStageEventHandler(ctx, engine);
   const reconciler = createFactoryReconciler({ ctx, engine, automation, claims, ship });
   const seqs = new Map<string, number>();
-
   const fixture = {
     db, store, tasks, comments, registry, relay, github, board, ctx, engine, ship, claims, commands, reconciler, clock,
     async hire(id: string, slot: string, roles: string[]) {
@@ -150,9 +146,7 @@ export async function createEngineFixture(options: { yaml?: (template: string) =
   };
   return fixture;
 }
-
 export type EngineFixture = Awaited<ReturnType<typeof createEngineFixture>>;
-
 export const IMPLEMENT_DONE = { commits: 2, summary: "Implemented" };
 export const REVIEW_CLEAN = { findings: [], blocking: 0 };
 export const CHECKS_PASSED = { passed: true, exitCode: 0, outputTail: "ok" };
