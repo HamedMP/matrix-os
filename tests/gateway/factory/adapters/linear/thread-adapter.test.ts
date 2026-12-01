@@ -170,11 +170,8 @@ describe("Linear thread adapter", () => {
       store: {
         getThread: async () => current,
         getRun: async () => ({ task_id: "task_1" }),
-        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
-          current = {
-            ...current, linear_organization_id: patch.linearOrganizationId as string,
-            linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string,
-          };
+        bindThreadLinearIfUnbound: async (_id: string, link: { organizationId: string; issueId: string; sessionId?: string | null }) => {
+          current = { ...current, linear_organization_id: link.organizationId, linear_session_id: link.sessionId ?? null, linear_issue_id: link.issueId };
           return current;
         },
       } as never,
