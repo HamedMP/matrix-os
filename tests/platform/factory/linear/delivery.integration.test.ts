@@ -153,8 +153,9 @@ describe("Linear delivery recovery guards", () => {
 
   it("keeps the event pending when the author lookup fails, instead of forwarding a member as a non-member", async () => {
     const directory: LinearActorDirectory = { ownerEmail: async () => null, memberForEmail: async ({ email }) => (email === "nima@example.com" ? "user_nima" : null) };
-    const payload = sessionCreated(clock);
-    payload.agentSession = { ...payload.agentSession, creator: { ...payload.agentSession.creator, email: null } };
+    // Linear's payload names the author without an email, so the platform looks it up.
+    const { agentSession } = sessionCreated(clock);
+    const payload = sessionCreated(clock, { agentSession: { ...agentSession, creator: { id: agentSession.creator.id, name: "Nima" } } });
     const failing = await instance({ api: { ...api, async userEmail() { throw new Error("linear down"); } }, directory });
     expect((await webhook(failing, payload)).status).toBe(200);
     await failing.idle();
