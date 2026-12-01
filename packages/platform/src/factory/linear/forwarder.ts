@@ -89,12 +89,15 @@ export function createLinearForwarder(options: {
   let closed = false;
   const keyOf = (organizationId: string, eventId: string) => JSON.stringify([organizationId, eventId]);
 
-  async function activity(installation: LinearInstallationRow, sessionId: string, kind: LinearActivityKind, body: string, key: string) {
+  /** True once Linear accepted the activity. */
+  async function activity(installation: LinearInstallationRow, sessionId: string, kind: LinearActivityKind, body: string, key: string): Promise<boolean> {
     try {
       const accessToken = await options.tokens.accessToken(installation);
       await options.api.createActivity({ accessToken, sessionId, kind, body, activityId: stableLinearUuid(installation.organization_id, key) });
+      return true;
     } catch (error) {
       console.warn("[factory-linear] activity failed", kind, error instanceof Error ? error.name : "UnknownError");
+      return false;
     }
   }
 
@@ -150,7 +153,8 @@ export function createLinearForwarder(options: {
     if (sessionId) await inSessionOrder(event, sessionId, previous);
     const delivered = await relay(event, installation);
     if (!delivered && sessionId) {
-      await activity(installation, sessionId, "error", LINEAR_COPY.unreachable, `${event.eventId}:unreachable`);
+      // Neither delivered nor answered: keep it pending so recovery retries (bounded by its attempts).
+      if (!(await activity(installation, sessionId, "error", LINEAR_COPY.unreachable, `${event.eventId}:unreachable`))) return;
     } else if (!delivered) {
       console.warn("[factory-linear] event not delivered", event.kind);
     }
