@@ -272,6 +272,38 @@ describe("project task start work, sessions and pull requests", () => {
     expect((await activity(task)).filter((entry) => entry.kind === "session_started")).toHaveLength(1);
   });
 
+  // Fault detected: a retried start whose session already landed moved the card to In progress
+  // again, overruling the person who had moved it back after the first start.
+  it("does not repeat the automatic move on a completed retry, but finishes it after a crash before the move", async () => {
+    async function moveBack(task: ProjectTask) {
+      expect((await call("POST", `/tasks/${task.id}/move`, { status: "todo" })).status).toBe(200);
+    }
+    const terminal = await create("Retry terminal", { status: "todo" });
+    await start(terminal, { kind: "terminal", clientRequestId: "req_term_move" });
+    expect((await get(terminal)).status).toBe("in_progress");
+    await moveBack(terminal);
+    expect((await start(terminal, { kind: "terminal", clientRequestId: "req_term_move" })).status).toBe(201);
+    expect((await get(terminal)).status).toBe("todo");
+
+    const chat = await withChat(await create("Retry chat", { status: "todo" }));
+    await start(chat, { kind: "chat", clientRequestId: "req_chat_move" });
+    await moveBack(chat);
+    expect((await start(chat, { kind: "chat", clientRequestId: "req_chat_move" })).status).toBe(201);
+    expect((await get(chat)).status).toBe("todo");
+    // A new start is a new request and moves the card again.
+    await start(chat, { kind: "chat", clientRequestId: "req_chat_move_2" });
+    expect((await get(chat)).status).toBe("in_progress");
+
+    const crashed = await create("Crash before move", { status: "todo" });
+    const realAdvance = sessions.advance.bind(sessions);
+    sessions.advance = async () => { throw new Error("connection reset"); };
+    expect((await start(crashed, { kind: "terminal", clientRequestId: "req_crash_move" })).status).toBe(503);
+    sessions.advance = realAdvance;
+    expect((await get(crashed)).status).toBe("todo");
+    expect((await start(crashed, { kind: "terminal", clientRequestId: "req_crash_move" })).status).toBe(201);
+    expect((await get(crashed)).status).toBe("in_progress");
+  });
+
   it("attaches up to 16 terminals in the same worktree", async () => {
     const task = await create("Busy");
     const first = StartTaskResponseSchema.parse((await start(task, { kind: "terminal", clientRequestId: "req_s0" })).body);
