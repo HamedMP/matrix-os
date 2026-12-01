@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  buildHarnessArgv, buildStageCommand, renderFactoryTemplate, resolveFactoryCommandMode, shellQuote, writeFactoryTemplate,
+  buildHarnessArgv, buildStageCommand, factoryTemplateName, renderFactoryTemplate, resolveFactoryCommandMode, shellQuote, writeFactoryTemplate,
 } from "../../../../packages/gateway/src/factory/runner/harness-commands.js";
 import { createTerminalTemplates } from "../../../../packages/gateway/src/terminal-agent/templates.js";
 
@@ -55,9 +55,9 @@ describe("derived template", () => {
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
   it("is a terminal template the terminal agents can load, owner-only", async () => {
     const command = buildStageCommand({ harness: "codex", model: null, mode: "interactive", stageRunId: "stg_abcdef123456", stageDir: `${home}/s` });
-    const path = await writeFactoryTemplate(home, "engineer", renderFactoryTemplate({ roleId: "engineer", roleName: "Engineer", command }));
+    const path = await writeFactoryTemplate(home, "engineer", "stg_abcdef123456", renderFactoryTemplate({ roleId: "engineer", stageRunId: "stg_abcdef123456", roleName: "Engineer", command }));
     expect((await stat(path)).mode & 0o777).toBe(0o600);
-    const template = await createTerminalTemplates({ homePath: home }).get("factory-engineer");
-    expect(template).toMatchObject({ name: "factory-engineer", command, body: "", source: "matrix" });
+    const name = factoryTemplateName("engineer", "stg_abcdef123456");
+    expect(await createTerminalTemplates({ homePath: home }).get(name)).toMatchObject({ name, command, body: "", source: "matrix" });
   });
 });
