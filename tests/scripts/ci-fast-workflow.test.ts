@@ -11,6 +11,18 @@ const scripts = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'ut
 const runs = (job: Job) => job.steps.map(step => step.run ?? '').join('\n');
 
 describe('fast CI preserves validation while removing serialized work', () => {
+  it('routes the required archive journey to built Electron instead of the general web lane', () => {
+    const steps = workflow.jobs.e2e.steps;
+    const file = 'tests/e2e/desktop/chat-archive-feedback.e2e.test.ts';
+    const general = steps.find(step => step.name === 'Run E2E tests')!;
+    expect(general.if).toContain("matrix.lane == 'general'");
+    expect(general.run).toContain(`--exclude ${file}`);
+    const build = steps.findIndex(step => step.name === 'Build Desktop for Electron E2E');
+    const journey = steps.findIndex(step => step.run?.includes(file) && step.if?.includes("matrix.lane == 'electron'"));
+    expect(journey).toBeGreaterThan(build);
+    expect(steps[journey]?.env?.MATRIX_DESKTOP_E2E_REQUIRED).toBe('1');
+    expect(steps[journey]?.run).toContain('xvfb-run --auto-servernum bun run test:e2e:run');
+  });
   it('installs browsers on the prepared pool or a supported pinned Ubuntu release', () => {
     // Browser installs must never fall through to ubuntu-latest's unsupported
     // image. The pool selector and its actual emitted fallback are exercised

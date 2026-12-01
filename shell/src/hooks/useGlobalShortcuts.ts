@@ -1,6 +1,6 @@
 "use client";
 
-import { requestChatSearchShortcut } from "@matrix-os/ui";
+import { requestChatArchiveUndoShortcut, requestChatSearchShortcut } from "@matrix-os/ui";
 import { useEffect } from "react";
 import { useCommandStore } from "@/stores/commands";
 
@@ -32,6 +32,7 @@ function isTextInput(el: EventTarget | null): boolean {
 export function useGlobalShortcuts(onPalette: () => void, paletteOpen = false) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (!e.repeat && matchShortcut("Cmd+K", e)) {
         e.preventDefault();
         if (!paletteOpen && requestChatSearchShortcut()) return;
@@ -39,6 +40,7 @@ export function useGlobalShortcuts(onPalette: () => void, paletteOpen = false) {
         return;
       }
 
+      if (!e.repeat && matchShortcut("Cmd+Z", e) && requestChatArchiveUndoShortcut(e)) return;
       if (isTextInput(e.target)) return;
 
       const commands = useCommandStore.getState().commands;
