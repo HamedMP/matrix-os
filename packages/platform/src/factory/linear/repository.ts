@@ -156,12 +156,12 @@ export class FactoryLinearRepository {
    * statement stores the sealed event for delivery and leases it to this
    * instance, so an acknowledged event survives a crash before delivery.
    */
-  async markEventSeen(organizationId: string, eventId: string, pending?: { sealedEvent: string; sessionId: string | null }): Promise<boolean> {
+  async markEventSeen(organizationId: string, eventId: string, pending?: { sealedEvent: string; sessionId: string | null; ownerId: string }): Promise<boolean> {
     const now = this.now();
     const row = await this.db.insertInto("factory_linear_event_receipts")
       .values({
         organization_id: organizationId, event_id: eventId, received_at: now,
-        session_id: pending?.sessionId ?? null, encrypted_event: pending?.sealedEvent ?? null,
+        session_id: pending?.sessionId ?? null, encrypted_event: pending?.sealedEvent ?? null, owner_id: pending?.ownerId ?? null,
         delivery_claimed_until: pending ? new Date(now.getTime() + LINEAR_DELIVERY_LEASE_MS) : null,
       })
       .onConflict((conflict) => conflict.columns(["organization_id", "event_id"]).doNothing())
@@ -208,6 +208,13 @@ export class FactoryLinearRepository {
         .returningAll().execute();
       return rows.sort((a, b) => new Date(a.received_at).getTime() - new Date(b.received_at).getTime());
     });
+  }
+
+  /** Hand back a claimed event the forwarder could not start: due again at once, and not counted as an attempt. */
+  async releaseEventClaim(organizationId: string, eventId: string): Promise<void> {
+    await this.db.updateTable("factory_linear_event_receipts")
+      .set((eb) => ({ delivery_claimed_until: null, delivery_attempts: sql<number>`GREATEST(${eb.ref("delivery_attempts")} - 1, 0)` }))
+      .where("organization_id", "=", organizationId).where("event_id", "=", eventId).where("encrypted_event", "is not", null).execute();
   }
 
   /** Forget a receipt whose event was not accepted, so Linear's retry is forwarded. */
