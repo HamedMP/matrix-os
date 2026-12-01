@@ -69,25 +69,27 @@ export function createStageMessageQueue(options: {
       count = Math.max(count, 1);
       const batch = queue.slice(0, count); held = count;
       const parts = messageDeliveries(batch, maxChars);
-      try {
-        // A refused part is retried from that part, so earlier parts are never typed twice.
-        for (; typedParts < parts.length; typedParts += 1) await options.terminal.send(options.ref, parts[typedParts]!);
-      } catch (error: unknown) {
-        if (error instanceof TerminalAgentVerbError && ["blocked", "cancelled", "not_found", "invalid_request"].includes(error.code)) {
-          // Definitely not typed: retry once after 2 minutes, then wait for the next idle moment.
-          if (!failedOnce) {
-            failedOnce = true;
-            retry ??= setTimer(() => { retry = null; void drain(); }, MESSAGE_RETRY_MS);
-          } else if (!queuedNotice) {
-            queuedNotice = true;
-            options.onQueued?.(queue.length);
-          }
-          held = typedParts > 0 ? count : 0; return;
+      // A refused part is retried from that part, so earlier parts are never typed twice. A part whose outcome is
+      // unknown may have arrived: it is never repeated, but the parts after it were never tried, so they are still typed.
+      let refused = false;
+      for (; typedParts < parts.length; typedParts += 1) {
+        try {
+          await options.terminal.send(options.ref, parts[typedParts]!);
+        } catch (error: unknown) {
+          if ((refused = error instanceof TerminalAgentVerbError && ["blocked", "cancelled", "not_found", "invalid_request"].includes(error.code))) break;
+          log(`message send outcome unknown: ${error instanceof Error ? error.name : "unknown"}`);
         }
-        // It may have arrived: drop it rather than ever typing it twice.
-        log(`message send outcome unknown: ${error instanceof Error ? error.name : "unknown"}`);
-        queue.splice(0, count); typedParts = 0; held = 0;
-        continue;
+      }
+      if (refused) {
+        // Definitely not typed: retry once after 2 minutes, then wait for the next idle moment.
+        if (!failedOnce) {
+          failedOnce = true;
+          retry ??= setTimer(() => { retry = null; void drain(); }, MESSAGE_RETRY_MS);
+        } else if (!queuedNotice) {
+          queuedNotice = true;
+          options.onQueued?.(queue.length);
+        }
+        held = typedParts > 0 ? count : 0; return;
       }
       queue.splice(0, count); typedParts = 0; held = 0;
       failedOnce = false; queuedNotice = false;
