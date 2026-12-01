@@ -158,8 +158,54 @@ export function createFactoryLinkedAccountRoutes(deps: FactoryLinkedAccountsDeps
   return { app, limiter };
 }
 
-/** Time all owner membership checks of one listing may take, well inside the gateway's ten-second call limit. */
+/**
+ * Time one listing's directory read may take for its upstream calls (the owner membership checks, then a missing
+ * owner email), together, well inside the gateway's ten-second call limit beside the Linear listing deadline.
+ */
 export const FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS = 4_000;
+
+/**
+ * The owner's email if it arrives before `deadline` (epoch ms); null when it does not, or fails. A fetch still
+ * running at the deadline keeps going (the email port caches it for the next load) and only logs a failure.
+ */
+async function ownerEmailBefore(
+  ownerEmail: (ownerId: string) => Promise<string | null>,
+  ownerId: string,
+  deadline: number,
+  log: (message: string) => void,
+): Promise<string | null> {
+  const failed = (error: unknown): null => {
+    log(`owner email lookup failed: ${error instanceof Error ? error.name : "UnknownError"}`);
+    return null;
+  };
+  const running = ownerEmail(ownerId).catch(failed);
+  const expired = Symbol("expired");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A cached email resolves in microtasks, ahead of even a zero-delay timer.
+  const timeout = new Promise<typeof expired>((resolve) => { timer = setTimeout(() => resolve(expired), Math.max(0, deadline - Date.now())); });
+  try {
+    const email = await Promise.race([running, timeout]);
+    if (email === expired) {
+      log("owner email lookup ran out of time; listing without the owner's email");
+      return null;
+    }
+    return email;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The owner alone (no organizations configured), with an email fetched within the listing budget. */
+export function createOwnerOnlyPeopleDirectory(
+  ownerEmail: (ownerId: string) => Promise<string | null>,
+  options: { checkBudgetMs?: number; log?: (message: string) => void } = {},
+): (ownerId: string) => Promise<LinkedPersonRecord[]> {
+  const budgetMs = options.checkBudgetMs ?? FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS;
+  const log = options.log ?? ((message: string) => console.warn(`[factory-linked-accounts] ${message}`));
+  return async (ownerId) => [{
+    actorId: ownerId, displayName: null, email: await ownerEmailBefore(ownerEmail, ownerId, Date.now() + budgetMs, log), organizationIds: [],
+  }];
+}
 
 /**
  * The owner and the active members of the owner's organizations, owner first,
@@ -170,7 +216,9 @@ export const FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS = 4_000;
  * finish in time is left out rather than failing the whole listing. Each
  * person carries every checked organization they are an active member of,
  * including organizations read after the people limit was reached. Profile
- * fields come from the organization projection.
+ * fields come from the organization projection. A missing owner email is
+ * fetched within what remains of the same budget, so a slow Clerk read costs
+ * only the owner's Linear match, never the whole listing.
  */
 export function createOrganizationPeopleDirectory(ports: {
   listOrganizationIds(ownerId: string): Promise<string[]>;
@@ -185,12 +233,12 @@ export function createOrganizationPeopleDirectory(ports: {
   const budgetMs = options.checkBudgetMs ?? FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS;
   const log = options.log ?? ((message: string) => console.warn(`[factory-linked-accounts] ${message}`));
 
-  async function currentOrganizations(stored: string[], ownerId: string): Promise<string[]> {
+  async function currentOrganizations(stored: string[], ownerId: string, deadline: number): Promise<string[]> {
     const current: boolean[] = new Array(stored.length).fill(false);
     let next = 0;
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<"expired">((resolve) => { timer = setTimeout(() => resolve("expired"), budgetMs); });
+    const expired = new Promise<"expired">((resolve) => { timer = setTimeout(() => resolve("expired"), Math.max(0, deadline - Date.now())); });
     try {
       await Promise.all(Array.from({ length: Math.min(CURRENT_MEMBER_CHECKS, stored.length) }, async () => {
         while (next < stored.length) {
@@ -218,7 +266,8 @@ export function createOrganizationPeopleDirectory(ports: {
   }
 
   return async (ownerId) => {
-    const checked = await currentOrganizations((await ports.listOrganizationIds(ownerId)).slice(0, 100), ownerId);
+    const deadline = Date.now() + budgetMs;
+    const checked = await currentOrganizations((await ports.listOrganizationIds(ownerId)).slice(0, 100), ownerId, deadline);
     const byActor = new Map<string, { actorId: string; displayName: string | null; email: string | null; organizationIds: string[] }>();
     /** Checked organizations whose member list was not read to the end. */
     const unread: string[] = [];
@@ -254,7 +303,7 @@ export function createOrganizationPeopleDirectory(ports: {
       }
       for (const person of people) person.organizationIds.sort((a, b) => checked.indexOf(a) - checked.indexOf(b));
     }
-    if (!owner.email) owner.email = await ports.ownerEmail(ownerId);
+    if (!owner.email) owner.email = await ownerEmailBefore(ports.ownerEmail, ownerId, deadline, log);
     return people;
   };
 }
