@@ -33,7 +33,7 @@ describe("owner notification reconciliation HTTP API", () => {
   let app: Hono;
   let now: number;
 
-  function mount(configuredHandle: string | undefined, database: Kysely<NotificationDatabase> | null = db) {
+  function mount(configuredHandle: string | undefined, database: Kysely<NotificationDatabase> | null = db, runtimeSlot?: string) {
     const app = new Hono();
     app.use(async (c, next) => {
       markAuthContextReady(c);
@@ -44,7 +44,7 @@ describe("owner notification reconciliation HTTP API", () => {
     });
     app.route("/api/notifications", createNotificationEventRoutes({
       db: database, now: () => now,
-      env: { MATRIX_USER_ID: owner.ownerId, MATRIX_CLERK_USER_ID: alias, MATRIX_HANDLE: configuredHandle },
+      env: { MATRIX_USER_ID: owner.ownerId, MATRIX_CLERK_USER_ID: alias, MATRIX_HANDLE: configuredHandle, MATRIX_RUNTIME_SLOT: runtimeSlot },
     }));
     return app;
   }
@@ -68,8 +68,8 @@ describe("owner notification reconciliation HTTP API", () => {
     });
   }
 
-  async function seedEvent(id: string, state: "open" | "pushed", ownerId = owner.ownerId, expiresAt = now + 60_000) {
-    await db.insertInto("notification_events").values({
+  async function seedEvent(id: string, state: "open" | "pushed", ownerId = owner.ownerId, expiresAt = now + 60_000, database = db) {
+    await database.insertInto("notification_events").values({
       id, owner_id: ownerId, dedupe_key: id, kind: "approval", source: "canonical_chat",
       source_ref: "activity_fixture", chat_id: "chat_fixture", run_id: null, message_seq: null, thread_id: null,
       title: "Private alert title", preview: "Private alert preview", urgency: "high", state,
@@ -164,6 +164,41 @@ describe("owner notification reconciliation HTTP API", () => {
     expect((await request("?state=open")).status).toBe(503);
     app = mount(handle, null);
     expect((await request("?state=open")).status).toBe(503);
+  });
+
+  it("reports distinct boot identities and feeds for the same handle across runtime slots", async () => {
+    const staging = await (process.env.MATRIX_TEST_POSTGRES_URL
+      ? createRealCollaborationTestDatabase() : createCollaborationTestDatabase());
+    try {
+      await new ChatRepository(staging.db).bootstrap();
+      const stagingDb = staging.db as unknown as Kysely<NotificationDatabase>;
+      await bootstrapNotificationDatabase(stagingDb);
+      await seedEvent(opened, "pushed");
+      await seedEvent(missing, "pushed");
+      await seedEvent(queued, "pushed", owner.ownerId, now + 60_000, stagingDb);
+      const forged = (slot: string) => ({ headers: { "x-matrix-runtime-slot": slot } });
+
+      app = mount(handle, stagingDb, "staging");
+      const stagingFeed = await request("?state=open", "synthetic-owner", forged("primary"));
+      expect(await stagingFeed.json()).toEqual({ handle, runtimeSlot: "staging", badge: 0,
+        notifications: [{ id: queued }], nextCursor: null });
+      expect((await request(`/${opened}/opened`, "synthetic-owner", { method: "POST", ...forged("primary") })).status).toBe(204);
+
+      app = mount(handle, db, "primary");
+      const primaryFeed = await request("?state=open&limit=1", "synthetic-owner", forged("staging"));
+      const firstPage = await primaryFeed.json();
+      expect(firstPage).toEqual({ handle, runtimeSlot: "primary", badge: 0,
+        notifications: [{ id: opened }], nextCursor: expect.any(String) });
+      const secondPage = await request(`?state=open&limit=1&cursor=${encodeURIComponent(firstPage.nextCursor)}`,
+        "synthetic-owner", forged("staging"));
+      expect(await secondPage.json()).toEqual({ handle, runtimeSlot: "primary", badge: 0,
+        notifications: [{ id: missing }], nextCursor: null });
+
+      app = mount(handle, db, "../primary");
+      const ambiguous = await request("?state=open", "synthetic-owner", forged("primary"));
+      expect(ambiguous.status).toBe(200);
+      expect(await ambiguous.json()).not.toHaveProperty("runtimeSlot");
+    } finally { await staging.destroy(); }
   });
 
   it("dismisses a late accepted push after the owned row resolves, including after a router restart", async () => {

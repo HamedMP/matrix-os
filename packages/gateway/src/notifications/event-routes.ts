@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Kysely } from "kysely";
 import { z } from "zod/v4";
-import { MatrixComputerHandleSchema, NotificationOpenPageSchema } from "@matrix-os/contracts";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema, NotificationOpenPageSchema } from "@matrix-os/contracts";
 import {
   hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError,
   readPrincipalRuntimeConfig, requireRequestPrincipal, SAFE_PRINCIPAL_USER_ID,
@@ -31,6 +31,7 @@ export function createNotificationEventRoutes(options: {
   const ownerId = env.MATRIX_USER_ID || env.MATRIX_CLERK_USER_ID;
   const ownerIds = [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID];
   const handle = MatrixComputerHandleSchema.safeParse(env.MATRIX_HANDLE);
+  const runtimeSlot = MatrixComputerRuntimeSlotSchema.safeParse(env.MATRIX_RUNTIME_SLOT).data;
   const principalConfig = readPrincipalRuntimeConfig(env);
   const events = db && ownerId && ownerId.length <= 128 && SAFE_PRINCIPAL_USER_ID.test(ownerId)
     ? createNotificationEventStatus(db, ownerId) : undefined;
@@ -60,7 +61,7 @@ export function createNotificationEventRoutes(options: {
     if (!query.success) return invalid(c);
     const { limit, cursor } = query.data;
     const page = await status.listOpen(now(), limit?.[0] ?? 100, cursor?.[0]);
-    return c.json(NotificationOpenPageSchema.parse({ handle: computerHandle, notifications: page.notifications,
+    return c.json(NotificationOpenPageSchema.parse({ handle: computerHandle, runtimeSlot, notifications: page.notifications,
       badge: page.badge, nextCursor: page.nextId ? Buffer.from(page.nextId).toString("base64url") : null }));
   }));
 

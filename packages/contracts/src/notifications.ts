@@ -1,18 +1,20 @@
 import { z } from "zod/v4";
-import { MatrixComputerHandleSchema } from "#contract-primitives";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 
 export const NotificationBadgeSchema = z.number().int().nonnegative();
-export const NotificationOpenPageSchema = z.object({
+export const NotificationRuntimeIdentitySchema = z.object({
   handle: MatrixComputerHandleSchema,
+  runtimeSlot: MatrixComputerRuntimeSlotSchema.optional(),
+});
+export const NotificationOpenPageSchema = NotificationRuntimeIdentitySchema.extend({
   notifications: z.array(z.object({ id: z.uuid() }).strict()).max(100),
   nextCursor: z.string().min(1).max(200).nullable(),
   badge: NotificationBadgeSchema,
 }).strict();
 export const MAX_NOTIFICATION_DISMISS_IDS = 20;
-export const NotificationDismissDataSchema = z.object({
+export const NotificationDismissDataSchema = NotificationRuntimeIdentitySchema.extend({
   v: z.literal(1),
   type: z.literal("dismiss"),
-  handle: MatrixComputerHandleSchema,
   notificationIds: z.array(z.uuid()).min(1).max(MAX_NOTIFICATION_DISMISS_IDS),
   badge: NotificationBadgeSchema,
 }).strict();

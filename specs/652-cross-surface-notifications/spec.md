@@ -296,10 +296,10 @@ A9 implementation notes (ENG-453):
 
 **A10 · Resolve and dismiss events** (gateway). Evidence: N/A (gateway API and transport only).
 
-- `GET /api/notifications?state=open` returns `{handle, notifications: [{id}], nextCursor, badge}` for the authenticated owner's computer. Clients follow opaque cursors until `nextCursor` is null. `badge` counts unread canonical Chat conversations on this computer, independent of pagination. The startup-configured computer handle also scopes the push payload.
+- `GET /api/notifications?state=open` returns `{handle, runtimeSlot?, notifications: [{id}], nextCursor, badge}` for the authenticated owner's runtime. Clients follow opaque cursors until `nextCursor` is null. `badge` counts unread canonical Chat conversations on this runtime, independent of pagination. Open pages, routed alerts and dismissals use the same validated identity from boot configuration. One handle can name both primary and staging. When the runtime slot is missing or invalid, the gateway omits it and clients cannot use the open feed to remove a notification by absence.
 - `POST /api/notifications/:id/opened` durably resolves one owned event. A valid authenticated request succeeds with 204 when the event was already resolved or is absent. Dismissal follows Expo acceptance per device, including receipts that arrive after the event resolves. Unknown provider outcomes and OS delivery limits leave foreground reconciliation as the backstop.
 - Owner schema v7 uses leases on device receipts to recover dismissal after a gateway restart. With mixed Expo tickets, accepted and permanently rejected devices settle and only retryable devices back off. The 30-second source reconciler revisits accepted alerts in bounded pages to catch up on resolutions committed while the listener was offline.
-- Alerts carry Expo's top-level `badge`. A silent message uses normal priority and `data: {v: 1, type: "dismiss", handle, notificationIds, badge}` with up to 20 IDs. Both Expo wake flags are true. Expo gives `contentAvailable` precedence over its compatibility alias, `_contentAvailable`. Carrying the badge in data keeps the APNs background notification free of alert, sound and badge fields. [Expo Push Service format](https://docs.expo.dev/push-notifications/sending-notifications/) · [Apple background notifications](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+- Alerts carry Expo's top-level `badge` and add the optional `runtimeSlot` to existing v1 data. A silent message uses normal priority and `data: {v: 1, type: "dismiss", handle, runtimeSlot?, notificationIds, badge}` with up to 20 IDs. Both Expo wake flags are true. Expo gives `contentAvailable` precedence over its compatibility alias, `_contentAvailable`. Carrying the badge in data keeps the APNs background notification free of alert, sound and badge fields. [Expo Push Service format](https://docs.expo.dev/push-notifications/sending-notifications/) · [Apple background notifications](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
 - Sign-out uses `DELETE /api/push/register` with `mode: "unregister"` to remove the signed-out phone's delivery while retaining its existing per-computer consent. The older request without `mode` remains an explicit opt-out.
 - The legacy bridge and router kill switch stay available until the router has run on the host-bundle stable channel for a full release. Their deletion requires separate confirmation of that rollout.
 
@@ -511,7 +511,7 @@ export const NotificationViewSchema = z.object({
 | Field | Value | From |
 | --- | --- | --- |
 | `title`, `body` | Same safe copy as `show` | A6 |
-| `data` | `{ v: 1, notificationId, handle, target }` only, under 1 KiB | A6 (A1 also accepts the old shape) |
+| `data` | `{ v: 1, notificationId, handle, target, runtimeSlot? }` only, under 1 KiB | A6, with runtime slot from A10 (A1 also accepts the old shape) |
 | `channelId` (Android) | `replies` or `attention` | A6, needs A3 |
 | `interruptionLevel` (iOS) | `time-sensitive` for approvals and questions when `content.timeSensitive` is on; `active` otherwise | A6, needs A3 |
 | `collapseId` | The chat or thread id for replies; the event id for approvals and questions | A6 |

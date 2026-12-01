@@ -420,9 +420,10 @@ describe("canonical attention delivery", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("routes canonical Codex approval and reply pushes through the real channel without duplicate thread alerts", async () => {
+  it.each(["primary", "staging"])("routes canonical Codex approval and reply pushes on %s without duplicate thread alerts", async runtimeSlot => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-a6-runtime-"));
     vi.stubEnv("MATRIX_USER_ID", owner.ownerId); vi.stubEnv("MATRIX_HANDLE", "attention-test"); vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "on");
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", runtimeSlot);
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockImplementation(async () => Response.json({ data: [{ status: "ok" }] }));
@@ -457,7 +458,7 @@ describe("canonical attention delivery", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const approval = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0];
       expect(approval).toMatchObject({ channelId: "attention", badge: 0,
-        data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } }, interruptionLevel: "active" });
+        data: { v: 1, handle: "attention-test", runtimeSlot, target: { type: "chat", chatId: ids.chatId } }, interruptionLevel: "active" });
       const principal = { userId: owner.ownerId, source: "configured-container" as const };
       await threads.ingestProviderEvents(principal, created.snapshot.thread.id, { events: [AgentThreadEventSchema.parse({
         type: "thread.completed", threadId: created.snapshot.thread.id, eventId: "evt_canonical_finished",
@@ -475,9 +476,9 @@ describe("canonical attention delivery", () => {
       const reply = messages.find(message => message.channelId === "replies");
       expect(reply).toMatchObject({ channelId: "replies", badge: 1,
         collapseId: ids.chatId, body: "Your agent finished a reply", interruptionLevel: "active",
-        data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } } });
+        data: { v: 1, handle: "attention-test", runtimeSlot, target: { type: "chat", chatId: ids.chatId } } });
       expect(messages.find(message => message.data.type === "dismiss")).toMatchObject({ contentAvailable: true,
-        data: { v: 1, type: "dismiss", handle: "attention-test", notificationIds: [approval.data.notificationId], badge: 1 } });
+        data: { v: 1, type: "dismiss", handle: "attention-test", runtimeSlot, notificationIds: [approval.data.notificationId], badge: 1 } });
       await repository.updateReadState(owner, ids.chatId, { type: "mark_read", throughSeq: 2, baseVersion: 0 });
       await router.flush();
       await router.tick();

@@ -1,6 +1,9 @@
 import type { ChannelAdapter, ChannelConfig, ChannelMessage, ChannelReply } from "./types.js";
 import { z } from "zod/v4";
-import { MatrixComputerHandleSchema, MAX_NOTIFICATION_DISMISS_IDS, NotificationBadgeSchema, NotificationDismissDataSchema } from "@matrix-os/contracts";
+import {
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema, MAX_NOTIFICATION_DISMISS_IDS,
+  NotificationBadgeSchema, NotificationDismissDataSchema,
+} from "@matrix-os/contracts";
 import type { PushRegistrationStatus, PushTokenStore } from "../notifications/push-tokens.js";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { AttentionPushSchema, AttentionPhoneDataSchema, type AttentionPush } from "../notifications/copy.js";
@@ -34,6 +37,8 @@ export interface PushAdapterOptions {
   tokens: PushTokenStore | null;
   /** This computer's MATRIX_HANDLE. Every push names it so the phone can switch to this computer. */
   handle?: string;
+  /** Explicit boot-provisioned MATRIX_RUNTIME_SLOT. An absent value cannot identify a runtime. */
+  runtimeSlot?: string;
   /**
    * This computer's owner (MATRIX_USER_ID, else MATRIX_CLERK_USER_ID). A push that names no owner,
    * such as a scheduled message, goes only to this owner's tokens, and to nobody when it is unset.
@@ -118,6 +123,7 @@ function safePushData(reply: ChannelReply, handle: string | undefined): Record<s
 export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
   const tokens = options.tokens;
   const handle = resolvePushHandle(options.handle);
+  const runtimeSlot = MatrixComputerRuntimeSlotSchema.safeParse(options.runtimeSlot).data;
   const computerOwnerId = resolvePushOwner(options.ownerId);
   const sendTimestamps: number[] = [];
   const dismissTimestamps: number[] = [];
@@ -231,7 +237,8 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
 
     async sendAttention(input, badge, canSend) {
       const notification = AttentionPushSchema.parse(input);
-      const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, target: notification.target });
+      const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, runtimeSlot,
+        target: notification.target });
       if (computerOwnerId !== notification.ownerId) throw new Error("Push owner unavailable");
       if (Date.parse(notification.expiresAt) <= now()) return false;
       if (isRateLimited()) throw new NotificationDeferredError(sendTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
@@ -257,7 +264,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         if (!notificationIds.length) return [];
         // Expo prefers contentAvailable and still accepts the compatibility alias.
         return [{ hash, message: { to, contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
-          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, notificationIds, badge }) } }];
+          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, runtimeSlot, notificationIds, badge }) } }];
       });
       if (!jobs.length) return [];
       dismissTimestamps.push(now());
