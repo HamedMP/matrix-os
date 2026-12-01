@@ -408,7 +408,9 @@ export async function startBots(options: {
     ...(options.gmailChat ? { chatRoutes: options.gmailChat.routes } : {}) });
   startupCleanup.push(() => googleData.close());
   options.gmailChat?.bind({ prepareCollection: googleData.prepareChatCollection, disclosures: googleData.disclosures,
-    processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId });
+    processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId,
+    // No harness transcript is purgeable yet; external harness routes stay ineligible (ENG-355 layer 3).
+    transcriptCoverage: new Set<string>() });
   startupCleanup.push(() => options.gmailChat?.close());
   const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,
     ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry,

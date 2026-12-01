@@ -143,3 +143,41 @@ describe('shared Gmail chat processing gate', () => {
     expect(() => f.register('run_y', { routeLabel: 'x'.repeat(200) })).toThrow();
   });
 });
+
+describe('harness transcript retention coverage', () => {
+  it('keeps a harness without transcript purge ineligible and says why, without prompting', async () => {
+    const routes = createChatRunRouteRegistry();
+    const requestConsent = vi.fn(async () => ({ platformApprovalProof: 'proof' }));
+    routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', instanceId: 'claude_code_default', accessSourceId: 'owner_claude_profile',
+      identity, routeLabel: 'Claude Code · Claude subscription', requestConsent }, new AbortController().signal);
+    const prepareCollection = vi.fn();
+    const gate = createGmailChatProcessingGate({ routes, prepareCollection, retentionCovered: harnessId => harnessId === 'codex-cli',
+      eligibleRoutes: async () => [{ instanceId: 'claude_code_default', label: 'Claude Code' }, { instanceId: 'matrix_pi_default', label: 'Matrix AI' }] });
+    expect(await gate.prepare({ ownerId, runId: 'run_one', googleAccountId: account, actionId: 'search', signal: new AbortController().signal }))
+      .toEqual({ status: 'route_not_eligible', routeLabel: 'Claude Code · Claude subscription', reason: 'retention_unsupported',
+        alternatives: [{ instanceId: 'matrix_pi_default', label: 'Matrix AI' }] });
+    expect(prepareCollection).not.toHaveBeenCalled(); expect(requestConsent).not.toHaveBeenCalled();
+  });
+});
+
+describe('late-bound Gmail chat runtime', () => {
+  it('refuses before the Google broker binds, then uses the bound collection and coverage', async () => {
+    const { createGmailChatRuntime, gmailChatAlternatives } = await import('../../packages/gateway/src/google-data/runtime/chat-gmail-runtime.js');
+    const runtime = createGmailChatRuntime();
+    const requestConsent = vi.fn(async () => true);
+    runtime.routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', accessSourceId: 'owner_claude_profile', identity,
+      routeLabel: 'Claude Code', requestConsent }, new AbortController().signal);
+    const ask = () => runtime.proxy.gate.prepare({ ownerId, runId: 'run_one', googleAccountId: account, actionId: 'search', signal: new AbortController().signal });
+    expect(runtime.proxy.processingEnabled(ownerId)).toBe(false);
+    expect(await ask()).toMatchObject({ status: 'route_not_eligible', reason: 'retention_unsupported' });
+    const prepareCollection = vi.fn(async (binding: { runId: string }) => claim(binding.runId));
+    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']) });
+    expect(runtime.proxy.processingEnabled(ownerId)).toBe(true);
+    expect(await ask()).toMatchObject({ status: 'authorized' });
+    runtime.close();
+    expect(await ask()).toMatchObject({ status: 'route_not_eligible' });
+    expect(gmailChatAlternatives([{ connectionType: 'byo', harnessId: 'scope-runtime:anthropic-messages' }, { connectionType: 'managed' },
+      { connectionType: 'subscription', harnessId: 'claude-code-cli' }, { connectionType: 'managed' }]).map(item => item.instanceId))
+      .toEqual(['matrix_pi_default', 'matrix_pi_anthropic_api', 'claude_code_default']);
+  });
+});

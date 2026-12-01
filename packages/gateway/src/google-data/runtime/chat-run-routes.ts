@@ -14,6 +14,8 @@ export interface GoogleChatRunBinding {
   route: { api: GoogleInferenceIdentity['api']; modelId: string };
   requestClass?: z.infer<typeof FundedAiRequestClassSchema>;
 }
+/** The collection client's consent notice plus the display label of the selected account. */
+export type ChatGmailConsentRequest = Parameters<GoogleCollectionClientDependencies['requestConsent']>[0] & { accountLabel?: string };
 export interface ChatRunRouteInput {
   ownerId: string; chatId: string; runId: string;
   /** Chat provider instance, used to leave the current route out of switch offers. */
@@ -24,7 +26,7 @@ export interface ChatRunRouteInput {
   /** Safe owner-facing name of the route, e.g. "Claude Opus 4.5 · Claude subscription". */
   routeLabel: string;
   /** Shows the owner consent card in this chat and resolves with the platform approval proof. */
-  requestConsent: GoogleCollectionClientDependencies['requestConsent'];
+  requestConsent(notice: ChatGmailConsentRequest, signal: AbortSignal): Promise<boolean | { platformApprovalProof: string }>;
   /** Re-reads current launch facts before each collection; a change denies. */
   reattest?: (signal: AbortSignal) => Promise<GoogleInferenceIdentity | null>;
 }

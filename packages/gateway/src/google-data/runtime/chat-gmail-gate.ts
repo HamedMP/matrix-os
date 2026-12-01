@@ -5,7 +5,7 @@ import type { ChatRunRouteRegistry, GoogleChatRunBinding } from './chat-run-rout
 export interface GmailChatRouteAlternative { instanceId: string; label: string }
 export type GmailChatOutcome =
   | { status: 'authorized'; claim: GoogleProcessingClaim }
-  | { status: 'route_not_eligible'; routeLabel?: string; alternatives: GmailChatRouteAlternative[] }
+  | { status: 'route_not_eligible'; routeLabel?: string; alternatives: GmailChatRouteAlternative[]; reason?: 'retention_unsupported' }
   | { status: 'consent_pending' }
   | { status: 'consent_declined' }
   | { status: 'unavailable' };
@@ -24,6 +24,8 @@ export function createGmailChatProcessingGate(options: {
   /** Routes with a reviewed profile the owner could start a new chat with. Best effort. */
   eligibleRoutes?: (ownerId: string, googleAccountId: string, signal: AbortSignal) => Promise<GmailChatRouteAlternative[]>;
   consentWaitMs?: number;
+  /** Harness transcripts this runtime can purge. Uncovered harnesses are never eligible. Absent: all covered. */
+  retentionCovered?: (harnessId: string | undefined) => boolean;
 }) {
   const waitMs = options.consentWaitMs ?? 15_000; // Plus the upstream call, stays inside the ~35 s harness tool deadline.
   const pending = new Map<string, Promise<Settled>>(); // key run+account; bounded by registered runs × accounts, removed on settle
@@ -39,17 +41,23 @@ export function createGmailChatProcessingGate(options: {
     }
   }
   return {
-    async prepare(input: { ownerId: string; runId: string; googleAccountId: string; actionId: string; signal: AbortSignal }): Promise<GmailChatOutcome> {
+    async prepare(input: { ownerId: string; runId: string; googleAccountId: string; accountLabel?: string; actionId: string; signal: AbortSignal }): Promise<GmailChatOutcome> {
       const found = options.routes.lookup(input.ownerId, input.runId);
       if (!found) return { status: 'route_not_eligible', alternatives: await alternatives(input.ownerId, input.googleAccountId.toLowerCase(), input.signal) };
       const { binding, entry } = found;
+      if (options.retentionCovered && !options.retentionCovered(entry.identity.harnessId)) {
+        return { status: 'route_not_eligible', routeLabel: entry.routeLabel, reason: 'retention_unsupported',
+          alternatives: await alternatives(input.ownerId, input.googleAccountId.toLowerCase(), input.signal, entry.instanceId) };
+      }
       const account = input.googleAccountId.toLowerCase();
       if (entry.declined.has(account)) return { status: 'consent_declined' };
       const key = `${binding.runId}\0${account}`;
       let job = pending.get(key);
       if (!job) {
         if (pending.size >= 1024) return { status: 'unavailable' };
-        job = options.prepareCollection(binding, account, entry.lifetime.signal, entry.requestConsent, input.actionId)
+        const requestConsent: GoogleCollectionClientDependencies['requestConsent'] = (notice, signal) =>
+          entry.requestConsent({ ...notice, ...(input.accountLabel ? { accountLabel: input.accountLabel } : {}) }, signal);
+        job = options.prepareCollection(binding, account, entry.lifetime.signal, requestConsent, input.actionId)
           .then(claim => ({ ok: true as const, claim }), (error: unknown) => ({ ok: false as const, error }))
           .then(settled => {
             if (!settled.ok && settled.error instanceof GoogleCollectionClientError && settled.error.reason === 'consent_declined') entry.declined.add(account);

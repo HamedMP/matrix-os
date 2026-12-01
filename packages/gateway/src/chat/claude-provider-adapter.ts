@@ -58,6 +58,9 @@ import {
 import { projectClaudeToolPreview, claudeActivity, canonicalClaudeActivityEvent, type ClaudeActivity } from "./claude-tool-preview.js";
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
 import { runClaudeProjectSetupInterview } from "./claude-project-setup-interview.js";
+import { createClaudeGmailRunRoute } from "./claude-gmail-route.js";
+import type { ChatRunRouteRegistry } from "../google-data/runtime/chat-run-routes.js";
+import type { CanonicalChatApprovalDecision } from "@matrix-os/contracts";
 
 export type { ClaudeNativeRecoveryLaunchInput, ClaudeNativeRecoveryLaunchPlan } from "./claude-chat-launch.js";
 
@@ -116,6 +119,8 @@ export function createClaudeChatProviderAdapter(options: {
   matrixMcpCapabilityIssuer?: MatrixMcpCapabilityIssuer;
   previewDriveClient?: Pick<PreviewDrivePlatformClient, "grantAction">;
   customMcpApprovalClient?: CustomMcpApprovalClient;
+  /** Shared native Gmail gate: qualified runs register their attested route here. */
+  gmailChatRoutes?: Pick<ChatRunRouteRegistry, "register">;
 }): ClaudeChatProviderAdapter {
   async function resolveCredentialLaunch(input: Pick<CanonicalProviderRunInput, "runId" | "selection">): Promise<KernelCredentialLaunch> {
     if (options.resolveCredentialLaunch) return options.resolveCredentialLaunch({ runId: input.runId, instanceId: input.selection.instanceId });
@@ -130,7 +135,8 @@ export function createClaudeChatProviderAdapter(options: {
     abort: () => void;
     steer: (prompt: string) => Promise<void>;
     submitInput: ReturnType<typeof createClaudeInputController>["submit"];
-    submitApproval?: ReturnType<typeof createClaudeCustomMcpApprovalControl>["submit"];
+    submitApproval?: (id: string, decision: CanonicalChatApprovalDecision,
+      provenance?: { chatId: string; clientRequestId: string; platformApprovalProof?: string; actionDigest?: string }) => Promise<void>;
   }>();
 
   async function* execute(
@@ -267,6 +273,8 @@ export function createClaudeChatProviderAdapter(options: {
         emit: humanWait.emit,
         onError: () => processController.abort(),
       }) : undefined;
+    const gmail = createClaudeGmailRunRoute({ routes: options.gmailChatRoutes, homePath: options.homePath, input,
+      eligible: Boolean(capability && !previewDrive && mcpScope === "chat_call"), emit: humanWait.emit, lifetime: processSignal });
     let approvalRevoked = false;
     let finalRevokePromise: Promise<void> | undefined;
     let clearApprovalPromise: Promise<boolean> | undefined;
@@ -276,6 +284,7 @@ export function createClaudeChatProviderAdapter(options: {
       approvalControl?.close();
       integrationApproval?.close();
       builtinToolApproval?.close();
+      gmail.close();
       if (reason === "steer") {
         if (approvalClient && registeredGeneration && !clearApprovalPromise) {
           clearApprovalPromise = approvalClient.clearRunApprovals(input.runId, registeredGeneration)
@@ -328,6 +337,7 @@ export function createClaudeChatProviderAdapter(options: {
       abort: () => { cancellationRequested = true; revokeApproval(); processController.abort(); },
       submitInput: inputControl.submit,
       submitApproval: async (id: string, decision: Parameters<NonNullable<typeof approvalControl>["submit"]>[1], provenance?: Parameters<NonNullable<typeof approvalControl>["submit"]>[2]) => {
+        if (gmail.has(id)) return gmail.submit(id, decision, provenance);
         if (integrationApproval?.has(id)) return integrationApproval.submit(id, decision, provenance);
         if (builtinToolApproval?.has(id)) return builtinToolApproval.submit(id, decision, provenance);
         if (approvalControl) return approvalControl.submit(id, decision, provenance);
@@ -579,6 +589,7 @@ export function createClaudeChatProviderAdapter(options: {
         usageFailure = classifyClaudeUsageFailure(line) ?? usageFailure;
       }
       if (line.session_id) observeSessionState(line.session_id, line.model);
+      if (line.model) gmail.observeModel(line.model);
       const delta = line.type === "stream_event"
         && line.event?.type === "content_block_delta"
         && line.event.delta?.type === "text_delta"
@@ -688,6 +699,7 @@ export function createClaudeChatProviderAdapter(options: {
           spawnFn: transport.spawnFn, timeoutMs: transport.timeoutMs,
         });
         transport.signal.throwIfAborted();
+        if (protocol.qualified) gmail.prepare(runEnv);
         if (!protocol.qualified) {
           if (input.nativeScheduled) throw new Error("Native scheduled protocol unavailable");
           await options.nativeSessions!.retireIdle(input);
@@ -971,6 +983,7 @@ export function createClaudeChatProviderAdapter(options: {
       await active.submitApproval(input.approvalId, input.decision, {
         chatId: input.chatId, clientRequestId: input.clientRequestId,
         platformApprovalProof: input.platformApprovalProof,
+        ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}),
       });
     },
     async cancel(input) {

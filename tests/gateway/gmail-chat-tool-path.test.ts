@@ -11,6 +11,7 @@ import { createChatRunRouteRegistry } from '../../packages/gateway/src/google-da
 import { createGmailChatProcessingGate } from '../../packages/gateway/src/google-data/runtime/chat-gmail-gate.js';
 import { GoogleCollectionClientError } from '../../packages/gateway/src/google-data/runtime/collection-client.js';
 import { callServiceHandler } from '../../packages/kernel/src/tools/integrations.js';
+import { gmailChatRefusal } from '../../packages/gateway/src/integrations/gmail-chat-proxy.js';
 import type { PlatformDb } from '../../packages/gateway/src/platform-db.js';
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
 
@@ -154,5 +155,18 @@ describe('Gmail from Chat through the real call_service tool path (ENG-355)', ()
     expect(f.prepareCollection).not.toHaveBeenCalled();
     expect(f.admit).not.toHaveBeenCalled();
     expect(f.legacy.proxyGet).toHaveBeenCalled();
+  });
+});
+
+describe('Gmail chat refusal copy', () => {
+  it('explains a retention-unsupported harness and never suggests reconnecting', () => {
+    const refusal = gmailChatRefusal({ status: 'route_not_eligible', routeLabel: 'Claude Code (claude-opus-4-5) · Claude subscription',
+      reason: 'retention_unsupported', alternatives: [{ instanceId: 'matrix_pi_default', label: 'Matrix AI' }] });
+    expect(refusal.status).toBe(403);
+    expect(refusal.body).toMatchObject({ code: 'gmail_route_not_eligible', recovery: { action: 'start_new_chat', instanceIds: ['matrix_pi_default'] } });
+    expect(refusal.body.error).toBe("Claude Code (claude-opus-4-5) · Claude subscription can't keep Gmail data within Matrix's retention and deletion controls yet, so nothing was read. To use Gmail, start a new chat with Matrix AI. The Gmail account stays connected; don't reconnect it.");
+    for (const status of ['consent_pending', 'consent_declined', 'unavailable', 'not_enabled'] as const) {
+      expect(gmailChatRefusal({ status } as never).body.error).toMatch(/stays connected; don't reconnect it\.$/);
+    }
   });
 });

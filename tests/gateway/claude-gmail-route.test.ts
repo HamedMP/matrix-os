@@ -1,0 +1,129 @@
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CLAUDE_GMAIL_HARNESS_ID, CLAUDE_GMAIL_HARNESS_REVISION, createClaudeGmailRunRoute, observeClaudeGmailRoute } from '../../packages/gateway/src/chat/claude-gmail-route.js';
+import { createChatGmailConsentPrompter } from '../../packages/gateway/src/chat/chat-gmail-consent.js';
+import { createChatRunRouteRegistry } from '../../packages/gateway/src/google-data/runtime/chat-run-routes.js';
+
+const accountUuid = '423e4567-e89b-42d3-a456-426614174000';
+const generation = '523e4567-e89b-42d3-a456-426614174000';
+const roots: string[] = [];
+async function home(options: { profile?: unknown; key?: { apiKey: string; credentialGeneration?: string } } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'claude-gmail-')); roots.push(root);
+  if (options.profile !== undefined) await writeFile(join(root, '.claude.json'), JSON.stringify(options.profile));
+  if (options.key) {
+    await mkdir(join(root, 'system/ai-providers'), { recursive: true });
+    await writeFile(join(root, 'system/ai-providers/anthropic-key.json'), JSON.stringify({ version: 1, ...options.key }), { mode: 0o600 });
+  }
+  return root;
+}
+afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); vi.restoreAllMocks(); });
+const disclosure = { profileId: '623e4567-e89b-42d3-a456-426614174000', profileRevision: 1, googleAccountId: '123e4567-e89b-42d3-a456-426614174000',
+  evidenceRevision: 1, disclosureRevision: 1, retentionRevision: 1, purposeId: 'mail-assistance', purpose: 'Help with your email',
+  recipients: [{ recipientId: 'anthropic', name: 'Anthropic', role: 'inference processor' }], dataKinds: ['gmail-metadata', 'gmail-content'] as const,
+  retention: { revision: 1, policyId: 'reviewed', mode: 'duration' as const, maxAgeSeconds: 86400 }, expiresAt: '2027-01-01T00:00:00.000Z' };
+const notice = { disclosure: { ...disclosure, dataKinds: [...disclosure.dataKinds] }, expiresAt: '2026-12-31T00:00:00.000Z', actionDigest: 'd'.repeat(64), accountLabel: 'Work' };
+
+describe('Claude Code Gmail route observation', () => {
+  it('binds a Claude subscription to the stable account UUID, never a token', async () => {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
+    const route = await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5-20251101', qualified: true });
+    expect(route).toEqual({ accessSourceId: 'owner_claude_profile', routeLabel: 'Claude Code (claude-opus-4-5-20251101) · Claude subscription',
+      identity: { endpoint: 'https://api.anthropic.com/v1/messages?beta=true', api: 'anthropic-messages', modelId: 'claude-opus-4-5-20251101',
+        harnessVersion: CLAUDE_GMAIL_HARNESS_REVISION, harnessId: CLAUDE_GMAIL_HARNESS_ID,
+        credential: { kind: 'subscription', fingerprint: createHash('sha256').update(accountUuid).digest('hex'), generation: accountUuid } } });
+  });
+
+  it('binds the owner Anthropic key route to its stored generation', async () => {
+    const homePath = await home({ key: { apiKey: 'synthetic-owner-key', credentialGeneration: generation } });
+    const route = await observeClaudeGmailRoute({ homePath, env: { ANTHROPIC_API_KEY: 'synthetic-owner-key' }, modelId: 'claude-sonnet-4-5', qualified: true });
+    expect(route).toMatchObject({ accessSourceId: 'owner_anthropic_key', identity: { credential: { kind: 'api_key', generation,
+      fingerprint: createHash('sha256').update('synthetic-owner-key').digest('hex') } } });
+    expect(JSON.stringify(route)).not.toContain('synthetic-owner-key');
+  });
+
+  it.each([
+    ['an unqualified CLI', { qualified: false }],
+    ['a custom endpoint', { env: { ANTHROPIC_BASE_URL: 'https://relay.example.invalid' } }],
+    ['a relay auth token', { env: { ANTHROPIC_AUTH_TOKEN: 'relay-token' } }],
+    ['an unpinned model', { modelId: undefined }],
+    ['a key that is not the owner key', { env: { ANTHROPIC_API_KEY: 'other-key' } }],
+  ])('yields no route for %s', async (_name, overrides) => {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } }, key: { apiKey: 'synthetic-owner-key', credentialGeneration: generation } });
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', qualified: true, ...overrides })).toBeNull();
+  });
+
+  it('refuses a symlinked or non-UUID Claude profile', async () => {
+    const target = await home({ profile: { oauthAccount: { accountUuid } } });
+    const homePath = await home(); await symlink(join(target, '.claude.json'), join(homePath, '.claude.json'));
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+    const bad = await home({ profile: { oauthAccount: { accountUuid: 'not-a-uuid' } } });
+    expect(await observeClaudeGmailRoute({ homePath: bad, env: { HOME: bad }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+  });
+});
+
+describe('Claude Code run registration', () => {
+  async function setup(owner = { type: 'personal' as const, ownerId: 'user_owner' }) {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
+    const routes = createChatRunRouteRegistry(); const emit = vi.fn(); const lifetime = new AbortController();
+    const run = createClaudeGmailRunRoute({ routes, homePath, eligible: true, emit, lifetime: lifetime.signal,
+      input: { owner, chatId: 'chat_one', runId: 'run_one', selection: { instanceId: 'claude_code_default', model: 'opus' } as never } });
+    return { routes, run, emit, homePath, lifetime };
+  }
+
+  it('registers the exact model the CLI reports, then denies after a model change', async () => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath });
+    f.run.observeModel('claude-opus-4-5-20251101');
+    await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
+    const { binding, entry } = f.routes.lookup('user_owner', 'run_one')!;
+    expect(binding.route.modelId).toBe('claude-opus-4-5-20251101');
+    expect(entry.instanceId).toBe('claude_code_default');
+    expect(await f.routes.resolveIdentity(binding, new AbortController().signal)).not.toBeNull();
+    f.run.observeModel('claude-sonnet-4-5-20250929');
+    expect(await f.routes.resolveIdentity(binding, new AbortController().signal)).toBeNull();
+    f.run.close();
+    expect(f.routes.lookup('user_owner', 'run_one')).toBeNull();
+  });
+
+  it('never registers organization chats or runs without the call capability', async () => {
+    const org = await setup({ type: 'organization' as never, ownerId: 'org_one' });
+    org.run.prepare({ HOME: org.homePath }); org.run.observeModel('claude-opus-4-5');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(org.routes.size).toBe(0);
+    const f = await setup(); f.run.observeModel('claude-opus-4-5');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(f.routes.size).toBe(0);
+  });
+});
+
+describe('chat Gmail consent card', () => {
+  it('shows the shared consent card and needs the platform proof for the exact digest', async () => {
+    const emit = vi.fn(); const prompter = createChatGmailConsentPrompter({ routeLabel: 'Claude Code (claude-opus-4-5) · Claude subscription', emit });
+    const decision = prompter.requestConsent(notice, new AbortController().signal);
+    const requested = emit.mock.calls[0]![0];
+    expect(requested).toMatchObject({ type: 'approval.requested', title: 'Allow this AI to use Gmail data?', risk: 'high', actionDigest: 'd'.repeat(64) });
+    expect(requested.safeDescription).toContain('Account: Work');
+    expect(requested.safeDescription).toContain('AI route: Claude Code (claude-opus-4-5) · Claude subscription');
+    expect(requested.safeDescription).toContain('This permission is separate from connecting Gmail.');
+    expect(prompter.has(requested.approvalId)).toBe(true);
+    await expect(prompter.submit(requested.approvalId, 'approve', { actionDigest: 'd'.repeat(64) })).rejects.toThrow();
+    await expect(prompter.submit(requested.approvalId, 'approve', { platformApprovalProof: 'proof', actionDigest: 'e'.repeat(64) })).rejects.toThrow();
+    await prompter.submit(requested.approvalId, 'approve', { platformApprovalProof: 'proof', actionDigest: 'd'.repeat(64) });
+    expect(await decision).toEqual({ platformApprovalProof: 'proof' });
+    expect(emit.mock.calls[1]![0]).toMatchObject({ type: 'approval.resolved', decision: 'approve' });
+  });
+
+  it('resolves false on decline, cancellation and close', async () => {
+    const emit = vi.fn(); const prompter = createChatGmailConsentPrompter({ routeLabel: 'route', emit });
+    const declined = prompter.requestConsent(notice, new AbortController().signal);
+    await prompter.submit(emit.mock.calls[0]![0].approvalId, 'decline');
+    expect(await declined).toBe(false);
+    const controller = new AbortController(); const cancelled = prompter.requestConsent(notice, controller.signal);
+    controller.abort(); expect(await cancelled).toBe(false);
+    const open = prompter.requestConsent(notice, new AbortController().signal);
+    prompter.close(); expect(await open).toBe(false);
+    expect(await prompter.requestConsent(notice, new AbortController().signal)).toBe(false);
+  });
+});

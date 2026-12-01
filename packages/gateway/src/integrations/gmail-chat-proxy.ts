@@ -26,11 +26,13 @@ export function gmailChatRefusal(outcome: Exclude<GmailChatOutcome, { status: "a
   switch (outcome.status) {
     case "route_not_eligible": {
       const route = outcome.routeLabel ?? "This chat's AI route";
+      const why = outcome.reason === "retention_unsupported"
+        ? "can't keep Gmail data within Matrix's retention and deletion controls yet" : "isn't approved to process Gmail data";
       const offer = outcome.alternatives.length
         ? ` To use Gmail, start a new chat with ${outcome.alternatives.map(item => item.label).join(" or ")}.`
         : " No AI route on this computer is approved for Gmail data yet.";
       return { status: 403, body: { code: "gmail_route_not_eligible",
-        error: `${route} isn't approved to process Gmail data, so nothing was read.${offer} ${KEEP_CONNECTED}`,
+        error: `${route} ${why}, so nothing was read.${offer} ${KEEP_CONNECTED}`,
         ...(outcome.alternatives.length ? { recovery: { action: "start_new_chat" as const, instanceIds: outcome.alternatives.map(item => item.instanceId) } } : {}) } };
     }
     case "consent_pending":
@@ -74,7 +76,7 @@ export async function prepareGmailChatProxyRequest(input: {
     || (parsed.connectionId && parsed.connectionId !== selected.connection.id)) return { kind: "forward" };
   if (!input.options.processingEnabled(input.ownerId)) return { kind: "refused", refusal: gmailChatRefusal({ status: "not_enabled" }) };
   const outcome = await input.options.gate.prepare({ ownerId: input.ownerId, runId: input.runId,
-    googleAccountId: selected.connection.id, actionId: parsed.action, signal: input.signal });
+    googleAccountId: selected.connection.id, accountLabel: selected.connection.account_label, actionId: parsed.action, signal: input.signal });
   if (outcome.status !== "authorized") return { kind: "refused", refusal: gmailChatRefusal(outcome) };
   const body = JSON.stringify({ ...parsed, connectionId: outcome.claim.googleAccountId });
   const header = signGoogleProcessingEnvelope(outcome.claim, { method: "POST", path: input.path, body, machineToken: input.machineToken });
