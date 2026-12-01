@@ -27,7 +27,6 @@ describe("Linear agent API client", () => {
     const sent = JSON.parse(String(seen[0]!.init.body)) as { variables: { input: unknown } };
     expect(sent.variables.input).toEqual({ id: "uuid-1", agentSessionId: "sess-1", content: { type: "elicitation", body: "Ready to merge?" } });
   });
-
   it("maps auth failures, GraphQL errors, network failures and oversize bodies to coarse codes", async () => {
     const code = (promise: Promise<unknown>) => promise.then(() => "ok", (error: unknown) => (error instanceof LinearApiError ? error.code : "other"));
     const make = (respond: () => Response | Promise<Response>) => createLinearAgentApi({ clientId: "c", clientSecret: "s", fetchImpl: fakeFetch([], respond) });
@@ -37,7 +36,6 @@ describe("Linear agent API client", () => {
     expect(await code(make(() => new Response("x".repeat(70_000))).identity({ accessToken: "t" }))).toBe("invalid");
     expect(await code(make(() => new Response("{}", { status: 500 })).identity({ accessToken: "t" }))).toBe("unavailable");
   });
-
   it("stops reading an oversize body once the limit is passed instead of buffering it all", async () => {
     let pulled = 0;
     let cancelled = false;
@@ -51,7 +49,6 @@ describe("Linear agent API client", () => {
     expect(pulled).toBeLessThan(80);
     expect(cancelled).toBe(true);
   });
-
   it("exchanges the code with the form body and returns an expiry", async () => {
     const seen: Seen[] = [];
     const api = createLinearAgentApi({
