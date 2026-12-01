@@ -38,7 +38,7 @@ export const LINEAR_INTAKE_COPY = {
 } as const;
 
 export type LinearIntakeStore = Pick<FactoryRepository,
-  "findActiveRunForTask" | "getRun" | "threadForRun" | "findThreadByLinearSession" | "findThreadsByLinearIssue" | "updateThreadLinks" | "markTriggerSeen"
+  "findActiveRunForTask" | "getRun" | "threadForRun" | "findThreadByLinearSession" | "findThreadsByLinearIssue" | "updateThreadLinks" | "setThreadLinearSessionIfUnset" | "markTriggerSeen"
   | "linearIssueTask" | "linkLinearIssue">;
 
 /** What intake hands `FactoryThreads.receiveMessage` (owner C), which stores it once per (channel, source id), applies member commands and routes the rest. */
@@ -249,7 +249,8 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       thread = await threadFor(event);
     }
     if (!thread) return ok({ ignored: "no_thread" });
-    if (event.payload.sessionId && !thread.linear_session_id) await link(thread, event);
+    // Guarded in the write: the thread adapter may have saved a session since `threadFor` read the thread.
+    if (event.payload.sessionId && !thread.linear_session_id) await deps.store.setThreadLinearSessionIfUnset(thread.id, event.payload.sessionId);
     if (!event.payload.body.trim()) return ok({ ignored: "empty" });
     const run = thread.run_id ? await deps.store.getRun(thread.run_id) : undefined;
     await message(thread, event, runProject(run, factories), sourceId);

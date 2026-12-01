@@ -25,9 +25,9 @@ function setup(row: ThreadRow, result: LinearActivityResult | ((request: LinearA
     store: {
       getThread: async () => current,
       getRun: async () => undefined,
-      updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
-        updates.push(patch);
-        current = { ...current, linear_session_id: (patch.linearSessionId as string) ?? current.linear_session_id };
+      setThreadLinearSessionIfUnset: async (_id: string, sessionId: string) => {
+        updates.push({ linearSessionId: sessionId });
+        current = { ...current, linear_session_id: current.linear_session_id ?? sessionId };
         return current;
       },
     } as never,
@@ -110,12 +110,9 @@ describe("Linear thread adapter", () => {
       store: {
         getThread: async () => current,
         getRun: async () => ({ task_id: "task_1" }),
-        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
+        bindThreadLinearIfUnbound: async (_id: string, link: { organizationId: string; issueId: string; sessionId?: string | null }) => {
           if (failWrite) throw new Error("connection lost");
-          current = {
-            ...current, linear_organization_id: patch.linearOrganizationId as string,
-            linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string,
-          };
+          current = { ...current, linear_organization_id: link.organizationId, linear_session_id: link.sessionId ?? null, linear_issue_id: link.issueId };
           return current;
         },
       } as never,
@@ -141,8 +138,8 @@ describe("Linear thread adapter", () => {
       store: {
         getThread: async () => current,
         getRun: async () => ({ task_id: "task_1" }),
-        updateThreadLinks: async (_id: string, patch: Record<string, unknown>) => {
-          current = { ...current, linear_organization_id: patch.linearOrganizationId as string, linear_session_id: patch.linearSessionId as string, linear_issue_id: patch.linearIssueId as string };
+        bindThreadLinearIfUnbound: async (_id: string, link: { organizationId: string; issueId: string; sessionId?: string | null }) => {
+          current = { ...current, linear_organization_id: link.organizationId, linear_session_id: link.sessionId ?? null, linear_issue_id: link.issueId };
           return current;
         },
       } as never,
