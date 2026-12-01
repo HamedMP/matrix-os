@@ -18,7 +18,7 @@ import type { RunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
 import type { FactoryEngine } from "./engine.js";
 import { isFactoryEmployee } from "./claims.js";
-import { cancelActiveStage, finishRun, isActiveRun, loadDefinition } from "./run-ops.js";
+import { cancelActiveStage, finishRun, isActiveRun, loadDefinition, moveCard } from "./run-ops.js";
 import type { FactoryCard, FactoryMoveRule } from "./types.js";
 
 /** The factory's card moves; none moves a card out of `done` or `canceled` (a person's move wins). */
@@ -96,6 +96,11 @@ export function createCardAutomation(ctx: CoordinatorContext, engine: FactoryEng
         break;
       }
       case "rework": {
+        // The factory's own move to In review failed or was interrupted: retry it instead of reworking finished work.
+        if (!(await engine.shipGateCardMoved(run.id))) {
+          if (await moveCard(ctx, run, "ship_gate")) await ctx.store.appendRunEvent(run.id, { type: "ship.card_moved", data: {} });
+          break;
+        }
         const comments = await ctx.board.recentComments(run.task_id, 10);
         await engine.rework(run.id, {
           reason: "card_moved",
