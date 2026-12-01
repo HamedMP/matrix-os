@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Kysely } from "kysely";
 import { Hono } from "hono";
-import { ProjectTaskErrorSchema } from "@matrix-os/contracts/project-tasks";
+import { ProjectTaskErrorSchema, TASK_LIMITS, spreadRanks } from "@matrix-os/contracts/project-tasks";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../../../packages/gateway/src/project-tasks/database.js";
 import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tasks/repository.js";
@@ -111,6 +111,24 @@ describe("board review fixes", () => {
     expect(lock).toHaveBeenCalledTimes(1);
     lock.mockRestore();
   });
+
+  // Fault detected: a retried restore into the board's last free slot hit the task limit
+  // before seeing the task was already restored, so a lost response turned into a 409.
+  it("answers a retried restore at the task limit with the restored task", async () => {
+    await repository.ensureBoard(SCOPE, "BD");
+    const { row } = await repository.createTask(SCOPE, { id: "task_kept", title: "Kept", clientRequestId: "req_kept", payloadHash: "0".repeat(64) }, "user:user_owner");
+    await repository.setArchived(SCOPE, row.id, true, "user:user_owner");
+    const at = new Date();
+    const filler = spreadRanks(TASK_LIMITS.tasksPerProject - 1).map((rank, index) => ({
+      owner_id: SCOPE.ownerId, id: `task_fill${index}`, project_id: SCOPE.projectId, number: index + 10, title: "Fill", description: "",
+      status: "backlog", priority: "none", rank, assignee: null, labels: [], parent_task_id: null,
+      due_at: null, worktree_id: null, branch: null, pr_number: null, legacy_session_id: null, comment_count: 0,
+      created_by: "user:user_owner", created_at: at, updated_at: at, revision: 1, archived_at: null, deleted_at: null,
+    }));
+    for (let index = 0; index < filler.length; index += 500) await db.insertInto("project_tasks").values(filler.slice(index, index + 500)).execute();
+    expect((await repository.setArchived(SCOPE, row.id, false, "user:user_owner")).changed).toBe(true);
+    expect(await repository.setArchived(SCOPE, row.id, false, "user:user_owner")).toMatchObject({ changed: false, row: { archived_at: null } });
+  }, 60_000);
 
   // Fault detected: the route held the project's write admission while preparing the board
   // asked for it again, so a first write on a shared project waited on itself forever.
