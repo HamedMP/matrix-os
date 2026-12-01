@@ -589,6 +589,7 @@ export function createClaudeChatProviderAdapter(options: {
         usageFailure = classifyClaudeUsageFailure(line) ?? usageFailure;
       }
       if (line.session_id) observeSessionState(line.session_id, line.model);
+      if (line.session_id) gmail.observeSession(line.session_id);
       if (line.model) gmail.observeModel(line.model);
       const delta = line.type === "stream_event"
         && line.event?.type === "content_block_delta"

@@ -61,7 +61,8 @@ function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean
   const requestConsent = vi.fn(async () => ({ platformApprovalProof: 'synthetic-proof' }));
   const runLifetime = new AbortController();
   routes.register({ ownerId: owner.ownerId, chatId: 'chat_claude', runId: 'run_claude_sub', accessSourceId: 'owner_claude_profile',
-    identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent }, runLifetime.signal);
+    identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent,
+    transcriptSessionId: () => '823e4567-e89b-42d3-a456-426614174000' }, runLifetime.signal);
   let approved = false;
   const prepareCollection = vi.fn(async (binding: { ownerId: string; runId: string }, account: string, signal: AbortSignal,
     consent: typeof requestConsent) => {
@@ -72,7 +73,8 @@ function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean
       consentId: '723e4567-e89b-42d3-a456-426614174000', consentRevision: 1, purposeId: 'mail-assistance',
       routeDigest: 'c'.repeat(64), policyExpiresAt: expires, collectionExpiresAt: expires };
   });
-  const gate = createGmailChatProcessingGate({ routes, prepareCollection,
+  const recordTranscript = vi.fn(async () => undefined);
+  const gate = createGmailChatProcessingGate({ routes, prepareCollection, recordTranscript,
     eligibleRoutes: async () => [{ instanceId: 'matrix_pi_anthropic_api', label: 'Matrix AI · your Anthropic API key' }] });
   const gateway = new Hono();
   gateway.use('*', authMiddleware(machineToken, { resolveMatrixMcpRunContext: capabilities.resolveRunContext }));

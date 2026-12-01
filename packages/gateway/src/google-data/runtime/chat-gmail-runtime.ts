@@ -27,6 +27,7 @@ interface Bound {
   processingEnabled(ownerId: string): boolean;
   /** Harness ids whose native transcripts are registered and purged with Gmail retention. */
   transcriptCoverage: ReadonlySet<string>;
+  recordTranscript(input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }): Promise<void>;
 }
 /** Created before the integrations proxy and chat adapters; the Google broker runtime
  * binds collection once it starts. Until then every native Gmail chat call is refused. */
@@ -36,7 +37,8 @@ export function createGmailChatRuntime() {
   const gate = createGmailChatProcessingGate({ routes,
     prepareCollection: (...args) => bound ? bound.prepareCollection(...args) : Promise.reject(new GoogleCollectionClientError()),
     eligibleRoutes: async (ownerId, account, signal) => bound ? gmailChatAlternatives(await bound.disclosures(ownerId, account, signal)) : [],
-    retentionCovered: harnessId => Boolean(harnessId && bound?.transcriptCoverage.has(harnessId)) });
+    retentionCovered: harnessId => Boolean(harnessId && bound?.transcriptCoverage.has(harnessId)),
+    recordTranscript: input => bound ? bound.recordTranscript(input) : Promise.reject(new GoogleCollectionClientError()) });
   return {
     routes,
     proxy: { gate, processingEnabled: (ownerId: string) => bound?.processingEnabled(ownerId) ?? false },

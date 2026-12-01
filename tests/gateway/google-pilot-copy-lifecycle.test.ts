@@ -12,6 +12,10 @@ import { createExecutionAdmissionFence } from '../../packages/gateway/src/execut
 import { bootstrapCollaborationDatabase } from '../../packages/gateway/src/collaboration/database.js';
 import { ManagedPiStopUnavailable } from '../../packages/gateway/src/chat/managed-pi-quiescence.js';
 import { BotRuntimeRegistry } from '../../packages/gateway/src/bots/runtime-registry.js';
+import { claudeTranscriptCopy } from '../../packages/gateway/src/google-data/provenance/harness-transcript-copies.js';
+import { mkdir, mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const owner = { type: 'personal' as const, ownerId: 'owner-one' };
 const account = '123e4567-e89b-42d3-a456-426614174000';
 const command = { ownerId: owner.ownerId, googleAccountId: account, commandId: '123e4567-e89b-42d3-a456-426614174001', revision: 1 };
@@ -35,7 +39,7 @@ async function admit(repo: ChatRepository, suffix = 'one', subject = { type: 'pe
             worktrees: 'optional' as const, interactionModes: ['default' as const], permissionModes: ['supervised' as const] }, createdAt: at, updatedAt: at };
     await repo.admitTurn(subject, { chatId, baseRevision: created.chat.revision, message, turn, run });
 }
-async function fixture(stopped: boolean) {
+async function fixture(stopped: boolean, homePath?: string) {
     ({ db } = await createAuthorityFixture());
     const history = createOwnerChatHistoryRepository(db.sql, { pilot: { enabled: true, ownerId: owner.ownerId } });
     await history.bootstrap();
@@ -50,7 +54,7 @@ async function fixture(stopped: boolean) {
     const fence = createExecutionAdmissionFence();
     registry = new BotRuntimeRegistry();
     lifecycle = await createGooglePilotCopyLifecycle({ database: repository.kysely, ownerId: owner.ownerId, storage: history.googleCopies!, repository, registry,
-        fence, pendingCount: () => 0, intervalMs:1000 });
+        fence, pendingCount: () => 0, intervalMs:1000, ...(homePath ? { homePath } : {}) });
     const stop = vi.fn(async (input: {chatId:string;runId:string}) => {
         if (!stopped)
             throw new ManagedPiStopUnavailable();
@@ -60,6 +64,21 @@ async function fixture(stopped: boolean) {
     return { repository, contexts, fence, stop, history };
 }
 describe('durable exact-owner pilot copy cleanup', () => {
+    it('erases a registered Claude Code transcript when its Gmail account is purged (ENG-355)', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'pilot-claude-'));
+        try {
+            const session = '823e4567-e89b-42d3-a456-426614174000';
+            const project = join(home, '.claude/projects/-home-matrix-home');
+            await mkdir(project, { recursive: true }); await writeFile(join(project, `${session}.jsonl`), '{"gmail":"synthetic"}');
+            const f = await fixture(true, home);
+            const deadline = new Date(Date.now() + 60000).toISOString();
+            await f.history.googleCopies!.provenance.record(claudeTranscriptCopy({ chatId: 'chat_one', sessionId: session,
+                claim: { ownerId: owner.ownerId, googleAccountId: account, consentId: 'consent_one', profileId: 'profile_one', profileRevision: 1,
+                    purposeId: 'assistant', collectionExpiresAt: deadline } as never }));
+            expect(await lifecycle!.purgeAccount(command)).toMatchObject({ complete: true, pending: 0, unresolved: 0 });
+            expect(await access(join(project, `${session}.jsonl`)).then(() => true, () => false)).toBe(false);
+        } finally { await rm(home, { recursive: true, force: true }); }
+    });
     it('persists a command before work, drains actual stop and redacts only registered derived content', async () => {
         const f = await fixture(true);
         const result = await lifecycle!.purgeAccount(command);

@@ -1,4 +1,6 @@
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
+import { CLAUDE_GMAIL_HARNESS_ID } from '../chat/claude-gmail-route.js';
+import { claudeTranscriptCopy } from '../google-data/provenance/harness-transcript-copies.js';
 import { createRoutineOriginStartup, type RoutineOriginStartup } from "./routine-origin.js";
 import { createRoutineCliRuntime, type RoutineCliRuntime } from "../bots/routine-cli-runtime.js";
 import { createRoutineCliDestinationService } from "../bots/routine-cli-destination-service.js";
@@ -409,11 +411,15 @@ export async function startBots(options: {
   startupCleanup.push(() => googleData.close());
   options.gmailChat?.bind({ prepareCollection: googleData.prepareChatCollection, disclosures: googleData.disclosures,
     processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId,
-    // No harness transcript is purgeable yet; external harness routes stay ineligible (ENG-355 layer 3).
-    transcriptCoverage: new Set<string>() });
+    // Only the pilot copy lifecycle purges harness transcripts; elsewhere external harness routes stay ineligible.
+    transcriptCoverage: new Set<string>(pilot.enabled && options.googleCopies ? [CLAUDE_GMAIL_HARNESS_ID] : []),
+    async recordTranscript(input) {
+      if (!pilot.enabled || !options.googleCopies || input.harnessId !== CLAUDE_GMAIL_HARNESS_ID) throw new Error('Transcript retention unavailable');
+      await options.googleCopies.provenance.record(claudeTranscriptCopy(input));
+    } });
   startupCleanup.push(() => options.gmailChat?.close());
   const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,
-    ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry,
+    ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry, homePath: options.homePath,
     fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;
   startupDrain.push(async () => { await copyLifecycle?.close(); });
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,

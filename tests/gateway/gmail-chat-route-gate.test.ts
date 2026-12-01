@@ -20,7 +20,8 @@ function fixture(options: { consentWaitMs?: number; maxRuns?: number } = {}) {
   const reattest = vi.fn<NonNullable<ChatRunRouteInput['reattest']>>(async () => structuredClone(identity));
   const lifetime = new AbortController();
   const register = (runId = 'run_one', overrides: Partial<ChatRunRouteInput> = {}) => routes.register({ ownerId, chatId: 'chat_one', runId,
-    accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent, reattest, ...overrides }, lifetime.signal);
+    accessSourceId: 'owner_claude_profile', identity, routeLabel: 'Claude Opus 4.5 · Claude subscription', requestConsent, reattest,
+    transcriptSessionId: () => '823e4567-e89b-42d3-a456-426614174000', ...overrides }, lifetime.signal);
   // Stands in for the real collection client: it calls requestConsent only when consent is missing.
   let consentRecorded = false;
   const prepareCollection = vi.fn(async (binding: { runId: string }, _account: string, signal: AbortSignal,
@@ -33,9 +34,10 @@ function fixture(options: { consentWaitMs?: number; maxRuns?: number } = {}) {
     return claim(binding.runId);
   });
   const eligibleRoutes = vi.fn(async () => [{ instanceId: 'matrix_pi_anthropic_api', label: 'Matrix AI · your Anthropic API key' }]);
-  const gate = createGmailChatProcessingGate({ routes, prepareCollection, eligibleRoutes, consentWaitMs: options.consentWaitMs ?? 1000 });
+  const recordTranscript = vi.fn(async () => undefined);
+  const gate = createGmailChatProcessingGate({ routes, prepareCollection, eligibleRoutes, recordTranscript, consentWaitMs: options.consentWaitMs ?? 1000 });
   const prepare = (runId = 'run_one', signal = new AbortController().signal) => gate.prepare({ ownerId, runId, googleAccountId: account, actionId: 'search', signal });
-  return { routes, gate, prepare, register, requestConsent, reattest, prepareCollection, eligibleRoutes, lifetime, setConsent: (v: boolean) => { consentRecorded = v; } };
+  return { routes, gate, prepare, register, requestConsent, reattest, prepareCollection, eligibleRoutes, lifetime, recordTranscript, setConsent: (v: boolean) => { consentRecorded = v; } };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -166,18 +168,36 @@ describe('late-bound Gmail chat runtime', () => {
     const runtime = createGmailChatRuntime();
     const requestConsent = vi.fn(async () => true);
     runtime.routes.register({ ownerId, chatId: 'chat_one', runId: 'run_one', accessSourceId: 'owner_claude_profile', identity,
-      routeLabel: 'Claude Code', requestConsent }, new AbortController().signal);
+      routeLabel: 'Claude Code', requestConsent, transcriptSessionId: () => '823e4567-e89b-42d3-a456-426614174000' }, new AbortController().signal);
     const ask = () => runtime.proxy.gate.prepare({ ownerId, runId: 'run_one', googleAccountId: account, actionId: 'search', signal: new AbortController().signal });
     expect(runtime.proxy.processingEnabled(ownerId)).toBe(false);
     expect(await ask()).toMatchObject({ status: 'route_not_eligible', reason: 'retention_unsupported' });
     const prepareCollection = vi.fn(async (binding: { runId: string }) => claim(binding.runId));
-    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']) });
+    const recordTranscript = vi.fn(async () => undefined);
+    runtime.bind({ prepareCollection, disclosures: async () => [], processingEnabled: owner => owner === ownerId, transcriptCoverage: new Set(['claude-code-cli']), recordTranscript });
     expect(runtime.proxy.processingEnabled(ownerId)).toBe(true);
     expect(await ask()).toMatchObject({ status: 'authorized' });
+    expect(recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one', sessionId: '823e4567-e89b-42d3-a456-426614174000' }));
     runtime.close();
     expect(await ask()).toMatchObject({ status: 'route_not_eligible' });
     expect(gmailChatAlternatives([{ connectionType: 'byo', harnessId: 'scope-runtime:anthropic-messages' }, { connectionType: 'managed' },
       { connectionType: 'subscription', harnessId: 'claude-code-cli' }, { connectionType: 'managed' }]).map(item => item.instanceId))
       .toEqual(['matrix_pi_default', 'matrix_pi_anthropic_api', 'claude_code_default']);
+  });
+});
+
+describe('harness transcript retention before release', () => {
+  it('records the transcript copy before authorizing, and refuses when it cannot', async () => {
+    const f = fixture(); f.register();
+    expect(await f.prepare()).toMatchObject({ status: 'authorized' });
+    expect(f.recordTranscript).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code-cli', chatId: 'chat_one',
+      sessionId: '823e4567-e89b-42d3-a456-426614174000', claim: expect.objectContaining({ runId: 'run_one' }) }));
+    f.recordTranscript.mockRejectedValueOnce(new Error('registry full'));
+    expect(await f.prepare()).toEqual({ status: 'unavailable' });
+  });
+  it('refuses an external harness whose native session is not known yet', async () => {
+    const f = fixture(); f.register('run_one', { transcriptSessionId: () => undefined });
+    expect(await f.prepare()).toEqual({ status: 'unavailable' });
+    expect(f.recordTranscript).not.toHaveBeenCalled();
   });
 });

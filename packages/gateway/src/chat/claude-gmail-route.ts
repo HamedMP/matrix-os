@@ -73,7 +73,7 @@ export function createClaudeGmailRunRoute(options: {
   emit(event: CanonicalProviderRunEvent): void; lifetime: AbortSignal;
 }) {
   let env: Record<string, string | undefined> | undefined;
-  let model: string | undefined; let changed = false;
+  let model: string | undefined; let changed = false; let sessionId: string | undefined;
   let consent: ReturnType<typeof createChatGmailConsentPrompter> | undefined;
   let unregister: (() => void) | undefined; let closed = false;
   async function register(observedModel: string) {
@@ -82,7 +82,7 @@ export function createClaudeGmailRunRoute(options: {
     consent = createChatGmailConsentPrompter({ routeLabel: route.routeLabel, emit: options.emit });
     unregister = options.routes!.register({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, runId: options.input.runId,
       instanceId: options.input.selection.instanceId, accessSourceId: route.accessSourceId, identity: route.identity,
-      routeLabel: route.routeLabel, requestConsent: consent.requestConsent,
+      routeLabel: route.routeLabel, requestConsent: consent.requestConsent, transcriptSessionId: () => sessionId,
       reattest: async () => changed ? null : route.identity }, options.lifetime);
   }
   return {
@@ -94,6 +94,8 @@ export function createClaudeGmailRunRoute(options: {
           ANTHROPIC_BASE_URL: launchEnv.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: launchEnv.ANTHROPIC_AUTH_TOKEN };
       }
     },
+    /** The native session that receives tool results; its transcript is registered before Gmail data is released. */
+    observeSession(value: string) { if (z.uuid().safeParse(value).success) sessionId = value.toLowerCase(); },
     observeModel(value: string) {
       if (model === undefined) {
         model = value;

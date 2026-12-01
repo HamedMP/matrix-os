@@ -26,6 +26,8 @@ export function createGmailChatProcessingGate(options: {
   consentWaitMs?: number;
   /** Harness transcripts this runtime can purge. Uncovered harnesses are never eligible. Absent: all covered. */
   retentionCovered?: (harnessId: string | undefined) => boolean;
+  /** Registers the harness transcript as a Gmail copy before any data is released. Required for external harnesses. */
+  recordTranscript?: (input: { harnessId: string; chatId: string; sessionId: string; claim: GoogleProcessingClaim }) => Promise<void>;
 }) {
   const waitMs = options.consentWaitMs ?? 15_000; // Plus the upstream call, stays inside the ~35 s harness tool deadline.
   const pending = new Map<string, Promise<Settled>>(); // key run+account; bounded by registered runs × accounts, removed on settle
@@ -73,7 +75,19 @@ export function createGmailChatProcessingGate(options: {
       ]).finally(() => clearTimeout(timer));
       if (waited === 'waiting') return { status: 'consent_pending' };
       if (waited === 'aborted') return { status: 'unavailable' };
-      if (waited.ok) return { status: 'authorized', claim: waited.claim };
+      if (waited.ok) {
+        const harnessId = entry.identity.harnessId; const sessionId = entry.transcriptSessionId?.();
+        if (harnessId) {
+          // Retention must cover the harness transcript before the first byte of Gmail data reaches it.
+          if (!options.recordTranscript || !sessionId) return { status: 'unavailable' };
+          try { await options.recordTranscript({ harnessId, chatId: binding.chatId, sessionId, claim: waited.claim }); }
+          catch (error: unknown) {
+            console.warn('[google-data] Chat transcript retention unavailable', error instanceof Error ? error.name : 'UnknownError');
+            return { status: 'unavailable' };
+          }
+        }
+        return { status: 'authorized', claim: waited.claim };
+      }
       const reason = waited.error instanceof GoogleCollectionClientError ? waited.error.reason : 'unavailable';
       if (reason === 'consent_declined') return { status: 'consent_declined' };
       if (reason === 'route_not_approved') return { status: 'route_not_eligible', routeLabel: entry.routeLabel, alternatives: await alternatives(input.ownerId, account, input.signal, entry.instanceId) };
