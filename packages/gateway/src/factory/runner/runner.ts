@@ -115,19 +115,18 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
   }
 
   async function deliverMessages(message: FactoryRelayMessageOf<"stage.message">) {
-    const stage = active.get(message.stageRunId);
-    if (stage) {
-      const added = stage.queue.enqueue(message.messages);
-      // A person's message answers or follows up an open question: resume the watch.
-      stage.monitor.setWaiting(false);
-      void stage.queue.drain();
+    const stage = active.get(message.stageRunId), added = stage?.queue.enqueue(message.messages);
+    if (typeof added === "number") {
+      stage!.monitor.setWaiting(false); // a person's message answers or follows up an open question: resume the watch
+      void stage!.queue.drain();
       return { status: 202, body: { queued: added } };
     }
-    if (running.has(message.stageRunId)) {
-      active.hold(message.stageRunId, message.messages);
-      return { status: 202, body: { queued: message.messages.length } };
-    }
-    return { status: 409, body: factoryErrorBody("run_not_active") };
+    // Every 2xx is typed or reported `messages_untyped`; a refusal stays pending at the sender, which retries it.
+    if (added === "full") return { status: 429, body: factoryErrorBody("rate_limited") };
+    const run = running.get(message.stageRunId)?.message; // no open queue: hold until the tab starts, else the end reports them
+    const held = run && !(run.type === "stage.dispatch" && run.stageKind === "checks") ? active.hold(message.stageRunId, message.messages) : "ended";
+    if (held === "held") return { status: 202, body: { queued: message.messages.length } };
+    return held === "full" ? { status: 429, body: factoryErrorBody("rate_limited") } : { status: 409, body: factoryErrorBody("run_not_active") };
   }
 
   async function status(message: FactoryRelayMessageOf<"employee.status.request">) {

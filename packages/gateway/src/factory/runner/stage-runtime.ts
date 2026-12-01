@@ -33,10 +33,10 @@ export interface ActiveStage {
   queue: StageMessageQueue;
 }
 
-/** The one active agent stage on this computer, plus messages that arrived before its tab started. */
+/** The one active agent stage on this computer, plus messages held while it has no open queue (returned untyped when it ends). */
 export function createActiveStages() {
   let active: ActiveStage | null = null;
-  const early = new Map<string, RelayThreadMessage[]>();
+  const early = new Map<string, RelayThreadMessage[]>(), released = new Set<string>();
   return {
     get: (stageRunId: string) => (active?.stageRunId === stageRunId ? active : null),
     current: () => active,
@@ -44,21 +44,22 @@ export function createActiveStages() {
       active = stage;
       const waiting = early.get(stage.stageRunId);
       early.delete(stage.stageRunId);
-      if (waiting?.length) {
-        stage.queue.enqueue(waiting);
-        void stage.queue.drain();
-      }
+      if (waiting?.length && stage.queue.enqueue(waiting) !== "closed") void stage.queue.drain();
     },
-    clear(stageRunId: string) {
-      if (active?.stageRunId === stageRunId) active = null;
-      early.delete(stageRunId);
+    clear(stageRunId: string) { if (active?.stageRunId === stageRunId) active = null; },
+    /** Hold all of `messages` or none: refused once the stage run ended, or when the hold is full (the sender retries). */
+    hold(stageRunId: string, messages: readonly RelayThreadMessage[]): "held" | "full" | "ended" {
+      if (released.has(stageRunId)) return "ended";
+      const list = early.get(stageRunId) ?? [], fresh = messages.filter((message) => !list.some((held) => held.messageId === message.messageId));
+      if ((!early.has(stageRunId) && early.size >= 8) || list.length + fresh.length > MAX_EARLY_MESSAGES) return "full";
+      early.set(stageRunId, [...list, ...fresh]);
+      return "held";
     },
-    /** Hold messages for a stage that is still preparing (bounded). */
-    hold(stageRunId: string, messages: readonly RelayThreadMessage[]) {
-      if (!early.has(stageRunId) && early.size >= 8) early.delete(early.keys().next().value!);
-      const list = early.get(stageRunId) ?? [];
-      list.push(...messages);
-      early.set(stageRunId, list.slice(-MAX_EARLY_MESSAGES));
+    /** The stage run is ending: no more holds; returns the held ids, which were never typed. */
+    release(stageRunId: string): string[] {
+      released.add(stageRunId); while (released.size > 32) released.delete(released.values().next().value!);
+      const held = early.get(stageRunId) ?? []; early.delete(stageRunId);
+      return held.map((message) => message.messageId);
     },
   };
 }

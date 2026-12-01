@@ -18,8 +18,8 @@ const MAX_SEEN = 1_024;
 const MAX_PENDING = 100;
 
 export interface StageMessageQueue {
-  /** Queue messages in order; ids already seen are dropped. Returns how many were new. */
-  enqueue(messages: readonly RelayThreadMessage[]): number;
+  /** Queue messages in order, all or none; ids already seen are skipped. Returns how many were new, or why none were taken. */
+  enqueue(messages: readonly RelayThreadMessage[]): number | "full" | "closed";
   /** Type what is pending now (called on arrival and whenever the agent goes idle). */
   drain(): Promise<void>;
   pending(): number;
@@ -49,7 +49,7 @@ export function createStageMessageQueue(options: {
   const queue: RelayThreadMessage[] = [];
   let draining: Promise<void> | null = null;
   let retry: { cancel(): void } | null = null, failedOnce = false;
-  let typedParts = 0, held = 0; // held: leading messages being (or partly) typed, which overflow never drops
+  let typedParts = 0, held = 0; // held: leading messages being (or partly) typed, which close() never reports
   let queuedNotice = false;
   let closed = false;
 
@@ -103,18 +103,12 @@ export function createStageMessageQueue(options: {
 
   return {
     enqueue(messages) {
-      let added = 0;
-      for (const message of messages) {
-        if (seen.has(message.messageId)) continue;
-        remember(message.messageId);
-        if (queue.length >= MAX_PENDING) {
-          log("stage message queue is full; dropping the oldest pending message");
-          if (queue.length > held) queue.splice(held, 1); else continue; // everything queued is being typed: drop the new one
-        }
-        queue.push(message);
-        added += 1;
-      }
-      return added;
+      if (closed) return "closed";
+      const fresh = messages.filter((message, index) => !seen.has(message.messageId) && messages.findIndex((other) => other.messageId === message.messageId) === index);
+      // A full queue refuses the whole delivery (the sender keeps it pending and retries) instead of dropping an accepted message.
+      if (queue.length + fresh.length > MAX_PENDING) return "full";
+      for (const message of fresh) { remember(message.messageId); queue.push(message); }
+      return fresh.length;
     },
     drain,
     pending: () => queue.length,
