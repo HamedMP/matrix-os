@@ -155,3 +155,19 @@ export function createFleetPostHogAdapter(options: {
     },
   };
 }
+
+/** Clerk ban and unban (spec 2731 §7.3). Both are idempotent at Clerk, so a retry is safe. */
+export function createFleetClerkActions(options: { secretKey: string; fetchImpl?: FetchLike }) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  return {
+    async setBanned(clerkUserId: string, banned: boolean): Promise<void> {
+      const res = await fetchImpl(`https://api.clerk.com/v1/users/${encodeURIComponent(clerkUserId)}/${banned ? 'ban' : 'unban'}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${options.secretKey}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(FLEET_EXTERNAL_TIMEOUT_MS),
+        redirect: 'error',
+      });
+      if (!res.ok) throw new Error(`clerk_status_${res.status}`);
+    },
+  };
+}
