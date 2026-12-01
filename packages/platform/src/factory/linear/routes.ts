@@ -3,7 +3,8 @@
  * - `POST /api/auth/factory/linear/install` and `GET …/callback`: Clerk session, allowlisted owner,
  *   and no account deletion pending: the state and the credential write run under the owner's
  *   account-deletion lock, so a grant can never land during or after the owner's erasure.
- * - `POST /webhooks/factory/linear`: Linear signature and timestamp, 1 MiB body.
+ * - `POST /webhooks/factory/linear`: Linear signature and timestamp, 1 MiB body; the event
+ *   receipt is written under the owner's account-deletion lock and refused while deletion is pending.
  * - `POST /internal/factory/linear/activity`: runtime token of the owner's main computer only.
  * Clients get stable codes only; provider details stay in server logs.
  */
@@ -180,9 +181,24 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     if (!deps.forwarder.hasCapacity()) return fail(c, "rate_limited", 503);
     // The receipt and the sealed event are one row, written before Linear hears success: a crash
     // after this answer leaves the event for recovery instead of losing it behind its receipt.
+    // It is written under the owner's account-deletion lock after a fresh installation read, so
+    // an erasure that committed after the read above cannot be followed by owner-linked data.
     const pending = { sealedEvent: sealLinearEvent(parsed.event, deps.config.tokenEncryptionKey), sessionId: parsed.event.payload.sessionId, ownerId: installation.owner_id };
-    if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId, pending))) return c.json({ ok: true, duplicate: true });
-    if (!deps.forwarder.accept(parsed.event, installation)) {
+    let admitted: { seen: boolean; current: typeof installation } | null;
+    try {
+      admitted = await deps.withOwnerAdmission(installation.owner_id, async (repository) => {
+        const current = await repository.getInstallation(installation.organization_id);
+        if (!current || current.owner_id !== installation.owner_id) return null;
+        return { seen: await repository.markEventSeen(current.organization_id, parsed.event.eventId, pending), current };
+      });
+    } catch (error) {
+      if (!(error instanceof FactoryLinearOwnerBlockedError)) throw error;
+      admitted = null;
+    }
+    // Erased, deleting, or no longer this owner's workspace: acknowledge so Linear stops retrying.
+    if (!admitted) return c.json({ ok: true });
+    if (!admitted.seen) return c.json({ ok: true, duplicate: true });
+    if (!deps.forwarder.accept(parsed.event, admitted.current)) {
       // Not forwarded: drop the receipt so Linear's retry is not mistaken for a duplicate.
       await deps.repository.forgetEvent(installation.organization_id, parsed.event.eventId);
       return fail(c, "rate_limited", 503);

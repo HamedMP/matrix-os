@@ -7,6 +7,7 @@ import {
   LINEAR_COPY, registerPlatformFactoryLinear, type FactoryLinearDatabase, type LinearAgentApi, type LinearEventMessage, type PlatformFactoryLinear,
 } from "../../../../packages/platform/src/factory/linear/index.js";
 import { LinearApiError } from "../../../../packages/platform/src/factory/linear/api.js";
+import { hashAccountDeletionOwner } from "../../../../packages/platform/src/account-deletion/repository.js";
 import { eraseFactoryLinearOwnerData } from "../../../../packages/platform/src/factory/linear/database.js";
 import type { LinearForwarder } from "../../../../packages/platform/src/factory/linear/forwarder.js";
 import { FactoryLinearRepository, LINEAR_OAUTH_STATES_PER_OWNER } from "../../../../packages/platform/src/factory/linear/repository.js";
@@ -55,7 +56,7 @@ let linear: PlatformFactoryLinear;
 let mainOwner: string | null;
 let sessionOwner: string | null;
 
-async function setup(api?: LinearAgentApi) {
+async function setup(api?: LinearAgentApi, env: NodeJS.ProcessEnv = {}) {
   linear = await registerPlatformFactoryLinear({
     db,
     config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
@@ -64,7 +65,7 @@ async function setup(api?: LinearAgentApi) {
     // Fake time: every wait moves the clock, so the 60 s unreachable rule runs instantly.
     sleep: async (ms) => { clock += ms; },
     startCleanup: false,
-    env: {},
+    env,
     resolveOwner: async () => sessionOwner,
     ownerAllowed: (owner) => owner !== "user_blocked",
     authenticateMainComputer: async (c: Context) => (c.req.header("authorization") === "Bearer main" && mainOwner ? { ownerId: mainOwner } : null),
@@ -274,6 +275,41 @@ describe("Linear webhook", () => {
     expect(retry.status).toBe(200);
     expect(await retry.json()).toEqual({ ok: true });
     expect(accepted).toEqual(["session:sess-0001:created"]);
+  });
+
+  it("stores and forwards no event for an owner whose account deletion is pending", async () => {
+    const secret = "d".repeat(32);
+    await linear.close();
+    await setup(undefined, { ACCOUNT_DELETION_SECRET: secret });
+    await sql`CREATE TABLE account_deletion_jobs (owner_hash text PRIMARY KEY, status text NOT NULL, due_at text NOT NULL, created_at text NOT NULL)`.execute(db);
+    await sql`INSERT INTO account_deletion_jobs VALUES (${hashAccountDeletionOwner("user_owner", secret)}, 'scheduled', '2026-12-30T00:00:00Z', '2026-11-29T00:00:00Z')`.execute(db);
+    const response = await webhook(sessionCreated(clock));
+    expect(response.status).toBe(200);
+    await linear.idle();
+    expect(relayed).toEqual([]);
+    expect(await db.selectFrom("factory_linear_event_receipts").selectAll().execute()).toEqual([]);
+  });
+
+  it("stores no event when the owner's erasure commits between the installation read and the receipt", async () => {
+    const accepted: string[] = [];
+    const forwarder: LinearForwarder = {
+      accept: (event) => { accepted.push(event.eventId); return true; },
+      holds: () => false, hasCapacity: () => true, close: async () => {}, idle: async () => {},
+    };
+    const api = fakeApi(calls);
+    const tokens = createLinearTokenSource({ api, repository: linear.repository, encryptionKey: KEY, now: () => new Date(clock) });
+    const routes = createFactoryLinearRoutes({
+      config: { clientId: "client12345", clientSecret: "s".repeat(32), webhookSecret: WEBHOOK_SECRET, tokenEncryptionKey: KEY, publicBaseUrl: `${ORIGIN}/` },
+      repository: linear.repository, api, tokens, forwarder, now: () => new Date(clock),
+      resolveOwner: async () => null, ownerAllowed: () => false, authenticateMainComputer: async () => null,
+      // Erasure wins the owner's lock first; the webhook then runs its work after it committed.
+      withOwnerAdmission: async (ownerId, work) => { await eraseFactoryLinearOwnerData(db, ownerId); return work(linear.repository); },
+    });
+    const body = JSON.stringify(sessionCreated(clock));
+    const response = await routes.request("/webhooks/factory/linear", { method: "POST", headers: { "content-type": "application/json", "linear-signature": sign(body) }, body });
+    expect(response.status).toBe(200);
+    expect(accepted).toEqual([]);
+    expect(await db.selectFrom("factory_linear_event_receipts").selectAll().execute()).toEqual([]);
   });
 
   it("applies a revocation signed after the install even when a token refresh landed in between", async () => {
