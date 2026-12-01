@@ -1419,6 +1419,7 @@ async function startPlatformServerWithCleanup(
           exitCode = 1;
           console.error('[platform] Metal runtime shutdown failed:', metalErr instanceof Error ? metalErr.name : 'unknown');
         });
+        const factoryClose = factory.close(); // Never rejects; lets accepted Linear and Slack forwards finish (spec 2730).
         await accountDeletion?.drain();
         accountDeletion?.close();
         await atsBackgroundWorker?.shutdown();
@@ -1428,7 +1429,7 @@ async function startPlatformServerWithCleanup(
         await activateResumedRuntime?.drain();
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
-        await metalShutdown;
+        await metalShutdown; await factoryClose;
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
           freeOwnerBilling.stop(),

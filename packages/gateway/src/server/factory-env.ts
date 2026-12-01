@@ -37,10 +37,7 @@ export type FactoryEnv =
   | { role: "runner"; slot: string; platform: FactoryPlatformEnv & { relaySecret: string } }
   | { role: "off"; reason: "not_primary" | "runner_unconfigured" };
 
-function value(env: NodeJS.ProcessEnv, name: string): string | null {
-  const raw = env[name]?.trim();
-  return raw ? raw : null;
-}
+function value(env: NodeJS.ProcessEnv, name: string): string | null { const raw = env[name]?.trim(); return raw ? raw : null; }
 
 /** `MATRIX_FACTORY_LOCAL_EMPLOYEES=1` on a production gateway or a customer computer. */
 export class FactoryLocalModeRefusedError extends Error {
@@ -85,14 +82,11 @@ export function resolveFactoryEnv(env: NodeJS.ProcessEnv, log: (message: string)
   assertFactoryStartupEnv(env);
   const rawSlot = value(env, "MATRIX_RUNTIME_SLOT");
   const slot = rawSlot && MatrixComputerRuntimeSlotSchema.safeParse(rawSlot).success ? rawSlot : null;
-  const machineId = value(env, "MATRIX_MACHINE_ID");
-  const platformUrl = value(env, "PLATFORM_INTERNAL_URL");
-  const runtimeToken = value(env, "MATRIX_FACTORY_RUNTIME_TOKEN");
-  const relaySecret = value(env, "MATRIX_FACTORY_RELAY_SECRET");
+  const machineId = value(env, "MATRIX_MACHINE_ID"), platformUrl = value(env, "PLATFORM_INTERNAL_URL");
+  const runtimeToken = value(env, "MATRIX_FACTORY_RUNTIME_TOKEN"), relaySecret = value(env, "MATRIX_FACTORY_RELAY_SECRET");
   const platform = slot && machineId && platformUrl && runtimeToken && relaySecret
     ? { platformUrl, runtimeToken, machineId, slot, relaySecret }
     : null;
-
   if (value(env, "MATRIX_PROVISIONING_CLASS") === "factory") {
     if (!platform) {
       log("[factory] factory computer without relay settings; the runner is off");
