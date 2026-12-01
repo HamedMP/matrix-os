@@ -6,9 +6,12 @@ import type { TranscriptMessage } from "@/lib/canonical-chat-transcript";
 import { supervisedToolApprovalCopy, type CanonicalChatApprovalDecision } from "@matrix-os/contracts";
 
 jest.mock("expo/fetch", () => ({ fetch: (...args: Parameters<typeof fetch>) => fetch(...args) }));
-const mockRoutineAuth = { userId: "owner-a", sessionId: "session-a", token: null as Promise<string> | null };
+const mockRoutineAuth = { userId: "owner-a", sessionId: "session-a", token: null as Promise<string> | null, wrapGetToken: false };
 jest.mock("@clerk/clerk-expo", () => { const getToken = () => mockRoutineAuth.token ?? Promise.resolve("test-token");
-  return { useAuth: () => ({ getToken, userId: mockRoutineAuth.userId, sessionId: mockRoutineAuth.sessionId }) }; });
+  return { useAuth: () => ({
+    getToken: mockRoutineAuth.wrapGetToken ? () => getToken() : getToken,
+    userId: mockRoutineAuth.userId, sessionId: mockRoutineAuth.sessionId,
+  }) }; });
 // Unrelated ESM-only export from the contracts barrel; this suite exercises approval HTTP, not shared HTML.
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
@@ -24,7 +27,14 @@ const approval = {
 const refresh = jest.fn();
 const props = { chatId: "chat_test", gatewayUrl: "https://app.matrix-os.com/vm/pr-1580", onSettled: refresh };
 
-afterEach(() => { jest.restoreAllMocks(); refresh.mockClear(); mockRoutineAuth.userId = "owner-a"; mockRoutineAuth.sessionId = "session-a"; mockRoutineAuth.token = null; });
+afterEach(() => {
+  jest.restoreAllMocks();
+  refresh.mockClear();
+  mockRoutineAuth.userId = "owner-a";
+  mockRoutineAuth.sessionId = "session-a";
+  mockRoutineAuth.token = null;
+  mockRoutineAuth.wrapGetToken = false;
+});
 
 it("submits the same approval decision with a renewed token after wake", async () => {
   jest.useFakeTimers();
@@ -84,6 +94,8 @@ it.each([["approve", "Approved"], ["approve_for_session", "Approved"], ["decline
 });
 
 it("shows immediate feedback and blocks additional decisions until a slow submission is accepted", async () => {
+  // Clerk Expo wraps the underlying token getter anew on every render.
+  mockRoutineAuth.wrapGetToken = true;
   let accept!: (response: Response) => void;
   const fetchMock = jest.spyOn(global, "fetch").mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
   const view = { ...approval, allowedDecisions: [...approval.allowedDecisions] };
@@ -120,6 +132,7 @@ it("keeps an accepted submission neutral until the recorded decision arrives", a
 });
 
 it("restores approval actions after a failed submission and retries with the same request ID", async () => {
+  mockRoutineAuth.wrapGetToken = true;
   const fetchMock = jest.spyOn(global, "fetch").mockRejectedValueOnce(new Error("private upstream token"))
     .mockResolvedValueOnce({ ok: true,
       json: async () => ({ approvalId: approval.approvalId, decision: "cancel", submission: "accepted" }) } as Response);
@@ -135,6 +148,32 @@ it("restores approval actions after a failed submission and retries with the sam
   await screen.findByText("Decision submitted. Waiting for confirmation.");
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(fetchMock.mock.calls[0]?.[1]?.body);
+});
+
+it.each(["userId", "sessionId"] as const)("drops a waiting decision when the Clerk %s changes", async identityField => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(new Response(
+    JSON.stringify({ approvalId: approval.approvalId, decision: "approve", submission: "accepted" }),
+  ));
+  let resolveOldToken!: (token: string) => void;
+  mockRoutineAuth.token = new Promise(resolve => { resolveOldToken = resolve; });
+  const view = { ...approval, allowedDecisions: [...approval.allowedDecisions] };
+  const mounted = render(<CanonicalApprovalMessage {...props} approval={view} />);
+  fireEvent.press(screen.getByText("Allow once"));
+  expect(screen.getByText("Submitting decision…")).toBeTruthy();
+
+  mockRoutineAuth[identityField] = "changed";
+  mockRoutineAuth.token = Promise.resolve("new-token");
+  mounted.rerender(<CanonicalApprovalMessage {...props} approval={view} />);
+  expect(screen.getByText("Needs your approval")).toBeTruthy();
+  await act(async () => { resolveOldToken("old-token"); });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(screen.queryByText("Could not submit approval. Try again.")).toBeNull();
+
+  fireEvent.press(screen.getByText("Allow once"));
+  await screen.findByText("Decision submitted. Waiting for confirmation.");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer new-token");
 });
 
 it("recovers authoritative browser access without a recorded grant activity", async () => {
