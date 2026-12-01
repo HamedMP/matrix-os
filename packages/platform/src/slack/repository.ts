@@ -9,6 +9,10 @@ export class SlackRepositoryError extends Error {
 const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const STATE_LIFETIME_MS = 10 * 60_000;
 const MAX_INSTALLATIONS_PER_OAUTH_SNAPSHOT = 512;
+/** Most (organization, actor) pairs one `linkedActors` call checks: a full directory of 200 people across 100 organizations. */
+export const LINKED_ACTORS_MAX_MEMBERSHIPS = 20_000;
+/** Pairs per `linkedActors` query. */
+const LINKED_ACTORS_BATCH = 500;
 export type SlackReceiptKey = { appId: string; teamId: string; eventId: string };
 export type SlackReceiptClaim = { outcome: "claimed"; leaseToken: string } | { outcome: "completed" } | { outcome: "busy" } | { outcome: "conflict" };
 function installation(row: SlackDatabase["slack_installations"]): SlackInstallation {
@@ -151,22 +155,29 @@ export class SlackRepository {
   }
   /**
    * Which actors linked a Slack user, on an active installation, in an organization they are a current member of:
-   * a link counts only when its own organization is one of that actor's `memberships` (bounded).
+   * a link counts only when its own organization is one of that actor's `memberships`. The input is bounded
+   * (LINKED_ACTORS_MAX_MEMBERSHIPS) and checked in batches of exact (organization, actor) pairs, so every pair
+   * of a full directory is answered and no batch can return more rows than it has pairs.
    */
   async linkedActors(input: { appId: string; memberships: ReadonlyArray<{ actorId: string; organizationId: string }> }): Promise<Set<string>> {
-    const memberships = input.memberships.slice(0, 2_000);
-    const pairs = new Set(memberships.map((m) => `${m.organizationId}\u0000${m.actorId}`));
-    const organizationIds = [...new Set(memberships.map((m) => m.organizationId))].slice(0, 100);
-    const actorIds = [...new Set(memberships.map((m) => m.actorId))].slice(0, 500);
-    if (organizationIds.length === 0 || actorIds.length === 0) return new Set();
-    const rows = await this.db.selectFrom("slack_employee_links as l")
-      .innerJoin("slack_installations as i", (join) => join.onRef("i.app_id", "=", "l.app_id").onRef("i.team_id", "=", "l.team_id"))
-      .select(["l.actor_id", "l.organization_id"]).distinct()
-      .where("l.app_id", "=", input.appId).where("i.state", "=", "active").whereRef("i.organization_id", "=", "l.organization_id")
-      .where("l.organization_id", "in", organizationIds)
-      .where("l.actor_id", "in", actorIds)
-      .limit(1_000).execute();
-    return new Set(rows.filter((row) => pairs.has(`${row.organization_id}\u0000${row.actor_id}`)).map((row) => row.actor_id));
+    const unique = new Map<string, { actorId: string; organizationId: string }>();
+    for (const m of input.memberships) {
+      if (unique.size >= LINKED_ACTORS_MAX_MEMBERSHIPS) break;
+      unique.set(`${m.organizationId}\u0000${m.actorId}`, m);
+    }
+    const pairs = [...unique.values()];
+    const linked = new Set<string>();
+    for (let start = 0; start < pairs.length; start += LINKED_ACTORS_BATCH) {
+      const batch = pairs.slice(start, start + LINKED_ACTORS_BATCH);
+      const rows = await this.db.selectFrom("slack_employee_links as l")
+        .innerJoin("slack_installations as i", (join) => join.onRef("i.app_id", "=", "l.app_id").onRef("i.team_id", "=", "l.team_id"))
+        .select(["l.actor_id"]).distinct()
+        .where("l.app_id", "=", input.appId).where("i.state", "=", "active").whereRef("i.organization_id", "=", "l.organization_id")
+        .where((eb) => eb(eb.refTuple("l.organization_id", "l.actor_id"), "in", batch.map((m) => eb.tuple(m.organizationId, m.actorId))))
+        .limit(batch.length).execute();
+      for (const row of rows) linked.add(row.actor_id);
+    }
+    return linked;
   }
   async removeLink(appId: string, teamId: string, actorId: string): Promise<void> {
     await this.db.deleteFrom("slack_employee_links").where("app_id", "=", appId).where("team_id", "=", teamId).where("actor_id", "=", actorId).execute();

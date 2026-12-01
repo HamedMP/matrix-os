@@ -158,13 +158,19 @@ export function createFactoryLinkedAccountRoutes(deps: FactoryLinkedAccountsDeps
   return { app, limiter };
 }
 
+/** Time all owner membership checks of one listing may take, well inside the gateway's ten-second call limit. */
+export const FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS = 4_000;
+
 /**
  * The owner and the active members of the owner's organizations, owner first,
  * deduplicated and capped. Only organizations the owner is still a current
  * member of are read (the freshness check the organization routes use), so a
- * removed owner whose removal webhook is late cannot read the roster. Each
- * person carries the checked organizations they were listed in. Profile fields
- * come from the organization projection.
+ * removed owner whose removal webhook is late cannot read the roster. Those
+ * checks share one time budget: an organization whose check fails or does not
+ * finish in time is left out rather than failing the whole listing. Each
+ * person carries every checked organization they are an active member of,
+ * including organizations read after the people limit was reached. Profile
+ * fields come from the organization projection.
  */
 export function createOrganizationPeopleDirectory(ports: {
   listOrganizationIds(ownerId: string): Promise<string[]>;
@@ -172,20 +178,55 @@ export function createOrganizationPeopleDirectory(ports: {
   listMembers(organizationId: string, page: { limit: number; afterActorId?: string }): Promise<{
     members: Array<{ actorId: string; displayName: string | null; email: string | null }>; nextActorId?: string;
   }>;
+  /** Active memberships of these actors in these organizations (both bounded by the caller). */
+  listMemberships(input: { organizationIds: readonly string[]; actorIds: readonly string[] }): Promise<Array<{ organizationId: string; actorId: string }>>;
   ownerEmail(ownerId: string): Promise<string | null>;
-}): (ownerId: string) => Promise<LinkedPersonRecord[]> {
-  return async (ownerId) => {
-    const stored = (await ports.listOrganizationIds(ownerId)).slice(0, 100);
+}, options: { checkBudgetMs?: number; log?: (message: string) => void } = {}): (ownerId: string) => Promise<LinkedPersonRecord[]> {
+  const budgetMs = options.checkBudgetMs ?? FACTORY_LINKED_ACCOUNTS_CHECK_BUDGET_MS;
+  const log = options.log ?? ((message: string) => console.warn(`[factory-linked-accounts] ${message}`));
+
+  async function currentOrganizations(stored: string[], ownerId: string): Promise<string[]> {
     const current: boolean[] = new Array(stored.length).fill(false);
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(CURRENT_MEMBER_CHECKS, stored.length) }, async () => {
-      while (next < stored.length) {
-        const index = next++;
-        current[index] = await ports.isCurrentMember({ organizationId: stored[index]!, actorId: ownerId });
-      }
-    }));
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<"expired">((resolve) => { timer = setTimeout(() => resolve("expired"), budgetMs); });
+    try {
+      await Promise.all(Array.from({ length: Math.min(CURRENT_MEMBER_CHECKS, stored.length) }, async () => {
+        while (next < stored.length) {
+          const index = next++;
+          const check = ports.isCurrentMember({ organizationId: stored[index]!, actorId: ownerId }).then(
+            (member) => member === true,
+            (error: unknown) => {
+              log(`membership check failed: ${error instanceof Error ? error.name : "UnknownError"}`);
+              return false;
+            },
+          );
+          const outcome = await Promise.race([check, expired]);
+          if (outcome === "expired") {
+            timedOut = true;
+            return;
+          }
+          current[index] = outcome;
+        }
+      }));
+    } finally {
+      clearTimeout(timer);
+    }
+    if (timedOut) log("membership checks ran out of time; listing the organizations checked so far");
+    return stored.filter((_, index) => current[index]);
+  }
+
+  return async (ownerId) => {
+    const checked = await currentOrganizations((await ports.listOrganizationIds(ownerId)).slice(0, 100), ownerId);
     const byActor = new Map<string, { actorId: string; displayName: string | null; email: string | null; organizationIds: string[] }>();
-    for (const organizationId of stored.filter((_, index) => current[index])) {
+    /** Checked organizations whose member list was not read to the end. */
+    const unread: string[] = [];
+    for (const organizationId of checked) {
+      if (byActor.size > FACTORY_LINKED_ACTORS_LIMIT) {
+        unread.push(organizationId);
+        continue;
+      }
       let after: string | undefined;
       do {
         const page = await ports.listMembers(organizationId, { limit: 100, ...(after ? { afterActorId: after } : {}) });
@@ -196,11 +237,24 @@ export function createOrganizationPeopleDirectory(ports: {
         }
         after = page.nextActorId;
       } while (after && byActor.size < FACTORY_LINKED_ACTORS_LIMIT + 1);
-      if (byActor.size > FACTORY_LINKED_ACTORS_LIMIT) break;
+      if (after) unread.push(organizationId);
     }
     const owner = byActor.get(ownerId) ?? { actorId: ownerId, displayName: null, email: null, organizationIds: [] };
     byActor.delete(ownerId);
+    const people = [owner, ...byActor.values()].slice(0, FACTORY_LINKED_ACTORS_LIMIT);
+    if (unread.length > 0) {
+      // The people limit stopped the roster read early: still give each listed person every checked organization
+      // they belong to, so a link in an organization read late (or never paged) is not reported as missing.
+      const listed = new Map(people.map((person) => [person.actorId, person]));
+      for (const membership of await ports.listMemberships({ organizationIds: unread, actorIds: [...listed.keys()] })) {
+        const person = listed.get(membership.actorId);
+        if (person && unread.includes(membership.organizationId) && !person.organizationIds.includes(membership.organizationId)) {
+          person.organizationIds.push(membership.organizationId);
+        }
+      }
+      for (const person of people) person.organizationIds.sort((a, b) => checked.indexOf(a) - checked.indexOf(b));
+    }
     if (!owner.email) owner.email = await ports.ownerEmail(ownerId);
-    return [owner, ...byActor.values()].slice(0, FACTORY_LINKED_ACTORS_LIMIT);
+    return people;
   };
 }
