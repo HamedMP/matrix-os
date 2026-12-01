@@ -9,7 +9,7 @@ import { FACTORY_LINKED_ACTORS_LIMIT, PlatformLinkedAccountsResponseSchema } fro
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import type { LinearPeople } from "../../../packages/platform/src/factory/linear/people.js";
 import {
-  createFactoryLinkedAccountRoutes, createOrganizationPeopleDirectory, type FactoryLinkedAccountsDeps,
+  createFactoryLinkedAccountRoutes, createOrganizationPeopleDirectory, createOwnerOnlyPeopleDirectory, type FactoryLinkedAccountsDeps,
 } from "../../../packages/platform/src/factory/linked-accounts.js";
 import { ADA, MAIN, SECRET, createFactoryPlatformDb, destroyTestPlatformDb, insertMachine, runtimeHeaders, runtimeTokenFor, type MachineSpec } from "./fixtures.js";
 
@@ -185,6 +185,38 @@ describe("organization people directory", () => {
       { actorId: "user_org_fast", displayName: "org_fast", email: null, organizationIds: ["org_fast"] },
     ]);
     expect(Date.now() - started).toBeLessThan(350);
+  });
+
+  // Fault detected: an owner email missing from the roster was fetched from Clerk (10 s timeout) after the membership
+  // checks and before the separate Linear wait, so a slow fetch pushed the listing past the gateway's ten-second limit
+  // and Control Tower lost every person and every Slack/Linear status instead of only the owner's Linear match.
+  it("fetches a missing owner email within the listing's shared budget and lists the roster without it when time runs out", async () => {
+    const logs: string[] = [];
+    let lateEmail: (() => void) | undefined;
+    const directory = createOrganizationPeopleDirectory({
+      listOrganizationIds: async () => ["org_a"],
+      isCurrentMember: () => new Promise<boolean>((resolve) => { setTimeout(() => resolve(true), 150); }),
+      listMembers: async () => ({ members: [{ actorId: "user_owner", displayName: "Owner", email: null }, { actorId: "user_a", displayName: "A", email: "a@x.com" }] }),
+      listMemberships: async () => [],
+      ownerEmail: () => new Promise<string | null>((_resolve, reject) => { lateEmail = () => reject(new Error("clerk")); setTimeout(() => lateEmail?.(), 400); }),
+    }, { checkBudgetMs: 250, log: (message) => logs.push(message) });
+    const started = Date.now();
+    expect(await directory("user_owner")).toEqual([
+      { actorId: "user_owner", displayName: "Owner", email: null, organizationIds: ["org_a"] },
+      { actorId: "user_a", displayName: "A", email: "a@x.com", organizationIds: ["org_a"] },
+    ]);
+    expect(Date.now() - started).toBeLessThan(350);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    expect(logs.some((message) => message.includes("owner email lookup failed"))).toBe(true);
+  });
+
+  it("lists the owner alone with an email fetched within the budget, or none when the fetch is slow", async () => {
+    expect(await createOwnerOnlyPeopleDirectory(async () => "owner@x.com", { checkBudgetMs: 50 })("user_owner"))
+      .toEqual([{ actorId: "user_owner", displayName: null, email: "owner@x.com", organizationIds: [] }]);
+    const started = Date.now();
+    const slow = createOwnerOnlyPeopleDirectory(() => new Promise((resolve) => { setTimeout(() => resolve("late@x.com"), 400); }), { checkBudgetMs: 50, log: () => undefined });
+    expect(await slow("user_owner")).toEqual([{ actorId: "user_owner", displayName: null, email: null, organizationIds: [] }]);
+    expect(Date.now() - started).toBeLessThan(300);
   });
 
   // Fault detected: once the first organization filled the people limit, later organizations were never read, so a
