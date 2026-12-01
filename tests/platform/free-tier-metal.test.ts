@@ -116,6 +116,9 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   let clock: Date;
 
   beforeEach(async () => {
+    // Keep the route's wall clock aligned with the fixed billing fixtures.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     // Size-one pool semantics, so concurrent requests serialize on the owner lock as on real Postgres.
     ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
     await pinStableBundle(db);
@@ -130,6 +133,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await destroyTestPlatformDb(db);
   });
 
