@@ -69,7 +69,7 @@ export async function priorFor(ctx: CoordinatorContext, run: RunRow, stageRun: S
   // The stage run this implement follows (failed implement attempts skipped: a retry sends the same inputs). A rework saved after it
   // wins; checks failures and PR-limits approvals are read from stage runs and questions, which outlast the event log's cap.
   const cause = latest(stages, (row) => row.kind === "stage" && !(row.stage_kind === "implement" && row.status !== "finished"));
-  const events = await ctx.store.listRunEvents(run.id);
+  const events = await ctx.store.listControlEvents(run.id);
   const causeSeq = cause ? events.findLast((event) => event.stage_run_id === cause.id)?.seq : undefined;
   const rework = events.findLast((event) => event.type === "run.rework");
   if (rework && causeSeq !== undefined && rework.seq > causeSeq) return bounded({ kind: "rework", ...(rework.data as Record<string, unknown>) });

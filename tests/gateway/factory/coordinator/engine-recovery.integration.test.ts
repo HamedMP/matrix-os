@@ -542,4 +542,16 @@ describe("dispatch inputs after the event log is full", () => {
     await fx.commands.answerQuestion(question!.id, "approve", MEMBER);
     expect(fx.lastDispatch()).toMatchObject({ stageKind: "implement", prior: { kind: "pr_limits_approved", prLimitsApproved: true } });
   });
+
+  // Fault: past the cap the run.resumed event was dropped, so a resume interrupted before its stage existed was never replayed.
+  it("replays an interrupted resume after the event log is full", async () => {
+    const run = await startRun();
+    await fx.emit((await activeStage(run.id)).id, { kind: "accepted" });
+    await fill(run.id);
+    await fx.commands.applyCommand(run.id, "pause", MEMBER);
+    vi.spyOn(fx.engine, "rerunLatest").mockRejectedValueOnce(new Error("process stopped before the stage"));
+    await expect(fx.commands.applyCommand(run.id, "resume", MEMBER)).rejects.toThrow("process stopped");
+    expect(await repairIdleRun(fx.ctx, fx.engine, (await fx.store.getRun(run.id))!)).toBe("started");
+    expect(fx.lastDispatch()).toMatchObject({ runId: run.id, stageId: "implement" });
+  });
 });

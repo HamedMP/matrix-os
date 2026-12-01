@@ -98,7 +98,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
       outcome TEXT CHECK (outcome IN ('merged_clean', 'merged_rework', 'closed_unmerged', 'closed_by_person', 'failed', 'cancelled')),
       ${USAGE},
       interventions INTEGER NOT NULL DEFAULT 0 CHECK (interventions >= 0),
-      event_seq INTEGER NOT NULL DEFAULT 0 CHECK (event_seq BETWEEN 0 AND 1000),
+      event_seq INTEGER NOT NULL DEFAULT 0 CHECK (event_seq BETWEEN 0 AND 5000),
       created_at TIMESTAMPTZ NOT NULL,
       started_at TIMESTAMPTZ,
       pr_opened_at TIMESTAMPTZ,
@@ -162,7 +162,7 @@ async function migrateFactoryV1(trx: Transaction<FactoryDatabase>): Promise<void
     `CREATE INDEX idx_factory_stage_runs_run ON factory_stage_runs(run_id, created_at)`,
     `CREATE TABLE factory_run_events (
       ${ID("run_id", "run")} REFERENCES factory_runs(id) ON DELETE CASCADE,
-      seq INTEGER NOT NULL CHECK (seq BETWEEN 1 AND 1000),
+      seq INTEGER NOT NULL CHECK (seq BETWEEN 1 AND 5000),
       ${ID("stage_run_id", "stg", true)},
       type TEXT NOT NULL CHECK (type ~ '^[a-z][a-z0-9_.]{0,63}$'),
       at TIMESTAMPTZ NOT NULL,
