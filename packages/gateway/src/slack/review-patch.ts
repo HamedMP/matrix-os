@@ -54,7 +54,18 @@ const PILOT_LINK = /(?:https?:\/\/|(?:www\.)?github\.com\/)[^\s<>|]+/gi;
 const PR_PATH = /\/pulls?(?:[/#?]|$)/i;
 const LEADING_SLACK_MENTIONS = /^(?:(?:<@[USW][A-Z0-9]+>|<!subteam\^S[A-Z0-9]+(?:\|@?[\w-]+)?>|@Matrix)[,:]?\s+)+/i;
 const REVIEW_REQUEST = /^(?:(?:can|could|would)\s+(?:you|someone|anyone)\s+)?(?:(?:please|plz)\s+)?review(?:\s+(?:this|(?:(?:this|the)\s+)?(?:(?:updated|latest)\s+)?(?:pr|pull request)))?$/i;
+const REVIEW_AGAIN_REQUEST = /^(?:can|could|would)\s+(?:you|someone|anyone)\s+(?:(?:please|plz)\s+)?take\s+another\s+look\s+at$/i;
 const PR_NEEDS_REVIEW = /^(?:this\s+)?(?:pr|pull request)\s+needs\s+(?:a\s+)?review$/i;
+const QUOTED_REVIEW_PREFIX = /[`"“”]|(?:^|[\s([{])['‘]|(?:^|\n)[ \t]*(?:>|&gt;)/;
+const NEGATED_REVIEW = /\b(?:do not|don['’]t|never|must not|should not)\s+(?:review|take\s+another\s+look)\b/i;
+
+function normalizePilotReviewClause(clause: string): string {
+  return clause.trimStart().replace(/^\*(?=\S)/, "").replace(LEADING_SLACK_MENTIONS, "").replace(/[\s:—?-]+$/, "");
+}
+
+function isPilotReviewClause(clause: string): boolean {
+  return REVIEW_REQUEST.test(clause) || REVIEW_AGAIN_REQUEST.test(clause) || PR_NEEDS_REVIEW.test(clause);
+}
 
 function isPossiblePullLink(link: string): boolean {
   try {
@@ -78,12 +89,16 @@ export function parsePilotSlackReviewRequest(text: string, fullName: string): Re
   const wrapper = wrapped ? /^(?:\|([^<>\r\n]{1,200}))?>/.exec(afterLink) : null;
   const label = wrapper?.[1]?.trim() ?? "";
   if ((wrapped && !wrapper) || /https?:\/\/|github\.com\//i.test(label)) return null;
-  const before = (wrapped ? beforeLink.slice(0, -1) : beforeLink)
-    .trimStart().replace(LEADING_SLACK_MENTIONS, "").replace(/[\s:—?-]+$/, "");
+  const prefix = wrapped ? beforeLink.slice(0, -1) : beforeLink;
+  if (QUOTED_REVIEW_PREFIX.test(prefix) || NEGATED_REVIEW.test(prefix)) return null;
+  const before = normalizePilotReviewClause(prefix);
+  // Only the clause next to the link can ask for review after an update.
+  const lastClause = prefix.trimEnd().split(/[.!?]\s+/).at(-1) ?? "";
   const after = afterLink.slice(wrapper?.[0].length ?? 0).trimStart();
-  const startsWithRequest = REVIEW_REQUEST.test(before) || PR_NEEDS_REVIEW.test(before);
+  if (NEGATED_REVIEW.test(after)) return null;
+  const requestsReview = isPilotReviewClause(before) || isPilotReviewClause(normalizePilotReviewClause(lastClause));
   const prNeedsReview = before.length === 0 && /^needs\s+(?:a\s+)?review\b/i.test(after);
-  if (!startsWithRequest && !prNeedsReview) return null;
+  if (!requestsReview && !prNeedsReview) return null;
   const request = parseReviewTarget(target[0], text.replace(PILOT_LINK, ""), fullName);
   const labeledPull = /^(?:PR\s*)?#([0-9]+)$/i.exec(label)?.[1];
   return labeledPull && Number(labeledPull) !== request?.pullNumber ? null : request;

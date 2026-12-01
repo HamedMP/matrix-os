@@ -51,6 +51,9 @@ it("accepts a single exact-repository review request and optional full head", ()
 
 it.each([
   "<@S123> Could someone review <" + url + "|#6>?",
+  "*<!subteam^S123> Could someone plz review <" + url + "|#6>: the checks passed.*",
+  "Hey <@U123>, I fixed the refresh issue. The checks passed. Could you take another look at <" + url + "|PR #6>?",
+  "The checks passed. Could someone review <" + url + "|#6>?",
   "<!subteam^S123|@reviewers> plz review: <" + url + "|PR #6> / <https://linear.app/example/issue/ENG-6|context>",
   "<@U123> <@U456> please review this PR: <" + url + ">",
   "This PR needs review: <" + url + ">",
@@ -69,6 +72,15 @@ it("recognizes a pinned pilot request while keeping the existing mapped-channel 
 it.each([
   "The review is complete: <" + url + ">",
   "Do not review <" + url + ">",
+  "Do not review this. Could you take another look at <" + url + ">?",
+  "The checks passed. Could you take another look at <" + url + ">? Actually, do not review this yet.",
+  "The checks passed. Could you take another look at <https://github.com/other/sample/pull/6>?",
+  "The checks passed. Could you take another look at the logs? The PR is <" + url + ">.",
+  "> The checks passed. Could you take another look at <" + url + ">?",
+  "&gt; The checks passed. Could you take another look at <" + url + ">?",
+  "A coworker wrote: “The checks passed. Could you take another look at <" + url + ">?”",
+  "A coworker wrote: 'The checks passed. Could you take another look at <" + url + ">?'",
+  "```\nThe checks passed. Could you take another look at <" + url + ">?\n```",
   "Could someone review the design document? The implementation is <" + url + ">.",
   "Please review <" + url + "> and <https://github.com/test/sample/pull/7>",
   "Please review <" + url + "> and <https://github.com/other/sample/pull/7>",

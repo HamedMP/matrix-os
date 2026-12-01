@@ -127,7 +127,7 @@ it("keeps the original summary and routes exactly one real-shaped signed review 
       method: "POST", body, headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": "v0=" + signature },
     });
   }
-  const request = "<!subteam^S123|@reviewers> Could someone review <https://github.com/test/sample/pull/6|the PR>?";
+  const request = "Hey <@U123>, I fixed the refresh issue. The checks passed. Could you take another look at <https://github.com/test/sample/pull/6|PR #6>?";
   expect((await push(1, "Here is an ordinary release update.")).status).toBe(200);
   expect((await push(2, "Please review https://github.com/outside/repo/pull/7")).status).toBe(200);
   expect((await push(3, request, { channel: "C987" })).status).toBe(200);
