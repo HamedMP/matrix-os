@@ -7,6 +7,7 @@ const workflow = parse(readFileSync(".github/workflows/platform-cloud-run.yml", 
 const fixtureDeployEnv = {
   ...Object.fromEntries(Object.keys(workflow.jobs.deploy.env).map((key) => [key, "fixture"])),
   AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
+  AI_FUNDED_BEDROCK_DEFAULT_ENABLED: "false",
 };
 const steps = workflow.jobs.deploy.steps as { name: string; run?: string }[];
 const step = (name: string) => steps.find((entry) => entry.name === name)!.run!;

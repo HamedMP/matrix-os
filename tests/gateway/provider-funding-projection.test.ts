@@ -36,7 +36,7 @@ describe("owner-funded discovery projection", () => {
         eligibleAccessSourceIds: expect.arrayContaining(["matrix_included"]),
         dataPolicies: expect.arrayContaining([{
           accessSourceId: "matrix_included", route: "matrix_relay",
-          disclosureKey: "matrix-cloudflare-anthropic",
+          disclosureKey: "matrix-aws-bedrock",
         }]),
       });
       expect(canonical.accessSources.find(source => source.id === "matrix_included"))
