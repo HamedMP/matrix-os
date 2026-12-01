@@ -90,7 +90,7 @@ describe("home mirror restart preserves local boot state", () => {
     expect(await readFile(join(root, path), "utf8")).toBe("owner edit after restore");
   });
 
-  it("restores files and directories that changed type from the fresh template", async () => {
+  it.each(["fresh template", "interrupted restore"])("restores paths that changed type after %s", async (state) => {
     const directory = "apps/calculator";
     const oldChild = directory + "/prior.txt";
     const file = "system/profile.md";
@@ -106,6 +106,10 @@ describe("home mirror restart preserves local boot state", () => {
     await rm(join(sourceRoot, directory), { recursive: true });
     await writeFile(join(sourceRoot, directory), "owner replaced the app folder");
     await source.pushLocalFile(directory);
+    await writeFile(join(sourceRoot, file), "old profile");
+    await source.pushLocalFile(file);
+    await rm(join(sourceRoot, file));
+    await source.pushLocalDelete(file);
     await mkdir(join(sourceRoot, file));
     await writeFile(join(sourceRoot, newChild), "owner replaced the profile file");
     await source.pushLocalFile(newChild);
@@ -114,16 +118,23 @@ describe("home mirror restart preserves local boot state", () => {
     const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-types-"));
     roots.push(target);
     const root = join(target, "home");
+    const marker = join(target, "restored");
     ensureHome(root);
     expect((await stat(join(root, directory))).isDirectory()).toBe(true);
     expect((await stat(join(root, file))).isFile()).toBe(true);
-    const restoring = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: join(target, "restored"),
+    if (state === "interrupted restore") {
+      await rm(join(root, file));
+      await mkdir(join(root, file));
+      await writeFile(join(root, newChild), "owner replaced the profile file");
+    }
+    const restoring = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: marker,
       userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
       logger: { info: () => {}, error: () => {} } });
     mirrors.push(restoring);
     await restoring.start();
     expect(await readFile(join(root, directory), "utf8")).toBe("owner replaced the app folder");
     expect(await readFile(join(root, newChild), "utf8")).toBe("owner replaced the profile file");
+    expect(await readFile(marker, "utf8")).toBe("");
   });
   it("flushes an immediate owner edit on graceful stop before the watcher debounce", async () => {
     const { root, make } = await fixture("system/soul.md", "original soul");

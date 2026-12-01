@@ -567,7 +567,12 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
 
     const path = normalizeRelativePath(config.userId, relPath);
     if (await isLocalMissing(path, true)) return;
-    const local = await readLocalFileForPush(join(config.homeRoot, path), maxPushBytes);
+    const absPath = join(config.homeRoot, path);
+    const stat = await lstat(absPath);
+    // A file tombstone does not delete a directory that replaced the file.
+    if (stat.isDirectory()) return;
+    if (!stat.isFile()) throw new Error("unsafe local backup deletion target");
+    const local = await readLocalFileForPush(absPath, maxPushBytes);
     if (local.kind !== "file") throw new Error("unsafe local backup deletion target");
     // On the unrouted host the existing file is a boot default. Record its
     // hash so normal guarded deletion still detects a concurrent edit.
