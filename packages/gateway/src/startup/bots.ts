@@ -176,6 +176,8 @@ export interface BotServices extends RoutineOriginStartup {
 }
 
 export async function startBots(options: {
+  /** Native Gmail from chat harnesses: bound to this owner's Google broker runtime. */
+  gmailChat?: import('../google-data/runtime/chat-gmail-runtime.js').GmailChatRuntime;
   routineCliTransport?: { binPath: string; endpoint: string };
   routineActionPlatform?: { platformUrl: string; token: string; handle: string; machineId: string; runtimeSlot: string };
   /** This owner host transfers runtime lifecycle ownership; it retains its database pool. */
@@ -402,8 +404,12 @@ export async function startBots(options: {
     ...(qualifiedCredentials ? { qualifiedCredentials } : {}),
     ...(options.googleCopies ? { admitContext: createGoogleContextAdmission({ registry, repository: options.repository, adapter: options.googleCopies.context }) } : {}),
     ...(options.matrixOpenAi ? { openaiCredentials: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { credentials: options.matrixAnthropic } : {}),
-    ...(options.integrations ? { transport: options.integrations } : {}) });
+    ...(options.integrations ? { transport: options.integrations } : {}),
+    ...(options.gmailChat ? { chatRoutes: options.gmailChat.routes } : {}) });
   startupCleanup.push(() => googleData.close());
+  options.gmailChat?.bind({ prepareCollection: googleData.prepareChatCollection, disclosures: googleData.disclosures,
+    processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId });
+  startupCleanup.push(() => options.gmailChat?.close());
   const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,
     ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry,
     fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;

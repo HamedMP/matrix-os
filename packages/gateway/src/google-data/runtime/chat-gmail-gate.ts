@@ -22,14 +22,17 @@ export function createGmailChatProcessingGate(options: {
   routes: Pick<ChatRunRouteRegistry, 'lookup'>;
   prepareCollection: PrepareCollection;
   /** Routes with a reviewed profile the owner could start a new chat with. Best effort. */
-  eligibleRoutes?: (ownerId: string, signal: AbortSignal) => Promise<GmailChatRouteAlternative[]>;
+  eligibleRoutes?: (ownerId: string, googleAccountId: string, signal: AbortSignal) => Promise<GmailChatRouteAlternative[]>;
   consentWaitMs?: number;
 }) {
-  const waitMs = options.consentWaitMs ?? 20_000;
+  const waitMs = options.consentWaitMs ?? 15_000; // Plus the upstream call, stays inside the ~35 s harness tool deadline.
   const pending = new Map<string, Promise<Settled>>(); // key run+account; bounded by registered runs × accounts, removed on settle
-  async function alternatives(ownerId: string, signal: AbortSignal): Promise<GmailChatRouteAlternative[]> {
+  async function alternatives(ownerId: string, googleAccountId: string, signal: AbortSignal, currentInstanceId?: string): Promise<GmailChatRouteAlternative[]> {
     if (!options.eligibleRoutes) return [];
-    try { return (await options.eligibleRoutes(ownerId, AbortSignal.any([signal, AbortSignal.timeout(5_000)]))).slice(0, 4); }
+    try {
+      return (await options.eligibleRoutes(ownerId, googleAccountId, AbortSignal.any([signal, AbortSignal.timeout(5_000)])))
+        .filter(item => item.instanceId !== currentInstanceId).slice(0, 4);
+    }
     catch (error: unknown) {
       console.warn('[google-data] Eligible chat routes unavailable', error instanceof Error ? error.name : 'UnknownError');
       return [];
@@ -38,7 +41,7 @@ export function createGmailChatProcessingGate(options: {
   return {
     async prepare(input: { ownerId: string; runId: string; googleAccountId: string; actionId: string; signal: AbortSignal }): Promise<GmailChatOutcome> {
       const found = options.routes.lookup(input.ownerId, input.runId);
-      if (!found) return { status: 'route_not_eligible', alternatives: await alternatives(input.ownerId, input.signal) };
+      if (!found) return { status: 'route_not_eligible', alternatives: await alternatives(input.ownerId, input.googleAccountId.toLowerCase(), input.signal) };
       const { binding, entry } = found;
       const account = input.googleAccountId.toLowerCase();
       if (entry.declined.has(account)) return { status: 'consent_declined' };
@@ -65,7 +68,7 @@ export function createGmailChatProcessingGate(options: {
       if (waited.ok) return { status: 'authorized', claim: waited.claim };
       const reason = waited.error instanceof GoogleCollectionClientError ? waited.error.reason : 'unavailable';
       if (reason === 'consent_declined') return { status: 'consent_declined' };
-      if (reason === 'route_not_approved') return { status: 'route_not_eligible', routeLabel: entry.routeLabel, alternatives: await alternatives(input.ownerId, input.signal) };
+      if (reason === 'route_not_approved') return { status: 'route_not_eligible', routeLabel: entry.routeLabel, alternatives: await alternatives(input.ownerId, account, input.signal, entry.instanceId) };
       if (!(waited.error instanceof GoogleCollectionClientError)) console.warn('[google-data] Chat Gmail preparation failed', waited.error instanceof Error ? waited.error.name : 'UnknownError');
       return { status: 'unavailable' };
     },

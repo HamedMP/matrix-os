@@ -107,7 +107,7 @@ export function createGoogleCollectionClient(deps: GoogleCollectionClientDepende
         if (matches.length !== 1) deny();
         const published: GoogleOwnerProfileDisclosure = matches[0]!;
         const disclosure = GooglePolicyDisclosureSchema.parse(Object.fromEntries(Object.entries(published)
-          .filter(([key]) => !['connectionType', 'consentRevision', 'consentActive'].includes(key))));
+          .filter(([key]) => !['connectionType', 'harnessId', 'consentRevision', 'consentActive'].includes(key))));
         const sameNotice = (value: Disclosure | GoogleDataStamp) => {
           if (['profileId', 'profileRevision', 'googleAccountId', 'purposeId', 'evidenceRevision', 'disclosureRevision', 'retentionRevision']
             .some(key => value[key as keyof typeof value] !== disclosure[key as keyof Disclosure])) deny();

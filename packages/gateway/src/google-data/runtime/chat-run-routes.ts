@@ -16,6 +16,8 @@ export interface GoogleChatRunBinding {
 }
 export interface ChatRunRouteInput {
   ownerId: string; chatId: string; runId: string;
+  /** Chat provider instance, used to leave the current route out of switch offers. */
+  instanceId?: string;
   accessSourceId: GoogleRouteAccessSourceId;
   /** Launch facts attested by the harness adapter. External harnesses must name themselves. */
   identity: GoogleInferenceIdentity;
@@ -26,7 +28,7 @@ export interface ChatRunRouteInput {
   /** Re-reads current launch facts before each collection; a change denies. */
   reattest?: (signal: AbortSignal) => Promise<GoogleInferenceIdentity | null>;
 }
-interface Entry extends Omit<ChatRunRouteInput, 'identity'> {
+export interface ChatRunRouteEntry extends Omit<ChatRunRouteInput, 'identity'> {
   identity: GoogleInferenceIdentity; binding: GoogleChatRunBinding;
   lifetime: AbortController; declined: Set<string>;
 }
@@ -43,12 +45,12 @@ const ExternalIdentity = GoogleInferenceIdentitySchema.refine(value => Boolean(v
  * removed when the run ends, and cleared on shutdown. Models never write here. */
 export function createChatRunRouteRegistry(options: { maxRuns?: number } = {}) {
   const maxRuns = options.maxRuns ?? 256;
-  const entries = new Map<string, Entry>(); // key: runId
-  function remove(runId: string, entry: Entry) {
+  const entries = new Map<string, ChatRunRouteEntry>(); // key: runId
+  function remove(runId: string, entry: ChatRunRouteEntry) {
     if (entries.get(runId) !== entry) return;
     entries.delete(runId); entry.lifetime.abort();
   }
-  function current(binding: Pick<GoogleChatRunBinding, 'runId' | 'runtimeHandle' | 'executionGeneration'>): Entry | null {
+  function current(binding: Pick<GoogleChatRunBinding, 'runId' | 'runtimeHandle' | 'executionGeneration'>): ChatRunRouteEntry | null {
     const entry = entries.get(binding.runId);
     return entry && !entry.lifetime.signal.aborted && entry.binding.runtimeHandle === binding.runtimeHandle
       && entry.binding.executionGeneration === binding.executionGeneration ? entry : null;
@@ -64,14 +66,14 @@ export function createChatRunRouteRegistry(options: { maxRuns?: number } = {}) {
       const binding: GoogleChatRunBinding = { ownerId: parsed.ownerId, chatId: parsed.chatId, runId: parsed.runId,
         runtimeHandle: `runtime_${randomBytes(16).toString('hex')}`, executionGeneration: '1', accessSourceId: parsed.accessSourceId,
         route: { api: identity.api, modelId: identity.modelId } };
-      const entry: Entry = { ...input, ...parsed, identity, binding, lifetime, declined: new Set() };
+      const entry: ChatRunRouteEntry = { ...input, ...parsed, identity, binding, lifetime, declined: new Set() };
       entries.set(parsed.runId, entry);
       const end = () => remove(parsed.runId, entry);
       runLifetime.addEventListener('abort', end, { once: true });
       lifetime.signal.addEventListener('abort', () => runLifetime.removeEventListener('abort', end), { once: true });
       return end;
     },
-    lookup(ownerId: string, runId: string): { binding: GoogleChatRunBinding; entry: Readonly<Entry> } | null {
+    lookup(ownerId: string, runId: string): { binding: GoogleChatRunBinding; entry: Readonly<ChatRunRouteEntry> } | null {
       const entry = entries.get(runId);
       return entry && entry.ownerId === ownerId && !entry.lifetime.signal.aborted ? { binding: structuredClone(entry.binding), entry } : null;
     },
