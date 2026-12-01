@@ -296,12 +296,15 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
           .map((tab) => ({ workspaceId: workspace.id, tabId: tab.id, name: tab.name })))
         .slice(0, 500);
     },
-    async existingRefs(projectId) {
+    async existingRefs(projectId, refs) {
       const workspaces = await options.terminalRuntime.listWorkspaces();
+      // No truncation: a tab cut off a capped list would read as closed and lose its task link.
+      // The runtime bounds tabs per workspace; with `refs` the answer is bounded by the request.
+      const wanted = refs ? new Set(refs) : null;
       return workspaces
         .filter((workspace) => workspace.scope === "project" && workspace.projectId === projectId)
         .flatMap((workspace) => workspace.tabs.map((tab) => terminalRef(workspace.id, tab.id)))
-        .slice(0, 2_000);
+        .filter((ref) => !wanted || wanted.has(ref));
     },
     async statuses() {
       const entries = await options.terminalRuntime.listAgentStatuses();

@@ -85,8 +85,11 @@ export interface TerminalPort {
     harness?: string;
   }): Promise<{ tabId: string }>;
   listForProject(projectId: string): Promise<ProjectTerminalTab[]>;
-  /** Refs (`term.<workspaceId>.<tabId>`) of every tab the project's workspaces still hold, in any status. */
-  existingRefs(projectId: string): Promise<string[]>;
+  /**
+   * Refs (`term.<workspaceId>.<tabId>`) of tabs the project's workspaces still
+   * hold, in any status. With `refs`, only those of `refs` that still exist.
+   */
+  existingRefs(projectId: string, refs?: readonly string[]): Promise<string[]>;
   /** Agent status of every live tab, keyed by `term.<workspaceId>.<tabId>`. */
   statuses(): Promise<Record<string, TaskAgentStatus>>;
 }
