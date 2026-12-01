@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { z } from "zod/v4";
@@ -47,12 +47,17 @@ import { awaitMirrorOperation } from "./home-mirror-abort.js";
 import { streamToBuffer } from "./home-mirror-body.js";
 import { MirrorPublicationChanged, publishMirrorManifest } from "./home-mirror-publication.js";
 import { createMirrorR2 } from "./home-mirror-r2.js";
+import { withOwnerFilePublishLock } from "../owner-file-mutations.js";
 
 const RECENT_WRITE_CAP = 50_000;
 const DEFAULT_MAX_PUSH_BYTES = 100 * 1024 * 1024;
 const INITIAL_PUSH_CHUNK_SIZE = 50;
 const DEFAULT_TEMP_CLEANUP_INTERVAL_MS = 30 * 60 * 1000;
 const DEFAULT_TEMP_FILE_MAX_AGE_MS = 15 * 60 * 1000;
+/** The mirror is a background writer, so it waits longer for an app save than a save waits for it. */
+const MIRROR_FILE_LOCK_TIMEOUT_MS = 15_000;
+/** A read made while holding the owner file lock stops waiting after this, so a stalled disk cannot hold the lock. */
+const MIRROR_LOCKED_READ_TIMEOUT_MS = 10_000;
 
 const RemoteChangeFileSchema = z.object({
   path: z.string().min(1).max(1024),
@@ -137,6 +142,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   let stopping: Promise<void> | undefined;
   let shutdownDrained = true;
   const r2 = createMirrorR2(config.r2, () => lifecycle.signal);
+  const lockedRead = <T>(read: Promise<T>): Promise<T> =>
+    awaitMirrorOperation(read, AbortSignal.any([lifecycle.signal, AbortSignal.timeout(MIRROR_LOCKED_READ_TIMEOUT_MS)]));
   let userIgnorePatterns = emptyOwnerSyncIgnore();
   // Incremented by start()/stop() so queued policy refreshes from an older
   // lifecycle can never start watchers or pushes after a stop or restart.
@@ -490,21 +497,31 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     validateRemoteBody(safeRelPath, buf);
     await ensureWritableParent(absPath);
-    const tmpPath = `${absPath}.matrixos-${randomUUID()}.tmp`;
+    // The staging name does not grow with the target's, so a long but valid
+    // filename still fits in its directory.
+    const tmpPath = join(dirname(absPath), `.mx-${randomBytes(8).toString("hex")}.tmp`);
     try {
       await writeFile(tmpPath, buf, { flag: "wx" });
       assertWithinResolvedHomeRoot(await realpath(tmpPath));
       await ensureWritableParent(absPath);
-      const current = await readLocalFileForPush(absPath, maxPushBytes);
-      const currentHash = current.kind === "file" ? current.hash : null;
-      if (currentHash !== expectedHash) {
-        await localState.preserve(safeRelPath, currentHash ?? hashBuffer(Buffer.alloc(0)), entry.hash, buf);
+      // App and office saves take the same owner file lock around their own
+      // check and replace, so the hash compared here stays true until the rename.
+      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+        const current = await lockedRead(readLocalFileForPush(absPath, maxPushBytes));
+        const currentHash = current.kind === "file" ? current.hash : null;
+        if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
+        lifecycle.signal.throwIfAborted();
+        // A writer that took the lock over may have saved since the check above.
+        await lock.assertHeld();
+        markWritten(safeRelPath);
+        await rename(tmpPath, absPath);
+        return null;
+      }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+      if (changedHash !== null) {
+        await localState.preserve(safeRelPath, changedHash, entry.hash, buf);
         await unlink(tmpPath);
         return;
       }
-      lifecycle.signal.throwIfAborted();
-      markWritten(safeRelPath);
-      await rename(tmpPath, absPath);
       await localState.remember(safeRelPath, entry.hash);
       try {
         assertWithinResolvedHomeRoot(await realpath(absPath));
@@ -714,21 +731,26 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
-    try {
-      const localStat = await lstat(absPath); // throws ENOENT if already gone
-      if (localStat.isSymbolicLink()) {
-        log.error(`refusing to delete symlink ${safeRelPath}`);
-        return;
+    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+      try {
+        const localStat = await lstat(absPath); // throws ENOENT if already gone
+        if (localStat.isSymbolicLink()) {
+          log.error(`refusing to delete symlink ${safeRelPath}`);
+          return false;
+        }
+        if (localStat.isFile() && await lockedRead(hashFileStream(absPath)) !== localState.hash(safeRelPath)) {
+          log.error("mirror reconciliation: delete_conflict_preserved");
+          return false;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw err;
       }
-      if (localStat.isFile() && await hashFileStream(absPath) !== localState.hash(safeRelPath)) {
-        log.error("mirror reconciliation: delete_conflict_preserved");
-        return;
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw err;
-    }
-    await unlink(absPath);
+      await lock.assertHeld();
+      await unlink(absPath);
+      return true;
+    }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+    if (!deleted) return;
     await localState.forget(safeRelPath);
     markWritten(safeRelPath);
     log.info(`pulled delete ${safeRelPath}`);

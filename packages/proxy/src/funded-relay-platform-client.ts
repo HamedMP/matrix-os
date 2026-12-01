@@ -8,13 +8,18 @@ import {
   FundedAiReleaseResponseSchema,
   FundedAiSafeErrorSchema,
   FundedAiStartResponseSchema,
+  FUNDED_AI_UPSTREAM_SELECTION_VERSION,
   type FundedAiAuthorizationResponse,
   type FundedAiPriorityReason,
   type FundedAiFinalizationRequest,
   type FundedAiFinalizationResponse,
+  type FundedAiPolicyCheckRequest,
   type FundedAiPolicyCheckResponse,
   type FundedAiReleaseResponse,
+  type FundedAiSafeError,
   type FundedAiStartResponse,
+  type FundedAiResolvedUpstream,
+  type FundedAiUpstreamSelection,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
 import {
@@ -22,45 +27,84 @@ import {
   type FundedRelayConfig,
 } from "./funded-relay-config.js";
 
+/** The platform's funded busy refusal: when to come back, as both a header value and a timestamp. */
+export interface FundedBusyRetry {
+  retryAfterSeconds: number;
+  retryAt: string;
+}
+
 export class FundedControlPlaneError extends Error {
   constructor(readonly status: number, readonly priorityReason?: FundedAiPriorityReason,
-    readonly fundingReason?: "insufficient_credit" | "budget_exceeded") {
+    readonly fundingReason?: "insufficient_credit" | "budget_exceeded", readonly identityDenied = false,
+    readonly busy?: FundedBusyRetry,
+    readonly safeCode?: FundedAiSafeError["error"]["code"]) {
     super("Funded AI control-plane request failed");
     this.name = "FundedControlPlaneError";
   }
 }
 
-/** These are platform contract errors, never arbitrary provider error strings. */
-function fundingReasonFrom(status: number, text: string): "insufficient_credit" | "budget_exceeded" | undefined {
-  if (status !== 402 && status !== 403) return undefined;
-  let parsed: unknown;
-  try { parsed = JSON.parse(text) as unknown; }
-  catch (error: unknown) { if (error instanceof SyntaxError) return undefined; throw error; }
-  const safe = FundedAiSafeErrorSchema.safeParse(parsed);
-  if (!safe.success) return undefined;
-  if (status === 402 && safe.data.error.code === "insufficient_credit") return "insufficient_credit";
-  if (status === 403 && safe.data.error.code === "budget_exceeded") return "budget_exceeded";
-  return undefined;
+/** The relay's answer to a platform busy refusal: the validated retry time, as a header and in the body. */
+export function fundedBusyResponse(busy: FundedBusyRetry): Response {
+  return Response.json({
+    type: "error", error: { type: "api_error", code: "busy", message: "Matrix AI is busy; try again later", retryAt: busy.retryAt },
+  }, { status: 503, headers: { "retry-after": String(busy.retryAfterSeconds) } });
 }
 
-/** Only the platform's allowlisted priority reasons pass through; anything else is dropped. */
-function priorityReasonFrom(text: string): FundedAiPriorityReason | undefined {
+const MAX_RETRY_AFTER_SECONDS = 2 * 24 * 60 * 60;
+
+/** Only a 503 with a bounded integer Retry-After counts as busy (ENG-520 P7, from PR #3437). */
+function busyRetryAfter(status: number, retryAfter: string | null): number | undefined {
+  if (status !== 503 || retryAfter === null || !/^[0-9]{1,6}$/.test(retryAfter)) return undefined;
+  const seconds = Number(retryAfter);
+  return seconds > MAX_RETRY_AFTER_SECONDS ? undefined : seconds;
+}
+
+/** Only allowlisted Platform contract errors affect Relay retry and quota handling. */
+function controlErrorFrom(status: number, text: string, retryAfter: string | null = null): FundedControlPlaneError {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;
   } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
+    if (error instanceof SyntaxError) return new FundedControlPlaneError(status);
     throw error;
   }
   const safe = FundedAiSafeErrorSchema.safeParse(parsed);
-  return safe.success && safe.data.error.code === "rate_limited" ? safe.data.error.reason : undefined;
+  if (!safe.success) return new FundedControlPlaneError(status);
+  const detail = safe.data.error;
+  switch (detail.code) {
+    case "rate_limited":
+      return new FundedControlPlaneError(status, status === 429 ? detail.reason : undefined);
+    case "insufficient_credit":
+      return new FundedControlPlaneError(status, undefined, status === 402 ? detail.code : undefined);
+    case "budget_exceeded":
+      return new FundedControlPlaneError(status, undefined, status === 403 ? detail.code : undefined);
+    case "unauthorized":
+      return new FundedControlPlaneError(status, undefined, undefined, status === 401);
+    case "access_disabled":
+    case "model_not_allowed":
+      return new FundedControlPlaneError(status, undefined, undefined, status === 403);
+    case "busy": {
+      // A busy refusal passes through only with a contract-valid body and a bounded Retry-After.
+      const retryAfterSeconds = busyRetryAfter(status, retryAfter);
+      return retryAfterSeconds === undefined ? new FundedControlPlaneError(status)
+        : new FundedControlPlaneError(status, undefined, undefined, false, { retryAfterSeconds, retryAt: detail.retryAt });
+    }
+    case "invalid_request":
+      return new FundedControlPlaneError(status, undefined, undefined, false, undefined, detail.code);
+    default:
+      return new FundedControlPlaneError(status);
+  }
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+  limitError = "Funded AI control response exceeded its limit",
+): Promise<string> {
   const declaredLength = response.headers.get("content-length");
   if (declaredLength !== null && Number(declaredLength) > maxBytes) {
     await response.body?.cancel("control response too large");
-    throw new Error("Funded AI control response exceeded its limit");
+    throw new Error(limitError);
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -74,7 +118,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       seen += value.byteLength;
       if (seen > maxBytes) {
         await reader.cancel("control response too large");
-        throw new Error("Funded AI control response exceeded its limit");
+        throw new Error(limitError);
       }
       output += decoder.decode(value, { stream: true });
     }
@@ -86,7 +130,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 export interface FundedPlatformClient {
-  check(input: { credential: string; modelId: string }, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
+  check(input: FundedAiPolicyCheckRequest, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
   authorize(input: {
     credential: string;
     requestId: string;
@@ -95,6 +139,8 @@ export interface FundedPlatformClient {
     billingMode?: "usage";
     billingPolicy?: "postpaid";
     jevPricingVersion?: string;
+    upstream?: FundedAiResolvedUpstream;
+    upstreamSelection?: FundedAiUpstreamSelection;
   }, signal: AbortSignal): Promise<FundedAiAuthorizationResponse>;
   start(input: { reservationId: string; tokenId: string; executionId?: string }, signal: AbortSignal): Promise<FundedAiStartResponse>;
   release(input: {
@@ -140,10 +186,7 @@ export function createFundedPlatformClient(options: Pick<
     lifetimeSignal: AbortSignal): Promise<T> {
     const response = await request(action, body, lifetimeSignal);
     const text = await readBoundedText(response, maxControlResponseBytes);
-    if (!response.ok) {
-      throw new FundedControlPlaneError(response.status, response.status === 429 ? priorityReasonFrom(text) : undefined,
-        fundingReasonFrom(response.status, text));
-    }
+    if (!response.ok) throw controlErrorFrom(response.status, text, response.headers.get("retry-after"));
     let parsed: unknown;
     try {
       parsed = JSON.parse(text) as unknown;
@@ -163,7 +206,18 @@ export function createFundedPlatformClient(options: Pick<
         throw new FundedControlPlaneError(response.status);
       }
     },
-    check: (input, signal) => call("check", input, FundedAiPolicyCheckResponseSchema, signal),
+    check: async ({ upstreamSelectionVersion = FUNDED_AI_UPSTREAM_SELECTION_VERSION, ...input }, signal) => {
+      try {
+        return await call("check", { ...input, upstreamSelectionVersion },
+          FundedAiPolicyCheckResponseSchema, signal);
+      } catch (error) {
+        if (!(error instanceof FundedControlPlaneError)
+          || error.status !== 400 || error.safeCode !== "invalid_request") throw error;
+        // A strict pre-capability platform rejects the extra field before any
+        // policy mutation. Retry its legacy read-only shape and keep Bedrock disabled.
+        return call("check", input, FundedAiPolicyCheckResponseSchema, signal);
+      }
+    },
     authorize: (input, signal) => call("authorize", input, FundedAiAuthorizationResponseSchema, signal),
     start: (input, signal) => call("start", input, FundedAiStartResponseSchema, signal),
     release: (input, signal) => call("release", input, FundedAiReleaseResponseSchema, signal),

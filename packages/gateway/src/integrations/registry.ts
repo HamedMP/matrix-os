@@ -1,5 +1,6 @@
 import { SLACK_THREAD_READ_ACTION } from "./slack-thread-action.js";
 import { integrationWriteActions } from "./registry-writes.js";
+import { officeReadActions } from "./office-actions.js";
 import { INTEGRATION_PRESENTATION } from "@matrix-os/contracts/integration-marketplace";
 import { INTEGRATION_LOGOS } from "./registry-logos.js";
 import { OAUTH_SERVICE_REGISTRY } from "./registry-oauth.js";
@@ -82,7 +83,7 @@ function defineServiceRegistry(
     serviceId,
     {
       ...service,
-      actions: { ...service.actions, ...integrationWriteActions(serviceId) },
+      actions: { ...service.actions, ...officeReadActions(serviceId), ...integrationWriteActions(serviceId) },
       ...INTEGRATION_PRESENTATION[serviceId],
       logoUrl: INTEGRATION_LOGOS[serviceId] ?? service.logoUrl,
       connectorKind: service.connectorKind ?? "pipedream",

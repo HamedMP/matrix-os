@@ -1,5 +1,6 @@
 [
   "tests/gateway/chat-attribution-postgres.test.ts",
+  "tests/gateway/chat-mobile-read-state.test.ts",
   "tests/gateway/chat-native-scheduled-postgres.test.ts",
   "tests/gateway/chat-navigation.test.ts",
   "tests/gateway/chat-provider-binding-postgres.test.ts",
@@ -8,6 +9,7 @@
   "tests/gateway/collaboration-capabilities-postgres.test.ts",
   "tests/gateway/collaboration-chat-controls.test.ts",
   "tests/gateway/collaboration-chat-discussion-postgres.test.ts",
+  "tests/gateway/collaboration-chat-orchestrator.test.ts",
   "tests/gateway/collaboration-chat-queue.test.ts",
   "tests/gateway/collaboration-chat-scope-postgres.test.ts",
   "tests/gateway/collaboration-confirmation-key.test.ts",
@@ -21,6 +23,7 @@
   "tests/gateway/collaboration-project-transition.test.ts",
   "tests/gateway/collaboration-repository-postgres.test.ts",
   "tests/gateway/collaboration-scoped-app-bridge-postgres.test.ts",
+  "tests/gateway/collaboration-session-expiry.test.ts",
   "tests/gateway/collaboration-standalone-scope-postgres.test.ts",
   "tests/gateway/collaboration-terminal-scope.test.ts",
   "tests/gateway/company-brain-execution-fence.test.ts",
@@ -28,9 +31,12 @@
   "tests/gateway/company-brain-owner-data.test.ts",
   "tests/gateway/company-brain-service.test.ts",
   "tests/gateway/direct-resource-policy-postgres.test.ts",
+  "tests/gateway/notification-router.test.ts",
+  "tests/gateway/owner-database-chat-foundation-postgres.test.ts",
   "tests/gateway/personal-sync-share-inventory-postgres.test.ts",
   "tests/gateway/project-git-broker-postgres.test.ts",
   "tests/gateway/project-share-inventory-postgres.test.ts",
+  "tests/gateway/push-adapter.test.ts",
   "tests/gateway/shared-coding-execution.test.ts",
   "tests/gateway/slack-canonical-readers.test.ts",
   "tests/gateway/slack-company-service.test.ts",
@@ -90,6 +96,7 @@
   "tests/platform/preview-pair-wiring-postgres.test.ts",
   "tests/platform/slack-app.test.ts",
   "tests/platform/slack-delivery-recovery.test.ts",
+  "tests/platform/slack-mention-summary.test.ts",
   "tests/platform/slack-repository.test.ts",
   "tests/ui/project-sharing-owner-generation-postgres.test.tsx"
 ]
