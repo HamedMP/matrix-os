@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
+import * as broker from "../../packages/gateway/src/bots/broker-actions.js";
+import * as botTasks from "../../packages/gateway/src/bots/task-orchestrator.js";
+import { startBots } from "../../packages/gateway/src/startup/bots.js";
 import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
@@ -28,6 +31,42 @@ import { summaryRuntime } from "./slack-summary-runtime-support.js";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
+it("wires the worker's numbered review batch and result through production Bot startup", async () => {
+  const fixture = await createRealBotStateDatabase();
+  cleanup.push(fixture.destroy);
+  const homePath = await mkdtemp(join(tmpdir(), "eng85-review-startup-"));
+  cleanup.push(() => rm(homePath, { recursive: true, force: true }));
+  const repository = new ChatRepository(fixture.db as unknown as Kysely<ChatDatabase>);
+  const agents = new ChatAgentStore({ db: repository.kysely, homePath });
+  await agents.bootstrap();
+  cleanup.push(() => agents.close());
+  const createTasks = botTasks.createBotTaskOrchestrator;
+  const loadRunSpec = vi.fn<broker.BotRunSource["loadRunSpec"]>();
+  const saveReviewResult = vi.fn<NonNullable<broker.BotRunSource["saveReviewResult"]>>().mockResolvedValue(true);
+  const tasks = vi.spyOn(botTasks, "createBotTaskOrchestrator").mockImplementation(input => {
+      const implementation = createTasks(input);
+      return { ...implementation, runSource: { ...implementation.runSource, loadRunSpec, saveReviewResult } };
+  });
+  const registered = vi.spyOn(broker, "createBotBrokerActions");
+  try {
+      const services = await startBots({ homePath, repository, agents, executionRoots: { resolve: vi.fn() },
+          providers: { getSnapshot: vi.fn() }, host: { available: true, client: {},
+              registerAuthorizer: vi.fn(() => vi.fn()) } as never });
+      if (!services) throw new Error("Actual Bot startup required");
+      cleanup.push(services.close);
+      expect(registered).toHaveBeenCalledOnce();
+      const runs = registered.mock.calls[0]![0].runs;
+      const binding = { readonlySummary: true, readonlyReviewBatched: true } as Parameters<broker.BotRunSource["loadRunSpec"]>[0];
+      const result = { index: 1, text: "Second batch reviewed" };
+      await runs.loadRunSpec(binding, 1);
+      expect.soft(loadRunSpec).toHaveBeenCalledExactlyOnceWith(binding, 1);
+      expect.soft(await runs.saveReviewResult?.(binding, result)).toBe(true);
+      expect(saveReviewResult).toHaveBeenCalledExactlyOnceWith(binding, result);
+  } finally {
+      registered.mockRestore();
+      tasks.mockRestore();
+  }
+});
 it.each([
   { fileCount: 38, rejectSecondBatch: false },
   { fileCount: 81, rejectSecondBatch: false },

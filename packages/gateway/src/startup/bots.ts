@@ -598,7 +598,10 @@ export async function startBots(options: {
     managedCheckpoints,
     checkpoints,
     runs: {
-      loadRunSpec: (binding) => isManagedPiBinding(binding) ? managed.runs.loadRunSpec(binding) : orchestrator.runSource.loadRunSpec(binding),
+      loadRunSpec: (binding, reviewBatch) => isManagedPiBinding(binding)
+        ? managed.runs.loadRunSpec(binding) : orchestrator.runSource.loadRunSpec(binding, reviewBatch),
+      saveReviewResult: async (binding, result) => !isManagedPiBinding(binding)
+        && Boolean(await orchestrator.runSource.saveReviewResult?.(binding, result)),
       readImageChunk: (binding, request) => isManagedPiBinding(binding) ? managed.runs.readImageChunk(binding, request) : orchestrator.runSource.readImageChunk(binding, request),
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
