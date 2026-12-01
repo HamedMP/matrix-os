@@ -383,6 +383,7 @@ export class ProjectTaskRepository {
   /** Backfilled chat: Done, or In progress while its agent runs or waits (see `backfillStatus`); title and archived state copied. */
   async insertBackfilledInside(trx: ProjectTaskTrx, scope: TaskScope, chat: BackfillChat): Promise<TaskRow | undefined> {
     // Reread the chat under a lock: one deleted or moved since it was listed gets no task here.
+    // Turn admission locks the same row, so the run status read after it is the current one.
     const current = await sql<{ title: string; lifecycle: "active" | "archived" }>`
       SELECT title, lifecycle FROM chats
       WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${scope.ownerId} AND project_id = ${scope.projectId}
@@ -391,7 +392,9 @@ export class ProjectTaskRepository {
     if (!live) return undefined;
     const existing = await this.findByChat(trx, scope.ownerId, chat.id, true);
     if (existing) return undefined;
-    chat = { ...chat, title: live.title, lifecycle: live.lifecycle };
+    const run = await sql<{ status: string }>`
+      SELECT status FROM chat_runs WHERE chat_id = ${chat.id} ORDER BY created_at DESC, id DESC LIMIT 1`.execute(trx);
+    chat = { ...chat, title: live.title, lifecycle: live.lifecycle, runStatus: run.rows[0]?.status ?? null };
     return this.insertTaskInside(trx, scope, {
       id: `task_${randomUUID()}`, chatId: chat.id, title: clip(chat.title.trim() || "Untitled chat", TASK_LIMITS.title),
       status: backfillStatus(chat.runStatus), archived: chat.lifecycle === "archived",
@@ -573,7 +576,9 @@ export class ProjectTaskRepository {
     await trx.deleteFrom("project_task_relations").where("owner_id", "=", row.owner_id)
       .where((eb) => eb.or([eb("task_id", "=", row.id), eb("blocked_by_task_id", "=", row.id)])).execute();
     const moved = await trx.updateTable("project_tasks").set({
+      // The worktree, branch and pull request belong to the old project's repository.
       project_id: to.projectId, number, rank, parent_task_id: null, worktree_id: null, branch: null,
+      pr_number: null, pr_state: null, pr_checks: null, pr_review: null, pr_url: null, pr_refreshed_at: null,
       updated_at: at, revision: sql<number>`revision + 1`,
     }).where("owner_id", "=", row.owner_id).where("id", "=", row.id).returningAll().executeTakeFirstOrThrow();
     await trx.updateTable("project_task_activity").set({ project_id: to.projectId })
