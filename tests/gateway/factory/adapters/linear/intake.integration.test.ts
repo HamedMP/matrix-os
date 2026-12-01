@@ -11,6 +11,7 @@ import {
   LINEAR_INTAKE_COPY, createLinearFactoryAdapter, createTaskServiceLinearBoard,
   type LinearActivityRequest, type LinearFactoryAdapter, type LinearInboundMessage,
 } from "../../../../../packages/gateway/src/factory/adapters/linear/index.js";
+import type { LinearActivityResult } from "../../../../../packages/gateway/src/factory/adapters/linear/activity-client.js";
 import { createFactoryStoreFixture, type FactoryStoreFixture } from "../../store/helpers.js";
 
 const ORG = "8f1c2a90-1111-4c3b-9a0e-5d6f7a8b9c0d";
@@ -45,7 +46,10 @@ let posts: LinearActivityRequest[];
 let received: LinearInboundMessage[];
 let claimRefusal: string | null;
 let failNextReceive: boolean;
-let rateLimitNextReceive: boolean; let linearFactories: Array<{ factoryId: string; projectSlug: string }>;
+let rateLimitNextReceive: boolean;
+/** Overrides the platform's answer to an activity post (default: the request's session, else a new one). */
+let answer: ((request: LinearActivityRequest) => Promise<LinearActivityResult>) | null;
+let linearFactories: Array<{ factoryId: string; projectSlug: string }>;
 /** Runs while the claim is in progress, as the real coordinator's `engine.startRun` posts startup messages. */
 let duringClaim: ((thread: { id: string; run_id: string | null }) => Promise<void>) | null;
 
@@ -98,7 +102,7 @@ beforeEach(async () => {
     legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
     publish: async () => undefined,
   });
-  posts = []; received = []; claimRefusal = null; failNextReceive = false; rateLimitNextReceive = false; duringClaim = null;
+  posts = []; received = []; answer = null; claimRefusal = null; failNextReceive = false; rateLimitNextReceive = false; duringClaim = null;
   linearFactories = [{ factoryId: "matrix-os", projectSlug: "matrix-os" }];
   adapter = createLinearFactoryAdapter({
     store: fx.store,
@@ -117,7 +121,12 @@ beforeEach(async () => {
     },
     members: { isMember: async (userId, slug) => (slug === "matrix-os" && ["user_nima", "user_owner"].includes(userId!)) || (slug === "other-project" && userId === "user_ada") },
     factories: { linearFactories: async () => linearFactories },
-    activities: { post: async (request) => { posts.push(request); return { ok: true, sessionId: request.sessionId ?? "sess-new", activityId: "act" }; } },
+    activities: {
+      post: async (request) => {
+        posts.push(request);
+        return answer ? answer(request) : { ok: true, sessionId: request.sessionId ?? "sess-new", activityId: "act" };
+      },
+    },
   });
 });
 afterEach(async () => { adapter.close(); await fx.destroy(); });
@@ -373,6 +382,61 @@ describe("Linear intake", () => {
     expect(await handle(prompt(20))).toMatchObject({ status: 200, body: { threadId: thread.id } });
     expect(await handle(comment("cmt-full", "and this"))).toMatchObject({ status: 200, body: { threadId: thread.id } });
     expect(received).toHaveLength(22);
+  });
+
+  // Fault detected: a retried post got the platform's saved answer for its first attempt (session A) and moved
+  // the thread back from the session a member linked meanwhile (B), so later updates went to the old conversation.
+  it("keeps a member's newer session when a retried post replays the old session's answer", async () => {
+    await handle(delegation());
+    const thread = (await fx.store.findThreadByLinearSession("sess-1"))!;
+    const message = await startup(thread, "msg_aaaaaaaaaaaa");
+    const saved = new Map<string, string>();
+    answer = async (request) => {
+      // The platform stores the first attempt's session under its client message id and replays it on every retry.
+      if (!saved.has(request.clientMessageId)) {
+        saved.set(request.clientMessageId, request.sessionId ?? "sess-opened");
+        return { ok: false, transient: true };
+      }
+      return { ok: true, sessionId: saved.get(request.clientMessageId)!, activityId: "act" };
+    };
+    expect(await adapter.threadAdapter.deliver(message, thread, { replyTo: null })).toMatchObject({ state: "pending" });
+    await handle(event("session.created", "session:sess-2:created", { sessionId: "sess-2", commentId: "cmt-again", body: "@Matrix use the new copy" }));
+    expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-2");
+    expect(await adapter.threadAdapter.deliver(message, thread, { replyTo: null })).toMatchObject({ state: "delivered" });
+    expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-2");
+  });
+
+  // Fault detected: a post that opened a session saved it over a session a member linked while the post was in flight.
+  it("does not overwrite a session linked while a post was opening one", async () => {
+    await handle(delegation());
+    const linkedThread = (await fx.store.findThreadByLinearSession("sess-1"))!;
+    // A run whose updates have no session yet: the next post opens one on the issue.
+    const thread = await fx.store.updateThreadLinks(linkedThread.id, { linearSessionId: null });
+    answer = async (request) => {
+      expect(request.sessionId).toBeUndefined();
+      await handle(event("session.created", "session:sess-2:created", { sessionId: "sess-2", commentId: "cmt-again", body: "@Matrix use the new copy" }));
+      return { ok: true, sessionId: "sess-opened", activityId: "act" };
+    };
+    expect(await adapter.threadAdapter.deliver(await startup(thread, "msg_bbbbbbbbbbbb"), thread, { replyTo: null })).toMatchObject({ state: "delivered" });
+    expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-2");
+  });
+
+  // Fault detected: a session-less thread's follow-up link and a just-opened session both wrote the column unguarded.
+  it("saves a session a post opened when nothing linked one meanwhile", async () => {
+    await handle(delegation());
+    const thread = await fx.store.updateThreadLinks((await fx.store.findThreadByLinearSession("sess-1"))!.id, { linearSessionId: null });
+    expect(await adapter.threadAdapter.deliver(await startup(thread, "msg_cccccccccccc"), thread, { replyTo: null })).toMatchObject({ state: "delivered" });
+    expect((await fx.store.getThread(thread.id))?.linear_session_id).toBe("sess-new");
+  });
+
+  // Fault detected: binding a link kept at intake after reading an unbound thread overwrote a link written meanwhile.
+  it("binds a kept intake link only to a thread no Linear link reached first", async () => {
+    await handle(delegation());
+    const thread = (await fx.store.findThreadByLinearSession("sess-1"))!;
+    const kept = { organizationId: ORG, issueId: "ENG-600", sessionId: "sess-old" };
+    expect((await fx.store.bindThreadLinearIfUnbound(thread.id, kept)).linear_session_id).toBe("sess-1");
+    await fx.store.updateThreadLinks(thread.id, { linearOrganizationId: null, linearSessionId: null, linearIssueId: null });
+    expect(await fx.store.bindThreadLinearIfUnbound(thread.id, kept)).toMatchObject({ linear_organization_id: ORG, linear_session_id: "sess-old", linear_issue_id: "ENG-600" });
   });
 
   it("rejects a malformed payload and ignores events for issues without a run", async () => {
