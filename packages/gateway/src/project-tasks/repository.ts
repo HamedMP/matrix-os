@@ -585,7 +585,15 @@ export class ProjectTaskRepository {
       .where("owner_id", "=", row.owner_id).where("task_id", "=", row.id).execute();
     await trx.updateTable("project_task_comments").set({ project_id: to.projectId })
       .where("owner_id", "=", row.owner_id).where("task_id", "=", row.id).execute();
+    // Terminal tabs live in the old project's workspace: the new board cannot open them, so their
+    // links go and the tabs stay free for the old project's tasks. The tabs keep running.
+    const detached = await trx.deleteFrom("project_task_sessions")
+      .where("owner_id", "=", row.owner_id).where("task_id", "=", row.id).returning("session_ref").execute();
     await this.log(trx, to, row.id, actor, "moved", "Moved here with its chat from another project", at);
+    if (detached.length > 0) {
+      await this.log(trx, to, row.id, actor, "session_detached",
+        `Detached ${detached.length} terminal${detached.length === 1 ? "" : "s"} left in the previous project`, at);
+    }
     return moved;
   }
 
