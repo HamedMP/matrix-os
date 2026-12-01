@@ -14,6 +14,7 @@ import { createTaskManager } from "../task-manager.js";
 import type { WorkspaceEventPublisher } from "../workspace-event-publisher.js";
 import type { ChatExecutionRootResolver } from "../chat/execution-root.js";
 import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
+import type { ChatProviderCatalogService } from "../chat/provider-catalog.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { createCanonicalChatService } from "../chat/service.js";
 import { ProjectTaskSessionRepository } from "../project-tasks/sessions.js";
@@ -41,6 +42,8 @@ export function registerProjectTaskRoutes(options: {
   chatRepository: ChatRepository | null;
   chatOrchestrator: CanonicalChatOrchestrator | null;
   chatExecutionRoots: ChatExecutionRootResolver | null;
+  /** The provider catalog chat admission validates against; null leaves first turns to the composer. */
+  chatCatalog: Pick<ChatProviderCatalogService, "getCatalog"> | null;
   terminalRuntime: TaskSessionPortOptions["terminalRuntime"];
 }): ProjectTaskService | null {
   const admitProjectTaskWrite = createProjectTaskAdmission(options.collaboration?.projectOperationAdmission);
@@ -54,6 +57,7 @@ export function registerProjectTaskRoutes(options: {
         ...(options.chatExecutionRoots ? { executionRoots: options.chatExecutionRoots } : {}),
       }),
       repository: options.chatRepository,
+      ...(options.chatCatalog ? { catalog: options.chatCatalog } : {}),
     } : null,
     terminalRuntime: options.terminalRuntime,
   });
