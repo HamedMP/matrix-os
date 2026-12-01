@@ -53,6 +53,8 @@ interface Phase {
   promptId?: string;
   result: boolean;
   ending: boolean;
+  /** The adapter asked to end while delegated agents still ran; their tool hooks need native input open. */
+  awaitingAgents?: boolean;
   prepare?: Promise<void>;
   idlePaused: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
@@ -260,7 +262,9 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       if (error) phase.reject(error); else phase.resolve();
     }
     private endPhase() {
-      const phase = this.phase; if (!phase || phase.ending) return; phase.ending = true;
+      const phase = this.phase; if (!phase || phase.ending) return;
+      if (phase.result && this.jobs.runningAgents > 0) { phase.awaitingAgents = true; return; }
+      phase.ending = true;
       if (phase.result && this.jobs.size > 0 && this.eligible() && capacity(this.ownerKey, this)) { this.reserved = true; this.finishPhase(); return; }
       this.child.stdin?.end?.();
     }
@@ -371,6 +375,12 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       if (["assistant", "stream_event", "user"].includes(frame.type as string)
         && (!this.phase.promptId || !this.jobs.acceptsFrame(frame, this.sessionId!))) return;
       if (this.phase.promptId) this.jobs.handle(frame);
+      if (frame.type === "result" && this.phase.awaitingAgents) {
+        // The adapter already received this phase's result. Later results belong to blocked
+        // task-notification follow-ups; end once no delegated agent can still call a tool.
+        if (this.jobs.runningAgents === 0) { this.phase.awaitingAgents = false; this.endPhase(); }
+        return;
+      }
       if (frame.type === "result") this.phase.result = frame.is_error !== true && frame.subtype === "success";
       this.deliver(frame);
     }
