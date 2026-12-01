@@ -5,6 +5,9 @@ import { AgentThreadEventSchema } from "@matrix-os/contracts";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { createCanonicalCodingChatProviderAdapter } from "../../packages/gateway/src/chat/coding-provider-adapter.js";
+import { createGatewayChatEventStream } from "../../packages/gateway/src/chat/gateway-event-stream.js";
+import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat.js";
 import { createCodingAgentThreadStore } from "../../packages/gateway/src/coding-agents/thread-store.js";
 import { createConversationStore } from "../../packages/gateway/src/conversations.js";
 import { createPushTokenStore } from "../../packages/gateway/src/notifications/push-tokens.js";
@@ -29,6 +32,7 @@ describe("standalone thread notification delivery", () => {
   let channels: ReturnType<typeof initializeGatewayChannels> | undefined;
   let fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>;
   let services: OwnerDatabaseServices;
+  let beforeProviderRequest: ((threadId: string) => Promise<void>) | undefined;
 
   beforeEach(async () => {
     const fixture = process.env.MATRIX_TEST_POSTGRES_URL ? await createRealCollaborationTestDatabase() : await createTestPGlite();
@@ -47,13 +51,20 @@ describe("standalone thread notification delivery", () => {
       .mockImplementation(async () => new Response(JSON.stringify({ data: [{ status: "ok" }] })));
     runtime = createNotificationPreferenceRuntime({ homePath, env: process.env, reviewStore: createReviewStore({ homePath }) });
     await runtime.legacy.preferences.load(principal);
+    beforeProviderRequest = undefined;
     threadStore = createCodingAgentThreadStore({ homePath, now: () => new Date(now),
       providers: ["codex", "pi", "opencode"].map(providerId => ({
-        providerId, startThread({ thread, nextEventId, request }) {
+        providerId, abortThread({ thread, nextEventId }) {
+          return [{ type: "thread.completed" as const, threadId: thread.id, eventId: nextEventId(),
+            occurredAt: new Date(now).toISOString(), outcome: "aborted" as const }];
+        },
+        async startThread({ thread, nextEventId, request }) {
+          await beforeProviderRequest?.(thread.id);
           const base = { eventId: nextEventId(), threadId: thread.id, occurredAt: new Date(now).toISOString() };
           if (request.prompt === "wait for a turn") return [];
           if (request.prompt === "ask") return [AgentThreadEventSchema.parse({ ...base, type: "user_input.requested", request: {
             threadId: thread.id, requestId: "req_choice", title: "Test question", safeDescription: "Choose a test option", correlationId: "corr_choice",
+            questions: [{ questionId: "choice", header: "Choice", question: "Which test option?", allowOther: true }],
           } })];
           return [AgentThreadEventSchema.parse({ ...base, type: "approval.requested", approval: {
             approvalId: "appr_fixture", threadId: thread.id, title: "Private approval", safeDescription: "Private details",
@@ -143,6 +154,64 @@ describe("standalone thread notification delivery", () => {
     await router.reconcile();
     await router.tick();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { kind: "approval", continuation: false }, { kind: "question", continuation: false },
+    { kind: "approval", continuation: true },
+  ] as const)("keeps one canonical $kind push across off/on (bound continuation: $continuation)", async ({ kind, continuation }) => {
+    vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "off");
+    const router = await start();
+    const outbox = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: router.onChatEvent });
+    const owner = { type: "personal" as const, ownerId };
+    const { snapshot } = createCanonicalChatFixture("accepted");
+    const { id: chatId } = snapshot.chat;
+    const run = snapshot.runs[0]!;
+    const ids = { chatId, runId: run.id };
+    await repository.create(owner, { id: chatId, clientRequestId: "req_canonical", title: "Private chat" });
+    await repository.admitTurn(owner, { chatId, baseRevision: 0, message: snapshot.messages[0]!,
+      turn: { ...snapshot.turns[0]!, status: "accepted" }, run });
+    const timestamp = new Date(now).toISOString();
+    await repository.markRunRunning(owner, { ...ids, startedAt: timestamp });
+
+    const provider = createCanonicalCodingChatProviderAdapter({ providerId: "codex", threads: threadStore });
+    const prompt = kind === "approval" ? "review" : "ask";
+    const saveBinding = (state: unknown) => repository.updateAdapterState(owner, { ...ids, driverKind: run.driverKind,
+      instanceId: run.instanceId, schemaVersion: provider.stateSchemaVersion, state });
+    if (continuation) {
+      beforeProviderRequest = threadId => saveBinding(provider.serializeState({ conversationId: threadId, runId: run.id }));
+    }
+    const events = provider.start({ owner, ...ids, turnId: run.turnId, prompt, parts: [{ type: "text", text: prompt }],
+      selection: run.selection, permissionMode: "supervised", interactionMode: "default",
+      ...(continuation ? { continuationId: "run_async_fixture" } : {}),
+      signal: AbortSignal.timeout(10_000) })[Symbol.asyncIterator]();
+    try {
+      const bound = (await events.next()).value;
+      if (bound?.type !== "state.updated") throw new Error("Missing actual provider binding");
+      expect(await repository.kysely.selectFrom("chat_run_adapter_state").select("run_id")
+        .where("run_id", "=", run.id).execute()).toEqual(continuation ? [{ run_id: run.id }] : []);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0]).toMatchObject({
+        body: kind === "approval" ? "Agent needs approval." : "Agent needs input.",
+        data: { category: "agent", threadId: provider.parseState(bound.state).conversationId },
+      });
+      expect(JSON.stringify(fetchSpy.mock.calls)).not.toContain("Private");
+      await saveBinding(bound.state);
+      const request = (await events.next()).value;
+      if (request?.type !== "approval.requested" && request?.type !== "input.requested") throw new Error("Missing projected request");
+      await repository.appendRunActivities(owner, chatId, run.id, [{ ...request, ...ids,
+        id: "activity_canonical_pending", occurredAt: timestamp }]);
+      vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "on");
+      now += 15_000;
+      await router.reconcile();
+      await router.tick();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(await db.selectFrom("notification_events").select(["source", "kind", "state", "run_id", "chat_id"]).execute())
+        .toEqual([{ source: "canonical_chat", kind, state: "suppressed", run_id: run.id, chat_id: chatId }]);
+    } finally {
+      outbox.shutdown();
+      await events.return?.();
+    }
   });
 
   it("resolves a matching approval during the grace period and leaves Expo untouched", async () => {

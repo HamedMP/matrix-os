@@ -292,7 +292,7 @@ A9 implementation notes (ENG-453):
 - Long streamed turns use retained thread creation or turn admission times when event trimming removes the start event. If no start can be established, the router cannot satisfy a positive minimum reply duration. Terminal events use the same durable preference deferral and queue pressure reporting as Chat.
 - Standalone requests resolve on decisions, answers and terminal events. The scheduler checks the committed thread before sending. Canonical Chat keeps ownership through the persisted binding or the accepted run identity before the binding is written. Thread targets have no shared Chat read cursor.
 - The worker reads bounded journal identities before checking the thread. A concurrent recovery can insert a newer request without an older snapshot resolving it.
-- The legacy bridge only delivers on the configured runtime when the router is off. Reserving the exact request in the journal before the fallback send prevents recovery from alerting twice if the router is re-enabled. A failed fallback can consequently leave that reserved request without a phone alert.
+- The legacy bridge only delivers on the configured runtime when the router is off. Before sending, it reserves the same key recovery uses. A canonical Chat run reserves its run and approval or question ID, including when the thread commits before its Chat binding is stored. A standalone thread reserves its thread event. A failed fallback can leave that reserved request without a phone alert.
 
 **A10 · Resolve and dismiss events** (gateway): on resolution, send a silent `dismiss` push with the resolved ids, and include a `badge` count in every push. Delete the legacy coding-agent bridge and its kill-switch branch. Evidence: N/A.
 

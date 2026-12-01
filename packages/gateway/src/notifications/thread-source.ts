@@ -3,7 +3,8 @@ import type { Kysely } from "kysely";
 import type { ChatDatabase } from "../chat/database.js";
 import type { ThreadNotificationHistory } from "../coding-agents/thread-notification-history.js";
 import type { CodingAgentThreadStore } from "../coding-agents/thread-store.js";
-import { isCanonicalNotificationThread } from "./canonical-thread.js";
+import { isCanonicalNotificationThread, resolveLegacyThreadOwner } from "./canonical-thread.js";
+import { canonicalAttentionKey, type AttentionRequest } from "./request-source.js";
 import type { NotificationEventKind } from "./events-schema.js";
 import type { NotificationEvent } from "./repository.js";
 import { isTerminalNotification } from "./run-source.js";
@@ -150,8 +151,18 @@ export function createThreadNotificationSource(db: Kysely<NotificationDatabase>,
         if (pending.length && await eligible(history)) yield* pending;
       }
     },
-    legacy(requestEvent: AgentThreadEvent) {
-      if (requestEvent.type === "approval.requested" || requestEvent.type === "user_input.requested") return threadRequest(requestEvent);
+    async legacyRequest(event: ThreadRequestEvent, now: number): Promise<ThreadNotification | AttentionRequest | undefined> {
+      const history = await historyFor(event.threadId);
+      if (!history) return;
+      const request = pendingRequests(history, now).find(request => request.ref === event.eventId);
+      if (!request) return;
+      const binding = await resolveLegacyThreadOwner(chatDb, ownerId, event.threadId, history.requestId);
+      if (binding.type === "standalone") return request;
+      if (binding.type !== "canonical") return;
+      const kind = event.type === "approval.requested" ? "approval" : "question";
+      const requestId = event.type === "approval.requested" ? event.approval.approvalId : event.request.requestId;
+      return { ref: request.ref, source: "canonical_chat", kind, chatId: binding.chatId, runId: binding.runId,
+        dedupeKey: canonicalAttentionKey(binding.runId, kind, requestId), createdAt: request.createdAt, expiresAt: request.expiresAt };
     },
   };
 }

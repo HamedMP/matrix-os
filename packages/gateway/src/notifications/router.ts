@@ -150,10 +150,10 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   });
   async function reserveLegacyThreadPush(ownerId: string, event: AgentThreadEvent): Promise<boolean> {
     if (!threadSource || ownerId !== options.ownerId) return true;
-    const request = threadSource.legacy(event);
-    // Reserve the committed request identity before legacy Expo dispatch. When routing comes back on,
-    // the same identity cannot be recovered as a new alert.
-    return !request || await repository.insert(request, undefined, "suppressed");
+    if (event.type !== "approval.requested" && event.type !== "user_input.requested") return true;
+    const request = await threadSource.legacyRequest(event, now());
+    // Reserve the same request identity that the router will recover after re-enable.
+    return !!request && await repository.insert(request, undefined, "suppressed");
   }
   async function deliver(event: NotificationEvent) {
     if (!enabled()) return;
