@@ -53,6 +53,21 @@ function config(overrides: NodeJS.ProcessEnv = {}) {
   })!;
 }
 
+describe("production Bedrock role binding", () => {
+  const role = "arn:aws:iam::000000000000:role/MatrixBedrockRelay";
+  it("uses the explicit AWS role for Bedrock without changing the existing default credential mode", () => {
+    expect(config().bedrockAwsRoleArn).toBeUndefined();
+    expect(config({ MATRIX_BEDROCK_AWS_ROLE_ARN: role }).bedrockAwsRoleArn).toBe(role);
+  });
+
+  it("rejects malformed or partial identity configuration at startup", () => {
+    expect(() => config({ MATRIX_BEDROCK_AWS_ROLE_ARN: "https://example.com/role" }))
+      .toThrow("Invalid Bedrock AWS role configuration");
+    expect(() => config({ MATRIX_BEDROCK_AWS_ROLE_ARN: role, MATRIX_FUNDED_BEDROCK_ROUTE: "" }))
+      .toThrow("Invalid Bedrock AWS role configuration");
+  });
+});
+
 function platform(route = ROUTE) {
   return {
     check: vi.fn(async () => ({ identity: IDENTITY, upstreamSelectionVersion: 2 as const,

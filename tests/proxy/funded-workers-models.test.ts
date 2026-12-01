@@ -9,7 +9,7 @@ const additions = [
  {id:"@cf/zai-org/glm-5.3",prefix:"GLM_FULL",version:"cloudflare-2026-10-15-glm-5.3",price:5826},
  {id:"@cf/moonshotai/kimi-k2.7-code",prefix:"KIMI_CODE",version:"cloudflare-2026-10-15-kimi-k2.7-code",price:4969},
  {id:"@cf/openai/gpt-oss-120b",prefix:"GPT_OSS_120B",version:"cloudflare-2026-10-15-gpt-oss-120b",price:1135},
- {id:"@cf/google/gemma-4-26b-a4b-it",prefix:"GEMMA_4",version:"cloudflare-2026-10-15-gemma-4-26b",price:405},
+ {id:"@cf/google/gemma-4-26b-a4b-it",prefix:"GEMMA_4",version:"cloudflare-2026-11-30-gemma-4-26b",price:410},
  {id:"@cf/deepseek-ai/deepseek-v4-pro-0813",prefix:"DEEPSEEK_PRO",version:"cloudflare-2026-10-15-deepseek-v4-pro-0813",price:5285},
  {id:"@cf/qwen/qwen3.8-27b",prefix:"QWEN_38",version:"cloudflare-2026-10-15-qwen3.8-27b",price:3655},
  {id:"@cf/openai/gpt-oss-20b",prefix:"GPT_OSS_20B",version:"cloudflare-2026-10-15-gpt-oss-20b",price:520},
@@ -105,14 +105,34 @@ describe("reviewed Workers AI additions",()=>{
  it("rejects unreviewed models before target construction",()=>{
   expect(()=>workersAiTarget(gateway,'@cf/unreviewed/model')).toThrow();
  });
- it("supports a bounded eight-model review bundle without renewing existing Flash implicitly",()=>{
+ it("keeps the old bundle bounded to unchanged rates and requires a new Gemma attestation",()=>{
   const env={MATRIX_FUNDED_WORKERS_PRICING_REVIEW_VERSION:'cloudflare-2026-10-15-workers-eight',MATRIX_FUNDED_WORKERS_PRICING_REVIEWED_AT:'2026-10-15T00:00:00.000Z',MATRIX_FUNDED_WORKERS_PRICING_VALID_THROUGH:'2026-10-16T00:00:00.000Z'};
-  const reviews=readFundedPricingReviews(env);expect(reviews).toHaveLength(8);
-  expect(reviews.map(r=>r.canonicalModelId).sort()).toEqual(additions.map(m=>m.id).sort());
+  const reviews=readFundedPricingReviews(env);
+  expect(reviews.map(r=>r.canonicalModelId).sort()).toEqual(additions.filter(m=>m.prefix!=="GEMMA_4").map(m=>m.id).sort());
+  const gemmaReview={
+   MATRIX_FUNDED_GEMMA_4_PRICING_REVIEW_VERSION:"cloudflare-2026-11-30-gemma-4-26b",
+   MATRIX_FUNDED_GEMMA_4_PRICING_REVIEWED_AT:"2026-12-01T00:00:00.000Z",
+   MATRIX_FUNDED_GEMMA_4_PRICING_VALID_THROUGH:"2026-12-02T00:00:00.000Z",
+  };
+  expect(readFundedPricingReviews({...env,...gemmaReview})).toContainEqual(expect.objectContaining({
+   canonicalModelId:"@cf/google/gemma-4-26b-a4b-it",version:gemmaReview.MATRIX_FUNDED_GEMMA_4_PRICING_REVIEW_VERSION,
+  }));
   expect(()=>readFundedPricingReviews({...env,MATRIX_FUNDED_WORKERS_PRICING_REVIEW_VERSION:'other'})).toThrow();
   expect(()=>readFundedPricingReviews({...env,MATRIX_FUNDED_WORKERS_PRICING_VALID_THROUGH:'2026-12-01T00:00:00.000Z'})).toThrow();
   expect(()=>readFundedPricingReviews({MATRIX_FUNDED_WORKERS_PRICING_REVIEW_VERSION:env.MATRIX_FUNDED_WORKERS_PRICING_REVIEW_VERSION})).toThrow();
   expect(()=>readFundedPricingReviews({...env,MATRIX_FUNDED_GLM_FULL_PRICING_REVIEW_VERSION:additions[1]!.version,MATRIX_FUNDED_GLM_FULL_PRICING_REVIEWED_AT:env.MATRIX_FUNDED_WORKERS_PRICING_REVIEWED_AT,MATRIX_FUNDED_GLM_FULL_PRICING_VALID_THROUGH:env.MATRIX_FUNDED_WORKERS_PRICING_VALID_THROUGH})).toThrow();
+ });
+ it("retains the prior Gemma tariff for settlement only",()=>{
+  const canonicalModelId="@cf/google/gemma-4-26b-a4b-it";
+  const pricingVersion="cloudflare-2026-10-15-gemma-4-26b";
+  expect(()=>readFundedPricingReviews({
+   MATRIX_FUNDED_GEMMA_4_PRICING_REVIEW_VERSION:pricingVersion,
+   MATRIX_FUNDED_GEMMA_4_PRICING_REVIEWED_AT:"2026-12-01T00:00:00.000Z",
+   MATRIX_FUNDED_GEMMA_4_PRICING_VALID_THROUGH:"2026-12-02T00:00:00.000Z",
+  })).toThrow("Invalid funded AI pricing review version");
+  expect(priceActualUsageMicrousd({ canonicalModelId,pricingVersion,
+   usage:{inputTokens:1000,outputTokens:1000,cacheReadTokens:100,cacheWrite5mTokens:0,cacheWrite1hTokens:0},
+  })).toBe(405);
  });
  it("fits the Cloudflare and Bedrock catalogs without extending evidence lifetime",()=>{
   const receipt={contractVersion:1,globalRevision:1,runtimeRevision:1,checkedAt:now.toISOString(),staleAfter:'2026-10-15T12:00:30.000Z',readyModelIds:['anthropic/claude-sonnet-5','@cf/zai-org/glm-5.3-flash',...additions.map(m=>m.id),deepSeekV41]};

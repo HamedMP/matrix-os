@@ -70,6 +70,7 @@ import {
 import { getSignupBillingHandoffPage } from './signup-billing-handoff-page.js';
 import { isAppDomainHost, isCodeDomainHost } from './ws-upgrade.js';
 import { appOrigin } from './origins.js';
+import { gmailBrowserHandoff } from './gmail-browser-handoff.js';
 import {
   CLERK_SCRIPT_ORIGIN,
   getAuthPage,
@@ -441,6 +442,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       c.req.header(EDGE_SECRET_HEADER),
       appEnv.EDGE_ROUTER_SECRET,
     );
+    const gmailHandoff = gmailBrowserHandoff(c, host, appEnv);
+    if (gmailHandoff) return gmailHandoff;
     const isAppDomain = isAppDomainHost(host);
     const isCodeDomain = isCodeDomainHost(host);
     if (!isAppDomain && !isCodeDomain) return next();

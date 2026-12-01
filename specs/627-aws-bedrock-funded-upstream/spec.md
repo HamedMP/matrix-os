@@ -130,8 +130,8 @@ never authority.
    The relay must match the signed selection and the reservation receipt to its
    local route before calling `start`, which moves the row to `in_flight`.
 5. The provider-neutral dispatch seam calls AWS SDK v3 `ConverseStream`. The
-   SDK uses the relay workload's default AWS credential provider chain; no AWS
-   credential is accepted from a request or route configuration.
+   SDK uses credentials supplied by the relay workload. On Cloud Run, the
+   production relay obtains temporary AWS credentials through workload federation.
 6. Bedrock events are translated to bounded OpenAI SSE. Downstream
    cancellation aborts the SDK request and returns its iterator.
 7. Exact metadata usage is priced with the reservation's route-bound price
@@ -165,6 +165,15 @@ region. The deployment identity should use workload identity federation and an
 assumable least-privilege role. A staged secret is permitted only as a temporary
 operator-managed fallback; it must not be placed in the repository, route JSON,
 customer VPS environment, logs, or client responses.
+
+The production Cloud Run relay exchanges a Google metadata identity token
+with the fixed audience `https://matrix-os.com/aws/bedrock/relay` for temporary
+AWS STS credentials. The trust policy must bind the relay service account's
+immutable subject, authorized party, and this audience. The release workflow
+requires reviewed, numeric Secret Manager versions for the role ARN and the
+route list together. Candidate promotion rechecks both references and requires
+the `bedrock_qualification` evidence check. An unconfigured deployment still
+uses the existing provider configuration.
 
 The role needs only the resources selected during qualification:
 

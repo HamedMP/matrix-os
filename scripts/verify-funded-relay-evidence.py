@@ -24,6 +24,12 @@ SECRETS = {"gatewayToken": ("GATEWAY_TOKEN", "cloudflare-ai-gateway-token-produc
            "workersToken": ("WORKERS_TOKEN", "cloudflare-workers-ai-token-production"),
            "controlToken": ("CONTROL_TOKEN", "ai-relay-control-token"),
            "metadataSecret": ("METADATA_SECRET", "ai-relay-metadata-secret")}
+BEDROCK_SECRETS = {
+    "awsRoleSecretVersion": ("MATRIX_BEDROCK_AWS_ROLE_ARN", "matrix-bedrock-relay-aws-role-production",
+                             "MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION"),
+    "routesSecretVersion": ("MATRIX_FUNDED_BEDROCK_ROUTES", "matrix-funded-bedrock-routes-production",
+                            "MATRIX_BEDROCK_ROUTES_SECRET_VERSION"),
+}
 CONFIG_ENV = {"projectId": "GCP_PROJECT_ID", "region": "GCP_REGION",
               "relayService": "AI_RELAY_CLOUD_RUN_SERVICE",
               "relayServiceAccount": "AI_RELAY_CLOUD_RUN_SERVICE_ACCOUNT",
@@ -31,13 +37,12 @@ CONFIG_ENV = {"projectId": "GCP_PROJECT_ID", "region": "GCP_REGION",
               "cloudflareGatewayUrl": "CLOUDFLARE_AI_GATEWAY_URL"}
 REGISTRY_ENV = "MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED"
 REGISTRY_CONFIG = "pricingRegistryEnabled"
-# Optional legacy review bindings. The historical bundle covers only its original eight models.
+# Optional legacy review bindings. The historical bundle covers only unchanged rate versions.
 BUNDLED_WORKERS_REVIEWS = {
     "DEEPSEEK_FLASH": "cloudflare-2026-10-15-deepseek-v4-flash-0731",
     "GLM_FULL": "cloudflare-2026-10-15-glm-5.3",
     "KIMI_CODE": "cloudflare-2026-10-15-kimi-k2.7-code",
     "GPT_OSS_120B": "cloudflare-2026-10-15-gpt-oss-120b",
-    "GEMMA_4": "cloudflare-2026-10-15-gemma-4-26b",
     "DEEPSEEK_PRO": "cloudflare-2026-10-15-deepseek-v4-pro-0813",
     "QWEN_38": "cloudflare-2026-10-15-qwen3.8-27b",
     "GPT_OSS_20B": "cloudflare-2026-10-15-gpt-oss-20b",
@@ -45,6 +50,7 @@ BUNDLED_WORKERS_REVIEWS = {
 OPTIONAL_WORKERS_REVIEWS = {
     "WORKERS": "cloudflare-2026-10-15-workers-eight",
     **BUNDLED_WORKERS_REVIEWS,
+    "GEMMA_4": "cloudflare-2026-11-30-gemma-4-26b",
     "DEEPSEEK_V41_FLASH": "cloudflare-2026-11-12-deepseek-v4.1-flash-1017",
 }
 REVIEW_FIELDS = ("REVIEW_VERSION", "REVIEWED_AT", "VALID_THROUGH")
@@ -153,6 +159,12 @@ def verify_configuration(config):
     if REGISTRY_CONFIG in config:
         require(config[REGISTRY_CONFIG] is True, "Invalid registry mode")
         expected_fields.add(REGISTRY_CONFIG)
+    if "bedrock" in config:
+        bedrock = config["bedrock"]
+        require(isinstance(bedrock, dict) and set(bedrock) == set(BEDROCK_SECRETS)
+                and all(matches(r"[1-9]\d{0,9}", version) for version in bedrock.values()),
+                "Invalid Bedrock secret versions")
+        expected_fields.add("bedrock")
     require(set(config) == expected_fields, "Invalid configuration fields")
     require(matches(r"[a-z][a-z0-9-]{4,62}", config["projectId"]), "Invalid project")
     require(matches(r"[a-z]+-[a-z]+\d", config["region"]), "Invalid region")
@@ -181,6 +193,17 @@ def verify_configuration(config):
     require(set(pricing) == expected, "Invalid pricing fields")
 
 
+def verified_bedrock_secrets(config):
+    bedrock = config.get("bedrock", {})
+    bindings = {}
+    for field, (name, secret, version_env) in BEDROCK_SECRETS.items():
+        version = bedrock.get(field, "")
+        require(os.environ.get(version_env, "") == version, "Bedrock secret versions differ from reviewed evidence")
+        if version:
+            bindings[name] = {"name": secret, "key": version}
+    return bindings
+
+
 def registry_mode_matches(config):
     registry = config.get(REGISTRY_CONFIG, False)
     mode = os.environ.get(REGISTRY_ENV, "")
@@ -205,6 +228,8 @@ def verify_evidence(body, receipt_hash, source, run, repository, stage):
     review_window(receipt["reviewedAt"], receipt["validThrough"], 7)
     verify_configuration(receipt["configuration"])
     checks = CHECKS | ({"pricing_registry"} if receipt["configuration"].get(REGISTRY_CONFIG) else set())
+    if receipt["configuration"].get("bedrock"):
+        checks.add("bedrock_qualification")
     require(set(receipt["checks"]) == checks, "Missing GA evidence")
     paths = {"receipt.json"}
     for check in receipt["checks"].values():
@@ -313,8 +338,10 @@ def configuration():
     config = receipt["configuration"]
     require(all(os.environ.get(key) == config[field] for field, key in CONFIG_ENV.items()) and
             registry_mode_matches(config), "Reviewed deployment configuration mismatch")
+    bedrock = verified_bedrock_secrets(config)
     values = {"CANDIDATE_TAG": tag,
-              "RELAY_PRICING_BINDINGS": pricing_bindings(config["pricing"], config.get(REGISTRY_CONFIG, False))}
+              "RELAY_PRICING_BINDINGS": pricing_bindings(config["pricing"], config.get(REGISTRY_CONFIG, False)),
+              "RELAY_BEDROCK_SECRETS": "".join(f",{name}={ref['name']}:{ref['key']}" for name, ref in bedrock.items())}
     for key, (prefix, secret) in SECRETS.items():
         values[prefix + "_SECRET"] = secret
         values[prefix + "_VERSION"] = config["secretVersions"][key]
@@ -434,8 +461,13 @@ def promotion():
                 "controlToken": "AI_RELAY_CONTROL_TOKEN", "metadataSecret": "AI_RELAY_METADATA_SECRET"}[key]
         require(env.get(name, {}).get("valueFrom", {}).get("secretKeyRef") ==
                 {"name": secret, "key": config["secretVersions"][key]}, "Candidate secret mismatch")
+    bedrock = verified_bedrock_secrets(config)
+    for name, ref in bedrock.items():
+        require(env.get(name, {}).get("valueFrom", {}).get("secretKeyRef") == ref,
+                "Candidate Bedrock secret mismatch")
     require(set(env) == set(expected) | {"CLOUDFLARE_AI_GATEWAY_TOKEN", "CLOUDFLARE_WORKERS_AI_TOKEN",
-                                        "AI_RELAY_CONTROL_TOKEN", "AI_RELAY_METADATA_SECRET"}, "Unreviewed candidate environment")
+                                        "AI_RELAY_CONTROL_TOKEN", "AI_RELAY_METADATA_SECRET"} | set(bedrock),
+            "Unreviewed candidate environment")
     emit_env({"CANDIDATE_URL": target["url"], "CANDIDATE_REVISION": target["revisionName"]})
 
 

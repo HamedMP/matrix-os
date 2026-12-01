@@ -1045,7 +1045,17 @@ jobs:
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
         env:
           MATRIX_DESKTOP_E2E_REQUIRED: "1"
-        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-large-transcript.e2e.test.ts
+          MATRIX_ROUTINE_ORIGIN_EVIDENCE_DIR: ${{ runner.temp }}/routine-origin-evidence
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-large-transcript.e2e.test.ts tests/e2e/desktop/routine-origin-reliability.e2e.test.ts --maxWorkers=1 --no-file-parallelism
+
+      - name: Upload Electron Desktop routine source evidence
+        if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: desktop-routine-origin-evidence
+          path: ${{ runner.temp }}/routine-origin-evidence
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Electron Desktop large Chat evidence
         if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'

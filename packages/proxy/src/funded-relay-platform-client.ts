@@ -96,11 +96,15 @@ function controlErrorFrom(status: number, text: string, retryAfter: string | nul
   }
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+  limitError = "Funded AI control response exceeded its limit",
+): Promise<string> {
   const declaredLength = response.headers.get("content-length");
   if (declaredLength !== null && Number(declaredLength) > maxBytes) {
     await response.body?.cancel("control response too large");
-    throw new Error("Funded AI control response exceeded its limit");
+    throw new Error(limitError);
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -114,7 +118,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       seen += value.byteLength;
       if (seen > maxBytes) {
         await reader.cancel("control response too large");
-        throw new Error("Funded AI control response exceeded its limit");
+        throw new Error(limitError);
       }
       output += decoder.decode(value, { stream: true });
     }

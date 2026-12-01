@@ -43,6 +43,7 @@ export interface FundedRelayConfig {
   cloudflarePreview?: FundedCloudflarePreview;
   bedrockRoute?: BedrockRouteConfig;
   bedrockRoutes?: readonly BedrockRouteConfig[];
+  bedrockAwsRoleArn?: string;
   platformBaseUrl: string;
   relayControlToken: string;
   metadataSecret: string;
@@ -186,6 +187,11 @@ export function resolveFundedRelayConfig(
   if ((bedrockRoute || bedrockRoutes.length) && reservationMode !== "usage") {
     throw new Error("Bedrock route configuration requires usage reservation mode");
   }
+  const bedrockAwsRoleArn = env.MATRIX_BEDROCK_AWS_ROLE_ARN?.trim();
+  if (bedrockAwsRoleArn && ((!bedrockRoute && bedrockRoutes.length === 0)
+    || !/^arn:aws:iam::[0-9]{12}:role\/[A-Za-z0-9+=,.@_/-]{1,512}$/.test(bedrockAwsRoleArn))) {
+    throw new Error("Invalid Bedrock AWS role configuration");
+  }
   if (workersAiToken === relayControlToken || workersAiToken === metadataSecret) {
     throw new Error("Workers AI credential must not reuse internal relay authority");
   }
@@ -211,6 +217,7 @@ export function resolveFundedRelayConfig(
     workersAiToken,
     ...(bedrockRoute ? { bedrockRoute } : {}),
     ...(bedrockRoutes.length ? { bedrockRoutes } : {}),
+    ...(bedrockAwsRoleArn ? { bedrockAwsRoleArn } : {}),
     platformBaseUrl,
     relayControlToken,
     metadataSecret,
