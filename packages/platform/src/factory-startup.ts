@@ -24,7 +24,7 @@ import {
 import { registerPlatformFactory, type PlatformFactory } from "./factory/register.js";
 import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./factory/runtime-auth.js";
 import type { LinearPeople } from "./factory/linear/index.js";
-import { createFactoryLinkedAccountRoutes, createOrganizationPeopleDirectory } from "./factory/linked-accounts.js";
+import { createFactoryLinkedAccountRoutes, createOrganizationPeopleDirectory, createOwnerOnlyPeopleDirectory } from "./factory/linked-accounts.js";
 import { registerPlatformFactorySlack, withFactorySlackIngress, type FactorySlackDatabase } from "./factory/slack/index.js";
 import type { FactoryScopeRoute } from "./factory/isolation.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
@@ -156,7 +156,7 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
             listMemberships: (input) => organizations.repository.listActiveMembershipsAmong(input),
             ownerEmail: (ownerId) => actorDirectory.ownerEmail(ownerId),
           }, { log: (message) => log(`[factory-linked-accounts] ${message}`) })
-        : async (ownerId) => [{ actorId: ownerId, displayName: null, email: await actorDirectory.ownerEmail(ownerId), organizationIds: [] }],
+        : createOwnerOnlyPeopleDirectory((ownerId) => actorDirectory.ownerEmail(ownerId), { log: (message) => log(`[factory-linked-accounts] ${message}`) }),
       // Each person's organizations are the owner's checked current organizations they are an active member of.
       slackLinked: slackConfig && slackRepository && organizations
         ? async ({ people }) => slackRepository.linkedActors({
