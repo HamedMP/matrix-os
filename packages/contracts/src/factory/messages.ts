@@ -173,6 +173,8 @@ export const StageEventBodySchema = z.discriminatedUnion("kind", [
     result: boundedJson(FACTORY_LIMITS.resultBytes),
   }),
   z.strictObject({ kind: z.literal("failed"), code: FactoryErrorCodeSchema, retryable: z.boolean() }),
+  /** Thread messages the runner accepted for the stage but never typed before it ended; they go back to pending. */
+  z.strictObject({ kind: z.literal("messages_untyped"), messageIds: z.array(MessageIdSchema).min(1).max(100) }),
 ]);
 export type StageEventBody = z.infer<typeof StageEventBodySchema>;
 export type StageEventKind = StageEventBody["kind"];
