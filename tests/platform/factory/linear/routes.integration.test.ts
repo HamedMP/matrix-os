@@ -277,7 +277,7 @@ describe("Linear webhook", () => {
     expect(accepted).toEqual(["session:sess-0001:created"]);
   });
 
-  it("stores and forwards no event for an owner whose account deletion is pending", async () => {
+  it("stores no event or activity intent for an owner whose account deletion is pending", async () => {
     const secret = "d".repeat(32);
     await linear.close();
     await setup(undefined, { ACCOUNT_DELETION_SECRET: secret });
@@ -288,6 +288,8 @@ describe("Linear webhook", () => {
     await linear.idle();
     expect(relayed).toEqual([]);
     expect(await db.selectFrom("factory_linear_event_receipts").selectAll().execute()).toEqual([]);
+    expect((await activity({ clientMessageId: "msg_99999999:linear", organizationId: ORG, sessionId: "sess-0001", kind: "response", body: "Done" })).status).toBe(404);
+    expect(await db.selectFrom("factory_linear_activity_intents").selectAll().execute()).toEqual([]);
   });
 
   it("stores no event when the owner's erasure commits between the installation read and the receipt", async () => {
