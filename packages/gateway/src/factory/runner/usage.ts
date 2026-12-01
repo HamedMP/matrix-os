@@ -118,16 +118,14 @@ export function createStageUsageMeter(options: {
   const basis = costBasisFor(options.accessSource, options.harness);
   let reported: UsageReport = options.reported ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: basis };
   return {
-    /** The total so far and the delta since the last report; with `report`, the baseline moves only after it queued the delta. */
+    /** The total charged so far and the delta since the last report; with `report`, the baseline moves only after it queued the delta. */
     async sample(now: Date, report?: (delta: UsageReport, total: UsageReport) => Promise<void>): Promise<{ total: UsageReport; delta: UsageReport | null }> {
       if (!options.source || options.harness === "opencode" || options.harness === "pi") return { total: reported, delta: null };
-      const total = summarizeUsage(await options.source.between(options.startedAt, now), basis);
-      const less = (key: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens") => Math.max(0, total[key] - reported[key]);
-      const delta: UsageReport = {
-        inputTokens: less("inputTokens"), outputTokens: less("outputTokens"), cacheReadTokens: less("cacheReadTokens"), cacheWriteTokens: less("cacheWriteTokens"),
-        costUsd: Math.max(0, Math.round((total.costUsd - reported.costUsd) * 1e6) / 1e6), costBasis: total.costBasis,
-      };
-      const empty = delta.inputTokens + delta.outputTokens + delta.cacheReadTokens + delta.cacheWriteTokens === 0 && delta.costUsd === 0;
+      const seen = summarizeUsage(await options.source.between(options.startedAt, now), basis); // a history rebuild can briefly hide records
+      const keys = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd"] as const; // so the baseline only ratchets up
+      const total: UsageReport = { ...seen, ...Object.fromEntries(keys.map((key) => [key, Math.max(seen[key], reported[key])])) };
+      const delta: UsageReport = { ...total, ...Object.fromEntries(keys.map((key) => [key, Math.max(0, Math.round((total[key] - reported[key]) * 1e6) / 1e6)])) };
+      const empty = keys.every((key) => delta[key] === 0);
       if (!empty) await report?.(delta, total);
       reported = total;
       return { total, delta: empty ? null : delta };
