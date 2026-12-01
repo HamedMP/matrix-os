@@ -270,17 +270,29 @@ describe("reviewed funded Relay release evidence", () => {
       const separator = line.indexOf("=");
       return separator < 0 ? [] : [[line.slice(0, separator), line.slice(separator + 1)]];
     }));
-    const result = spawnSync("bash", ["-c", `
+    const executeWorkflow = (bedrockCandidate: boolean) => spawnSync("bash", ["-c", `
 gcloud() { for arg in "$@"; do printf '%s\\n' "$arg"; done; exit 0; }
 ${script}
 `], { encoding: "utf8", timeout: 10_000, env: {
       ...process.env, ...verifiedEnv, GITHUB_SHA: sha, IMAGE_DIGEST: receipt.candidate.image,
+      PRODUCTION_BEDROCK_CANDIDATE: String(bedrockCandidate),
       GCP_PROJECT_ID: config.projectId, GCP_REGION: config.region,
       AI_RELAY_CLOUD_RUN_SERVICE: config.relayService,
       AI_RELAY_CLOUD_RUN_SERVICE_ACCOUNT: config.relayServiceAccount,
       PLATFORM_INTERNAL_URL: config.platformOrigin,
       CLOUDFLARE_AI_GATEWAY_URL: config.cloudflareGatewayUrl,
     } });
+    const result = executeWorkflow(false);
+    if (mode === "legacy") {
+      const isolated = executeWorkflow(true);
+      expect(isolated.error).toBeUndefined();
+      expect(isolated.status).toBe(0);
+      const args = isolated.stdout.split("\n");
+      expect(args).toContain("--no-traffic");
+      expect(args).toContain("--tag");
+      expect(args).not.toContain("--ingress");
+      expect(args).not.toContain("--allow-unauthenticated");
+    }
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
     const values = result.stdout.split("\n").filter(line => line.startsWith("^|^"));
@@ -430,6 +442,64 @@ print('passed')
 `], { cwd: root, encoding: "utf8", timeout: 10_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
     expect(result.status, result.stderr).toBe(0);
   });
+  it("prepares a production-only Bedrock candidate from the serving relay bindings", () => {
+    const result = spawnSync("python3", ["-c", `
+import copy, importlib.util, json, os, pathlib, tempfile
+spec = importlib.util.spec_from_file_location('gate', 'scripts/verify-funded-relay-evidence.py')
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+with tempfile.TemporaryDirectory() as temp:
+ output = pathlib.Path(temp, 'env')
+ config = json.loads('''${JSON.stringify(fixture().configuration)}''')
+ os.environ.update({**{key: config[field] for field, key in gate.CONFIG_ENV.items()},
+   'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': '${sha}', 'GITHUB_ENV': str(output),
+   'DEPLOY_ENVIRONMENT': 'production', 'PROMOTE': 'false', 'PRODUCTION_BEDROCK_CANDIDATE': 'true',
+   'EXPECTED_SHA': '${sha}', 'MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION': '4', 'MATRIX_BEDROCK_ROUTES_SECRET_VERSION': '7'})
+ entries = [{'name': key, 'value': value} for key, value in {
+   **gate.FIXED_ENV, **config['pricing'], 'PLATFORM_INTERNAL_URL': config['platformOrigin'],
+   'CLOUDFLARE_AI_GATEWAY_URL': config['cloudflareGatewayUrl']}.items()]
+ names = ['CLOUDFLARE_AI_GATEWAY_TOKEN', 'CLOUDFLARE_WORKERS_AI_TOKEN', 'AI_RELAY_CONTROL_TOKEN', 'AI_RELAY_METADATA_SECRET']
+ for name, (field, (_, secret)) in zip(names, gate.SECRETS.items()):
+  entries.append({'name': name, 'valueFrom': {'secretKeyRef': {'name': secret, 'key': config['secretVersions'][field]}}})
+ service = {'status': {'traffic': [{'revisionName': 'matrix-ai-relay-serving', 'percent': 100}]}}
+ revision = {'metadata': {'name': 'matrix-ai-relay-serving'},
+    'spec': {'serviceAccountName': config['relayServiceAccount'], 'containers': [{'env': entries}]}}
+ def cloud_json(kind, name):
+  assert name == ('matrix-ai-relay-serving' if kind == 'revisions' else config['relayService'])
+  return service if kind == 'services' else revision
+ gate.cloud_json = cloud_json
+ def untouched_receipt(stage):
+  raise AssertionError("candidate-only mode tried to load a receipt")
+ gate.load_evidence = untouched_receipt
+ gate.configuration()
+ gate.production_bedrock_candidate_bindings()
+ initial = output.read_text()
+ assert 'CANDIDATE_TAG=relay-${sha.slice(0, 12)}' in initial
+ assert 'WORKERS_TOKEN_VERSION=2' in initial
+ assert 'MATRIX_FUNDED_BEDROCK_ROUTES=matrix-funded-bedrock-routes-production:7' in initial
+ for name, value in config['pricing'].items():
+  assert f'|{name}={value}' in initial
+ for key, value in {'PROMOTE': 'true', 'EXPECTED_SHA': 'b'*40, 'GITHUB_REF': 'refs/heads/feature',
+                     'DEPLOY_ENVIRONMENT': 'staging'}.items():
+  previous, os.environ[key] = os.environ[key], value
+  try: gate.configuration(); raise AssertionError('unsafe dispatch accepted')
+  except ValueError: pass
+  os.environ[key] = previous
+ for change in ['unpinned-secret', 'duplicate', 'additional-env', 'changed-origin', 'split-traffic']:
+  clean_entries, clean_traffic = copy.deepcopy(entries), copy.deepcopy(service['status']['traffic'])
+  if change == 'unpinned-secret': entries[-1]['valueFrom']['secretKeyRef']['key'] = 'latest'
+  if change == 'duplicate': entries.append(entries[0])
+  if change == 'additional-env': entries.append({'name': 'UNEXPECTED', 'value': 'true'})
+  if change == 'changed-origin': next(item for item in entries if item['name'] == 'PLATFORM_INTERNAL_URL')['value'] = 'https://other.invalid'
+  if change == 'split-traffic': service['status']['traffic'] = [{'revisionName': 'first', 'percent': 50}, {'revisionName': 'second', 'percent': 50}]
+  try: gate.production_bedrock_candidate_bindings(); raise AssertionError('unsafe baseline accepted: ' + change)
+  except ValueError: pass
+  entries[:], service['status']['traffic'] = clean_entries, clean_traffic
+ assert output.read_text() == initial
+`], { cwd: root, encoding: "utf8", timeout: 10_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it("downloads a signed GitHub blob without forwarding the API credential", () => {
     expect(verify(fixture(), { redirect: "https://results.blob.core.windows.net/archive" }).status).toBe(0);
   });

@@ -24,6 +24,9 @@ SECRETS = {"gatewayToken": ("GATEWAY_TOKEN", "cloudflare-ai-gateway-token-produc
            "workersToken": ("WORKERS_TOKEN", "cloudflare-workers-ai-token-production"),
            "controlToken": ("CONTROL_TOKEN", "ai-relay-control-token"),
            "metadataSecret": ("METADATA_SECRET", "ai-relay-metadata-secret")}
+RELAY_SECRET_ENV_NAMES = {"gatewayToken": "CLOUDFLARE_AI_GATEWAY_TOKEN",
+                          "workersToken": "CLOUDFLARE_WORKERS_AI_TOKEN",
+                          "controlToken": "AI_RELAY_CONTROL_TOKEN", "metadataSecret": "AI_RELAY_METADATA_SECRET"}
 BEDROCK_SECRETS = {
     "awsRoleSecretVersion": ("MATRIX_BEDROCK_AWS_ROLE_ARN", "matrix-bedrock-relay-aws-role-production",
                              "MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION"),
@@ -154,6 +157,20 @@ def emit_staging_pricing_bindings():
     emit_env({"RELAY_PRICING_BINDINGS": pricing_bindings(pricing, registry)})
 
 
+def verify_deployment_origins(config):
+    require(matches(r"[a-z][a-z0-9-]{4,62}", config["projectId"]), "Invalid project")
+    require(matches(r"[a-z]+-[a-z]+\d", config["region"]), "Invalid region")
+    require(config["relayService"] in {"matrix-ai-relay", "matrix-ai-relay-production"}, "Production Relay required")
+    require(matches(r"[a-z][a-z0-9-]{4,29}@" + re.escape(config["projectId"]) + r"\.iam\.gserviceaccount\.com",
+                    config["relayServiceAccount"]), "Invalid production service account")
+    require("preview" not in config["relayServiceAccount"], "Preview service account rejected")
+    require(config["platformOrigin"] == "https://app.matrix-os.com", "Canonical production Platform required")
+    gateway = config["cloudflareGatewayUrl"]
+    require(matches(r"https://gateway\.ai\.cloudflare\.com/v1/[a-f0-9]{32}/[A-Za-z0-9_-]{1,64}/anthropic", gateway),
+            "Official gateway required")
+    require(not re.search(r"preview|staging|canary|dev", gateway, re.I), "Preview upstream rejected")
+
+
 def verify_configuration(config):
     expected_fields = set(CONFIG_ENV) | {"secretVersions", "pricing"}
     if REGISTRY_CONFIG in config:
@@ -166,17 +183,7 @@ def verify_configuration(config):
                 "Invalid Bedrock secret versions")
         expected_fields.add("bedrock")
     require(set(config) == expected_fields, "Invalid configuration fields")
-    require(matches(r"[a-z][a-z0-9-]{4,62}", config["projectId"]), "Invalid project")
-    require(matches(r"[a-z]+-[a-z]+\d", config["region"]), "Invalid region")
-    require(config["relayService"] in {"matrix-ai-relay", "matrix-ai-relay-production"}, "Production Relay required")
-    require(matches(r"[a-z][a-z0-9-]{4,29}@" + re.escape(config["projectId"]) + r"\.iam\.gserviceaccount\.com",
-                    config["relayServiceAccount"]), "Invalid production service account")
-    require("preview" not in config["relayServiceAccount"], "Preview service account rejected")
-    require(config["platformOrigin"] == "https://app.matrix-os.com", "Canonical production Platform required")
-    gateway = config["cloudflareGatewayUrl"]
-    require(matches(r"https://gateway\.ai\.cloudflare\.com/v1/[a-f0-9]{32}/[A-Za-z0-9_-]{1,64}/anthropic", gateway),
-            "Official gateway required")
-    require(not re.search(r"preview|staging|canary|dev", gateway, re.I), "Preview upstream rejected")
+    verify_deployment_origins(config)
     require(set(config["secretVersions"]) == set(SECRETS), "Invalid secret version fields")
     require(all(matches(r"[1-9]\d{0,9}", value) for value in config["secretVersions"].values()), "Numeric secret versions required")
     pricing = config["pricing"]
@@ -326,6 +333,10 @@ def candidate_tag():
 def configuration():
     environment = os.environ["DEPLOY_ENVIRONMENT"]
     tag = candidate_tag()
+    if os.environ.get("PRODUCTION_BEDROCK_CANDIDATE") == "true":
+        require_production_bedrock_candidate()
+        emit_env({"CANDIDATE_TAG": tag})
+        return
     if environment == "staging":
         emit_env({"GATEWAY_TOKEN_SECRET": "cloudflare-ai-gateway-token", "WORKERS_TOKEN_SECRET": "cloudflare-workers-ai-token-preview",
                   "CONTROL_TOKEN_SECRET": "ai-relay-control-token", "METADATA_SECRET_SECRET": "ai-relay-metadata-secret",
@@ -355,6 +366,66 @@ def cloud_json(kind, name):
                             capture_output=True, timeout=30, check=True)
     require(len(result.stdout) <= MAX_FILE, "Cloud metadata too large")
     return read_json(result.stdout)
+
+
+def require_production_bedrock_candidate():
+    require(os.environ.get("DEPLOY_ENVIRONMENT") == "production" and
+            os.environ.get("GITHUB_REF") == "refs/heads/main" and os.environ.get("PROMOTE") == "false" and
+            matches(r"[a-f0-9]{40}", os.environ.get("EXPECTED_SHA")) and
+            os.environ.get("EXPECTED_SHA") == os.environ.get("GITHUB_SHA"),
+            "Bedrock candidate requires a pinned production main source and no promotion")
+
+
+def production_bedrock_candidate_bindings():
+    require_production_bedrock_candidate()
+    config = {field: os.environ[key] for field, key in CONFIG_ENV.items()}
+    verify_deployment_origins(config)
+    service = cloud_json("services", config["relayService"])
+    rollout, = [target for target in service["status"]["traffic"] if target.get("percent", 0) > 0]
+    require(rollout["percent"] == 100 and not rollout.get("latestRevision"), "Pinned serving Relay revision required")
+    serving = cloud_json("revisions", rollout["revisionName"])
+    require(serving["spec"]["serviceAccountName"] == config["relayServiceAccount"],
+            "Serving Relay account differs from production configuration")
+    container, = serving["spec"]["containers"]
+    entries = container["env"]
+    env = {item["name"]: item for item in entries}
+    require(len(env) == len(entries), "Duplicate serving Relay environment")
+    expected = {**FIXED_ENV, "PLATFORM_INTERNAL_URL": config["platformOrigin"],
+                "CLOUDFLARE_AI_GATEWAY_URL": config["cloudflareGatewayUrl"]}
+    require(all(env.get(name) == {"name": name, "value": value} for name, value in expected.items()),
+            "Serving Relay settings differ from production configuration")
+    registry = REGISTRY_ENV in env
+    require(registry_mode_matches({REGISTRY_CONFIG: registry}) and (not registry or
+            env[REGISTRY_ENV] == {"name": REGISTRY_ENV, "value": "true"}), "Serving Relay registry mode mismatch")
+    pricing_names = set(JEV_PRICING_ENV)
+    if not registry:
+        pricing_names.update(MANAGED_PRICING_ENV)
+        pricing_names.update(OPTIONAL_WORKERS_ENV & set(env))
+    require(set(env) == set(expected) | pricing_names | set(RELAY_SECRET_ENV_NAMES.values()) |
+            ({REGISTRY_ENV} if registry else set()), "Unexpected serving Relay settings")
+    pricing = {name: env[name]["value"] for name in sorted(pricing_names)}
+    for name, value in pricing.items():
+        require(env[name] == {"name": name, "value": value}, "Expected literal Relay pricing binding")
+        if name.endswith("_REVIEW_VERSION"):
+            require(matches(r"[A-Za-z0-9._-]{1,128}", value), "Invalid serving Relay pricing version")
+        else:
+            timestamp(value)
+    # Copy the existing price windows verbatim. This deployment never renews a price.
+    values = {"RELAY_PRICING_BINDINGS": pricing_bindings(pricing, registry)}
+    for field, (prefix, secret) in SECRETS.items():
+        name = RELAY_SECRET_ENV_NAMES[field]
+        ref = env[name]["valueFrom"]["secretKeyRef"]
+        require(env[name] == {"name": name, "valueFrom": {"secretKeyRef": ref}} and
+                ref.get("name") == secret and matches(r"[1-9]\d{0,9}", ref.get("key")),
+                "Expected pinned serving Relay secret")
+        values.update({prefix + "_SECRET": secret, prefix + "_VERSION": ref["key"]})
+    config["bedrock"] = {field: os.environ.get(version_env, "")
+                         for field, (_, _, version_env) in BEDROCK_SECRETS.items()}
+    require(all(matches(r"[1-9]\d{0,9}", version) for version in config["bedrock"].values()),
+            "Pinned Bedrock role and routes are required")
+    bedrock = verified_bedrock_secrets(config)
+    values["RELAY_BEDROCK_SECRETS"] = "".join(f",{name}={ref['name']}:{ref['key']}" for name, ref in bedrock.items())
+    emit_env(values)
 
 
 def deployment_preflight():
@@ -457,8 +528,7 @@ def promotion():
         expected[REGISTRY_ENV] = "true"
     require(all(env.get(key, {}).get("value") == value for key, value in expected.items()), "Candidate runtime configuration mismatch")
     for key, (_, secret) in SECRETS.items():
-        name = {"gatewayToken": "CLOUDFLARE_AI_GATEWAY_TOKEN", "workersToken": "CLOUDFLARE_WORKERS_AI_TOKEN",
-                "controlToken": "AI_RELAY_CONTROL_TOKEN", "metadataSecret": "AI_RELAY_METADATA_SECRET"}[key]
+        name = RELAY_SECRET_ENV_NAMES[key]
         require(env.get(name, {}).get("valueFrom", {}).get("secretKeyRef") ==
                 {"name": secret, "key": config["secretVersions"][key]}, "Candidate secret mismatch")
     bedrock = verified_bedrock_secrets(config)
@@ -496,7 +566,8 @@ if __name__ == "__main__":
     try:
         {"configuration": configuration, "promotion": promotion, "import": import_evidence,
          "staging-pricing-bindings": emit_staging_pricing_bindings,
-         "deployment-preflight": deployment_preflight, "candidate-isolation": candidate_isolation}[sys.argv[1]]()
+         "deployment-preflight": deployment_preflight, "candidate-isolation": candidate_isolation,
+         "production-bedrock-candidate-bindings": production_bedrock_candidate_bindings}[sys.argv[1]]()
     except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError, zipfile.BadZipFile):
         if sys.argv[1] == "staging-pricing-bindings":
             print("Workers AI review must match the supported version and a current UTC window of at most 31 days.",
