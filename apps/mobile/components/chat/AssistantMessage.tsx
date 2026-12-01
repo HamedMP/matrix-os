@@ -19,6 +19,7 @@ export interface AssistantMessageProps extends Pick<MessageAttachmentsProps, "re
   chatId?: string | null;
   /** What belongs under the reply, such as its result cards. */
   results?: ReactNode;
+  onTextLayout?: () => void;
 }
 
 /**
@@ -26,7 +27,7 @@ export interface AssistantMessageProps extends Pick<MessageAttachmentsProps, "re
  * generated picture, then its steps, then its results,
  * and, once the turn it closes has finished, its actions.
  */
-export function AssistantMessage({ message, chatId, results, renderComputerPhoto }: AssistantMessageProps) {
+export function AssistantMessage({ message, chatId, results, renderComputerPhoto, onTextLayout }: AssistantMessageProps) {
   const { theme } = useUnistyles();
   // While the reply streams, show it at a steady pace with each new chunk
   // fading in, rather than in the uneven bursts the network delivers.
@@ -51,7 +52,7 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
           inset={theme.v2.space[10]}
           backgroundColor={theme.v2.colors.background}
         >
-          <Pressable accessible={false} testID="assistant-text" style={styles.text}>{markdownNodes}</Pressable>
+          <Pressable accessible={false} testID="assistant-text" style={styles.text} onLayout={onTextLayout}>{markdownNodes}</Pressable>
         </ChatContextMenu>
       ) : null}
       {message.attachments?.length ? (
