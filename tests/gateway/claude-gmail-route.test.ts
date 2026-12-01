@@ -155,16 +155,27 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   });
   it('denies when saved Gmail sources are not authorized for this route', async () => {
     const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('denied');
   });
-  it('records a continuing chat session where chat deletion cannot remove it, and ends the run if it cannot', async () => {
+  it('continues only in the already-recorded native session, recorded before launch', async () => {
     const f = await setup('gmail');
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
-    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('allowed');
     expect(f.continuation.recordSession).toHaveBeenCalledWith({ ownerId: 'user_owner', chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000' });
-    f.continuation.recordSession.mockRejectedValueOnce(new Error('full'));
-    f.run.observeSession('a23e4567-e89b-42d3-a456-426614174000');
-    await vi.waitFor(() => expect(f.onViolation).toHaveBeenCalledOnce());
+    f.run.observeSession('923e4567-e89b-42d3-a456-426614174000'); expect(f.onViolation).not.toHaveBeenCalled();
+    f.run.observeSession('a23e4567-e89b-42d3-a456-426614174000'); expect(f.onViolation).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['no resumable native session', undefined],
+    ['a canonical-history replay', { sessionId: '923e4567-e89b-42d3-a456-426614174000', canonicalHistoryRequired: true as const }],
+    ['a non-UUID session', { sessionId: 'synthetic_session' }],
+  ])('denies a Gmail-bearing chat with %s', async (_name, resumeState) => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, resumeState)).toBe('denied');
+    expect(f.continuation.recordSession).not.toHaveBeenCalled();
+  });
+  it('denies when the session cannot be recorded before launch', async () => {
+    const f = await setup('gmail'); f.continuation.recordSession.mockRejectedValueOnce(new Error('full'));
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('denied');
   });
   it('records the session before a tool read releases Gmail data, and refuses without one', async () => {
     const f = await setup('ordinary');
@@ -179,7 +190,7 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   });
   it('re-authorizes before launch and ends the run on a later model change', async () => {
     const f = await setup('gmail');
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('allowed');
     expect(f.continuation.admitContinuation).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'user_owner', runId: 'run_one' }));
     expect(f.routes.lookup('user_owner', 'run_one')?.binding.route.modelId).toBe('claude-opus-4-5-20251101');
     f.run.observeModel('claude-opus-4-5-20251101'); expect(f.onViolation).not.toHaveBeenCalled();

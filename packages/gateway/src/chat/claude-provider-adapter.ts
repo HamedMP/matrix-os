@@ -335,7 +335,7 @@ export function createClaudeChatProviderAdapter(options: {
       },
     });
     // Saved Gmail data may only reach a route already approved for it; checked before the CLI launches.
-    if (await gmail.admitContinuation(runEnv) === "denied") {
+    if (await gmail.admitContinuation(runEnv, resumeState) === "denied") {
       revokeApproval(); await finalRevokePromise; await closeBrowser();
       yield providerFailure(GMAIL_CONTINUATION_DENIED);
       return;

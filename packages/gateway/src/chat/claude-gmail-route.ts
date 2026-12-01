@@ -120,15 +120,22 @@ export function createClaudeGmailRunRoute(options: {
   function violation() { changed = true; if (unregister || continuing) options.onViolation(); }
   return {
     /** Before launch. `denied` means the chat holds Gmail data this route may not receive. */
-    async admitContinuation(launchEnv: Record<string, string | undefined>): Promise<"allowed" | "denied"> {
+    async admitContinuation(launchEnv: Record<string, string | undefined>,
+      resume?: { sessionId?: string; canonicalHistoryRequired?: true }): Promise<"allowed" | "denied"> {
       if (!options.continuation || !personal) return "allowed";
       try {
         const state = await options.continuation.continuationState(options.input.owner.ownerId, options.input.chatId, options.lifetime);
         if (state === "ordinary") return "allowed";
         const pinned = options.input.selection.model;
-        if (state !== "gmail" || !isPinnedClaudeModel(pinned) || !await register(pinned, capture(launchEnv))) return "denied";
+        // Saved Gmail data may only continue in the already-recorded native session: a fresh session
+        // or a canonical-history replay would create a transcript before it could be recorded.
+        const resumed = z.uuid().safeParse(resume?.sessionId);
+        if (state !== "gmail" || !resumed.success || resume?.canonicalHistoryRequired || !isPinnedClaudeModel(pinned)
+          || !await register(pinned, capture(launchEnv))) return "denied";
         model = pinned;
         continuing = await options.continuation.admitContinuation({ ownerId: options.input.owner.ownerId, runId: options.input.runId, signal: options.lifetime });
+        sessionId = resumed.data.toLowerCase();
+        await options.continuation.recordSession({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, sessionId });
         return "allowed";
       } catch (error: unknown) {
         console.warn("[chat-claude] Gmail continuation denied", error instanceof Error ? error.name : "UnknownError");
@@ -139,20 +146,12 @@ export function createClaudeGmailRunRoute(options: {
     prepare(launchEnv: Record<string, string | undefined>) {
       if (options.routes && options.eligible && personal && !closed && !unregister) env = capture(launchEnv);
     },
-    /** Tracks the native session. A chat continuing with saved Gmail data records it where chat
-     * deletion cannot remove it; a tool read records it before release instead. */
+    /** Tracks the native session. A continuing chat must stay in its recorded session; any other ends the run. */
     observeSession(value: string) {
       if (!z.uuid().safeParse(value).success || !personal) return;
       const next = value.toLowerCase();
-      if (next === sessionId) return;
+      if (continuing) { if (next !== sessionId) violation(); return; }
       sessionId = next;
-      if (!continuing || !options.continuation) return;
-      void options.continuation.recordSession({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, sessionId: next })
-        .catch((error: unknown) => {
-          console.warn("[chat-claude] Gmail transcript session record unavailable", error instanceof Error ? error.name : "UnknownError");
-          // Without a deletion-safe record, this session must not keep running with Gmail data.
-          options.onViolation();
-        });
     },
     observeModel(value: string) {
       if (model === undefined) {
