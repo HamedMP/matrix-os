@@ -75,6 +75,23 @@ describe("factory definition files", () => {
     expect(validateFactoryGraph(bounded)).toEqual([]);
   });
 
+  it("requires next on a recovery stage so a repair cannot end the run before checks and ship", () => {
+    const def = withStages([
+      { id: "implement", role: "engineer", next: "checks" },
+      { id: "checks", command: "make test", onFailure: { goto: "repair", maxTimes: 2 }, next: "ship" },
+      { id: "repair", kind: "implement", role: "engineer" },
+      { id: "ship", approval: "merge" },
+    ]);
+    expect(validateFactoryGraph(def)).toEqual([expect.objectContaining({ code: "ship_unreachable", path: ["stages", 2, "next"] })]);
+    const explicitStop = withStages([
+      { id: "implement", role: "engineer", next: "checks" },
+      { id: "checks", command: "make test", onFailure: { goto: "repair", maxTimes: 2 }, next: "ship" },
+      { id: "repair", kind: "implement", role: "engineer", next: "stop" },
+      { id: "ship", approval: "merge" },
+    ]);
+    expect(validateFactoryGraph(explicitStop)).toEqual([]);
+  });
+
   it("reserves the stage id stop", () => {
     const result = FactoryDefinitionSchema.safeParse({ ...specFactory(), stages: [
       { id: "implement", role: "engineer", next: "stop" },
