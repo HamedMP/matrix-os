@@ -48,13 +48,11 @@ describe("Linear author to Matrix actor", () => {
     expect(userEmail).not.toHaveBeenCalled();
     expect(directory.memberForEmail).not.toHaveBeenCalled();
   });
-
   it("maps the owner by email when the Linear user is not stored yet, and records it", async () => {
     const { resolver, recorded } = setup();
     expect(await resolver.resolve(installation(), { linearUserId: OWNER_LINEAR, name: "Hamed", email: null })).toBe(OWNER);
     expect(recorded).toEqual([[ORG, OWNER, OWNER_LINEAR]]);
   });
-
   it("maps a teammate by email to a member of the owner's organizations, fetching the email once", async () => {
     const { resolver, userEmail, directory } = setup();
     const nima = { linearUserId: NIMA_LINEAR, name: "Nima", email: null };
@@ -63,13 +61,11 @@ describe("Linear author to Matrix actor", () => {
     expect(userEmail).toHaveBeenCalledTimes(1);
     expect(directory.memberForEmail).toHaveBeenCalledWith({ ownerId: OWNER, email: "nima@example.com" });
   });
-
   it("uses an email the payload already carries", async () => {
     const { resolver, userEmail } = setup();
     expect(await resolver.resolve(installation(), { linearUserId: NIMA_LINEAR, name: "Nima", email: "Nima@Example.com" })).toBe("user_nima");
     expect(userEmail).not.toHaveBeenCalled();
   });
-
   it("leaves strangers and missing authors unmapped", async () => {
     const { resolver } = setup();
     expect(await resolver.resolve(installation(), { linearUserId: STRANGER_LINEAR, name: "Eve", email: null })).toBeNull();
@@ -100,7 +96,6 @@ describe("Owner organization member lookup by email", () => {
     });
     expect(await lookup({ ownerId: OWNER, email: "nima@example.com" })).toBe("user_nima");
   });
-
   it("refuses ex-members and an email that names two different people", async () => {
     const stale = createOwnerOrganizationMemberLookup({
       listOrganizationIds: organizations,

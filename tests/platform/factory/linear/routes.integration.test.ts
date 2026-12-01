@@ -135,7 +135,6 @@ describe("Linear install", () => {
     // A state is single use.
     expect((await linear.routes.request(`/api/auth/factory/linear/callback?code=c1&state=${state}`)).status).toBe(400);
   });
-
   it("refuses cross-site installs, owners outside the allowlist, and another owner's state", async () => {
     expect((await linear.routes.request("/api/auth/factory/linear/install", { method: "POST", headers: { origin: "https://evil.example" } })).status).toBe(403);
     sessionOwner = "user_blocked";
@@ -149,7 +148,6 @@ describe("Linear install", () => {
     expect((await linear.routes.request(`/api/auth/factory/linear/callback?code=c1&state=${state}`)).status).toBe(400);
     expect(calls.filter((call) => call.op === "exchange")).toEqual([]);
   });
-
   it("caps outstanding install attempts per owner", async () => {
     const repository = new FactoryLinearRepository(db, { now: () => new Date(clock) });
     for (let index = 0; index < LINEAR_OAUTH_STATES_PER_OWNER; index++) await repository.createOAuthState(`state-${index}`.padEnd(64, "0"), "user_racer");
@@ -158,7 +156,6 @@ describe("Linear install", () => {
     expect(await db.selectFrom("factory_linear_oauth_states").select("hash").where("owner_id", "=", "user_racer").execute()).toHaveLength(LINEAR_OAUTH_STATES_PER_OWNER);
     await repository.createOAuthState("other".padEnd(64, "0"), "user_other");
   });
-
   it("sweeps expired rows in one transaction, so a failed sweep leaves nothing half removed", async () => {
     const repository = new FactoryLinearRepository(db, { now: () => new Date(clock) });
     await repository.markEventSeen(ORG, "old-event");
@@ -171,7 +168,6 @@ describe("Linear install", () => {
     await repository.cleanup();
     expect(await db.selectFrom("factory_linear_event_receipts").select("event_id").execute()).toEqual([]);
   });
-
   it("keeps one Matrix owner per Linear workspace", async () => {
     expect((await install("user_owner")).status).toBe(200);
     const second = await install("user_other", "code-2");
@@ -200,14 +196,12 @@ describe("Linear webhook", () => {
     // The owner's Linear user was learned at install, so no email lookup was needed for them.
     expect(calls.filter((call) => call.op === "userEmail")).toEqual([{ op: "userEmail", userId: STRANGER.id }]);
   });
-
   it("refuses a bad signature and a stale timestamp", async () => {
     expect((await webhook(sessionCreated(clock), "0".repeat(64))).status).toBe(401);
     expect((await webhook(sessionCreated(clock - 120_000))).status).toBe(401);
     await linear.idle();
     expect(relayed).toEqual([]);
   });
-
   it("acknowledges a delegation itself before relaying it to the main computer, once per event", async () => {
     let release!: () => void;
     const slowMain = new Promise<void>((resolve) => { release = resolve; });
@@ -225,7 +219,6 @@ describe("Linear webhook", () => {
     expect(relayed).toHaveLength(1);
     expect(calls.filter((call) => call.op === "activity")).toHaveLength(1);
   });
-
   it("posts an error activity when the main computer stays unreachable for 60 seconds", async () => {
     relayStatus = async () => 503;
     const started = clock;
@@ -236,7 +229,6 @@ describe("Linear webhook", () => {
     expect(relayed.length).toBeGreaterThan(1);
     expect(clock - started).toBeLessThanOrEqual(60_000);
   });
-
   it("retries while the main computer wakes and posts no error once it answers", async () => {
     let attempts = 0;
     relayStatus = async () => (++attempts < 3 ? 503 : 202);
@@ -246,14 +238,12 @@ describe("Linear webhook", () => {
     expect(relayed[0]).toMatchObject({ kind: "comment.created", payload: { commentId: "cmt-9", body: "rename it" } });
     expect(calls.filter((call) => call.op === "activity")).toEqual([]);
   });
-
   it("drops the factory's own comments and ignores workspaces no owner installed", async () => {
     expect((await webhook(commentCreated(clock, { id: "cmt-own", body: "Working on it", userId: APP_USER }))).status).toBe(200);
     expect((await webhook({ ...sessionCreated(clock), organizationId: "other-org" })).status).toBe(200);
     await linear.idle();
     expect(relayed).toEqual([]);
   });
-
   it("ignores a stale or pre-reinstall revocation, so an old signed event cannot disconnect a new install", async () => {
     expect((await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: clock - 120_000 })).status).toBe(401);
     const installedAt = clock;
@@ -264,7 +254,6 @@ describe("Linear webhook", () => {
     const row = await db.selectFrom("factory_linear_installations").selectAll().executeTakeFirstOrThrow();
     expect(row.state).toBe("active");
   });
-
   it("releases the event receipt when the forwarder refuses it, so Linear's retry is forwarded", async () => {
     let acceptCalls = 0;
     const accepted: string[] = [];
@@ -281,7 +270,6 @@ describe("Linear webhook", () => {
     expect(await retry.json()).toEqual({ ok: true });
     expect(accepted).toEqual(["session:sess-0001:created"]);
   });
-
   it("stores no event or activity intent for an owner whose account deletion is pending", async () => {
     const secret = "d".repeat(32);
     await linear.close();
@@ -296,7 +284,6 @@ describe("Linear webhook", () => {
     expect((await activity({ clientMessageId: "msg_99999999:linear", organizationId: ORG, sessionId: "sess-0001", kind: "response", body: "Done" })).status).toBe(404);
     expect(await db.selectFrom("factory_linear_activity_intents").selectAll().execute()).toEqual([]);
   });
-
   it("stores no event when the owner's erasure commits between the installation read and the receipt", async () => {
     const accepted: string[] = [];
     const forwarder: LinearForwarder = {
@@ -311,7 +298,6 @@ describe("Linear webhook", () => {
     expect(accepted).toEqual([]);
     expect(await db.selectFrom("factory_linear_event_receipts").selectAll().execute()).toEqual([]);
   });
-
   it("applies a revocation signed after the install even when a token refresh landed in between", async () => {
     clock += 10_000;
     const signedAt = clock;
@@ -323,7 +309,6 @@ describe("Linear webhook", () => {
     const row = await db.selectFrom("factory_linear_installations").selectAll().executeTakeFirstOrThrow();
     expect(row.state).toBe("revoked");
   });
-
   it("finishes an accepted event during shutdown instead of dropping it", async () => {
     let firstAttempt!: (status: number) => void;
     let attempts = 0;
@@ -339,7 +324,6 @@ describe("Linear webhook", () => {
     expect(attempts).toBe(2);
     expect(relayed.map((message) => message.payload)).toMatchObject([{ commentId: "cmt-shutdown" }, { commentId: "cmt-shutdown" }]);
   });
-
   it("still posts the unreachable error for an accepted session event during shutdown", async () => {
     let firstAttempt!: (status: number) => void;
     let attempts = 0;
@@ -351,7 +335,6 @@ describe("Linear webhook", () => {
     await closing;
     expect(calls.filter((call) => call.op === "activity")).toMatchObject([{ kind: "error", body: LINEAR_COPY.unreachable }]);
   });
-
   it("stops serving a workspace after Linear reports the app revoked", async () => {
     await webhook({ type: "OAuthApp", action: "revoked", organizationId: ORG, webhookTimestamp: clock });
     expect((await webhook(sessionCreated(clock))).status).toBe(200);
@@ -372,7 +355,6 @@ describe("Linear activity proxy", () => {
     expect((await activity({ ...body, kind: "shout" })).status).toBe(400);
     expect(calls).toEqual([]);
   });
-
   it("opens a session on the issue when none exists and is idempotent per clientMessageId", async () => {
     const body = { clientMessageId: "msg_bbbbbbbb:linear", organizationId: ORG, issueIdentifier: "ENG-600", kind: "thought", body: "Starting" };
     const first = await activity(body);
@@ -383,7 +365,6 @@ describe("Linear activity proxy", () => {
     expect(await again.json()).toEqual(result);
     expect(calls.map((call) => call.op)).toEqual(["session", "activity"]);
   });
-
   it("lets only one of two concurrent requests with the same clientMessageId open a session", async () => {
     await linear.close();
     calls.length = 0;
@@ -404,7 +385,6 @@ describe("Linear activity proxy", () => {
     expect(await (await activity(body)).json()).toEqual({ sessionId: "sess-new-1", activityId: expect.any(String) });
     expect(calls.filter((call) => call.op === "session")).toHaveLength(1);
   });
-
   it("records a supplied session, so a completed request is answered without Linear", async () => {
     const body = { clientMessageId: "msg_eeeeeeee:linear", organizationId: ORG, sessionId: "sess-0001", kind: "response", body: "Done" };
     const first = (await (await activity(body)).json()) as { sessionId: string; activityId: string };
@@ -415,7 +395,6 @@ describe("Linear activity proxy", () => {
     expect(await (await activity(body)).json()).toEqual(first);
     expect(calls).toEqual([]);
   });
-
   it("returns a generic code when Linear fails, and the retry reuses the session and activity id", async () => {
     await linear.close();
     calls.length = 0;

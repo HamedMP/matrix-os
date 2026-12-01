@@ -18,7 +18,6 @@ describe("Linear webhook verification", () => {
     expect(verifyLinearSignature({ secret: WEBHOOK_SECRET, signature: "zz", body })).toBe(false);
     expect(verifyLinearSignature({ secret: "other-secret-0123456789", signature: sign(body), body })).toBe(false);
   });
-
   it("refuses a webhook older than 60 seconds as stale", () => {
     expect(parseLinearWebhook(sessionCreated(NOW - 61_000), { now })).toEqual({ ok: false, reason: "stale" });
     expect(parseLinearWebhook(sessionCreated(NOW - 30_000), { now }).ok).toBe(true);
@@ -43,14 +42,12 @@ describe("Linear webhook normalization", () => {
       },
     });
   });
-
   it("turns a session prompt into a message and Linear's stop signal into /stop", () => {
     const prompt = parseLinearWebhook(sessionPrompted(NOW, "use the existing toggle"), { now });
     expect(prompt.ok && prompt.event).toMatchObject({ kind: "session.prompted", payload: { body: "use the existing toggle", sessionId: "sess-0001" } });
     const stop = parseLinearWebhook(sessionPrompted(NOW, "", "stop"), { now });
     expect(stop.ok && stop.event).toMatchObject({ kind: "session.stop", payload: { body: "/stop" } });
   });
-
   it("forwards people's comments and drops the factory's own and other bots' comments", () => {
     expect(parseLinearWebhook(commentCreated(NOW, { id: "cmt-1", body: "rename it" }), { now, appUserId: APP_USER }))
       .toMatchObject({ ok: true, event: { eventId: "comment:cmt-1", kind: "comment.created" } });
@@ -59,7 +56,6 @@ describe("Linear webhook normalization", () => {
     expect(parseLinearWebhook(commentCreated(NOW, { id: "cmt-3", body: "Deployed", botActor: { name: "CI" } }), { now, appUserId: APP_USER }))
       .toEqual({ ok: false, reason: "ignored" });
   });
-
   it("cuts oversize descriptions and bodies to the relay limits and ignores other event types", () => {
     const big = sessionCreated(NOW);
     (big.agentSession.issue as { description: string }).description = "é".repeat(40_000);
@@ -87,7 +83,6 @@ describe("Linear webhook normalization", () => {
     expect(jsonBytes(parsed.event.payload.body)).toBeLessThanOrEqual(8 * 1024);
     expect(Buffer.byteLength(JSON.stringify(parsed.event.payload), "utf8")).toBeLessThan(32 * 1024);
   });
-
   it("never splits a surrogate pair when cutting", () => {
     const emoji = sessionCreated(NOW);
     emoji.agentSession.comment.body = "a" + "\u{1F600}".repeat(4_000);
@@ -111,7 +106,6 @@ describe("token sealing", () => {
     expect(() => openSecret(tampered, key, "factory-linear:access:org")).toThrow("Credentials unavailable");
     expect(decryptSlackToken(sealed, key, "factory-linear:access:org")).toBe("lin_oauth_token");
   });
-
   it("loads no config when unset, and refuses a partial one or a bad key", () => {
     expect(loadFactoryLinearConfig({})).toBeNull();
     expect(() => loadFactoryLinearConfig({ MATRIX_FACTORY_LINEAR_CLIENT_ID: "abc12345" })).toThrow(/incomplete/);
