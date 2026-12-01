@@ -7,7 +7,7 @@ import { buildAgentRecipePrompt, isLaunchBotRecipeId, LAUNCH_BOT_RECIPE_IDS } fr
 import type { ChatAgentIntegrationConnection, StartAgentChat } from "./client.js";
 import { activeConnections } from "./recipe-integrations.js";
 import { JEV_AGENT_DESCRIPTION, JEV_AGENT_NAME } from "./jev-agent-template.js";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { agentInspirations, type AgentInspiration } from "./agent-inspirations.generated.js";
 import { RecipeRabbit } from "./RecipeRabbit.js";
 import { JevLabelPermission } from "./JevLabelPermission.js";

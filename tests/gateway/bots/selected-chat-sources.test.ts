@@ -7,6 +7,7 @@ import { jsonb } from "../../../packages/gateway/src/chat/records.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { bootstrapChatSharing, ChatSharing } from "../../../packages/gateway/src/chat/sharing.js";
 import type { OwnerCollaborationDatabase } from "../../../packages/gateway/src/collaboration/database.js";
+import { createGoogleContextStore } from "../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { BOT, NOW, OWNER, OTHER_OWNER, createBotStateDatabase, createRealBotStateDatabase, insertChat } from "./bot-state-support.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { admitSessionRun } from "./shared-session-run-support.js";
@@ -46,6 +47,23 @@ it("pins only bounded selected text and refuses a changed or erased excerpt", as
   expect(JSON.stringify(selected)).not.toContain("orientation");
   await repository.kysely.deleteFrom("chat_messages").where("id", "=", "msg_prior_1").execute();
   await expect(reader.read(owner, destination, selected)).rejects.toThrow("context_unavailable");
+});
+
+it("does not export a Google-marked source or deliver selected text to a newly marked Bot Chat", async () => {
+  await priorMessage(1, "Private orientation");
+  const selected = await reader.prepare(owner, destination, BOT, [source]);
+  const contexts = createGoogleContextStore(repository.kysely);
+  await contexts.migrate();
+  const expiry = new Date(Date.now() + 60_000).toISOString();
+  const mark = (chatId: string) => contexts.mark({
+    ownerId: OWNER, chatId, googleAccountId: "10000000-0000-4000-8000-000000000001",
+    consentId: "consent_one", profileId: "managed", profileRevision: 1, purposeId: "assistant",
+    expiresAt: expiry, retentionDeadline: expiry,
+  });
+  await mark(destination);
+  await expect(reader.read(owner, destination, selected)).rejects.toThrow("context_unavailable");
+  await expect(reader.prepare(owner, destination, BOT, [source])).rejects.toThrow("context_unavailable");
+  await expect(reader.prepare(owner, source, BOT, [destination])).rejects.toThrow("context_unavailable");
 });
 
 it("checks both audiences and rejects other owners, project or archived Chats, active public links and previously shared scopes", async () => {

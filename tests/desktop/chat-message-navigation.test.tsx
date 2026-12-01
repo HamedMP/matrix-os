@@ -33,6 +33,15 @@ it("routes web links and file references through separate Chat actions", () => {
   expect(openFile).toHaveBeenCalledWith("reports/result.md");
 });
 
+it("hands off a remote Markdown image to the browser through the existing native bridge", () => {
+  const invoke = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("operator", { invoke });
+  render(<MessageResponse copyText={vi.fn()}>{"![Remote image](https://example.com/chart.png)"}</MessageResponse>);
+  fireEvent.click(screen.getByRole("button", { name: "Open image Remote image" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
+  expect(invoke).toHaveBeenCalledWith("shell:open-external", { url: "https://example.com/chart.png" });
+});
+
 it("opens an automatic summary's exact Slack reply and preserves its thread context", () => {
   const openWebLink = vi.fn(() => true);
   const url = "https://app.slack.com/client/T123/C456/thread/C456-1795161601.000001/1795161602.000001";

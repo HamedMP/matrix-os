@@ -103,6 +103,7 @@ const ROUTE_BASELINE: ReadonlyArray<readonly [string, string]> = [
   ["POST", "/api/collaboration/scopes/:scopeId/files/actions"],
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId"],
   ["POST", "/api/collaboration/scopes/:scopeId/apps/:appId/view"],
+  ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/data"],
   ["GET", "/api/collaboration/scopes/:scopeId/apps/:appId/assets/:assetPath{.+}"],
   ["POST", "/api/collaboration/scopes/:scopeId/apps/:appId/actions"],
   ["PUT", "/api/collaboration/scopes/:scopeId/drive"],
@@ -379,10 +380,12 @@ describe("shared Chat queue behavior (S01 foundation)", () => {
     ]);
 
     const claimed = await repository.claimNextQueuedTurn(owner, {
+      collaborationScopeId: collaborationIds.scope,
       chatId: collaborationIds.chat, turnId: "cturn_f_1", runId: "run_f_1", messageId: "msg_f_1", claimedAt: now,
     });
     expect(claimed?.message).toMatchObject({ actorId: collaborationActors.owner, purpose: "ai_request" });
     const blocked = await repository.claimNextQueuedTurn(owner, {
+      collaborationScopeId: collaborationIds.scope,
       chatId: collaborationIds.chat, turnId: "cturn_f_2", runId: "run_f_2", messageId: "msg_f_2", claimedAt: now,
     });
     expect(blocked).toBeNull();

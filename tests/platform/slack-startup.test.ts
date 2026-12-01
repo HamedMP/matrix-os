@@ -86,7 +86,7 @@ describe("Slack platform startup",()=>{
         installationGeneration: 1, linkCreatedAt: "2026-11-25T01:00:00.000Z" };
       const executor = { selectFrom: vi.fn(), selectAll: vi.fn(), where: vi.fn(),
         executeTakeFirst: vi.fn().mockResolvedValue({ machine_id: scope.machineId, handle: scope.handle, runtime_slot: "dev",
-          provisioning_class: "customer", clerk_user_id: scope.ownerId, public_ipv4: "203.0.113.1", status: "running",
+          provisioning_class: "customer", substrate: "vps", clerk_user_id: scope.ownerId, public_ipv4: "203.0.113.1", status: "running",
           deleted_at: null, hetzner_server_id: null, recovery_create_action_id: null, recovery_old_server_id: null }) };
       executor.selectFrom.mockReturnValue(executor);
       executor.selectAll.mockReturnValue(executor);

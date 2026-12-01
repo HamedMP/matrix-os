@@ -44,12 +44,12 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     attachmentKinds, composer,
   } = useActiveChat();
   const {
-    draft, setDraft, attachments, addAttachments, removeAttachment, attachmentRoom, unreadableAttachments, attachmentNotice,
+    draft, setDraft, attachments, addAttachments, removeAttachment, attachmentRoom, unreadableAttachments, attachmentNotice, matrixAttachmentScope,
     sentAttachments, canSend: composerCanSend, send, isSending, optimisticMessages, retrySend, editUnsent,
   } = composer;
   const unsentActions = useMemo(() => ({ onRetry: retrySend, onEdit: editUnsent }), [retrySend, editUnsent]);
   // A chat read here stops showing as Completed in the chat lists, as on Desktop.
-  useMarkChatRead(detail);
+  useMarkChatRead(chatReadFailed ? null : detail, activeChatId);
 
   const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto } = useChatThread({
     chatId: activeChatId,
@@ -161,6 +161,9 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
           draft,
           onChangeDraft: handleDraftChange,
           enabled: isConnected,
+          matrix: gatewayUrl && !isSending && (activeChatId === null
+            || (detail?.record.chat.ownerScope.type === "personal" && !detail.record.chat.collaboration && !chatReadFailed))
+            ? { gatewayUrl, scope: matrixAttachmentScope } : undefined,
         }),
         modelControl: directBot ? <ModelTrigger label="Agent model" fixed /> : (
           <ModelPicker
