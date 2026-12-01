@@ -108,7 +108,7 @@ jest.mock("@/lib/queries/use-cancel-run", () => ({
 }));
 jest.mock("@/lib/queries/use-computer-apps", () => ({
   useComputerApps: () => ({ apps: mockApps }),
-  installedAppSlug: (app: { slug: string }) => app.slug,
+  installedAppSlug: jest.requireActual("@/lib/apps").getAppIdentity,
 }));
 
 const mockCatalog = {
@@ -623,10 +623,13 @@ describe("chat screen: open chat", () => {
     expect(mockCancelRun).not.toHaveBeenCalled();
   });
 
-  it("shows a result card under a reply that refers to an app on the computer, and Open opens its preview", () => {
-    mockApps = [{ name: "Habit tracker", slug: "habit-tracker", category: "productivity",
-      file: "apps/habit-tracker/index.html", path: "apps/habit-tracker/index.html" }];
-    openChat({ runs: [finishedRun], messages: [reply("Done. I saved it to `apps/habit-tracker`.")] });
+  it.each([
+    ["creates", "Done. I saved it to `apps/habit-tracker`."],
+    ["edits", "Updated the tracker. [Open it](/files/apps/habit-tracker/dist/index.html)"],
+  ])("opens the installed app from a reply that %s it", (_scenario, text) => {
+    mockApps = [{ name: "Habit tracker", slug: "habits", category: "productivity",
+      file: "habit-tracker/index.html", path: "/files/apps/habit-tracker/index.html" }];
+    openChat({ runs: [finishedRun], messages: [reply(text)] });
     render(<ChatScreen />);
 
     expect(screen.getByText("Habit tracker")).toBeTruthy();
@@ -635,7 +638,7 @@ describe("chat screen: open chat", () => {
 
     expect(mockPush).toHaveBeenCalledWith({
       pathname: "/app-preview/[app]",
-      params: { app: "habit-tracker", runtimeSlug: "habit-tracker", name: "Habit tracker" },
+      params: { app: "habit-tracker", runtimeSlug: "habits", name: "Habit tracker" },
     });
   });
 
@@ -649,7 +652,7 @@ describe("chat screen: open chat", () => {
 
   it("does not take a bare relative path for an app in a project's chat", () => {
     mockApps = [{ name: "Habit tracker", slug: "habit-tracker",
-      file: "apps/habit-tracker/index.html", path: "apps/habit-tracker/index.html" }];
+      file: "habit-tracker/index.html", path: "/files/apps/habit-tracker/index.html" }];
     openChat({
       record: { projectId: "project_a", chat: { ownerScope: { type: "personal", ownerId: "user_a" }, id: "chat_habits", title: "Habit tracker app", revision: 4 } },
       runs: [finishedRun], messages: [reply("Done. I saved it to `apps/habit-tracker`.")],
