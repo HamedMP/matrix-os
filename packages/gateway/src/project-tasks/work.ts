@@ -53,6 +53,8 @@ export interface ProjectTaskWorkOptions {
   sessions: ProjectTaskSessionRepository;
   ports: TaskSessionPorts;
   cache?: PullRequestCache;
+  /** Clock for pull request observations; refreshes are ordered by when they were observed. */
+  now?: () => Date;
 }
 
 export interface StartResult {
@@ -64,9 +66,11 @@ export interface StartResult {
 
 export class ProjectTaskWork {
   private readonly cache: PullRequestCache;
+  private readonly now: () => Date;
 
   constructor(private readonly options: ProjectTaskWorkOptions) {
     this.cache = options.cache ?? new PullRequestCache();
+    this.now = options.now ?? (() => new Date());
   }
 
   /**
@@ -206,26 +210,29 @@ export class ProjectTaskWork {
     const local = cwd ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) })) : null;
     // Without a checkout nothing was looked up, so the stored summary stays; only a lookup can say there is no PR.
     let lookup: PullRequestLookup = cwd ? { status: "ok", pullRequest: null } : { status: "unavailable" };
+    // When the answer was observed: a lookup that started before a newer stored answer is stale.
+    let observedAt = this.now();
     if (cwd && row.branch) {
       const key = this.cacheKey(context, taskId, row.branch);
-      const cached = this.cache.get(key);
+      const cached = this.cache.getObserved(key);
       if (cached) {
-        lookup = cached;
+        lookup = cached.value;
+        observedAt = new Date(cached.observedAt);
       } else {
         // Only a fresh lookup is cached, so frequent reads cannot keep extending the 60 s expiry.
         lookup = await this.options.ports.pullRequests.find({ cwd, branch: row.branch });
-        this.cache.set(key, lookup);
+        this.cache.set(key, lookup, observedAt.getTime());
       }
     }
-    let task: ProjectTask;
+    let stored: { task: ProjectTask; stale: boolean };
     try {
-      task = await this.storeLookup(context, row, lookup, admitWrite);
+      stored = await this.storeLookup(context, row, lookup, observedAt, admitWrite);
     } catch (error: unknown) {
       if (!(error instanceof ProjectFenceError)) throw error;
       console.warn("[project-tasks] pull request summary not stored", error.code);
-      task = await this.options.tasks.task(context, row);
+      stored = { task: await this.options.tasks.task(context, row), stale: false };
     }
-    return { git: this.summary(row.branch, local, lookup, task), task };
+    return { git: this.summary(row.branch, local, lookup, stored.task, stored.stale), task: stored.task };
   }
 
   async openPullRequest(caller: TaskCaller, slug: string, taskId: string, draft: boolean): Promise<{ git: TaskGitSummary; task: ProjectTask }> {
@@ -239,37 +246,47 @@ export class ProjectTaskWork {
       title: `${view.key}: ${view.title}`.slice(0, 256),
       body: [view.description.trim().slice(0, 20_000), `Board task ${view.key}.`].filter(Boolean).join("\n\n"),
     });
+    // Observed once opening returns: the new PR exists from then on, so lookups started earlier are older.
+    const observedAt = this.now();
     const key = this.cacheKey(context, taskId, row.branch);
-    if (lookup.status === "ok") this.cache.set(key, lookup); else this.cache.delete(key);
+    if (lookup.status === "ok") this.cache.set(key, lookup, observedAt.getTime()); else this.cache.delete(key);
     const local = await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) }));
-    const task = await this.storeLookup(context, row, lookup);
-    return { git: this.summary(row.branch, local, lookup, task), task };
+    const { task, stale } = await this.storeLookup(context, row, lookup, observedAt);
+    return { git: this.summary(row.branch, local, lookup, task, stale), task };
   }
 
   // -------------------------------------------------------------------------
 
-  private summary(branch: string | null, local: { dirty: boolean; ahead: number; behind: number; changedFiles: number } | null, lookup: PullRequestLookup, task: ProjectTask): TaskGitSummary {
+  private summary(branch: string | null, local: { dirty: boolean; ahead: number; behind: number; changedFiles: number } | null, lookup: PullRequestLookup, task: ProjectTask, stale = false): TaskGitSummary {
     return {
       branch,
       dirty: local?.dirty ?? false,
       ahead: local?.ahead ?? 0,
       behind: local?.behind ?? 0,
       changedFiles: local?.changedFiles ?? 0,
-      pullRequest: lookup.status === "ok" ? lookup.pullRequest : task.pullRequest,
+      // A stale lookup lost to a newer stored summary, which is what the task now shows.
+      pullRequest: lookup.status === "ok" && !stale ? lookup.pullRequest : task.pullRequest,
       prStatus: lookup.status,
     };
   }
 
-  /** Store a fresh lookup on the task (with forward-only automation); an unavailable lookup keeps the stored summary. */
-  private async storeLookup(context: BoardContext, row: TaskRow, lookup: PullRequestLookup, admitWrite: WriteAdmission = (run) => run()): Promise<ProjectTask> {
-    if (lookup.status !== "ok" || (lookup.pullRequest === null && row.pr_number === null)) return this.options.tasks.task(context, row);
+  /**
+   * Store a fresh lookup on the task (with forward-only automation); an unavailable lookup keeps the stored summary.
+   * `stale` says a newer summary was already stored, so the caller shows the stored one instead of this lookup.
+   */
+  private async storeLookup(
+    context: BoardContext, row: TaskRow, lookup: PullRequestLookup, observedAt: Date, admitWrite: WriteAdmission = (run) => run(),
+  ): Promise<{ task: ProjectTask; stale: boolean }> {
+    if (lookup.status !== "ok" || (lookup.pullRequest === null && row.pr_number === null)) {
+      return { task: await this.options.tasks.task(context, row), stale: false };
+    }
     const pullRequest = lookup.pullRequest;
-    const { row: stored, changed } = await admitWrite(() => this.options.sessions.storePullRequest(
-      context.scope, row.id, pullRequest, { ...DEFAULT_AUTOMATION, ...context.board.automation },
+    const { row: stored, changed, stale } = await admitWrite(() => this.options.sessions.storePullRequest(
+      context.scope, row.id, pullRequest, { ...DEFAULT_AUTOMATION, ...context.board.automation }, observedAt,
     ));
     const task = await this.options.tasks.task(context, stored);
     if (changed) await this.options.tasks.signal("task.updated", context, task);
-    return task;
+    return { task, stale };
   }
 
   private async checkout(context: BoardContext, caller: TaskCaller, row: TaskRow): Promise<string | null> {
