@@ -124,7 +124,6 @@ describe("Linear delivery outbox", () => {
     clock += LINEAR_DELIVERY_LEASE_MS + 1;
     expect(await survivor.recoverPending()).toBe(0);
   });
-
   it("stores the pending event sealed, never as plain text", async () => {
     const { relayToMain } = holdingCreated();
     const linear = await instance({ relayToMain });
@@ -150,7 +149,6 @@ describe("Linear delivery recovery guards", () => {
     const rows = await db.selectFrom("factory_linear_event_receipts").select("encrypted_event").execute();
     expect(rows).toEqual([{ encrypted_event: expect.any(String) }, { encrypted_event: expect.any(String) }]);
   });
-
   it("keeps the event pending when the author lookup fails, instead of forwarding a member as a non-member", async () => {
     const directory: LinearActorDirectory = { ownerEmail: async () => null, memberForEmail: async ({ email }) => (email === "nima@example.com" ? "user_nima" : null) };
     // Linear's payload names the author without an email, so the platform looks it up.
@@ -167,7 +165,6 @@ describe("Linear delivery recovery guards", () => {
     await healthy.idle();
     expect(relayed.map((message) => [message.kind, message.payload.actorId])).toEqual([["session.created", "user_nima"]]);
   });
-
   it("never recovers an event to a different owner who installed the workspace since", async () => {
     const owners: string[] = [];
     const crashed = await instance({ relayToMain: () => new Promise(() => {}) });
@@ -184,7 +181,6 @@ describe("Linear delivery recovery guards", () => {
     const row = await db.selectFrom("factory_linear_event_receipts").selectAll().executeTakeFirstOrThrow();
     expect(row.encrypted_event).toBeNull();
   });
-
   it("does not count an attempt against events a full forwarder could not start", async () => {
     const linear = await instance();
     for (const body of ["a", "bb", "ccc"]) {
@@ -215,7 +211,6 @@ describe("Linear session order", () => {
     await linear.idle();
     expect(relayed.map((message) => message.kind)).toEqual(["session.created", "session.prompted"]);
   });
-
   it("keeps the order when another instance received the created event", async () => {
     const first = holdingCreated();
     const a = await instance({ relayToMain: first.relayToMain });
@@ -243,7 +238,6 @@ describe("Linear install during account deletion", () => {
     const linear = await instance({ env: { ACCOUNT_DELETION_SECRET: DELETION_SECRET } });
     expect((await startInstall(linear)).status).toBe(409);
   });
-
   it("does not save credentials from a callback that finishes after deletion was scheduled", async () => {
     await sql`DELETE FROM factory_linear_installations`.execute(db);
     await sql`CREATE TABLE IF NOT EXISTS account_deletion_jobs (owner_hash TEXT PRIMARY KEY, status TEXT NOT NULL, due_at TEXT NOT NULL, created_at TEXT NOT NULL)`.execute(db);
