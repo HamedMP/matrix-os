@@ -214,7 +214,9 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         return { status: "unavailable" };
       }
       const existing = await findPullRequest(cwd, branch);
-      if (existing.status !== "ok" || existing.pullRequest) return existing;
+      // Only a live PR is reused; a closed or merged one of the same branch gets a new PR.
+      const live = existing.status === "ok" && (existing.pullRequest?.state === "open" || existing.pullRequest?.state === "draft");
+      if (existing.status !== "ok" || live) return existing;
       try {
         await run("gh", [
           "pr", "create", `--head=${branch}`, `--base=${baseBranch}`, `--title=${title}`, `--body=${body}`, ...(draft ? ["--draft"] : []),

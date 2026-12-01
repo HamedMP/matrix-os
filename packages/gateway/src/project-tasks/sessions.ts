@@ -146,12 +146,29 @@ export class ProjectTaskSessionRepository {
     });
   }
 
-  /** Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere. */
-  async advance(scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus): Promise<TaskRow | null> {
+  /**
+   * Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere.
+   * With `options.onceKey` (a hex digest naming one start request) the move is decided at most once: the
+   * marker commits with the move, so a retry of a finished start never overrules a later person
+   * move, while a start that failed before this step still moves on its retry.
+   */
+  async advance(
+    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus, options: { onceKey?: string } = {},
+  ): Promise<TaskRow | null> {
+    const { onceKey } = options;
     return this.db.transaction().execute(async (trx) => {
       // Board before task, the order person moves take, so the two never wait on each other.
       await this.lockBoardFor(trx, scope);
       const current = await this.lockTask(trx, scope, taskId);
+      if (onceKey !== undefined) {
+        if (!/^[a-f0-9]{64}$/.test(onceKey)) throw new ProjectTaskError("invalid_request");
+        const reserved = await trx.insertInto("project_task_operations").values({
+          owner_id: scope.ownerId, client_request_id: `req_move_${onceKey}`, project_id: scope.projectId,
+          payload_hash: onceKey, task_id: taskId, created_at: this.now(),
+        }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing())
+          .returning("client_request_id").executeTakeFirst();
+        if (!reserved) return null;
+      }
       return from.includes(current.status as TaskStatus) ? this.moveInside(trx, scope, current, to) : null;
     });
   }

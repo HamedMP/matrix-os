@@ -152,7 +152,8 @@ export class ProjectTaskWork {
     }
 
     if (context.board.automation.startMovesToInProgress ?? DEFAULT_AUTOMATION.startMovesToInProgress) {
-      await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+      // Once per start request: a retry of a finished start leaves a later person move alone.
+      await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress", { onceKey: digest(seed, "start-move") });
     }
     const task = await tasks.task(context, await tasks.requireRow(context, taskId));
     await tasks.signal("task.updated", context, task);
