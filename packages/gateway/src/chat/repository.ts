@@ -52,8 +52,8 @@ import {
   type CanonicalChatTurn,
   type CanonicalChatUserState,
 } from "@matrix-os/contracts";
-import { Kysely, sql, type Dialect, type QueryExecutorProvider, type Selectable, type Transaction } from "kysely";
-import { readChatExecutionDefault, writeChatExecutionDefault } from "./execution-defaults.js";
+import { Kysely, sql, type Dialect, type Selectable, type Transaction } from "kysely";
+import { readChatExecutionDefault } from "./execution-defaults.js";
 import { z } from "zod/v4";
 import { bootstrapChatDatabase, type ChatDatabase, type ChatRunsTable, type ChatsTable } from "./database.js";
 import type { OwnerCollaborationDatabase } from "../collaboration/database.js";

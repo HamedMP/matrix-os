@@ -633,3 +633,14 @@ and read status from the 2692 terminal status service and chat run state.
    clearly different name in the UI so the two are not confused.
 7. **Old default app.** `home/apps/task-manager` is a personal Trello-style
    app with its own tables. It stays as it is; this board is project work.
+8. **Large chat repository.** `packages/gateway/src/chat/repository.ts` is
+   over 1,800 lines. The board adds no SQL there: the task worktree default
+   lives in `chat/execution-defaults.ts` and the create-time write in
+   `chat/creation-repository.ts`; the repository only gains a one-line
+   `getExecutionDefault` read that delegates. Extraction plan (follow-up under
+   ENG-509, before any further chat behavior lands in that file): move
+   archive/lifecycle, navigation/search and terminal-binding SQL into focused
+   modules beside `creation-repository.ts`, each taking the same Kysely
+   executor, with `ChatRepository` kept as the stable facade; move their
+   assertions out of `tests/gateway/chat-repository.test.ts` into matching
+   focused suites.
