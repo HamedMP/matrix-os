@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHomeMirror } from "../../../packages/gateway/src/sync/home-mirror.js";
 import { readManifest } from "../../../packages/gateway/src/sync/manifest.js";
 import { ensureHome } from "../../../packages/kernel/src/boot.js";
 import { createFakeR2, createFakeManifestDb } from "./fixtures/home-mirror-storage.js";
 
+async function seedStarterPaths(root: string, paths: readonly string[]) {
+  const starterHome = new URL("../../../home/", import.meta.url);
+  for (const path of paths) {
+    const destination = join(root, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await cp(new URL(path, starterHome), destination, { recursive: true });
+  }
+}
 
 describe("home mirror restart preserves local boot state", () => {
   const roots: string[] = [];
@@ -67,7 +75,7 @@ describe("home mirror restart preserves local boot state", () => {
     roots.push(target);
     const root = join(target, "home");
     const marker = join(target, "paid-home-restored");
-    ensureHome(root);
+    await seedStarterPaths(root, [path, removed]);
     expect(await readFile(join(root, path), "utf8")).not.toBe("backed-up owner soul");
     expect(await readFile(join(root, removed), "utf8")).toContain("Identity");
     const make = () => {
@@ -119,7 +127,7 @@ describe("home mirror restart preserves local boot state", () => {
     roots.push(target);
     const root = join(target, "home");
     const marker = join(target, "restored");
-    ensureHome(root);
+    await seedStarterPaths(root, [directory, file]);
     expect((await stat(join(root, directory))).isDirectory()).toBe(true);
     expect((await stat(join(root, file))).isFile()).toBe(true);
     if (state === "interrupted restore") {
