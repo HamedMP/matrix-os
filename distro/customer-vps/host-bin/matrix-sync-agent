@@ -11,11 +11,6 @@ set -euo pipefail
 
 source /opt/matrix/env/host.env
 
-if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ ! -f /opt/matrix/free-upgrade-promoted ]; then
-  exit 0
-fi
-
-
 readonly APP_DIR="/opt/matrix/app"
 readonly STAGING_DIR="/opt/matrix/staging"
 readonly BIN_DIR="/opt/matrix/bin"
