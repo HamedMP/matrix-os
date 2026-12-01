@@ -34,7 +34,7 @@ export async function recoverLinearEvents(deps: {
   if (!deps.forwarder.hasCapacity()) return 0;
   const rows = await deps.repository.claimPendingEvents(RECOVERY_BATCH);
   let recovered = 0;
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     if (!row.encrypted_event || deps.forwarder.holds(row.organization_id, row.event_id)) continue;
     const installation = await deps.repository.getInstallation(row.organization_id);
     let event: NormalizedLinearEvent | null = null;
@@ -43,13 +43,16 @@ export async function recoverLinearEvents(deps: {
     } catch (error: unknown) {
       console.warn("[factory-linear] pending event unreadable", error instanceof Error ? error.name : "UnknownError");
     }
-    if (!installation || !event) {
-      // Uninstalled since, or unreadable: nothing can deliver it, so its text goes now.
+    if (!installation || !event || installation.owner_id !== row.owner_id) {
+      // Uninstalled, now another owner's workspace, or unreadable: never deliver it elsewhere; its text goes now.
       await deps.repository.completeEventDelivery(row.organization_id, row.event_id);
       continue;
     }
-    // At capacity the lease simply runs out again and a later sweep retries.
-    if (!deps.forwarder.accept(event, installation)) break;
+    if (!deps.forwarder.accept(event, installation)) {
+      // At capacity: hand this and the remaining claims back uncounted, so load never uses up their attempts.
+      for (const unused of rows.slice(index)) await deps.repository.releaseEventClaim(unused.organization_id, unused.event_id);
+      break;
+    }
     recovered += 1;
   }
   return recovered;
