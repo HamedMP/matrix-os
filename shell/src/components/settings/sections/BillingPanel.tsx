@@ -35,6 +35,7 @@ import type {
   BillingEntitlementSummary,
   BillingTrialOffer,
 } from "@/hooks/useMatrixBillingAccess";
+import { FreeUpgradePanel } from "./FreeUpgradePanel";
 import { ActiveBillingPanel, BillingPortalButton, TrialPaymentRecoveryPanel } from "./BillingManagementPanel";
 import { isSelfHostedDocument } from "@/lib/self-host-mode";
 import {
@@ -727,7 +728,13 @@ function BillingPanelInner({
   };
 
   if (active === true && mode !== "add-computer") {
-    return <ActiveBillingPanel entitlement={entitlement ?? null} accessReason={accessReason ?? null} />;
+    return (
+      <div className="space-y-3">
+        <ActiveBillingPanel entitlement={entitlement ?? null} accessReason={accessReason ?? null} showMorePlans={mode !== "settings"} />
+        {mode === "settings" ? <FreeUpgradePanel free={entitlement?.source === "free"}
+          onCheckoutNavigate={onCheckoutNavigate} returnPath={checkoutReturnPath} onComplete={onRetry} /> : null}
+      </div>
+    );
   }
 
   if (accessIssue === "auth") {

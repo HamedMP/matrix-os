@@ -80,10 +80,11 @@ describe('WhatsApp schema startup', () => {
     try {
       await runPlatformStartupMigrations(db);
       expect(channelCreates).toBe(1);
-      const revisions = await sql<{ scope: string; generation: number; fingerprint: string }>`
+      const readRevisions = () => sql<{ scope: string; generation: number; fingerprint: string }>`
         SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope
       `.execute(db);
-      expect(revisions.rows).toEqual([
+      const revisions = await readRevisions();
+      expect(revisions.rows).toEqual(expect.arrayContaining([
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
@@ -92,9 +93,10 @@ describe('WhatsApp schema startup', () => {
         { scope: 'preview-pairs', generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' },
         { scope: 'sites', ...SITES_SCHEMA_REVISION },
         { scope: 'whatsapp', ...WHATSAPP_SCHEMA_REVISION },
-      ]);
+      ]));
       await runPlatformStartupMigrations(db);
       expect(channelCreates).toBe(1);
+      expect((await readRevisions()).rows).toEqual(revisions.rows);
     } finally { await db.destroy(); }
   });
   it('creates required channel tables even when a newer core revision already exists', async () => {

@@ -1,0 +1,266 @@
+import { randomUUID } from 'node:crypto';
+import { sql, type Selectable } from 'kysely';
+import { withAccountDeletionOwnerLock, getAccountDeletionAdmission } from '../account-deletion/admission.js';
+import { getUserMachine, type PlatformDB, type UserMachineRecord } from '../db.js';
+import { enqueueCheckoutCompensation, retireFreeOwnerCheckoutAttempt } from '../free-tier/free-owner-compensation.js';
+import { cleanupExpiredPrebillingCheckout, getPrebillingIntentByCheckoutAttempt } from '../prebilling-provisioning-store.js';
+import { enqueueMetalVmDeletion } from '../substrates/metal-vm-deletions.js';
+import { cutOverFreeUpgrade } from './cutover.js';
+import type { createFreeUpgradePreparation } from './preparation.js';
+import type { FreeUpgradeState, FreeUpgradesTable } from './schema.js';
+import { FREE_UPGRADE_SOURCE_SLOT } from './slots.js';
+
+const PAYMENT_DEADLINE_MS = 2 * 60 * 60_000;
+const FINAL_SYNC_DEADLINE_MS = 15 * 60_000;
+const RETENTION_MS = 48 * 60 * 60_000;
+const LEASE_MS = 5 * 60_000;
+const RETRY_MS = 10_000;
+const WORKER_INTERVAL_MS = 10_000;
+const MAX_TRACKED = 5;
+const MAX_PER_METAL_HOST = 2;
+const RUNNABLE = ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced',
+  'restored', 'verified_target', 'switched', 'verified', 'aborting'] as const satisfies readonly FreeUpgradeState[];
+
+type Upgrade = Selectable<FreeUpgradesTable>;
+type Phase = 'warm' | 'quiesce' | 'final' | 'restore' | 'verify' | 'activate' | 'resume_source' | 'delete_artifacts';
+
+export interface UpgradeGuestTransfer {
+  /** Guest operations are idempotent by upgrade ID and phase. The transport must enforce guest identity and bounded I/O. */
+  run(phase: Phase, input: { upgradeId: string; source: UserMachineRecord; target?: UserMachineRecord; signal: AbortSignal }): Promise<boolean>;
+  retrieveStripeSubscription(subscriptionId: string): Promise<unknown>;
+  ensureSourceAwake(source: UserMachineRecord): Promise<boolean>;
+  suspendSource(source: UserMachineRecord): Promise<boolean>;
+}
+
+async function lease(db: PlatformDB, now: Date, fleetLimit: number, hostLimit: number): Promise<Upgrade[]> {
+  const at = now.toISOString();
+  const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
+  return db.transaction(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext('free-upgrades-worker-capacity'))`.execute(trx.executor);
+    const leasedCount = await trx.executor.selectFrom('free_upgrades')
+      .select(({ fn }) => fn.countAll<number>().as('count')).where('lease_until', '>', at).executeTakeFirstOrThrow();
+    const available = fleetLimit - Number(leasedCount.count);
+    if (available <= 0) return [];
+    const candidates = await trx.executor.selectFrom('free_upgrades as upgrade')
+      .innerJoin('user_machines as source', 'source.machine_id', 'upgrade.source_machine_id')
+      .selectAll('upgrade').select('source.metal_host_id')
+      .where('upgrade.state', 'in', RUNNABLE)
+      .where((eb) => eb.or([eb('upgrade.lease_until', 'is', null), eb('upgrade.lease_until', '<=', at)]))
+      .where((eb) => eb.or([eb('upgrade.next_attempt_at', 'is', null), eb('upgrade.next_attempt_at', '<=', at)]))
+      .where((eb) => eb.or([eb('upgrade.state', '<>', 'verified'), eb('upgrade.verified_at', '<=', cutoff)]))
+      .orderBy('upgrade.next_attempt_at', 'asc').orderBy('upgrade.created_at', 'asc')
+      .limit(Math.min(100, fleetLimit * hostLimit * 2)).forUpdate('upgrade').skipLocked().execute();
+    const results: Upgrade[] = [];
+    for (const candidate of candidates) {
+      if (results.length >= available) break;
+      const host = candidate.metal_host_id;
+      if (!host) continue;
+      const leasedOnHost = await trx.executor.selectFrom('free_upgrades as upgrade')
+        .innerJoin('user_machines as source', 'source.machine_id', 'upgrade.source_machine_id')
+        .select(({ fn }) => fn.countAll<number>().as('count'))
+        .where('source.metal_host_id', '=', host).where('upgrade.lease_until', '>', at).executeTakeFirstOrThrow();
+      if (Number(leasedOnHost.count) >= hostLimit) continue;
+      const updated = await trx.executor.updateTable('free_upgrades').set({
+        lease_id: randomUUID(), lease_until: new Date(now.getTime() + LEASE_MS).toISOString(),
+      }).where('id', '=', candidate.id).where('generation', '=', candidate.generation)
+        .where('state', '=', candidate.state).returningAll().executeTakeFirst();
+      if (updated) results.push(updated);
+    }
+    return results;
+  });
+}
+
+function claimedUpdate(db: PlatformDB, upgrade: Upgrade) {
+  return db.executor.updateTable('free_upgrades').where('id', '=', upgrade.id).where('state', '=', upgrade.state)
+    .where('generation', '=', upgrade.generation).where('lease_id', '=', upgrade.lease_id)
+    .where('lease_until', '>', new Date().toISOString());
+}
+
+async function advance(db: PlatformDB, upgrade: Upgrade, target: FreeUpgradeState, patch: {
+  target_machine_id?: string;
+  failed_at?: string;
+  read_only_at?: string;
+  verified_at?: string;
+  next_attempt_at?: string;
+} = {}) {
+  await claimedUpdate(db, upgrade).set({
+    lease_id: null, lease_until: null, generation: upgrade.generation + 1,
+    next_attempt_at: new Date().toISOString(), state: target, ...patch,
+  }).execute();
+}
+
+async function expireUnclaimedHolds(db: PlatformDB, at: string) {
+  await sql`
+    WITH expired AS (
+      SELECT upgrade.id, upgrade.generation FROM free_upgrades upgrade
+      JOIN upgrade_holds hold ON hold.upgrade_id = upgrade.id
+      WHERE upgrade.state = 'held' AND hold.expires_at <= ${at}
+      ORDER BY hold.expires_at LIMIT 100 FOR UPDATE OF upgrade SKIP LOCKED
+    ), abandoned AS (
+      UPDATE free_upgrades upgrade SET state = 'abandoned', generation = upgrade.generation + 1
+      FROM expired WHERE upgrade.id = expired.id
+        AND upgrade.state = 'held' AND upgrade.generation = expired.generation
+      RETURNING upgrade.id
+    )
+    DELETE FROM upgrade_holds hold USING abandoned WHERE hold.upgrade_id = abandoned.id
+  `.execute(db.executor);
+}
+
+export function startFreeUpgradeRunner(options: {
+  db: PlatformDB;
+  env: NodeJS.ProcessEnv;
+  transfer: UpgradeGuestTransfer;
+  preparation: ReturnType<typeof createFreeUpgradePreparation>;
+  fleetLimit?: number;
+  hostLimit?: number;
+}): () => Promise<void> {
+  const { db, env, transfer, preparation } = options;
+  let active: Promise<void> | undefined;
+  let closed = false;
+  const lifetime = new AbortController();
+
+  async function execute(upgrade: Upgrade) {
+    const now = new Date();
+    const at = now.toISOString();
+    const { state, id, clerk_user_id: owner } = upgrade;
+    const source = await getUserMachine(db, upgrade.source_machine_id);
+    if (!source || source.generation !== upgrade.source_generation) throw new Error('upgrade_source_changed');
+    const shouldAbort = state !== 'aborting' && state !== 'switched' && state !== 'verified' && (
+      (upgrade.paid_at && now.getTime() >= Date.parse(upgrade.paid_at) + PAYMENT_DEADLINE_MS)
+      || (upgrade.read_only_at && now.getTime() >= Date.parse(upgrade.read_only_at) + FINAL_SYNC_DEADLINE_MS)
+      || !(await getAccountDeletionAdmission(db, owner, env)).newWorkAllowed
+    );
+    if (shouldAbort) {
+      console.error('[free-upgrade] ALERT move exceeded deadline or owner unavailable', id);
+      return advance(db, upgrade, 'aborting', { failed_at: at });
+    }
+    const attempt = await db.executor.selectFrom('billing_checkout_attempts').select('stripe_session_id')
+      .where('id', '=', id).where('clerk_user_id', '=', owner).executeTakeFirst();
+    if (!attempt?.stripe_session_id || !upgrade.stripe_payment) throw new Error('upgrade_payment_missing');
+    const intent = await getPrebillingIntentByCheckoutAttempt(db, id);
+    const targetId = upgrade.target_machine_id ?? intent?.machineId;
+    const target = targetId ? await getUserMachine(db, targetId) : undefined;
+    const run = (phase: Phase) => transfer.run(phase, {
+      upgradeId: id, source, target,
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
+    });
+    if (state === 'aborting') {
+      if (upgrade.read_only_at && !await run('resume_source')) return;
+      if (!await run('delete_artifacts')) return;
+      await withAccountDeletionOwnerLock(db, owner, async (trx) => {
+        const dropped = await claimedUpdate(trx, upgrade).set({
+          state: 'abandoned', generation: upgrade.generation + 1, lease_until: null, lease_id: null,
+        }).returning('id').executeTakeFirst();
+        if (!dropped) return;
+        if (intent) {
+          await trx.executor.updateTable('prebilling_provisioning_intents').set({ payment_confirmed_at: null })
+            .where('id', '=', intent.id).where('state', '<>', 'authorized').execute();
+          await cleanupExpiredPrebillingCheckout(trx, {
+            intentId: intent.id, clerkUserId: owner, stripeSessionId: attempt.stripe_session_id!, now: at,
+          });
+        }
+        await enqueueCheckoutCompensation(trx, {
+          stripeSessionId: attempt.stripe_session_id!, checkoutAttemptId: id,
+          stripeSubscriptionId: upgrade.stripe_payment!.subscriptionId, at,
+        });
+        await retireFreeOwnerCheckoutAttempt(trx, attempt.stripe_session_id!, 'abandoned', at, true);
+        await trx.executor.deleteFrom('upgrade_holds').where('upgrade_id', '=', id).execute();
+      }, env);
+      return;
+    }
+    if (state === 'paid' || state === 'target_building') {
+      if (!await transfer.ensureSourceAwake(source)) return;
+      if (target?.status === 'failed' && target.attempt >= 3) {
+        console.error('[free-upgrade] ALERT target build attempts exhausted', id);
+        return advance(db, upgrade, 'aborting', { failed_at: at });
+      }
+      if (!target || target.status === 'failed') {
+        await preparation.preparePaid({
+          upgradeId: id, owner, serverType: upgrade.quote.serverType, regionSlug: upgrade.quote.regionSlug,
+          sessionId: attempt.stripe_session_id, sessionExpiresAt: upgrade.checkout_expires_at ?? at,
+        });
+        if (state === 'paid') await advance(db, upgrade, 'target_building', { next_attempt_at: new Date(now.getTime() + RETRY_MS).toISOString() });
+        return;
+      }
+      if (intent?.state !== 'ready_waiting_for_billing' || target.status !== 'running') return;
+      if (await run('warm')) return advance(db, upgrade, 'warm_synced', { target_machine_id: target.machineId });
+      return;
+    }
+    if (!target && state !== 'verified') throw new Error('upgrade_target_missing');
+    switch (state) {
+      case 'warm_synced':
+        // Persist the quiesce deadline before the first guest-side write fence.
+        return advance(db, upgrade, 'read_only', { read_only_at: at });
+      case 'read_only':
+        if (await run('quiesce') && await run('final')) return advance(db, upgrade, 'final_synced');
+        return;
+      case 'final_synced':
+        if (await run('restore')) return advance(db, upgrade, 'restored');
+        return;
+      case 'restored':
+        if (await run('verify')) return advance(db, upgrade, 'verified_target');
+        return;
+      case 'verified_target':
+        await cutOverFreeUpgrade(db, upgrade, await transfer.retrieveStripeSubscription(upgrade.stripe_payment.subscriptionId), env);
+        return;
+      case 'switched':
+        if (await run('activate') && await transfer.suspendSource(source) && await run('delete_artifacts')) {
+          return advance(db, upgrade, 'verified', { verified_at: new Date().toISOString() });
+        }
+        return;
+      case 'verified':
+        if (!source.metalHostId || source.runtimeSlot !== FREE_UPGRADE_SOURCE_SLOT || source.status !== 'suspended') return;
+        await db.transaction(async (trx) => {
+          const done = await claimedUpdate(trx, upgrade).set({
+            state: 'source_retired', generation: upgrade.generation + 1, lease_id: null, lease_until: null,
+          }).returning('id').executeTakeFirst();
+          if (!done) return;
+          const retired = await trx.executor.updateTable('user_machines')
+            .set({ status: 'deleted', deleted_at: at })
+            .where('machine_id', '=', source.machineId).where('runtime_slot', '=', FREE_UPGRADE_SOURCE_SLOT)
+            .where('generation', '=', source.generation).where('status', '=', 'suspended')
+            .where('deleted_at', 'is', null).returning('machine_id').executeTakeFirst();
+          if (!retired) throw new Error('upgrade_source_retirement_conflict');
+          await enqueueMetalVmDeletion(trx, {
+            metalHostId: source.metalHostId!, machineId: source.machineId, generation: source.generation,
+            metalVmId: source.metalVmId, reason: 'upgraded', now,
+          });
+        });
+    }
+  }
+
+  async function tick() {
+    const now = new Date();
+    await expireUnclaimedHolds(db, now.toISOString());
+    const jobs = await lease(db, now, options.fleetLimit ?? MAX_TRACKED, options.hostLimit ?? MAX_PER_METAL_HOST);
+    const results = await Promise.allSettled(jobs.map(async upgrade => {
+      try {
+        await execute(upgrade);
+      } finally {
+        await claimedUpdate(db, upgrade).set({
+          lease_id: null, lease_until: null, next_attempt_at: new Date(Date.now() + RETRY_MS).toISOString(),
+        }).execute();
+      }
+    }));
+    for (const result of results) {
+      if (result.status === 'rejected') console.error('[free-upgrade] runner step failed', result.reason instanceof Error ? result.reason.message : 'unknown');
+    }
+  }
+
+  function runTick() {
+    if (closed || active) return;
+    active = tick().catch((error: unknown) => {
+      console.error('[free-upgrade] worker unavailable', error instanceof Error ? error.name : typeof error);
+    }).finally(() => { active = undefined; });
+  }
+
+  const timer = setInterval(runTick, WORKER_INTERVAL_MS);
+  timer.unref();
+  runTick();
+  return async () => {
+    closed = true;
+    clearInterval(timer);
+    lifetime.abort();
+    await active;
+  };
+}

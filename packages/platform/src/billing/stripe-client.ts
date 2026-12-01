@@ -52,6 +52,7 @@ export interface StripeCheckoutSessionInput {
   trialPeriodDays?: number | null;
   paymentMethodMode?: 'card_required' | 'dynamic';
   prebillingIntentId?: string;
+  freeUpgradeId?: string;
   attribution?: MarketingAttribution;
   googleAnalytics?: GoogleAnalyticsAttribution;
   planSlug?: MatrixBillingPlanSlug;

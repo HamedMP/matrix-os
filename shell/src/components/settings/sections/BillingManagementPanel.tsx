@@ -119,14 +119,17 @@ export function BillingPortalButton({
 export function ActiveBillingPanel({
   entitlement,
   accessReason,
+  showMorePlans = true,
 }: {
   entitlement: BillingEntitlementSummary | null;
   accessReason: string | null;
+  showMorePlans?: boolean;
 }) {
   if (entitlement?.source === "free") {
     // A former paid owner on Free keeps their billing customer: keep their receipts, never plan controls.
     return (
       <FreePlanBillingPanel
+        showMorePlans={showMorePlans}
         receipts={entitlement.portalAvailable ? <BillingPortalButton entitlement={entitlement} label="View receipts" /> : null}
       />
     );

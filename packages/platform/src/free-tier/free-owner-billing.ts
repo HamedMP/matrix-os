@@ -24,6 +24,15 @@ const SWEEP_BATCH = 25;
 const SESSIONS_PER_OWNER = 20;
 const SWEEP_INTERVAL_MS = 5 * 60_000;
 
+// Ordinary free-owner compensation must leave a claimed upgrade to its own
+// settlement and migration workflow. A failed move explicitly queues a refund.
+const notUpgradeCheckout = sql<boolean>`NOT EXISTS (
+  SELECT 1 FROM free_upgrades
+  WHERE free_upgrades.id = billing_checkout_attempts.id
+    AND free_upgrades.clerk_user_id = billing_checkout_attempts.clerk_user_id
+    AND free_upgrades.state NOT IN ('held', 'abandoned', 'source_retired')
+)`;
+
 export interface FreeOwnerBillingDeps {
   db: PlatformDB;
   stripe: Pick<StripeBillingClient, 'expireCheckoutSession' | 'compensateFreeOwnerCheckout'>;
@@ -45,6 +54,7 @@ export async function expireOpenCheckoutsForFreeOwner(deps: FreeOwnerBillingDeps
     .where('clerk_user_id', '=', clerkUserId)
     .where('status', 'in', ['creating', 'open'])
     .where('stripe_session_id', 'is not', null)
+    .where(notUpgradeCheckout)
     .limit(SESSIONS_PER_OWNER)
     .execute();
   let pending = 0;
@@ -118,6 +128,7 @@ async function queuePaidCheckoutsOfFreeOwners(db: PlatformDB, at: Date): Promise
     .select(['id', 'clerk_user_id', 'stripe_session_id', 'created_at'])
     .where('status', '=', 'paid')
     .where('stripe_session_id', 'is not', null)
+    .where(notUpgradeCheckout)
     .where(freeOwnerPredicate(sql.ref('billing_checkout_attempts.clerk_user_id')))
     .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_free_owner_compensations')
       .select('billing_free_owner_compensations.stripe_checkout_session_id')
@@ -152,6 +163,7 @@ export async function runFreeOwnerBillingSweep(deps: FreeOwnerBillingDeps): Prom
   const owners = await deps.db.executor.selectFrom('billing_checkout_attempts').select('clerk_user_id').distinct()
     .where('status', 'in', ['creating', 'open'])
     .where('stripe_session_id', 'is not', null)
+    .where(notUpgradeCheckout)
     .where(freeOwnerPredicate(sql.ref('billing_checkout_attempts.clerk_user_id')))
     .limit(SWEEP_BATCH)
     .execute();

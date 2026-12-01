@@ -1,4 +1,6 @@
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
+import { createFreeUpgradeCheckout, type FreeUpgradePrebilling } from './free-upgrades/checkout.js';
+import { createFreeUpgradeRoutes } from './free-upgrades/routes.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
 import { resolveNewCardTrialDays } from './billing/trial-policy.js';
@@ -147,6 +149,8 @@ export function createBillingRoutes(options: {
   now?: () => Date;
   upsertEntitlement?: typeof upsertBillingEntitlement;
   prebilling?: PrebillingCheckoutCoordinator;
+  freeUpgradeAdmission?: (owner: string) => Promise<boolean>;
+  freeUpgradePrebilling?: FreeUpgradePrebilling;
   fundedAiRepository?: Pick<import('./ai-funded-policy-repository.js').AiFundedPolicyRepository,
     'grantCreditInTransaction' | 'getCheckoutFundingSummary'>;
   fundedModelProbes?: import('./ai-funded-model-probes.js').FundedModelProbeService;
@@ -236,6 +240,11 @@ export function createBillingRoutes(options: {
     return c.json({ url: attempt.checkoutUrl }, 200);
   }
 
+  app.route('/upgrade', createFreeUpgradeRoutes({
+    db: options.db, env, now, admission: options.freeUpgradeAdmission,
+    resolveOwner: (c) => resolveRouteClerkUserId(c, 'upgrade'),
+  }));
+
   app.post('/checkout', bodyLimit({ maxSize: BILLING_BODY_LIMIT }), async (c) => {
     const clerkUserId = await resolveRouteClerkUserId(c, 'checkout');
     if (!clerkUserId) return c.json({ error: 'Unauthorized' }, 401);
@@ -246,6 +255,13 @@ export function createBillingRoutes(options: {
     } catch (err: unknown) {
       if (err instanceof SyntaxError) return c.json({ error: 'Invalid request' }, 400);
       throw err;
+    }
+    if (typeof body === 'object' && body !== null && 'mode' in body && body.mode === 'upgrade') {
+      const result = await createFreeUpgradeCheckout({
+        db: options.db, stripe: options.stripe, env, now: now(),
+        admission: options.freeUpgradeAdmission, preparation: options.freeUpgradePrebilling,
+      }, clerkUserId, body);
+      return c.json(result.body, result.status);
     }
     const parsed = CheckoutRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
@@ -583,6 +599,9 @@ export function createBillingRoutes(options: {
       if (session.clerkUserId !== clerkUserId) throw new Error('checkout_session_owner_mismatch');
       const resolvedAt = now().toISOString();
       if (session.status === 'complete') {
+        const upgrade = await options.db.executor.selectFrom('free_upgrades').select('id')
+          .where('id', '=', activeAttempt.id).where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+        if (upgrade) return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
         await resolveCheckoutAttempt(
           options.db,
           activeAttempt.stripeSessionId,

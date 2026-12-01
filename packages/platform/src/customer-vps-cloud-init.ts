@@ -40,6 +40,7 @@ export interface CustomerHostConfig {
   collaborationPairEnv?: string;
   /** Server-authoritative runtime marker for shared and owner-only PR Preview machines. */
   previewRuntimeEnv?: string;
+  freeUpgradeStagedEnv?: string;
   supportPublicKey?: string;
 }
 
@@ -88,6 +89,7 @@ export function renderCloudInitTemplate(template: string, input: CustomerHostCon
     collaborationDisabledEnv: '',
     collaborationPairEnv: '',
     previewRuntimeEnv: '',
+    freeUpgradeStagedEnv: '',
   };
   return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, rawKey: string) => {
     const key = rawKey as keyof CustomerHostConfig;

@@ -23,6 +23,7 @@ export const PLATFORM_FEATURE_FLAGS = {
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
   freeTierEnabled: 'free-tier-enabled',
+  freeUpgradeEnabled: 'free-upgrade-enabled',
   /** Gates the idle sleeper's suspends; scheduled wakes keep running (ENG-520 P6). */
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
@@ -76,6 +77,13 @@ export async function resolveRuntimeSwitch(
   if (!flags?.configured) return runtimeSwitch.whenUnconfigured;
   const value = await flags.evaluate(runtimeSwitch.flag, subject);
   return value ?? runtimeSwitch.whenUnknown;
+}
+
+/** Admits new Free upgrade and paid-backup requests for the opted-in owner cohort. */
+export function isFreeUpgradeEnabled(flags: ServerFeatureFlags, owner: string): Promise<boolean> {
+  return resolveRuntimeSwitch(flags, {
+    flag: PLATFORM_FEATURE_FLAGS.freeUpgradeEnabled, whenUnknown: false, whenUnconfigured: false,
+  }, { distinctId: owner });
 }
 
 /** 15 s keeps poll-to-effect under a minute for workers that react to changes (see onFlagChange). */

@@ -152,6 +152,7 @@ def render_smoke(args):
         "collaborationDisabledEnv": "",
         "collaborationPairEnv": "",
         "previewRuntimeEnv": "",
+        "freeUpgradeStagedEnv": "",
         "supportPublicKey": "",
     }
     values.update(given)

@@ -309,6 +309,7 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  freeUpgrade?: import('./free-upgrades/runtime.js').FreeUpgradeRuntime;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -596,6 +597,8 @@ export function createApp(deps: {
     captureEvent: captureFunnelEvent,
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+    freeUpgradeAdmission: deps.freeUpgrade?.admission,
+    freeUpgradePrebilling: deps.freeUpgrade?.preparation,
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,

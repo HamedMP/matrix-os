@@ -20,6 +20,9 @@ const posthogClientMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../../shell/src/lib/posthog-client.js", () => posthogClientMock);
+vi.mock("../../shell/src/components/settings/sections/FreeUpgradePanel.js", () => ({
+  FreeUpgradePanel: () => null,
+}));
 
 function installClerkMock() {
   vi.doMock("@clerk/nextjs", () => ({

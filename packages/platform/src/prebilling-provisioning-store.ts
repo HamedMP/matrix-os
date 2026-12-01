@@ -1,3 +1,4 @@
+import { FREE_UPGRADE_TARGET_SLOT } from './free-upgrades/slots.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { initializeCustomerFundedStarterPolicy, lockCustomerFundedStarterActivation } from './customer-funded-starter-policy.js';
@@ -54,7 +55,7 @@ export interface NewPrebillingIntent {
   id: string;
   checkoutAttemptId: string;
   clerkUserId: string;
-  runtimeSlot: 'primary';
+  runtimeSlot: 'primary' | typeof FREE_UPGRADE_TARGET_SLOT;
   planSlug: MatrixBillingPlanSlug;
   billingInterval: MatrixBillingInterval;
   serverType: string;
@@ -134,7 +135,7 @@ export async function listAuthorizedPrebillingFallbackIntents(
 ): Promise<PrebillingProvisioningIntent[]> {
   await db.ready;
   const rows = await db.executor.selectFrom('prebilling_provisioning_intents').selectAll()
-    .where('state', '=', 'authorized').where('machine_id', 'is', null)
+    .where('state', '=', 'authorized').where('runtime_slot', '=', 'primary').where('machine_id', 'is', null)
     .where((eb) => eb.or([eb('lease_expires_at', 'is', null), eb('lease_expires_at', '<=', now)]))
     .orderBy('authorized_at', 'asc').limit(Math.max(1, Math.min(100, Math.trunc(limit)))).execute();
   return rows.map(mapIntent);
@@ -199,6 +200,7 @@ export async function listPaidPrebillingIntentsNeedingPreparation(
   await db.ready;
   const rows = await db.executor.selectFrom('prebilling_provisioning_intents').selectAll()
     .where('payment_confirmed_at', 'is not', null)
+    .where('runtime_slot', '=', 'primary')
     .where('state', 'in', ['payment_settling', 'preparation_failed'])
     .where('updated_at', '<=', updatedBefore)
     .where((eb) => eb.or([
@@ -399,7 +401,7 @@ export async function markPrebillingIntentReady(
   await lockCustomerFundedStarterActivation(db, input.clerkUserId);
   const updated = await sql<{ ready: boolean }>`
     WITH eligible AS (
-      SELECT intent.id, intent.payment_confirmed_at
+      SELECT intent.id, intent.payment_confirmed_at, intent.runtime_slot
       FROM prebilling_provisioning_intents AS intent
       WHERE intent.id = ${input.intentId}
         AND intent.machine_id = ${input.machineId}
@@ -421,11 +423,11 @@ export async function markPrebillingIntentReady(
     ), activated AS (
       UPDATE user_machines AS machine
       SET activation_state = CASE
-            WHEN eligible.payment_confirmed_at IS NOT NULL THEN 'authorized'
+            WHEN eligible.payment_confirmed_at IS NOT NULL AND eligible.runtime_slot <> ${FREE_UPGRADE_TARGET_SLOT} THEN 'authorized'
             ELSE machine.activation_state
           END,
           activation_authorized_at = CASE
-            WHEN eligible.payment_confirmed_at IS NOT NULL
+            WHEN eligible.payment_confirmed_at IS NOT NULL AND eligible.runtime_slot <> ${FREE_UPGRADE_TARGET_SLOT}
               THEN COALESCE(machine.activation_authorized_at, ${input.now})
             ELSE machine.activation_authorized_at
           END
@@ -441,17 +443,17 @@ export async function markPrebillingIntentReady(
     ), marked AS (
       UPDATE prebilling_provisioning_intents AS intent
       SET state = CASE
-            WHEN eligible.payment_confirmed_at IS NOT NULL THEN 'authorized'
+            WHEN eligible.payment_confirmed_at IS NOT NULL AND eligible.runtime_slot <> ${FREE_UPGRADE_TARGET_SLOT} THEN 'authorized'
             ELSE 'ready_waiting_for_billing'
           END,
           ready_at = COALESCE(intent.ready_at, ${input.now}),
           authorized_at = CASE
-            WHEN eligible.payment_confirmed_at IS NOT NULL
+            WHEN eligible.payment_confirmed_at IS NOT NULL AND eligible.runtime_slot <> ${FREE_UPGRADE_TARGET_SLOT}
               THEN COALESCE(intent.authorized_at, ${input.now})
             ELSE intent.authorized_at
           END,
           lease_expires_at = CASE
-            WHEN eligible.payment_confirmed_at IS NOT NULL THEN NULL
+            WHEN eligible.payment_confirmed_at IS NOT NULL AND eligible.runtime_slot <> ${FREE_UPGRADE_TARGET_SLOT} THEN NULL
             ELSE intent.lease_expires_at
           END,
           reserved_hourly_cost_micros = 0,

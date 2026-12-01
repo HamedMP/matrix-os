@@ -52,6 +52,7 @@ export const CODEX_VERIFIED_NPM_PACKAGE = `@openai/codex@${CODEX_VERIFIED_VERSIO
 export const CODEX_TERMINAL_LAUNCH_COMMAND = "codex --no-alt-screen";
 export * from "#ai-provider";
 export * from "#billing-catalog";
+export * from "#free-upgrade";
 export * from "#ai-provider";
 export * from "#billing-public";
 export * from "#agent-runtime-config";

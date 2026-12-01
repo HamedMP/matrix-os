@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { AppProviders } from "../../../shell/src/app/providers";
 import { OnboardingGate } from "../../../shell/src/components/OnboardingGate";
 import { Settings } from "../../../shell/src/components/Settings";
 import { Button } from "../../../shell/src/components/ui/button";
@@ -38,7 +39,7 @@ export function capturePostHogLog() {}
 
 const normalSettings = params.has("settings");
 createRoot(document.getElementById("root")!).render(
-  <>
+  <AppProviders>
     {normalSettings
       ? <><img src="/wallpapers/matrix-dusk.webp" alt="" className="fixed inset-0 h-full w-full object-cover" /><Settings open onOpenChange={() => {}} defaultSection="billing" /></>
       : <OnboardingGate platformSessionActive={false}><div /></OnboardingGate>}
@@ -47,5 +48,5 @@ createRoot(document.getElementById("root")!).render(
       <Button disabled variant="ghost">Disabled ghost</Button>
       <input disabled aria-label="Disabled field" />
     </div>
-  </>,
+  </AppProviders>,
 );

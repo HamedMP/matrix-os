@@ -13,6 +13,7 @@ import { migrateFundedProbeCache } from "./funded-probe-cache-migration.js";
 import { FUNDED_PROBE_CACHE_REVISION } from "./funded-probe-cache-revision.js";
 import { migrateAiFundedPricing } from './funded-pricing-review-migration.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision.js';
+import { migrateFreeUpgrades } from '../free-upgrades/schema.js';
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 
@@ -37,6 +38,9 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   });
   await runPlatformMigration(db, migratePreviewPairPublisher, {
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,
+  });
+  await runPlatformMigration(db, migrateFreeUpgrades, {
+    scope: 'free-upgrades', revision: { generation: 2, fingerprint: 'free-upgrade-runner-v2' }, deadlockAttempts: 12,
   });
   // A preview may have recorded a newer core generation without this channel.
   // Keep its core marker intact while independently ensuring our channel schema.
