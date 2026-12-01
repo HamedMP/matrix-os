@@ -54,7 +54,7 @@ describe("kernel canonical Chat adapter", () => {
         suppressAiGeneration: true,
       },
       expect.any(AbortController),
-      { model: "claude-sonnet-5", accessSourceId: "owner_anthropic_key" },
+      { model: "claude-sonnet-5", accessSourceId: "owner_anthropic_key", requestApproval: expect.any(Function) },
     );
     expect(events).toEqual([
       { type: "state.updated", state: { sessionId: "session_1" } },

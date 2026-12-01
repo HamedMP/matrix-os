@@ -1,14 +1,16 @@
+import { FREE_CAPACITY_FULL_CODE } from '@matrix-os/contracts/free-plan-copy';
 import { METAL_PROVISION_MIN_INTERVAL_MS } from '../substrates/metal-provisioner.js';
 import type { Context } from 'hono';
 import type { PlatformDB } from '../db.js';
-import type { FreeProvisionOutcome, FreeRuntimeProvisioner } from './provision-free-runtime.js';
+import type { FreeProvisionOutcome, FreeTierRuntime } from './provision-free-runtime.js';
 
 /**
  * The free branch of `POST /api/auth/provision-runtime` (spec 2691, ENG-520;
  * ported from PR #3414 with the runtime reported as `metal`).
  */
 
-const BUSY_RETRY_AFTER_SECONDS = '60';
+/** Retry-After for a full free plan; the journey retry route answers the same. */
+export const FREE_CAPACITY_RETRY_AFTER_SECONDS = '60';
 const SETUP_RETRY_AFTER_SECONDS = '30';
 
 interface ProvisionIdentity {
@@ -20,7 +22,7 @@ interface ProvisionIdentity {
 export interface FreeProvisionRouteDeps {
   db: PlatformDB;
   appEnv: NodeJS.ProcessEnv;
-  provisioner?: FreeRuntimeProvisioner;
+  freeTier?: FreeTierRuntime;
   selectProvisionIdentityForClerkUser: (db: PlatformDB, userId: string, env: NodeJS.ProcessEnv) => Promise<ProvisionIdentity | null>;
   ensureProvisionedPlatformUser: (db: PlatformDB, input: {
     clerkUserId: string; handle: string; displayName?: string; email?: string; runtimeId: string;
@@ -39,8 +41,8 @@ function respond(c: Context, clerkUserId: string, outcome: FreeProvisionOutcome)
     case 'waitlisted':
       return c.json({ error: 'Free plan is invite only', code: 'waitlisted' }, 403);
     case 'busy':
-      c.header('Retry-After', BUSY_RETRY_AFTER_SECONDS);
-      return c.json({ error: 'Free capacity is full', code: 'busy' }, 503);
+      c.header('Retry-After', FREE_CAPACITY_RETRY_AFTER_SECONDS);
+      return c.json({ error: 'Free capacity is full', code: FREE_CAPACITY_FULL_CODE }, 503);
     case 'runtime_exists':
       return c.json({ error: 'Runtime already exists', code: 'runtime_exists' }, 409);
     case 'plan_unavailable':
@@ -74,13 +76,14 @@ export async function provisionFreeRuntimeForRequest(
   deps: FreeProvisionRouteDeps,
   options: { implicit?: boolean } = {},
 ): Promise<Response | null> {
-  if (!deps.provisioner) {
-    if (options.implicit) return null;
+  const provisioner = deps.freeTier?.provisioner;
+  if (!provisioner) {
+    if (options.implicit && !deps.freeTier) return null;
     return c.json({ error: 'Free plan unavailable', code: 'free_tier_unavailable' }, 503);
   }
   const identity = await deps.selectProvisionIdentityForClerkUser(deps.db, clerkUserId, deps.appEnv);
   if (!identity) return options.implicit ? null : c.json({ error: 'Handle unavailable', code: 'handle_unavailable' }, 409);
-  const outcome = await deps.provisioner.provision({ clerkUserId, handle: identity.handle });
+  const outcome = await provisioner.provision({ clerkUserId, handle: identity.handle });
   if (options.implicit && NOT_FREE.has(outcome.kind)) return null;
   if (outcome.kind === 'created' || outcome.kind === 'existing') {
     await deps.ensureProvisionedPlatformUser(deps.db, {

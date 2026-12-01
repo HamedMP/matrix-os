@@ -3,7 +3,7 @@ import { readUsageWaiverAudit } from "./ai-funded-usage-waiver-audit.js";
 import { cleanupExpiredCustomerCharges, inventoryExpiredCustomerCharges } from "./ai-funded-customer-credit-cleanup.js";
 import { isPostpaidAuthorization, readCustomerChargeRelease, releaseCustomerCharge } from "./ai-funded-customer-charge-release.js";
 import { settlePostpaidUsage } from "./ai-funded-postpaid-settlement.js";
-import { replaySettledFundedUsage } from "./ai-funded-settlement-replay.js";
+import { provenanceColumns, replaySettledFundedUsage, storedProvenanceMatches, type StoredUpstreamProvenance } from "./ai-funded-settlement-replay.js";
 import { readFundedRecoveryAudit } from "./ai-funded-recovery-audit.js";
 import { reconcileFundedTerminalAfterSettlement } from "./ai-funded-terminal-reconciliation.js";
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
@@ -26,7 +26,7 @@ import {
   usageReservationLimit,
 } from "./ai-funded-metering-helpers.js";
 import { createFundedAuthorize } from "./ai-funded-authorization.js";
-import { FREE_MANAGED_MODEL_ID, grantFreeMonthlyAllowance, isFreeAllowanceEntryId, type FreeFundingConfig } from "./free-tier/funded-policy.js";
+import { FREE_MANAGED_MODEL_ID, grantFreeDailyAllowance, isFreeAllowanceEntryId, raiseEarlierFreeBudgetDefault, type FreeFundingConfig } from "./free-tier/funded-policy.js";
 import { isFreePrepaidHold } from "./free-tier/prepaid-unknown-usage.js";
 import { isFreeMetalRuntime } from "./free-tier/free-runtime.js";
 import {
@@ -53,6 +53,7 @@ import {
   type FundedAiSettlementResponse,
   type FundedAiStartResponse,
   JevProvenanceSchema,
+  type FundedAiUpstreamSelection,
 } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
@@ -112,6 +113,7 @@ export interface AiFundedMeteringRepositoryOptions {
   inFlightTtlMs: number;
   reservationIdFactory?: () => string;
   freeFunding?: FreeFundingConfig;
+  verifyUpstream?: (input: { ownerId: string; modelId: string; selection: FundedAiUpstreamSelection }) => Promise<boolean>;
 }
 
 // Monetary and cleanup responsibilities live in focused modules.
@@ -138,7 +140,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
     const checkedAt = checked.toISOString();
     const currentPeriod = utcMonthStart(checked);
     await options.db.ready;
-    // A free metal runtime's read can grant the monthly allowance (ENG-520 P7), which takes the
+    // A free metal runtime's read can grant the daily allowance (ENG-520 P7), which takes the
     // account-deletion and billing owner locks; admission takes those before the funded owner lock,
     // so this read takes them first too. Paid reads keep their original single lock.
     const freeBeforeLock = await isFreeMetalRuntime(options.db.executor, identity.machineId);
@@ -161,7 +163,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       const runtime = await trx.executor.selectFrom("ai_funded_runtime_policies")
         .select([
           "owner_id", "runtime_slot", "enabled", "allowed_model_ids", "monthly_budget_microusd",
-          "expires_at", "revision",
+          "expires_at", "revision", "uses_free_model_default",
         ])
         .where("machine_id", "=", identity.machineId).executeTakeFirst();
       const global = await trx.executor.selectFrom("ai_funded_global_policy")
@@ -187,7 +189,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         && (runtime.expires_at === null || Date.parse(runtime.expires_at) > checked.getTime());
       // A free runtime reads its funding under the same model and allowance rules its admission uses. The
       // allowance is granted only while the runtime is fundable and its owner may start new work.
-      if (free && enabled && newWorkAllowed) await grantFreeMonthlyAllowance(trx, identity, checked, grantCreditInTransaction);
+      if (free && enabled && newWorkAllowed) await grantFreeDailyAllowance(trx, identity, checked, grantCreditInTransaction);
       await trx.executor.updateTable("ai_funded_runtime_balances").set({
         ...advanceMonthWindow(currentPeriod),
         updated_at: checkedAt,
@@ -195,7 +197,13 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         .where("owner_id", "=", identity.ownerId)
         .where("runtime_slot", "=", identity.runtimeSlot).execute();
       const balance = await reconcileExpiredPromotionalCredit(trx.executor, identity, checkedAt);
-      const monthlyBudgetMicrousd = exactInteger(runtime.monthly_budget_microusd);
+      // Runtimes registered before the daily allowance may still hold an earlier default budget.
+      const runtimeBudget = free
+        ? await raiseEarlierFreeBudgetDefault(trx.executor, identity.machineId,
+          { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision,
+            systemDefault: runtime.uses_free_model_default }, checkedAt)
+        : { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision };
+      const monthlyBudgetMicrousd = runtimeBudget.budgetMicrousd;
       const allowedModelIds = enabled
         ? intersectModels(parseModels(global.allowed_model_ids), parseModels(runtime.allowed_model_ids))
           .filter((model) => !free || model === FREE_MANAGED_MODEL_ID)
@@ -229,7 +237,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         policy: {
           enabled: enabled && allowedModelIds.length > 0,
           globalRevision: global.revision,
-          runtimeRevision: runtime.revision,
+          runtimeRevision: runtimeBudget.revision,
           allowedModelIds: enabled ? allowedModelIds : [],
           monthlyBudgetMicrousd,
           checkedAt,
@@ -538,6 +546,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
     reservationTtlMs: options.reservationTtlMs,
     policyFreshnessMs: options.policyFreshnessMs,
     freeFunding: { ...options.freeFunding, grantCreditInTransaction },
+    verifyUpstream: options.verifyUpstream,
   });
 
   async function startReservation(
@@ -558,6 +567,11 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         .where("token_id", "=", request.tokenId).forUpdate().executeTakeFirst();
       if (!reservation || isSpeechAuthorization(reservation.authorization_response)) throw new AiFundedPolicyError("unauthorized");
       if (reservation.terminal_outcome !== null || reservation.execution_admission_release !== null || reservation.charge_waiver !== null || reservation.customer_charge_release !== null) throw new AiFundedPolicyError("reservation_closed");
+      if (reservation.selected_upstream === "aws_bedrock"
+        && !FundedAiAuthorizationResponseSchema.parse(JSON.parse(reservation.authorization_response)).reservation.bedrockRouteFingerprint) {
+        // Pre-rollout holds can be released or settled, but cannot start or replay a start without a pin.
+        throw new AiFundedPolicyError("access_disabled");
+      }
       if (reservation.status === "in_flight") {
         if (reservation.start_response === null) throw new Error("In-flight reservation is missing its response");
         const saved = FundedAiStartResponseSchema.parse(JSON.parse(reservation.start_response));
@@ -604,6 +618,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
     actualCostMicrousd: number | null;
     customerCharge?: "waived";
     jevProvenance?: z.infer<typeof JevProvenanceSchema>;
+    upstreamProvenance?: StoredUpstreamProvenance;
     manualReview?: { expectedRequestId: string; evidenceRef: string; reviewer: string };
     notDispatched?: JevNoDispatchAttestation;
   }, finalizationMode: "exact" | "conservative"): Promise<{
@@ -654,6 +669,20 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       });
       if (reservation.model_id !== JEV_MODEL_ID && request.jevProvenance !== undefined) {
         throw new AiFundedPolicyError("idempotency_conflict");
+      }
+      if (reservation.model_id === JEV_MODEL_ID && request.upstreamProvenance !== undefined) {
+        throw new AiFundedPolicyError("idempotency_conflict");
+      }
+      if (reservation.selected_upstream !== null && finalizationMode === "exact"
+        && request.upstreamProvenance?.upstream !== reservation.selected_upstream) {
+        throw new AiFundedPolicyError("idempotency_conflict");
+      }
+      if (reservation.selected_upstream === "aws_bedrock" && finalizationMode === "exact") {
+        const pinnedRoute = FundedAiAuthorizationResponseSchema.parse(JSON.parse(reservation.authorization_response))
+          .reservation.bedrockRouteFingerprint;
+        if (request.upstreamProvenance?.bedrockRouteFingerprint !== pinnedRoute) {
+          throw new AiFundedPolicyError("idempotency_conflict");
+        }
       }
       if (reservation.model_id === JEV_MODEL_ID) {
         if (request.jevProvenance !== undefined
@@ -706,7 +735,8 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       const actualCostMicrousd = request.actualCostMicrousd ?? reserved;
       if (reservation.charge_waiver !== null) {
         const response = await settleWaivedUsage(trx.executor, reservation, actualCostMicrousd,
-          exactInteger(runtime.monthly_budget_microusd), checkedAt, request.jevProvenance, request.manualReview);
+          exactInteger(runtime.monthly_budget_microusd), checkedAt,
+          request.jevProvenance ?? request.upstreamProvenance, request.manualReview);
         return { response, finalizationMode: "exact" } as const;
       }
       if (reservation.status === "settled") {
@@ -741,8 +771,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
           .where("reservation_id", "=", reservation.reservation_id).executeTakeFirstOrThrow();
         if (latest.status === "settled" && exactInteger(latest.actual_microusd) === actualCostMicrousd
           && latest.settlement_response !== null
-          && latest.resolved_model === (request.jevProvenance?.resolvedModel ?? null)
-          && latest.pricing_version === (request.jevProvenance?.pricingVersion ?? null)
+          && storedProvenanceMatches(latest, request.jevProvenance ?? request.upstreamProvenance)
           && (!request.manualReview || (latest.manual_review_evidence_ref === request.manualReview.evidenceRef
             && latest.manual_review_actor === request.manualReview.reviewer))) {
           return {
@@ -801,8 +830,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       const updated = await trx.executor.updateTable("ai_funded_usage_reservations").set({
         status: "settled",
         actual_microusd: actualCostMicrousd,
-        resolved_model: request.jevProvenance?.resolvedModel ?? null,
-        pricing_version: request.jevProvenance?.pricingVersion ?? null,
+        ...provenanceColumns(request.jevProvenance ?? request.upstreamProvenance),
         settled_at: checkedAt,
         finalization_mode: finalizationMode,
         ...(request.manualReview ? {
@@ -860,6 +888,8 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
       ...(request.mode === "exact" && request.customerCharge ? { customerCharge: request.customerCharge } : {}),
       ...(request.mode === "exact" && request.jevProvenance
         ? { jevProvenance: request.jevProvenance } : {}),
+      ...(request.mode === "exact" && request.upstreamProvenance
+        ? { upstreamProvenance: request.upstreamProvenance } : {}),
     }, request.mode === "not_dispatched" ? "exact" : request.mode);
     return FundedAiFinalizationResponseSchema.parse({
       ...settlement.response,

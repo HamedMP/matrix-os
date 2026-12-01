@@ -134,7 +134,12 @@ describe('onboarding journey on the free plan', () => {
   });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
-  function journeyApp(options: { resolveEntitlement?: () => Promise<BillingEntitlement | null>; stripeEnabled?: boolean } = {}) {
+  function journeyApp(options: {
+    resolveEntitlement?: () => Promise<BillingEntitlement | null>;
+    stripeEnabled?: boolean;
+    metalUnavailable?: boolean;
+    maxRuntimes?: number;
+  } = {}) {
     const unused = async () => { throw new Error('unexpected hostd call'); };
     const client = {
       capacity, createVm, listVms: async () => [], destroy, getVm: unused,
@@ -152,7 +157,10 @@ describe('onboarding journey on the free plan', () => {
       tokenFactory: () => ({ token: 'registration-token', hash: hashRegistrationToken('registration-token'), expiresAt: '2026-11-21T13:00:00.000Z' }),
       postgresPasswordFactory: () => 'postgres-secret', log: () => {},
     });
-    const freeTier = createFreeTierRuntime({ db, config: { maxRuntimes: 10, inviteRequired: true }, metal, env: {} });
+    const freeTier = createFreeTierRuntime({
+      db, config: { maxRuntimes: options.maxRuntimes ?? 10, inviteRequired: true },
+      metal: options.metalUnavailable ? undefined : metal, env: {}, log: () => {},
+    });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
       machineId: 'vps-machine', status: 'provisioning',
     }) as unknown as Awaited<ReturnType<CustomerVpsService['provision']>>);
@@ -160,7 +168,7 @@ describe('onboarding journey on the free plan', () => {
       db,
       appEnv: {},
       customerVpsService: { provision } as Partial<CustomerVpsService> as CustomerVpsService,
-      freeRuntimeProvisioner: freeTier?.provisioner,
+      freeTier,
       stripeBillingEntitlementsEnabled: () => options.stripeEnabled ?? true,
       resolveEffectiveBillingEntitlement: options.resolveEntitlement
         ?? ((routeDb, clerkUserId, now, runtimeSlot) => resolveEffectiveBillingEntitlement(routeDb, clerkUserId, now, runtimeSlot, {})),
@@ -200,6 +208,25 @@ describe('onboarding journey on the free plan', () => {
     expect(createVm).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('returns unavailable when the configured free runtime provider is missing (Stripe: %s)', async (stripeEnabled) => {
+    const { app, provision } = journeyApp({ stripeEnabled, metalUnavailable: true });
+
+    const response = await retry(app);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: 'provisioning_unavailable' });
+    expect(provision).not.toHaveBeenCalled();
+  });
+
+  it('allows an entitled customer to retry while the free provider is unavailable', async () => {
+    const resolveEntitlement = vi.fn(async () => paidEntitlement());
+    const { app, provision } = journeyApp({ stripeEnabled: false, metalUnavailable: true, resolveEntitlement });
+
+    expect((await retry(app)).status).toBe(200);
+    expect(resolveEntitlement).toHaveBeenCalledOnce();
+    expect(provision).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])('an invited free owner reaches provisioning when Stripe enabled is %s', async (stripeEnabled) => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     const { app, provision } = journeyApp({ stripeEnabled });
@@ -219,6 +246,19 @@ describe('onboarding journey on the free plan', () => {
     // The guest registers: the journey moves on to the normal first-run state.
     await db.executor.updateTable('user_machines').set({ status: 'running' }).where('clerk_user_id', '=', OWNER).execute();
     expect((await journey(app)).phase).toBe('first_run');
+  });
+
+  it('answers a full free plan with the capacity code so clients can say so (ENG-520)', async () => {
+    await addFreeTierInvite(db, { clerkUserId: 'user_someoneelse', invitedBy: 'ops' });
+    await upsertBillingEntitlement(db, { ...buildFreeEntitlement('user_someoneelse', NOW) });
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const { app } = journeyApp({ maxRuntimes: 1 });
+
+    const result = await retry(app);
+    expect(result.status).toBe(503);
+    expect(result.headers.get('retry-after')).toBe('60');
+    expect(await result.json()).toEqual({ error: 'busy' });
+    expect(createVm).not.toHaveBeenCalled();
   });
 
   it('a first build whose guest never registers turns retryable on the journey, with no maintenance worker', async () => {

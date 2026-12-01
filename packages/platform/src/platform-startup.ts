@@ -39,6 +39,7 @@ import {
 import { createAtsDb, resolveAtsDatabaseUrl, type AtsDB } from './ats-db.js';
 import { startAtsBackgroundWorker } from './ats-background-worker.js';
 import { startGooglePurchaseWorker } from './billing/google-purchases.js';
+import { createFreeOwnerBillingRuntime } from './free-tier/free-owner-billing.js';
 import type { Orchestrator } from './orchestrator.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import {
@@ -62,8 +63,9 @@ import { shutdownPlatformApp } from './shutdown-platform-app.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
-import { loadConfiguredFreeTier, type FreeTierConfig } from './free-tier/config.js';
-import { createFreeTierRuntime, type FreeRuntimeProvisioner } from './free-tier/provision-free-runtime.js';
+import { loadConfiguredFreeTier } from './free-tier/config.js';
+import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
   PlatformStartupConfigError,
@@ -121,6 +123,11 @@ import {
 } from './ai-funded-policy-routes.js';
 import { loadAiCreditCheckoutConfig } from './ai-credit-checkout.js';
 import { createFundedModelProbeService, loadFundedModelProbeLimits, type FundedModelProbeService } from './ai-funded-model-probes.js';
+import {
+  createAiFundedUpstreamPreferenceRepository,
+  loadAiFundedUpstreamPreferenceConfig,
+  type AiFundedUpstreamPreferenceRepository,
+} from './ai-funded-upstream-preference.js';
 import {
   createR2CapabilityGate,
   createStorageGatedHetznerClient,
@@ -312,7 +319,7 @@ type CreatePlatformApp = (deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
-  freeTier?: { config: FreeTierConfig; provisioner?: FreeRuntimeProvisioner };
+  freeTier?: FreeTierRuntime;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -437,9 +444,13 @@ async function startPlatformServerWithCleanup(
       service: speechService })
     : undefined;
   // Read once at startup: free signup and free funded admission share it.
-  const freeTierConfig = loadConfiguredFreeTier(process.env);
+  const appEnv = process.env;
+  const serverFlags = createServerFeatureFlags({ env: appEnv });
+  registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
+  const freeTierConfig = loadConfiguredFreeTier(appEnv);
   let fundedAiRepository: AiFundedPolicyRepository | undefined;
   let fundedModelProbes: FundedModelProbeService | undefined;
+  let fundedUpstreamPreferences: AiFundedUpstreamPreferenceRepository | undefined;
   let pricingJob: ReturnType<typeof startFundedPricingReviewJob> | undefined;
   const pricingJobConfig = fundedPricingReviewRuntimeConfig(process.env, fundedAiConfig.enabled, backgroundWorkersEnabled);
   if (fundedAiConfig.enabled) {
@@ -451,6 +462,7 @@ async function startPlatformServerWithCleanup(
       });
       registerCustomMcpStartupCleanup(async () => { await pricingJob?.shutdown(); });
     }
+    const upstreamPreferenceConfig = loadAiFundedUpstreamPreferenceConfig(process.env);
     fundedAiRepository = createAiFundedPolicyRepository({
       db,
       credentialHashSecret: fundedAiConfig.credentialHashSecret,
@@ -459,6 +471,7 @@ async function startPlatformServerWithCleanup(
       policyFreshnessMs: fundedAiConfig.policyFreshnessMs,
       freeFunding: freeTierConfig?.dailyFundedSpendMicrousd === undefined
         ? {} : { dailyFundedSpendMicrousd: freeTierConfig.dailyFundedSpendMicrousd },
+      verifyUpstream: input => fundedUpstreamPreferences?.verifyUpstream(input) ?? Promise.resolve(false),
     });
     const probeLimits = loadFundedModelProbeLimits(process.env);
     fundedModelProbes = createFundedModelProbeService({
@@ -466,6 +479,9 @@ async function startPlatformServerWithCleanup(
       credentials: fundedAiRepository,
       relayBaseUrl: process.env.MATRIX_FUNDED_AI_RELAY_URL,
       relayControlToken: fundedAiConfig.relayControlToken,
+      ...(upstreamPreferenceConfig.enabled
+        ? { bedrockModelIds: upstreamPreferenceConfig.bedrockModelIds }
+        : {}),
       ...probeLimits,
       cloudflarePreviewEnabled: cloudflareBinding !== undefined,
       ...(pricingRegistryEnabled ? { readPricingReview: async (modelId: string, signal: AbortSignal) => {
@@ -475,6 +491,22 @@ async function startPlatformServerWithCleanup(
         return review;
       } } : {}),
     });
+    if (upstreamPreferenceConfig.enabled) {
+      fundedUpstreamPreferences = createAiFundedUpstreamPreferenceRepository({
+        db,
+        config: upstreamPreferenceConfig,
+        featureFlags: serverFlags,
+        selectionSecret: process.env.AI_FUNDED_UPSTREAM_SELECTION_SECRET ?? "",
+        readCachedBedrock: modelId => {
+          const deadlineAtMs = Date.now() + 1_500;
+          return fundedModelProbes!.readCached!(modelId, {
+            upstream: "aws_bedrock",
+            signal: AbortSignal.timeout(1_500),
+            deadlineAtMs,
+          });
+        },
+      });
+    }
     internalFundedAiRuntimeRoutes = createAiFundedRuntimeRoutes({
       db,
       platformSecret: fundedAiConfig.platformSecret,
@@ -486,6 +518,7 @@ async function startPlatformServerWithCleanup(
       cloudflareBinding,
       ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
       isolatedChat: parseIsolatedChatEnvelope(process.env.MATRIX_ISOLATED_CHAT_ENVELOPE),
+      upstreamPreferences: fundedUpstreamPreferences,
     });
     internalFundedAiRelayRoutes = createAiFundedRelayRoutes({
       ...(googleQualifiedRuntime ? { qualified: googleQualifiedRuntime.service } : {}),
@@ -493,6 +526,7 @@ async function startPlatformServerWithCleanup(
       repository: fundedAiRepository,
       listPricingReviews: pricingStore.list,
       ...(pricingRegistryEnabled ? { invalidatePricingRoute: fundedModelProbes.invalidateAfterUpstreamFailure } : {}),
+      upstreamPreferences: fundedUpstreamPreferences,
     });
     internalFundedAiOperatorRoutes = createAiFundedOperatorRoutes({
       db,
@@ -1249,7 +1283,6 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
-  const appEnv = process.env;
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
   const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth });
@@ -1270,12 +1303,17 @@ async function startPlatformServerWithCleanup(
   // and the idle sleeper (MATRIX_FREE_TIER_SLEEP_ENABLED) that suspends idle free runtimes and wakes them for scheduled work.
   const metalRuntime = createConfiguredMetalRuntime({
     db, env: appEnv, backgroundWorkersEnabled: metalWorkersEnabled, substrates: substrateRegistry, platformSecret,
+    flags: serverFlags,
     customerVps: customerVpsDependencies
       ? { config: customerVpsDependencies.config, cloudInitTemplate: customerVpsDependencies.cloudInitTemplate }
       : undefined,
   });
   registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
-  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner });
+  // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
+  const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
+  registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
+  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+    ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1384,6 +1422,7 @@ async function startPlatformServerWithCleanup(
         await metalShutdown;
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
+          freeOwnerBilling.stop(),
           collaboration?.shutdown(),
           slack.close(),
           whatsappRuntime?.shutdown(),
@@ -1395,6 +1434,7 @@ async function startPlatformServerWithCleanup(
           closeUpstreamDispatchers(),
           customMcpShutdown?.(),
           coreRepo.shutdown(),
+          serverFlags.shutdown(),
         ]);
         await integrationShutdown?.();
         posthogProcessErrors.dispose();

@@ -173,6 +173,34 @@ it("installs capability bootstrap before app scripts and binds native messages t
   expect(request).not.toHaveBeenCalled();
 });
 
+it("keeps the loaded WebView and its app document when the bridge transport changes", async () => {
+  const initialRequest = jest.fn();
+  const renewedRequest = jest.fn(() => new Promise<Response>(() => {}));
+  const view = render(<AppRuntimeFrame url={runtime} title="Notes" app="notes" requestAppBridge={initialRequest} />);
+  const webView = screen.getByTestId("webview");
+  const bootstrap = webView.props.injectedJavaScriptBeforeContentLoaded;
+  const launchId = /launch="([a-z0-9]+)"/.exec(bootstrap)![1];
+  const documentUrl = "https://app.matrix-os.com/apps/notes/";
+  const documentId = "loadeddocument";
+
+  await act(async () => {
+    webView.props.onMessage({ nativeEvent: { url: documentUrl, data: JSON.stringify({ type: "matrix:app-ready", launchId, documentId }) } });
+  });
+
+  view.rerender(<AppRuntimeFrame url={runtime} title="Notes" app="notes" requestAppBridge={renewedRequest} />);
+
+  expect(screen.getByTestId("webview") === webView).toBe(true);
+  expect(webView.props.injectedJavaScriptBeforeContentLoaded).toBe(bootstrap);
+  await act(async () => {
+    webView.props.onMessage({ nativeEvent: { url: documentUrl, data: JSON.stringify({
+      type: "matrix:app-request", launchId, documentId, id: 1, kind: "capability", input: { kind: "integrations.list" },
+    }) } });
+  });
+
+  expect(initialRequest).not.toHaveBeenCalled();
+  expect(renewedRequest).toHaveBeenCalledWith("/api/bridge/capabilities", expect.anything());
+});
+
 it("binds an arbitrary nested catalog identity and runtime slug to the real native broker", async () => {
   const nestedRuntime = "https://app.matrix-os.com/apps/timer/?session=fixture";
   const request = jest.fn(() => new Promise<Response>(() => {}));

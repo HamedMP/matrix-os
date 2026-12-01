@@ -95,8 +95,7 @@ import { createGoldenSnapshotRoutes } from './golden-snapshot-routes.js';
 import type { GoldenSnapshotService } from './golden-snapshot-service.js';
 import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
 import { createLegacyContainerRoutes } from './legacy-container-routes.js';
-import type { FreeTierConfig } from './free-tier/config.js';
-import type { FreeRuntimeProvisioner } from './free-tier/provision-free-runtime.js';
+import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
@@ -141,7 +140,7 @@ import {
   resolveAppDomainIdentity,
 } from './session-routing-identity.js';
 import { createSessionRoutingMiddleware } from './session-routing-middleware.js';
-import { runtimeProxyBodyLimitBytes } from './runtime-proxy-fetch.js';
+import { runtimeProxyBodyLimit } from './runtime-proxy-fetch.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { proxyLegacyRouteToSubstrate } from './substrates/legacy-proxy-route.js';
@@ -309,7 +308,7 @@ export function createApp(deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
-  freeTier?: { config: FreeTierConfig; provisioner?: FreeRuntimeProvisioner };
+  freeTier?: FreeTierRuntime;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -574,7 +573,7 @@ export function createApp(deps: {
     ensureProvisionedPlatformUser,
     resolveAppDomainIdentity,
     getGatewayUrlForHandle,
-    freeRuntimeProvisioner: deps.freeTier?.provisioner,
+    freeTier: deps.freeTier,
   }));
 
   const billingStripe=createAccountDeletionGuardedStripeClient(db, appEnv.STRIPE_SECRET_KEY
@@ -609,7 +608,7 @@ export function createApp(deps: {
     db,
     appEnv,
     customerVpsService: deps.customerVpsService,
-    freeRuntimeProvisioner: deps.freeTier?.provisioner,
+    freeTier: deps.freeTier,
     matrixProvisioner,
     stripeBillingEntitlementsEnabled,
     resolveEffectiveBillingEntitlement,
@@ -719,16 +718,9 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
-  const proxyBodyLimit = bodyLimit({ maxSize: PROXY_BODY_LIMIT });
-  const speechUploadBodyLimit = bodyLimit({
-    maxSize: runtimeProxyBodyLimitBytes('POST', '/api/speech/transcriptions', PROXY_BODY_LIMIT),
-  });
   const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
-  app.use('*', (c, next) => (
-    runtimeProxyBodyLimitBytes(c.req.method, c.req.path, PROXY_BODY_LIMIT) > PROXY_BODY_LIMIT
-      ? speechUploadBodyLimit(c, next)
-      : proxyBodyLimit(c, next)
-  ), createSessionRoutingMiddleware({
+  // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
+  app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
     docker,
     orchestrator,
@@ -738,6 +730,8 @@ export function createApp(deps: {
     platformSecret,
     platformJwtSecret,
     legacyContainerRoutingEnabled,
+    freePlanAvailable: Boolean(deps.freeTier?.provisioner),
+    freeSignupOffer: Boolean(deps.freeTier?.provisioner) && deps.freeTier?.config.inviteRequired === false,
     proxyTimeoutMs: PROXY_TIMEOUT_MS,
     authShellProxyTimeoutMs: AUTH_SHELL_PROXY_TIMEOUT_MS,
     codeServerPort: CODE_SERVER_PORT,

@@ -87,6 +87,7 @@ import {
   type ChatRecord,
 } from "./records.js";
 import { ChatRunLifecycleRepository } from "./run-lifecycle-repository.js";
+import { ChatRecoveredArtifactRepository } from "./recovered-artifact-repository.js";
 import {
   reconcileProviderBindings,
   type ProviderBindingReconciliationResult,
@@ -437,6 +438,7 @@ export class ChatRepository {
   private readonly transactionScoped: boolean;
   private readonly detail: ChatDetailRepository;
   private readonly runLifecycle: ChatRunLifecycleRepository;
+  private readonly recoveredArtifacts: ChatRecoveredArtifactRepository;
   private readonly queue: ChatQueueRepository;
   private readonly steering: ChatSteeringRepository;
   private readonly outboxDelivery: ChatOutboxDelivery;
@@ -477,6 +479,13 @@ export class ChatRepository {
       ),
       this.repositoryOptions.assistantDeltaWrites,
       this.repositoryOptions.activityWrites,
+    );
+    this.recoveredArtifacts = new ChatRecoveredArtifactRepository(
+      this.kysely,
+      (fn) => this.transact(fn),
+      (executor, owner, chatId, revision, eventType, payload) => this.appendOutbox(
+        executor, owner, chatId, revision, eventType, payload,
+      ),
     );
     this.queue = new ChatQueueRepository(
       this.kysely,
@@ -1555,6 +1564,17 @@ export class ChatRepository {
     signal?: AbortSignal,
   ) {
     return this.runLifecycle.appendAssistantAttachment(ownerInput, input, signal);
+  }
+
+  async listFinishedCodexRuns(input: Parameters<ChatRecoveredArtifactRepository["listFinishedCodexRuns"]>[0]) {
+    return this.recoveredArtifacts.listFinishedCodexRuns(input);
+  }
+
+  async attachRecoveredArtifact(
+    ownerInput: ChatOwner,
+    input: Parameters<ChatRecoveredArtifactRepository["attachToFinalReply"]>[1],
+  ) {
+    return this.recoveredArtifacts.attachToFinalReply(ownerInput, input);
   }
 
   async finishRun(ownerInput: ChatOwner, input: {

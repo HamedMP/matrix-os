@@ -116,6 +116,9 @@ export function integrationActionFailure(c: Context, err: unknown, _service: str
       { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }
+  // A conditional write (If-Match) the provider refused because the item
+  // changed: nothing was written, and the caller must reload before retrying.
+  if (upstreamStatus === 412) return c.json({ error: "This item changed. Reload it and try again.", code: "conflict" }, 412);
   if (isTimeoutError(err)) {
     logFailure("action", "timeout");
     return c.json({ error: "Integration call timed out" }, 504);
