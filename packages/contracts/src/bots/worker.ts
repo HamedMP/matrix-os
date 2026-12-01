@@ -5,9 +5,10 @@ import { canonicalBoundedText, canonicalEncodedByteLength } from "#canonical-cha
 import { BOT_IMAGE_MAX_BASE64_CHARS, BotToolCapabilitySchema, BotToolErrorCodeSchema } from "#bots/broker";
 import { BotIdSchema } from "#bots/ids";
 import { BotRecipeRefSchema } from "#bots/bot";
-import { SLACK_PR_REVIEW_MAX_INFERENCE_BYTES, SLACK_PR_REVIEW_MAX_REFERENCE_BYTES } from "#bots/pr-review";
+import {
+  ROUTED_REVIEW_INSTRUCTION, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES, SLACK_PR_REVIEW_MAX_REFERENCE_BYTES,
+} from "#bots/pr-review";
 import { BotBlockedReasonSchema } from "#bots/tasks";
-import { ROUTED_REVIEW_INSTRUCTION } from "../slack-bridge.js";
 
 /** Model route resolved by the gateway from Provider V3; the worker never chooses one. */
 export const BotModelRouteSchema = z.object({
