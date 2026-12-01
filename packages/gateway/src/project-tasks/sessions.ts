@@ -146,13 +146,25 @@ export class ProjectTaskSessionRepository {
     });
   }
 
-  /** Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere. */
-  async advance(scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus): Promise<TaskRow | null> {
+  /**
+   * Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere.
+   * With `once`, a task automation already moved is left where it is, so a person's later move wins.
+   */
+  async advance(
+    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus, options: { once?: boolean } = {},
+  ): Promise<TaskRow | null> {
     return this.db.transaction().execute(async (trx) => {
       // Board before task, the order person moves take, so the two never wait on each other.
       await this.lockBoardFor(trx, scope);
       const current = await this.lockTask(trx, scope, taskId);
-      return from.includes(current.status as TaskStatus) ? this.moveInside(trx, scope, current, to) : null;
+      if (!from.includes(current.status as TaskStatus)) return null;
+      if (options.once) {
+        const moved = await trx.selectFrom("project_task_activity").select("seq")
+          .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId)
+          .where("kind", "=", "moved").where("actor", "=", AUTOMATION_ACTOR).limit(1).executeTakeFirst();
+        if (moved) return null;
+      }
+      return this.moveInside(trx, scope, current, to);
     });
   }
 
