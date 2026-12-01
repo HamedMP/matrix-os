@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { waitForHomeMirrorReady } from "../../src/daemon/index.js";
+import { waitForHomeMirrorReady, waitForSyncStartup } from "../../src/daemon/index.js";
 
 const gatewayUrl = "http://localhost:4000";
 const token = "test-token";
@@ -361,5 +361,54 @@ describe("waitForHomeMirrorReady", () => {
     expect(warnings.some((w) => w.includes("<html>secret</html>"))).toBe(false);
     // But SHOULD include the gateway URL for triage.
     expect(warnings.some((w) => w.includes(gatewayUrl))).toBe(true);
+  });
+});
+
+describe("waitForSyncStartup", () => {
+  it("backs off after failed mirror responses and proceeds as soon as the gateway recovers", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ homeMirror: { state: "failed" } }))
+      .mockResolvedValueOnce(jsonResponse({ homeMirror: { state: "failed" } }))
+      .mockResolvedValueOnce(jsonResponse({ homeMirror: { state: "ready" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onFailure = vi.fn();
+    const startup = waitForSyncStartup({
+      gatewayUrl, logger: silentLogger, loadToken: async () => token, onFailure,
+    });
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onFailure).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5_001);
+
+    await expect(startup).resolves.toBe(token);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits without a usable token and picks up a new sign-in automatically", async () => {
+    const newToken = "fresh-test-token";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({}, 401))
+      .mockResolvedValueOnce(jsonResponse({ homeMirror: { state: "ready" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const loadToken = vi.fn().mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(token)
+      .mockResolvedValueOnce(newToken);
+    const startup = waitForSyncStartup({
+      gatewayUrl, logger: silentLogger, loadToken, onFailure: vi.fn(),
+    });
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_001);
+
+    await expect(startup).resolves.toBe(newToken);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      headers: { authorization: `Bearer ${newToken}` },
+    });
   });
 });
