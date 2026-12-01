@@ -1,0 +1,110 @@
+# Gmail in Chat across harnesses and routes
+
+Tracking: [ENG-355](https://linear.app/matrix-os/issue/ENG-355/prepare-gmail-oauth-verification-and-casa-evidence).
+
+## Problem
+
+Native (Matrix-connected) Gmail reads from Chat fail with `503 Integration service
+unavailable` on every harness except Matrix AI (managed Pi). Repro: Claude Code with
+a Claude subscription lists the account, then `get_profile`/`search` fail. The Claude,
+Kernel, Codex and Hermes tool path (`call_service` → `/api/integrations/call` →
+`proxyIntegrationRequest`) never prepares a processing claim, so platform admission
+(`admitGoogleCollection`) refuses the call and `integrationActionFailure` maps the
+refusal to 503. Only `managed-pi-owner-tools.ts` reaches the consent flow.
+
+## Decisions (Hamed, 2026-12-01)
+
+- Every selectable route may qualify, including subscription and harness-owned
+  routes. Qualification still requires one operator-reviewed processing profile
+  that exactly matches the observed route, plus current owner consent.
+- The Claude Code harness on an owner Anthropic API key is in scope.
+- Live verification uses Hamed's production runtime.
+
+## Intended behavior
+
+One server-owned entry point, `createGmailChatProcessingGate`, used by every
+harness that can reach native Gmail:
+
+1. The harness adapter registers the run's attested route at launch (owner, chat,
+   run, driver, instance, access source, provider, model, endpoint, harness
+   id/revision, credential kind and stable credential reference). Models never
+   supply these facts. The managed Pi broker keeps its existing binding.
+2. A native Gmail call through the run's tool capability calls the gate before
+   any provider request. The gate resolves the registered route, asks the
+   platform to authorize it against reviewed profiles, shows the existing owner
+   consent card ("Allow this AI to use Gmail data?") in the same chat when
+   consent is required, records consent with the platform approval proof, and
+   returns a claim.
+3. The proxy builds the exact request body with the canonical account and signs the
+   envelope for those bytes. Platform admission, replay and release checks are
+   unchanged.
+
+Outcomes the agent and owner see:
+
+| Situation | Result | Account state |
+| --- | --- | --- |
+| Approved route | Search completes | Connected |
+| Route has no reviewed profile | `gmail_route_not_eligible`: names the current route, explains it is not approved for Gmail data, lists eligible routes and offers "Start a new chat with <route>" | Connected; no reconnect advice |
+| Owner declines consent | `gmail_consent_declined`; nothing sent | Connected |
+| Consent revoked / expired / changed route | `gmail_consent_required` on next read; prompt again | Connected |
+| Model changed mid-chat | New run → new registered route → its own authorization and consent | Connected |
+| Platform/policy unreachable | `gmail_processing_unavailable` (retryable) | Connected |
+
+No route is switched automatically. A chat stays bound to its provider instance;
+the switch offer uses the existing `start_new_chat` recovery with a suggested
+instance, never an implicit model change.
+
+## Route inventory
+
+| Harness | Access sources | Gmail path after this change |
+| --- | --- | --- |
+| Matrix AI (`matrix_pi`) | `matrix_included`, `owner_anthropic_key`, `owner_openai_key`, `matrix_chatgpt_plan` | Existing broker path; plan route gains subscription identity |
+| Claude Code (`claude_code`) | `owner_claude_profile`, `owner_anthropic_key` | Gate via `matrix-integrations` `call_service` |
+| Kernel (`kernel`) | `owner_anthropic_key`, `owner_claude_profile`, `owner_anthropic_profile` | Gate via `matrix-os-ipc` `call_service` |
+| Codex (`codex`) | Codex/ChatGPT plan, OpenAI key | Gate via `matrix-integrations` |
+| Hermes (`hermes`) | Harness profiles | Gate via scoped integrations token |
+| OpenClaw, Pi, OpenCode | Harness profiles | No Matrix integration tools today; stays unreachable, reported as a harness limitation |
+
+## Security architecture
+
+- **Auth matrix**: the gate accepts only gateway-registered run routes keyed by the
+  run-scoped capability's `runId` and verified owner. Tool calls without a
+  registered route get `gmail_route_not_eligible`, never a legacy fallback.
+- **Route binding**: profile matching stays exact (provider, provider account,
+  credential kind, credential reference/generation, endpoint, harness id/revision,
+  model, recipient chain). New credential kinds: `subscription` (stable vendor
+  account reference, never a rotating token) and `harness_profile`.
+- **Subprocess harnesses**: Matrix cannot intercept each inference request of an
+  external CLI. Their identity is the attested launch configuration (pinned model,
+  Matrix-set endpoint, credential source, no fallback model), rechecked at every
+  Gmail send and release. This residual risk is recorded on each profile review.
+- **Input validation**: account and action come from the catalog/inventory, never
+  free-form; request bodies stay under the existing 64 KiB envelope bound.
+- **Errors**: outcome codes and safe copy only; no provider, profile or credential
+  details reach the model.
+
+## Failure modes and resources
+
+- Consent wait reuses the 10-minute owner bound; run cancellation aborts it.
+- Route registry: per-run entries, capped at 256, evicted at run end, TTL sweep and
+  shutdown clear.
+- Platform policy calls keep the existing pacing and timeouts. No retry after an
+  uncertain write.
+
+## Acceptance checks
+
+- Regression: Claude subscription run → `call_service` gmail search reaches the
+  gate instead of an unsigned 503 (red before, green after).
+- Per adapter: registered identity matches launch configuration; unregistered run
+  denied.
+- Denied, revoked and expired consent; model change; ineligible route with switch
+  offer; Pipedream Gmail accounts keep their existing path.
+- Live: one desktop chat Gmail search on Hamed's production runtime.
+
+## Delivery
+
+GitHub native stack sharing ENG-355: (1) route identity and profile schema,
+(2) shared gate + Claude Code/Kernel wiring, (3) Codex/Hermes/Matrix plan adapters,
+(4) Chat outcome and switch UI across Web Canvas, Web Desktop and Electron Desktop.
+Platform changes need a platform deploy; runtime changes need a host bundle.
+Production deploys and profile reviews require Hamed.

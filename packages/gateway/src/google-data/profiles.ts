@@ -19,7 +19,8 @@ const bindingShape = {
   providerId: identifier,
   // Evidence-backed server mapping reference; never inferred from a key or generation UUID.
   providerAccountId: identifier,
-  credentialKind: z.enum(['managed', 'byo']),
+  // `subscription` and `harness_profile` bind a stable account/profile reference, never a rotating token.
+  credentialKind: z.enum(['managed', 'byo', 'subscription', 'harness_profile']),
   credentialGeneration: identifier,
   credentialFingerprint: digest,
   endpoint,
