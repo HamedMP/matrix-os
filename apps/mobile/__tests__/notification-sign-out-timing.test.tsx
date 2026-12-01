@@ -213,7 +213,7 @@ it("finishes local sign-out at the wake deadline while protecting the next enrol
 
 describe("a pending Settings save across native foreground and scope changes", () => {
   let appStateChange: (state: AppStateStatus) => void;
-  let previousState: AppStateStatus;
+  let previousState: typeof AppState.currentState;
 
   beforeEach(() => {
     mockClerk.userId = SESSION.ownerId;
@@ -228,9 +228,9 @@ describe("a pending Settings save across native foreground and scope changes", (
   });
   afterEach(() => { AppState.currentState = previousState; });
 
-  function computerFor(session = SESSION) {
+  function computerFor(session: { ownerId?: string; gatewayUrl: string; clerkToken: string } = SESSION) {
     return {
-      url: session.gatewayUrl, key: session.ownerId + ":" + session.gatewayUrl, name: "Computer", address: session.gatewayUrl,
+      url: session.gatewayUrl, key: mockClerk.userId + ":" + session.gatewayUrl, name: "Computer", address: session.gatewayUrl,
       session: async () => session, client: new GatewayClient(session.gatewayUrl, session.clerkToken),
     };
   }
@@ -272,6 +272,33 @@ describe("a pending Settings save across native foreground and scope changes", (
 
     await waitFor(() => expect(switchState()).toMatchObject({ checked: enabled, disabled: false }));
     expect(statusCalls()).toHaveLength(2);
+  });
+
+  it("recovers a signed-in owner's save on the selected custom gateway", async () => {
+    const custom = { gatewayUrl: "https://matrix.example.test", clerkToken: SESSION.clerkToken };
+    mockComputer.url = custom.gatewayUrl;
+    let saved = false;
+    const save = deferred<void>();
+    fetchRequest.mockImplementation(async (url, init) => {
+      if (url === custom.gatewayUrl + "/api/push/status") return jsonResponse({ enabled: saved, registered: saved });
+      if (url === custom.gatewayUrl + "/api/push/register" && init?.method === "POST") {
+        await save.promise;
+        saved = true;
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ handle: "custom-computer", notifications: [], badge: 0, nextCursor: null });
+    });
+    render(settings(computerFor(custom)));
+    await waitFor(() => expect(switchState()).toMatchObject({ checked: false, disabled: false }));
+    fireEvent.press(pushSwitch());
+    await waitFor(() => expect(fetchRequest).toHaveBeenCalledWith(
+      custom.gatewayUrl + "/api/push/register", expect.objectContaining({ method: "POST" }),
+    ));
+    await returnToSameComputer();
+    await act(async () => save.resolve());
+
+    await waitFor(() => expect(switchState()).toMatchObject({ checked: true, disabled: false }));
+    expect(fetchRequest.mock.calls.filter(([url]) => url === custom.gatewayUrl + "/api/push/status")).toHaveLength(2);
   });
 
   it("does not recover the old computer's save while the native binding switches accounts", async () => {

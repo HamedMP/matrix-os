@@ -186,12 +186,12 @@ export function notificationDeliveryGuard(): () => boolean {
 }
 
 /** Verify the selected delivery scope after foreground reconciliation renewed its generation. */
-export async function matchesNotificationDeliveryScope(ownerId: string | undefined, gatewayUrl: string): Promise<boolean> {
+export async function matchesNotificationDeliveryScope(ownerId: string, gatewayUrl: string): Promise<boolean> {
   const isCurrent = notificationDeliveryGuard();
   await nativeChanges;
   if (!isCurrent()) return false;
   const scope = await readScope();
-  return isCurrent() && scope?.ownerId === (ownerId ?? SELF_HOSTED_NOTIFICATION_OWNER)
+  return isCurrent() && scope?.ownerId === ownerId
     && scope.gatewayUrl === gatewayUrl && !scope.signingOut;
 }
 
