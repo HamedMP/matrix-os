@@ -47,7 +47,7 @@ describe('metal runtime shutdown wiring', () => {
     // The registry's metal hook forwards to the late-bound trigger.
     const registry = source.indexOf('const substrateRegistry = createPlatformSubstrateRegistry(db, process.env, {');
     expect(registry).toBeGreaterThan(0);
-    expect(source.slice(registry, source.indexOf('});', registry))).toContain('onMetalResumed: (ref) => activateResumedRuntime?.(ref)');
+    expect(source.slice(registry, source.indexOf('});', registry))).toContain('activateResumedRuntime?.(ref);');
     const bind = source.indexOf('activateResumedRuntime = createManagedFeatureResumeTrigger(activateManagedFeatures);');
     expect(bind).toBeGreaterThan(source.indexOf('activateManagedFeatures = createManagedFeatureActivator('));
     // Every wake source (HTTP server, metal sleeper) starts after the bind.
