@@ -5,7 +5,7 @@
  * permission on its own linked repos. No emails leave the platform.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PlatformLinkedAccountsResponseSchema } from "@matrix-os/contracts/factory/client";
+import { FACTORY_LINKED_ACTORS_LIMIT, PlatformLinkedAccountsResponseSchema } from "@matrix-os/contracts/factory/client";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import type { LinearPeople } from "../../../packages/platform/src/factory/linear/people.js";
 import {
@@ -133,6 +133,7 @@ describe("organization people directory", () => {
       isCurrentMember: async () => true,
       listMembers: async (org, page) => pages[org]![page.afterActorId ? 1 : 0]!,
       ownerEmail: async () => "owner@x.com",
+      listMemberships: async () => [],
     });
     expect(await directory("user_owner")).toEqual([
       { actorId: "user_owner", displayName: "Owner", email: "owner@x.com", organizationIds: ["org_b"] },
@@ -154,6 +155,7 @@ describe("organization people directory", () => {
         return { members: [{ actorId: "user_owner", displayName: "Owner", email: null }, { actorId: `user_${org}`, displayName: org, email: null }] };
       },
       ownerEmail: async () => null,
+      listMemberships: async () => [],
     });
     expect(await directory("user_owner")).toEqual([
       { actorId: "user_owner", displayName: "Owner", email: null, organizationIds: ["org_kept"] },
@@ -161,5 +163,61 @@ describe("organization people directory", () => {
     ]);
     expect(listed).toEqual(["org_kept"]);
     expect(checked).toEqual([{ organizationId: "org_kept", actorId: "user_owner" }, { organizationId: "org_left", actorId: "user_owner" }]);
+  });
+
+  // Fault detected: one stale membership whose Clerk reconcile was slow made the whole listing miss the gateway's
+  // ten-second limit, so Control Tower lost every person (and every Slack/Linear status) instead of one organization.
+  it("bounds the membership checks and lists only organizations whose check finished in time", async () => {
+    const slow = new Promise<boolean>((resolve) => { setTimeout(() => resolve(true), 400); });
+    const directory = createOrganizationPeopleDirectory({
+      listOrganizationIds: async () => ["org_fast", "org_slow", "org_broken"],
+      isCurrentMember: async (input) => {
+        if (input.organizationId === "org_broken") throw new Error("upstream");
+        return input.organizationId === "org_fast" ? true : slow;
+      },
+      listMembers: async (org) => ({ members: [{ actorId: `user_${org}`, displayName: org, email: null }] }),
+      ownerEmail: async () => null,
+      listMemberships: async () => [],
+    }, { checkBudgetMs: 50, log: () => undefined });
+    const started = Date.now();
+    expect(await directory("user_owner")).toEqual([
+      { actorId: "user_owner", displayName: null, email: null, organizationIds: [] },
+      { actorId: "user_org_fast", displayName: "org_fast", email: null, organizationIds: ["org_fast"] },
+    ]);
+    expect(Date.now() - started).toBeLessThan(350);
+  });
+
+  // Fault detected: once the first organization filled the people limit, later organizations were never read, so a
+  // listed person whose Slack link lives in one of them (or the owner) showed as unlinked though the link worked.
+  it("collects every checked organization's memberships for the listed people after the people limit is reached", async () => {
+    const big = Array.from({ length: FACTORY_LINKED_ACTORS_LIMIT + 150 }, (_, index) => ({ actorId: `user_${String(index).padStart(3, "0")}`, displayName: null, email: null }));
+    const asked: Array<{ organizationIds: string[]; actorIds: string[] }> = [];
+    const directory = createOrganizationPeopleDirectory({
+      listOrganizationIds: async () => ["org_a", "org_b"],
+      isCurrentMember: async () => true,
+      listMembers: async (org, page) => {
+        if (org !== "org_a") return { members: [{ actorId: "user_001", displayName: null, email: null }, { actorId: "user_999", displayName: null, email: null }] };
+        const start = page.afterActorId ? big.findIndex((m) => m.actorId === page.afterActorId) + 1 : 0;
+        const members = big.slice(start, start + page.limit);
+        return start + page.limit < big.length ? { members, nextActorId: members.at(-1)!.actorId } : { members };
+      },
+      ownerEmail: async () => null,
+      listMemberships: async (input) => {
+        asked.push({ organizationIds: [...input.organizationIds], actorIds: [...input.actorIds] });
+        return [
+          { organizationId: "org_b", actorId: "user_001" }, { organizationId: "org_b", actorId: "user_owner" },
+          { organizationId: "org_a", actorId: "user_001" }, { organizationId: "org_b", actorId: "user_999" },
+        ];
+      },
+    });
+    const people = await directory("user_owner");
+    expect(people).toHaveLength(FACTORY_LINKED_ACTORS_LIMIT);
+    expect(people[0]).toEqual({ actorId: "user_owner", displayName: null, email: null, organizationIds: ["org_b"] });
+    expect(people.find((person) => person.actorId === "user_001")?.organizationIds).toEqual(["org_a", "org_b"]);
+    expect(people.some((person) => person.actorId === "user_999")).toBe(false);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.organizationIds).toEqual(["org_a", "org_b"]);
+    expect(asked[0]!.actorIds).toHaveLength(FACTORY_LINKED_ACTORS_LIMIT);
+    expect(asked[0]!.actorIds[0]).toBe("user_owner");
   });
 });
