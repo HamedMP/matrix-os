@@ -1,10 +1,8 @@
 /**
- * Factory conversation (spec 2730 "Talking to employees"): the thread service,
- * delivery to agents, respond-step events, card chat factory mode and the
- * Control Tower and GitHub channels. `createFactoryConversation` builds them
- * for the main computer; the integrator binds the coordinator with
- * `setCoordinator`, registers the Slack and Linear adapters with
- * `threads.registerAdapter`, and mounts `deliverHandlers` on the deliver route.
+ * Factory conversation (spec 2730 "Talking to employees"): the thread service, delivery to agents, respond-step events, card chat factory mode
+ * and the Control Tower and GitHub channels. `createFactoryConversation` builds them for the main computer; the integrator binds the coordinator
+ * with `setCoordinator`, registers the Slack and Linear adapters with `threads.registerAdapter`, and mounts `deliverHandlers` on the deliver
+ * route.
  */
 import type { Kysely } from "kysely";
 import { FactoryError, type FactoryErrorCode } from "@matrix-os/contracts/factory";

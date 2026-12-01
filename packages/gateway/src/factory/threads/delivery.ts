@@ -1,15 +1,13 @@
 /**
  * Delivery of people's messages to agents (spec 2730 "Talking to employees" 3).
  *
- * - An agent stage is live on the run: `stage.message` to that employee; the
- *   runner types it into the session. A checks command takes no input, so its
- *   messages wait for the next agent stage or a respond step.
- * - Nothing is live: a respond step (`respond.dispatch`, 5 minutes, $1) on the
- *   run's employee, or the employee itself for a direct thread. A direct thread
- *   waits while its employee is busy: a stage's replies post to its run's thread.
- * - Messages arriving while one delivery is in flight are batched, in order,
- *   into the next one: deliveries are serialized per thread, and a message moves
- *   out of `pending` only after the relay accepted it (never typed twice).
+ * - An agent stage is live on the run: `stage.message` to that employee; the runner types it into the session. A checks command takes no input,
+ *   so its messages wait for the next agent stage or a respond step.
+ * - Nothing is live: a respond step (`respond.dispatch`, 5 minutes, $1) on the run's employee, or the employee itself for a direct thread. A
+ *   direct thread waits while its employee is busy: a stage's replies post to its run's thread.
+ * - Messages arriving while one delivery is in flight are batched, in order, into the next one: deliveries are serialized per thread. A batch is
+ *   claimed `typed` before its send and returns to `pending` when the relay refuses it, so a runner's `messages_untyped` report that beats the
+ *   send's reply is never overwritten.
  */
 import {
   ACTIVE_STAGE_RUN_STATUSES, FactoryError, FACTORY_LIMITS, newFactoryId, utf8Bytes,
@@ -31,18 +29,16 @@ const SWEEP_THREADS = 100;
 const RELAY_ENVELOPE_BYTES = 2 * 1024;
 const RELAY_MESSAGE_BUDGET = FACTORY_LIMITS.relayBodyBytes - RELAY_ENVELOPE_BYTES;
 /**
- * A respond step is budgeted at `respondMinutes`; one still unfinished this
- * long after dispatch (or a batch left claimed this long after its step ended)
- * was lost to a restart or a dropped runner, and its messages go back to pending.
+ * A respond step is budgeted at `respondMinutes`; one still unfinished this long after dispatch (or a batch left claimed this long after its
+ * step ended) was lost to a restart or a dropped runner, and its messages go back to pending.
  */
 const RESPOND_LOST_MS = (FACTORY_LIMITS.respondMinutes + 5) * 60_000;
 
 /** A message's serialized size in a batch: JSON escaping can grow an 8 KiB body several times. */
 const relayBytes = (message: MessageRow) => utf8Bytes(JSON.stringify(toRelayMessage(message))) + 1;
 /**
- * The oldest messages that fit in one relay body next to `base` (the message
- * serialized with an empty batch). The first message always goes, so a batch
- * never stalls; the caller fits `base` around that message's serialized size.
+ * The oldest messages that fit in one relay body next to `base` (the message serialized with an empty batch). The first message always goes, so
+ * a batch never stalls; the caller fits `base` around that message's serialized size.
  */
 export function fitRelayBatch(base: unknown, messages: readonly MessageRow[]): MessageRow[] {
   let bytes = utf8Bytes(JSON.stringify(base));
@@ -116,15 +112,20 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
 
   async function typeInto(stage: StageRunRow, employee: EmployeeRow, pending: MessageRow[], run: RunRow | null): Promise<DeliveryResult> {
     const base = { type: "stage.message" as const, stageRunId: stage.id, runId: stage.run_id, messages: [] };
-    const messages = fitRelayBatch(base, pending);
-    const result = await relay.send(employee.runtime_slot, { ...base, messages: messages.map(toRelayMessage) });
+    const claimed = await store.setAgentDelivery(fitRelayBatch(base, pending).map((message) => message.id), ["pending"], "typed");
+    const messages = pending.filter((message) => claimed.includes(message.id));
+    if (messages.length === 0) return { state: "held", reason: "in_flight" };
+    const result = await relay.send(employee.runtime_slot, { ...base, messages: messages.map(toRelayMessage) }).catch((error: unknown) => {
+      log("stage.message send failed", error);
+      return { status: 0 };
+    });
     if (result.status < 200 || result.status >= 300) {
       log(`stage.message to ${employee.id} returned ${result.status}; messages stay pending`);
+      await store.setAgentDelivery(claimed, ["typed"], "pending");
       return { state: "retry", code: "dispatch_unreachable" };
     }
-    const moved = await store.setAgentDelivery(messages.map((message) => message.id), ["pending"], "typed");
     await countIntervention(run, messages);
-    return { state: "typed", stageRunId: stage.id, messageIds: moved };
+    return { state: "typed", stageRunId: stage.id, messageIds: claimed };
   }
 
   async function countIntervention(run: RunRow | null, messages: MessageRow[]): Promise<void> {
@@ -191,9 +192,8 @@ export function createFactoryAgentDelivery(options: FactoryAgentDeliveryOptions)
   }
 
   /**
-   * Return claimed batches whose respond step was lost: the step is still
-   * unfinished long after dispatch (failed here, freeing the employee), or it
-   * ended long ago without its batch being settled.
+   * Return claimed batches whose respond step was lost: the step is still unfinished long after dispatch (failed here, freeing the employee), or
+   * it ended long ago without its batch being settled.
    */
   async function recoverRespondBatches(): Promise<number> {
     if (!options.db) return 0;

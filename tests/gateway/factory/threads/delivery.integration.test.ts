@@ -66,6 +66,21 @@ describe("delivery to agents", () => {
     expect(await fx.store.pendingAgentMessages(fx.threadId)).toHaveLength(0);
   });
 
+  it("keeps a message pending when the runner reports it untyped before the send returns", async () => {
+    fx = await createThreadsFixture();
+    await fx.stage("running");
+    const send202 = fx.relay.send.bind(fx.relay);
+    // The stage ends while the send is in flight: the coordinator's `messages_untyped` handler moves typed -> pending first.
+    fx.relay.send = async (slot, message) => {
+      const ids = (message as StageMessage).messages.map((entry) => entry.messageId);
+      await fx.store.setAgentDelivery(ids, ["typed"], "pending");
+      return send202(slot, message);
+    };
+    await send("are you there?", 1);
+    expect((await fx.delivery.deliverPending(fx.threadId)).state).toBe("typed");
+    expect(await fx.store.pendingAgentMessages(fx.threadId)).toHaveLength(1);
+  });
+
   it("runs a respond step when nothing is running, batches what arrives meanwhile, and applies a member's rework", async () => {
     fx = await createThreadsFixture();
     const done = await fx.stage("running");

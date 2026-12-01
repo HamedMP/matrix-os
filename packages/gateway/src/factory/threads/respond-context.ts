@@ -1,6 +1,5 @@
 /**
- * Context for a respond step (spec 2730 "Talking to employees" 3): the
- * employee's pinned role, the run's repo, branch and card, a bounded thread
+ * Context for a respond step (spec 2730 "Talking to employees" 3): the employee's pinned role, the run's repo, branch and card, a bounded thread
  * digest, and the run's state and open questions so the step can answer.
  */
 import {
