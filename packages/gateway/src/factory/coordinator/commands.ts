@@ -64,7 +64,7 @@ export function createFactoryCommands(ctx: CoordinatorContext, engine: FactoryEn
     if (!run) throw new FactoryError("not_found", 404);
     const done = async (reply: string | null): Promise<FactoryCommandResult> => {
       const current = (await ctx.store.getRun(runId)) ?? run;
-      if (reply) await note(ctx, current, reply);
+      if (reply) await note(ctx, current, reply, undefined, actor.replyToMessageId ? { replyToMessageId: actor.replyToMessageId, sourceId: `command:${actor.replyToMessageId}` } : {});
       return { run: current, reply };
     };
     switch (command) {

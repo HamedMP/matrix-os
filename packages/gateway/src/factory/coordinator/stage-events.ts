@@ -96,6 +96,9 @@ export function createStageEventHandler(ctx: CoordinatorContext, engine: Factory
         } : null));
         return { question, run };
       }
+      case "messages_untyped": // Accepted but never typed before the stage ended: the delivery sweep sends them again.
+        await store.setAgentDelivery(event.messageIds, ["typed"], "pending");
+        return { question: null, run: null };
       default:
         return { question: null, run: null };
     }
