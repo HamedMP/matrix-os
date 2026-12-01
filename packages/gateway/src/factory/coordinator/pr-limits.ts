@@ -1,10 +1,7 @@
 /**
- * The PR-limits gate (spec 2730 "Pull requests"): an implement whose change is
- * over `pr.limits` pushes its branch, asks the thread (an `approve` question)
- * and finishes with `prBlocked`. The run waits; it never moves on without a
- * PR. `/approve` (or an approving answer) dispatches implement again with
- * `prior.prLimitsApproved`, which opens the PR from the pushed branch; any
- * other answer asks for a smaller change (rework).
+ * The PR-limits gate (spec 2730 "Pull requests"): an implement whose change is over `pr.limits` pushes its branch, asks the thread (an `approve`
+ * question) and finishes with `prBlocked`. The run waits; it never moves on without a PR. `/approve` (or an approving answer) dispatches implement
+ * again with `prior.prLimitsApproved`, which opens the PR from the pushed branch; any other answer asks for a smaller change (rework).
  */
 import type { ThreadChannel } from "@matrix-os/contracts/factory";
 import type { QuestionRow, RunRow, StageRunRow } from "../store/repository.js";
