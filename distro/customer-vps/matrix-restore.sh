@@ -6,6 +6,32 @@ if [ -f /opt/matrix/env/postgres.env ]; then
   source /opt/matrix/env/postgres.env
 fi
 
+wait_for_postgres() {
+  echo "matrix-restore: waiting for postgres..." >&2
+  for _ in $(seq 1 30); do
+    if pg_isready --host=127.0.0.1 --username="${POSTGRES_USER:-matrix}" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "matrix-restore: postgres did not become ready" >&2
+  return 1
+}
+
+if [ "${1:-}" = --upgrade-stream ]; then
+  [[ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true && ! -e /opt/matrix/free-upgrade-promoted ]]
+  db="${POSTGRES_DB:-matrix}"
+  [[ $db =~ ^[a-zA-Z0-9_]+$ && $db != postgres && $db != template0 && $db != template1 ]]
+  export PGPASSWORD="${POSTGRES_PASSWORD:?postgres password missing}" PGCONNECT_TIMEOUT=5
+  wait_for_postgres
+  connection=(--host=127.0.0.1 --username="${POSTGRES_USER:-matrix}")
+  # The staged database has no authority. Recreate it so objects removed from
+  # the source between warm and final dumps cannot survive the final restore.
+  psql "${connection[@]}" --dbname=postgres -X -v ON_ERROR_STOP=1 \
+    -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" -c "CREATE DATABASE \"$db\" TEMPLATE template0" >/dev/null
+  exec pg_restore "${connection[@]}" --dbname="$db" --single-transaction --exit-on-error --no-owner --no-acl
+fi
+
 restore_flag="/opt/matrix/restore-complete"
 latest_file="/var/lib/matrix/db/latest"
 snapshot_path="/var/lib/matrix/db/latest.dump"
@@ -93,6 +119,11 @@ if [ "$runtime_slot" = "primary" ]; then
 fi
 check_r2_exists "$latest_pointer_key" "latest snapshot pointer" || latest_pointer_status="$?"
 
+if [ "${MATRIX_PAID_FREE_RESTORE:-}" = true ] && [ "$latest_pointer_status" -eq 44 ]; then
+  echo "matrix-restore: paid backup unavailable" >&2
+  exit 1
+fi
+
 if [ "$vps_meta_status" -eq 44 ] && [ "$latest_pointer_status" -eq 44 ]; then
   # First installation: neither registration metadata nor a backup exists.
   seed_get_started
@@ -132,17 +163,7 @@ fi
 
 export PGPASSWORD="${POSTGRES_PASSWORD:?postgres password missing}"
 
-echo "matrix-restore: waiting for postgres..."
-for _ in $(seq 1 30); do
-  if pg_isready --host=127.0.0.1 --username="${POSTGRES_USER:-matrix}" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 2
-done
-if ! pg_isready --host=127.0.0.1 --username="${POSTGRES_USER:-matrix}" >/dev/null 2>&1; then
-  echo "matrix-restore: postgres did not become ready" >&2
-  exit 1
-fi
+wait_for_postgres
 
 if ! timeout 300 pg_restore \
   --host=127.0.0.1 \

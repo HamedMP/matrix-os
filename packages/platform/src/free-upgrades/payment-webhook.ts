@@ -1,12 +1,13 @@
 import { z } from 'zod/v4';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { CLERK_USER_ID_PATTERN } from '../billing/checkout-schemas.js';
-import type { StripeWebhookEvent } from '../billing/stripe-client.js';
+import type { Selectable } from 'kysely';
+import type { StripeBillingClient, StripeWebhookEvent } from '../billing/stripe-client.js';
 import { resolveCheckoutAttempt, type PlatformDB } from '../db.js';
 import { cleanupExpiredPrebillingCheckout, getPrebillingIntentByCheckoutAttempt } from '../prebilling-provisioning-store.js';
 import { FREE_UPGRADE_TARGET_SLOT } from './slots.js';
 import { FREE_UPGRADE_HOLD_LIFETIME_MS } from './holds.js';
-import type { UpgradeInvoicePayment, UpgradePaymentIdentity } from './schema.js';
+import type { FreeUpgradesTable, UpgradeInvoicePayment, UpgradePaymentIdentity } from './schema.js';
 
 const StripeId = z.string().min(1).max(255);
 const Metadata = z.object({
@@ -70,6 +71,59 @@ function invoicePayment(
   };
 }
 
+async function expireAttachedFreeUpgrade(db: PlatformDB, upgrade: Selectable<FreeUpgradesTable>, sessionId: string, at: string) {
+  const owner = upgrade.clerk_user_id;
+  const intent = await getPrebillingIntentByCheckoutAttempt(db, upgrade.id);
+  if (intent) {
+    if (intent.clerkUserId !== owner || (intent.stripeSessionId && intent.stripeSessionId !== sessionId)) {
+      throw new Error('free_upgrade_prebilling_mismatch');
+    }
+    await cleanupExpiredPrebillingCheckout(db, {
+      intentId: intent.id, clerkUserId: owner, stripeSessionId: sessionId, now: at,
+    });
+  }
+  await resolveCheckoutAttempt(db, sessionId, 'expired', at, true);
+  await db.executor.deleteFrom('upgrade_holds').where('upgrade_id', '=', upgrade.id).execute();
+  await db.executor.updateTable('free_upgrades')
+    .set({ state: 'abandoned', generation: upgrade.generation + 1, stripe_payment: null })
+    .where('id', '=', upgrade.id).where('state', '=', 'checkout_pending').where('generation', '=', upgrade.generation)
+    .returning('id').executeTakeFirstOrThrow();
+}
+
+/** Stripe lookup can retire an unpaid session if its expiry webhook was missed. Only signed events can admit payment. */
+export async function reconcileExpiredFreeUpgradeCheckouts(
+  db: PlatformDB, env: NodeJS.ProcessEnv, retrieve: StripeBillingClient['retrieveCheckoutSession'], now: Date,
+) {
+  const at = now.toISOString();
+  const due = await db.executor.selectFrom('free_upgrades as upgrade')
+    .innerJoin('billing_checkout_attempts as attempt', 'attempt.id', 'upgrade.id')
+    .select(['upgrade.id', 'upgrade.clerk_user_id', 'upgrade.stripe_price_id', 'attempt.stripe_session_id'])
+    .where('upgrade.state', '=', 'checkout_pending').where('upgrade.checkout_expires_at', '<=', at)
+    .where('upgrade.stripe_checkout', 'is', null).where('attempt.stripe_session_id', 'is not', null)
+    .where('attempt.status', 'in', ['open', 'expired'])
+    .where((eb) => eb.or([eb('upgrade.next_attempt_at', 'is', null), eb('upgrade.next_attempt_at', '<=', at)]))
+    .orderBy('upgrade.checkout_expires_at').limit(8).execute();
+  const results = await Promise.allSettled(due.map(async (candidate) => {
+    if (!candidate.stripe_session_id) return;
+    const claimed = await db.executor.updateTable('free_upgrades').set({
+      next_attempt_at: new Date(now.getTime() + 60_000).toISOString(),
+    }).where('id', '=', candidate.id).where('state', '=', 'checkout_pending').where('stripe_checkout', 'is', null)
+      .where((eb) => eb.or([eb('next_attempt_at', 'is', null), eb('next_attempt_at', '<=', at)]))
+      .returning('id').executeTakeFirst();
+    if (!claimed) return;
+    const stripe = await retrieve(candidate.stripe_session_id);
+    if (stripe.status !== 'expired' || stripe.clerkUserId !== candidate.clerk_user_id
+      || stripe.priceId !== candidate.stripe_price_id) return;
+    await withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx) => {
+      const current = await trx.executor.selectFrom('free_upgrades').selectAll()
+        .where('id', '=', candidate.id).where('clerk_user_id', '=', candidate.clerk_user_id)
+        .where('state', '=', 'checkout_pending').where('stripe_checkout', 'is', null).forUpdate().executeTakeFirst();
+      if (current) await expireAttachedFreeUpgrade(trx, current, candidate.stripe_session_id!, at);
+    }, env);
+  }));
+  if (results.some(result => result.status === 'rejected')) console.warn('[free-upgrade] unpaid Checkout reconciliation will retry');
+}
+
 /**
  * Upgrade-specific events are handled inside the existing insert-once webhook transaction.
  * A paid invoice can arrive before Checkout completes. Persist both and match the session,
@@ -117,21 +171,7 @@ export async function processFreeUpgradePaymentEvent(options: {
 
       if (event.type === 'checkout.session.expired' && session.data.status === 'expired'
         && (attempt.status === 'open' || attempt.status === 'expired') && !checkout) {
-        const intent = await getPrebillingIntentByCheckoutAttempt(trx, upgradeId);
-        if (intent) {
-          if (intent.clerkUserId !== owner || (intent.stripeSessionId && intent.stripeSessionId !== session.data.id)) {
-            throw new Error('free_upgrade_prebilling_mismatch');
-          }
-          await cleanupExpiredPrebillingCheckout(trx, {
-            intentId: intent.id, clerkUserId: owner, stripeSessionId: session.data.id, now: at,
-          });
-        }
-        await resolveCheckoutAttempt(trx, session.data.id, 'expired', at, true);
-        await trx.executor.deleteFrom('upgrade_holds').where('upgrade_id', '=', upgradeId).execute();
-        await trx.executor.updateTable('free_upgrades')
-          .set({ state: 'abandoned', generation: upgrade.generation + 1, stripe_payment: null })
-          .where('id', '=', upgradeId).where('state', '=', 'checkout_pending').where('generation', '=', upgrade.generation)
-          .returning('id').executeTakeFirstOrThrow();
+        await expireAttachedFreeUpgrade(trx, upgrade, session.data.id, at);
         return true;
       }
       if (event.type !== 'checkout.session.completed' || attempt.status !== 'open') return true;

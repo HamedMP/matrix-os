@@ -41,6 +41,7 @@ import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
 import { resolveSyncScope, syncScopeRegistryKey } from "./runtime-scope.js";
 import { finalizeStagedObject } from "./blob-publication.js";
+import { beginPaidHomeRestore, makePaidHomePathWritable } from "./paid-backup-restore-mode.js";
 import { HomeMirrorState } from "./home-mirror-state.js";
 import { HomeMirrorReconciliation } from "./home-mirror-reconciliation.js";
 import { awaitMirrorOperation } from "./home-mirror-abort.js";
@@ -92,6 +93,8 @@ export interface HomeMirrorConfig {
   maxPushBytes?: number;
   /** Disable chokidar local watching while keeping explicit push/delete methods available. Used by tests and one-shot sync flows. */
   watchLocalChanges?: boolean;
+  /** One-time paid backup restoration on a fresh, unrouted host. */
+  paidBackupRestoreMarker?: string;
   /** Interval for recurring orphaned temp-file sweeps. Defaults to 30 minutes. */
   tempCleanupIntervalMs?: number;
   /** Minimum age before a recurring sweep removes a temp file. Defaults to 15 minutes. */
@@ -377,20 +380,23 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     });
   }
 
-  async function isLocalMissing(safeRelPath: string): Promise<boolean> {
+  async function isLocalMissing(safeRelPath: string, restoringBackup = false): Promise<boolean> {
     const absPath = join(config.homeRoot, safeRelPath);
     let parent = dirname(absPath);
     for (;;) {
       try { assertWithinResolvedHomeRoot(await realpath(parent)); break; }
       catch (error: unknown) {
-        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+        if (!(error instanceof Error) || !("code" in error)) throw error;
+        if (restoringBackup && error.code === "ENOTDIR") return true;
+        if (error.code !== "ENOENT") throw error;
         if (parent === config.homeRoot) throw error;
         parent = dirname(parent);
       }
     }
     try { await lstat(absPath); return false; }
     catch (error: unknown) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+      if (error instanceof Error && "code" in error
+        && (error.code === "ENOENT" || (restoringBackup && error.code === "ENOTDIR"))) return true;
       throw error;
     }
   }
@@ -450,7 +456,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     if (safeRelPath === SYNCIGNORE_PATH) parseOwnerSyncIgnore(body.toString("utf8"));
   }
 
-  async function pullFile(relPath: string, entry: ManifestEntry): Promise<void> {
+  async function pullFile(relPath: string, entry: ManifestEntry, restoringBackup = false): Promise<true | void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
     if (entry.size > maxPushBytes) {
@@ -468,11 +474,16 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (localStat.isFile()) {
         const localHash = await hashFileStream(absPath);
         expectedHash = localHash;
-        if (!await reconciliation.shouldPull(safeRelPath, localHash, entry)) return;
+        if ((!restoringBackup || localHash === entry.hash)
+          && !await reconciliation.shouldPull(safeRelPath, localHash, entry)) {
+          if (localHash === entry.hash) return true;
+          return;
+        }
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-      if (localState.hash(safeRelPath) !== undefined) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && !(restoringBackup && code === "ENOTDIR")) throw err;
+      if (!restoringBackup && localState.hash(safeRelPath) !== undefined) {
         await reconcileLocalDeletion(safeRelPath);
         return;
       }
@@ -486,7 +497,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     assertRemoteObjectKey(key, safeRelPath, entry.hash);
     const obj = await r2.getObject(key);
-    if (!obj.body) return;
+    if (!obj.body) {
+      if (restoringBackup) throw new Error("backup file content unavailable");
+      return;
+    }
 
     const buf = await awaitMirrorOperation(streamToBuffer(obj.body, maxPushBytes, lifecycle.signal), lifecycle.signal);
     if (buf.length !== entry.size) {
@@ -496,6 +510,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       throw new Error("downloaded blob hash did not match manifest entry");
     }
     validateRemoteBody(safeRelPath, buf);
+    if (restoringBackup) {
+      lifecycle.signal.throwIfAborted();
+      await makePaidHomePathWritable(resolvedHomeRoot, safeRelPath);
+    }
     await ensureWritableParent(absPath);
     // The staging name does not grow with the target's, so a long but valid
     // filename still fits in its directory.
@@ -554,17 +572,41 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       throw err;
     }
     log.info(`pulled ${safeRelPath} (${buf.length}B)`);
+    return true;
   }
 
-  async function initialPull(): Promise<void> {
+  async function pullInitialEntry(relPath: string, entry: ManifestEntry, restoringBackup: boolean): Promise<void> {
+    if (!entry.deleted) {
+      const applied = await pullFile(relPath, entry, restoringBackup);
+      if (restoringBackup && !applied) throw new Error("local file changed during backup restore");
+      return;
+    }
+
+    const path = normalizeRelativePath(config.userId, relPath);
+    if (await isLocalMissing(path, true)) return;
+    const absPath = join(config.homeRoot, path);
+    const stat = await lstat(absPath);
+    // A file tombstone does not delete a directory that replaced the file.
+    if (stat.isDirectory()) return;
+    if (!stat.isFile()) throw new Error("unsafe local backup deletion target");
+    const local = await readLocalFileForPush(absPath, maxPushBytes);
+    if (local.kind !== "file") throw new Error("unsafe local backup deletion target");
+    // On the unrouted host the existing file is a boot default. Record its
+    // hash so normal guarded deletion still detects a concurrent edit.
+    await localState.remember(path, local.hash);
+    await pullDelete(path);
+    if (!await isLocalMissing(path, true)) throw new Error("local file changed during backup deletion");
+  }
+
+  async function initialPull(restoringBackup: boolean): Promise<void> {
     const existing = await readManifest(store, scope);
     const files = existing.manifest.files ?? {};
     let pulled = 0;
     let failed = 0;
     const remoteIgnore = files[SYNCIGNORE_PATH];
-    if (remoteIgnore?.hash && !remoteIgnore.deleted) {
+    if (remoteIgnore?.hash && (!remoteIgnore.deleted || restoringBackup)) {
       try {
-        await pullFile(SYNCIGNORE_PATH, remoteIgnore);
+        await pullInitialEntry(SYNCIGNORE_PATH, remoteIgnore, restoringBackup);
         await reloadUserIgnorePatterns();
         pulled++;
       } catch (err: unknown) {
@@ -574,9 +616,17 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
     for (const [relPath, entry] of Object.entries(files)) {
       if (relPath === SYNCIGNORE_PATH) continue;
-      if (!entry.hash || entry.deleted || ignored(relPath)) continue;
+      if (!entry.hash || (entry.deleted && !restoringBackup) || ignored(relPath)) continue;
       try {
-        await pullFile(relPath, entry);
+        if (restoringBackup && !entry.deleted) {
+          for (let slash = relPath.lastIndexOf("/"); slash > 0; slash = relPath.lastIndexOf("/", slash - 1)) {
+            const parent = relPath.slice(0, slash);
+            if (Object.hasOwn(files, parent) && !files[parent]?.deleted && !ignored(parent)) {
+              throw new Error("paid backup contains a file and its descendants");
+            }
+          }
+        }
+        await pullInitialEntry(relPath, entry, restoringBackup);
         pulled++;
       } catch (err: unknown) {
         failed++;
@@ -961,8 +1011,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       if (stopRequested) return;
       await cleanupTempFiles(config.homeRoot, walkFilters, 0);
       if (stopRequested) return;
-      await initialPull();
+      const finishPaidRestore = await beginPaidHomeRestore(config.paidBackupRestoreMarker);
+      await initialPull(finishPaidRestore !== undefined);
       if (stopRequested) return;
+      await finishPaidRestore?.();
 
       // Register with the peer registry BEFORE starting the watcher. Any
       // commits that land while we're catching up will queue through

@@ -100,9 +100,23 @@ function isNotFoundError(err: unknown): boolean {
     candidate.$metadata?.httpStatusCode === 404;
 }
 
-async function readObjectText(body: ReadableStream | null): Promise<string | null> {
+async function readObjectText(body: ReadableStream<Uint8Array> | null): Promise<string | null> {
   if (!body) return null;
-  return new Response(body).text();
+  const reader = body.getReader();
+  const bytes = Buffer.alloc(512);
+  let length = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) return bytes.subarray(0, length).toString('utf8');
+      if (length + part.value.length > bytes.length) return null;
+      bytes.set(part.value, length);
+      length += part.value.length;
+    }
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
+  }
 }
 
 export function buildCustomerVpsR2Key(

@@ -18,6 +18,7 @@ import {
   writeFreeEntitlement,
 } from './former-paid-owner.js';
 import { countFreeOwners, getFreeTierInvite, redeemFreeTierInvite } from './invites.js';
+import { inspectPaidBackupSource, isPaidBackupSource, parkPaidBackupSource } from './paid-backup-restore.js';
 import { createFreeTierSwitches, type FreeTierSwitches } from './switches.js';
 
 /**
@@ -74,6 +75,7 @@ export interface FreeRuntimeProvisionerDeps {
   switches?: FreeTierSwitches;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  hasPaidBackup?: (owner: string) => Promise<boolean>;
   /**
    * Runs after admission commits, outside its transaction (ENG-520 launch
    * guard: expire the owner's open paid Checkout sessions). Failures are
@@ -131,13 +133,16 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
 
   async function admit(clerkUserId: string): Promise<Admission> {
     // Local flag evaluation, read before the locks; an admitted owner is not affected by either.
-    const [admissionOpen, inviteRequired] = await Promise.all([
+    const [admissionOpen, inviteRequired, paidSource] = await Promise.all([
       switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
+      inspectPaidBackupSource(db, clerkUserId, now().toISOString(), deps.hasPaidBackup),
     ]);
     return withAccountDeletionOwnerLock(db, clerkUserId, async (trx, admission): Promise<Admission> => {
       if (!admission.newWorkAllowed) return { kind: 'deletion_pending' };
       const current = await getActiveUserMachineByClerkId(trx, clerkUserId, FREE_RUNTIME_SLOT);
-      if (current && current.substrate !== 'metal') return { kind: 'runtime_exists' };
+      const restoreSource = isPaidBackupSource(current) && current.machineId === paidSource?.machineId
+        && current.generation === paidSource.generation ? current : undefined;
+      if (current && current.substrate !== 'metal' && !restoreSource) return { kind: 'runtime_exists' };
       const at = now();
       const atIso = at.toISOString();
       const entitlement = await trx.executor.selectFrom('billing_entitlements').select('source')
@@ -147,30 +152,31 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (entitlement && !free && !await storedEntitlementEnded(trx, clerkUserId, atIso)) {
         return { kind: 'plan_unavailable' };
       }
-      if (current && current.status !== 'failed') {
+      if (current && !restoreSource && current.status !== 'failed') {
         // A metal runtime without a free entitlement is a paid or operator runtime, not this plan's.
         return free ? { kind: 'existing', runtime: toRecord(current) } : { kind: 'runtime_exists' };
       }
-      if (await hasOtherLiveRuntime(trx, clerkUserId)) return { kind: 'runtime_exists' };
+      if (await hasOtherLiveRuntime(trx, clerkUserId, restoreSource?.machineId)) return { kind: 'runtime_exists' };
       if (!await paidRightsEnded(trx, clerkUserId, atIso)) return { kind: 'plan_unavailable' };
       // Checked under the billing owner lock, which checkout creation also takes.
       await abandonExpiredUnattachedCheckout(trx, clerkUserId, FREE_RUNTIME_SLOT, at);
       if (await paidCheckoutPending(trx, clerkUserId, at)) return { kind: 'checkout_pending' };
       // Already admitted: the invite was redeemed and the owner is counted.
-      if (free) return { kind: 'admitted' };
+      if (free && !restoreSource) return { kind: 'admitted' };
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable' };
-      if (inviteRequired) {
+      if (inviteRequired && !restoreSource) {
         const invite = await getFreeTierInvite(trx, clerkUserId);
         if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
       }
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK_KEY}, 0))`.execute(trx.executor);
       if (await countFreeOwners(trx) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
-      if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
+      if (inviteRequired && !restoreSource && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
         return { kind: 'waitlisted' };
       }
       // Inserts, or replaces an ended paid row; a row that stopped being replaceable throws and rolls back.
+      if (restoreSource) await parkPaidBackupSource(trx, restoreSource);
       await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, at));
       return { kind: 'admitted' };
     }, deps.env);
@@ -215,7 +221,6 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
     async isEligible(clerkUserId: string, runtimeSlot: string = FREE_RUNTIME_SLOT): Promise<boolean> {
       if (runtimeSlot !== FREE_RUNTIME_SLOT) return false;
       const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
-      if (current && current.substrate !== 'metal') return false;
       const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
         .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
       const free = entitlement?.source === 'free';
@@ -223,15 +228,18 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       const atIso = at.toISOString();
       // The same order as admission, so the journey, billing status, and provisioning agree.
       if (entitlement && !free && !await storedEntitlementEnded(db, clerkUserId, atIso)) return false;
+      const paidSource = current?.substrate === 'vps'
+        ? await inspectPaidBackupSource(db, clerkUserId, atIso, deps.hasPaidBackup) : undefined;
+      if (current && current.substrate !== 'metal' && !paidSource) return false;
       // A metal runtime without a free entitlement belongs to another plan.
-      if (!free && current && current.status !== 'failed') return false;
-      if (await hasOtherLiveRuntime(db, clerkUserId)) return false;
+      if (!free && current && !paidSource && current.status !== 'failed') return false;
+      if (await hasOtherLiveRuntime(db, clerkUserId, paidSource?.machineId)) return false;
       if (!await paidRightsEnded(db, clerkUserId, atIso)) return false;
       if (await paidCheckoutPending(db, clerkUserId, at)) return false;
       if (free) return true;
       // The Free offer is shown only while new admissions are open.
       if (!await switches.admissionOpen(clerkUserId)) return false;
-      if (!await switches.inviteRequired(clerkUserId)) return true;
+      if (paidSource || !await switches.inviteRequired(clerkUserId)) return true;
       const invite = await getFreeTierInvite(db, clerkUserId);
       return Boolean(invite && !invite.consumedAt);
     },
@@ -291,6 +299,7 @@ export function createFreeTierRuntime(input: {
   env?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
   afterAdmitted?: FreeRuntimeProvisionerDeps['afterAdmitted'];
+  hasPaidBackup?: FreeRuntimeProvisionerDeps['hasPaidBackup'];
 }): FreeTierRuntime | undefined {
   if (!input.config) return undefined;
   if (!input.metal) {
@@ -304,6 +313,7 @@ export function createFreeTierRuntime(input: {
       db: input.db, config: input.config, metal: input.metal,
       switches: createFreeTierSwitches(input.flags, input.config), ...(input.env ? { env: input.env } : {}),
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
+      ...(input.hasPaidBackup ? { hasPaidBackup: input.hasPaidBackup } : {}),
     }),
   };
 }

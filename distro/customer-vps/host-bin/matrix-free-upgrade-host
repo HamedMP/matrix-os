@@ -168,6 +168,19 @@ case "$action" in
     stop_writers
     systemctl stop matrix-gateway.service matrix-shell.service
     ;;
+  verify_target)
+    staged
+    [[ -f /opt/matrix/free-upgrade-payload-installed ]]
+    systemctl is-active --quiet matrix-gateway.service
+    systemctl is-active --quiet matrix-shell.service
+    # Registration already checked that every selected tool settled. Optional
+    # install failures stay retryable and do not block the core computer.
+    if [[ -f $control/bridge-services ]]; then
+      while IFS= read -r service; do
+        [[ $(systemctl show -p LoadState --value "$service") == loaded ]]
+      done < "$control/bridge-services"
+    fi
+    ;;
   mark_restore)
     staged
     install -m 0644 /dev/null /opt/matrix/free-upgrade-payload-installed
@@ -186,13 +199,16 @@ case "$action" in
       mv -Tf "$control/promoted" "$stage_marker"
     fi
     resume_writers
+    if [[ -f $control/bridge-services ]]; then
+      while IFS= read -r service; do systemctl enable --now --no-block "$service"; done < "$control/bridge-services"
+    fi
     systemctl restart --no-block matrix-gateway.service matrix-shell.service matrix-sync-agent.service
     ;;
   capture_messaging)
     verify_temp_path
     snapshot="$(mktemp -d "$control/bridge.XXXXXX")"
     trap 'rm -rf -- "$snapshot"' EXIT
-    MATRIX_MESSAGING_SKIP_OWNER_DB=true MATRIX_MESSAGING_KEEP_STOPPED="$([[ -e $fence ]] && echo true || echo false)" MATRIX_MESSAGING_BACKUP_ROOT="$snapshot" "$bin/matrix-messaging-backup" >/dev/null
+    MATRIX_MESSAGING_UPGRADE=true MATRIX_MESSAGING_SKIP_OWNER_DB=true MATRIX_MESSAGING_KEEP_STOPPED="$([[ -e $fence ]] && echo true || echo false)" MATRIX_MESSAGING_BACKUP_ROOT="$snapshot" "$bin/matrix-messaging-backup" >/dev/null
     chown -R -h matrix:matrix "$snapshot"
     chmod 0755 "$control" "$private_state"
     trap 'chmod 0700 "$control" "$private_state"; rm -rf -- "$snapshot"' EXIT
@@ -221,7 +237,27 @@ for archive in Path(sys.argv[1]).glob("*.tar.gz"):
             if not (checked.isfile() or checked.isdir()):
                 raise ValueError("Unsupported messaging archive member")
 PY
+    set -a
+    source /opt/matrix/env/postgres.env
+    set +a
+    "$bin/matrix-messaging-prepare-upgrade" prepare "$snapshot"
     MATRIX_MESSAGING_KEEP_STOPPED=true "$bin/matrix-messaging-restore" "$snapshot"
+    "$bin/matrix-messaging-prepare-upgrade" rebind "$snapshot"
+    {
+      if [[ -f $snapshot/synapse.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/synapse ]]
+        printf '%s\n' matrix-homeserver.service
+      fi
+      if [[ -f $snapshot/mautrix-telegram.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/mautrix-telegram ]]
+        printf '%s\n' matrix-bridge-telegram.service
+      fi
+      if [[ -f $snapshot/mautrix-whatsapp.tar.gz ]]; then
+        [[ -x /opt/matrix/messaging/bin/mautrix-whatsapp ]]
+        printf '%s\n' matrix-bridge-whatsapp.service
+      fi
+    } > "$control/bridge-services.tmp"
+    mv -Tf "$control/bridge-services.tmp" "$control/bridge-services"
     ;;
   discard)
     for operation in capture_warm capture_final capture_rollback restore_warm restore_final verify; do

@@ -141,6 +141,24 @@ describe('Free upgrade quote and hold', () => {
     expect(await (await app().request('/upgrade/status')).json()).toEqual({ status: 'idle' });
   });
 
+  it('lets a replacement Free computer start another upgrade after a prior move', async () => {
+    await makeFreeOwner();
+    const { upgradeId } = await (await post(holdPath, selection)).json();
+    await db.transaction(async trx => {
+      await trx.executor.updateTable('free_upgrades').set({ state: 'source_retired' })
+        .where('id', '=', upgradeId).execute();
+      await trx.executor.updateTable('user_machines').set({ runtime_slot: 'upgrade-source', activation_state: 'awaiting_billing' })
+        .where('machine_id', '=', 'free-source').execute();
+    });
+    expect(await (await app().request('/upgrade/status')).json()).toEqual({ status: 'complete', planSlug: 'matrix_starter' });
+    await insertUserMachine(db, {
+      machineId: 'replacement-free', clerkUserId: owner, handle: 'upgrade-owner', status: 'running',
+      provisionedAt: now.toISOString(), substrate: 'metal', metalHostId: 'metal-host',
+    });
+    expect(await (await app().request('/upgrade/status')).json()).toEqual({ status: 'idle' });
+    expect((await post(holdPath, selection)).status).toBe(201);
+  });
+
   it('does not fall back to ordinary checkout when upgrade fulfillment is unavailable', async () => {
     const response = await post('/checkout', { ...selection, mode: 'upgrade', upgradeId: '83ccbf88-b6d4-4e57-babb-b89999706c77' });
     expect(response.status).toBe(503);

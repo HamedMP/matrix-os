@@ -58,11 +58,13 @@ async function writeState(path: string, bytes: Buffer | string) {
 }
 
 async function captureMessaging(id: string, tmp: string, store: UpgradeBlobStore, signal: AbortSignal) {
-  const enabled = await lstat("/etc/matrix/messaging.env").catch((error: NodeJS.ErrnoException) => {
+  const [settings, stateRoot] = await Promise.all([
+    "/etc/matrix/messaging.env", "/var/lib/matrix-messaging",
+  ].map(path => lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
-  });
-  if (!enabled?.isFile()) return [];
+  })));
+  if (!settings?.isFile() && !stateRoot?.isDirectory()) return [];
   await runHostControl("capture_messaging", id, signal, tmp);
   const versions = await readdir(join(tmp, "messaging"));
   if (versions.length !== 1 || !/^\d{8}T\d{6}Z$/.test(versions[0])) throw new Error("upgrade_messaging_snapshot_missing");
@@ -126,7 +128,7 @@ async function execute(command: FreeUpgradeCommand, directory: string, signal: A
     const bytes = await readFileBounded(final, FREE_UPGRADE_MANIFEST_BYTES);
     if (!bytes) throw new Error("upgrade_final_manifest_missing");
     const manifest = decode(bytes, id, "final");
-    await runHostControl("probe", id, signal);
+    await runHostControl("verify_target", id, signal);
     await verifyHome(roots.matrix, manifest.home, signal);
     if (await pgInventory(signal) !== manifest.postgresInventory) throw new Error("upgrade_database_inventory_mismatch");
     return;

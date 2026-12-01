@@ -153,9 +153,12 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         await revokeFreeUpgradeDataKey(db, upgradeId);
         return true;
       }
+      if (!source) return false;
       if (phase === 'resume_source') {
-        return await guest(source, upgradeId, 'resume_source', signal)
-          && await guest(source, upgradeId, 'discard', signal);
+        if (!await awake(source)) return false;
+        const runningSource = { ...source, status: 'running' as const };
+        return await guest(runningSource, upgradeId, 'resume_source', signal)
+          && await guest(runningSource, upgradeId, 'discard', signal);
       }
       if (!target) return false;
       switch (phase) {
@@ -173,8 +176,7 @@ export function createPlatformFreeUpgradeGuestTransfer(options: {
         case 'verify': return guest(target, upgradeId, 'verify', signal, 'target');
         case 'activate':
           return await guest(target, upgradeId, 'activate', signal)
-            && await guest(target, upgradeId, 'discard', signal)
-            && (source.status === 'suspended' || await guest(source, upgradeId, 'discard', signal));
+            && await guest(target, upgradeId, 'discard', signal);
       }
     },
     async sweepArtifacts() { await sweepFreeUpgradeArtifacts(db, storage); },

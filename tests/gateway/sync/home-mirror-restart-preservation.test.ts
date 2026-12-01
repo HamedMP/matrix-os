@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHomeMirror } from "../../../packages/gateway/src/sync/home-mirror.js";
 import { readManifest } from "../../../packages/gateway/src/sync/manifest.js";
 import { ensureHome } from "../../../packages/kernel/src/boot.js";
 import { createFakeR2, createFakeManifestDb } from "./fixtures/home-mirror-storage.js";
 
+async function seedStarterPaths(root: string, paths: readonly string[]) {
+  const starterHome = new URL("../../../home/", import.meta.url);
+  for (const path of paths) {
+    const destination = join(root, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await cp(new URL(path, starterHome), destination, { recursive: true });
+  }
+}
 
 describe("home mirror restart preserves local boot state", () => {
   const roots: string[] = [];
@@ -51,6 +59,90 @@ describe("home mirror restart preserves local boot state", () => {
     expect(version.trim()).toBe("0.4.0");
     await make().start();
     expect(await readFile(join(root, ".matrix-version"), "utf8")).toBe(version);
+  });
+  it("restores backed-up edits and deletions over fresh templates once", async () => {
+    const path = "system/soul.md";
+    const removed = "system/identity.md";
+    const { root: sourceRoot, make: makeSource, r2, manifestDb } = await fixture(path, "backed-up owner soul");
+    const source = makeSource();
+    await source.start();
+    await writeFile(join(sourceRoot, removed), "owner identity");
+    await source.pushLocalFile(removed);
+    await rm(join(sourceRoot, removed));
+    await source.pushLocalDelete(removed);
+    await source.stop();
+    const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-"));
+    roots.push(target);
+    const root = join(target, "home");
+    const marker = join(target, "paid-home-restored");
+    await seedStarterPaths(root, [path, removed]);
+    expect(await readFile(join(root, path), "utf8")).not.toBe("backed-up owner soul");
+    expect(await readFile(join(root, removed), "utf8")).toContain("Identity");
+    const make = () => {
+      const mirror = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: marker,
+        userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
+        logger: { info: () => {}, error: () => {} } });
+      mirrors.push(mirror);
+      return mirror;
+    };
+    const restore = make();
+    await restore.start();
+    expect(await readFile(join(root, path), "utf8")).toBe("backed-up owner soul");
+    await expect(readFile(join(root, removed))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(marker, "utf8")).toBe("");
+    await restore.stop();
+
+    await rm(join(root, ".matrix-home-mirror", "state.json"));
+    await writeFile(join(root, path), "owner edit after restore");
+    await make().start();
+    expect(await readFile(join(root, path), "utf8")).toBe("owner edit after restore");
+  });
+
+  it.each(["fresh template", "interrupted restore"])("restores paths that changed type after %s", async (state) => {
+    const directory = "apps/calculator";
+    const oldChild = directory + "/prior.txt";
+    const file = "system/profile.md";
+    const newChild = file + "/owner.txt";
+    const { root: sourceRoot, make, r2, manifestDb } = await fixture("system/soul.md", "owner soul");
+    const source = make();
+    await source.start();
+    await mkdir(join(sourceRoot, directory), { recursive: true });
+    await writeFile(join(sourceRoot, oldChild), "old child");
+    await source.pushLocalFile(oldChild);
+    await rm(join(sourceRoot, oldChild));
+    await source.pushLocalDelete(oldChild);
+    await rm(join(sourceRoot, directory), { recursive: true });
+    await writeFile(join(sourceRoot, directory), "owner replaced the app folder");
+    await source.pushLocalFile(directory);
+    await writeFile(join(sourceRoot, file), "old profile");
+    await source.pushLocalFile(file);
+    await rm(join(sourceRoot, file));
+    await source.pushLocalDelete(file);
+    await mkdir(join(sourceRoot, file));
+    await writeFile(join(sourceRoot, newChild), "owner replaced the profile file");
+    await source.pushLocalFile(newChild);
+    await source.stop();
+
+    const target = await mkdtemp(join(tmpdir(), "matrix-paid-restore-types-"));
+    roots.push(target);
+    const root = join(target, "home");
+    const marker = join(target, "restored");
+    await seedStarterPaths(root, [directory, file]);
+    expect((await stat(join(root, directory))).isDirectory()).toBe(true);
+    expect((await stat(join(root, file))).isFile()).toBe(true);
+    if (state === "interrupted restore") {
+      await rm(join(root, file));
+      await mkdir(join(root, file));
+      await writeFile(join(root, newChild), "owner replaced the profile file");
+    }
+    const restoring = createHomeMirror({ r2, manifestDb, homeRoot: root, paidBackupRestoreMarker: marker,
+      userId: "synthetic-owner", peerId: "restored-gateway", watchLocalChanges: false,
+      logger: { info: () => {}, error: () => {} } });
+    mirrors.push(restoring);
+    await restoring.start();
+    expect(await readFile(join(root, directory), "utf8")).toBe("owner replaced the app folder");
+    expect(await readFile(join(root, newChild), "utf8")).toBe("owner replaced the profile file");
+    expect(await readFile(marker, "utf8")).toBe("");
   });
   it("flushes an immediate owner edit on graceful stop before the watcher debounce", async () => {
     const { root, make } = await fixture("system/soul.md", "original soul");

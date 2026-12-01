@@ -19,17 +19,24 @@ export async function getFreeUpgradeStatus(db: PlatformDB, owner: string, now: D
     .leftJoin('upgrade_holds', 'upgrade_holds.upgrade_id', 'free_upgrades.id')
     .where('free_upgrades.clerk_user_id', '=', owner)
     .orderBy('free_upgrades.created_at', 'desc')
-    .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout',
+    .select(['free_upgrades.quote', 'free_upgrades.state', 'free_upgrades.stripe_checkout', 'free_upgrades.stripe_payment',
+      'free_upgrades.source_machine_id', 'free_upgrades.source_generation',
       'free_upgrades.failed_at', 'free_upgrades.activated_at', 'free_upgrades.rollback_requested_at', 'free_upgrades.rollback_failed_at', 'upgrade_holds.expires_at'])
     .executeTakeFirst();
   if (!latest) return { status: 'idle' };
   const { state, quote: { planSlug } } = latest;
   if (state === 'verified' || state === 'source_retired'
-    || (state === 'switched' && latest.activated_at && (!latest.rollback_requested_at || latest.rollback_failed_at))) return { status: 'complete', planSlug };
+    || (state === 'switched' && latest.activated_at && (!latest.rollback_requested_at || latest.rollback_failed_at))) {
+    const source = await activeFreeSource(db, owner);
+    if (source && (source.machine_id !== latest.source_machine_id || source.generation !== latest.source_generation)) {
+      return { status: 'idle' };
+    }
+    return { status: 'complete', planSlug };
+  }
   if (state === 'abandoned') return latest.failed_at ? { status: 'failed', planSlug } : { status: 'idle' };
   if (state === 'held' && (!latest.expires_at || latest.expires_at <= now.toISOString())) return { status: 'idle' };
   if (state === 'held' || state === 'checkout_pending') {
-    return { status: latest.stripe_checkout ? 'confirming_payment' : 'awaiting_payment', planSlug };
+    return { status: latest.stripe_checkout || latest.stripe_payment ? 'confirming_payment' : 'awaiting_payment', planSlug };
   }
   return { status: 'moving', planSlug };
 }

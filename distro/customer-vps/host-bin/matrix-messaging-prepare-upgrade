@@ -1,0 +1,185 @@
+#!/usr/bin/python3
+"""Prepare pinned native messaging components and local databases on a staged VPS."""
+
+import os
+from pathlib import Path
+import pwd
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+from urllib.parse import quote
+
+ROOT = Path('/var/lib/matrix-messaging')
+RUNTIME = Path('/opt/matrix/messaging')
+ENV_FILE = Path('/etc/matrix/messaging.env')
+UV = '/opt/matrix/runtime/node/bin/uv'
+MAX_CONFIG_BYTES = 256 * 1024
+COMPONENTS = {
+    'synapse': ('homeserver.yaml', 'synapse-db.sql', 'matrix_upgrade_synapse', 'SYNAPSE_DATABASE_URL'),
+    'mautrix-telegram': ('config.yaml', 'mautrix-telegram-db.sql', 'matrix_upgrade_telegram', 'MAUTRIX_TELEGRAM_DATABASE_URL'),
+    'mautrix-whatsapp': ('config.yaml', 'mautrix-whatsapp-db.sql', 'matrix_upgrade_whatsapp', 'MAUTRIX_WHATSAPP_DATABASE_URL'),
+}
+# Publisher-provided linux/amd64 release digests. Both plan families are AMD64.
+GO_RELEASE = 'v0.2611.0'
+GO_ASSETS = {
+    'mautrix-telegram': '58e0c43186cf17c633e3cad2e17ad046a4605980d2950bd13786ff68c87c2d2b',
+    'mautrix-whatsapp': 'db6c98a2c77a26ef71f2981b618908f063ee45bf0d23bfe7b6426ab658a4847b',
+}
+
+
+def postgres_url(user, password, database):
+    return f'postgresql://{quote(user, safe="")}:{quote(password, safe="")}@127.0.0.1:5432/{database}?sslmode=disable'
+
+
+def legacy_telegram(component, config):
+    return component == 'mautrix-telegram' and isinstance(config.get('appservice', {}).get('database'), str)
+
+
+def database_kind(component, config):
+    if component == 'synapse':
+        return config.get('database', {}).get('name')
+    if legacy_telegram(component, config):
+        return config['appservice']['database'].partition(':')[0]
+    return config.get('database', {}).get('type')
+
+
+def localize_database(component, config, user, password, database):
+    if component == 'synapse':
+        settings = config['database']
+        pool = {key: value for key, value in settings.get('args', {}).items() if key.startswith('cp_')}
+        settings.update(name='psycopg2', args={**pool, 'database': database, 'user': user,
+                                              'password': password, 'host': '127.0.0.1', 'port': 5432})
+    elif legacy_telegram(component, config):
+        config['appservice']['database'] = postgres_url(user, password, database)
+    else:
+        config['database'].update(type='postgres', uri=postgres_url(user, password, database))
+
+
+def load_config(stream):
+    import yaml
+    raw = stream.read(MAX_CONFIG_BYTES + 1)
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise ValueError('Bridge config too large')
+    result = yaml.safe_load(raw)
+    if not isinstance(result, dict):
+        raise ValueError('Invalid bridge config')
+    return result
+
+
+def atomic_write(path, data, mode, owner=None):
+    fd, incoming = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(data)
+            if owner:
+                os.fchown(stream.fileno(), owner.pw_uid, owner.pw_gid)
+            os.fchmod(stream.fileno(), mode)
+        os.replace(incoming, path)
+    finally:
+        Path(incoming).unlink(missing_ok=True)
+
+
+def command(args, seconds, **options):
+    subprocess.run(args, timeout=seconds, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+
+
+def install_runtime(component, legacy):
+    for directory in (RUNTIME, RUNTIME / 'bin'):
+        if directory.is_symlink():
+            raise ValueError('Unsafe messaging runtime path')
+        directory.mkdir(mode=0o755, exist_ok=True)
+        directory.chmod(0o755)
+    path = RUNTIME / 'bin' / component
+    python_runtime = component == 'synapse' or legacy
+    venv = RUNTIME / component
+    if python_runtime and venv.is_symlink():
+        raise ValueError('Unsafe messaging Python environment')
+    if os.access(path, os.X_OK) and (not python_runtime or all(
+        entry.exists() and entry.stat().st_mode & 0o005 == 0o005
+        for entry in (venv, venv / 'bin', venv / 'bin/python')
+    )):
+        return
+    if python_runtime:
+        # The upgrade worker's private umask applies to credentials, not the
+        # root-owned runtime that the matrix service account must execute.
+        command([UV, '--no-config', 'venv', '--clear', '--python', '/usr/bin/python3', str(venv)], 45, umask=0o022)
+        venv.chmod(0o755)
+        packages = ['matrix-synapse==1.166.0', 'psycopg2-binary==2.9.11'] if component == 'synapse' else ['mautrix-telegram==0.15.2']
+        command([UV, '--no-config', 'pip', 'install', '--only-binary', ':all:', '--python', str(venv / 'bin/python'),
+                 '--index-url', 'https://pypi.org/simple', *packages], 180, umask=0o022)
+        if component == 'synapse':
+            entry = venv / 'bin/synapse_homeserver'
+            if not os.access(entry, os.X_OK):
+                raise ValueError('Messaging command missing')
+            atomic_write(path, f'#!/bin/sh\nexec {entry} "$@"\n', 0o755)
+        else:
+            atomic_write(path, f'#!/bin/sh\nexec {venv}/bin/python -m mautrix_telegram "$@"\n', 0o755)
+        return
+    org = component.removeprefix('mautrix-')
+    url = f'https://github.com/mautrix/{org}/releases/download/{GO_RELEASE}/{component}-amd64'
+    with tempfile.TemporaryDirectory(prefix='messaging-runtime-', dir=RUNTIME) as temp:
+        candidate = Path(temp) / component
+        command(['/usr/bin/curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
+                 '--proto-redir', '=https', '--max-time', '90', '--max-filesize', '75000000', '-o', str(candidate), url], 95)
+        command(['/usr/bin/sha256sum', '--check', '--status'], 15,
+                input=f'{GO_ASSETS[component]}  {candidate}\n', text=True)
+        candidate.chmod(0o755)
+        candidate.replace(path)
+
+
+def recreate_database(database, user, password):
+    command(['/usr/bin/psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-U', user, '-d', 'postgres',
+             '-c', f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)',
+             '-c', f'''CREATE DATABASE "{database}" TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' '''.strip()],
+            15, env={**os.environ, 'PGPASSWORD': password, 'PGCONNECT_TIMEOUT': '5'})
+
+
+def prepare(snapshot, user, password):
+    settings = []
+    for component, (config_file, dump, database, env) in COMPONENTS.items():
+        archive = snapshot / f'{component}.tar.gz'
+        dumped = (snapshot / dump).is_file()
+        if not archive.is_file():
+            if dumped:
+                raise ValueError('Bridge database has no configuration archive')
+            continue
+        with tarfile.open(archive, 'r:gz') as source:
+            member = source.getmember(f'{component}/{config_file}')
+            if not member.isfile() or member.size > MAX_CONFIG_BYTES:
+                raise ValueError('Invalid bridge archive config')
+            with source.extractfile(member) as stream:
+                config = load_config(stream)
+        if database_kind(component, config) in ('psycopg2', 'postgresql', 'postgres') and not dumped:
+            raise ValueError('Bridge Postgres dump missing')
+        install_runtime(component, legacy_telegram(component, config))
+        if dumped:
+            recreate_database(database, user, password)
+            settings.append(f'{env}={shlex.quote(postgres_url(user, password, database))}\n')
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(ENV_FILE, ''.join(settings), 0o600)
+
+
+def rebind(snapshot, user, password):
+    import yaml
+    owner = pwd.getpwnam('matrix')
+    for component, (config_file, dump, database, _env) in COMPONENTS.items():
+        if not (snapshot / dump).is_file():
+            continue
+        path = ROOT / component / config_file
+        with path.open('rb') as stream:
+            config = load_config(stream)
+        localize_database(component, config, user, password, database)
+        atomic_write(path, yaml.safe_dump(config, sort_keys=False), 0o600, owner)
+
+
+if __name__ == '__main__':
+    try:
+        action, directory = sys.argv[1:]
+        if os.getuid() != 0 or action not in ('prepare', 'rebind'):
+            raise ValueError('Invalid invocation')
+        user, password = os.environ.get('POSTGRES_USER', 'matrix'), os.environ['POSTGRES_PASSWORD']
+        (prepare if action == 'prepare' else rebind)(Path(directory), user, password)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
+        sys.exit('Could not prepare supported messaging services for the move')

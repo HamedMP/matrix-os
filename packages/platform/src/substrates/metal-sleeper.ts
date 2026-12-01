@@ -124,7 +124,7 @@ function ownedByFreePlan(now: Date) {
     eb.not(eb.exists(
       eb.selectFrom('free_upgrades as upgrade').select('upgrade.id')
         .whereRef('upgrade.source_machine_id', '=', 'm.machine_id')
-        .where('upgrade.state', 'in', ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced', 'restored', 'verified_target']),
+        .where('upgrade.state', 'in', ['paid', 'target_building', 'warm_synced', 'read_only', 'final_synced', 'restored', 'verified_target', 'aborting', 'reversed']),
     )),
     eb.exists(
       eb.selectFrom('billing_entitlements as e')

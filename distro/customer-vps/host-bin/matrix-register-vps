@@ -54,6 +54,16 @@ selected_developer_tools_settled() {
 runtime_ready() {
   [ -n "${MATRIX_AUTH_TOKEN:-}" ] || return 1
   selected_developer_tools_settled || return 1
+  if [ "${MATRIX_PAID_FREE_RESTORE:-}" = true ]; then
+    local owner_proof
+    owner_proof="$(/opt/matrix/runtime/node/bin/node -e 'const {createHmac}=require("node:crypto");process.stdout.write(createHmac("sha256",process.env.MATRIX_AUTH_TOKEN).update(process.env.MATRIX_CLERK_USER_ID).digest("hex"))')" || return 1
+    curl --fail --silent --show-error --max-time 2 \
+      -H "authorization: Bearer ${MATRIX_AUTH_TOKEN}" \
+      -H "x-platform-user-id: ${MATRIX_CLERK_USER_ID}" \
+      -H "x-platform-verified: ${owner_proof}" \
+      "http://127.0.0.1:${PORT:-4000}/api/sync/status" \
+      | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("homeMirror", {}).get("state") == "ready" else 1)' || return 1
+  fi
   curl --fail --silent --show-error --max-time 2 \
     -H "authorization: Bearer ${MATRIX_AUTH_TOKEN}" \
     "$TERMINAL_HEALTH_URL" >/dev/null

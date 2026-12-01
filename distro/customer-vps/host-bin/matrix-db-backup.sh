@@ -6,7 +6,21 @@ if [ -f /opt/matrix/env/postgres.env ]; then
   source /opt/matrix/env/postgres.env
 fi
 
+if [ "${1:-}" = --upgrade-stream ]; then
+  export PGPASSWORD="${POSTGRES_PASSWORD:?postgres password missing}" PGCONNECT_TIMEOUT=5
+  exec pg_dump --host=127.0.0.1 --username="${POSTGRES_USER:-matrix}" --dbname="${POSTGRES_DB:-matrix}" \
+    --format=custom --no-owner --no-acl
+fi
+
 if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ ! -f /opt/matrix/free-upgrade-promoted ]; then
+  exit 0
+fi
+
+# Keep the paid backup pointer until both local restore steps have finished.
+if [ "${MATRIX_PAID_FREE_RESTORE:-}" = true ] && {
+  [ ! -f /opt/matrix/restore-complete ] ||
+    [ ! -f /var/lib/matrix/db/paid-home-restored ]
+}; then
   exit 0
 fi
 
