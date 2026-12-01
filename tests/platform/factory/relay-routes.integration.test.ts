@@ -25,7 +25,6 @@ beforeEach(async () => {
   for (const machine of [MAIN, ADA, LIN, EXTRA, OTHER_OWNER_EMP]) await insertMachine(db, machine);
 });
 afterEach(async () => destroyTestPlatformDb(db));
-
 function fakeDelivery() {
   const calls: Array<{ target: FactoryMachineRow; type: string; originSlot: string; wake?: boolean }> = [];
   const delivery: FactoryMachineDelivery = {
@@ -37,13 +36,11 @@ function fakeDelivery() {
   };
   return { delivery, calls };
 }
-
 function relay(app: ReturnType<typeof createFactoryRelayRoutes>["app"], from: MachineSpec, body: unknown, token = runtimeTokenFor(from)) {
   return app.request("/internal/factory/relay", {
     method: "POST", headers: runtimeHeaders(from, token), body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
-
 describe("relay auth and routing rules", () => {
   // Fault: a factory computer authenticates with the handle token, or a forged/missing token relays.
   it("accepts only the right runtime token for the origin machine", async () => {
@@ -125,7 +122,6 @@ describe("signed delivery", () => {
     const vps = createVpsSubstrate({ loadMachine: async () => undefined });
     return createSubstrateRegistry([{ ...vps, ...overrides }]);
   }
-
   // Fault: the envelope is signed with the wrong key, so the target refuses it, or the body is logged.
   it("signs with the target's relay secret, sends its bearer and a deadline, and logs no body", async () => {
     const requests: Array<{ url: string; init: RequestInit }> = [];

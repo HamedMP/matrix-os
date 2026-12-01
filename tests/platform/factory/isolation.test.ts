@@ -35,7 +35,6 @@ const config = loadCustomerVpsConfig({
 });
 const bundleRef = { imageVersion: "v2026.11.01-abcdef0", hostBundleUrl: "https://app.matrix-os.com/system-bundles/v/x.tar.gz" };
 const identity = { handle: "alice", machineId: "00000000-0000-4000-8000-000000002730", runtimeSlot: "f-ada" };
-
 function render(template: string, runtimeSlot: string, provisioningClass?: "customer" | "preview" | "factory", epoch = 1) {
   const host = buildHostConfig(
     config,
@@ -45,7 +44,6 @@ function render(template: string, runtimeSlot: string, provisioningClass?: "cust
   return renderCloudInitTemplate(template, host);
 }
 const envLines = (rendered: string) => rendered.split("\n").map((line) => line.trim()).filter(Boolean);
-
 describe("per-machine factory secrets", () => {
   // Fault: two machines (or two epochs) share a secret, so rotating or retiring one leaves the other's bearer valid.
   it("derives distinct runtime and relay secrets per machine, slot and epoch", () => {
@@ -123,7 +121,6 @@ describe("factory scope", () => {
   const factory = { provisioningClass: FACTORY_PROVISIONING_CLASS, runtimeSlot: "f-ada" };
   const main = { provisioningClass: "customer", runtimeSlot: "primary" };
   const extra = { provisioningClass: "customer", runtimeSlot: "extra" };
-
   // Fault: an employee computer reaches main-only routes (Slack, Linear), or a non-factory secondary relays.
   it("allows factory computers only relay, GitHub token and lifecycle", () => {
     expect(isFactoryMachine(factory)).toBe(true);
