@@ -81,7 +81,7 @@ export function claudeChatLaunchEnvironment(launch: AgentLaunchSpec, credentialE
   }
   // Never inherit host or previous Run capabilities, including fallback without an issuer.
   for (const name of ["MATRIX_AUTH_TOKEN", "UPGRADE_TOKEN", "MATRIX_CODE_PROXY_TOKEN", "AI_RELAY_CONTROL_TOKEN",
-    "MATRIX_AGENT_INTEGRATIONS_TOKEN", "MATRIX_SHARED_BROWSER_TOKEN", "MATRIX_SHARED_BROWSER_GATEWAY_PORT"]) {
+    "MATRIX_AGENT_INTEGRATIONS_TOKEN", "MATRIX_AGENT_BOARD_TOKEN_FILE", "MATRIX_SHARED_BROWSER_TOKEN", "MATRIX_SHARED_BROWSER_GATEWAY_PORT"]) {
     delete env[name];
   }
   return env;
