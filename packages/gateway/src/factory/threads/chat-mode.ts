@@ -1,14 +1,11 @@
 /**
- * Card chat factory mode (spec 2730 "Talking to employees", 2699 amendment).
- * While a card has an active factory run, its chat is the run thread: new
- * messages typed in the chat go to the coordinator instead of starting the
- * chat's own agent, and factory messages and agent replies appear in it.
- * When the run ends, the chat returns to normal.
+ * Card chat factory mode (spec 2730 "Talking to employees", 2699 amendment). While a card has an active factory run, its chat is the run thread:
+ * new messages typed in the chat go to the coordinator instead of starting the chat's own agent, and factory messages and agent replies appear
+ * in it. When the run ends, the chat returns to normal.
  *
  * - `wrapOrchestrator` intercepts new turns for chats in factory mode.
- * - `adapter` is the `chat` channel mirror: it writes thread messages into the
- *   chat as committed messages (idempotent on a derived message id), with the
- *   chat's `chat.updated` outbox event in the same transaction.
+ * - `adapter` is the `chat` channel mirror: it writes thread messages into the chat as committed messages (idempotent on a derived message id),
+ *   with the chat's `chat.updated` outbox event in the same transaction.
  * - A deleted chat is skipped by the mirror; the thread keeps the full history.
  */
 import { createHash } from "node:crypto";
