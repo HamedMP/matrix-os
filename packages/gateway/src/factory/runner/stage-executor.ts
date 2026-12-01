@@ -150,8 +150,7 @@ export function createStageExecutor(deps: StageExecutorDeps) {
         if (!reattach) await deps.inbox.emit(message.stageRunId, { kind: "started", terminalRef: `${ref.workspaceId}:${ref.tabId}` });
         return true;
       },
-      ...(deps.monitorOptions ? { monitorOptions: deps.monitorOptions } : {}),
-      now,
+      ...(deps.monitorOptions ? { monitorOptions: deps.monitorOptions } : {}), ...(deps.closing ? { closing: deps.closing } : {}), now,
     });
   }
 
@@ -253,6 +252,7 @@ export function createStageExecutor(deps: StageExecutorDeps) {
     let outcome: StageOutcome;
     try {
       const state = reattach?.state ?? await prepare(message);
+      if (deps.closing?.()) return; // shut down while preparing: start nothing; the next start fails the open row retryably
       if (message.type === "respond.dispatch") outcome = await respond(message, state, reattach?.ref);
       else if (message.stageKind === "implement") outcome = await implement(message, state, reattach?.ref);
       else if (message.stageKind === "review") outcome = await review(message, state, reattach?.ref);
