@@ -10,7 +10,7 @@ import {
 import type { RunRow, StageRunRow } from "../store/repository.js";
 import { isFactoryHarnessVerified } from "../runner/harness-support.js";
 import { publishStage, type CoordinatorContext } from "./context.js";
-import { buildStageDispatch, candidateEmployees, type DispatchKind } from "./dispatch.js";
+import { buildStageDispatch, candidateEmployees, checksRunFailed, type DispatchKind } from "./dispatch.js";
 import {
   cancelActiveStage, failRun, finishRun, isActiveRun, loadDefinition, moveCard, note, orderedStageRuns, patchRun, reviewRoundsInCycle,
 } from "./run-ops.js";
@@ -20,11 +20,7 @@ import type { FactoryReworkInput } from "./types.js";
 /** Resends to the first employee before trying another one (spec "Failure modes": 30 s / 2 min / 10 min). */
 export const DISPATCH_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 
-/**
- * A dispatched stage run carries this resend deadline before its send starts,
- * so a crash between saving the dispatch and sending it is resent by the
- * reconcile tick. It is longer than the 60 s wake timeout; a send clears it.
- */
+/** A dispatched stage run's resend deadline, set before its send so a crash in between is resent (longer than the 60 s wake; a send clears it). */
 export const DISPATCH_UNSENT_DEADLINE_MS = 120_000;
 
 export interface ScheduleOptions {
@@ -163,11 +159,7 @@ export class FactoryEngine {
     if (updated || run.started_at === null) await moveCard(this.ctx, run, "start");
   }
 
-  /**
-   * Send a dispatched stage run to its employee. An unreachable first employee
-   * is retried after 30 s, 2 min and 10 min; then the stage fails
-   * `dispatch_unreachable` (retryable), which tries another employee once.
-   */
+  /** Send a dispatched stage run; an unreachable first employee is retried after 30 s, 2 min and 10 min, then fails `dispatch_unreachable` (retryable). */
   async send(stageRun: StageRunRow): Promise<void> {
     const ctx = this.ctx;
     const run = stageRun.run_id ? await ctx.store.getRun(stageRun.run_id) : undefined;
@@ -330,15 +322,14 @@ export class FactoryEngine {
 
   /** A checks command or CI failure: follow `onFailure` up to `maxTimes`, then wait for a person. */
   async checksFailed(run: RunRow, def: FactoryDefinition, stage: FactoryStage, data: Record<string, unknown>): Promise<void> {
-    const events = await this.ctx.store.listRunEvents(run.id);
-    // Each checks stage has its own `maxTimes`: count only this stage's failures (older events lack stageId).
-    const failures = events.filter((event) => event.type === "checks.failed"
-      && ((event.data as { stageId?: unknown } | null)?.stageId ?? stage.id) === stage.id);
-    // A replay after a crash (repairIdleRun) finds this checks run's failure already recorded: count it once.
+    // Count this checks stage's own failed runs (stage runs are durable; the event log stops at its cap). The failing run itself is
+    // not counted, so a replay after a crash (repairIdleRun) counts it once.
     const key = typeof data.stageRunId === "string" ? data.stageRunId : null;
-    const recorded = key !== null && failures.some((event) => (event.data as { stageRunId?: unknown } | null)?.stageRunId === key);
-    const previous = failures.length - (recorded ? 1 : 0);
-    if (!recorded) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data: { ...data, stageId: stage.id } });
+    const previous = (await this.ctx.store.listStageRuns(run.id)).filter((row) => row.id !== key && row.stage_id === stage.id
+      && row.stage_kind === "checks" && row.status === "finished" && checksRunFailed(row.result)).length;
+    const logged = key !== null && (await this.ctx.store.listRunEvents(run.id)).some((event) => event.type === "checks.failed"
+      && (event.data as { stageRunId?: unknown } | null)?.stageRunId === key);
+    if (!logged) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data: { ...data, stageId: stage.id } });
     const target = stage.onFailure;
     if (target && previous < target.maxTimes) {
       await note(this.ctx, run, "Checks failed; sending the log back for a fix.");
@@ -370,6 +361,10 @@ export class FactoryEngine {
     else {
       // Key the failure to the checks run that passed before CI, so a replay after a crash is not counted twice.
       const checksRun = (await orderedStageRuns(this.ctx, run.id)).filter((row) => row.stage_id === stage.id).at(-1);
+      // The CI failure is kept on the checks run itself, which is what checksFailed counts.
+      if (checksRun?.status === "finished" && !checksRunFailed(checksRun.result)) {
+        await this.ctx.store.updateStageRun(checksRun.id, ["finished"], { result: { ...(checksRun.result as Record<string, unknown>), ciFailed: true } });
+      }
       await this.checksFailed(resumed, def, stage, { source: "ci", summary: (summary ?? "").slice(0, 4000), ...(checksRun ? { stageRunId: checksRun.id } : {}) });
     }
   }
@@ -400,11 +395,7 @@ export class FactoryEngine {
     return def?.stages.find((stage) => stage.id === run.current_stage)?.kind === "ship";
   }
 
-  /**
-   * Re-run implement with new input (a card moved back, a member message, PR
-   * comments at the ship gate). Refused while a stage is active: running
-   * stages receive messages instead.
-   */
+  /** Re-run implement with new input (card moved back, member message, ship gate PR comments); refused while a stage is active. */
   async rework(runId: string, input: FactoryReworkInput): Promise<RunRow> {
     const ctx = this.ctx;
     const run = await ctx.store.getRun(runId);

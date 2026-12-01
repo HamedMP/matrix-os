@@ -39,6 +39,9 @@ export async function repostQuestions(ctx: CoordinatorContext, run: RunRow): Pro
   }
 }
 
+/** How long a runner may refuse an answer before the stage counts as lost (longer than its outbox resends of the stage's end). */
+export const ANSWER_REFUSAL_GRACE_MS = 5 * 60_000;
+
 /** Statuses that mean the delivery may succeed later (timeouts, a sleeping or restarting computer). */
 function transient(status: number): boolean {
   return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;
@@ -66,11 +69,12 @@ export async function deliverAnswer(
     }],
   });
   if (result.status < 200 || result.status >= 300) {
-    if (transient(result.status)) {
+    // A refusal soon after the answer may be a stage that already ended (a PR-limits `ask` comes right before `finished`): its end
+    // event is on its way and applies a saved approval, so keep the answer pending. Only a runner refusing it past the grace lost the stage.
+    if (transient(result.status) || ctx.now().getTime() - new Date(question.answered_at ?? ctx.now()).getTime() < ANSWER_REFUSAL_GRACE_MS) {
       ctx.log(`answer not delivered yet (${result.status}); the reconcile tick retries it`);
       return "pending";
     }
-    // The runner no longer has this stage: retry the stage instead of waiting for an answer it cannot take.
     ctx.log(`answer refused by the runner (${result.status})`);
     await engine.failStageRun(stage, "dispatch_unreachable", true);
     return "not_waiting";

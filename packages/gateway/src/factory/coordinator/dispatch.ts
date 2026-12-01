@@ -9,7 +9,7 @@ import {
 } from "@matrix-os/contracts/factory";
 import type { EmployeeRow, RunRow, StageRunRow } from "../store/repository.js";
 import type { CoordinatorContext } from "./context.js";
-import { PR_LIMITS_APPROVED_EVENT } from "./pr-limits.js";
+import { isApprovalAnswer, isPrBlocked } from "./pr-limits.js";
 import { orderedStageRuns, reviewRoundsInCycle } from "./run-ops.js";
 import { truncateBytes } from "./threads-port.js";
 import type { FactoryCard } from "./types.js";
@@ -66,22 +66,31 @@ export async function priorFor(ctx: CoordinatorContext, run: RunRow, stageRun: S
     return { kind: "review_round", round };
   }
   if (stageRun.stage_kind !== "implement") return {};
+  // The stage run this implement follows (failed implement attempts skipped: a retry sends the same inputs). A rework saved after it
+  // wins; checks failures and PR-limits approvals are read from stage runs and questions, which outlast the event log's cap.
+  const cause = latest(stages, (row) => row.kind === "stage" && !(row.stage_kind === "implement" && row.status !== "finished"));
   const events = await ctx.store.listRunEvents(run.id);
-  const trigger = [...events].reverse().find((event) => event.type === "run.rework" || event.type === "checks.failed" || event.type === PR_LIMITS_APPROVED_EVENT);
-  if (!trigger) return {};
-  const data = (trigger.data ?? {}) as Record<string, unknown>;
-  if (trigger.type === PR_LIMITS_APPROVED_EVENT) {
-    const blocked = stages.find((row) => row.id === data.stageRunId);
-    const result = (blocked?.result ?? null) as Record<string, unknown> | null;
-    const commits = result ? Object.fromEntries(["summary", "type", "scope", "testsRun", "notes"].filter((key) => key in result).map((key) => [key, result[key]])) : null;
-    return bounded({ kind: "pr_limits_approved", prLimitsApproved: true, result: commits });
+  const causeSeq = cause ? events.findLast((event) => event.stage_run_id === cause.id)?.seq : undefined;
+  const rework = events.findLast((event) => event.type === "run.rework");
+  if (rework && causeSeq !== undefined && rework.seq > causeSeq) return bounded({ kind: "rework", ...(rework.data as Record<string, unknown>) });
+  if (cause?.stage_kind === "checks" && cause.status === "finished" && checksRunFailed(cause.result)) {
+    const logged = events.findLast((event) => event.type === "checks.failed" && (event.data as { stageRunId?: unknown } | null)?.stageRunId === cause.id);
+    const data = (logged?.data ?? {}) as Record<string, unknown>;
+    if (data.source === "ci") return bounded({ kind: "checks_failed", ...data });
+    return bounded({ kind: "checks_failed", source: (cause.result as { passed?: unknown }).passed === true ? "ci" : "command", result: cause.result });
   }
-  if (trigger.type === "run.rework") return bounded({ kind: "rework", ...data });
-  if (data.source === "command" && typeof data.stageRunId === "string") {
-    const checks = stages.find((row) => row.id === data.stageRunId);
-    return bounded({ kind: "checks_failed", source: "command", result: checks?.result ?? null });
-  }
-  return bounded({ kind: "checks_failed", ...data });
+  if (cause?.stage_kind !== "implement" || !isPrBlocked(cause.result)) return {};
+  const approved = (await ctx.store.listQuestions(run.id)).some((question) => question.stage_run_id === cause.id && question.kind === "approve"
+    && typeof question.answer === "string" && isApprovalAnswer(question.answer));
+  const result = cause.result as Record<string, unknown>;
+  const commits = Object.fromEntries(["summary", "type", "scope", "testsRun", "notes"].filter((key) => key in result).map((key) => [key, result[key]]));
+  return approved ? bounded({ kind: "pr_limits_approved", prLimitsApproved: true, result: commits }) : {};
+}
+
+/** A finished checks run that failed: its command failed, or CI on its push failed afterwards (`ciFailed`, set by ciFinished). */
+export function checksRunFailed(result: unknown): boolean {
+  const record = (result && typeof result === "object" ? result : {}) as { passed?: unknown; ciFailed?: unknown };
+  return record.passed !== true || record.ciFailed === true;
 }
 
 /** The newest thread messages that fit the digest budget, oldest first. */
