@@ -1,12 +1,9 @@
 /**
- * Runner events for respond steps (spec 2730 "Talking to employees" 3). A
- * respond step returns a reply and at most one action. The reply is posted to
- * the thread and mirrored where the message was written; the action is applied
- * through the coordinator only when a project member wrote one of the
- * messages in the batch (non-members never trigger commands or actions).
+ * Runner events for respond steps (spec 2730 "Talking to employees" 3). A respond step returns a reply and at most one action. The reply is
+ * posted to the thread and mirrored where the message was written; the action is applied through the coordinator only when a project member
+ * wrote one of the messages in the batch (non-members never trigger commands or actions).
  *
- * The coordinator routes `stage.event` messages whose stage run is a respond
- * step here; events apply once and in order (`last_event_seq`).
+ * The coordinator routes `stage.event` messages whose stage run is a respond step here; events apply once and in order (`last_event_seq`).
  */
 import {
   RespondResultSchema, factoryErrorCopy,
@@ -117,10 +114,8 @@ export function createRespondEventHandler(threads: FactoryThreads, options: { db
   }
 
   /**
-   * A repeated event whose sequence number was already recorded: finish the
-   * work a failed or interrupted first attempt left undone. Every step is
-   * idempotent (posts dedupe on source id, the batch moves only from
-   * `respond_queued`), and a batch already claimed by a newer step on this
+   * A repeated event whose sequence number was already recorded: finish the work a failed or interrupted first attempt left undone. Every step
+   * is idempotent (posts dedupe on source id, the batch moves only from `respond_queued`), and a batch already claimed by a newer step on this
    * thread is never touched.
    */
   async function resume(stageRunId: string, message: StageEventMessage): Promise<void> {
