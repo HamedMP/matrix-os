@@ -1,7 +1,16 @@
+import { NativeGmailHistoryExpiredError } from "./native-gmail/request.js";
 import type { Context } from "hono";
 import type { PlatformDb } from "../platform-db.js";
 import { IntegrationActionNotImplementedError } from "./action-execution.js";
+import { GoogleCollectionRefusedError } from "./collection-hook.js";
 import { DriveContentError } from "./drive-content.js";
+import type { IntegrationActionRisk } from "./types.js";
+
+/** SDK errors can carry mailbox bodies, credentials, and arbitrary names/causes.
+ * Only fixed operation/classification labels may enter these diagnostics. */
+function logFailure(operation: "usage_update" | "action", classification: "failure" | "non_error_failure" | "unimplemented" | "timeout" | "connection"): void {
+  console.error("[integrations] operation failed", { operation, classification });
+}
 
 export function isConnectionError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -48,6 +57,9 @@ export async function integrationActionSuccess(c: Context, input: {
   action: string;
   data: unknown;
   summary?: string;
+  /** The catalog action's closed risk class; decides whether release may withhold the result. */
+  risk: IntegrationActionRisk;
+  beforeRelease?: () => Promise<void>;
 }): Promise<Response> {
   const { db, connectionId, service, action, data, summary } = input;
   try {
@@ -55,13 +67,30 @@ export async function integrationActionSuccess(c: Context, input: {
   } catch (err: unknown) {
     // Usage metadata is best effort after the provider has already succeeded.
     // Losing that result would encourage the caller to repeat the action.
-    console.error("[integrations] usage timestamp update failed:", err);
+    logFailure("usage_update", err instanceof Error ? "failure" : "non_error_failure");
+  }
+  // Authority refusal must propagate after best-effort usage accounting for
+  // reads, where withholding the data is the point. A write or destructive
+  // action has already taken effect. A content-free receipt avoids repeating
+  // the effect while withholding the provider payload and summary.
+  try {
+    await input.beforeRelease?.();
+  } catch (err: unknown) {
+    if (input.risk !== "write" && input.risk !== "destructive") throw err;
+    console.warn("[integrations] release refused after completed action", {
+      service, action, risk: input.risk, errorClass: err instanceof Error ? "Error" : "UnknownError",
+    });
+    return c.json({ data: { status: "completed", resultWithheld: true }, service, action });
   }
   return c.json({ data, service, action, ...(summary ? { summary } : {}) });
 }
 
 /** Preserve general call's safe provider failure mapping for scoped reads. */
-export function integrationActionFailure(c: Context, err: unknown, service: string, action: string): Response {
+export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
+  if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
+  if (err instanceof NativeGmailHistoryExpiredError) {
+    return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
+  }
   if (err instanceof DriveContentError) {
     const messages = {
       unsupported_file_type: "This file type cannot be read as text. Choose a text file or a supported document export.",
@@ -76,7 +105,7 @@ export function integrationActionFailure(c: Context, err: unknown, service: stri
     return c.json({ error: messages[err.code], code: err.code }, status);
   }
   if (err instanceof IntegrationActionNotImplementedError) {
-    console.error(`[integrations] Action ${err.serviceId}/${err.actionId} has neither componentKey nor directApi -- registry incomplete`);
+    logFailure("action", "unimplemented");
     return c.json({ error: "Action not available" }, 501);
   }
   const upstreamStatus = getErrorStatusCode(err);
@@ -87,14 +116,17 @@ export function integrationActionFailure(c: Context, err: unknown, service: stri
       { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }
+  // A conditional write (If-Match) the provider refused because the item
+  // changed: nothing was written, and the caller must reload before retrying.
+  if (upstreamStatus === 412) return c.json({ error: "This item changed. Reload it and try again.", code: "conflict" }, 412);
   if (isTimeoutError(err)) {
-    console.error(`[integrations] callAction timeout for ${service}/${action}`);
+    logFailure("action", "timeout");
     return c.json({ error: "Integration call timed out" }, 504);
   }
   if (isConnectionError(err)) {
-    console.error(`[integrations] callAction connection error for ${service}/${action}:`, err);
+    logFailure("action", "connection");
     return c.json({ error: "Integration service unavailable" }, 503);
   }
-  console.error(`[integrations] callAction error for ${service}/${action}:`, err);
+  logFailure("action", err instanceof Error ? "failure" : "non_error_failure");
   return c.json({ error: "Integration call failed" }, 502);
 }

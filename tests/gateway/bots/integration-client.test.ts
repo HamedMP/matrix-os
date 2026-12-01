@@ -16,6 +16,12 @@ const OWNER = "user_owner_1";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("bot integration client", () => {
+  it("preserves expired history as recovery required", async () => {
+    const client = createBotIntegrationClient(async () => json({ code: "gmail_history_expired", resync_required: true }, 409));
+    await expect(client.call(OWNER, { service: "gmail", action: "list_history", label: "Work", params: {}, read: true }))
+      .rejects.toEqual(new BotIntegrationError("resync_required"));
+  });
+
   it("parses the actual owner catalog route DTO and preserves its scoped-read action boundary", async () => {
     const pipedream = { getAppInfo: async () => null } as unknown as PipedreamConnectClient;
     const resolveUserId = vi.fn(async (context) => requireRequestPrincipal(context).userId);
@@ -108,7 +114,7 @@ describe("bot integration client", () => {
     await expect(client.call(OWNER, input)).rejects.toEqual(new BotIntegrationError("unavailable"));
   });
   it("maps upstream failures to allowlisted codes and bounds what it reads", async () => {
-    for (const [status, code] of [[409, "ambiguous"], [404, "missing"], [400, "missing"], [403, "denied"], [502, "unavailable"]] as const) {
+    for (const [status, code] of [[409, "ambiguous"], [404, "missing"], [400, "missing"], [403, "denied"], [412, "conflict"], [502, "unavailable"]] as const) {
       const client = createBotIntegrationClient(async () => json({ error: "provider said something at /secret" }, status));
       await expect(client.inventory(OWNER)).rejects.toEqual(new BotIntegrationError(code));
     }
@@ -116,6 +122,14 @@ describe("bot integration client", () => {
     await expect(huge.call(OWNER, { service: "gmail", action: "list_threads", label: "Work", params: {}, read: true })).rejects.toEqual(new BotIntegrationError("unavailable"));
     await expect(createBotIntegrationClient(async () => json({ not: "a list" })).inventory(OWNER)).rejects.toEqual(new BotIntegrationError("unavailable"));
     await expect(createBotIntegrationClient(async () => { throw new TypeError("network down"); }).inventory(OWNER)).rejects.toEqual(new BotIntegrationError("unavailable"));
+  });
+
+  it("reports a refused conditional write as a conflict, never as an uncertain effect", async () => {
+    const client = createBotIntegrationClient(async () => json({ error: "The item changed. Reload it and try again.", code: "conflict" }, 412));
+    const error = await client.call(OWNER, { service: "google_calendar", action: "update_event_details", label: "Work",
+      params: { eventId: "evt", sendUpdates: "none", summary: "x", etag: "\"1\"" }, read: false }).catch((caught: unknown) => caught);
+    expect(error).toEqual(new BotIntegrationError("conflict"));
+    expect((error as BotIntegrationError).effectUnknown).toBe(false);
   });
 
   it("starts a connection with an https consent URL only, and syncs", async () => {

@@ -35,12 +35,23 @@ describe("buildGatewayUrl", () => {
     ).toBe("https://app.matrix-os.com/api/projects/x/tasks?limit=50&runtime=vm-2");
   });
 
+  // Fault: a Preview computer's VPS has no owner approval routes, so external writes could never be decided.
+  it("keeps owner approval decisions on the platform session route for Preview computers", () => {
+    for (const path of ["/api/mcp-servers/core/external-approvals", "/api/mcp-servers/core/external-approvals/11111111-1111-4111-8111-111111111111"]) {
+      expect(buildGatewayUrl("https://app.matrix-os.com", path, "pr-1871")).toBe(`https://app.matrix-os.com${path}`);
+      expect(buildGatewayUrl("https://app.matrix-os.com", path, "primary")).toBe(`https://app.matrix-os.com${path}`);
+    }
+  });
+
   it("routes Preview Custom MCP requests through the selected VPS", () => {
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/mcp-servers", "pr-1871")).toBe(
       "https://app.matrix-os.com/vm/pr-1871/api/mcp-servers",
     );
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/mcp-servers/abc/discover", "pr-1871")).toBe(
       "https://app.matrix-os.com/vm/pr-1871/api/mcp-servers/abc/discover",
+    );
+    expect(buildGatewayUrl("https://app.matrix-os.com", "/api/mcp-servers/catalog?department=engineering", "pr-1871")).toBe(
+      "https://app.matrix-os.com/vm/pr-1871/api/mcp-servers/catalog?department=engineering",
     );
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/apps", "pr-1871")).toBe(
       "https://app.matrix-os.com/api/apps?runtime=pr-1871",
@@ -120,6 +131,21 @@ describe("createApiClient", () => {
       "https://app.matrix-os.com/api/bridge/query?runtime=computer-a",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("copies the original account/runtime fence before later selection changes", async () => {
+    const scope = { authGeneration: 3, runtimeSlot: "computer-a" };
+    let selectedRuntime = scope.runtimeSlot;
+    const fetchFn = vi.fn(async () => Response.json({ ok: true }));
+    const client = createApiClient({ baseUrl: "https://app.matrix-os.com", getRuntimeSlot: () => selectedRuntime, fetchFn });
+    const original = client.forSession(scope);
+    selectedRuntime = "computer-b";
+    scope.runtimeSlot = selectedRuntime;
+    scope.authGeneration = 4;
+    await original.post("/api/chats/chat_private/side-chat/turns", { text: "Original question" });
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining("runtime=computer-a"), expect.objectContaining({
+      headers: expect.objectContaining({ "X-Matrix-Session": '[3,"computer-a"]' }), redirect: "error",
+    }));
   });
 
   it("fetches and parses JSON with a timeout signal", async () => {

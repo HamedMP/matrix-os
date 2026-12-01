@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/v4";
 import { generateAppText } from "@matrix-os/kernel";
 import type { AiProviderSnapshotV3, ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { AppAiRequestSchema, AppAiRouteSelectionSchema, type AppAiRequest, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
+import { MATRIX_BEDROCK_SOURCE_ID, AppAiRequestSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiRequest, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
 import { buildKernelCredentialLaunch, resolveKernelCredentialSources } from "../kernel-credentials.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
@@ -11,6 +11,7 @@ import { requireRequestPrincipal } from "../request-principal.js";
 import { MATRIX_INCLUDED_MODEL_IDS } from "../ai-providers/model-catalog.js";
 import { KernelModelSchema } from "../kernel-settings.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { isTrustedFirstPartyApp } from "../app-capabilities/policy.js";
 import { createAppAiRoutes } from "./routes.js";
 import { appAiHarness, projectAppAiAuthorizationRoutes, routeSelection, sameAppAiRoute } from "./connected-routes.js";
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
@@ -28,6 +29,17 @@ const PolicySchema = z.strictObject({
     model: KernelModelSchema.optional(),
     route: AppAiRouteSelectionSchema.optional(),
 });
+/**
+ * Shipped first-party apps whose assistants need app AI out of the box. They
+ * receive it only while no owner policy exists and only when the installed
+ * copy is the visible, non-imported first-party app; an owner-written
+ * system/app-ai.json is authoritative and can revoke it.
+ */
+const FIRST_PARTY_AI_DEFAULT_APPS = ["calendar", "docs", "sheets"] as const;
+async function firstPartyDefaultPolicy(homePath: string): Promise<z.infer<typeof PolicySchema>> {
+    const trusted = await Promise.all(FIRST_PARTY_AI_DEFAULT_APPS.map(async app => (await isTrustedFirstPartyApp(homePath, app)) ? [app] : []));
+    return { apps: trusted.flat() };
+}
 async function readPolicy(homePath: string) {
     const path = join(homePath, "system/app-ai.json");
     try {
@@ -35,7 +47,7 @@ async function readPolicy(homePath: string) {
     }
     catch (error) {
         if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT")
-            return null;
+            return firstPartyDefaultPolicy(homePath);
         throw error;
     }
     const document = await readBoundedJsonFileWithIdentity(join(homePath, "system/app-ai.json"), 32768);
@@ -124,8 +136,14 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
             if (route.availability !== "available")
                 continue;
             if (route.accessSourceId === CHATGPT_PLAN_SOURCE) continue;
-            if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included") {
-                if (!options.fundedCredentialProvider?.enabled || !managedReadiness.some(entry=>entry.accessSourceId===route.accessSourceId && entry.modelId===route.modelId && entry.availability==="available")) {
+            if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included"
+                || route.accessSourceId === MATRIX_BEDROCK_SOURCE_ID) {
+                // App AI currently consumes non-streaming JSON; the Bedrock relay
+                // deliberately accepts only bounded streaming chat completions.
+                if (route.accessSourceId === MATRIX_BEDROCK_SOURCE_ID
+                    || isEffectiveBedrockModel(canonical, route.accessSourceId, route.modelId)
+                    || !options.fundedCredentialProvider?.enabled
+                    || !managedReadiness.some(entry=>entry.accessSourceId===route.accessSourceId && entry.modelId===route.modelId && entry.availability==="available")) {
                     route.availability = "unavailable";
                     route.readiness = "unavailable";
                     route.reason = "completion_unavailable";

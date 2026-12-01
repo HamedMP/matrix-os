@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, Switch, Text, View } from "react-native";
+import { Alert, Pressable, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { useAuth } from "@clerk/clerk-expo";
-import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import FingerPrintIcon from "@hugeicons/core-free-icons/FingerPrintIcon";
 import Notification02Icon from "@hugeicons/core-free-icons/Notification02Icon";
 import PaintBrush01Icon from "@hugeicons/core-free-icons/PaintBrush01Icon";
 
-import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
+import {
+  SettingsCardStack,
+  SettingsPage,
+  SettingsRow,
+  SettingsSwitchRow,
+} from "@/components/settings/SettingsSurface";
 import { Divider, Icon, IconButton, Sheet, Spacer } from "@/components/ui";
 import {
   authenticateBiometricNow,
@@ -17,14 +21,7 @@ import {
   getSupportedBiometricTypes,
   isBiometricAvailable,
 } from "@/lib/auth";
-import {
-  disablePushNotifications,
-  enablePushNotifications,
-  isPushNotificationsEnabled,
-} from "@/lib/push";
-import { selectHaptic } from "@/lib/haptics";
-import { fetchActiveComputer, mobileQueryKeys } from "@/lib/requests";
-import { getSettings, HOSTED_GATEWAY_URL, saveSettings, type AppSettings } from "@/lib/storage";
+import { getSettings, saveSettings, type AppSettings } from "@/lib/storage";
 import { applyMobileThemePreference, type MobileThemePreference } from "@/lib/theme-preference";
 
 const THEME_LABELS: Record<MobileThemePreference, string> = {
@@ -34,24 +31,14 @@ const THEME_LABELS: Record<MobileThemePreference, string> = {
 };
 
 export default function AppSettingsScreen() {
-  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
+  const router = useRouter();
   const { theme: uiTheme } = useUnistyles();
-  const authEnabled = Boolean(isLoaded && isSignedIn && userId);
-  const activeComputer = useQuery({
-    queryKey: mobileQueryKeys.activeComputer(userId ?? "signed-out"),
-    enabled: authEnabled,
-    queryFn: async () => {
-      const token = await getToken();
-      if (!token) throw new Error("Computer unavailable.");
-      return fetchActiveComputer(token);
-    },
-  });
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [biometricLabel, setBiometricLabel] = useState("Biometric lock");
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [themeSheetVisible, setThemeSheetVisible] = useState(false);
-  const [changingBiometric, setChangingBiometric] = useState(false);
-  const [changingPush, setChangingPush] = useState(false);
+  // The value a switch was just turned to, shown until the change settles.
+  const [biometricTarget, setBiometricTarget] = useState<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -59,10 +46,9 @@ export default function AppSettingsScreen() {
       getSettings(),
       isBiometricAvailable(),
       getSupportedBiometricTypes(),
-      isPushNotificationsEnabled(),
-    ]).then(([storedSettings, available, types, pushEnabled]) => {
+    ]).then(([storedSettings, available, types]) => {
       if (!active) return;
-      setSettings({ ...storedSettings, notificationsEnabled: pushEnabled });
+      setSettings(storedSettings);
       setBiometricAvailable(available);
       setBiometricLabel(available ? `${getBiometricLabel(types)} lock` : "Biometric lock");
     }).catch((error: unknown) => {
@@ -95,43 +81,21 @@ export default function AppSettingsScreen() {
             icon={PaintBrush01Icon}
             onPress={() => setThemeSheetVisible(true)}
           />
-          <SettingsRow
+          <SettingsSwitchRow
             card
             title={biometricLabel}
             detail={biometricAvailable ? "Require authentication when Matrix OS opens" : "Not available on this device"}
             icon={FingerPrintIcon}
-            trailing={(
-              <Switch
-                accessibilityLabel={biometricLabel}
-                disabled={!biometricAvailable || changingBiometric}
-                value={settings.biometricEnabled}
-                onValueChange={(enabled) => {
-                  selectHaptic();
-                  void changeBiometric(enabled);
-                }}
-                trackColor={{ false: uiTheme.v2.appColors.line, true: uiTheme.v2.appColors.green }}
-                thumbColor={uiTheme.v2.appColors.surface}
-              />
-            )}
+            disabled={!biometricAvailable || biometricTarget !== null}
+            value={biometricTarget ?? settings.biometricEnabled}
+            onValueChange={(enabled) => void changeBiometric(enabled)}
           />
           <SettingsRow
             card
             title="Push notifications"
-            detail={activeComputer.data ? "Notifications from this computer" : "Connect a computer to enable"}
+            detail="Device permission and notification preferences"
             icon={Notification02Icon}
-            trailing={(
-              <Switch
-                accessibilityLabel="Push notifications"
-                disabled={!activeComputer.data || changingPush}
-                value={settings.notificationsEnabled}
-                onValueChange={(enabled) => {
-                  selectHaptic();
-                  void changePush(enabled);
-                }}
-                trackColor={{ false: uiTheme.v2.appColors.line, true: uiTheme.v2.appColors.green }}
-                thumbColor={uiTheme.v2.appColors.surface}
-              />
-            )}
+            onPress={() => router.push("/settings-detail/notifications" as never)}
           />
         </SettingsCardStack>
       </SettingsPage>
@@ -193,8 +157,8 @@ export default function AppSettingsScreen() {
   }
 
   async function changeBiometric(enabled: boolean) {
-    if (changingBiometric) return;
-    setChangingBiometric(true);
+    if (biometricTarget !== null) return;
+    setBiometricTarget(enabled);
     try {
       if (enabled && !(await authenticateBiometricNow())) return;
       await saveSettings({ biometricEnabled: enabled });
@@ -203,32 +167,7 @@ export default function AppSettingsScreen() {
       console.warn("[mobile] biometric setting failed", error instanceof Error ? error.name : "unknown");
       Alert.alert("Couldn’t update biometric lock", "Try again in a moment.");
     } finally {
-      setChangingBiometric(false);
-    }
-  }
-
-  async function changePush(enabled: boolean) {
-    if (changingPush || !activeComputer.data) return;
-    setChangingPush(true);
-    try {
-      const token = await getToken();
-      if (!token) throw new Error("Authentication unavailable.");
-      const gatewayUrl = `${HOSTED_GATEWAY_URL}${activeComputer.data.gatewayPath}`;
-      if (enabled) {
-        await enablePushNotifications({ clerkToken: token, gatewayUrl });
-      } else {
-        await disablePushNotifications({ clerkToken: token, gatewayUrl });
-      }
-      await saveSettings({ notificationsEnabled: enabled });
-      setSettings((current) => current ? { ...current, notificationsEnabled: enabled } : current);
-    } catch (error: unknown) {
-      console.warn("[mobile] push setting failed", error instanceof Error ? error.name : "unknown");
-      Alert.alert(
-        enabled ? "Couldn’t enable notifications" : "Couldn’t disable notifications",
-        "Check notification permissions and try again.",
-      );
-    } finally {
-      setChangingPush(false);
+      setBiometricTarget(null);
     }
   }
 }
