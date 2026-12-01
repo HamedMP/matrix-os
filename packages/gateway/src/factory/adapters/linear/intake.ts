@@ -4,7 +4,7 @@
  * `linear.event`:
  * - a delegation or mention (`session.created`) finds or creates the card
  *   linked to the issue, assigns it to the factory and claims it; the
- *   session joins the run's thread;
+ *   session joins the run's thread and the mention's text reaches it once;
  * - session prompts and issue comments become thread messages;
  * - Linear's stop signal becomes `/stop` (acting only for project members).
  * Work is serialized per issue and every step is idempotent (card create key,
@@ -57,6 +57,14 @@ export interface LinearIntakeDeps {
   activities: LinearActivityClient;
   pending: PendingLinearLinks;
   log?: (message: string) => void;
+}
+
+/** The waiting delegation already keeps its maximum of queued messages: the delivery fails so the platform retries it. */
+class LinearQueueFullError extends Error {
+  constructor() {
+    super("queued Linear messages full");
+    this.name = "LinearQueueFullError";
+  }
 }
 
 const ok = (body: Record<string, unknown> = {}): FactoryRelayResult => ({ status: 200, body: { ok: true, ...body } });
@@ -192,6 +200,13 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
     deps.pending.set(card.taskId, {
       organizationId: event.organizationId, sessionId: event.payload.sessionId, issueIdentifier: event.payload.issue.identifier,
     });
+    // The mention's own text ("@Matrix fix this for Safari only") is the requester's instruction: handed to the run
+    // once, with the queue, under the comment's source id (its `comment.created` event is then a duplicate).
+    if (event.payload.body.trim() && event.payload.commentId) {
+      deps.pending.queue(card.taskId, {
+        channel: "linear", sourceId: `comment:${event.payload.commentId}`, author: who.author, authorName: who.name, member: who.member, body: event.payload.body,
+      });
+    }
     const refused = await claim(card.taskId);
     const run = await deps.store.findActiveRunForTask(card.taskId);
     if (!run && refused === "card_not_eligible") {
@@ -228,10 +243,8 @@ export function createLinearIntake(deps: LinearIntakeDeps): LinearIntake {
       if (!event.payload.body.trim()) return ok({ ignored: "empty" });
       // Kept for the run's thread instead of dropped; the queued card was created in the serving factory's project by `intake`.
       if (deps.pending.queue(waiting, await inbound(event, factory?.projectSlug ?? "", sourceId))) return ok({ taskId: waiting, queued: true });
-      if (deps.pending.peek(waiting)) {
-        log("queued Linear messages full");
-        return ok({ ignored: "queue_full" });
-      }
+      // Not acknowledged: the receipt stays open (a comment stays retryable) until the run's thread takes it.
+      if (deps.pending.peek(waiting)) throw new LinearQueueFullError();
       // The run's thread saved the link meanwhile (it does so before dropping the pending entry): deliver there.
       thread = await threadFor(event);
     }
