@@ -232,6 +232,35 @@ describe("task chats over the owner chat store", () => {
     expect(listed.tasks.find((candidate) => candidate.id === task.id)?.status).toBe("todo");
   });
 
+  // Fault detected: the board-read catch-up committed its moves without a change signal,
+  // so every other open board kept the card in its old column.
+  it("tells open boards about a started task the board read moved", async () => {
+    install();
+    const { task } = await service.createTask(CALLER, "board-demo", { title: "Recovered start", clientRequestId: "req_recovered" });
+    await addRun(task.chatId!, "rs1", "completed", "2026-11-01T00:00:01.000Z");
+    events.length = 0;
+    await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(events).toEqual([{ type: "task.updated", taskId: task.id }]);
+
+    events.length = 0;
+    await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(events).toEqual([]);
+  });
+
+  // Fault detected: every accepted turn ran the first-turn move, so a later message moved
+  // a card the person had put back in To do to In progress again.
+  it("leaves a started task where the person moved it when a later turn is accepted", async () => {
+    install();
+    const { task } = await service.createTask(CALLER, "board-demo", { title: "Later turn", clientRequestId: "req_later_turn" });
+    await service.moveTask(CALLER, "board-demo", task.id, { status: "todo" });
+    await service.chatChanged(OWNER, task.chatId!, "turn.accepted");
+    expect((await service.getTask(CALLER, "board-demo", task.id)).status).toBe("in_progress");
+
+    await service.moveTask(CALLER, "board-demo", task.id, { status: "todo" });
+    await service.chatChanged(OWNER, task.chatId!, "turn.accepted");
+    expect((await service.getTask(CALLER, "board-demo", task.id)).status).toBe("todo");
+  });
+
   // Fault detected: a chat move locked its source board, then its task, then the destination
   // board, so two chats moved in opposite directions locked the boards in opposite orders.
   it("locks both boards in one stable order before the task when a chat moves projects", async () => {
