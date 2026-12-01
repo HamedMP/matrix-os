@@ -198,3 +198,31 @@ it("keeps the composer open when the same project is refreshed, for example afte
   expect(useProjectChatLauncher.getState().composerRequest).not.toBeNull();
   act(() => { useProjectChatLauncher.getState().consumeComposer("alpha"); });
 });
+
+it("consumes a details request once, so a dismissed sheet does not reopen when the Board is visited again", async () => {
+  connect();
+  useProjectView.getState().setView("alpha", "board");
+  useBoardDetailsRequest.setState({ request: { projectSlug: "alpha", taskId: "task_1" } });
+  const view = renderLanding();
+
+  expect(await screen.findByRole("dialog", { name: /AL-1: Fix login/ })).toBeTruthy();
+  await waitFor(() => expect(useBoardDetailsRequest.getState().request).toBeNull());
+  // Consuming the request keeps the sheet the user asked for open.
+  expect(screen.getByRole("dialog", { name: /AL-1: Fix login/ })).toBeTruthy();
+
+  // Overview and back mounts a fresh board; it must not replay the old request.
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Project view" })).getByRole("button", { name: "Board" }));
+  expect(await screen.findByRole("button", { name: /AL-1: Fix login/ })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: /AL-1: Fix login/ })).toBeNull();
+  view.unmount();
+});
+
+it("leaves another project's details request pending", async () => {
+  connect();
+  useProjectView.getState().setView("alpha", "board");
+  useBoardDetailsRequest.setState({ request: { projectSlug: "beta", taskId: "task_9" } });
+  renderLanding();
+  expect(await screen.findByRole("button", { name: /AL-1: Fix login/ })).toBeTruthy();
+  expect(useBoardDetailsRequest.getState().request).toEqual({ projectSlug: "beta", taskId: "task_9" });
+});

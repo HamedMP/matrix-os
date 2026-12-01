@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
   ProjectBoard, TicketHeader, boardPreferencesKey, createHttpProjectBoardClient, isProjectBoardSlug, taskSessionTarget, useChatTicket,
   type PreferenceStorage, type ProjectBoardClient, type TaskSession,
@@ -50,6 +50,14 @@ export function DesktopProjectBoard({ project, active }: { project: Project; act
   const { client, runtimeSlot } = useDesktopBoardClient(project);
   const storage = useMemo(rendererStorage, []);
   const detailsTaskId = useBoardDetailsRequest((s) => s.request?.projectSlug === project.slug ? s.request.taskId : null);
+  // A details request is one-shot: once the board has it, clear it so a later visit does not reopen a dismissed sheet.
+  const boardReady = client !== null;
+  useEffect(() => {
+    if (!boardReady || !detailsTaskId) return;
+    useBoardDetailsRequest.setState((s) => (
+      s.request?.projectSlug === project.slug && s.request.taskId === detailsTaskId ? { request: null } : s
+    ));
+  }, [boardReady, detailsTaskId, project.slug]);
 
   if (!client) {
     return <p role="alert" className="px-6 py-16 text-center text-[13px]" style={{ color: "var(--text-secondary)" }}>
