@@ -252,7 +252,7 @@ export function createStageExecutor(deps: StageExecutorDeps) {
     let outcome: StageOutcome;
     try {
       const state = reattach?.state ?? await prepare(message);
-      if (deps.closing?.()) return; // shut down while preparing: start nothing; the next start fails the open row retryably
+      if (deps.closing?.()) throw new FactoryError("runner_restarted", 503); // shut down while preparing: start nothing; the next start fails the row
       if (message.type === "respond.dispatch") outcome = await respond(message, state, reattach?.ref);
       else if (message.stageKind === "implement") outcome = await implement(message, state, reattach?.ref);
       else if (message.stageKind === "review") outcome = await review(message, state, reattach?.ref);
@@ -262,6 +262,9 @@ export function createStageExecutor(deps: StageExecutorDeps) {
       if (code === "internal_error") log("stage failed unexpectedly", error);
       outcome = failure(code);
     }
+    // Messages held for a tab that never opened (or arrived after it closed) were never typed: the thread delivers them again.
+    const untyped = deps.active.release(message.stageRunId);
+    if (untyped.length > 0) await deps.inbox.emit(message.stageRunId, { kind: "messages_untyped", messageIds: untyped }).catch((error: unknown) => { log("untyped report failed", error); });
     if (deps.closing?.()) return;
     await deps.inbox.end(
       message.stageRunId, ["received", "running"],
