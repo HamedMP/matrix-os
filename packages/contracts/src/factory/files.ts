@@ -219,7 +219,8 @@ export interface FactoryGraphRoles {
 
 /**
  * Rules beyond the schema: unique stage ids, targets that exist, a `next` walk
- * from the first stage that reaches `ship` or `stop`, no `next` cycle from any
+ * from the first stage that reaches `ship` or `stop`, an explicit `next` on every
+ * non-ship stage, no `next` cycle from any
  * stage (loops only through bounded `onFailure`, review rounds and ship rework), Phase 1
  * stage kinds only, and (with `roles`) roles that resolve with the right workflow.
  */
@@ -279,18 +280,25 @@ export function validateFactoryGraph(def: FactoryDefinition, roles?: FactoryGrap
     if (current.next === "stop") break;
     current = def.stages[index.get(current.next)!];
   }
-  // Stages off that path (reached through onFailure) must not loop through next either.
+  // Stages off that path (reached through onFailure) must not loop through next either,
+  // and must name their next: a missing next would end the run as done after a repair
+  // instead of rerunning checks or reaching ship, so ending early needs an explicit stop.
   const checked = new Set(seen);
   for (const start of def.stages) {
     const path = new Set<string>();
     let stage: FactoryStage | undefined = start;
     while (stage && !checked.has(stage.id)) {
+      const i = index.get(stage.id)!;
       if (path.has(stage.id)) {
-        issues.push({ code: "unbounded_cycle", path: ["stages", index.get(stage.id)!, "id"], message: `Stage ${stage.id} is reached again through next` });
+        issues.push({ code: "unbounded_cycle", path: ["stages", i, "id"], message: `Stage ${stage.id} is reached again through next` });
         break;
       }
       path.add(stage.id);
-      if (stage.kind === "ship" || !stage.next || stage.next === "stop") break;
+      if (stage.kind === "ship" || stage.next === "stop") break;
+      if (!stage.next) {
+        issues.push({ code: "ship_unreachable", path: ["stages", i, "next"], message: `Stage ${stage.id} needs next (a stage, or stop)` });
+        break;
+      }
       stage = def.stages[index.get(stage.next)!];
     }
     for (const id of path) checked.add(id);
