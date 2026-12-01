@@ -207,6 +207,44 @@ describe("stage engine recovery (default factory)", () => {
     expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "waiting_human", current_stage: "ship" });
   });
 
+  // Fault: a crash after /resume reopened the run but before its replacement stage existed left the run stuck forever.
+  it("re-runs the latest stage when a resume stopped before creating it", async () => {
+    const run = await startRun();
+    const stage = await activeStage(run.id);
+    await fx.emit(stage.id, { kind: "accepted" });
+    await fx.commands.applyCommand(run.id, "pause", MEMBER);
+    vi.spyOn(fx.engine, "rerunLatest").mockRejectedValueOnce(new Error("process stopped before the stage"));
+    await expect(fx.commands.applyCommand(run.id, "resume", MEMBER)).rejects.toThrow("process stopped");
+    expect(await fx.store.activeStageRunForRun(run.id)).toBeUndefined();
+    const dispatches = fx.relay.ofType("stage.dispatch").length;
+    expect(await repairIdleRun(fx.ctx, fx.engine, (await fx.store.getRun(run.id))!)).toBe("started");
+    expect(fx.relay.ofType("stage.dispatch")).toHaveLength(dispatches + 1);
+    expect(fx.lastDispatch()).toMatchObject({ runId: run.id, stageId: "implement" });
+    expect(await repairIdleRun(fx.ctx, fx.engine, (await fx.store.getRun(run.id))!)).toBe("none");
+  });
+  // Fault: a failed move to In review looked like a person's rework, so finished work was implemented again.
+  it("retries a failed ship gate card move instead of reworking", async () => {
+    const run = await startRun();
+    await fx.complete((await activeStage(run.id)).id, IMPLEMENT_DONE);
+    await fx.complete((await activeStage(run.id)).id, REVIEW_CLEAN);
+    const move = fx.board.moveCard.bind(fx.board);
+    const spy = vi.spyOn(fx.board, "moveCard").mockImplementation(async (taskId, rule, actor) => {
+      if (rule === "ship_gate" && spy.mock.calls.filter((call) => call[1] === "ship_gate").length === 1) throw new Error("board unavailable");
+      return move(taskId, rule, actor);
+    });
+    await fx.complete((await activeStage(run.id)).id, CHECKS_PASSED);
+    expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "waiting_human", current_stage: "ship" });
+    expect((await fx.tasks.getTask(SCOPE, "task_one"))!.status).toBe("in_progress");
+    const dispatches = fx.relay.ofType("stage.dispatch").length;
+    await fx.reconciler.tick();
+    expect(fx.relay.ofType("stage.dispatch")).toHaveLength(dispatches);
+    expect((await fx.tasks.getTask(SCOPE, "task_one"))!.status).toBe("in_review");
+    expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "waiting_human", interventions: 0 });
+    await fx.tasks.moveTask(SCOPE, "task_one", { status: "in_progress" }, "user:user_owner");
+    await fx.reconciler.tick();
+    expect(fx.relay.ofType("stage.dispatch")).toHaveLength(dispatches + 1);
+  });
+
   // Fault: a full role, card description and thread digest together went over the 64 KiB relay limit.
   it("fits a stage dispatch with large context into the relay limit", async () => {
     const engineer = (await fx.registry.getRole("engineer"))!;

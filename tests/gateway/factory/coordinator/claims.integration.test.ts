@@ -3,7 +3,6 @@ import { createCoordinatorFixture, factoryYaml, type CoordinatorFixture } from "
 
 let fx: CoordinatorFixture;
 afterEach(async () => { await fx.destroy(); });
-
 describe("coordinator claims and reconcile", () => {
   beforeEach(async () => {
     fx = await createCoordinatorFixture();
@@ -73,7 +72,6 @@ describe("coordinator capacity", () => {
     const runs = (await fx.store.listRuns({})).rows;
     expect(runs.map((run) => run.task_id)).toEqual(["task_new_urgent"]);
     expect(await fx.coordinator.claimCard("task_old_normal", "control_tower")).toEqual({ ok: false, code: "max_active_runs" });
-
     await fx.coordinator.applyCommand(runs[0]!.id, "stop", { actor: "user:user_owner", member: true });
     await fx.coordinator.tick();
     expect((await fx.activeRun("task_old_normal"))?.status).toBe("running");

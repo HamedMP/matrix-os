@@ -5,7 +5,6 @@ import { IMPLEMENT_DONE, createCoordinatorFixture, lastDispatch, type Coordinato
 describe("classifyMergedOutcome", () => {
   const opened = new Date("2026-11-29T10:00:00.000Z");
   const app = ["matrix-factory[bot]"];
-
   it("is merged_clean when every commit after the PR opened is the app's", () => {
     expect(classifyMergedOutcome([
       { authorLogin: "hamedmp", committedAt: "2026-11-29T09:00:00.000Z" },
@@ -21,7 +20,6 @@ describe("classifyMergedOutcome", () => {
 });
 
 let fx: CoordinatorFixture;
-
 describe("coordinator restart", () => {
   beforeEach(async () => {
     fx = await createCoordinatorFixture();
@@ -29,7 +27,6 @@ describe("coordinator restart", () => {
     await fx.hire("emp_rex000001", "rex", ["reviewer"]);
   });
   afterEach(async () => { await fx.destroy(); });
-
   // Fault detected: a coordinator restart dispatched a stage that was still running on its runner.
   it("leaves dispatched and running stages alone on restart", async () => {
     await fx.card("task_live");
@@ -52,7 +49,6 @@ describe("coordinator restart", () => {
     // The runner's finished event committed, but the coordinator died before advancing.
     await fx.store.applyStageEvent(implement.stageRunId, 1, {}, { type: "stage.finished" });
     await fx.store.updateStageRun(implement.stageRunId, ["dispatched"], { status: "finished", result: IMPLEMENT_DONE, finishedAt: new Date() });
-
     const restarted = fx.restart();
     expect(await restarted.reconcileOnStart()).toEqual([expect.objectContaining({ action: "advanced" })]);
     expect(await restarted.reconcileOnStart()).toEqual([expect.objectContaining({ action: "none" })]);

@@ -5,7 +5,6 @@ import { createPrincipalAccess } from "../../../../packages/gateway/src/factory/
 import { OWNER_ID, PROJECT_ID, createCoordinatorFixture, factoryYaml, type CoordinatorFixture } from "./helpers.js";
 
 const OTHER_PROJECT = "proj_other";
-
 let fx: CoordinatorFixture;
 beforeEach(async () => {
   fx = await createCoordinatorFixture();
@@ -24,18 +23,15 @@ function call(path: string, init: { user?: string; body?: unknown } = {}) {
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
 }
-
 async function startRun() {
   await fx.card("task_route");
   await fx.coordinator.tick();
   return (await fx.activeRun("task_route"))!;
 }
-
 /** A runner's reply reporting the employee on `slot` ready. */
 function statusReply(slot: string, employeeId: string) {
   return { status: 200, body: { type: "employee.status", employeeId, slot, status: "ready", activeStageRunId: null, harnesses: [], at: fx.clock.now.toISOString() } };
 }
-
 /** A run with an open question in a project user_member cannot see. */
 async function otherProjectQuestion() {
   const scope = { ownerId: OWNER_ID, projectId: OTHER_PROJECT };
@@ -51,7 +47,6 @@ async function otherProjectQuestion() {
   });
   return fx.store.createQuestion({ id: "q_other0001", runId: run.id, kind: "approve", prompt: "Ship it?" });
 }
-
 describe("factory route guards", () => {
   // Fault detected: a member answered another project's question through a thread they can post in.
   it("refuses a message answer for a question outside the thread's run", async () => {
@@ -64,7 +59,6 @@ describe("factory route guards", () => {
     expect(await response.json()).toEqual({ error: { code: "not_found" } });
     expect(await fx.store.getQuestion(question.id)).toMatchObject({ status: "open", answer: null });
   });
-
   // Fault detected: an authenticated caller with no project access read the employee list.
   it("lists employees only to the owner and project members", async () => {
     const stranger = await call("/employees", { user: "user_stranger" });
@@ -73,7 +67,6 @@ describe("factory route guards", () => {
     expect((await call("/employees", { user: "user_member" })).status).toBe(200);
     expect((await call("/employees")).status).toBe(200);
   });
-
   // Fault detected: the hire route dropped the runner's status reply, so remote hires stayed provisioning.
   it("applies the runner's status reply to a new remote hire", async () => {
     fx.relay.reply = (slot, message) => (message.type === "employee.status.request" ? statusReply(slot, message.employeeId) : { status: 202 });
