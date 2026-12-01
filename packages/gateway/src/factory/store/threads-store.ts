@@ -130,6 +130,34 @@ export class FactoryThreadsStore extends FactoryStagesStore {
   }
 
   /**
+   * Set the thread's Linear session only while it has none, in the UPDATE itself: a late write (a retried
+   * post's replayed answer, a stale read) never replaces a session a member linked meanwhile. Returns the stored row.
+   */
+  async setThreadLinearSessionIfUnset(id: string, sessionId: string): Promise<ThreadRow> {
+    const row = await this.db.updateTable("factory_threads").set({ linear_session_id: sessionId })
+      .where("id", "=", id).where("linear_session_id", "is", null).returningAll().executeTakeFirst();
+    return row ?? this.requireThread(id);
+  }
+
+  /**
+   * Bind the thread to a Linear issue (and session) only while it has no Linear workspace yet, in the UPDATE
+   * itself, so a link kept at intake never overwrites a newer one written meanwhile. Returns the stored row.
+   */
+  async bindThreadLinearIfUnbound(id: string, link: { organizationId: string; issueId: string; sessionId?: string | null }): Promise<ThreadRow> {
+    const row = await this.db.updateTable("factory_threads").set({
+      linear_organization_id: link.organizationId, linear_issue_id: link.issueId,
+      ...(link.sessionId ? { linear_session_id: link.sessionId } : {}),
+    }).where("id", "=", id).where("linear_organization_id", "is", null).returningAll().executeTakeFirst();
+    return row ?? this.requireThread(id);
+  }
+
+  private async requireThread(id: string): Promise<ThreadRow> {
+    const row = await this.getThread(id);
+    if (!row) throw storeError("not_found", 404);
+    return row;
+  }
+
+  /**
    * Store a message once: a repeat of (channel, source id) returns the stored
    * message with `duplicate: true`. Sequence numbers come from the thread row.
    */
