@@ -14,7 +14,6 @@ const event: FactoryRelayMessage = {
   type: "stage.event", stageRunId: "stg_abcdef123456", runId: "run_abcdef123456", employeeId: "emp_abcdef123456", seq: 1,
   at: "2026-11-29T10:00:00.000Z", event: { kind: "accepted" },
 };
-
 describe("in-memory factory relay", () => {
   it("delivers to the registered slot over a JSON round trip and 404s unknown slots", async () => {
     const relay = createInMemoryFactoryRelay();
@@ -50,7 +49,6 @@ describe("deliver route", () => {
   const sign = (body: string, overrides: Record<string, unknown> = {}) => encodeFactoryEnvelopeHeader(signFactoryEnvelope({
     targetMachineId: "mach_ada", originSlot: "primary", type: JSON.parse(body).type, body, secret: SECRET, now: NOW, ...overrides,
   }));
-
   it("delivers a signed message to its handler with the origin slot", async () => {
     const body = JSON.stringify(cancel);
     const response = await post(body, sign(body));

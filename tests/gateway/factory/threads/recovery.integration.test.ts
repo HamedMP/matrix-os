@@ -16,7 +16,6 @@ import { createThreadsFixture, member, staticRespondContext, type ThreadsFixture
 type StageMessage = FactoryRelayMessageOf<"stage.message">;
 type RespondDispatch = FactoryRelayMessageOf<"respond.dispatch">;
 const at = "2026-11-29T10:00:00.000Z";
-
 // Fault detected in each case: work that was accepted (a message, a reply, a delivery) is lost or duplicated after a partial failure.
 describe("factory conversation recovery", () => {
   let fx: ThreadsFixture;
@@ -28,12 +27,10 @@ describe("factory conversation recovery", () => {
 
   const send = (body: string, i: number) =>
     fx.threads.receiveMessage({ runId: fx.run.id, channel: "slack", sourceId: `17328711${String(i).padStart(2, "0")}.000100`, body, ...member() });
-
   async function idleRun() {
     const done = await fx.stage("running");
     await fx.store.updateStageRun(done, ["running"], { status: "finished" });
   }
-
   it("keeps messages pending when building the respond context throws", async () => {
     fx = await createThreadsFixture();
     const starting = await fx.stage("dispatched");

@@ -21,11 +21,9 @@ beforeEach(async () => {
   for (const machine of [MAIN, ADA]) await insertMachine(db, machine);
 });
 afterEach(async () => destroyTestPlatformDb(db));
-
 function fetchSecrets(app: ReturnType<typeof createFactoryCoordinatorSecretsRoutes>["app"], from: MachineSpec, token: string) {
   return app.request(PATH, { method: "POST", headers: runtimeHeaders(from, token), body: "{}" });
 }
-
 describe("coordinator secrets route", () => {
   // Fault: a main computer installed before the factory can never verify its employees' envelopes until a re-render.
   it("gives the customer main computer its own per-machine secrets for its handle token", async () => {
