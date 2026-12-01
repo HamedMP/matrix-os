@@ -36,14 +36,12 @@ import type { FactoryTabStatus, FactoryTerminalPort } from "../../../../packages
 import { createFactoryWiring, type FactoryRunningServices, type FactoryWiring } from "../../../../packages/gateway/src/server/factory-services.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../../packages/gateway/src/request-principal.js";
 import { agentCommit, createBareRemote } from "../runner/git-fixture.js";
-
 const OWNER = "user_owner";
 const PROJECT_ID = "proj_demo";
 const SCOPE = { ownerId: OWNER, projectId: PROJECT_ID };
 const ROOT = join(import.meta.dirname, "../../../..");
 const FINDING = `# Review\n\n## Findings\n\n### Finding F1\nSeverity: high\nFile: src/toggle.ts\nLine: 1\nSummary: Missing test for the toggle\nDetails: Add a unit test.\n`;
 const CLEAN = "# Review\n\n## Findings\n\nNone.\n";
-
 async function waitFor(check: () => Promise<boolean>, what: string, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -52,12 +50,10 @@ async function waitFor(check: () => Promise<boolean>, what: string, timeoutMs = 
   }
   throw new Error(`timed out waiting for ${what}`);
 }
-
 interface Harness {
   terminal: FactoryTerminalPort;
   starts: Array<{ kind: string; cwd: string }>;
 }
-
 /** A fake harness: it reads the stage folder, does the stage's work, writes result.json and calls `matrix-factory done`. */
 function createFakeHarness(remoteHome: string, routes: () => Hono): Harness {
   const tabs = new Map<string, { ref: TerminalRef; status: FactoryTabStatus }>();
@@ -128,7 +124,6 @@ function createFakeHarness(remoteHome: string, routes: () => Hono): Harness {
   };
   return { terminal, starts };
 }
-
 /** GitHub for both sides: the runner opens the PR and comments; the coordinator reads state, checks and commits. */
 function createFakeGithub() {
   const state = { merged: false, pulls: 0 };
@@ -153,7 +148,6 @@ function createFakeGithub() {
   }) as typeof fetch;
   return { state, fetchImpl };
 }
-
 describe("software factory end to end (local test mode wiring)", () => {
   let db: Kysely<FactoryDatabase>;
   let remote: Awaited<ReturnType<typeof createBareRemote>>;
@@ -164,7 +158,6 @@ describe("software factory end to end (local test mode wiring)", () => {
   let store: FactoryRepository;
   let github: ReturnType<typeof createFakeGithub>;
   let harness: Harness;
-
   beforeEach(async () => {
     db = new Kysely<FactoryDatabase>({ dialect: (await createTestPGlite()).dialect });
     await bootstrapProjectTaskDatabase(db as unknown as Kysely<ProjectTaskDatabase>);
@@ -206,13 +199,11 @@ describe("software factory end to end (local test mode wiring)", () => {
       },
     });
   });
-
   afterEach(async () => {
     await wiring.close();
     await db.destroy();
     await remote.destroy();
   });
-
   async function hire(name: string, roleId: string): Promise<string> {
     const response = await app.request("/api/factory/employees", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -221,18 +212,15 @@ describe("software factory end to end (local test mode wiring)", () => {
     expect(response.status).toBe(201);
     return ((await response.json()) as { employee: { id: string } }).employee.id;
   }
-
   async function run(taskId: string) {
     return store.findActiveRunForTask(taskId);
   }
-
   it("takes a card from assignment through review, checks, ship-gate rework and merge to merged_clean", async () => {
     expect(running.env.role).toBe("coordinator");
     expect(running.localEmployees).not.toBeNull();
     const coordinator = running.coordinator!.coordinator;
     await hire("Ada", "engineer");
     await hire("Rex", "reviewer");
-
     await tasks.createTask(SCOPE, {
       id: "task_card41", title: "Add the settings toggle", description: "Use the toggle component.", status: "todo",
       priority: "normal", assignee: "factory:matrix-os" as never, clientRequestId: "req_card41", payloadHash: "a".repeat(64),
@@ -241,7 +229,6 @@ describe("software factory end to end (local test mode wiring)", () => {
     const started = await run("task_card41");
     expect(started).toBeDefined();
     const runId = started!.id;
-
     // implement → PR → review (one finding) → fix → review (clean) → checks → CI → ship gate.
     await waitFor(async () => {
       const current = await store.getRun(runId);
@@ -252,7 +239,6 @@ describe("software factory end to end (local test mode wiring)", () => {
     const atGate = (await store.getRun(runId))!;
     expect(atGate.pr_number).toBe(7);
     expect((await tasks.getTask(SCOPE, "task_card41"))!.status).toBe("in_review");
-
     // A member message at the ship gate starts a respond step on an idle employee; its `rework` loops the run back.
     const posted = await app.request(`/api/factory/runs/${runId}/messages`, {
       method: "POST", headers: { "content-type": "application/json" },
@@ -265,7 +251,6 @@ describe("software factory end to end (local test mode wiring)", () => {
       if (current?.status === "waiting_ci") await coordinator.onPrEvent({ repo: "acme/demo", prNumber: 7, action: "checks_completed" });
       return harness.starts.filter((start) => start.kind === "implement").length === 3 && current?.current_stage === "ship";
     }, "the rework to reach the ship gate again");
-
     // A person merges: the GitHub event ends the run with its outcome and moves the card to Done.
     github.state.merged = true;
     await coordinator.onPrEvent({ repo: "acme/demo", prNumber: 7, action: "merged" });
@@ -276,7 +261,6 @@ describe("software factory end to end (local test mode wiring)", () => {
     expect((await tasks.getTask(SCOPE, "task_card41"))!.status).toBe("done");
     await running.localEmployees!.idle();
   }, 60_000);
-
   it("refuses to start production with local test mode, and refuses local hires without it", async () => {
     const refused = createFactoryWiring();
     const other = new Hono();
@@ -303,7 +287,6 @@ describe("software factory end to end (local test mode wiring)", () => {
     }
   });
 });
-
 describe("factory env", () => {
   it("refuses local employees on a customer computer and off-slot computers take no part", async () => {
     const { resolveFactoryEnv } = await import("../../../../packages/gateway/src/server/factory-env.js");
