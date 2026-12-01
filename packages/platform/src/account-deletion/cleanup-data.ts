@@ -199,7 +199,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
       await trx.executor.deleteFrom(table).where('owner_id','=',owner).execute();
     }
     for (const table of ['billing_google_checkout_attribution','billing_google_purchases','billing_customers','billing_subscriptions','billing_entitlements','billing_entitlement_overrides',
-      'free_upgrades','prebilling_provisioning_intents','billing_checkout_attempts','billing_trial_accounts','onboarding_first_run',
+      'prebilling_provisioning_intents','billing_checkout_attempts','billing_trial_accounts','onboarding_first_run',
       'onboarding_journey_events','device_codes'] as const) {
       await trx.executor.deleteFrom(table).where('clerk_user_id','=',owner).execute();
     }

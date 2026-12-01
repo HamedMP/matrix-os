@@ -1,8 +1,9 @@
+import { migrateGooglePurchases } from '../../packages/platform/src/billing/google-tracking-migration.js';
 import { Kysely, sql } from 'kysely';
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { describe, expect, it } from 'vitest';
 import type { PlatformDB, PlatformDatabase } from '../../packages/platform/src/db.js';
-import { runPlatformStartupMigrations } from '../../packages/platform/src/database/run-migrations.js';
+import { migratePlatformSchema } from '../../packages/platform/src/database/migrate.js';
 import { bootstrapPlatformCollaborationDatabase } from '../../packages/platform/src/collaboration/database.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../packages/platform/src/organizations/database.js';
 import { assertDeletionOwnershipSafe, eraseOwnerPlatformData } from '../../packages/platform/src/account-deletion/cleanup-data.js';
@@ -12,7 +13,8 @@ import { SlackRepository } from '../../packages/platform/src/slack/repository.js
 async function fixture() {
   const instance = await createTestPGlite();
   const kysely = new Kysely<PlatformDatabase>({ dialect: instance.dialect });
-  await runPlatformStartupMigrations(kysely);
+  await migratePlatformSchema(kysely);
+  await migrateGooglePurchases(kysely);
   await bootstrapPlatformCollaborationDatabase(kysely as never);
   await bootstrapPlatformOrganizationDatabase(kysely as never);
   const wrap = (executor: PlatformDB['executor']): PlatformDB => ({ kysely, executor, ready: Promise.resolve(),
