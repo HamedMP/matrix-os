@@ -225,6 +225,10 @@ describe("software factory end to end (local test mode wiring)", () => {
       id: "task_card41", title: "Add the settings toggle", description: "Use the toggle component.", status: "todo",
       priority: "normal", assignee: "factory:matrix-os" as never, clientRequestId: "req_card41", payloadHash: "a".repeat(64),
     }, "user:user_owner");
+    // Fault: local stages were charged the whole computer's usage (the owner's own chats, other employees' stages), inflating costs into budget_exceeded.
+    const usageDb = db as unknown as Kysely<any>, own = (i: number) => ({ id: `own${i}`, session: "owner-chat", agent: "claude", model: "claude-opus-5", timestamp: new Date(Date.now() + i * 50).toISOString(), input: 1000, cachedInput: 0, cacheWrite: 0, output: 1000 });
+    await usageDb.insertInto("ai_usage_sources").values({ owner_id: OWNER, source_id: "own", machine: "Matrix computer", checkpoint: "{}", status: "ok" }).execute();
+    await usageDb.insertInto("ai_usage_observations").values(Array.from({ length: 600 }, (_, i) => ({ owner_id: OWNER, source_id: "own", event_id: `own${i}`, event: JSON.stringify(own(i)) }))).execute();
     await coordinator.tick();
     const started = await run("task_card41");
     expect(started).toBeDefined();
@@ -256,7 +260,7 @@ describe("software factory end to end (local test mode wiring)", () => {
     await coordinator.onPrEvent({ repo: "acme/demo", prNumber: 7, action: "merged" });
     await waitFor(async () => (await store.getRun(runId))?.status === "done", "the merge to end the run");
     const finished = (await store.getRun(runId))!;
-    expect(finished.outcome).toBe("merged_clean");
+    expect([finished.outcome, finished.cost_basis, Number(finished.cost_usd)]).toEqual(["merged_clean", "unknown", 0]);
     expect(Number(finished.interventions)).toBeGreaterThanOrEqual(1);
     expect((await tasks.getTask(SCOPE, "task_card41"))!.status).toBe("done");
     await running.localEmployees!.idle();
