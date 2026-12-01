@@ -29,7 +29,7 @@ export async function repairIdleRun(ctx: CoordinatorContext, engine: FactoryEngi
     return "started";
   }
   // An interrupted /resume, /retry or rework reopened the run after its latest stage ended but never created the replacement.
-  const events = await ctx.store.listRunEvents(run.id);
+  const events = await ctx.store.listControlEvents(run.id);
   const stageSeq = events.findLast((event) => event.stage_run_id === latest.id)?.seq ?? 0;
   const reopened = events.findLast((event) => ["run.resumed", "run.retried", "run.rework"].includes(event.type) && event.seq > stageSeq);
   const def = reopened?.type === "run.rework" ? await loadDefinition(ctx, run) : null;
