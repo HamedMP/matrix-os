@@ -5,7 +5,8 @@
  *   account-deletion lock, so a grant can never land during or after the owner's erasure.
  * - `POST /webhooks/factory/linear`: Linear signature and timestamp, 1 MiB body; the event
  *   receipt is written under the owner's account-deletion lock and refused while deletion is pending.
- * - `POST /internal/factory/linear/activity`: runtime token of the owner's main computer only.
+ * - `POST /internal/factory/linear/activity`: runtime token of the owner's main computer only; the
+ *   intent is written under the owner's account-deletion lock.
  * Clients get stable codes only; provider details stay in server logs.
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -85,6 +86,16 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     console.warn("[factory-linear] request failed", error.name);
     return fail(c, "internal_error", 503);
   });
+
+  /** `work` under the owner's account-deletion lock; null while that deletion is pending or done. */
+  async function admitted<T>(ownerId: string, work: (repository: FactoryLinearRepository) => Promise<T | null>): Promise<T | null> {
+    try {
+      return await deps.withOwnerAdmission(ownerId, work);
+    } catch (error) {
+      if (error instanceof FactoryLinearOwnerBlockedError) return null;
+      throw error;
+    }
+  }
 
   async function allowedOwner(c: Context): Promise<string | null> {
     const ownerId = await deps.resolveOwner(c);
@@ -184,21 +195,15 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     // It is written under the owner's account-deletion lock after a fresh installation read, so
     // an erasure that committed after the read above cannot be followed by owner-linked data.
     const pending = { sealedEvent: sealLinearEvent(parsed.event, deps.config.tokenEncryptionKey), sessionId: parsed.event.payload.sessionId, ownerId: installation.owner_id };
-    let admitted: { seen: boolean; current: typeof installation } | null;
-    try {
-      admitted = await deps.withOwnerAdmission(installation.owner_id, async (repository) => {
-        const current = await repository.getInstallation(installation.organization_id);
-        if (!current || current.owner_id !== installation.owner_id) return null;
-        return { seen: await repository.markEventSeen(current.organization_id, parsed.event.eventId, pending), current };
-      });
-    } catch (error) {
-      if (!(error instanceof FactoryLinearOwnerBlockedError)) throw error;
-      admitted = null;
-    }
+    const receipt = await admitted(installation.owner_id, async (repository) => {
+      const current = await repository.getInstallation(installation.organization_id);
+      if (!current || current.owner_id !== installation.owner_id) return null;
+      return { seen: await repository.markEventSeen(current.organization_id, parsed.event.eventId, pending), current };
+    });
     // Erased, deleting, or no longer this owner's workspace: acknowledge so Linear stops retrying.
-    if (!admitted) return c.json({ ok: true });
-    if (!admitted.seen) return c.json({ ok: true, duplicate: true });
-    if (!deps.forwarder.accept(parsed.event, admitted.current)) {
+    if (!receipt) return c.json({ ok: true });
+    if (!receipt.seen) return c.json({ ok: true, duplicate: true });
+    if (!deps.forwarder.accept(parsed.event, receipt.current)) {
       // Not forwarded: drop the receipt so Linear's retry is not mistaken for a duplicate.
       await deps.repository.forgetEvent(installation.organization_id, parsed.event.eventId);
       return fail(c, "rate_limited", 503);
@@ -221,8 +226,13 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     const input = request.data;
     const installation = await deps.repository.getInstallation(input.organizationId);
     if (!installation || installation.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
-    const { row } = await deps.repository.reserveActivity(input.organizationId, input.clientMessageId, caller.ownerId);
-    if (row.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
+    // The intent is written under the owner's deletion lock after a fresh read, so erasure is never followed by one.
+    const reserved = await admitted(caller.ownerId, async (repository) => {
+      const current = await repository.getInstallation(input.organizationId);
+      return current?.owner_id === caller.ownerId ? repository.reserveActivity(input.organizationId, input.clientMessageId, caller.ownerId) : null;
+    });
+    if (!reserved || reserved.row.owner_id !== caller.ownerId) return fail(c, "not_found", 404);
+    const { row } = reserved;
     const sent = (intent: typeof row) => c.json({ sessionId: intent.session_id ?? input.sessionId, activityId: intent.activity_id });
     if (row.state === "sent") return sent(row);
     // One request at a time owns a prepared intent, so concurrent retries never open two sessions.
