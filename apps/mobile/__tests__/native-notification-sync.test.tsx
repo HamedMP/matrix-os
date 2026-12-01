@@ -64,6 +64,7 @@ beforeEach(() => {
   jest.mocked(SecureStore.setItemAsync).mockImplementation(async (key, value) => { stored[key] = value; });
   jest.mocked(SecureStore.deleteItemAsync).mockImplementation(async (key) => { delete stored[key]; });
   notifications.getPresentedNotificationsAsync.mockImplementation(async () => [...presented]);
+  notifications.getLastNotificationResponse.mockReturnValue(null);
   notifications.dismissNotificationAsync.mockImplementation(async (id) => {
     presented = presented.filter((notification) => notification.request.identifier !== id);
   });
@@ -184,7 +185,9 @@ describe("the app foreground and account lifecycle", () => {
     expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(1);
   });
 
-  it("ignores a former account's delayed reconciliation and clears only its recognized alerts", async () => {
+  it("ignores a former account's delayed reconciliation and preserves a replacement from the incoming account", async () => {
+    const incoming = presented[2]!;
+    presented = [...presented.slice(0, 2), presented[3]!];
     const oldPage = deferred<Response>();
     request.mockResolvedValueOnce(openPage("alice", [EVENT, OPEN], 4)).mockReturnValueOnce(oldPage.promise);
     const screen = render(<NativeNotificationSync />);
@@ -197,18 +200,119 @@ describe("the app foreground and account lifecycle", () => {
     mockComputer.url = BOB;
     mockComputer.client.getAuthToken.mockResolvedValue("clerk-b");
     request.mockResolvedValueOnce(openPage("bob", [EVENT], 1));
+    notifications.getPresentedNotificationsAsync.mockImplementationOnce(async () => {
+      const previous = [...presented];
+      presented.push(incoming);
+      return previous;
+    });
     screen.rerender(<NativeNotificationSync />);
     await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(1));
     await act(async () => oldPage.resolve(openPage("alice", [], 42)));
 
     expect(notifications.setBadgeCountAsync.mock.calls.map(([badge]) => badge)).toEqual([4, 0, 1]);
-    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy", "ios-different-computer"]);
     expect(request).toHaveBeenNthCalledWith(3, "https://app.matrix-os.com/vm/bob/api/notifications?runtime=preview-1&state=open&limit=100",
       expect.objectContaining({ headers: { Authorization: "Bearer clerk-b" } }));
   });
 });
 
+describe("private previews at an account boundary", () => {
+  it.each(["sign-out", "account switch"])("clears a private alert from the first of nine enrolled runtimes on %s", async (boundary) => {
+    const slots = ["primary", "preview-1", "preview-2", "preview-3", "preview-4",
+      "preview-5", "preview-6", "preview-7", "preview-8"];
+    const first = alert("alice", EVENT, "ios-evicted-first-runtime");
+    const unmanaged = localNotification("ios-unmanaged", { category: "cron", chatId: "chat_other" });
+    presented = [first, unmanaged];
+    notifications.getLastNotificationResponse.mockReturnValue({
+      notification: first, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
+    });
+    notifications.getExpoPushTokenAsync.mockResolvedValue({ data: "ExponentPushToken[test-device]", type: "expo" });
+    request.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/api/notifications")) {
+        const slot = url.searchParams.get("runtime") ?? "primary";
+        return url.pathname.startsWith("/vm/bob/")
+          ? openPage("bob", [], 10)
+          : openPage("alice", [EVENT], slots.indexOf(slot) + 1, null, slot);
+      }
+      if (init?.method === "DELETE") return jsonResponse({}, { status: 503, ok: false });
+      return jsonResponse({ ok: true });
+    });
+    const mounted = render(<NativeNotificationSync />);
+    for (const [index, slot] of slots.entries()) {
+      if (index > 0) {
+        mockComputer.url = ALICE + "?runtime=" + slot;
+        mounted.rerender(<NativeNotificationSync />);
+      }
+      await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(index + 1));
+      await enablePushNotifications({ ownerId: "user_A", clerkToken: "clerk-a", gatewayUrl: mockComputer.url });
+    }
+    expect(presented).toEqual([first, unmanaged]);
+    expect(notifications.clearLastNotificationResponse).not.toHaveBeenCalled();
+
+    if (boundary === "sign-out") {
+      const signOut = jest.fn(async () => {});
+      await signOutWithNotifications({ ownerId: "user_A", getToken: async () => "clerk-a", signOut });
+      expect(signOut).toHaveBeenCalledTimes(1);
+    } else {
+      mockClerk.userId = "user_B";
+      mockComputer.url = BOB;
+      mockComputer.client.getAuthToken.mockResolvedValue("clerk-b");
+      mounted.rerender(<NativeNotificationSync />);
+      await waitFor(() => expect(notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(10));
+    }
+    expect(presented).toEqual([unmanaged]);
+    expect(notifications.clearLastNotificationResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a replacement alert and tap that reuse the same native request identifier", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, knownHandles: ["alice"] });
+    const previous = alert("alice", EVENT, "ios-reused", null);
+    const replacement = alert("bob", ARRIVING, "ios-reused");
+    presented = [replacement];
+    notifications.getPresentedNotificationsAsync.mockResolvedValueOnce([previous]);
+    const response = (notification: Notifications.Notification) => ({
+      notification, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
+    });
+    notifications.getLastNotificationResponse
+      .mockReturnValueOnce(response(previous))
+      .mockReturnValue(response(replacement));
+
+    await signOutWithNotifications({ ownerId: "user_A", getToken: async () => null, signOut: async () => {} });
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.clearLastNotificationResponse).not.toHaveBeenCalled();
+    expect(presented).toEqual([replacement]);
+  });
+
+  it("cannot clear the current scope or its previews using an earlier account's sign-out callback", async () => {
+    const currentScope = JSON.stringify({ ownerId: "user_B", gatewayUrl: BOB, knownRuntimes: [{ handle: "bob", runtimeSlot: "preview-1" }] });
+    stored[SCOPE_KEY] = currentScope;
+    const current = alert("bob", ARRIVING, "ios-current-account");
+    presented = [current];
+
+    await signOutWithNotifications({ ownerId: "user_A", getToken: async () => null, signOut: async () => {} });
+    expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+    expect(notifications.setBadgeCountAsync).not.toHaveBeenCalled();
+    expect(stored[SCOPE_KEY]).toBe(currentScope);
+    expect(presented).toEqual([current]);
+  });
+});
+
 describe("the account sign-out action", () => {
+  it("clears self-hosted notification state without a Clerk owner or hosted delivery detach", async () => {
+    stored[SCOPE_KEY] = JSON.stringify({ ownerId: "self-hosted", gatewayUrl: "https://matrix.example.test" });
+    presented = [alert("self-hosted", EVENT, "ios-self-hosted")];
+    const getToken = jest.fn(async () => null);
+
+    await signOutWithNotifications({ ownerId: null, getToken, signOut: async () => {} });
+
+    expect(presented).toEqual([]);
+    expect(stored[SCOPE_KEY]).toBeUndefined();
+    expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(0);
+    expect(getToken).not.toHaveBeenCalled();
+  });
+
+
   it("detaches retained delivery with credentials before signing out without revoking consent", async () => {
     stored[SCOPE_KEY] = JSON.stringify({ ownerId: "user_A", gatewayUrl: ALICE, handle: "alice", knownHandles: ["alice"] });
     stored.matrix_os_push_identity = "private-retained-id";
@@ -231,7 +335,7 @@ describe("the account sign-out action", () => {
     expect(stored[SCOPE_KEY]).toBeUndefined();
     expect(notifications.unregisterTaskAsync).toHaveBeenCalled();
     expect(notifications.setBadgeCountAsync).toHaveBeenCalledWith(0);
-    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-different-computer", "ios-legacy"]);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy"]);
   });
 
   it("clears enrolled previews despite failed open feeds and a failed detach", async () => {
@@ -258,9 +362,9 @@ describe("the account sign-out action", () => {
     await expect(syncPushRegistration({ ownerId, clerkToken, gatewayUrl: BOB })).resolves.toBe("registered");
 
     const olderEnrolledAlert = alert("alice", OPEN, "ios-older-enrolled", null);
-    presented.push(olderEnrolledAlert, alert("other-computer", EVENT, "ios-other-account"),
+    presented.push(olderEnrolledAlert, alert("other-computer", EVENT, "ios-untracked-managed-alert"),
       alert("alice", EVENT, "ios-unenrolled-slot", "staging"));
-    notifications.getLastNotificationResponse.mockReturnValueOnce({
+    notifications.getLastNotificationResponse.mockReturnValue({
       notification: olderEnrolledAlert, actionIdentifier: Notifications.DEFAULT_ACTION_IDENTIFIER,
     });
 
@@ -273,7 +377,7 @@ describe("the account sign-out action", () => {
     expect(deletes.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
       { mode: "unregister", token: mockDeviceToken }, { mode: "unregister", token: mockDeviceToken },
     ]);
-    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy", "ios-other-account", "ios-unenrolled-slot"]);
+    expect(presented.map(({ request }) => request.identifier)).toEqual(["ios-legacy"]);
     expect(notifications.clearLastNotificationResponse).toHaveBeenCalled();
     expect(notifications.dismissNotificationAsync.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith(

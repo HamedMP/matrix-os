@@ -4,7 +4,9 @@ import * as Notifications from "expo-notifications";
 import { useAuth } from "@clerk/clerk-expo";
 import { combineAbortSignals } from "@matrix-os/contracts/runtime-lifecycle";
 
-import { beginNotificationScope, capturePresentedNotifications, commitOpenNotifications } from "@/lib/notifications/native-state";
+import {
+  beginNotificationScope, capturePresentedNotifications, commitOpenNotifications, SELF_HOSTED_NOTIFICATION_OWNER,
+} from "@/lib/notifications/native-state";
 import { fetchOpenNotifications } from "@/lib/notifications/requests";
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { parseHostedGatewayUrl } from "@/lib/storage";
@@ -26,7 +28,7 @@ async function capturePresented() {
 export function NativeNotificationSync() {
   const { isLoaded, isSignedIn, userId } = useAuth();
   const { client, url } = useNotificationComputer();
-  const ownerId = isSignedIn ? userId ?? null : client ? "self-hosted" : null;
+  const ownerId = isSignedIn ? userId ?? null : client ? SELF_HOSTED_NOTIFICATION_OWNER : null;
 
   useLayoutEffect(() => {
     if (!isLoaded || Platform.OS === "web" || isNotificationSignOutInProgress()) return;

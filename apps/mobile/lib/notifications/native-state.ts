@@ -8,6 +8,7 @@ import { parseHostedGatewayUrl } from "@/lib/storage";
 import { parseNotificationAlert, sameNotificationRuntime, type NotificationRuntime } from "./wire";
 
 export const DISMISS_TASK_NAME = "matrix-os-dismiss-notifications";
+export const SELF_HOSTED_NOTIFICATION_OWNER = "self-hosted";
 const SCOPE_KEY = mobileHostedStorageKey("matrix_os_native_notification_scope");
 const STORE_OPTIONS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 const MAX_KNOWN_COMPUTERS = 8;
@@ -16,9 +17,9 @@ const MAX_GATEWAY_URL_LENGTH = 2_048;
 const ScopeSchema = z.strictObject({
   ownerId: z.string().min(1).max(256),
   gatewayUrl: z.string().min(1).max(MAX_GATEWAY_URL_LENGTH).nullable(),
-  // Prior builds stored only handles. Retain them for old-alert privacy cleanup.
+  // Older native scopes still establish a previous account for privacy cleanup.
   handle: MatrixComputerHandleSchema.nullable().optional(),
-  knownHandles: z.array(MatrixComputerHandleSchema).max(MAX_KNOWN_COMPUTERS).default([]),
+  knownHandles: z.array(MatrixComputerHandleSchema).max(MAX_KNOWN_COMPUTERS).optional(),
   knownRuntimes: z.array(NotificationRuntimeIdentitySchema.required({ runtimeSlot: true }).strict())
     .max(MAX_KNOWN_COMPUTERS).default([]),
   knownGateways: z.array(z.string().min(1).max(MAX_GATEWAY_URL_LENGTH)).max(MAX_KNOWN_COMPUTERS).default([]),
@@ -89,6 +90,21 @@ export function capturePresentedNotifications(notifications: Notifications.Notif
 }
 type PresentedNotification = ReturnType<typeof capturePresentedNotifications>[number];
 
+function samePresentedAlert(left: PresentedNotification, right: PresentedNotification): boolean {
+  return left.nativeId === right.nativeId && left.eventId === right.eventId
+    && left.handle === right.handle && left.runtimeSlot === right.runtimeSlot;
+}
+
+function readLastManagedTap(): PresentedNotification | undefined {
+  try {
+    const response = Notifications.getLastNotificationResponse();
+    return response ? capturePresentedNotifications([response.notification])[0] : undefined;
+  } catch (error: unknown) {
+    warnNative(error);
+    return undefined;
+  }
+}
+
 async function dismissPresented(
   notifications: PresentedNotification[],
   isCurrent: () => boolean | Promise<boolean>,
@@ -108,23 +124,26 @@ async function dismissPresented(
   return { dismissed, failed };
 }
 
-async function clearPreviousNotifications(previous: Scope): Promise<void> {
+async function clearPreviousNotifications(isCurrent: () => boolean): Promise<void> {
+  const previousTap = readLastManagedTap();
   try {
-    const enrolled = previous.knownGateways.flatMap((gatewayUrl) => {
-      const target = parseHostedGatewayUrl(gatewayUrl);
-      return target?.handle && target.url === gatewayUrl ? [{ handle: target.handle, runtimeSlot: target.runtimeSlot }] : [];
-    });
-    const ownedRuntimes = [...previous.knownRuntimes, ...enrolled];
-    const isOwned = (alert: { handle: string; runtimeSlot?: string }) => alert.runtimeSlot === undefined
-      ? previous.knownHandles.includes(alert.handle) || ownedRuntimes.some((scope) => scope.handle === alert.handle)
-      : ownedRuntimes.some((scope) => sameNotificationRuntime(alert, scope));
-    const presented = capturePresentedNotifications(await Notifications.getPresentedNotificationsAsync());
-    await dismissPresented(presented.filter(isOwned), () => true);
-    const launchData = Notifications.getLastNotificationResponse()?.notification.request.content.data;
-    const launchAlert = parseNotificationAlert(launchData);
-    if (launchAlert && isOwned(launchAlert)) Notifications.clearLastNotificationResponse();
+    const snapshot = capturePresentedNotifications(await Notifications.getPresentedNotificationsAsync());
+    if (!isCurrent()) return;
+    if (snapshot.length > 0) {
+      const current = capturePresentedNotifications(await Notifications.getPresentedNotificationsAsync());
+      await dismissPresented(current.filter((alert) => snapshot.some((prior) => samePresentedAlert(alert, prior))), isCurrent);
+    }
   } catch (error: unknown) {
     warnNative(error);
+  }
+  if (!previousTap || !isCurrent()) return;
+  const currentTap = readLastManagedTap();
+  if (currentTap && samePresentedAlert(previousTap, currentTap)) {
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch (error: unknown) {
+      warnNative(error);
+    }
   }
 }
 
@@ -137,16 +156,21 @@ async function setBadge(count: number): Promise<void> {
 }
 
 /** Starts a new native scope before a preceding request can mutate the device. */
-export function beginNotificationScope(ownerId: string | null, gatewayUrl: string | null) {
+export function beginNotificationScope(ownerId: string | null, gatewayUrl: string | null, expectedPreviousOwner?: string) {
   const version = ++scopeVersion;
+  const isCurrent = () => version === scopeVersion;
   const ready = queueNativeChange(async () => {
-    if (version !== scopeVersion) return;
+    if (!isCurrent()) return;
     const previous = await readScope();
-    if (version !== scopeVersion) return;
+    if (!isCurrent() || (expectedPreviousOwner !== undefined && previous?.ownerId !== expectedPreviousOwner)) return;
     const sameOwner = previous?.ownerId === ownerId;
     // Loading the active computer for an unchanged account is not a switch.
     if (sameOwner && ownerId !== null && gatewayUrl === null) return previous;
     const sameComputer = sameOwner && previous?.gatewayUrl === gatewayUrl;
+    // Keep the prior binding until its native snapshot is cleared. A superseding
+    // account transition can then retry the sweep before activating its scope.
+    if (previous && !sameOwner) await clearPreviousNotifications(isCurrent);
+    if (!isCurrent()) return;
     if (ownerId === null) {
       try {
         await SecureStore.deleteItemAsync(SCOPE_KEY, STORE_OPTIONS);
@@ -157,14 +181,12 @@ export function beginNotificationScope(ownerId: string | null, gatewayUrl: strin
       await storeScope({
         ownerId,
         gatewayUrl,
-        knownHandles: sameOwner ? previous.knownHandles : [],
         knownRuntimes: sameOwner ? previous.knownRuntimes : [],
         knownGateways: sameOwner ? previous.knownGateways : [],
       });
       if (!sameOwner) await setDismissTaskRegistered(false);
     }
-    if (previous && !sameOwner) await clearPreviousNotifications(previous);
-    if (previous?.gatewayUrl && !sameComputer) await setBadge(0);
+    if (isCurrent() && previous?.gatewayUrl && !sameComputer) await setBadge(0);
     return previous;
   });
   return { version, ready };
@@ -224,7 +246,7 @@ export function commitOpenNotifications(input: {
         // A newer alert can replace the same native request while pages load.
         const presented = capturePresentedNotifications(await Notifications.getPresentedNotificationsAsync());
         const stillStale = presented.filter((alert) => stale.some(
-          (prior) => sameNotificationRuntime(alert, prior) && alert.nativeId === prior.nativeId && alert.eventId === prior.eventId,
+          (prior) => samePresentedAlert(alert, prior),
         ));
         await dismissPresented(stillStale, isCurrent);
       } catch (error: unknown) {

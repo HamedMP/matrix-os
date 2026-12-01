@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 import { queuePushChange } from "@/lib/push-registration-sync";
 import { unregisterPushDelivery } from "@/lib/push";
 import { parseHostedGatewayUrl } from "@/lib/storage";
-import { beginNotificationScope } from "./native-state";
+import { beginNotificationScope, SELF_HOSTED_NOTIFICATION_OWNER } from "./native-state";
 
 const DELIVERY_DETACH_DEADLINE_MS = 8_000;
 let pendingSignOut: Promise<void> | null = null;
@@ -26,7 +26,7 @@ export function signOutWithNotifications(input: NotificationSignOut): Promise<vo
 
 async function finishSignOut(input: NotificationSignOut): Promise<void> {
   try {
-    const previous = await beginNotificationScope(null, null).ready;
+    const previous = await beginNotificationScope(null, null, input.ownerId ?? SELF_HOSTED_NOTIFICATION_OWNER).ready;
     if (previous && previous.ownerId === input.ownerId) {
       const gateways = [previous.gatewayUrl, ...previous.knownGateways].filter((url): url is string =>
         Boolean(url && parseHostedGatewayUrl(url)?.handle));
