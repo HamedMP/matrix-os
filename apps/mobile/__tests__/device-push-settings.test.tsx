@@ -141,6 +141,30 @@ describe("Device push settings", () => {
     }
   });
 
+  it("keeps the switch off when an older status read returns after a confirmed opt-out", async () => {
+    let finishStatus!: (enabled: boolean) => void;
+    const staleStatus = new Promise<boolean>((resolve) => { finishStatus = resolve; });
+    jest.mocked(isPushNotificationsEnabled).mockClear().mockReturnValueOnce(staleStatus).mockResolvedValue(true);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({
+      granted: false, status: "denied", canAskAgain: false,
+    } as Notifications.NotificationPermissionsStatus);
+
+    renderScreen();
+    await waitFor(() => expect(isPushNotificationsEnabled).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await expect(syncPushRegistration({
+        clerkToken: "clerk-token", gatewayUrl: "https://app.matrix-os.com/vm/amin",
+        scopeKey: "user_1:https://app.matrix-os.com/vm/amin",
+      })).resolves.toBe("denied");
+    });
+    expect(disablePushNotifications).toHaveBeenCalledTimes(1);
+    const switchState = () => screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState;
+    expect(switchState()).toMatchObject({ checked: false, disabled: false });
+
+    await act(async () => { finishStatus(true); await staleStatus; });
+    expect(switchState()).toMatchObject({ checked: false, disabled: false });
+  });
+
   it("puts the push switch back when push cannot be turned on", async () => {
 
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});

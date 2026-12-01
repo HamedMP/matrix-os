@@ -16,6 +16,7 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
   useLayoutEffect(() => { currentScope.current = scope; }, [scope]);
   const [state, setState] = useState<PushState>({ scope, enabled: null, target: null, error: false });
   const pending = useRef<typeof scope | null>(null);
+  const statusRevision = useRef(0);
   const current: PushState = state.scope === scope ? state : { scope, enabled: null, target: null, error: false };
   const active = () => scope.active && currentScope.current === scope;
   function change(update: Parameters<typeof setState>[0]) {
@@ -32,13 +33,16 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
   async function reload() {
     if (!active() || pending.current === scope) return;
     pending.current = scope;
+    const revision = statusRevision.current;
+    const canApplyStatus = () => active() && statusRevision.current === revision;
     change({ scope, enabled: null, target: null, error: false });
     try {
       const enabled = await readStatus();
-      if (active()) change({ scope, enabled, target: null, error: false, consentUnknown: enabled === null && computer.client !== null });
+      if (canApplyStatus()) change({ scope, enabled, target: null, error: false, consentUnknown: enabled === null && computer.client !== null });
     } catch (error: unknown) {
+      if (!canApplyStatus()) return;
       console.warn("[mobile] Push status unavailable", error instanceof Error ? error.name : "unknown");
-      if (active()) change({ scope, enabled: null, target: null, error: true, identityUnavailable: error instanceof PushIdentityUnavailableError });
+      change({ scope, enabled: null, target: null, error: true, identityUnavailable: error instanceof PushIdentityUnavailableError });
     } finally {
       if (pending.current === scope) pending.current = null;
     }
@@ -47,7 +51,10 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
     scope.active = true;
     void reload();
     const unsubscribe = subscribePushTurnedOff((key) => {
-      if (active() && key === computer.key) change((value) => ({ ...value, enabled: false, consentUnknown: false }));
+      if (!active() || key !== computer.key) return;
+      // The confirmed opt-out supersedes any status read already in flight.
+      statusRevision.current += 1;
+      change((value) => ({ ...value, enabled: false, consentUnknown: false }));
     });
     return () => { scope.active = false; unsubscribe(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,6 +79,7 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
     } catch (error: unknown) {
       if (!canChange()) return;
       console.warn("[mobile] Push setting failed", error instanceof Error ? error.name : "unknown");
+      const revision = statusRevision.current;
       let enabled: boolean | null = null;
       let identityUnavailable = false;
       let consentUnknown = false;
@@ -82,7 +90,10 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
         console.warn("[mobile] Push reconciliation unavailable", statusError instanceof Error ? statusError.name : "unknown");
         identityUnavailable = statusError instanceof PushIdentityUnavailableError;
       }
-      if (canChange()) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
+      if (canChange()) {
+        if (statusRevision.current === revision) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
+        else change((value) => ({ ...value, target: null }));
+      }
     } finally {
       if (pending.current === scope) {
         pending.current = null;
