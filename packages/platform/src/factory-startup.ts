@@ -145,6 +145,7 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
   // Control Tower "Linked accounts": Slack links, Linear matches and GitHub permission for the owner's main computer.
   if (platformSecret) {
     const slackRepository = options.slack.repository;
+    const slackConfig = options.slack.config;
     const linked = createFactoryLinkedAccountRoutes({
       db: options.db, platformSecret,
       people: organizations
