@@ -74,7 +74,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
     ...(options.provisioningClass ? { provisioningClass: options.provisioningClass } : {}),
     ...(options.monitorOptions ? { monitorOptions: options.monitorOptions } : {}),
   });
-  let closed = false;
+  let closed = false, admitting: { stageRunId: string; recorded: Promise<unknown> } | null = null;
   const sweepTimer = setInterval(() => { void sweepWorktrees(); }, SWEEP_EVERY_MS);
   sweepTimer.unref?.();
 
@@ -92,9 +92,10 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
 
   async function accept(message: InboxMessage, origin: { slot: string }) {
     if (closed) return { status: 503, body: factoryErrorBody("dispatch_unreachable") };
-    const busy = [...running.keys()].find((id) => id !== message.stageRunId);
-    if (busy) return { status: 409, body: factoryErrorBody("employee_busy") };
-    const { fresh } = await inbox.receive(message, origin);
+    if ([...running.keys()].find((id) => id !== message.stageRunId) ?? admitting) return { status: 409, body: factoryErrorBody("employee_busy") };
+    const recorded = inbox.receive(message, origin).finally(() => { admitting = null; });
+    admitting = { stageRunId: message.stageRunId, recorded }; // held before the first await: a second delivery cannot start beside this one
+    const { fresh } = await recorded;
     // A repeat of the same stage run (lost reply, redelivery) changes nothing.
     if (!fresh) return { status: 200, body: { accepted: true, duplicate: true } };
     track(message, () => executor.execute(message), cwdFor(message));
@@ -102,6 +103,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
   }
 
   async function cancel(message: FactoryRelayMessageOf<"stage.cancel">) {
+    if (admitting?.stageRunId === message.stageRunId) await Promise.allSettled([admitting.recorded]); // close the row it is recording
     const stage = active.get(message.stageRunId);
     if (stage) {
       stage.monitor.fail(message.reason);
@@ -131,10 +133,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
 
   async function status(message: FactoryRelayMessageOf<"employee.status.request">) {
     const current = active.current();
-    const harnesses = await (options.harnessState?.() ?? Promise.resolve([])).catch((error: unknown) => {
-      log("harness state check failed", error);
-      return [];
-    });
+    const harnesses = await (options.harnessState?.() ?? Promise.resolve([])).catch((error: unknown) => { log("harness state check failed", error); return []; });
     const body: FactoryRelayMessageOf<"employee.status"> = {
       type: "employee.status", employeeId: message.employeeId, slot: options.slot,
       status: running.size > 0 ? "busy" : "ready",
@@ -199,7 +198,7 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
             return undefined;
           });
         const state = ref ? await readStageState(stageDirFor(cwd, message.stageRunId)) : null;
-        if (ref && state && running.size === 0) {
+        if (ref && state && running.size === 0 && !admitting) {
           reattached += 1;
           track(message, () => executor.execute(message, { ref, state }), cwdFor(message));
           continue;
