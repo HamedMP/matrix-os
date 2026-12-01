@@ -18,17 +18,15 @@ GATEWAY_PORT="${PORT:-4000}"
 
 export NODE_ENV="${NODE_ENV:-production}"
 export MATRIX_HOME="${MATRIX_HOME:-/home/matrix/home}"
-if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ]; then
+if [ -e /opt/matrix/free-upgrade-fence ] || {
+  [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ -f /opt/matrix/free-upgrade-payload-installed ]
+}; then
   cd "$APP_DIR"
   exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/free-upgrade/staged.js"
 fi
-upgrade_home_locked=false
-if [ -e /opt/matrix/free-upgrade-fence ]; then
-  upgrade_home_locked=true
-fi
 if declare -F matrix_export_owner_env >/dev/null 2>&1; then
   matrix_export_owner_env
-  if [ "$upgrade_home_locked" = false ] && declare -F matrix_reconcile_owner_home >/dev/null 2>&1; then
+  if declare -F matrix_reconcile_owner_home >/dev/null 2>&1; then
     matrix_reconcile_owner_home "${MATRIX_RUNTIME_USER:-matrix}" "${MATRIX_RUNTIME_GROUP:-${MATRIX_RUNTIME_USER:-matrix}}"
   fi
 else
@@ -79,20 +77,18 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if [ "$upgrade_home_locked" = false ]; then
-  sync_bundled_home_assets
-  if [ -x "$APP_DIR/scripts/sync-matrix-agent-skills.sh" ] && [ -d "$APP_DIR/skills/matrix" ]; then
-    MATRIX_SKILL_TARGETS=matrix,claude,codex \
-      MATRIX_SKILLS_SOURCE="$APP_DIR/skills/matrix" \
-      HOME="$MATRIX_HOME" \
-      MATRIX_HOME="$MATRIX_HOME" \
-      bash "$APP_DIR/scripts/sync-matrix-agent-skills.sh"
-  fi
-  if [ -f "$APP_DIR/packages/gateway/dist/shell/register-agent-bridges-cli.js" ]; then
-    MATRIX_AGENT_BRIDGE_COMMAND="${MATRIX_AGENT_BRIDGE_COMMAND:-/opt/matrix/bin/matrix-agent-bridge}" \
-      "$NODE_BIN" "$APP_DIR/packages/gateway/dist/shell/register-agent-bridges-cli.js" || \
-      echo "matrix-gateway: agent bridge registration skipped" >&2
-  fi
+sync_bundled_home_assets
+if [ -x "$APP_DIR/scripts/sync-matrix-agent-skills.sh" ] && [ -d "$APP_DIR/skills/matrix" ]; then
+  MATRIX_SKILL_TARGETS=matrix,claude,codex \
+    MATRIX_SKILLS_SOURCE="$APP_DIR/skills/matrix" \
+    HOME="$MATRIX_HOME" \
+    MATRIX_HOME="$MATRIX_HOME" \
+    bash "$APP_DIR/scripts/sync-matrix-agent-skills.sh"
+fi
+if [ -f "$APP_DIR/packages/gateway/dist/shell/register-agent-bridges-cli.js" ]; then
+  MATRIX_AGENT_BRIDGE_COMMAND="${MATRIX_AGENT_BRIDGE_COMMAND:-/opt/matrix/bin/matrix-agent-bridge}" \
+    "$NODE_BIN" "$APP_DIR/packages/gateway/dist/shell/register-agent-bridges-cli.js" || \
+    echo "matrix-gateway: agent bridge registration skipped" >&2
 fi
 cd "$APP_DIR"
 if [ -f "$APP_DIR/packages/gateway/dist/main.js" ]; then

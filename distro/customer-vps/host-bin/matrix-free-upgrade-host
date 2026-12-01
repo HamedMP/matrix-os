@@ -5,6 +5,8 @@ readonly state=/var/lib/matrix/free-upgrade
 readonly private_state=/var/lib/matrix/free-upgrade-root
 readonly home=/home/matrix/home
 readonly fence=/opt/matrix/free-upgrade-fence
+readonly boot_fence_unit=matrix-free-upgrade-fence.service
+readonly boot_fence_path="/etc/systemd/system/$boot_fence_unit"
 readonly stage_marker=/opt/matrix/free-upgrade-promoted
 readonly node=/opt/matrix/runtime/node/bin/node
 readonly worker=/opt/matrix/app/packages/gateway/dist/free-upgrade/worker.js
@@ -17,6 +19,7 @@ arg="${3:-}"
 [[ $EUID = 0 && $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || exit 2
 if [[ ! -f $worker || ! -x $node ]]; then exit 2; fi
 if [[ $action == probe ]]; then
+  [[ -f $boot_fence_path && ! -L $boot_fence_path ]]
   command -v pg_dump pg_restore psql mount umount systemd-run flock >/dev/null
   exit
 fi
@@ -96,12 +99,17 @@ case "$action" in
     systemd-run --quiet --collect --unit="$unit" --uid=matrix --gid=matrix       --property="RuntimeMaxSec=$timeout_seconds" --property=EnvironmentFile=/opt/matrix/env/host.env       --property=UMask=0077 --property=StandardOutput=null       "$node" "$worker" "$job/$arg.json"
     ;;
   quiesce)
+    # Arm the boot-time bind mount before publishing the durable fence marker.
+    # A reboot after the final capture must not let other services write.
+    [[ -d $home && ! -L $home && -f $boot_fence_path && ! -L $boot_fence_path ]]
+    systemctl enable "$boot_fence_unit"
     if [[ -f $fence ]]; then [[ $(cat "$fence") == "$id" ]]; else
       if [[ -e $fence || -L $fence ]] || mountpoint -q "$home"; then exit 2; fi
       install -m 0644 /dev/null "$control/fence"
       printf '%s\n' "$id" > "$control/fence"
       mv -Tf "$control/fence" "$fence"
     fi
+    sync -f "$fence" /etc/systemd/system
     timer="matrix-free-upgrade-$id-recover"
     if ! systemctl is-active --quiet "$timer.timer"; then
       systemd-run --quiet --collect --unit="$timer" --on-active=20s --on-unit-active=45s         --uid=matrix --gid=matrix --property=EnvironmentFile=/opt/matrix/env/host.env         --property=RuntimeMaxSec=40s "$node" "$worker" --recover "$job/recovery.json"
@@ -117,7 +125,8 @@ case "$action" in
     ;;
   assert_fenced)
     [[ -f $fence && ! -L $fence && $(cat "$fence") == "$id" ]]
-    findmnt --noheadings --mountpoint "$home" -o OPTIONS | grep -Eq '(^|,)ro(,|$)'
+    systemctl is-enabled --quiet "$boot_fence_unit"
+    findmnt --noheadings --mountpoint "$home" -o VFS-OPTIONS | grep -Eq '(^|,)ro(,|$)'
     ;;
   resume_source)
     if [[ ! -e $fence ]]; then exit 0; fi

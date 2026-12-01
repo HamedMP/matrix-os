@@ -1,0 +1,18 @@
+[Unit]
+Description=Restore the Matrix OS migration write fence before boot starts writers
+DefaultDependencies=no
+RequiresMountsFor=/home/matrix /opt/matrix
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/opt/matrix/free-upgrade-fence
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/test ! -L /home/matrix/home
+ExecStart=/usr/bin/mount -o bind,ro /home/matrix/home /home/matrix/home
+ExecStartPost=/usr/bin/findmnt --noheadings --mountpoint /home/matrix/home --options ro
+TimeoutStartSec=10
+RemainAfterExit=yes
+
+[Install]
+RequiredBy=sysinit.target
