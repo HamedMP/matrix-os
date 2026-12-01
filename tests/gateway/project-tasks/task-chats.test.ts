@@ -236,6 +236,26 @@ describe("task chats over the owner chat store", () => {
     expect(moved.pullRequest ?? null).toBeNull();
   });
 
+  // Fault detected: a chat moved to another project kept its task's terminal links. Those tabs
+  // live in the old project's workspace, so the new board showed them as closed while they
+  // stayed bound and could not be attached to any other task.
+  it("detaches the old project's terminals when a chat moves its task to another project", async () => {
+    install();
+    const created = await createChat("req_move_terms", "proj_demo");
+    const task = (await taskFor(created.chat.id))!;
+    const links = new ProjectTaskSessionRepository(tasks.db);
+    const ref = "term.ws_demo.tab_one";
+    await links.link({ ownerId: OWNER.id, projectId: "proj_demo" }, task.id,
+      { ref, kind: "terminal", title: "Old tab" }, "user:user_owner", "session_attached");
+    const chat = await chatRow(created.chat.id);
+    await chatRepository.update(CHAT_OWNER, created.chat.id, { baseRevision: Number(chat!.revision), projectId: "proj_other" });
+    const other = { ownerId: OWNER.id, projectId: "proj_other" };
+    expect(await links.count(other, task.id)).toBe(0);
+    expect([...await links.boundRefs(other, [ref])]).toEqual([]);
+    const moved = await service.getTask(CALLER, "other-work", task.id);
+    expect(moved.sessions).toEqual([]);
+  });
+
   // Fault detected: backfill took the run status from its earlier batch query, so a run that
   // started before the chat lock landed the task in Done while the agent worked.
   it("backfills with the run status read under the chat lock, not the listed one", async () => {
