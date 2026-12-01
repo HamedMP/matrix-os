@@ -22,6 +22,14 @@ async function logProviderRejection(context: string, res: Response): Promise<voi
 
 const HETZNER_API_BASE = 'https://api.hetzner.cloud/v1';
 const HETZNER_TIMEOUT_MS = 10_000;
+/** Hetzner `GET /servers/{id}/metrics?type=cpu`: at most 500 points are read. */
+const HetznerCpuMetricsSchema = z.object({
+  metrics: z.object({
+    time_series: z.object({
+      cpu: z.object({ values: z.array(z.tuple([z.number(), z.string().max(32)])).max(500) }),
+    }),
+  }),
+});
 
 export interface CreateHetznerServerInput {
   name: string;
@@ -74,6 +82,8 @@ export interface HetznerClient {
   withSignal?(signal: AbortSignal): HetznerClient;
   createServer(input: CreateHetznerServerInput): Promise<HetznerServer>;
   getServer(serverId: number): Promise<HetznerServer | null>;
+  /** Spec 2731: bounded CPU series for the fleet admin VM detail. Absent on fakes that predate it. */
+  getServerCpuMetrics?(serverId: number, input: { start: Date; end: Date; stepSeconds: number }): Promise<Array<{ at: string; cpuPercent: number }>>;
   shutdownServer(serverId: number): Promise<void>;
   powerOffServer(serverId: number): Promise<void>;
   powerOnServer(serverId: number): Promise<void>;
@@ -330,6 +340,23 @@ export function createHetznerClient(
         throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
       }
       return parseServer(await parseJson(res));
+    },
+
+    async getServerCpuMetrics(serverId, input) {
+      const params = new URLSearchParams({
+        type: 'cpu', start: input.start.toISOString(), end: input.end.toISOString(), step: String(input.stepSeconds),
+      });
+      const res = await request(`/servers/${serverId}/metrics?${params.toString()}`);
+      if (!res.ok) {
+        await logProviderRejection('getServerCpuMetrics', res);
+        throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
+      }
+      const parsed = HetznerCpuMetricsSchema.safeParse(await parseJson(res));
+      if (!parsed.success) throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
+      return parsed.data.metrics.time_series.cpu.values.flatMap(([at, value]) => {
+        const cpuPercent = Number(value);
+        return Number.isFinite(cpuPercent) ? [{ at: new Date(at * 1000).toISOString(), cpuPercent }] : [];
+      });
     },
 
     async shutdownServer(serverId) {
