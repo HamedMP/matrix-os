@@ -64,3 +64,24 @@ it("shows the confirmation in the Chat window when its sidebar is collapsed", ()
   const dialog = screen.getByRole("dialog",{name:"Undo archive?"});
   expect(dialog.parentElement).toBe(container.querySelector("[data-chat-notification-host]"));
 });
+
+it("confines Undo dimming to the owning Chat window and recenters after a resize", () => {
+  const {container} = render(<>
+    <button>Other app</button>
+    <div data-chat-notification-host><ChatArchiveFeedback notice={notice} onUndo={vi.fn()}/></div>
+  </>);
+  const host = container.querySelector<HTMLElement>("[data-chat-notification-host]")!;
+  const rect = vi.spyOn(host, "getBoundingClientRect").mockReturnValue({ x: 120, y: 80, left: 120, top: 80, width: 700, height: 500, right: 820, bottom: 580, toJSON() {} });
+  fireEvent.keyDown(window, {key: "z", metaKey: true});
+  const dialog = screen.getByRole("dialog", {name: "Undo archive?"});
+  expect(dialog.classList.contains("matrix-dialog-overlay--bounded")).toBe(true);
+  expect(dialog.style.left).toBe("120px");
+  expect(dialog.style.top).toBe("80px");
+  expect(dialog.style.width).toBe("700px");
+  expect(dialog.style.height).toBe("500px");
+  expect(screen.getByRole("button", {name: "Other app"}).closest("dialog")).toBeNull();
+  rect.mockReturnValue({ x: 40, y: 60, left: 40, top: 60, width: 600, height: 400, right: 640, bottom: 460, toJSON() {} });
+  fireEvent(window, new Event("resize"));
+  expect(dialog.style.left).toBe("40px");
+  expect(dialog.style.width).toBe("600px");
+});

@@ -52,7 +52,8 @@ export function ChatArchiveUndoShortcut({ notice, busy, error, onUndo }: {
 
   return <>
     <span ref={anchor} hidden />
-    {confirming ? <ChatWindowPortal><Dialog open onClose={() => { if (!busy) setRequested(null); }} aria-label="Undo archive?" style={{ maxWidth: 420 }}>
+    {confirming ? <ChatWindowPortal>{host => <Dialog open boundary={host?.closest<HTMLElement>("[data-window-id], [data-canvas-window]") ?? host}
+      onClose={() => { if (!busy) setRequested(null); }} aria-label="Undo archive?" style={{ maxWidth: 420 }}>
       <h2 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 600 }}>Undo archive?</h2>
       <p style={{ margin: 0 }}>{notice.chats.length === 1
         ? notice.chatTitle ? `Restore “${notice.chatTitle}” to its previous location?` : "Restore this archived chat to its previous location?"
@@ -62,6 +63,6 @@ export function ChatArchiveUndoShortcut({ notice, busy, error, onUndo }: {
         <Button variant="secondary" disabled={busy} onClick={() => setRequested(null)}>Cancel</Button>
         <Button disabled={busy} onClick={onUndo}>{busy ? "Restoring…" : "Undo archive"}</Button>
       </div>
-    </Dialog></ChatWindowPortal> : null}
+    </Dialog>}</ChatWindowPortal> : null}
   </>;
 }
