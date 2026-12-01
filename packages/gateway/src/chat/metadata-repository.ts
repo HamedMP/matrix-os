@@ -21,7 +21,8 @@ interface MetadataDependencies {
 }
 
 async function notifyProjectChat(deps: MetadataDependencies, trx: Executor, owner: ChatOwner, before: Selectable<ChatsTable>, after: Selectable<ChatsTable>): Promise<void> {
-  if (!deps.projectChatHook || (before.project_id === null && after.project_id === null)) return;
+  // Chats outside a project reach the hook too: one taken out of its project keeps its archived task, whose title still follows it.
+  if (!deps.projectChatHook) return;
   const previous = projectChatSnapshot(before);
   const next = projectChatSnapshot(after);
   if (projectChatChanged(previous, next)) await deps.projectChatHook.updated(trx, owner, previous, next);
