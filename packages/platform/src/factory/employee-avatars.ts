@@ -8,6 +8,8 @@
  * - `GET /factory/avatars/:token`: public, long-cached, immutable (a new image
  *   gets a new token). Unknown tokens answer 404; nothing lists avatars.
  * Rows hold only the image and its token, keyed by owner and employee.
+ * Uploads hold the owner's account-deletion lock through the write and are
+ * refused once deletion has started, so erasure cannot be outlived by a row.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -18,6 +20,7 @@ import {
   PLATFORM_FACTORY_PATHS, factoryErrorBody, sniffAvatarType, type FactoryErrorCode,
 } from "@matrix-os/contracts/factory";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { withAccountDeletionOwnerLock } from "../account-deletion/admission.js";
 import type { PlatformDB } from "../db.js";
 import { apiOrigin } from "../origins.js";
 import { createFactoryRateLimiter, type FactoryRateLimiter } from "./relay-routes.js";
@@ -67,6 +70,8 @@ export function createFactoryEmployeeAvatarRoutes(deps: {
   platformSecret: string;
   /** Public origin of avatar URLs (`factoryAvatarPublicOrigin`). */
   publicOrigin: string;
+  /** Account-deletion configuration (`ACCOUNT_DELETION_SECRET`); defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
   limiter?: FactoryRateLimiter;
   now?: () => Date;
   log?: (message: string) => void;
@@ -109,7 +114,9 @@ export function createFactoryEmployeeAvatarRoutes(deps: {
     const token = randomBytes(32).toString("base64url");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     await deps.db.ready;
-    const saved = await deps.db.transaction(async (trx) => {
+    const saved = await withAccountDeletionOwnerLock(deps.db, caller.ownerId, async (trx, admission) => {
+      // Erasure holds the same lock while it deletes the owner's avatars; nothing new is admitted after it starts.
+      if (!admission.newWorkAllowed) return "deleting" as const;
       // Serializes one owner's avatars so the per-owner cap holds under concurrent uploads.
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`factory-avatars:${caller.ownerId}`}, 0))`.execute(trx.executor);
       const db = avatars(trx);
@@ -118,7 +125,7 @@ export function createFactoryEmployeeAvatarRoutes(deps: {
       if (!existing) {
         const count = await db.selectFrom("factory_employee_avatars").select(sql<string>`count(*)`.as("count"))
           .where("owner_id", "=", caller.ownerId).executeTakeFirst();
-        if (Number(count?.count ?? 0) >= FACTORY_AVATARS_PER_OWNER) return false;
+        if (Number(count?.count ?? 0) >= FACTORY_AVATARS_PER_OWNER) return "full" as const;
       }
       await db.insertInto("factory_employee_avatars").values({
         owner_id: caller.ownerId, employee_id: employee.data, token, content_type: FACTORY_AVATAR_CONTENT_TYPES[type], bytes, sha256,
@@ -126,9 +133,10 @@ export function createFactoryEmployeeAvatarRoutes(deps: {
       }).onConflict((oc) => oc.columns(["owner_id", "employee_id"]).doUpdateSet({
         token, content_type: FACTORY_AVATAR_CONTENT_TYPES[type], bytes, sha256, updated_at: now().toISOString(),
       })).execute();
-      return true;
-    });
-    if (!saved) return fail(c, "rate_limited", 429);
+      return "saved" as const;
+    }, deps.env);
+    if (saved === "deleting") return fail(c, "forbidden", 403);
+    if (saved === "full") return fail(c, "rate_limited", 429);
     c.header("Cache-Control", "no-store");
     return c.json(FactoryAvatarPutResponseSchema.parse({ url: `${prefix}${token}` }), 200);
   });

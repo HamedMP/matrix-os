@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FACTORY_AVATAR_MAX_BYTES, FactoryAvatarPutResponseSchema } from "@matrix-os/contracts/factory/client";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
+import { AccountDeletionRepository } from "../../../packages/platform/src/account-deletion/repository.js";
 import {
   createFactoryEmployeeAvatarRoutes, factoryAvatarPublicOrigin, isFactoryAvatarUrl,
 } from "../../../packages/platform/src/factory/employee-avatars.js";
@@ -106,6 +107,26 @@ describe("employee avatars", () => {
     expect((await routes.app.request(new URL(mine).pathname)).headers.get("content-type")).toBe("image/png");
     await put(BOB_MAIN, "emp_shared0001", PNG, "DELETE");
     expect((await routes.app.request(new URL(mine).pathname)).status).toBe(200);
+  });
+
+  // Fault detected: an upload admitted while the owner's account was being erased left a row (and a public image URL)
+  // behind after account deletion removed the owner's avatars.
+  it("refuses uploads once account deletion has started, and still allows removal", async () => {
+    const deletionSecret = "factory-deletion-secret-with-32-bytes-min";
+    routes = createFactoryEmployeeAvatarRoutes({
+      db, platformSecret: SECRET, publicOrigin: ORIGIN, env: { ACCOUNT_DELETION_SECRET: deletionSecret } as NodeJS.ProcessEnv, log: () => undefined,
+    });
+    const kept = await upload(MAIN, "emp_ada000001", PNG);
+    await new AccountDeletionRepository(db.kysely, { secret: deletionSecret, now: () => new Date() })
+      .accept({ clerkUserId: "user_owner", appleTokens: [] }, false);
+    const refused = await put(MAIN, "emp_ada000002", PNG);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: { code: "forbidden" } });
+    const replaced = await put(MAIN, "emp_ada000001", JPEG);
+    expect(replaced.status).toBe(403);
+    expect((await routes.app.request(new URL(kept).pathname)).headers.get("content-type")).toBe("image/png");
+    expect(await (await put(MAIN, "emp_ada000001", PNG, "DELETE")).json()).toEqual({ removed: true });
+    expect((await upload(BOB_MAIN, "emp_ada000002", PNG))).toMatch(/^https:/);
   });
 
   it("builds URLs on the configured public origin, else the API origin", () => {

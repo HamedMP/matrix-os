@@ -40,6 +40,17 @@ describe("durable Slack authorization metadata", () => {
     expect([...await repository.linkedActors(query)]).toEqual([]);
   });
 
+  // Fault detected: a person whose memberships came after the first 2,000 pairs (200 people across 11 organizations)
+  // showed as unlinked in Control Tower although their Slack link worked.
+  it("checks every membership of a full directory in batches instead of truncating", async () => {
+    await repository.createChallenge({ hash: "link-late", appId: "A123", teamId: "T123", slackUserId: "ULATE0001" });
+    await repository.completeLink({ hash: "link-late", actorId: "user_199", organizationId: "org_company" });
+    const organizations = [...Array.from({ length: 10 }, (_, index) => `org_${index}`), "org_company"];
+    const memberships = Array.from({ length: 200 }, (_, person) => organizations.map((organizationId) => ({ actorId: `user_${person}`, organizationId }))).flat();
+    expect(memberships.length).toBe(2_200);
+    expect([...await repository.linkedActors({ appId: "A123", memberships })]).toEqual(["user_199"]);
+  });
+
   it("uses the live default clock and caps outstanding OAuth and private challenges",async()=>{
     const live=new SlackRepository(db);await live.createOAuthState({appId:"A123",hash:"live",actorId:"user_live",organizationId:"org_company"});expect(await live.getOAuthState("live")).not.toBeNull();
     for(let index=0;index<20;index++)await repository.createOAuthState({appId:"A123",hash:`state${index}`,actorId:"user_admin",organizationId:"org_company"});

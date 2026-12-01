@@ -153,10 +153,11 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
             listOrganizationIds: async (ownerId) => (await organizations.repository.listOrganizationsForActor(ownerId)).map((row) => row.organization.organizationId),
             isCurrentMember: (input) => organizations.projection.isCurrentMember(input),
             listMembers: (organizationId, page) => organizations.repository.listMembers(organizationId, page),
+            listMemberships: (input) => organizations.repository.listActiveMembershipsAmong(input),
             ownerEmail: (ownerId) => actorDirectory.ownerEmail(ownerId),
-          })
+          }, { log: (message) => log(`[factory-linked-accounts] ${message}`) })
         : async (ownerId) => [{ actorId: ownerId, displayName: null, email: await actorDirectory.ownerEmail(ownerId), organizationIds: [] }],
-      // Each person's organizations are the owner's checked current organizations they were listed in.
+      // Each person's organizations are the owner's checked current organizations they are an active member of.
       slackLinked: slackConfig && slackRepository && organizations
         ? async ({ people }) => slackRepository.linkedActors({
             appId: slackConfig.appId,

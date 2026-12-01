@@ -108,7 +108,9 @@ export function registerPlatformFactory(app: Hono<any>, deps: PlatformFactoryDep
     const accessRoutes = createFactoryAccessRoutes({ db: deps.db, platformSecret: config.relay.platformSecret, access });
     cleanups.push(() => accessRoutes.limiter.clear());
     app.route("/", accessRoutes.app);
-    const avatarRoutes = createFactoryEmployeeAvatarRoutes({ db: deps.db, platformSecret: config.relay.platformSecret, publicOrigin: avatarOrigin, log });
+    const avatarRoutes = createFactoryEmployeeAvatarRoutes({
+      db: deps.db, platformSecret: config.relay.platformSecret, publicOrigin: avatarOrigin, env: deps.env, log,
+    });
     cleanups.push(() => avatarRoutes.limiter.clear());
     app.route("/", avatarRoutes.app);
   } else {
