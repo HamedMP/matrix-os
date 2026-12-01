@@ -42,7 +42,7 @@ export async function slackSummarySourceFooter(
 export async function slackReviewPublicationReady(db: QueryExecutorProvider, ownerId: string, chatId: string, requestId: string): Promise<boolean> {
   if (!requestId.startsWith("req_slack_summary_")) return true;
   const { rows: [job] } = await sql<{ id: string; expected: number | null }>`
-    SELECT id, (to_jsonb(job)->'review_patch'->'batchPlan'->>'count')::int AS expected
+    SELECT id, (to_jsonb(job)->'review_batch_plan'->'batchPlan'->>'count')::int AS expected
     FROM slack_mention_summary_jobs job WHERE owner_id=${ownerId} AND chat_id=${chatId} AND request_id=${requestId}
     AND expires_at>now() AND state IN ('processing','accepted','completed') FOR SHARE`.execute(db);
   if (!job) return false;

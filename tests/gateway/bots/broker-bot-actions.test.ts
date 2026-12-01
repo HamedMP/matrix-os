@@ -9,7 +9,7 @@ import type { FundedAdmissionQueue } from "../../../packages/gateway/src/funded-
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { createBotSessionsRepository } from "../../../packages/gateway/src/bots/repositories/sessions.js";
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
-import { BotRuntimeRegistry, type BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
+import { BotRuntimeRegistry, BotRuntimeRegistryError, type BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import { BOT, NOW, OWNER, createBotStateDatabase, insertChat } from "./bot-state-support.js";
 
 const RUNTIME = `runtime_${"e".repeat(32)}`;
@@ -193,6 +193,19 @@ describe("bot broker actions", () => {
       .resolves.toMatchObject({ ok: true, result: { revision: 1 } });
     await expect(actions.handleFrame(frame({ action: "bot.session.save", session: { baseRevision: 0, messages } })))
       .resolves.toMatchObject({ ok: false, code: "stale_generation" });
+  });
+
+  it("registers a batched review only with an exact readonly plan digest", () => {
+    const registry = new BotRuntimeRegistry();
+    const review = { ...binding, readonlyReviewBatched: true as const, capabilities: [],
+      route: { ...binding.route, maxOutputTokens: 2048 } };
+    expect(() => registry.bind(review)).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlySummary: true })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlyReviewDigest: "a".repeat(64) })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    const bound = { ...review, readonlySummary: true as const, readonlyReviewDigest: "a".repeat(64) };
+    registry.bind(bound);
+    expect(registry.lookupRun(bound)).toEqual(bound);
+    registry.shutdown();
   });
 
   it("loads and saves only the admitted batched review and blocks ordinary transcript events", async () => {

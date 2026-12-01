@@ -55,6 +55,7 @@ interface Job {
   policy: unknown; sources: unknown;
   routed: ColumnType<RoutedJob["routed"], undefined, never>;
   review_patch: ColumnType<RoutedJob["review_patch"], undefined, never>;
+  review_batch_plan: ColumnType<NonNullable<RoutedJob["review_batch_plan"]> | null, undefined, never>;
 }
 interface Database extends OwnerBotDatabase {
   slack_mention_summary_jobs: Job;
@@ -69,8 +70,8 @@ function access(envelope: SlackThreadContextEnvelope, policy?: SlackRule): Summa
 type SavedJob = import("kysely").Selectable<Job>;
 function source(row: SavedJob) { return SlackThreadContextEnvelopeSchema.parse(typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope); }
 function reviewReferenceDigest(row: SavedJob) {
-  if (row.routed?.kind !== "review" || !row.review_patch) return undefined;
-  return row.review_patch.batchPlan?.digest ?? digest(routedReference(row));
+  if (row.routed?.kind !== "review") return undefined;
+  return row.review_batch_plan?.batchPlan.digest ?? (row.review_patch ? digest(routedReference(row)) : undefined);
 }
 function submission(row: SavedJob): SummarySubmission {
   let text = row.policy ? RULE_SUMMARY_INSTRUCTION : SUMMARY_INSTRUCTION;
@@ -113,6 +114,7 @@ export async function createSlackMentionSummaries(options: {
     await sql`ALTER TABLE slack_mention_summary_jobs ADD COLUMN IF NOT EXISTS policy JSONB, ADD COLUMN IF NOT EXISTS sources JSONB NOT NULL DEFAULT '[]'::jsonb`.execute(trx);
     await sql `CREATE INDEX IF NOT EXISTS slack_summary_owner_pending ON slack_mention_summary_jobs(owner_id,state,next_at)`.execute(trx);
     await sql`ALTER TABLE slack_mention_summary_jobs ADD COLUMN IF NOT EXISTS routed JSONB, ADD COLUMN IF NOT EXISTS review_patch JSONB,
+      ADD COLUMN IF NOT EXISTS review_batch_plan JSONB,
       ADD COLUMN IF NOT EXISTS review_started_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS routed_failure TEXT`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_review_patch_batches(
       job_id TEXT NOT NULL REFERENCES slack_mention_summary_jobs(id) ON DELETE CASCADE,
@@ -161,7 +163,7 @@ export async function createSlackMentionSummaries(options: {
   }
   async function authorized(identity: SummaryIdentity) { const row = await forRun(identity); return Boolean(row && await currentJob(row)); }
   function boundReviewPlan(row: SavedJob, identity: SummaryIdentity) {
-    const plan = row.review_patch?.batchPlan;
+    const plan = row.review_batch_plan?.batchPlan;
     return identity.readonlyReviewBatched && row.routed?.kind === "review" && plan?.digest === identity.readonlyReviewDigest
       ? plan : undefined;
   }
@@ -170,7 +172,7 @@ export async function createSlackMentionSummaries(options: {
     if (!plan || !row.routed || stopping || !await options.routed?.current(row.routed, tx)) return false;
     const { rows } = await sql`SELECT 1 FROM slack_mention_summary_jobs WHERE id=${row.id}
       AND state IN ('processing','accepted') AND expires_at>${now()}
-      AND review_patch->'batchPlan'->>'digest'=${plan.digest} FOR UPDATE`.execute(tx);
+      AND review_batch_plan->'batchPlan'->>'digest'=${plan.digest} FOR UPDATE`.execute(tx);
     return rows.length === 1;
   }
   async function nextReviewBatch(tx: Kysely<Database>, jobId: string) {
@@ -218,7 +220,7 @@ export async function createSlackMentionSummaries(options: {
       return;
     try {
       if (!await currentJob(row)) throw new SummaryDenied();
-      if (row.routed?.kind === "review" && !row.review_patch) {
+      if (row.routed?.kind === "review" && !row.review_patch && !row.review_batch_plan) {
         try { await routeJobs.prepare(row); }
         catch (error) {
           console.warn("[slack-agent-review] Patch unavailable:", error instanceof Error ? error.name : "UnknownError");
@@ -226,7 +228,7 @@ export async function createSlackMentionSummaries(options: {
             ? error.reason : "eligible_patch_unavailable";
           await db.transaction().execute(async tx => {
             const failed = await sql`UPDATE slack_mention_summary_jobs SET routed_failure=${reason}
-              WHERE id=${row.id} AND lease=${row.lease} AND review_patch IS NULL RETURNING id`.execute(tx);
+              WHERE id=${row.id} AND lease=${row.lease} AND review_patch IS NULL AND review_batch_plan IS NULL RETURNING id`.execute(tx);
             if (failed.rows.length) await sql`DELETE FROM slack_review_patch_batches WHERE job_id=${row.id}`.execute(tx);
           });
           throw new SummaryDenied();
@@ -283,7 +285,7 @@ export async function createSlackMentionSummaries(options: {
         const readonlyReviewDigest = reviewReferenceDigest(row);
         if (!readonlyReviewDigest) throw new SummaryDenied();
         return { readonlySummary: true as const, readonlyReviewDigest,
-          ...(row.review_patch?.batchPlan ? { readonlyReviewBatched: true as const } : {}) };
+          ...(row.review_batch_plan ? { readonlyReviewBatched: true as const } : {}) };
       }
       return { readonlySummary: true as const };
     },
@@ -292,9 +294,9 @@ export async function createSlackMentionSummaries(options: {
       if (!row?.routed || !await currentJob(row)) return null;
       if (!identity.readonlyReviewBatched)
         return !text.trim() ? null : row.routed.kind === "summary" ? text
-          : row.review_patch?.batchPlan || !row.review_patch ? null : reviewedPatchResult(row.review_patch, text);
+          : row.review_batch_plan || !row.review_patch ? null : reviewedPatchResult(row.review_patch, text);
       const plan = boundReviewPlan(row, identity);
-      if (!plan || !row.review_patch) return null;
+      if (!plan || !row.review_batch_plan) return null;
       const lines = [`Reviewed all ${plan.fileCount} changed files in ${plan.count} batches.`];
       const availableBytes = 14_000 - Buffer.byteLength(lines[0]!);
       // Validate every receipt without reading every finding into the Gateway.
@@ -314,7 +316,7 @@ export async function createSlackMentionSummaries(options: {
       if (rows.length < plan.count) {
         lines.push(`Additional batch findings omitted from this message (${plan.count - rows.length}).`);
       }
-      lines.push(`[Reviewed pull request](${row.review_patch.url}) · \`${row.review_patch.head}\``);
+      lines.push(`[Reviewed pull request](${row.review_batch_plan.url}) · \`${row.review_batch_plan.head}\``);
       return lines.join("\n\n");
     },
     async assertAuthorized(identity: SummaryIdentity) { try {
@@ -343,7 +345,7 @@ export async function createSlackMentionSummaries(options: {
           return true;
         });
       }
-      if (batchDigest || row.review_patch?.batchPlan) return false;
+      if (batchDigest || row.review_batch_plan) return false;
       return options.db.transaction().execute(async tx=>{
         if (stopping) return false;
         if (row.routed) {

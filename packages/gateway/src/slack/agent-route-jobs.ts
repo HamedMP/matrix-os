@@ -15,11 +15,12 @@ export interface RoutedSlackDependencies {
   github?: Pick<BotIntegrationClient, "inventory" | "call">;
 }
 
-export type SavedReviewPatch = ReviewPatch & { batchPlan?: { count: number; fileCount: number; digest: string } };
+export type SavedReviewBatchPlan = Omit<ReviewPatch, "files"> & { batchPlan: { count: number; fileCount: number; digest: string } };
 export const SLACK_REVIEW_PREPARE_TIMEOUT_MS = 15 * 60_000;
 export type RoutedJob = {
   id: string; owner_id: string; bot_id: string; chat_id: string; envelope: unknown;
-  routed: SlackAgentRouteSnapshot | null; review_patch: SavedReviewPatch | null; lease: string | null
+  routed: SlackAgentRouteSnapshot | null; review_patch: ReviewPatch | null;
+  review_batch_plan?: SavedReviewBatchPlan | null; lease: string | null
 };
 
 const digest = (key: unknown[]) => createHash("sha256").update(JSON.stringify(key)).digest("hex");
@@ -142,7 +143,7 @@ export function createRoutedSlackJobs(options: {
     /** Claim once before external reads. Lease loss or a partial fetch cannot replay a read or release incomplete evidence. */
     async prepare(row: RoutedJob) {
       const route = row.routed;
-      if (route?.kind !== "review" || row.review_patch) return;
+      if (route?.kind !== "review" || row.review_patch || row.review_batch_plan) return;
       const request = route.github && (route.pilotReview
         ? parsePilotSlackReviewRequest(SlackThreadContextEnvelopeSchema.parse(row.envelope).event.text, route.github.fullName)
         : parseSlackReviewRequest(RoutedSlackEventSchema.parse(row.envelope).text, route.github.fullName));
@@ -156,7 +157,7 @@ export function createRoutedSlackJobs(options: {
         const reference = JSON.stringify(files);
         const staged = await sql`INSERT INTO slack_review_patch_batches(job_id,position,reference,reference_digest)
           SELECT id,${position},${reference},${reviewReferenceHash(reference)} FROM slack_mention_summary_jobs
-          WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_patch IS NULL
+          WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_patch IS NULL AND review_batch_plan IS NULL
           RETURNING position`.execute(db);
         if (staged.rows.length !== 1) throw new RoutedPatchUnavailable();
       });
@@ -166,10 +167,8 @@ export function createRoutedSlackJobs(options: {
       });
       const metadata = { repositoryId, url, head, base, digest: patchDigest };
       const plan = await collector.finish(metadata);
-      let savedPatch: SavedReviewPatch;
-      if (plan.patch) {
-        savedPatch = plan.patch;
-      } else {
+      let savedPlan: SavedReviewBatchPlan | null = null;
+      if (!plan.patch) {
         // Complete source verification precedes exposing any reference. Finalize
         // each staged row in order, with a manifest published only at the end.
         const manifest = createHash("sha256").update(JSON.stringify(metadata.digest));
@@ -184,18 +183,22 @@ export function createRoutedSlackJobs(options: {
           const finalized = await sql`UPDATE slack_review_patch_batches SET reference=${reference},reference_digest=${digest}
             WHERE job_id=${row.id} AND position=${position} AND reference_digest=${batch.reference_digest}
             AND EXISTS(SELECT 1 FROM slack_mention_summary_jobs WHERE id=${row.id} AND state='processing'
-              AND lease=${row.lease} AND review_patch IS NULL) RETURNING position`.execute(db);
+              AND lease=${row.lease} AND review_patch IS NULL AND review_batch_plan IS NULL) RETURNING position`.execute(db);
           if (finalized.rows.length !== 1) throw new RoutedPatchUnavailable();
           manifest.update(digest);
         }
-        savedPatch = { ...metadata, files: [], batchPlan: {
+        savedPlan = { ...metadata, batchPlan: {
           count: plan.count, fileCount: plan.fileCount, digest: manifest.digest("hex"),
         } };
       }
       const saved = await db.transaction().execute(async tx => {
         if (signal.aborted || !await routed.current(route, tx)) return false;
-        const result = await sql`UPDATE slack_mention_summary_jobs SET review_patch=${JSON.stringify(savedPatch)}::jsonb
-          WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_patch IS NULL RETURNING id`.execute(tx);
+        // An older worker must never treat a manifest as a complete legacy patch.
+        const result = await sql`UPDATE slack_mention_summary_jobs SET
+          review_patch=${plan.patch ? JSON.stringify(plan.patch) : null}::jsonb,
+          review_batch_plan=${savedPlan ? JSON.stringify(savedPlan) : null}::jsonb
+          WHERE id=${row.id} AND state='processing' AND lease=${row.lease}
+          AND review_patch IS NULL AND review_batch_plan IS NULL RETURNING id`.execute(tx);
         return result.rows.length === 1;
       });
       if (!saved) throw new RoutedPatchUnavailable();
@@ -205,7 +208,7 @@ export function createRoutedSlackJobs(options: {
 
 export function routedReference(row: RoutedJob) {
   if (row.routed?.kind === "review") {
-    if (!row.review_patch || row.review_patch.batchPlan) throw new RoutedPatchUnavailable();
+    if (!row.review_patch || row.review_batch_plan) throw new RoutedPatchUnavailable();
     return reviewPatchReference(row.review_patch);
   }
   const event = RoutedSlackEventSchema.parse(row.envelope);

@@ -201,6 +201,9 @@ it.each([
   if (!rejectSecondBatch) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
   if (!batched) expect(Buffer.byteLength(JSON.stringify(run.modelRequests[0]))).toBeGreaterThan(128 * 1024);
   if (batched) {
+    const { rows: [sourceJob] } = await sql`SELECT review_patch IS NULL AS legacy_patch_absent
+      FROM slack_mention_summary_jobs WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db);
+    expect(sourceJob).toMatchObject({ legacy_patch_absent: true });
     const receipts = (await sql`SELECT position,inference_at,result FROM slack_review_patch_batches ORDER BY position`.execute(db)).rows;
     expect(receipts).toHaveLength(references[0]!.count!);
     expect(receipts[0]).toMatchObject({ position: 0, inference_at: expect.any(Date), result: expect.stringContaining("guide.md") });
@@ -215,7 +218,7 @@ it.each([
     expect(await slackReviewPublicationReady(db, ownerId, reviewerChat, job!.request_id)).toBe(!rejectSecondBatch);
     expect(await slackReviewPublicationReady(db, ownerId, reviewerChat, "req_slack_summary_missing")).toBe(false);
   }
-  expect((await sql`SELECT inference_at, review_patch->>'digest' AS digest FROM slack_mention_summary_jobs
+  expect((await sql`SELECT inference_at, COALESCE(review_patch, review_batch_plan)->>'digest' AS digest FROM slack_mention_summary_jobs
     WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db)).rows)
     .toEqual([{ inference_at: expect.any(Date), digest }]);
   expect(await run.sessions.load({ ownerId, botId: reviewer, chatId: reviewerChat })).toMatchObject({ revision: 0, messages: [] });
