@@ -17,7 +17,7 @@ import type { DeliveryState, ReceiveMessageInput, ThreadChannelAdapter } from ".
 import type { LinearActivityClient, LinearActivityKind } from "./activity-client.js";
 import { KeyedSerializer, KeyedSerializerSaturatedError, drainQueued, type PendingLinearLink, type PendingLinearLinks } from "./links.js";
 
-export type LinearAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "updateThreadLinks">;
+export type LinearAdapterStore = Pick<FactoryRepository, "getThread" | "getRun" | "bindThreadLinearIfUnbound" | "setThreadLinearSessionIfUnset">;
 
 const BODY_LIMIT = 8 * 1024;
 const RETRY_AFTER_MS = 30_000;
@@ -64,9 +64,9 @@ export function createLinearThreadAdapter(deps: {
     const pending = await pendingFor(thread);
     if (!pending) return thread;
     // Saved first, so intake delivers new follow-ups to this thread instead of queuing them behind the replay.
-    const saved = thread.linear_organization_id ? thread : await deps.store.updateThreadLinks(thread.id, {
-      linearOrganizationId: pending.link.organizationId, linearIssueId: pending.link.issueIdentifier,
-      ...(pending.link.sessionId ? { linearSessionId: pending.link.sessionId } : {}),
+    // Guarded in the write: intake may have linked the thread (a member's newer session) since the read above.
+    const saved = thread.linear_organization_id ? thread : await deps.store.bindThreadLinearIfUnbound(thread.id, {
+      organizationId: pending.link.organizationId, issueId: pending.link.issueIdentifier, sessionId: pending.link.sessionId,
     });
     if (deps.receive) await drainQueued(deps.pending, pending.taskId, thread.id, deps.receive);
     // Dropped only once the thread holds it and every queued message was handed over: a failure leaves it for the next delivery.
@@ -87,7 +87,9 @@ export function createLinearThreadAdapter(deps: {
       body: bodyFor(message, kind),
     });
     if (!result.ok) return result.transient ? { state: "pending", code: "linear_unavailable", retryAfterMs: RETRY_AFTER_MS } : { state: "failed", code: "linear_unavailable" };
-    if (result.sessionId !== thread.linear_session_id) await deps.store.updateThreadLinks(thread.id, { linearSessionId: result.sessionId });
+    // Only a post that opened a session saves it, and only while the thread still has none: a retry replays its
+    // first attempt's session, which must never replace a session a member linked since.
+    if (!thread.linear_session_id && result.sessionId) await deps.store.setThreadLinearSessionIfUnset(thread.id, result.sessionId);
     return { state: "delivered", externalId: result.activityId };
   }
 
