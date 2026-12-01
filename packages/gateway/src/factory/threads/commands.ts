@@ -35,7 +35,7 @@ export async function applyMemberCommand(context: CommandContext, input: {
   }
   const coordinator = context.coordinator();
   if (!coordinator) throw new FactoryError("factory_unavailable", 503);
-  const result = await coordinator.applyCommand(runId, input.command, { actor: input.message.author, member: true, channel: input.channel }, input.note);
+  const result = await coordinator.applyCommand(runId, input.command, { actor: input.message.author, member: true, channel: input.channel, replyToMessageId: input.message.id }, input.note);
   return result.reply;
 }
 
