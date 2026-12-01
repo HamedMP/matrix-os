@@ -109,9 +109,7 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
     const relevant = event.type === "app_mention" || (event.type === "message" && !event.subtype);
     if (!relevant || event.bot_id || event.subtype || !event.user || event.user === installation.botUserId || !event.ts || !event.text?.trim()) return { kind: "drop" };
     if (event.type === "message" && event.text.includes(`<@${installation.botUserId}>`)) return { kind: "drop" };
-    const link = await deps.slackRepository.getLink(appId, teamId, event.user);
-    const actorId = link && link.organizationId === installation.organizationId
-      && await deps.isCurrentMember({ actorId: link.actorId, organizationId: installation.organizationId }) ? link.actorId : null;
+    const actorId = await resolveSender(appId, teamId, event.user, installation.organizationId);
     const text = truncateUtf8(event.text, FACTORY_LIMITS.messageBytes);
     return {
       kind: "forward", ownerId: channel.ownerId, installation,
@@ -123,6 +121,13 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
     };
   }
 
+  /** The Matrix member a Slack sender acts as: a linked account in this organization that is still a member, else null. */
+  async function resolveSender(appId: string, teamId: string, slackUserId: string, organizationId: string): Promise<string | null> {
+    const link = await deps.slackRepository.getLink(appId, teamId, slackUserId);
+    if (!link || link.organizationId !== organizationId) return null;
+    return await deps.isCurrentMember({ actorId: link.actorId, organizationId }) ? link.actorId : null;
+  }
+
   async function forward(decision: Extract<Decision, { kind: "forward" }>, signal: AbortSignal): Promise<boolean> {
     try {
       const payload = { ...decision.payload };
@@ -130,7 +135,8 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
         const context = await threadContext(decision.installation, decision.message.channel, payload.threadTs, payload.ts, signal);
         if (context.length > 0) payload.context = context;
         // Fetching context waited on Slack: an admin may have disabled or reassigned the channel, the app may have been
-        // revoked, or the owner may have left meanwhile. Refuse (Slack redelivers and the event is classified afresh).
+        // revoked, the owner may have left, or the sender may have disconnected Slack or left the organization meanwhile.
+        // Refuse (Slack redelivers and the event is classified afresh).
         if (!await stillAuthorized(decision)) { log("factory channel changed while fetching context"); return false; }
       }
       const parsed = FactoryRelayMessageSchema.safeParse({ ...decision.message, payload });
@@ -146,14 +152,16 @@ export function createFactorySlackIngress(deps: PlatformFactorySlackDeps & { rep
     }
   }
 
-  /** The binding, installation and owner membership `classify` relied on are all still current. */
+  /** The binding, installation, owner membership and sender identity `classify` relied on are all still current. */
   async function stillAuthorized(decision: Extract<Decision, { kind: "forward" }>): Promise<boolean> {
     const { installation, message, payload } = decision;
     const channel = await deps.repository.findEnabledChannel(installation.appId, message.teamId, message.channel);
     if (!channel || channel.ownerId !== decision.ownerId || channel.factoryId !== payload.factoryId || channel.organizationId !== payload.organizationId) return false;
     const current = await deps.slackRepository.getInstallation(installation.appId, message.teamId);
     if (!current || current.state !== "active" || current.generation !== installation.generation || current.organizationId !== channel.organizationId) return false;
-    return deps.isCurrentMember({ actorId: channel.ownerId, organizationId: channel.organizationId });
+    if (!await deps.isCurrentMember({ actorId: channel.ownerId, organizationId: channel.organizationId })) return false;
+    // The gateway grants member rights from `actorId`; a sender who unlinked or left must not keep them.
+    return await resolveSender(installation.appId, message.teamId, payload.user, current.organizationId) === payload.actorId;
   }
 
   async function threadContext(installation: SlackInstallation, channelId: string, threadTs: string, ts: string, signal: AbortSignal) {
