@@ -191,6 +191,12 @@ export const BotImageChunkSchema = z.object({
   data: z.string().min(1).max(BOT_IMAGE_CHUNK_CHARS).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 }).strict();
 
+export const BotReviewBatchResultSchema = z.strictObject({
+  index: z.number().int().nonnegative(),
+  text: canonicalBoundedText(8 * 1024, 8 * 1024),
+});
+export const BotReviewBatchAcceptedSchema = z.strictObject({ accepted: z.literal(true) });
+
 export type BotToolRequest = z.infer<typeof BotToolRequestSchema>;
 export type BotToolCapability = z.infer<typeof BotToolCapabilitySchema>;
 export type BotToolErrorCode = z.infer<typeof BotToolErrorCodeSchema>;
@@ -218,7 +224,8 @@ export const BOT_BROKER_MAX_FRAME_BYTES = BOT_SESSION_MAX_BYTES + 64 * 1024;
  * workload; the gateway binds everything else at admission.
  */
 export const BotBrokerRequestSchema = z.discriminatedUnion("action", [
-  z.object({ ...BrokerEnvelope, action: z.literal("bot.run.load") }).strict(),
+  z.object({ ...BrokerEnvelope, action: z.literal("bot.run.load"), reviewBatch: z.number().int().positive().optional() }).strict(),
+  z.object({ ...BrokerEnvelope, action: z.literal("bot.review.result"), reviewResult: BotReviewBatchResultSchema }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.input.image"), image: BotImageChunkRequestSchema }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.session.load") }).strict(),
   z.object({ ...BrokerEnvelope, action: z.literal("bot.session.save"), session: BotSessionSaveRequestSchema }).strict(),
@@ -251,3 +258,4 @@ export type BotBrokerResponse = z.infer<typeof BotBrokerResponseSchema>;
 export type BotSessionSnapshot = z.infer<typeof BotSessionSnapshotSchema>;
 export type BotImageChunkRequest = z.infer<typeof BotImageChunkRequestSchema>;
 export type BotImageChunk = z.infer<typeof BotImageChunkSchema>;
+export type BotReviewBatchResult = z.infer<typeof BotReviewBatchResultSchema>;

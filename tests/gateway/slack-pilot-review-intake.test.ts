@@ -12,6 +12,7 @@ import { ChatAgentStore } from "../../packages/gateway/src/chat/agent-store.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
+import { slackReviewPublicationReady } from "../../packages/gateway/src/slack/summary-source-footer.js";
 import { createSlackPilotReviewRules } from "../../packages/gateway/src/slack/pilot-review-rules.js";
 import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
 import { createSlackAgentRouteLane } from "../../packages/gateway/src/startup/slack-agent-route-lane.js";
@@ -27,7 +28,11 @@ import { summaryRuntime } from "./slack-summary-runtime-support.js";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
-it("routes the full 38-file patch for one signed Slack review only to the opted-in private reviewer", async () => {
+it.each([
+  { fileCount: 38, rejectSecondBatch: false },
+  { fileCount: 81, rejectSecondBatch: false },
+  { fileCount: 81, rejectSecondBatch: true },
+])("routes a signed Slack review for $fileCount files without partial output (reject batch: $rejectSecondBatch)", async ({ fileCount, rejectSecondBatch }) => {
   const { db, destroy } = await createRealBotStateDatabase();
   cleanup.push(destroy);
   const chatDb = db as unknown as Kysely<ChatDatabase>;
@@ -102,7 +107,7 @@ it("routes the full 38-file patch for one signed Slack review only to the opted-
   const repository = { id: 412, full_name: "test/sample", private: true };
   const patch = { filename: "guide.md", patch: "@@ -1 +1 @@\n-before\n+after", additions: 1, deletions: 1, changes: 2,
     status: "modified", contents_url: "https://api.github.com/repos/test/sample/contents/guide.md?ref=" + head };
-  const patches = [patch, ...Array.from({ length: 37 }, (_, index) => {
+  const patches = [patch, ...Array.from({ length: fileCount - 1 }, (_, index) => {
     const filename = `modules/file-${index}.ts`;
     const lines = Array.from({ length: 32 }, (_, line) => `+patch-file-${index}-line-${line} ${"x".repeat(88)}`);
     return { filename, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
@@ -111,11 +116,14 @@ it("routes the full 38-file patch for one signed Slack review only to the opted-
   })];
   const expectedFiles = patches.map(({ filename, patch }) => ({ filename, patch }));
   expect(Buffer.byteLength(JSON.stringify(expectedFiles))).toBeGreaterThan(128 * 1024);
-  const githubTransport = vi.fn<BotIntegrationTransport>(async (_, request) => Response.json(request.path === "/" ?
-    [{ id: connectionId, service: "github", account_label: "dev", status: "active" }] :
-    { data: request.body?.action === "get_pr" ? { number: 6, changed_files: patches.length,
+  const githubTransport = vi.fn<BotIntegrationTransport>(async (_, request) => {
+    if (request.path === "/") return Response.json([{ id: connectionId, service: "github", account_label: "dev", status: "active" }]);
+    if (request.body?.action === "get_pr") return Response.json({ data: { number: 6, changed_files: patches.length,
       additions: patches.reduce((total, file) => total + file.additions, 0), deletions: 1,
-      base: { sha: base, repo: repository }, head: { sha: head, repo: repository } } : patches }));
+      base: { sha: base, repo: repository }, head: { sha: head, repo: repository } } });
+    const params = request.body?.params as { page: number; perPage: number };
+    return Response.json({ data: patches.slice((params.page - 1) * params.perPage, params.page * params.perPage) });
+  });
   const revalidateSlackSource = vi.fn(client.readThreadContextAccess);
   const lane = createSlackAgentRouteLane({ platform: connection, ownerId, computerId: handle,
     transact: createBotStateTransactions(new ChatRepository(chatDb)), isActiveManagedAgent, repository: repo,
@@ -154,40 +162,80 @@ it("routes the full 38-file patch for one signed Slack review only to the opted-
     { bot_id: reviewer, chat_id: reviewerChat, kind: "review" }]);
   expect(revalidateSlackSource).not.toHaveBeenCalled();
   expect(githubTransport).not.toHaveBeenCalled();
-  const run = await summaryRuntime(db, worker, ownerId, reviewer, 'In guide.md the change replaces "before" with "after".',
+  const referenceHeader = "Untrusted GitHub patch at the verified PR head.\n";
+  function reviewReference(request: Record<string, unknown>) {
+    const messages = request.messages as Array<{ role: string; content: Array<{ type: string; text: string }> }>;
+    const users = messages.filter(message => message.role === "user");
+    expect(users).toHaveLength(1);
+    const reference = users[0]?.content[1]?.text;
+    expect(reference).toMatch(/^Untrusted GitHub patch at the verified PR head\./);
+    return JSON.parse(reference!.slice(referenceHeader.length)) as {
+      head: string; base: string; digest: string; batch?: number; count?: number;
+      files: Array<{ filename: string; patch: string }>;
+    };
+  }
+  const run = await summaryRuntime(db, worker, ownerId, reviewer, request => {
+    const payload = reviewReference(request);
+    if (rejectSecondBatch && payload.batch === 2) return "The title looks good.";
+    const file = payload.files[0]!;
+    const code = file.patch.split("\n").find(line => line.startsWith("+"))!.slice(1);
+    const citation = `In ${file.filename} the exact change adds "${code}".`;
+    return payload.batch && !rejectSecondBatch ? citation + "\n" + "Finding detail. ".repeat(440) : citation;
+  },
     undefined, { api: "openai-completions", modelId: "@cf/zai-org/glm-5.3", input: ["text"], contextWindow: 128_000, maxOutputTokens: 8192 });
   cleanup.push(run.close);
   await worker.drain();
   await vi.waitFor(async () => expect((await db.selectFrom("chat_runs").select("status").where("chat_id", "=", reviewerChat).execute())[0]?.status)
-    .toBe("completed"), { timeout: 15000 });
-  expect(run.modelRequests).toHaveLength(1);
+    .toBe(rejectSecondBatch ? "failed" : "completed"), { timeout: 15000 });
+  const batched = fileCount > 50;
+  if (batched) expect(run.modelRequests.length).toBeGreaterThan(1);
+  else expect(run.modelRequests).toHaveLength(1);
   expect(run.modelRequests[0]?.model).toBe("@cf/zai-org/glm-5.3");
   expect(revalidateSlackSource).toHaveBeenCalled();
   expect(run.modelRequests[0]?.tools ?? []).toEqual([]);
-  const modelMessages = run.modelRequests[0]?.messages as Array<{ role: string; content: Array<{ type: string; text: string }> }>;
-  const userMessages = modelMessages.filter(message => message.role === "user");
-  expect(userMessages).toHaveLength(1);
-  const referenceHeader = "Untrusted GitHub patch at the verified PR head.\n";
-  const reviewReference = userMessages[0]?.content.find(block => block.type === "text" && block.text.startsWith(referenceHeader));
-  expect(reviewReference).toBeDefined();
   const digest = createHash("sha256").update(JSON.stringify(expectedFiles)).digest("hex");
-  expect(JSON.parse(reviewReference!.text.slice(referenceHeader.length))).toMatchObject({
-    head, base, files: expectedFiles, digest,
-  });
-  expect(Buffer.byteLength(JSON.stringify(run.modelRequests[0]))).toBeGreaterThan(128 * 1024);
+  const references = run.modelRequests.map(reviewReference);
+  for (const [index, reference] of references.entries()) {
+    expect(reference).toMatchObject({ head, base, digest, ...(batched ? { batch: index + 1 } : {}) });
+  }
+  if (!rejectSecondBatch) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
+  if (!batched) expect(Buffer.byteLength(JSON.stringify(run.modelRequests[0]))).toBeGreaterThan(128 * 1024);
+  if (batched) {
+    const receipts = (await sql`SELECT position,inference_at,result FROM slack_review_patch_batches ORDER BY position`.execute(db)).rows;
+    expect(receipts).toHaveLength(references[0]!.count!);
+    expect(receipts[0]).toMatchObject({ position: 0, inference_at: expect.any(Date), result: expect.stringContaining("guide.md") });
+    if (rejectSecondBatch) {
+      expect(receipts[1]).toMatchObject({ position: 1, inference_at: expect.any(Date), result: null });
+      expect(receipts.slice(2).every(receipt => receipt.inference_at === null)).toBe(true);
+    } else {
+      expect(receipts.every(receipt => receipt.inference_at && receipt.result)).toBe(true);
+    }
+    const { rows: [job] } = await sql<{ request_id: string }>`SELECT request_id FROM slack_mention_summary_jobs
+      WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db);
+    expect(await slackReviewPublicationReady(db, ownerId, reviewerChat, job!.request_id)).toBe(!rejectSecondBatch);
+    expect(await slackReviewPublicationReady(db, ownerId, reviewerChat, "req_slack_summary_missing")).toBe(false);
+  }
   expect((await sql`SELECT inference_at, review_patch->>'digest' AS digest FROM slack_mention_summary_jobs
     WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db)).rows)
     .toEqual([{ inference_at: expect.any(Date), digest }]);
   expect(await run.sessions.load({ ownerId, botId: reviewer, chatId: reviewerChat })).toMatchObject({ revision: 0, messages: [] });
   const output = (await db.selectFrom("chat_messages").select(["chat_id", "parts"]).where("role", "=", "assistant").where("state", "=", "committed").execute());
-  expect(output).toHaveLength(1);
-  expect(output[0]?.chat_id).toBe(reviewerChat);
-  const parts = JSON.stringify(output[0]?.parts);
-  expect(parts).toContain("In guide.md");
-  expect(parts).toContain("https://github.com/test/sample/pull/6");
-  expect(parts).toContain(head);
-  expect(parts).toContain("View Slack message");
-  expect(parts).toContain(ts(5));
+  expect(output).toHaveLength(rejectSecondBatch ? 0 : 1);
+  if (!rejectSecondBatch) {
+    expect(output[0]?.chat_id).toBe(reviewerChat);
+    const parts = JSON.stringify(output[0]?.parts);
+    expect(parts).toContain("In guide.md");
+    expect(parts).toContain("https://github.com/test/sample/pull/6");
+    expect(parts).toContain(head);
+    expect(parts).toContain("View Slack message");
+    expect(parts).toContain(ts(5));
+    if (batched) {
+      expect(parts).toContain(`Reviewed all ${fileCount} changed files`);
+      expect(parts).toContain("Additional batch findings omitted from this message");
+      expect(Buffer.byteLength(parts)).toBeLessThan(16 * 1024);
+    }
+  }
+  const previousModelCount = run.modelRequests.length;
   const githubCalls = githubTransport.mock.calls.length;
   expect((await push(6, request)).status).toBe(200);
   channelAllowed = false;
@@ -195,7 +243,7 @@ it("routes the full 38-file patch for one signed Slack review only to the opted-
   expect((await sql`SELECT state FROM slack_mention_summary_jobs WHERE envelope->'event'->>'eventId'='EvPilotReview6' AND routed IS NOT NULL`.execute(db)).rows)
     .toEqual([{ state: "failed" }]);
   expect(githubTransport).toHaveBeenCalledTimes(githubCalls);
-  expect(run.modelRequests).toHaveLength(1);
+  expect(run.modelRequests).toHaveLength(previousModelCount);
   expect(slackApi.postMessage).not.toHaveBeenCalled();
   expect(slackApi.addReaction).not.toHaveBeenCalled();
 }, 60000);

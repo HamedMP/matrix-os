@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { SLACK_PR_REVIEW_MAX_FILES, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
+import { SLACK_PR_REVIEW_FILES_PER_PAGE, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
 import { createGithubDeveloperReviewClient } from "../../../packages/gateway/src/bots/github-developer-review.js";
 import type { GithubDeveloperCommand } from "../../../packages/gateway/src/bots/github-developer-service.js";
 import { readRoutedReviewPatch } from "../../../packages/gateway/src/slack/review-patch.js";
@@ -27,7 +27,8 @@ const listRepos = { ...getPr, action: "list_repos", params: { page: 1, per_page:
 const commandPrefix = ["api", "--method", "GET", "--hostname", "github.com"];
 const fixtureToken = "gho_owner_review_fixture";
 const tokenArgs = ["auth", "token", "--hostname", "github.com", "--user", account.login];
-const filesEndpoint = "repositories/328/pulls/6/files?page=1&per_page=" + SLACK_PR_REVIEW_MAX_FILES;
+const filesEndpoint = "repositories/328/pulls/6/files?page=1&per_page=" + SLACK_PR_REVIEW_FILES_PER_PAGE;
+const secondPageEndpoint = "repositories/328/pulls/6/files?page=2&per_page=" + SLACK_PR_REVIEW_FILES_PER_PAGE;
 
 function harness(responses: Record<string, unknown> = {}) {
   const payloads: Record<string, unknown> = {
@@ -48,7 +49,9 @@ function harness(responses: Record<string, unknown> = {}) {
     expect(args.slice(0, -1)).toEqual(commandPrefix);
     const endpoint = args.at(-1)!;
     expect(endpoint).toBeOneOf(Object.keys(payloads));
-    return { stdout: JSON.stringify(payloads[endpoint]), stderr: "" };
+    const payload = payloads[endpoint];
+    if (payload instanceof Error) throw payload;
+    return { stdout: JSON.stringify(payload), stderr: "" };
   });
   const client = createGithubDeveloperReviewClient({ homePath: "/owner/home", ownerId: "owner", repository, status, run });
   return {
@@ -115,11 +118,68 @@ it("reads all 38 files of a large same-head PR without trimming the patch", asyn
   expect(run.mock.calls.find(([, args]) => args.at(-1) === filesEndpoint)?.[2].maxBuffer).toBe(256 * 1024);
 });
 
+it("passes the next page only to the granted immutable repository under the selected credential", async () => {
+  const { client, endpoints, run } = harness({ [secondPageEndpoint]: [file] });
+  await expect(client.call("owner", {
+    ...getPr, action: "list_pr_files",
+    params: { ...getPr.params, page: 2, perPage: SLACK_PR_REVIEW_FILES_PER_PAGE },
+  })).resolves.toEqual({ data: [file] });
+  expect(endpoints()).toEqual(["user", "user", secondPageEndpoint, "user"]);
+  const pageRead = run.mock.calls.find(([, args]) => args.at(-1) === secondPageEndpoint);
+  expect(pageRead?.[2]).toMatchObject({ env: { GH_TOKEN: fixtureToken }, maxBuffer: 256 * 1024 });
+});
+
+const finerThirdPage = "repositories/328/pulls/6/files?page=3&per_page=25";
+const finerFourthPage = "repositories/328/pulls/6/files?page=4&per_page=25";
+const multiPageFiles = Array.from({ length: 76 }, (_, index) => {
+  const filename = `docs/sample-${index}.md`;
+  return { ...file, filename, contents_url: "https://api.github.com/repos/owner/review/contents/" + filename + "?ref=" + head };
+});
+const multiPagePull = { ...pull, changed_files: multiPageFiles.length, additions: multiPageFiles.length, deletions: multiPageFiles.length };
+const overflow = Object.assign(new Error("stdout maxBuffer length exceeded"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+
+function widePageHarness(secondPage: unknown, thirdPage: unknown = multiPageFiles.slice(50, 75)) {
+  const { client, endpoints } = harness({
+    "repositories/328/pulls/6": multiPagePull,
+    [filesEndpoint]: multiPageFiles.slice(0, 50), [secondPageEndpoint]: secondPage,
+    [finerThirdPage]: thirdPage, [finerFourthPage]: multiPageFiles.slice(75),
+  });
+  const run = () => readRoutedReviewPatch({
+    client, ownerId: "owner", scope: { ...repository, connectionId }, request: { pullNumber: 6, expectedHead: head },
+    current: async () => true, signal: AbortSignal.timeout(5000),
+  });
+  return { run, repositoryCalls: () => endpoints().filter(endpoint => endpoint?.startsWith("repositories/")) };
+}
+
+it("splits an explicitly oversized second Developer page without losing or reading the completed prefix again", async () => {
+  const { run, repositoryCalls } = widePageHarness(overflow);
+  await expect(run()).resolves.toMatchObject({ head, base, files: multiPageFiles.map(({ filename, patch }) => ({ filename, patch })) });
+  expect(repositoryCalls()).toEqual([
+    "repositories/328/pulls/6", filesEndpoint, secondPageEndpoint, finerThirdPage, finerFourthPage, "repositories/328/pulls/6",
+  ]);
+});
+
+it("rejects a changed head during the smaller-page retry", async () => {
+  const changedPage = multiPageFiles.slice(50, 75).map(entry => ({ ...entry, contents_url: entry.contents_url.replace(head, base) }));
+  const { run, repositoryCalls } = widePageHarness(overflow, changedPage);
+  await expect(run()).rejects.toThrow("A complete patch");
+  expect(repositoryCalls()).toEqual(["repositories/328/pulls/6", filesEndpoint, secondPageEndpoint, finerThirdPage]);
+});
+
+it.each([
+  new Error("could not reach GitHub"),
+  Object.assign(new Error("stderr maxBuffer length exceeded"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+])("does not translate an ordinary file command failure into additional page reads: %s", async error => {
+  const { run, repositoryCalls } = widePageHarness(error);
+  await expect(run()).rejects.toMatchObject({ code: "unavailable" });
+  expect(repositoryCalls()).toEqual(["repositories/328/pulls/6", filesEndpoint, secondPageEndpoint]);
+});
+
 it("rejects an oversized provider file response before returning its contents", async () => {
   const { client } = harness({ [filesEndpoint]: "x".repeat(256 * 1024) });
   await expect(client.call("owner", {
     ...getPr, action: "list_pr_files",
-    params: { ...getPr.params, page: 1, perPage: SLACK_PR_REVIEW_MAX_FILES },
+    params: { ...getPr.params, page: 1, perPage: SLACK_PR_REVIEW_FILES_PER_PAGE },
   })).rejects.toMatchObject({ code: "unavailable" });
 });
 
@@ -155,6 +215,9 @@ it("refuses wrong owners, legacy OAuth IDs, mutable scopes, and writes before an
     { ...getPr, params: { repo: repository.fullName, pullNumber: 2147483648 } },
     { ...getPr, params: { ...getPr.params, redirect: "https://example.test" } },
     { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 2, perPage: 10 } },
+    { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 0, perPage: SLACK_PR_REVIEW_FILES_PER_PAGE } },
+    { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 2.5, perPage: SLACK_PR_REVIEW_FILES_PER_PAGE } },
+    { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 61, perPage: SLACK_PR_REVIEW_FILES_PER_PAGE } },
     { ...getPr, action: "list_pr_files", params: { ...getPr.params, page: 1, perPage: 100 } },
   ]) await expect(client.call("owner", input)).rejects.toBeInstanceOf(Error);
   await expect(client.call("other", getPr)).rejects.toMatchObject({ code: "denied" });

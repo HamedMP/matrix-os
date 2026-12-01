@@ -73,6 +73,7 @@ export interface PrivateBotRunRequest {
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
   readonlySummary?: true;
   readonlyReviewDigest?: string;
+  readonlyReviewBatched?: true;
   capabilities: readonly BotToolCapability[];
   requestClass: "interactive" | "background";
   /** The fingerprint stored with the task; a drift blocks the run as `root_changed`. */
@@ -337,6 +338,7 @@ export function createPrivateBotAdmission(deps: {
           ...(input.anthropicApi ? { anthropicApi: input.anthropicApi } : {}),
           ...(input.readonlySummary ? { readonlySummary: true as const } : {}),
           ...(input.readonlyReviewDigest ? { readonlyReviewDigest: input.readonlyReviewDigest } : {}),
+          ...(input.readonlyReviewBatched ? { readonlyReviewBatched: true as const } : {}),
           capabilities: input.capabilities,
           requestClass: input.requestClass,
           ...(group ? { group } : {}),

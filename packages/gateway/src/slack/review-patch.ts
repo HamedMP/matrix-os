@@ -1,28 +1,36 @@
 import { createHash } from "node:crypto";
-import { SLACK_PR_REVIEW_MAX_FILES, SLACK_PR_REVIEW_MAX_PATCH_BYTES } from "@matrix-os/contracts";
+import {
+  GITHUB_PR_FILES_ENDPOINT_MAX_FILES, SLACK_PR_REVIEW_FILES_PER_PAGE, SLACK_PR_REVIEW_GITHUB_PAGE_BYTES, SLACK_PR_REVIEW_GITHUB_PAGE_SIZES,
+} from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { GithubReviewFilePageTooLarge } from "../bots/github-developer-review.js";
 import type { BotIntegrationClient } from "../bots/integration-client.js";
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const repository = z.object({ id: z.number().int().positive().safe(), full_name: z.string().max(256), private: z.boolean() });
 const revision = z.object({ sha, repo: repository });
-const count = z.number().int().nonnegative().max(100_000);
+const count = z.number().int().nonnegative();
 const metadata = z.object({
-  number: z.number().int().positive(), changed_files: z.number().int().min(1).max(SLACK_PR_REVIEW_MAX_FILES),
+  number: z.number().int().positive(), changed_files: z.number().int().positive(),
   additions: count, deletions: count, head: revision, base: revision
 });
 const fileSchema = z.object({
   filename: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
   status: z.enum(["modified", "added"]), additions: count, deletions: count, changes: count,
-  contents_url: z.string().max(4096), patch: z.string().min(1).max(SLACK_PR_REVIEW_MAX_PATCH_BYTES)
+  contents_url: z.string().max(4096), patch: z.string().min(1).max(SLACK_PR_REVIEW_GITHUB_PAGE_BYTES)
 });
+const filesPage = z.array(fileSchema).min(1).max(SLACK_PR_REVIEW_FILES_PER_PAGE);
 
 export type ReviewRequest = { pullNumber: number; expectedHead?: string };
 type ReviewScope = { repositoryId: string; fullName: string; connectionId: string };
+type ReviewFile = { filename: string; patch: string };
 export type ReviewPatch = Awaited<ReturnType<typeof readRoutedReviewPatch>>;
 
 export class RoutedPatchUnavailable extends Error {
-  constructor() { super("A complete patch for the approved pull request is unavailable."); this.name = "RoutedPatchUnavailable"; }
+  constructor(readonly reason?: "provider_file_coverage") {
+    super("A complete patch for the approved pull request is unavailable.");
+    this.name = "RoutedPatchUnavailable";
+  }
 }
 
 /** A review command in the other mapped channel cannot silently turn into a summary Run. */
@@ -137,8 +145,10 @@ function hasPinnedFileUrl(file: z.infer<typeof fileSchema>, fullName: string, he
 export async function readRoutedReviewPatch(input: {
   client: Pick<BotIntegrationClient, "inventory" | "call">; ownerId: string; scope: ReviewScope;
   request: ReviewRequest; current(): Promise<boolean>; signal: AbortSignal;
+  /** Stage verified files provisionally. Only a successful return establishes complete source coverage. */
+  onFile?(file: ReviewFile): Promise<void>;
 }) {
-  const { client, ownerId, scope, request, signal } = input;
+  const { client, ownerId, scope, request, signal, onFile } = input;
   const check = async () => {
     if (signal.aborted || !await input.current() || signal.aborted) throw new RoutedPatchUnavailable();
   };
@@ -146,10 +156,9 @@ export async function readRoutedReviewPatch(input: {
   const connections = (await client.inventory(ownerId, signal)).filter(c => c.service === "github" && c.connectionId === scope.connectionId);
   const account = connections[0];
   if (!account || connections.length !== 1) throw new RoutedPatchUnavailable();
-  const call = async (action: "get_pr" | "list_pr_files") => {
+  const call = async (action: "get_pr" | "list_pr_files", pagination?: { page: number; perPage: number }) => {
     await check();
-    const params = { repo: scope.fullName, pullNumber: request.pullNumber,
-      ...(action === "list_pr_files" ? { page: 1, perPage: SLACK_PR_REVIEW_MAX_FILES } : {}) };
+    const params = { repo: scope.fullName, pullNumber: request.pullNumber, ...pagination };
     return (await client.call(ownerId, {
       service: "github", action, read: true, label: account.label,
       connectionId: scope.connectionId, params
@@ -164,21 +173,57 @@ export async function readRoutedReviewPatch(input: {
     return result.data;
   };
   const before = await readMetadata();
-  const page = z.array(fileSchema).min(1).max(SLACK_PR_REVIEW_MAX_FILES).safeParse(await call("list_pr_files"));
-  if (!page.success || page.data.length !== before.changed_files || new Set(page.data.map(f => f.filename)).size !== before.changed_files
-    || !page.data.every(f => completeHunks(f) && hasPinnedFileUrl(f, scope.fullName, before.head.sha))
-    || page.data.reduce((a, f) => a + f.additions, 0) !== before.additions || page.data.reduce((a, f) => a + f.deletions, 0) !== before.deletions) {
-    throw new RoutedPatchUnavailable();
+  if (before.changed_files > GITHUB_PR_FILES_ENDPOINT_MAX_FILES) throw new RoutedPatchUnavailable("provider_file_coverage");
+  const files: ReviewFile[] = [];
+  const digest = createHash("sha256").update("[");
+  // Per-read set bounded by the upstream's documented list coverage, discarded with this request.
+  const seen = new Set<string>();
+  let additions = 0, deletions = 0;
+  let pageSizeIndex = 0;
+  while (seen.size < before.changed_files) {
+    const perPage = SLACK_PR_REVIEW_GITHUB_PAGE_SIZES[pageSizeIndex]!;
+    let response: unknown;
+    try {
+      response = await call("list_pr_files", { page: seen.size / perPage + 1, perPage });
+    } catch (error: unknown) {
+      if (!(error instanceof GithubReviewFilePageTooLarge) || pageSizeIndex === SLACK_PR_REVIEW_GITHUB_PAGE_SIZES.length - 1) throw error;
+      pageSizeIndex++;
+      continue;
+    }
+    const page = filesPage.safeParse(response);
+    const expected = Math.min(perPage, before.changed_files - seen.size);
+    if (!page.success) throw new RoutedPatchUnavailable();
+    if (page.data.length !== expected) throw new RoutedPatchUnavailable("provider_file_coverage");
+    let encodedBytes = 2; // JSON array brackets
+    for (const [index, file] of page.data.entries()) {
+      const { filename, patch } = file;
+      if (seen.has(filename) || !completeHunks(file) || !hasPinnedFileUrl(file, scope.fullName, before.head.sha)) {
+        throw new RoutedPatchUnavailable();
+      }
+      const entry = { filename, patch };
+      const encoded = JSON.stringify(entry);
+      encodedBytes += Buffer.byteLength(encoded) + (index > 0 ? 1 : 0);
+      if (encodedBytes > SLACK_PR_REVIEW_GITHUB_PAGE_BYTES) throw new RoutedPatchUnavailable();
+      if (seen.size) digest.update(",");
+      digest.update(encoded);
+      seen.add(filename);
+      additions += file.additions;
+      deletions += file.deletions;
+      if (onFile) {
+        if (signal.aborted) throw new RoutedPatchUnavailable();
+        await onFile(entry);
+      } else {
+        files.push(entry);
+      }
+    }
   }
-  const files = page.data.map(({ filename, patch }) => ({ filename, patch }));
-  const body = JSON.stringify(files);
-  if (Buffer.byteLength(body) > SLACK_PR_REVIEW_MAX_PATCH_BYTES) throw new RoutedPatchUnavailable();
+  if (additions !== before.additions || deletions !== before.deletions) throw new RoutedPatchUnavailable();
   const after = await readMetadata();
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new RoutedPatchUnavailable();
   await check();
   const url = 'https://github.com/' + scope.fullName + '/pull/' + request.pullNumber;
   return {
     repositoryId: scope.repositoryId, url, head: before.head.sha, base: before.base.sha, files,
-    digest: createHash("sha256").update(body).digest("hex")
+    digest: digest.update("]").digest("hex")
   };
 }

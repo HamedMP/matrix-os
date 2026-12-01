@@ -72,6 +72,11 @@ describe("bot worker and broker envelopes", () => {
     } }).success).toBe(false);
     const { slackReviewReference: _patch, ...ordinary } = spec;
     expect(BotRunSpecSchema.safeParse({ ...ordinary, slackThreadReference: large }).success).toBe(false);
+    const slackReviewBatch = { index: 1, count: 2 };
+    expect(BotRunSpecSchema.safeParse({ ...spec, slackReviewBatch }).success).toBe(true);
+    expect(BotWorkerCommandSchema.safeParse({ ...review, slackReviewBatch }).success).toBe(true);
+    expect(BotRunSpecSchema.safeParse({ ...ordinary, slackReviewBatch }).success).toBe(false);
+    expect(BotRunSpecSchema.safeParse({ ...spec, slackReviewBatch: { index: 2, count: 2 } }).success).toBe(false);
   });
 
   it("frames bot broker actions with the workload identity and rejects unknown actions", () => {
@@ -83,6 +88,10 @@ describe("bot worker and broker envelopes", () => {
     expect(BotBrokerRequestSchema.safeParse(session(520 * 1024)).success).toBe(false);
     expect(BotBrokerRequestSchema.safeParse({ ...envelope, action: "bot.session.load", runtimeHandle: "runtime_x" }).success).toBe(false);
     expect(BotBrokerResponseSchema.safeParse({ version: 1, requestId: envelope.requestId, ok: false, code: "postgres_down" }).success).toBe(false);
+    expect(BotBrokerRequestSchema.safeParse({ ...envelope, action: "bot.run.load", reviewBatch: 2 }).success).toBe(true);
+    expect(BotBrokerRequestSchema.safeParse({ ...envelope, action: "bot.run.load", reviewBatch: 0 }).success).toBe(false);
+    expect(BotBrokerRequestSchema.safeParse({ ...envelope, action: "bot.review.result", reviewResult: { index: 0, text: "annotated" } }).success).toBe(true);
+    expect(BotBrokerRequestSchema.safeParse({ ...envelope, action: "bot.review.result", reviewResult: { index: 0, text: "水".repeat(3000) } }).success).toBe(false);
   });
 
   it("reports outcomes with allowlisted statuses only", () => {

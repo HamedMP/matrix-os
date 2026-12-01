@@ -22,6 +22,19 @@ const binding = (overrides: Partial<BotRuntimeBinding> = {}): BotRuntimeBinding 
 });
 
 describe("bot runtime registry", () => {
+  it("registers a batched review only with an exact readonly plan digest", () => {
+    const registry = new BotRuntimeRegistry();
+    const review = binding({ readonlyReviewBatched: true, capabilities: [],
+      route: { ...binding().route, maxOutputTokens: 2048 } });
+    expect(() => registry.bind(review)).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlySummary: true })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlyReviewDigest: "a".repeat(64) })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    const bound = { ...review, readonlySummary: true as const, readonlyReviewDigest: "a".repeat(64) };
+    registry.bind(bound);
+    expect(registry.lookupRun(bound)).toEqual(bound);
+    registry.shutdown();
+  });
+
   it("refuses a settings proposal capability on a background binding", () => {
     const registry = new BotRuntimeRegistry();
     expect(() => registry.bind(binding({ requestClass: "background", capabilities: ["bot.settings.propose"] }))).toThrow(new BotRuntimeRegistryError("invalid_binding"));

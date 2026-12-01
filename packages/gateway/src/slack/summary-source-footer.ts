@@ -37,3 +37,18 @@ export async function slackSummarySourceFooter(
     ? `\n\n[View Slack message](${urls[0]})`
     : "\n\n" + urls.map((url, index) => `[Slack message ${index + 1}](${url})`).join(" · ");
 }
+
+/** Final publication fence, distinct from admission before any work is complete. */
+export async function slackReviewPublicationReady(db: QueryExecutorProvider, ownerId: string, chatId: string, requestId: string): Promise<boolean> {
+  if (!requestId.startsWith("req_slack_summary_")) return true;
+  const { rows: [job] } = await sql<{ id: string; expected: number | null }>`
+    SELECT id, (to_jsonb(job)->'review_patch'->'batchPlan'->>'count')::int AS expected
+    FROM slack_mention_summary_jobs job WHERE owner_id=${ownerId} AND chat_id=${chatId} AND request_id=${requestId}
+    AND expires_at>now() AND state IN ('processing','accepted','completed') FOR SHARE`.execute(db);
+  if (!job) return false;
+  if (job.expected === null) return true; // The existing rule fence owns non-batch authorization.
+  const { rows } = await sql`SELECT 1 FROM slack_review_patch_batches WHERE job_id=${job.id}
+    HAVING count(*)=${job.expected} AND count(result)=${job.expected}
+    AND count(inference_at)=${job.expected} AND min(position)=0 AND max(position)=${job.expected - 1}`.execute(db);
+  return rows.length === 1;
+}

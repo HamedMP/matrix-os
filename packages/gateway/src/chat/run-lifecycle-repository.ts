@@ -1,7 +1,7 @@
 import { assertBotDraftProposalAuthority } from "./activity-persistence.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { canProposeBotSettings } from "./bot-settings-authority.js";
-import { slackSummarySourceFooter } from "../slack/summary-source-footer.js";
+import { slackReviewPublicationReady, slackSummarySourceFooter } from "../slack/summary-source-footer.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
 import {
@@ -815,6 +815,10 @@ export class ChatRunLifecycleRepository {
         .forUpdate()
         .execute();
       if(pendingRows.length>0 && input.outcome==="completed")await assertPrivateRoutineRun(trx,owner,input.chatId,input.runId);
+      if (expectedState === "committed" && (pendingRows.length > 0 || output)
+        && !await slackReviewPublicationReady(trx, owner.ownerId, input.chatId, current.client_request_id)) {
+        throw new ChatConflictError(input.chatId, Number(chat.revision));
+      }
       const footer = expectedState === "committed" && (pendingRows.length > 0 || output)
         ? await slackSummarySourceFooter(trx, owner.ownerId, input.chatId, current.client_request_id)
         : undefined;

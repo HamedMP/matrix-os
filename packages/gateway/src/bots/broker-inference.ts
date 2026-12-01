@@ -80,7 +80,7 @@ const BotInferenceBodySchema = z.object({
 
 export interface BotInferenceDependencies {
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
-  consumeReadonlyInference?(binding: PiRuntimeBinding): Promise<boolean>;
+  consumeReadonlyInference?(binding: PiRuntimeBinding, reviewBatchDigest?: string): Promise<boolean>;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
   matrixAnthropic?: import("./matrix-anthropic-api.js").MatrixAnthropicAuthority;
@@ -176,7 +176,9 @@ export async function forwardBotInference(
     }
     return failure(request.requestId, "invalid_request");
   }
-  if ((binding.readonlySummary || binding.readonlyReviewDigest) && !validReadonlySummaryInference(request, binding, parsedBody)) return failure(request.requestId, "invalid_request");
+  const readonlyInference = binding.readonlySummary || binding.readonlyReviewDigest || binding.readonlyReviewBatched
+    ? validateReadonlyInference(request, binding, parsedBody) : undefined;
+  if (readonlyInference === null) return failure(request.requestId, "invalid_request");
   const imageInput = validateBotImageInferenceBody(request.body);
   if (!imageInput.valid || (imageInput.imageCount > 0 && !binding.route.input.includes("image"))) return failure(request.requestId, "invalid_request");
   const isolated = deps.isolatedChat?.targets(binding) === true;
@@ -289,7 +291,13 @@ export async function forwardBotInference(
         if (await bindingValid() !== true) return false;
         if (signal.aborted || !await stillAuthorized()) return false;
         if (isolated && (!await deps.isolatedChat!.consume(binding) || signal.aborted || !await stillAuthorized())) return false;
-        if (binding.readonlySummary && (!deps.consumeReadonlyInference || !await deps.consumeReadonlyInference(binding) || signal.aborted || !await stillAuthorized())) return false;
+        if (binding.readonlySummary) {
+          const batchDigest = readonlyInference?.reviewBatchDigest;
+          const consumed = batchDigest
+            ? await deps.consumeReadonlyInference?.(binding, batchDigest)
+            : await deps.consumeReadonlyInference?.(binding);
+          if (!consumed || signal.aborted || !await stillAuthorized()) return false;
+        }
         return !selectedInputCurrent || await selectedInputCurrent() && !signal.aborted;
       });
       if (!permitted) return "denied";
@@ -425,21 +433,28 @@ function validIsolatedInference(request: ScopeRuntimeBotInferenceRequest, bindin
 const ReadonlySummaryInferenceSchema = IsolatedInferenceSchema.extend({
  max_tokens:z.number().int().positive().max(2048).optional(),max_completion_tokens:z.number().int().positive().max(2048).optional(),
 });
-function validReadonlySummaryInference(request: ScopeRuntimeBotInferenceRequest, binding: PiRuntimeBinding, body: unknown) {
+function validateReadonlyInference(
+  request: ScopeRuntimeBotInferenceRequest,
+  binding: PiRuntimeBinding,
+  body: unknown,
+): { reviewBatchDigest?: string } | null {
   const bodyLimit = binding.readonlyReviewDigest ? SLACK_PR_REVIEW_MAX_INFERENCE_BYTES : 128 * 1024;
   if (!binding.readonlySummary || binding.group || isManagedPiBinding(binding) || binding.capabilities.length
-    || binding.route.maxOutputTokens > 2048 || Buffer.byteLength(request.body) > bodyLimit) return false;
+    || binding.route.maxOutputTokens > 2048 || Buffer.byteLength(request.body) > bodyLimit
+    || binding.readonlyReviewBatched && !binding.readonlyReviewDigest) return null;
   const parsed = ReadonlySummaryInferenceSchema.safeParse(body);
   if (!parsed.success || parsed.data.model !== binding.route.modelId
-    || parsed.data.messages.filter(message => message.role === "user").length !== 1) return false;
+    || parsed.data.messages.filter(message => message.role === "user").length !== 1) return null;
   const user = parsed.data.messages.at(-1);
-  if (user?.role !== "user") return false;
-  if (binding.readonlyReviewDigest) {
-    // Both supported serializers preserve the fixed instruction and full source as two text blocks.
-    if (!Array.isArray(user.content) || user.content.length !== 2 || user.content[0]?.text !== ROUTED_REVIEW_INSTRUCTION
-      || createHash("sha256").update(user.content[1]!.text).digest("hex") !== binding.readonlyReviewDigest) return false;
-  }
-  return binding.route.api === "anthropic-messages"
+  if (user?.role !== "user") return null;
+  const validApi = binding.route.api === "anthropic-messages"
     ? request.action === "inference.messages" && request.path === "/v1/messages?beta=true"
     : binding.route.api === "openai-completions" && request.action === "inference.chat_completions" && request.path === "/v1/chat/completions";
+  if (!validApi) return null;
+  if (!binding.readonlyReviewDigest) return {};
+  // Both serializers preserve the fixed instruction and exact source as two text blocks.
+  if (!Array.isArray(user.content) || user.content.length !== 2 || user.content[0]?.text !== ROUTED_REVIEW_INSTRUCTION) return null;
+  const digest = createHash("sha256").update(user.content[1]!.text).digest("hex");
+  if (binding.readonlyReviewBatched) return { reviewBatchDigest: digest };
+  return digest === binding.readonlyReviewDigest ? {} : null;
 }

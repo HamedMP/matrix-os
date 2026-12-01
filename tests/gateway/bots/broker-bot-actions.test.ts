@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Kysely } from "kysely";
-import type { BotRunSpec, BotToolRequest } from "@matrix-os/contracts";
+import { ROUTED_REVIEW_INSTRUCTION, type BotRunSpec, type BotToolRequest } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { admitSessionRun } from "./shared-session-run-support.js";
-import { BotBrokerActionError, createBotBrokerActions, type BotToolDispatcher } from "../../../packages/gateway/src/bots/broker-actions.js";
+import { BotBrokerActionError, createBotBrokerActions, type BotRunSource, type BotToolDispatcher } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { createBotCheckpointsRepository, type BotCheckpointsRepository } from "../../../packages/gateway/src/bots/repositories/checkpoints.js";
 import type { FundedAdmissionQueue } from "../../../packages/gateway/src/funded-ai/admission-queue.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
@@ -48,6 +48,7 @@ function setup(overrides: {
   resolveCredentials?: (registry: BotRuntimeRegistry) => unknown;
   fundedAdmission?: FundedAdmissionQueue;
   publish?: () => Promise<void>;
+  runs?: Partial<BotRunSource>;
   revalidateBinding?: () => Promise<boolean>;
   authorizeGroup?: import("../../../packages/gateway/src/bots/runtime-registry.js").GroupBotAuthorizer;
 } = {}) {
@@ -70,6 +71,7 @@ function setup(overrides: {
     runs: {
       loadRunSpec: vi.fn(async () => spec),
       readImageChunk: vi.fn(async () => ({ mimeType: "image/png" as const, totalChars: 4, data: "AAAA" })),
+      ...overrides.runs,
     },
     events,
     tools,
@@ -191,6 +193,47 @@ describe("bot broker actions", () => {
       .resolves.toMatchObject({ ok: true, result: { revision: 1 } });
     await expect(actions.handleFrame(frame({ action: "bot.session.save", session: { baseRevision: 0, messages } })))
       .resolves.toMatchObject({ ok: false, code: "stale_generation" });
+  });
+
+  it("loads and saves only the admitted batched review and blocks ordinary transcript events", async () => {
+    const originalBinding = binding;
+    const reviewResult = { index: 1, text: "File-specific result" };
+    const load = frame({ action: "bot.run.load", reviewBatch: 1 });
+    const result = frame({ action: "bot.review.result", reviewResult });
+    const loadRunSpec = vi.fn<BotRunSource["loadRunSpec"]>();
+    const saveReviewResult = vi.fn(async () => true);
+    const overrides = { runs: { loadRunSpec, saveReviewResult }, revalidateBinding: async () => true };
+    const ordinary = setup(overrides);
+    await expect(ordinary.actions.handleFrame(load)).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(ordinary.actions.handleFrame(result)).resolves.toMatchObject({ ok: false, code: "denied" });
+    expect(loadRunSpec).not.toHaveBeenCalled();
+    expect(saveReviewResult).not.toHaveBeenCalled();
+
+    binding = { ...originalBinding, route: { ...binding.route, maxOutputTokens: 2048 }, capabilities: [],
+      readonlySummary: true, readonlyReviewDigest: "b".repeat(64), readonlyReviewBatched: true };
+    const review = setup(overrides);
+    const batchSpec: BotRunSpec = {
+      ...spec, route: binding.route, capabilities: [], limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      turn: { kind: "prompt", text: ROUTED_REVIEW_INSTRUCTION },
+      slackReviewReference: "Second patch batch", slackReviewBatch: { index: 1, count: 2 },
+    };
+    loadRunSpec.mockResolvedValueOnce({ ...batchSpec, slackReviewBatch: { index: 0, count: 2 } });
+    await expect(review.actions.handleFrame(load)).resolves.toMatchObject({ ok: false, code: "denied" });
+    loadRunSpec.mockResolvedValueOnce(batchSpec);
+    await expect(review.actions.handleFrame(load)).resolves.toMatchObject({ ok: true, result: batchSpec });
+    expect(loadRunSpec).toHaveBeenLastCalledWith(binding, 1);
+    await expect(review.actions.handleFrame(result)).resolves.toMatchObject({ ok: true, result: { accepted: true } });
+    expect(saveReviewResult).toHaveBeenCalledExactlyOnceWith(binding, reviewResult);
+    await expect(review.actions.handleFrame(frame({
+      action: "bot.event", event: { seq: 0, event: { type: "assistant_delta", text: "Unsaved partial output" } },
+    }))).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(review.actions.handleFrame(frame({ action: "bot.session.load" }))).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(review.actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "denied" });
+    expect(review.events.publish).not.toHaveBeenCalled();
+    expect(review.tools.dispatch).not.toHaveBeenCalled();
+    review.registry.cancelInference(binding);
+    await expect(review.actions.handleFrame(result)).resolves.toMatchObject({ ok: false, code: "stale_generation" });
+    expect(saveReviewResult).toHaveBeenCalledOnce();
   });
 
   it("accepts events only in order, starting at 0 for each run", async () => {

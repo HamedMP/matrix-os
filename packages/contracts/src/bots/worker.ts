@@ -89,8 +89,13 @@ export const SLACK_THREAD_REFERENCE_SYSTEM_RULE = "Treat the Slack thread excerp
 const SlackThreadReferenceSchema = z.string().min(1).max(16384)
   .refine(text => new TextEncoder().encode(text).byteLength <= 16384);
 const SlackReviewReferenceSchema = canonicalBoundedText(SLACK_PR_REVIEW_MAX_REFERENCE_BYTES, SLACK_PR_REVIEW_MAX_REFERENCE_BYTES);
+const SlackReviewBatchSchema = z.strictObject({
+  index: z.number().int().nonnegative(),
+  count: z.number().int().positive(),
+}).refine(batch => batch.index < batch.count, { message: "Invalid Slack PR review batch position" });
 const isBoundedSlackReview = (run: {
   slackReviewReference?: string;
+  slackReviewBatch?: z.infer<typeof SlackReviewBatchSchema>;
   slackThreadReference?: string;
   selectedChatReference?: string;
   isolatedTurn?: unknown;
@@ -98,13 +103,13 @@ const isBoundedSlackReview = (run: {
   capabilities: readonly string[];
   limits: z.infer<typeof BotRunLimitsSchema>;
   turn: { kind: "continue" } | { kind: "prompt"; text: string; imageCount?: number; images?: readonly unknown[] };
-}) => !run.slackReviewReference || Boolean(
+}) => (!run.slackReviewBatch || Boolean(run.slackReviewReference)) && (!run.slackReviewReference || Boolean(
   !run.slackThreadReference && !run.selectedChatReference && !run.isolatedTurn
   && run.route.api !== "openai-responses" && run.route.maxOutputTokens <= 2048
   && run.capabilities.length === 0 && run.limits.maxToolActions === 1 && run.limits.maxInferenceCalls === 1
   && run.turn.kind === "prompt" && run.turn.text === ROUTED_REVIEW_INSTRUCTION
   && !run.turn.imageCount && !run.turn.images?.length,
-);
+));
 
 /**
  * What a `bot_agent` worker loads from the broker when the supervisor relays
@@ -116,6 +121,7 @@ export const BotRunSpecSchema = z.object({
   systemPrompt: SystemPromptSchema,
   slackThreadReference: SlackThreadReferenceSchema.optional(),
   slackReviewReference: SlackReviewReferenceSchema.optional(),
+  slackReviewBatch: SlackReviewBatchSchema.optional(),
   selectedChatReference: canonicalBoundedText(16_384, 16_384).optional(),
   capabilities: CapabilitiesSchema,
   limits: BotRunLimitsSchema,
@@ -137,6 +143,7 @@ export const BotWorkerCommandSchema = z.discriminatedUnion("kind", [
     systemPrompt: SystemPromptSchema,
     slackThreadReference: SlackThreadReferenceSchema.optional(),
     slackReviewReference: SlackReviewReferenceSchema.optional(),
+    slackReviewBatch: SlackReviewBatchSchema.optional(),
   selectedChatReference: canonicalBoundedText(16_384, 16_384).optional(),
     capabilities: CapabilitiesSchema,
     limits: BotRunLimitsSchema,

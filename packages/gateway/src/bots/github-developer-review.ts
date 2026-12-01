@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { SLACK_PR_REVIEW_MAX_FILES } from "@matrix-os/contracts";
+import {
+  GITHUB_PR_FILES_ENDPOINT_MAX_FILES, SLACK_PR_REVIEW_GITHUB_PAGE_BYTES, SLACK_PR_REVIEW_GITHUB_PAGE_SIZES,
+} from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
 import type { GithubDeveloperCommand } from "./github-developer-service.js";
@@ -9,7 +11,6 @@ import { GithubReviewRepositorySchema, isGithubDeveloperReviewConnection } from 
 
 const exec = promisify(execFile);
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
-const FILES_OUTPUT_LIMIT_BYTES = 256 * 1024;
 const TOKEN_LIMIT_BYTES = 2048;
 const REQUEST_TIMEOUT_MS = 10_000;
 const login = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/);
@@ -24,10 +25,21 @@ const pullParams = z.strictObject({
   repo: GithubReviewRepositorySchema.shape.fullName,
   pullNumber: z.number().int().min(1).max(2147483647),
 });
-const filesParams = pullParams.extend({ page: z.literal(1), perPage: z.literal(SLACK_PR_REVIEW_MAX_FILES) });
+const filesParams = pullParams.extend({
+  page: z.number().int().min(1).max(GITHUB_PR_FILES_ENDPOINT_MAX_FILES),
+  perPage: z.literal(SLACK_PR_REVIEW_GITHUB_PAGE_SIZES),
+}).refine(({ page, perPage }) => (page - 1) * perPage < GITHUB_PR_FILES_ENDPOINT_MAX_FILES);
 const repoParams = z.strictObject({ page: z.literal(1), per_page: z.literal(30) });
 
 type ReviewClient = Pick<BotIntegrationClient, "inventory" | "call">;
+
+/** Safe to retry with a finer page only when the bounded file-result stdout overflows. */
+export class GithubReviewFilePageTooLarge extends BotIntegrationError {
+  constructor() {
+    super("unavailable");
+    this.name = "GithubReviewFilePageTooLarge";
+  }
+}
 
 /** The automatic review lane uses only host GitHub Developer identity and bounded repository GETs. */
 export function createGithubDeveloperReviewClient(options: {
@@ -51,25 +63,31 @@ export function createGithubDeveloperReviewClient(options: {
     if (ownerId !== options.ownerId) throw new BotIntegrationError("denied");
   }
 
-  async function output(args: string[], signal: AbortSignal, commandEnv: NodeJS.ProcessEnv, maxBuffer: number) {
+  async function output(args: string[], signal: AbortSignal, commandEnv: NodeJS.ProcessEnv, maxBuffer: number, filePage = false) {
     try {
       signal.throwIfAborted();
       const { stdout } = await run("gh", args, {
         cwd: options.homePath, env: commandEnv, signal, maxBuffer, killSignal: "SIGKILL",
       });
       signal.throwIfAborted();
-      if (Buffer.byteLength(stdout) > maxBuffer) throw new BotIntegrationError("unavailable");
+      if (Buffer.byteLength(stdout) > maxBuffer) {
+        throw filePage ? new GithubReviewFilePageTooLarge() : new BotIntegrationError("unavailable");
+      }
       return stdout;
     } catch (error: unknown) {
       if (error instanceof BotIntegrationError) throw error;
+      if (filePage && !signal.aborted && error instanceof Error && "code" in error
+        && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && error.message.startsWith("stdout ")) {
+        throw new GithubReviewFilePageTooLarge();
+      }
       // Child process errors can include the credential command's raw stdout.
       throw new BotIntegrationError("unavailable");
     }
   }
 
-  async function read(path: string, signal: AbortSignal, commandEnv: NodeJS.ProcessEnv = env,
-    maxBuffer = OUTPUT_LIMIT_BYTES): Promise<unknown> {
-    const stdout = await output(["api", "--method", "GET", "--hostname", "github.com", path], signal, commandEnv, maxBuffer);
+  async function read(path: string, signal: AbortSignal, commandEnv: NodeJS.ProcessEnv = env, filePage = false): Promise<unknown> {
+    const maxBuffer = filePage ? SLACK_PR_REVIEW_GITHUB_PAGE_BYTES : OUTPUT_LIMIT_BYTES;
+    const stdout = await output(["api", "--method", "GET", "--hostname", "github.com", path], signal, commandEnv, maxBuffer, filePage);
     try {
       return JSON.parse(stdout);
     } catch (error: unknown) {
@@ -99,10 +117,12 @@ export function createGithubDeveloperReviewClient(options: {
     }
     const files = input.action === "list_pr_files";
     if (!files && input.action !== "get_pr") throw new BotIntegrationError("invalid");
-    const params = (files ? filesParams : pullParams).safeParse(input.params);
+    const pagination = files ? filesParams.safeParse(input.params) : undefined;
+    const params = pagination ?? pullParams.safeParse(input.params);
     if (!params.success) throw new BotIntegrationError("invalid");
     if (params.data.repo !== repository.fullName) throw new BotIntegrationError("denied");
-    return endpointRoot + "/pulls/" + params.data.pullNumber + (files ? "/files?page=1&per_page=" + SLACK_PR_REVIEW_MAX_FILES : "");
+    const path = endpointRoot + "/pulls/" + params.data.pullNumber;
+    return pagination?.success ? `${path}/files?page=${pagination.data.page}&per_page=${pagination.data.perPage}` : path;
   }
 
   return {
@@ -136,8 +156,7 @@ export function createGithubDeveloperReviewClient(options: {
       const pinned = await accountEnvironment(current.label, bounded);
       await assertAccount(pinned);
       // The file response includes metadata in addition to the validated patch text.
-      const maxBuffer = input.action === "list_pr_files" ? FILES_OUTPUT_LIMIT_BYTES : OUTPUT_LIMIT_BYTES;
-      const data = await read(path, bounded, pinned, maxBuffer);
+      const data = await read(path, bounded, pinned, input.action === "list_pr_files");
       await assertAccount();
       if (input.action !== "list_repos") return { data };
       const result = repositoryResult.safeParse(data);

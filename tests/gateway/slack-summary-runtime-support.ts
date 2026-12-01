@@ -19,7 +19,7 @@ import { createBotRecipeCatalog } from "../../packages/gateway/src/bots/recipe-c
 import { createBotBrokerActions } from "../../packages/gateway/src/bots/broker-actions.js";
 import { createSlackSummarySubmitter, type SlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
 import { runBotTurn } from "../../packages/bot-runtime/src/loop.js";
-import { runCommandFromSpec } from "../../packages/bot-runtime/src/worker.js";
+import { createBotWorker, runCommandFromSpec } from "../../packages/bot-runtime/src/worker.js";
 import { catalog } from "./chat-orchestrator-test-support.js";
 export const SUMMARY_REPLY = "摘要：同事请求检查更改。\n建议待办：\n- [ ] 检查更改。\n来源：#tech；仅本次 thread，覆盖不完整。";
 const sse = (text: string) => [
@@ -39,7 +39,8 @@ const chatCompletionsSse = (text: string, model: string) => {
   ].map(value => `data: ${JSON.stringify(value)}\n\n`).join("") + "data: [DONE]\n\n";
 };
 /** Canonical queue, Bot adapter, Pi loop and broker with a fixture model route, host and SSE response. */
-export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: SlackMentionSummaries, ownerId: string, botId: string, reply = SUMMARY_REPLY,
+export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: SlackMentionSummaries, ownerId: string, botId: string,
+  reply: string | ((request: Record<string, unknown>) => string) = SUMMARY_REPLY,
   savedDefinition?: Pick<Parameters<typeof createBotProcedureResolver>[0], "agents" | "customRecipes">,
   route: BotModelRoute = { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 8192 }) {
   const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
@@ -54,18 +55,22 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
   let tasks: ReturnType<typeof createBotTaskOrchestrator>;
   const sessions = createBotSessionsRepository(db);
   const actions = createBotBrokerActions({ db, registry, sessions, checkpoints: createBotCheckpointsRepository(db),
-    runs: { loadRunSpec: binding => tasks.runSource.loadRunSpec(binding), readImageChunk: async () => { throw new Error("No images"); } },
+    runs: { loadRunSpec: (binding, index) => tasks.runSource.loadRunSpec(binding, index),
+      saveReviewResult: (binding, result) => tasks.runSource.saveReviewResult!(binding, result),
+      readImageChunk: async () => { throw new Error("No images"); } },
     events: { publish: (binding, event) => tasks.eventSink.publish(binding, event) },
     tools: { effectClass: () => "write", dispatch: async () => { throw new Error("Unexpected tool"); } },
     inference: { homePath: "/synthetic", lifetime: lifetime.signal, revalidateBinding: async binding => {
       if (isManagedPiBinding(binding) || !await summaries.assertAuthorized(binding)) return false;
       await procedures?.revalidate(binding);
       return true;
-    }, consumeReadonlyInference: binding => summaries.consumeInference(binding),
+    }, consumeReadonlyInference: (binding, digest) => summaries.consumeInference(binding, digest),
       resolveCredentials: async () => ({ env: { ANTHROPIC_AUTH_TOKEN: "synthetic", ANTHROPIC_BASE_URL: "https://relay.invalid" } }),
       fetchImpl: async (_url, init) => {
-        modelRequests.push(JSON.parse(String(init?.body)));
-        return new Response(chatCompletions ? chatCompletionsSse(reply, route.modelId) : sse(reply),
+        const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        modelRequests.push(payload);
+        const text = typeof reply === "function" ? reply(payload) : reply;
+        return new Response(chatCompletions ? chatCompletionsSse(text, route.modelId) : sse(text),
           { headers: { "content-type": "text/event-stream" } });
       } },
   });
@@ -117,6 +122,21 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
         if (!binding.readonlySummary && ordinaryWait) {
           await ordinaryWait;
           return { ok: true, reply: { runId: input.command.runId, status: "completed", toolActions: 0, sessionRevision: 1 } };
+        }
+        if (binding.readonlyReviewBatched) {
+          const worker = createBotWorker({
+            bridgeOrigin: `http://127.0.0.1:${address.port}`,
+            brokerFor: () => ({
+              loadRun: reviewBatch => frame({ action: "bot.run.load", ...(reviewBatch === undefined ? {} : { reviewBatch }) }),
+              saveReviewResult: async reviewResult => { await frame({ action: "bot.review.result", reviewResult }); },
+              loadSession: async () => { throw new Error("A batch must not load session history"); },
+              saveSession: async () => { throw new Error("A batch must not save session history"); },
+              readImageChunk: async () => { throw new Error("A batch must not get images"); },
+              tool: async () => { throw new Error("A batch must not call tools"); },
+              event: async () => { throw new Error("A batch must not publish interim output"); },
+            }),
+          });
+          return { ok: true, reply: await worker.handle(input.command) };
         }
         const spec = await tasks.runSource.loadRunSpec(binding);
         const outcome = await runBotTurn({ command: runCommandFromSpec(input.command.runId, spec, []), bridgeOrigin: `http://127.0.0.1:${address.port}`, signal: input.signal,

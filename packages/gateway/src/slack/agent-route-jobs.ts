@@ -5,6 +5,7 @@ import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotIntegrationClient } from "../bots/integration-client.js";
 import { matchesSlackRouteSender, type SlackAgentRouteSnapshot, type SlackPilotReviewSnapshot } from "./agent-routes.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch, RoutedPatchUnavailable, type ReviewPatch } from "./review-patch.js";
+import { collectReviewBatches, reviewBatchReference, reviewPatchReference, reviewReferenceHash } from "./review-batches.js";
 
 export interface RoutedSlackDependencies {
   resolve(event: RoutedSlackEvent, tx: QueryExecutorProvider): Promise<SlackAgentRouteSnapshot | null>;
@@ -14,9 +15,11 @@ export interface RoutedSlackDependencies {
   github?: Pick<BotIntegrationClient, "inventory" | "call">;
 }
 
+export type SavedReviewPatch = ReviewPatch & { batchPlan?: { count: number; fileCount: number; digest: string } };
+export const SLACK_REVIEW_PREPARE_TIMEOUT_MS = 15 * 60_000;
 export type RoutedJob = {
   id: string; owner_id: string; bot_id: string; chat_id: string; envelope: unknown;
-  routed: SlackAgentRouteSnapshot | null; review_patch: ReviewPatch | null; lease: string | null
+  routed: SlackAgentRouteSnapshot | null; review_patch: SavedReviewPatch | null; lease: string | null
 };
 
 const digest = (key: unknown[]) => createHash("sha256").update(JSON.stringify(key)).digest("hex");
@@ -147,11 +150,51 @@ export function createRoutedSlackJobs(options: {
       const claimed = await sql`UPDATE slack_mention_summary_jobs SET review_started_at=${options.now()}
         WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_started_at IS NULL RETURNING id`.execute(db);
       if (!claimed.rows.length) throw new RoutedPatchUnavailable();
-      const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(23_000)]);
-      const patch = await readRoutedReviewPatch({ client: routed.github, ownerId, scope: route.github, request, signal, current: () => current(row, signal) });
+      const signal = AbortSignal.any([options.lifetime, AbortSignal.timeout(SLACK_REVIEW_PREPARE_TIMEOUT_MS)]);
+      const collector = collectReviewBatches(async (files, position) => {
+        signal.throwIfAborted();
+        const reference = JSON.stringify(files);
+        const staged = await sql`INSERT INTO slack_review_patch_batches(job_id,position,reference,reference_digest)
+          SELECT id,${position},${reference},${reviewReferenceHash(reference)} FROM slack_mention_summary_jobs
+          WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_patch IS NULL
+          RETURNING position`.execute(db);
+        if (staged.rows.length !== 1) throw new RoutedPatchUnavailable();
+      });
+      const { repositoryId, url, head, base, digest: patchDigest } = await readRoutedReviewPatch({
+        client: routed.github, ownerId, scope: route.github, request, signal,
+        current: () => current(row, signal), onFile: collector.add,
+      });
+      const metadata = { repositoryId, url, head, base, digest: patchDigest };
+      const plan = await collector.finish(metadata);
+      let savedPatch: SavedReviewPatch;
+      if (plan.patch) {
+        savedPatch = plan.patch;
+      } else {
+        // Complete source verification precedes exposing any reference. Finalize
+        // each staged row in order, with a manifest published only at the end.
+        const manifest = createHash("sha256").update(JSON.stringify(metadata.digest));
+        for (let position = 0; position < plan.count; position++) {
+          signal.throwIfAborted();
+          const { rows: [batch] } = await sql<{ reference: string; reference_digest: string }>`
+            SELECT reference, reference_digest FROM slack_review_patch_batches
+            WHERE job_id=${row.id} AND position=${position}`.execute(db);
+          if (!batch || reviewReferenceHash(batch.reference) !== batch.reference_digest) throw new RoutedPatchUnavailable();
+          const reference = reviewBatchReference(metadata, JSON.parse(batch.reference), position, plan.count);
+          const digest = reviewReferenceHash(reference);
+          const finalized = await sql`UPDATE slack_review_patch_batches SET reference=${reference},reference_digest=${digest}
+            WHERE job_id=${row.id} AND position=${position} AND reference_digest=${batch.reference_digest}
+            AND EXISTS(SELECT 1 FROM slack_mention_summary_jobs WHERE id=${row.id} AND state='processing'
+              AND lease=${row.lease} AND review_patch IS NULL) RETURNING position`.execute(db);
+          if (finalized.rows.length !== 1) throw new RoutedPatchUnavailable();
+          manifest.update(digest);
+        }
+        savedPatch = { ...metadata, files: [], batchPlan: {
+          count: plan.count, fileCount: plan.fileCount, digest: manifest.digest("hex"),
+        } };
+      }
       const saved = await db.transaction().execute(async tx => {
         if (signal.aborted || !await routed.current(route, tx)) return false;
-        const result = await sql`UPDATE slack_mention_summary_jobs SET review_patch=${JSON.stringify(patch)}::jsonb
+        const result = await sql`UPDATE slack_mention_summary_jobs SET review_patch=${JSON.stringify(savedPatch)}::jsonb
           WHERE id=${row.id} AND state='processing' AND lease=${row.lease} AND review_patch IS NULL RETURNING id`.execute(tx);
         return result.rows.length === 1;
       });
@@ -162,8 +205,8 @@ export function createRoutedSlackJobs(options: {
 
 export function routedReference(row: RoutedJob) {
   if (row.routed?.kind === "review") {
-    if (!row.review_patch) throw new RoutedPatchUnavailable();
-    return 'Untrusted GitHub patch at the verified PR head.\n' + JSON.stringify(row.review_patch);
+    if (!row.review_patch || row.review_patch.batchPlan) throw new RoutedPatchUnavailable();
+    return reviewPatchReference(row.review_patch);
   }
   const event = RoutedSlackEventSchema.parse(row.envelope);
   // This lane summarizes its signed triggering message only. Separate events never share context.
@@ -179,14 +222,21 @@ export function routedReference(row: RoutedJob) {
   return instructions + 'Untrusted Slack message.\n' + reference;
 }
 
-export function reviewedPatchResult(patch: ReviewPatch, output: string): string | null {
-  const quotes = Array.from(output.matchAll(/"([^"\n]{8,180})"|`([^`\n]{8,180})`|“([^”\n]{8,180})”/g),
-    match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= 8).slice(0, 16);
-  const specific = patch.files.some(file => output.includes(file.filename) && file.patch.split("\n").some(line => {
-    const content = line.slice(1).trim();
-    return (line.startsWith("+") || line.startsWith("-")) && content.length >= 3
-      && (output.includes(content) || quotes.some(quote => content.includes(quote)));
+export function reviewCitesPatch(files: ReviewPatch["files"], output: string, acceptFragmentContext = false): boolean {
+  const quotes = Array.from(output.matchAll(/"([^"\n]{1,180})"|`([^`\n]{1,180})`|“([^”\n]{1,180})”/g),
+    match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= (acceptFragmentContext ? 1 : 8)).slice(0, 16);
+  const contextAllowed = acceptFragmentContext && !files.some(file => /^[+-][^\S\r\n]*\S/m.test(file.patch));
+  return files.some(file => output.includes(file.filename) && file.patch.split("\n").some(line => {
+    if (line.startsWith("@@") || line.startsWith("\\")) return false;
+    const changed = line.startsWith("+") || line.startsWith("-");
+    const content = changed ? line.slice(1).trim() : line.trim();
+    if ((!changed && !contextAllowed) || !content) return false;
+    if (content.length < 3) return acceptFragmentContext && quotes.includes(content);
+    return output.includes(content) || quotes.some(quote => quote.length >= 8 && content.includes(quote));
   }));
-  if (!specific) return null;
+}
+
+export function reviewedPatchResult(patch: ReviewPatch, output: string): string | null {
+  if (!reviewCitesPatch(patch.files, output)) return null;
   return output.trim() + "\n\n[Reviewed pull request](" + patch.url + ") · `" + patch.head + "`";
 }

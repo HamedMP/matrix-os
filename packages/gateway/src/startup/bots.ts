@@ -609,7 +609,8 @@ export async function startBots(options: {
       ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}),
       homePath: options.homePath,
       onFundedFailure: (binding, reason) => managed.recordFundedFailure(binding, reason),
-      consumeReadonlyInference: async binding => !isManagedPiBinding(binding) && Boolean(await slackMentionSummaries?.consumeInference(binding)),
+      consumeReadonlyInference: async (binding, digest) => !isManagedPiBinding(binding)
+        && Boolean(await slackMentionSummaries?.consumeInference(binding, digest)),
       selectedInputGuard: binding => {
         if (isManagedPiBinding(binding) || !orchestrator.hasSelectedChats(binding.runId)) return undefined;
         return async () => {
