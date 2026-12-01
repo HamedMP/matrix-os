@@ -326,6 +326,13 @@ ${script}
       "cloudflare-2026-10-15-workers-eight";
     expect(verify(receipt, { promotion: true }).status).toBe(1);
   });
+  it("allows the corrected Gemma review alongside the historical bundle only at the new rate version", () => {
+    const receipt = productionFixture();
+    Object.assign(receipt.configuration.pricing, workersReview(), individualReview("GEMMA_4", "cloudflare-2026-11-30-gemma-4-26b"));
+    expect(verify(receipt, { promotion: true, exercisePromotion: true }).status).toBe(0);
+    Object.assign(receipt.configuration.pricing, individualReview("GEMMA_4", "cloudflare-2026-10-15-gemma-4-26b"));
+    expect(verify(receipt, { promotion: true, exercisePromotion: true }).status).toBe(1);
+  });
   it.each(["partial", "version", "expired", "future", "overlong"])("rejects an invalid Workers receipt review: %s", change => {
     const receipt = productionFixture();
     const pricing = receipt.configuration.pricing;

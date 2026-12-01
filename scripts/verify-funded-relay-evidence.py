@@ -37,13 +37,12 @@ CONFIG_ENV = {"projectId": "GCP_PROJECT_ID", "region": "GCP_REGION",
               "cloudflareGatewayUrl": "CLOUDFLARE_AI_GATEWAY_URL"}
 REGISTRY_ENV = "MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED"
 REGISTRY_CONFIG = "pricingRegistryEnabled"
-# Optional legacy review bindings. The historical bundle covers only its original eight models.
+# Optional legacy review bindings. The historical bundle covers only unchanged rate versions.
 BUNDLED_WORKERS_REVIEWS = {
     "DEEPSEEK_FLASH": "cloudflare-2026-10-15-deepseek-v4-flash-0731",
     "GLM_FULL": "cloudflare-2026-10-15-glm-5.3",
     "KIMI_CODE": "cloudflare-2026-10-15-kimi-k2.7-code",
     "GPT_OSS_120B": "cloudflare-2026-10-15-gpt-oss-120b",
-    "GEMMA_4": "cloudflare-2026-10-15-gemma-4-26b",
     "DEEPSEEK_PRO": "cloudflare-2026-10-15-deepseek-v4-pro-0813",
     "QWEN_38": "cloudflare-2026-10-15-qwen3.8-27b",
     "GPT_OSS_20B": "cloudflare-2026-10-15-gpt-oss-20b",
@@ -51,6 +50,7 @@ BUNDLED_WORKERS_REVIEWS = {
 OPTIONAL_WORKERS_REVIEWS = {
     "WORKERS": "cloudflare-2026-10-15-workers-eight",
     **BUNDLED_WORKERS_REVIEWS,
+    "GEMMA_4": "cloudflare-2026-11-30-gemma-4-26b",
     "DEEPSEEK_V41_FLASH": "cloudflare-2026-11-12-deepseek-v4.1-flash-1017",
 }
 REVIEW_FIELDS = ("REVIEW_VERSION", "REVIEWED_AT", "VALID_THROUGH")

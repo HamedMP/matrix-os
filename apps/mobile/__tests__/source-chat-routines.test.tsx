@@ -69,6 +69,24 @@ it("offers the same manual refresh after a failed scheduled-task read",async()=>
  expect(mockClient.get).toHaveBeenCalledTimes(2);
  await waitFor(()=>expect(screen.queryByRole("button",{name:"Refresh scheduled tasks"})).toBeNull());
 });
+it("keeps the first missing routine endpoint quiet on older Computers", async () => {
+ const missing = Object.assign(new Error("not found"), { httpStatus: 404 });
+ mockClient.get.mockRejectedValueOnce(missing);
+ render(<NativeSourceChatRoutines gatewayUrl="https://app.matrix-os.com/vm/fixture" chatId="chat_source" eligible />);
+ await act(async () => { await expect(mockClient.get.mock.results[0]?.value).rejects.toBe(missing); });
+ expect(mockClient.get).toHaveBeenCalledTimes(1);
+ expect(screen.queryByRole("alert")).toBeNull();
+ expect(screen.queryByRole("button", { name: "Refresh scheduled tasks" })).toBeNull();
+});
+it("shows the refresh control on a first 429 without bypassing the read cooldown", async () => {
+ const limited = Object.assign(new Error("rate limited"), { httpStatus: 429 });
+ mockClient.get.mockRejectedValueOnce(limited);
+ render(<NativeSourceChatRoutines gatewayUrl="https://app.matrix-os.com/vm/fixture" chatId="chat_source" eligible />);
+ const refresh = await screen.findByRole("button", { name: "Refresh scheduled tasks" });
+ await act(async () => { fireEvent.press(refresh); });
+ expect(mockClient.get).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole("alert")).toBeTruthy();
+});
 it("shows the source view's overflow notice in Native Mobile",async()=>{
  mockClient.get.mockResolvedValueOnce({...emptyView(),hasMore:true});
  render(<NativeSourceChatRoutines gatewayUrl="https://app.matrix-os.com/vm/fixture" chatId="chat_source" eligible/>);

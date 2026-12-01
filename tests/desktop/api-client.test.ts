@@ -248,6 +248,27 @@ describe("createApiClient", () => {
     await expect(client.get("/api/apps")).rejects.toMatchObject({ category: "timeout" });
   });
 
+  it.each([
+    [new TypeError("connection interrupted"), undefined, "offline"],
+    [new DOMException("timed out", "TimeoutError"), 256, "timeout"],
+  ] as const)("preserves the transport category when an accepted JSON body fails (%s)", async (error, maxBytes, category) => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start: controller => controller.enqueue(new TextEncoder().encode('{"ok":')),
+      pull: controller => controller.error(error),
+    }));
+    const client = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => "primary",
+      fetchFn: vi.fn(async () => response) });
+
+    await expect(client.get("/api/apps", { maxBytes })).rejects.toMatchObject({ category, httpStatus: undefined });
+  });
+
+  it("keeps a malformed completed JSON response classified as a server error", async () => {
+    const client = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => "primary",
+      fetchFn: vi.fn(async () => new Response('{"ok":')) });
+
+    await expect(client.get("/api/apps")).rejects.toMatchObject({ category: "server", httpStatus: undefined });
+  });
+
   it("sends JSON bodies on post/patch and parses responses", async () => {
     const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { id: "t1", title: "Fix" }));
     const client = createApiClient({

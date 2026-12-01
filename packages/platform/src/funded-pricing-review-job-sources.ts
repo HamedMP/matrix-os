@@ -256,15 +256,23 @@ async function assessWorkers(options: {
   const modelRates = modelPage && modelPageMatches(modelPage, modelId) ? workersRates(uniqueCell(modelPage, "Unit Pricing")) : null;
   const consistent = !modelRates || (catalogRates !== null && matchBaseRates(catalogRates, modelRates));
   const cached = catalogRates?.cached ?? modelRates?.cached;
+  const uncachedReview = expected.noPrefixCachingReviewedOn;
+  // An absent cache rate is usable only for a model whose uncached metering was
+  // confirmed and whose exact model page still corroborates today's base rates.
+  const cacheMatches = uncachedReview
+    ? modelRates !== null && cached === undefined && expected.cached === expected.input
+    : cached === expected.cached;
   const changed = consistent && catalogRates !== null && (!matchBaseRates(catalogRates, expected)
-    || (cached !== undefined && cached !== expected.cached));
+    || (cached !== undefined && (uncachedReview !== undefined || cached !== expected.cached)));
   const fullMatch = consistent && catalogRates !== null && matchBaseRates(catalogRates, expected)
-    && cached === expected.cached && expected.cacheWrite5m === expected.input && expected.cacheWrite1h === expected.input;
+    && cacheMatches && expected.cacheWrite5m === expected.input && expected.cacheWrite1h === expected.input;
   const kind = changed ? "changed" : fullMatch && retirementsAvailable ? "match" : "inconclusive";
+  const evidence = [catalog, modelPage, changelog];
+  if (uncachedReview) evidence.push(JSON.stringify({ modelId, noPrefixCachingReviewedOn: uncachedReview }));
   return {
     kind,
     retiredAt,
-    sourceDigest: kind !== "inconclusive" || retiredAt ? evidenceDigest(catalog, modelPage, changelog) : null,
+    sourceDigest: kind !== "inconclusive" || retiredAt ? evidenceDigest(...evidence) : null,
     sourceUrl: modelPage && modelPageUrl ? modelPageUrl : FUNDED_PRICING_SOURCE_URLS.workers,
     ...(retiredAt ? { retirementSourceUrl: FUNDED_PRICING_SOURCE_URLS.changelog } : {}),
   };
