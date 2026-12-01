@@ -33,14 +33,6 @@ export function factoryRoles(def: FactoryDefinition): Set<string> {
   return roles;
 }
 
-/** Employees (ids) whose roles a factory uses: their actors on the board count as the factory. */
-export async function factoryEmployeeIds(ctx: Pick<CoordinatorContext, "store">, def: FactoryDefinition): Promise<string[]> {
-  const roles = factoryRoles(def);
-  const employees = await ctx.store.listEmployees();
-  const pins = await ctx.store.listEmployeeRoles(employees.map((employee) => employee.id));
-  return employees.filter((employee) => pins.some((pin) => pin.employee_id === employee.id && roles.has(pin.role_id))).map((employee) => employee.id);
-}
-
 /** Whether one employee holds a role the factory uses (a direct check: the employee list is capped). */
 export async function isFactoryEmployee(ctx: Pick<CoordinatorContext, "store">, def: FactoryDefinition, employeeId: string): Promise<boolean> {
   const employee = await ctx.store.getEmployee(employeeId);
@@ -65,8 +57,6 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
     }
     return out;
   }
-
-  const employeeIdsFor = (def: FactoryDefinition) => factoryEmployeeIds(ctx, def);
 
   /** Free employees able to take the factory's first stage. */
   async function freeFirstStageEmployees(def: FactoryDefinition): Promise<number> {
@@ -161,9 +151,8 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
         if (!source) continue;
         const project = await ctx.board.resolveProject(def.project);
         if (!project) continue;
-        const employeeIds = await employeeIdsFor(def);
-        const assignees = [`factory:${factory.id}`, ...employeeIds.map((id) => `employee:${id}`)];
-        const cards = (await ctx.board.listAssignedCards(project.projectId, assignees))
+        // Employees holding the factory's roles count as the factory; the board query matches them by role, uncapped.
+        const cards = (await ctx.board.listAssignedCards(project.projectId, [`factory:${factory.id}`], [...factoryRoles(def)]))
           .filter((card) => !card.archived && CLAIMABLE.has(card.status));
         if (cards.length === 0) continue;
         let capacity = def.concurrency.maxActiveRuns - await ctx.store.countActiveRuns(factory.id);
@@ -174,10 +163,7 @@ export function createFactoryClaims(ctx: CoordinatorContext, engine: FactoryEngi
           if (await ctx.store.findActiveRunForTask(card.id)) continue;
           const pinned = parseFactoryAssignee(card.assignee);
           const result = await claimOne(card, factory, pinned?.kind === "employee" ? pinned.employeeId : null, source);
-          if (result.ok) {
-            started.push(result.run);
-            capacity -= 1;
-          }
+          if (result.ok) { started.push(result.run); capacity -= 1; }
         }
       }
       return started;
