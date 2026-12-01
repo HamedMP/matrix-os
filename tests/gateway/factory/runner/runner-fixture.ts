@@ -33,7 +33,7 @@ export const FAKE_SESSION = `matrix-w-${"0".repeat(32)}`;
 export interface RunnerFixture {
   runner: FactoryRunner;
   coordinatorEvents: Array<FactoryRelayMessageOf<"stage.event">>;
-  starts: FactoryTerminalStartInput[];
+  starts: Array<FactoryTerminalStartInput & { templateText: string }>; // the template as the tab read it (the stage then removes it)
   sent: Array<{ ref: TerminalRef; text: string }>;
   github: { calls: Array<{ method: string; url: string; body: unknown; signal: boolean }>; existingPull: { number: number; html_url: string } | null };
   remote: Awaited<ReturnType<typeof createBareRemote>>;
@@ -56,7 +56,7 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
     role: "coordinator",
     handlers: { "stage.event": async (message) => { coordinatorEvents.push(message); return { status: 202 }; } },
   }));
-  const starts: FactoryTerminalStartInput[] = [];
+  const starts: RunnerFixture["starts"] = [];
   const sent: RunnerFixture["sent"] = [];
   const liveTabs = new Map<string, { ref: TerminalRef; status: FactoryTabStatus }>();
   let agent: FakeAgent = async () => undefined;
@@ -64,7 +64,7 @@ export async function createRunnerFixture(overrides: Partial<FactoryRunnerOption
   let runner!: FactoryRunner;
   const terminal: FactoryTerminalPort = {
     async start(input) {
-      starts.push(input);
+      starts.push({ ...input, templateText: await readFile(join(remote.home, "agents", "templates", `${input.template}.md`), "utf8") });
       const ref = { workspaceId: "w_main", tabId: `t_${starts.length}` };
       const stageRunId = input.labels.factory_stage_run!;
       const tab = { ref, status: "working" as FactoryTabStatus };

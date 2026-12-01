@@ -26,10 +26,11 @@ describe("factory runner: inbox, inputs and launch", () => {
     expect(seqs).toEqual([1, 2, 3, 4]);
     // Card text reached the agent only as data in task.md, never the command, tab name or first message.
     const start = fx.starts[0]!;
-    expect(start.template).toBe("factory-engineer");
+    expect(start.template).toMatch(/^factory-engineer-[0-9a-f]{12}$/);
     expect(start.labels).toEqual({ factory_stage_run: message.stageRunId });
     expect(Buffer.byteLength(start.task)).toBeLessThan(1024);
-    const template = await readFile(join(fx.remote.home, "agents", "templates", "factory-engineer.md"), "utf8");
+    const template = start.templateText;
+    expect(await readdir(join(fx.remote.home, "agents", "templates"))).toEqual([]);
     for (const text of [start.task, start.name, start.cwd, template]) expect(text).not.toContain("rm -rf");
     expect(template).not.toContain("--dangerously-skip-permissions");
     const stageDir = join(fx.remote.home, start.cwd, ".matrix", "factory", message.stageRunId);
@@ -73,8 +74,7 @@ describe("factory runner: inbox, inputs and launch", () => {
     });
     await fx.dispatch(dispatchMessage({ stageRunId: "stg_implement002" }));
     await fx.runner.idle();
-    const template = await readFile(join(fx.remote.home, "agents", "templates", "factory-engineer.md"), "utf8");
-    expect(template).toContain("--dangerously-skip-permissions");
+    expect(fx.starts.at(-1)!.templateText).toContain("--dangerously-skip-permissions");
   });
   it("refuses a harness that has not passed the spike", async () => {
     await fx.restart({ supportedHarnesses: [] });
