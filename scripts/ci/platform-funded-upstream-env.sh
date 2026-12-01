@@ -27,16 +27,6 @@ case "$enabled" in
     ;;
 esac
 
-bedrock_default="${AI_FUNDED_BEDROCK_DEFAULT_ENABLED:-false}"
-case "$bedrock_default" in
-  true|false) ;;
-  *) echo "AI_FUNDED_BEDROCK_DEFAULT_ENABLED must be true or false." >&2; exit 1 ;;
-esac
-if [[ "$bedrock_default" == "true" && "$enabled" != "true" ]]; then
-  echo "The Bedrock default requires enabled funded upstream configuration." >&2
-  exit 1
-fi
-
 if [[ "$enabled" == "false" ]]; then
   if [[ "$mode" == "env-bindings" ]]; then
     printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=false'
@@ -44,7 +34,6 @@ if [[ "$enabled" == "false" ]]; then
     if ! jq -e '
       [.spec.containers[0].env[]?] as $env
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["false"])
-      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_DEFAULT_ENABLED")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH")] | length == 0)
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")] | length == 0)
@@ -75,21 +64,23 @@ canonical_bedrock_models="$(jq -ce '
   exit 1
 }
 
-if ! node -e '
+valid_through="${AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH:-}"
+if [[ -n "$valid_through" ]] && ! node -e '
   const value = process.argv[1];
   const parsed = Date.parse(value);
   const now = Date.now();
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
-    || !Number.isFinite(parsed) || parsed <= now || parsed - now > 30 * 24 * 60 * 60 * 1000) process.exit(1);
-' "${AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH:-}"; then
-  echo "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH must be a future UTC instant within 30 days." >&2
+    || !Number.isFinite(parsed) || new Date(parsed).toISOString() !== value || parsed - now > 30 * 24 * 60 * 60 * 1000) process.exit(1);
+' "$valid_through"; then
+  echo "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH must be a UTC instant no more than 30 days ahead." >&2
   exit 1
 fi
 
 if [[ "$mode" == "env-bindings" ]]; then
-  printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=true|AI_FUNDED_BEDROCK_MODEL_IDS=%s|AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=%s' \
-    "$canonical_bedrock_models" "$AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH"
-  if [[ "$bedrock_default" == "true" ]]; then printf '|AI_FUNDED_BEDROCK_DEFAULT_ENABLED=true'; fi
+  printf '|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=true|AI_FUNDED_BEDROCK_MODEL_IDS=%s' "$canonical_bedrock_models"
+  if [[ -n "$valid_through" ]]; then
+    printf '|AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=%s' "$valid_through"
+  fi
   exit 0
 fi
 
@@ -102,20 +93,17 @@ if [[ "$mode" == "verify-revision" ]]; then
   selection_secret="ai-funded-upstream-selection-secret${suffix}"
   if ! jq -e \
     --arg models "$canonical_bedrock_models" \
-    --arg bedrock_default "$bedrock_default" \
-    --arg valid_through "$AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH" \
+    --arg valid_through "$valid_through" \
     --arg owner_secret "$owner_secret" \
     --arg selection_secret "$selection_secret" \
     --arg flag_secret "$posthog_flag_secret" \
     --arg project_secret "$posthog_project_secret" '
       [.spec.containers[0].env[]?] as $env
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["true"])
-      and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_DEFAULT_ENABLED") | .value]
-             == (if $bedrock_default == "true" then ["true"] else [] end))
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS") | .value] == [$models])
-      and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH") | .value] == [$valid_through])
+      and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH") | .value] == (if $valid_through == "" then [] else [$valid_through] end))
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS")
-             | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($owner_secret + ":latest")])
+             | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == (if $valid_through == "" then [] else [($owner_secret + ":latest")] end))
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_SELECTION_SECRET")
              | "\(.valueFrom.secretKeyRef.name):\(.valueFrom.secretKeyRef.key)"] == [($selection_secret + ":latest")])
       and ([$env[] | select(.name == "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY")
@@ -129,8 +117,10 @@ if [[ "$mode" == "verify-revision" ]]; then
   exit 0
 fi
 
-printf ',AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS=ai-funded-upstream-preference-owner-ids%s:latest,AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret%s:latest' \
-  "$suffix" "$suffix"
+if [[ -n "$valid_through" ]]; then
+  printf ',AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS=ai-funded-upstream-preference-owner-ids%s:latest' "$suffix"
+fi
+printf ',AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret%s:latest' "$suffix"
 if [[ "$target" == "preview" ]]; then
   printf ',POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=%s:latest,POSTHOG_PROJECT_TOKEN=%s:latest' \
     "$posthog_flag_secret" "$posthog_project_secret"

@@ -52,6 +52,19 @@ export async function migrateAiFunded(db: PlatformMigrationExecutor): Promise<vo
     )
   `.execute(db);
   await sql`
+    ALTER TABLE ai_funded_global_policy ADD COLUMN IF NOT EXISTS default_upstream
+      TEXT NOT NULL DEFAULT 'cloudflare' CHECK (default_upstream IN ('cloudflare', 'aws_bedrock'))
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS ai_funded_global_upstream_audit (
+      revision INTEGER PRIMARY KEY CHECK (revision > 0),
+      previous_upstream TEXT NOT NULL CHECK (previous_upstream IN ('cloudflare', 'aws_bedrock')),
+      selected_upstream TEXT NOT NULL CHECK (selected_upstream IN ('cloudflare', 'aws_bedrock')),
+      created_at TEXT NOT NULL,
+      CHECK (previous_upstream <> selected_upstream)
+    )
+  `.execute(db);
+  await sql`
     INSERT INTO ai_funded_global_policy (policy_id, enabled, allowed_model_ids, revision, updated_at)
     VALUES ('default', FALSE, '[]', 0, '1970-01-01T00:00:00.000Z')
     ON CONFLICT (policy_id) DO NOTHING

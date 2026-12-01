@@ -33,20 +33,23 @@ request and ordinary output budget inside its reviewed 128K provider window.
   ledger. AWS budgets and quotas are defense-in-depth controls only.
 - A bounded, owner-scoped `cloudflare | aws_bedrock` preference is available
   only to the four immutable owner IDs in the operator-managed developer
-  cohort. The expiring cohort configuration, exact Bedrock model list, current
-  price review, and authenticated readiness result are all required before the
-  platform can resolve Bedrock. Missing, invalid, stale, unauthorized, or
-  unhealthy state resolves to Cloudflare.
-- `AI_FUNDED_BEDROCK_DEFAULT_ENABLED` allows Platform to default eligible
-  customers to qualified Bedrock models for Matrix-funded requests. The
-  `funded-ai-bedrock-upstream` owner rollout flag, expiring configuration,
-  exact model allowlists, and authenticated route readiness still apply.
+  cohort. Its expiring configuration gates developer overrides. Missing,
+  invalid, stale, unauthorized, or unhealthy Bedrock route state resolves to
+  Cloudflare before dispatch.
+- The global funded policy in PostgreSQL stores the default upstream and
+  allowed models. Existing installations migrate with `cloudflare` as the
+  default. Operators change the provider and allowed models together with an
+  expected revision, and provider changes are audited in that transaction.
+  The `funded-ai-bedrock-upstream` PostHog flag gates rollout by owner.
+  Platform still requires exact model authorization, current reviewed pricing,
+  and authenticated route readiness. Signed inherited Bedrock selections are
+  bound to the global policy revision used at route selection.
   The developer cohort can override the default through its existing selector.
   Other customers receive the effective model catalog without preference data.
   A runtime must negotiate Bedrock routing evidence before advertising those
   models under the customer default. If no qualifying Bedrock route is ready,
   current Cloudflare policy and readiness determine availability. When
-  operators publish the global model policy, its configured `bedrock/` models
+  operators publish the global model policy, its allowed `bedrock/` models
   are added to ordinary paid customer runtime policies. New paid runtimes
   inherit the same list. Explicitly restricted models and the separate free
   tier model rule stay under their existing model policies.

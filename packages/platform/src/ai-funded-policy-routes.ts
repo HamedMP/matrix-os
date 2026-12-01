@@ -602,12 +602,22 @@ export function createAiFundedOperatorRoutes(options: {
       },
     });
 
+  const globalPolicyQuery = z.object({ includeDefaultUpstream: z.literal("1").optional() }).strict();
+  const globalPolicyResponse = (
+    { defaultUpstream, ...policy }: Awaited<ReturnType<AiFundedPolicyRepository["getGlobalPolicy"]>>,
+    includeDefaultUpstream: boolean,
+  ) => FundedAiOperatorGlobalPolicyResponseSchema.parse({
+    contractVersion: 1,
+    policy: { ...policy, ...(includeDefaultUpstream ? { defaultUpstream } : {}) },
+  });
+
   app.get("/global-policy", async (c) => {
-    const query = EmptyQuerySchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams));
-    if (!query.success) return c.json(safeError("invalid_request"), 400);
+    const params = new URL(c.req.url).searchParams;
+    const query = globalPolicyQuery.safeParse(Object.fromEntries(params));
+    if (params.size > 1 || !query.success) return c.json(safeError("invalid_request"), 400);
     try {
       const policy = await options.repository.getGlobalPolicy();
-      return c.json(FundedAiOperatorGlobalPolicyResponseSchema.parse({ contractVersion: 1, policy }), 200);
+      return c.json(globalPolicyResponse(policy, Boolean(query.data.includeDefaultUpstream)), 200);
     } catch (error) {
       return policyErrorResponse(c, error);
     }
@@ -632,12 +642,13 @@ export function createAiFundedOperatorRoutes(options: {
   });
 
   app.put("/global-policy", bodyLimit({ maxSize: RELAY_BODY_LIMIT }), async (c) => {
-    const query = EmptyQuerySchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams));
+    const params = new URL(c.req.url).searchParams;
+    const query = globalPolicyQuery.safeParse(Object.fromEntries(params));
     const request = FundedAiOperatorGlobalPolicyUpdateRequestSchema.safeParse(await readStrictJson(c));
-    if (!query.success || !request.success) return c.json(safeError("invalid_request"), 400);
+    if (params.size > 1 || !query.success || !request.success) return c.json(safeError("invalid_request"), 400);
     try {
       const policy = await options.repository.updateGlobalPolicy(request.data);
-      return c.json(FundedAiOperatorGlobalPolicyResponseSchema.parse({ contractVersion: 1, policy }), 200);
+      return c.json(globalPolicyResponse(policy, Boolean(query.data.includeDefaultUpstream || request.data.defaultUpstream)), 200);
     } catch (error) {
       return policyErrorResponse(c, error);
     }

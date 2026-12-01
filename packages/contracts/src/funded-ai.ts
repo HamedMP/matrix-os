@@ -229,12 +229,14 @@ export const FundedAiGlobalPolicySchema = z.object({
   revision: RevisionSchema,
   allowedModelIds: UniqueModelIdsSchema,
   updatedAt: IsoTimestampSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyUpdateRequestSchema = z.object({
   expectedRevision: RevisionSchema.max(Number.MAX_SAFE_INTEGER - 1),
   enabled: z.boolean(),
   allowedModelIds: UniqueModelIdsSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyResponseSchema = z.object({

@@ -124,8 +124,10 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       const freeFunding = free ? deps.freeFunding : undefined;
       if (free && !freeFunding) throw new AiFundedPolicyError("access_disabled");
       // A monthly allowance can lock the global policy. Take it before locking the runtime.
+      const selectedUpstream = request.upstream ?? null;
       const globalQuery = trx.executor.selectFrom("ai_funded_global_policy").selectAll().where("policy_id", "=", "default");
-      const global = await (freeFunding ? globalQuery.forUpdate() : globalQuery).executeTakeFirstOrThrow();
+      const global = await (freeFunding ? globalQuery.forUpdate()
+        : selectedUpstream === "aws_bedrock" ? globalQuery.forShare() : globalQuery).executeTakeFirstOrThrow();
       const runtime = await trx.executor.selectFrom("ai_funded_runtime_policies")
         .selectAll().where("machine_id", "=", credential.machine_id).forUpdate().executeTakeFirst();
       const restriction = await trx.executor.selectFrom("ai_funded_credit_restrictions")
@@ -146,7 +148,6 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       const allowedModelIds = intersectModels(parseModels(global.allowed_model_ids), parseModels(runtime.allowed_model_ids));
       if (!allowedModelIds.includes(request.modelId)) throw new AiFundedPolicyError("model_not_allowed");
       if (free) assertFreeModel(request.modelId);
-      const selectedUpstream = request.upstream ?? null;
       if (selectedUpstream === "aws_bedrock" && (!request.upstreamSelection || !deps.verifyUpstream
         || !await deps.verifyUpstream({ ownerId: credential.owner_id, modelId: request.modelId,
           selection: request.upstreamSelection }))) {

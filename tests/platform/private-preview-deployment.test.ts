@@ -36,7 +36,7 @@ function deploy(job: typeof production, value: string) {
     MATRIX_INTERNAL_CLERK_ORG_ID: value, DEPLOY_ENVIRONMENT: "staging",
     MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "false", MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false",
     AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
-    AI_FUNDED_BEDROCK_DEFAULT_ENABLED: "false", AI_FUNDED_BEDROCK_MODEL_IDS: "",
+    AI_FUNDED_BEDROCK_MODEL_IDS: "",
     AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "",
     MATRIX_FUNDED_AI_ADDON_CHECKOUT_ENABLED: "false", MATRIX_FUNDED_HOST_CONFIG_ENABLED: "false",
     CUSTOM_MCP_ENABLED: "false", PLATFORM_SPEECH_ENABLED: "false", WHATSAPP_ENABLED: "false",
@@ -119,7 +119,6 @@ describe("Private Preview organization deployment contract", () => {
         encoding: "utf8", timeout: 5_000, env: { PATH: process.env.PATH, ...values,
           CANDIDATE_REVISION: "synthetic-revision", MATRIX_INTERNAL_CLERK_ORG_ID: org,
           AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
-          AI_FUNDED_BEDROCK_DEFAULT_ENABLED: "false",
           GITHUB_SHA: sourceSha,
           REVISION_JSON: JSON.stringify({
             metadata: { labels: { "matrix-source-sha": sourceSha } },

@@ -55,18 +55,11 @@ describe('ordinary model updates reach existing formal customers', () => {
 
   it('aligns existing paid runtimes to the configured Bedrock default without granting other specialized models', async () => {
     const bedrock = 'bedrock/openai.gpt-oss-120b-1:0';
-    const unconfigured = 'bedrock/amazon.nova-pro-v1:0';
     const opus = 'anthropic/claude-opus-5';
-    for (const [key, value] of Object.entries({
-      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: 'true', AI_FUNDED_BEDROCK_DEFAULT_ENABLED: 'true',
-      AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS: 'user_dev1,user_dev2,user_dev3,user_dev4',
-      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: '2026-10-30T14:00:00.000Z',
-      AI_FUNDED_BEDROCK_MODEL_IDS: JSON.stringify([bedrock, opus]),
-    })) vi.stubEnv(key, value);
     await customer('alice');
     const before = await limits();
     await repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true,
-      allowedModelIds: [sonnet, flash, bedrock, unconfigured, opus] });
+      allowedModelIds: [sonnet, flash, bedrock, opus], defaultUpstream: 'aws_bedrock' });
     expect(JSON.parse((await policies())[0]!.allowed_model_ids)).toEqual([sonnet, flash, bedrock]);
     expect(await limits()).toEqual(before);
   });
@@ -114,11 +107,13 @@ describe('ordinary model updates reach existing formal customers', () => {
     expect(issued.policy.allowedModelIds).toEqual([sonnet]);
   });
 
-  it('rolls back both global and runtime writes when alignment would violate the 64-model bound', async () => {
+  it('rolls back the global provider, its audit and runtime writes when alignment would violate the 64-model bound', async () => {
     await customer('alice', Array.from({ length: 64 }, (_, n) => `custom/model-${n}`));
     const priorGlobal = await global(), before = await policies(), money = await limits();
-    await expect(repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds: ordinary })).rejects.toThrow();
+    await expect(repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds: ordinary,
+      defaultUpstream: 'aws_bedrock' })).rejects.toThrow();
     expect(await global()).toEqual(priorGlobal);
+    expect(await db.executor.selectFrom('ai_funded_global_upstream_audit').selectAll().execute()).toEqual([]);
     expect(await policies()).toEqual(before);
     expect(await limits()).toEqual(money);
   });
