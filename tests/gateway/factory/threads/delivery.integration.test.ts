@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FACTORY_LIMITS, newFactoryId, utf8Bytes, type FactoryRelayMessageOf } from "@matrix-os/contracts/factory";
 import { createRespondEventHandler } from "../../../../packages/gateway/src/factory/threads/respond-events.js";
+import { buildThreadDigest } from "../../../../packages/gateway/src/factory/threads/respond-context.js";
 import { createThreadsFixture, member, outsider, staticRespondContext, type ThreadsFixture } from "./helpers.js";
 
 type StageMessage = FactoryRelayMessageOf<"stage.message">;
@@ -80,7 +81,7 @@ describe("delivery to agents", () => {
     await send("and add a test", 2);
     expect((await fx.delivery.deliverPending(fx.threadId)).state).toBe("held");
 
-    const respond = createRespondEventHandler(fx.threads);
+    const respond = createRespondEventHandler(fx.threads, { db: fx.db });
     expect(await respond.owns(dispatch.stageRunId)).toBe(true);
     const event = (seq: number, body: FactoryRelayMessageOf<"stage.event">["event"]) => respond.handle({
       type: "stage.event", stageRunId: dispatch.stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq, at, event: body,
@@ -121,6 +122,21 @@ describe("delivery to agents", () => {
     expect((await fx.delivery.deliverPending(fx.threadId)).state).toBe("respond");
   });
 
+  // Fault detected: past 200 (and 40) messages the newest one fell outside the window, so the step settled an empty batch and the digest missed it.
+  it("settles the claimed batch and digests the newest message on a long thread", async () => {
+    fx = await createThreadsFixture();
+    await fx.store.updateStageRun(await fx.stage("running"), ["running"], { status: "finished" });
+    const append = (i: number, pending: boolean) => fx.store.appendMessage({ id: newFactoryId("msg"), threadId: fx.threadId, ...(pending ? member() : { author: "factory:f1", member: false }),
+      channel: "control_tower", sourceId: `fill:${i}`, body: pending ? "rename the flag" : `note ${i}`, agentDelivery: pending ? "pending" : null });
+    for (let i = 0; i < 200; i += 1) await append(i, false);
+    const { message } = await append(200, true);
+    expect((await buildThreadDigest(fx.store, (await fx.store.getThread(fx.threadId))!)).endsWith("rename the flag")).toBe(true);
+    await fx.delivery.deliverPending(fx.threadId);
+    const { stageRunId } = fx.relay.sent.at(-1)!.message as RespondDispatch;
+    await createRespondEventHandler(fx.threads, { db: fx.db }).handle({ type: "stage.event", stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq: 1, at, event: { kind: "finished", result: { reply: "On it.", action: "rework" } } });
+    expect([fx.coordinator.requestRework.mock.calls.length, (await fx.store.getMessage(message.id))?.agent_delivery]).toEqual([1, "handled"]);
+  });
+
   it("never applies a respond action for a batch written only by non-members", async () => {
     fx = await createThreadsFixture();
     const done = await fx.stage("running");
@@ -129,7 +145,7 @@ describe("delivery to agents", () => {
     await fx.delivery.deliverPending(fx.threadId);
     const dispatch = fx.relay.sent.at(-1)!.message as RespondDispatch;
     expect(dispatch.type).toBe("respond.dispatch");
-    const respond = createRespondEventHandler(fx.threads);
+    const respond = createRespondEventHandler(fx.threads, { db: fx.db });
     await respond.handle({
       type: "stage.event", stageRunId: dispatch.stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq: 1, at,
       event: { kind: "finished", result: { reply: "Noted.", action: "cancel" } },
@@ -167,7 +183,7 @@ describe("delivery to agents", () => {
     await fx.delivery.deliverPending(fx.threadId);
     const dispatch = fx.relay.sent.at(-1)!.message as RespondDispatch;
     fx.relay.respondWith({ status: 503 });
-    await createRespondEventHandler(fx.threads).handle({
+    await createRespondEventHandler(fx.threads, { db: fx.db }).handle({
       type: "stage.event", stageRunId: dispatch.stageRunId, runId: fx.run.id, employeeId: fx.employeeId, seq: 1, at,
       event: { kind: "failed", code: "runner_restarted", retryable: true },
     });
