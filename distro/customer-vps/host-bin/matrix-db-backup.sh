@@ -16,6 +16,14 @@ if [ "${MATRIX_FREE_UPGRADE_STAGED:-}" = true ] && [ ! -f /opt/matrix/free-upgra
   exit 0
 fi
 
+# Keep the paid backup pointer until both local restore steps have finished.
+if [ "${MATRIX_PAID_FREE_RESTORE:-}" = true ] && {
+  [ ! -f /opt/matrix/restore-complete ] ||
+    [ ! -f /var/lib/matrix/db/paid-home-restored ]
+}; then
+  exit 0
+fi
+
 snapshot_dir="/var/lib/matrix/db/snapshots"
 mkdir -p "$snapshot_dir"
 
