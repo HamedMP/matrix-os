@@ -80,7 +80,8 @@ function fakeHostd() {
 
 const FREE = { planSlug: 'matrix_free' };
 const EARLIER = '2026-10-01T00:00:00.000Z';
-const LATER = '2026-12-01T00:00:00.000Z';
+// The route evaluates paid entitlement expiry against the current clock.
+const FUTURE_ENTITLEMENT_END = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 const PRICE_ENV = { STRIPE_PRICE_MATRIX_STARTER_MONTHLY: 'price_1' };
 
 function endedPaid(): BillingEntitlement {
@@ -400,8 +401,8 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     { name: 'past due', changes: { status: 'past_due' as const } },
     { name: 'unpaid', changes: { status: 'unpaid' as const } },
     { name: 'incomplete', changes: { status: 'incomplete' as const } },
-    { name: 'canceled within its grace period', changes: { gracePeriodEndsAt: LATER } },
-    { name: 'canceled before its effective end', changes: { effectiveUntil: LATER } },
+    { name: 'canceled within its grace period', changes: { gracePeriodEndsAt: FUTURE_ENTITLEMENT_END } },
+    { name: 'canceled before its effective end', changes: { effectiveUntil: FUTURE_ENTITLEMENT_END } },
   ])('refuses a paid owner whose entitlement is $name and leaves it untouched', async ({ changes }) => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     await upsertBillingEntitlement(db, { ...endedPaid(), ...changes });
@@ -483,7 +484,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     await insertSubscriptionRow(db, { id: 'sub_extra', runtimeSlot: 'extra', status: 'past_due' });
     expect((await request(routesFor().routes, FREE)).status).toBe(409);
 
-    await db.executor.updateTable('billing_subscriptions').set({ status: 'canceled', grace_period_ends_at: LATER }).execute();
+    await db.executor.updateTable('billing_subscriptions').set({ status: 'canceled', grace_period_ends_at: FUTURE_ENTITLEMENT_END }).execute();
     expect((await request(routesFor().routes, FREE)).status).toBe(409);
 
     await db.executor.deleteFrom('billing_subscriptions').execute();
