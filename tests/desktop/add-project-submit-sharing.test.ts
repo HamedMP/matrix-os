@@ -22,7 +22,7 @@ function context(overrides: Partial<AddProjectSubmitContext> = {}): AddProjectSu
     runtimeSlot: "primary",
     getProjects: () => [existingProject],
     createProject: vi.fn(async () => null),
-    selectProject: vi.fn(async () => undefined),
+    selectProject: vi.fn(),
     loadProjects: vi.fn(async () => true),
     openTab: vi.fn(),
     isCurrent: () => true,
@@ -83,7 +83,7 @@ describe("add-project sharing handoff", () => {
       clientRequestId: "req_clone",
     });
 
-    expect(ctx.selectProject).toHaveBeenCalledExactlyOnceWith(api, project.slug);
+    expect(ctx.selectProject).toHaveBeenCalledExactlyOnceWith(project.slug);
     expect(ctx.openTab).toHaveBeenCalledExactlyOnceWith({
       kind: "project",
       projectSlug: project.slug,
