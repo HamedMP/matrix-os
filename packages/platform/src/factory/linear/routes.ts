@@ -180,7 +180,7 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
     if (!deps.forwarder.hasCapacity()) return fail(c, "rate_limited", 503);
     // The receipt and the sealed event are one row, written before Linear hears success: a crash
     // after this answer leaves the event for recovery instead of losing it behind its receipt.
-    const pending = { sealedEvent: sealLinearEvent(parsed.event, deps.config.tokenEncryptionKey), sessionId: parsed.event.payload.sessionId };
+    const pending = { sealedEvent: sealLinearEvent(parsed.event, deps.config.tokenEncryptionKey), sessionId: parsed.event.payload.sessionId, ownerId: installation.owner_id };
     if (!(await deps.repository.markEventSeen(installation.organization_id, parsed.event.eventId, pending))) return c.json({ ok: true, duplicate: true });
     if (!deps.forwarder.accept(parsed.event, installation)) {
       // Not forwarded: drop the receipt so Linear's retry is not mistaken for a duplicate.
