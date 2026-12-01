@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
@@ -20,7 +20,9 @@ interface AppRuntimeFrameProps {
 }
 
 export default function AppRuntimeFrame(props: AppRuntimeFrameProps) {
-  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, props.requestAppBridge]);
+  const hasBridge = Boolean(props.requestAppBridge);
+  // Recreating the WebView would replay its already redeemed launch URL.
+  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, hasBridge]);
   // Android does not consult onShouldStartLoadWithRequest for the first load.
   if (appRuntimeNavigation(props.url, props.url) !== "internal") {
     return <AppRuntimeUnavailable title={props.title} />;
@@ -35,18 +37,30 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
   // `undefined`, which would leave every prop typed `never` through the ref.
   const webViewRef = useRef<WebView<object>>(null);
   const brokerRef = useRef<ReturnType<typeof createMobileAppCapabilityBroker> | null>(null);
-  const bootstrap = app && requestAppBridge ? buildMobileAppBridgeScript(app, launchId) : undefined;
+  const requestRef = useRef(requestAppBridge);
+  useLayoutEffect(() => {
+    requestRef.current = requestAppBridge;
+  }, [requestAppBridge]);
+  const hasBridge = Boolean(requestAppBridge);
+  const bootstrap = app && hasBridge ? buildMobileAppBridgeScript(app, launchId) : undefined;
   useEffect(() => {
-    if (!app || !requestAppBridge) return;
+    if (!app || !hasBridge) return;
     try {
-      const broker = createMobileAppCapabilityBroker({ app, runtimeSlug, runtimeUrl: url, launchId, request: requestAppBridge,
-        reply: (script) => webViewRef.current?.injectJavaScript(script) });
+      const broker = createMobileAppCapabilityBroker({
+        app, runtimeSlug, runtimeUrl: url, launchId,
+        request: async (path, init) => {
+          const request = requestRef.current;
+          if (!request) throw new Error("App request unavailable");
+          return request(path, init);
+        },
+        reply: (script) => webViewRef.current?.injectJavaScript(script),
+      });
       brokerRef.current = broker;
       return () => { broker.dispose(); brokerRef.current = null; };
     } catch (error) {
       console.warn("[mobile] app bridge unavailable", error instanceof Error ? error.name : "UnknownError");
     }
-  }, [app, runtimeSlug, requestAppBridge, url, launchId]);
+  }, [app, runtimeSlug, hasBridge, url, launchId]);
 
   const shouldStartLoad = useCallback(
     (request: { url?: string; isTopFrame?: boolean }) => {

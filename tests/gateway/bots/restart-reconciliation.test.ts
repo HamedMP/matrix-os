@@ -1,3 +1,7 @@
+import * as workspaceSaves from "../../../packages/gateway/src/bots/tool-dispatcher.js";
+import * as googleRuntime from "../../../packages/gateway/src/startup/google-data.js";
+import { createOwnerChatHistoryRepository } from '../../../packages/gateway/src/startup/chat-history.js';
+import { createExecutionAdmissionFence } from '../../../packages/gateway/src/execution-admission-fence.js';
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +58,42 @@ const base = () => ({
 });
 
 describe("bot services at gateway start", () => {
+  it("rejects a mismatched funded owner before starting any background job", async () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    try {
+      await expect(startBots({ ...base(), runtimeOwnerId: OWNER, googlePilot: { enabled: true, ownerId: OWNER },
+        googleCopies: {} as never, host: host().host as never, executionAdmissionFence: createExecutionAdmissionFence(),
+        pendingExecutionCount: () => 0, integrations: vi.fn() as never,
+        qualifiedFundedConfig: { identity: { ownerId: 'foreign-owner' } } as never })).rejects.toThrow('Google pilot unavailable');
+      expect(intervals).not.toHaveBeenCalled();
+    } finally { intervals.mockRestore(); }
+  });
+
+  it("drains acquired background jobs when later pilot construction fails", async () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    const cleared = vi.spyOn(globalThis, 'clearInterval');
+    const factory = vi.spyOn(googleRuntime, 'createGoogleBrokerRuntime').mockRejectedValue(new Error('Synthetic unavailable'));
+    let release!: () => void;
+    const saves = vi.spyOn(workspaceSaves, 'sweepBotWorkspaceSaves').mockImplementation(() => new Promise<void>(resolve => { release = resolve; }));
+    try {
+      let settled = false;
+      const starting = startBots({ ...base(), runtimeOwnerId: OWNER, googlePilot: { enabled: true, ownerId: OWNER },
+        googleCopies: {} as never, host: host().host as never, executionAdmissionFence: createExecutionAdmissionFence(),
+        pendingExecutionCount: () => 0, integrations: vi.fn() as never });
+      const rejection = expect(starting.finally(() => { settled = true; })).rejects.toThrow();
+      await vi.waitFor(() => expect(factory).toHaveBeenCalledOnce());
+      expect(settled).toBe(false);
+      release();
+      await rejection;
+      expect(intervals.mock.results.length).toBeGreaterThan(0);
+      for (const result of intervals.mock.results) expect(cleared).toHaveBeenCalledWith(result.value);
+    } finally {
+      // Bound RED even when startup leaked its own timers.
+      for (const result of intervals.mock.results) clearInterval(result.value);
+      release?.(); saves.mockRestore(); factory.mockRestore(); intervals.mockRestore(); cleared.mockRestore();
+    }
+  });
+
   it("continues managed Chat checkpoint recovery beyond its bounded startup batch", async () => {
     let remaining = 250;
     const reconcile = vi.fn(async () => {
@@ -167,6 +207,33 @@ describe("bot services at gateway start", () => {
     expect(down.registerAuthorizer).not.toHaveBeenCalled();
     await expect(services!.botChats.directBot({ type: "personal", ownerId: OWNER }, "chat_none")).resolves.toBeNull();
     await services!.close();
+  });
+
+  it("starts exact-owner pilot purge delivery and drains actual transport before local services close", async () => {
+    const history=createOwnerChatHistoryRepository(repository.kysely,{pilot:{enabled:true,ownerId:OWNER}}); await history.bootstrap();
+    const {host:runtimeHost}=host(); let release!:(response:Response)=>void;
+    const integrations=vi.fn(async (_owner:string,request:{path:string;signal?:AbortSignal})=>{
+      expect(_owner).toBe(OWNER); expect(request.path).toBe('/gmail/processing/purge-commands');
+      return new Promise<Response>(resolve=>{release=resolve;});
+    });
+    const services=await startBots({...base(),repository:history.repository,runtimeOwnerId:OWNER,host:runtimeHost as never,
+      googlePilot:{enabled:true,ownerId:OWNER},googleCopies:history.googleCopies,
+      executionAdmissionFence:createExecutionAdmissionFence(),pendingExecutionCount:()=>0,integrations});
+    expect(services?.purgeGoogleAccount).toBeTypeOf('function');
+    await vi.waitFor(()=>expect(integrations).toHaveBeenCalledOnce());
+    let closed=false;const closing=services!.close().then(()=>{closed=true;}); await new Promise(resolve=>setTimeout(resolve,10));expect(closed).toBe(false);
+    release(Response.json({commands:[]}));await closing;expect(closed).toBe(true);
+    expect(await repository.kysely.selectFrom('chat_runs').select('id').execute()).toEqual([]);
+  });
+
+  it("refuses enabled pilot startup when required transport or bot state is unavailable", async () => {
+    const closed = await createBotStateDatabase({ migrate: false }); await closed.destroy();
+    const { host: runtimeHost } = host();
+    const options = { ...base(), runtimeOwnerId: OWNER, googlePilot: { enabled: true as const, ownerId: OWNER },
+      googleCopies: {} as never, host: runtimeHost as never, executionAdmissionFence: createExecutionAdmissionFence(),
+      pendingExecutionCount: () => 0, repository: { kysely: closed.db, withTransaction: vi.fn() } as never };
+    await expect(startBots(options)).rejects.toThrow('Google pilot unavailable');
+    await expect(startBots({ ...options, integrations: vi.fn(async () => new Response()) as never })).rejects.toThrow('Google pilot unavailable');
   });
 
   it("leaves bots unavailable, without failing the gateway, when bot state cannot be prepared", async () => {
