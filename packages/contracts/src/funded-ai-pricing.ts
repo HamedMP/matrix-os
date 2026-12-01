@@ -11,11 +11,22 @@ export const WORKERS_AI_PRICE_SNAPSHOTS = Object.freeze({
   "@cf/deepseek-ai/deepseek-v4-flash-0731": { prefix: "DEEPSEEK_FLASH", version: "cloudflare-2026-10-15-deepseek-v4-flash-0731", input: 440, output: 1320, cached: 14 },
   "@cf/zai-org/glm-5.3": { prefix: "GLM_FULL", version: "cloudflare-2026-10-15-glm-5.3", input: 1400, output: 4400, cached: 260 },
   "@cf/moonshotai/kimi-k2.7-code": { prefix: "KIMI_CODE", version: "cloudflare-2026-10-15-kimi-k2.7-code", input: 950, output: 4000, cached: 190 },
-  "@cf/openai/gpt-oss-120b": { prefix: "GPT_OSS_120B", version: "cloudflare-2026-10-15-gpt-oss-120b", input: 350, output: 750, cached: 350 },
-  "@cf/google/gemma-4-26b-a4b-it": { prefix: "GEMMA_4", version: "cloudflare-2026-10-15-gemma-4-26b", input: 100, output: 300, cached: 50 },
+  // Cloudflare confirmed on November 30 that these three models do not support
+  // prefix caching. All input uses the ordinary rate, including any cache counters.
+  "@cf/openai/gpt-oss-120b": {
+    prefix: "GPT_OSS_120B", version: "cloudflare-2026-10-15-gpt-oss-120b",
+    input: 350, output: 750, cached: 350, noPrefixCachingReviewedOn: "2026-11-30",
+  },
+  "@cf/google/gemma-4-26b-a4b-it": {
+    prefix: "GEMMA_4", version: "cloudflare-2026-11-30-gemma-4-26b",
+    input: 100, output: 300, cached: 100, noPrefixCachingReviewedOn: "2026-11-30",
+  },
   "@cf/deepseek-ai/deepseek-v4-pro-0813": { prefix: "DEEPSEEK_PRO", version: "cloudflare-2026-10-15-deepseek-v4-pro-0813", input: 1320, output: 3960, cached: 44 },
   "@cf/qwen/qwen3.8-27b": { prefix: "QWEN_38", version: "cloudflare-2026-10-15-qwen3.8-27b", input: 450, output: 3200, cached: 50 },
-  "@cf/openai/gpt-oss-20b": { prefix: "GPT_OSS_20B", version: "cloudflare-2026-10-15-gpt-oss-20b", input: 200, output: 300, cached: 200 },
+  "@cf/openai/gpt-oss-20b": {
+    prefix: "GPT_OSS_20B", version: "cloudflare-2026-10-15-gpt-oss-20b",
+    input: 200, output: 300, cached: 200, noPrefixCachingReviewedOn: "2026-11-30",
+  },
   "@cf/deepseek-ai/deepseek-v4.1-flash-1017": { prefix: "DEEPSEEK_V41_FLASH", version: "cloudflare-2026-11-12-deepseek-v4.1-flash-1017", input: 300, output: 1200, cached: 6 },
   "@cf/thinkingmachines/inkling-2-small": { prefix: "INKLING_2_SMALL", version: "cloudflare-2026-11-25-inkling-2-small", input: 300, output: 1000, cached: 100 },
 } as const);
@@ -70,6 +81,7 @@ export const ALIBABA_QWEN_37_PLUS_PRICE = Object.freeze({
 type FundedRate = {
   version: string;
   rateExpiresAt?: string;
+  noPrefixCachingReviewedOn?: string;
   input: number;
   output: number;
   cached: number;

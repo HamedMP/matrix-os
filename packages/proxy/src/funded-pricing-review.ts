@@ -16,13 +16,13 @@ export interface FundedPricingReview {
   validThrough: string;
 }
 export type FundedPricingReviews = readonly Readonly<FundedPricingReview>[];
-// Keep the historical attestation bound to the eight explicitly reviewed routes.
+// The historical bundle still attests its unchanged rates. Gemma requires a
+// new model-specific review because its price version has changed.
 const BUNDLED_WORKERS_PRICING_MODEL_IDS = [
   "@cf/deepseek-ai/deepseek-v4-flash-0731",
   "@cf/zai-org/glm-5.3",
   "@cf/moonshotai/kimi-k2.7-code",
   "@cf/openai/gpt-oss-120b",
-  "@cf/google/gemma-4-26b-a4b-it",
   "@cf/deepseek-ai/deepseek-v4-pro-0813",
   "@cf/qwen/qwen3.8-27b",
   "@cf/openai/gpt-oss-20b",
