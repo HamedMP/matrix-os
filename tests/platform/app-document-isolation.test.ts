@@ -81,7 +81,7 @@ it('gives an app page the real origin only for a native app session without an o
       }
       expect(document.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
       expect(await worker.text()).toContain('registration.unregister()');
-      expect(worker.headers.get('service-worker-allowed')).toBe('../');
+      expect(worker.headers.get('service-worker-allowed')).toBe('/');
       const asset = await open(`${prefix}/apps/notes/assets/app.js`, { cookie });
       expect(asset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     }

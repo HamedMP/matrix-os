@@ -34,10 +34,6 @@ const RETIRE_SERVICE_WORKER = `self.addEventListener("install", () => self.skipW
 self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
 `;
 
-const PROXY_EVIDENCE_HEADERS = [
-  "forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "x-platform-user-id",
-];
-
 /**
  * Browsers put these headers on every request a page causes (Origin on every
  * POST), pages cannot remove them, and the platform forwards them unchanged.
@@ -47,25 +43,13 @@ export function isPageInitiatedRequest(c: Context): boolean {
 }
 
 /**
- * True only when a client outside any web page authenticated this request: a
- * platform-verified user, a platform-issued JWT, or the runtime credential on a
- * direct connection. An ingress may add the runtime credential to a browser's
- * request, so behind one that credential says nothing about the client.
+ * True only when a client outside any web page presented its own credential: a
+ * platform-verified user or a platform-issued JWT. The runtime credential does
+ * not count, because a self-hosted ingress adds it to every caller's request.
  */
 export function isNativeClientRequest(c: Context): boolean {
-  if (isPageInitiatedRequest(c) || !hasVerifiedRuntimeBearer(c)) return false;
-  return isInteractiveOwnerPrincipal(c, getOptionalRequestPrincipal(c))
-    || PROXY_EVIDENCE_HEADERS.every((name) => c.req.header(name) === undefined);
-}
-
-/**
- * Lets our own retirement script, and nothing else, replace a worker registered
- * for the app's whole path. Never wider: other scopes may belong to the shell.
- * Relative to the script, so it also holds below an explicit computer route.
- */
-function retirementScope(c: Context): string | null {
-  const script = /^\/apps\/[^/]+\/(.*)$/.exec(new URL(c.req.url).pathname)?.[1];
-  return script === undefined ? null : "../".repeat(script.split("/").length - 1) || "./";
+  return !isPageInitiatedRequest(c) && hasVerifiedRuntimeBearer(c)
+    && isInteractiveOwnerPrincipal(c, getOptionalRequestPrincipal(c));
 }
 
 /** A 304 would revive a stored document that may predate the sandbox decision. */
@@ -82,9 +66,10 @@ function dropCacheValidators(c: Context): void {
 function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.header("service-worker")) {
-      const scope = retirementScope(c);
       return c.body(RETIRE_SERVICE_WORKER, 200, {
-        ...(scope ? { "Service-Worker-Allowed": scope } : {}),
+        // Only this body may answer for a wider scope, because an app's older worker can have one.
+        // Sandboxed pages cannot register workers, so this cannot reach the shell's own.
+        ...(new URL(c.req.url).pathname.startsWith("/apps/") ? { "Service-Worker-Allowed": "/" } : {}),
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

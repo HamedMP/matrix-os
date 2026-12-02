@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -62,7 +63,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   let servesEarlierWorker = true;
   const ingress = createServer((req, res) => {
     if (req.headers["service-worker"] && servesEarlierWorker) {
-      res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/apps/fixture/" }).end("/* earlier worker */");
+      res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/" }).end("/* earlier worker */");
       return;
     }
     if (req.url === "/") { res.writeHead(200, { "content-type": "text/html" }).end("<body></body>"); return; }
@@ -107,23 +108,26 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     expect(await readReport(), `${path} reloaded`).toMatchObject(isolated);
   }
 
-  // A worker registered for the app's path from a deeper script retires on its next update.
+  // An earlier app worker retires on its next update, also when its scope is wider than the app.
+  // Only a trusted page can register one here: every isolated page above reports `worker: "blocked"`.
   await page.goto(`${origin}/`);
   const registerWorker = (scope: string) => page.evaluate(async (scope) => {
     try { await navigator.serviceWorker.register("/apps/fixture/assets/worker.js", { scope }); return "registered"; } catch (error) { return (error as Error).name; }
   }, scope);
-  expect(await registerWorker("/apps/fixture/")).toBe("registered");
+  expect(await registerWorker("/")).toBe("registered");
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations())[0]?.active?.state), { timeout: 10_000 }).toBe("activated");
   servesEarlierWorker = false;
   await page.evaluate(async () => { for (const worker of await navigator.serviceWorker.getRegistrations()) await worker.update(); });
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), { timeout: 10_000 }).toBe(0);
-  expect(await registerWorker("/")).toBe("SecurityError");
 
   // A session that a page creates, or a native launch URL that a page opens, never gives the real origin.
   const direct = `http://localhost:${gatewayPort}`;
   const inlinePage = (launchUrl: string) => `${direct}${launchUrl.replace("/fixture/?", "/fixture/inline.html?")}`;
   const mint = async () => {
-    const minted = await app.request("/api/apps/fixture/session-token", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
+    const minted = await app.request("/api/apps/fixture/session-token", { method: "POST", headers: {
+      authorization: `Bearer ${TOKEN}`, "x-platform-user-id": "owner",
+      "x-platform-verified": createHmac("sha256", TOKEN).update("owner").digest("hex"),
+    } });
     return ((await minted.json()) as { launchUrl: string }).launchUrl;
   };
   const pageCreated = await page.evaluate(async () => (await (await fetch("/api/apps/fixture/session-token", { method: "POST", referrerPolicy: "no-referrer" })).json()).launchUrl as string);

@@ -175,11 +175,12 @@ describe("app documents of a native app session", () => {
     vi.stubEnv("MATRIX_HANDLE", undefined);
     vi.stubEnv("MATRIX_RUNTIME_SLOT", undefined);
     // Electron's network stack marks its own requests with "none".
-    expectRealOrigin(await launch({ ...owner, "sec-fetch-site": "none" }, { "sec-fetch-site": "none" }));
+    expectRealOrigin(await launch({ ...owner, ...platformUser, "sec-fetch-site": "none" }, { "sec-fetch-site": "none" }));
     expectRealOrigin(await launch({ ...owner, ...platformUser, ...proxied }));
     expectRealOrigin(await launch({ authorization: `Bearer ${jwt}`, ...proxied }));
-    // An ingress may add the runtime credential to any caller's request.
+    // An ingress may add the runtime credential to any caller's request, with or without forwarding headers.
     expectIsolated(await launch({ ...owner, ...proxied }));
+    expectIsolated(await launch(owner));
     for (const create of [owner, { ...owner, ...platformUser, ...proxied }, { authorization: `Bearer ${jwt}` }]) {
       expectIsolated(await launch({ ...create, origin: "http://gateway.test" }));
       expectIsolated(await launch({ ...create, origin: "null" }));
@@ -189,34 +190,27 @@ describe("app documents of a native app session", () => {
 
   it("drops the native marker when a web page opens the launch URL", async () => {
     for (const site of ["same-origin", "same-site", "cross-site"]) {
-      expectIsolated(await launch(owner, { "sec-fetch-site": site }));
+      expectIsolated(await launch({ ...owner, ...platformUser }, { "sec-fetch-site": site }));
     }
   });
 });
 
 describe("app service workers", () => {
-  it.each([
-    ["/apps/notes/sw.js", "/apps/notes/"], ["/apps/notes/assets/js/sw.js?v=1", "/apps/notes/"], ["/apps/notes//sw.js", "/apps/notes/"],
-  ])("retires %s for the app's whole path in every mode", async (path, scope) => {
+  it.each(["/apps/notes/sw.js", "/apps/notes/assets/js/sw.js?v=1", "/apps/notes//sw.js"])("retires %s whatever scope it was registered for", async (path) => {
     for (const headers of [owner, nativeSession()]) {
       const response = await get(path, { ...headers, "service-worker": "script" });
       expect(response.headers.get("content-type")).toContain("text/javascript");
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.text()).toContain("registration.unregister()");
-      // Relative, so that it also holds below an explicit computer route.
-      for (const prefix of ["", "/vm/owner"]) {
-        expect(new URL(response.headers.get("service-worker-allowed")!, `http://shell.test${prefix}${path}`).pathname).toBe(`${prefix}${scope}`);
-      }
+      expect(response.headers.get("service-worker-allowed")).toBe("/");
     }
   });
 
-  it("never widens the scope for app scripts, owner files or the bare app path", async () => {
+  it("never widens the scope for app scripts or owner files", async () => {
     expect((await get("/apps/server/sw.js", { cookie: cookie("server") })).headers.get("service-worker-allowed")).toBeNull();
-    for (const path of ["/files/apps/notes/app.js", "/apps/notes"]) {
-      const response = await get(path, { ...owner, "service-worker": "script" });
-      expect(await response.text()).toContain("registration.unregister()");
-      expect(response.headers.get("service-worker-allowed")).toBeNull();
-    }
+    const response = await get("/files/apps/notes/app.js", { ...owner, "service-worker": "script" });
+    expect(await response.text()).toContain("registration.unregister()");
+    expect(response.headers.get("service-worker-allowed")).toBeNull();
   });
 });
 
