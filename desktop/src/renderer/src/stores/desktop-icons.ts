@@ -10,8 +10,10 @@ import {
 import {
   createDefaultOsViewDocument,
   findOpenOsViewDesktopSlot,
+  fitOsViewDesktopIconsToViewport,
   normalizeOsViewDesktopAppPath,
   OsViewStateResponseSchema,
+  tidyOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -74,6 +76,10 @@ interface DesktopIconsState {
   move(path: string, x: number, y: number, api: ApiClient): Promise<void>;
   remove(path: string, api: ApiClient): Promise<void>;
   add(path: string, api: ApiClient, bounds?: OsViewDesktopBounds): Promise<OsViewDesktopAddResult>;
+  /** Lines up every icon in one saved change. Returns where they were, or null when it was not saved. */
+  tidy(api: ApiClient, bounds: OsViewDesktopBounds): Promise<DesktopIconPlacement[] | null>;
+  /** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
+  restore(previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[], api: ApiClient): Promise<boolean>;
 }
 
 let loadSequence = 0;
@@ -380,6 +386,23 @@ export const useDesktopIcons = create<DesktopIconsState>()((set, get) => ({
       ? { ...icon, x: Math.max(0, Math.min(MAX_COORDINATE, Math.round(x))), y: Math.max(0, Math.min(MAX_COORDINATE, Math.round(y))) }
       : icon);
     await applyOptimisticMutation(api, current, next, set);
+  },
+  tidy: async (api, bounds) => {
+    const current = get().icons;
+    const previous = copyIcons(current);
+    // From where they are drawn now, which can differ from saved positions on a smaller screen.
+    const next = tidyOsViewDesktopIcons(fitOsViewDesktopIconsToViewport(current, bounds), bounds);
+    return await applyOptimisticMutation(api, current, next, set, true) ? previous : null;
+  },
+  restore: async (previous, tidied, api) => {
+    const current = get().icons;
+    const at = (icons: DesktopIconPlacement[], path: string) => icons.find((icon) => icon.path === path);
+    const next = current.map((icon) => {
+      const put = at(tidied, icon.path);
+      const before = at(previous, icon.path);
+      return put && before && put.x === icon.x && put.y === icon.y ? { ...before } : icon;
+    });
+    return await applyOptimisticMutation(api, current, next, set, true);
   },
   remove: async (path, api) => {
     const current = get().icons;
