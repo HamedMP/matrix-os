@@ -3,7 +3,8 @@ import { join } from "node:path";
 import ts from "typescript";
 import { isAppOsOperationName } from "@matrix-os/contracts/app-os";
 import type { RouteClassification } from "./classification.js";
-import { HOLE, addExports, evaluate, isComposite, type Exports } from "./evaluate.js";
+import { HOLE, evaluate, isComposite, valueOf } from "./evaluate.js";
+import { loadModules, type Modules } from "./modules.js";
 
 /**
  * Collects the gateway routes that first-party clients name in source.
@@ -11,8 +12,8 @@ import { HOLE, addExports, evaluate, isComposite, type Exports } from "./evaluat
  * It reads strings, templates and `+` joins. It follows constants, path
  * functions, and arguments passed to functions in the same file. It misses a
  * path that is changed by a string method, or whose parts arrive from another
- * file, in an object or through component props. A route that exists only in
- * such a form is not checked. `non-gateway.ts` lists paths other servers own.
+ * file, in an object or through component props. Those routes are listed by
+ * hand in `recorded.ts`. `non-gateway.ts` lists paths other servers own.
  */
 const CLIENT_TREES = ["shell/src", "desktop/src", "apps/mobile", "packages/ui/src"];
 /** Read for path constants, and for routes in its client modules, which run inside the trees above. */
@@ -44,14 +45,16 @@ export async function parse(root: string, path: string): Promise<ts.SourceFile> 
   return ts.createSourceFile(path, await readFile(join(root, path), "utf8"), ts.ScriptTarget.Latest, true);
 }
 
-/** What may come before the path: nothing, a run-time origin, or a Matrix origin. */
-const ORIGIN = new RegExp(`^(?:|${HOLE}+|(?:https?|wss?)://(?:${HOLE}|localhost|127\\.0\\.0\\.1|(?:app|api)\\.matrix-os\\.com)[^/]*)(?:/vm/${HOLE})?$`);
+/** Where a Matrix address starts: a run-time value, or a host that serves Matrix. */
+const ORIGIN = `(?:${HOLE}+|(?:https?|wss?)://(?:${HOLE}|localhost|127\\.0\\.0\\.1|(?:app|api)\\.matrix-os\\.com)[^/]*)`;
+const MATRIX_ORIGIN = new RegExp(`^${ORIGIN}$`);
+/** An address with its computer and runtime slot prefixes, as `shell/src/lib/gateway.ts` builds them, and then the path. */
+const ADDRESS = new RegExp(`^${ORIGIN}?(?:/vm/[^/]+)?(?:/~runtime/[^/]+)?(/(?:api|ws|files|icons|system-icons|modules|apps|health|metrics)(?:[/?#].*)?)$`, "s");
 
 /** The normalized gateway route in one evaluated string, or null. */
 export function gatewayRoute(text: string): string | null {
-  const match = /\/(?:api|ws|files|icons|system-icons|modules|apps|health|metrics)(?=[/?#]|$)/.exec(text);
-  if (!match || !ORIGIN.test(text.slice(0, match.index))) return null;
-  const path = text.slice(match.index).split(/[?#]/)[0]!;
+  const path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
+  if (path === undefined) return null;
   if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return path.lastIndexOf("/") === 0 ? path : null;
   const tree = /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
   if (tree) return path.length > tree.length + 2 && !path.includes("*") ? `/${tree}/:p` : null;
@@ -79,12 +82,12 @@ function isComparison(node: ts.Node): boolean {
 }
 
 /** `new URL(path, base)` where every base is a host that is not Matrix. */
-function joinsOtherHost(node: ts.Node, exports: Exports): boolean {
+function joinsOtherHost(node: ts.Node, modules: Modules): boolean {
   if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "URL") return false;
   const base = node.arguments?.[1];
-  return base !== undefined && evaluate(base, exports).every((text) => {
+  return base !== undefined && evaluate(base, modules).every((text) => {
     const origin = /^(?:https?|wss?):\/\/[^/]+/.exec(text)?.[0];
-    return origin !== undefined && !ORIGIN.test(origin);
+    return origin !== undefined && !MATRIX_ORIGIN.test(origin);
   });
 }
 
@@ -92,16 +95,16 @@ function joinsOtherHost(node: ts.Node, exports: Exports): boolean {
 const EMBEDDED_PATH = /["'](\/(?:api|ws)\/[^"'\s]*)["']/g;
 
 /** String constants a file imports: importing a path counts as using it. */
-function importedText(node: ts.ImportDeclaration, exports: Exports): string[] {
+function importedText(node: ts.ImportDeclaration, modules: Modules): string[] {
   const bindings = node.importClause?.namedBindings;
   if (!bindings || !ts.isNamedImports(bindings) || node.importClause?.isTypeOnly) return [];
-  return bindings.elements.flatMap((element) => {
-    const value = exports.get((element.propertyName ?? element.name).text);
-    return value && !ts.isFunctionDeclaration(value) ? evaluate(value, exports) : [];
+  return bindings.elements.flatMap(({ name }) => {
+    const value = valueOf(name, modules);
+    return value && !ts.isFunctionDeclaration(value) ? evaluate(value, modules) : [];
   });
 }
 
-function routesIn(source: ts.SourceFile, exports: Exports): Set<string> {
+function routesIn(source: ts.SourceFile, modules: Modules): Set<string> {
   const routes = new Set<string>();
   const add = (texts: string[]): void => {
     for (const text of texts) {
@@ -112,10 +115,10 @@ function routesIn(source: ts.SourceFile, exports: Exports): Set<string> {
     }
   };
   const visit = (node: ts.Node, joined: boolean): void => {
-    if (ts.isImportDeclaration(node)) add(importedText(node, exports));
-    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node) || joinsOtherHost(node, exports)) return;
+    if (ts.isImportDeclaration(node)) add(importedText(node, modules));
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node) || joinsOtherHost(node, modules)) return;
     const composite = isComposite(node);
-    if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, exports));
+    if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, modules));
     const transparent = composite || (joined && (ts.isTemplateSpan(node) || ts.isParenthesizedExpression(node) || ts.isConditionalExpression(node)));
     ts.forEachChild(node, (child) => { visit(child, transparent); });
   };
@@ -127,12 +130,11 @@ function routesIn(source: ts.SourceFile, exports: Exports): Set<string> {
 export async function collectClientRouteFiles(root: string): Promise<Map<string, string[]>> {
   const paths = (await Promise.all([...CLIENT_TREES, CONTRACTS].map((tree) => listSources(root, tree)))).flat().sort();
   const sources = await Promise.all(paths.map((path) => parse(root, path)));
-  const exports: Exports = new Map();
-  for (const source of sources) addExports(source, exports);
+  const modules = await loadModules(root, sources);
   const clients = sources.filter(({ fileName }) => !fileName.startsWith(`${CONTRACTS}/`) || CONTRACT_CLIENT.test(fileName));
   const found = new Map<string, string[]>();
   for (const source of clients) {
-    for (const route of routesIn(source, exports)) found.set(route, [...(found.get(route) ?? []), source.fileName]);
+    for (const route of routesIn(source, modules)) found.set(route, [...(found.get(route) ?? []), source.fileName]);
   }
   return new Map([...found].sort(([left], [right]) => (left < right ? -1 : 1)));
 }
