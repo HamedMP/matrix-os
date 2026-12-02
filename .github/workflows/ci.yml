@@ -1000,6 +1000,12 @@ jobs:
           MATRIX_GRID_ELECTRON: "1"
         run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/terminal-soft-grid.e2e.test.ts --maxWorkers=1
 
+      - name: Run required Electron Desktop embedded app isolation
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_APP_AI_ELECTRON: "1"
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/app-ai-electron.e2e.test.ts --maxWorkers=1
+
       - name: Upload terminal presentation evidence
         if: always() && needs.changes.outputs.should_run == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
