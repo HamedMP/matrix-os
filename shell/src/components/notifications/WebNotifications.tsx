@@ -35,17 +35,19 @@ function createTitleBadge() {
   };
 }
 
-function useNotificationClient(gatewayUrl: string, isMobile: boolean) {
+function useNotificationClient(gatewayUrl: string, authority: string, isMobile: boolean) {
   const presence = use(NotificationChatPresenceContext);
   const connection = useRef<ReturnType<typeof startWebNotificationClient> | null>(null);
+  const mountGeneration = useRef(0);
   const [cards, setCards] = useState<BrowserCard[]>([]);
   const canOpen = useEffectEvent(async (target: NotificationView["target"], signal: AbortSignal) =>
     target.type === "chat" || (!isMobile && Boolean(await notificationThreadTerminal(gatewayUrl, target.threadId, signal))));
 
   useEffect(() => {
     if (!canConnectBrowserNotifications()) return;
+    const generation = ++mountGeneration.current;
     const client = startWebNotificationClient({
-      gatewayUrl,
+      gatewayUrl, authority,
       showCard: (notification, askPermission) => setCards(current =>
         [...current.filter(card => card.notification.id !== notification.id), { notification, askPermission }].slice(-MAX_VISIBLE_CARDS)),
       removeCard: (id) => setCards(current => current.filter(card => card.notification.id !== id)),
@@ -58,8 +60,10 @@ function useNotificationClient(gatewayUrl: string, isMobile: boolean) {
       connection.current = null;
       unsubscribe?.();
       client.stop();
+      // Strict Mode can immediately restart this same owner effect on a fresh page.
+      queueMicrotask(() => { if (mountGeneration.current === generation) void client.closeOwnedBanners(); });
     };
-  }, [gatewayUrl, presence]);
+  }, [gatewayUrl, authority, presence]);
 
   const clearPermissionPrompt = () => setCards(current => current.map(card => ({ ...card, askPermission: false })));
   return { cards, connection, clearPermissionPrompt };
@@ -93,8 +97,8 @@ function useOpenedNotificationEntry(gatewayUrl: string, isMobile: boolean) {
   }, [gatewayUrl]);
 }
 
-function WebNotifications({ gatewayUrl, isMobile }: { gatewayUrl: string; isMobile: boolean }) {
-  const { cards, connection, clearPermissionPrompt } = useNotificationClient(gatewayUrl, isMobile);
+function WebNotifications({ gatewayUrl, authority, isMobile }: { gatewayUrl: string; authority: string; isMobile: boolean }) {
+  const { cards, connection, clearPermissionPrompt } = useNotificationClient(gatewayUrl, authority, isMobile);
   useOpenedNotificationEntry(gatewayUrl, isMobile);
   if (!cards.length) return null;
 
@@ -131,14 +135,15 @@ function WebNotifications({ gatewayUrl, isMobile }: { gatewayUrl: string; isMobi
 }
 
 export function ShellOwnerNotifications({
-  userId, collaborationView, nativeActorId, gatewayUrl, isMobile,
+  userId, collaborationView, nativeActorId, gatewayUrl, authority, isMobile,
 }: {
   userId?: string | null;
   collaborationView?: ChatCollaborationView;
   nativeActorId?: string | null;
   gatewayUrl: string;
+  authority: string;
   isMobile: boolean;
 }) {
   if (!userId || collaborationView || nativeActorId) return null;
-  return <WebNotifications gatewayUrl={gatewayUrl} isMobile={isMobile} />;
+  return <WebNotifications gatewayUrl={gatewayUrl} authority={authority} isMobile={isMobile} />;
 }
