@@ -15,7 +15,7 @@
  * - Methods that take a router are matched to calls by name, when their type names `Hono`.
  * - Named functions only passed as values, never called by name: their routes count as not mounted.
  * - Routers behind `instanceof`, optional wiring or dynamic imports: reported as undetermined, and classified as ANY.
- * - Hono's `basePath()` and `mount()`, optional parameters, wildcards before the last segment, and parameter patterns: `:path{.+}` counts as one segment.
+ * - Hono's `basePath()` and `mount()`, optional parameters, wildcards before the last segment, and parameter patterns other than a closing `:rest{.+}`.
  * - Registration order, and middleware that answers instead of the handler.
  */
 import { beforeAll, describe, expect, it } from "vitest";
