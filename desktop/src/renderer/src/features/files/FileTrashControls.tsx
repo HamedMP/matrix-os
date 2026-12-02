@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { FilePathSchema } from "@matrix-os/contracts";
 import { Trash2 } from "@renderer/lib/hugeicons";
@@ -197,11 +198,8 @@ export function FileTrashDialogs({ trash }: { trash: FileTrash }) {
         <p className="mt-2 break-words text-sm" style={{ color: "var(--text-secondary)" }}>
           Move <strong>{name}</strong>{kind === "folder" ? " and its contents" : ""} to Trash? You can restore it to its original location from Trash.
         </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" disabled={trash.pending} onClick={trash.closeConfirm}>Cancel</Button>
-          <Button variant="primary" disabled={trash.pending} onClick={trash.confirmMove}>
-            {trash.pending ? "Moving…" : "Move to Trash"}
-          </Button>
+        <div className="mt-5">
+          <AlertDialogActions tone="default" confirmLabel="Move to Trash" busyLabel="Moving…" busy={trash.pending} onCancel={trash.closeConfirm} onConfirm={trash.confirmMove} />
         </div>
       </div>
     </Dialog>

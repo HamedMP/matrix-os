@@ -491,7 +491,7 @@ describe("desktop integrations settings section", () => {
     expect(screen.getByTestId("integration-connect-gmail").hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId(`integration-disconnect-${CONN_ID}`).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByTestId(`integration-disconnect-${CONN_ID}`));
-    await waitFor(() => expect(screen.getByText(/Disconnect Work\?/)).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: "Disconnect Work?" })).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${CONN_ID}`));
   });
@@ -505,14 +505,14 @@ describe("desktop integrations settings section", () => {
     fireEvent.click(screen.getByTestId(`integration-disconnect-${CONN_ID}`));
 
     // Confirm dialog first — destructive actions never fire immediately.
-    await waitFor(() => expect(screen.getByText(/Disconnect Work\?/)).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: "Disconnect Work?" })).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
 
     await waitFor(() =>
       expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${CONN_ID}`),
     );
     await waitFor(() => expect(screen.queryByText("Work")).toBeNull());
-    expect(screen.queryByText(/Disconnect Work\?/)).toBeNull();
+    expect(screen.queryByRole("alertdialog", { name: "Disconnect Work?" })).toBeNull();
   });
 
   it("disconnects the selected account when a service has multiple connections", async () => {
@@ -523,7 +523,7 @@ describe("desktop integrations settings section", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Add another Gmail account" })).not.toBeNull());
     await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect Personal" })).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Personal" }));
-    await waitFor(() => expect(screen.getByText(/Disconnect Personal\?/)).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: "Disconnect Personal?" })).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
 
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${NEW_CONN_ID}`));
@@ -545,7 +545,7 @@ describe("desktop integrations settings section", () => {
 
     await waitFor(() => expect(screen.getByText("Work")).not.toBeNull());
     fireEvent.click(screen.getByTestId(`integration-disconnect-${CONN_ID}`));
-    await waitFor(() => expect(screen.getByText(/Disconnect Work\?/)).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: "Disconnect Work?" })).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
 
     await waitFor(() =>

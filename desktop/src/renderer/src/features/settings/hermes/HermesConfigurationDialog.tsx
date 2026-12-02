@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import {
   HermesConfigValueSchema,
   type HermesConfiguration,
@@ -376,20 +377,17 @@ export function HermesConfigurationDialog({
               <p className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
                 Your unsaved Hermes setting changes will be lost.
               </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => setConfirmation(null)}>Cancel</Button>
-                <Button
-                  variant="danger"
-                  aria-label={confirmation === "refresh" ? "Discard and refresh" : "Discard and close"}
-                  onClick={() => {
+              <div className="mt-4">
+                <AlertDialogActions
+                  confirmLabel={confirmation === "refresh" ? "Discard and refresh" : "Discard and close"}
+                  onCancel={() => setConfirmation(null)}
+                  onConfirm={() => {
                     const action = confirmation;
                     setConfirmation(null);
                     if (action === "refresh") void load(true);
                     else onClose();
                   }}
-                >
-                  {confirmation === "refresh" ? "Discard and refresh" : "Discard and close"}
-                </Button>
+                />
               </div>
             </div>
           ) : null}

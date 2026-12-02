@@ -2,13 +2,11 @@
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { GripHorizontal, Plus, X } from "lucide-react";
-import {
-  ChatInspectorNewTab,
+import { AlertDialogActions, ChatInspectorNewTab,
   ChatInspectorResizeHandle,
   ChatInspectorTabs,
   InspectorToolIcon,
-  SideChatPanel,
-} from "@matrix-os/ui";
+  SideChatPanel, } from "@matrix-os/ui";
 import { useTheme } from "@/hooks/useTheme";
 import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { ChatFilePanel } from "./ChatFilePanel";
@@ -385,21 +383,7 @@ function InspectorContent({
               The terminal could not be stopped. Try again.
             </p>
           ) : null}
-          <DialogFooter>
-            <Button type="button" variant="ghost" disabled={pending} onClick={() => setCloseTarget(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={pending}
-              onClick={() => {
-                void stopTerminal();
-              }}
-            >
-              Stop terminal
-            </Button>
-          </DialogFooter>
+          <AlertDialogActions confirmLabel="Stop terminal" busy={pending} onCancel={() => setCloseTarget(null)} onConfirm={() => { void stopTerminal(); }} />
         </DialogContent>
       </Dialog>
     </>

@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, Check, ChevronRight, Trash2 } from "lucide-react";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
-import { Badge, Button, filterChatsByImportSource, isAcceptedProjectOwnedByRail, type ChatImportSourceFilterValue } from "@matrix-os/ui";
+import { AlertDialogActions, Badge, Button, filterChatsByImportSource, isAcceptedProjectOwnedByRail, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { Folder, MessageSquare, Search, UsersIcon, X } from "@renderer/lib/hugeicons";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../../design/primitives";
@@ -97,15 +97,13 @@ function WorkSearchField({ query, disabled, listboxId, selectedOptionId, searchI
 function SearchArchiveDeleteDialog({ target, busy, error, onCancel, onConfirm }: {
   target: ChatNavigationRecord | null; busy: boolean; error?: string | null; onCancel(): void; onConfirm(): void;
 }) {
-  const buttonStyle = { fontFamily: "inherit", height: 36, padding: "0 14px", borderRadius: 8, fontSize: 14, lineHeight: "20px", fontWeight: 500 };
   return <Dialog open={Boolean(target)} onClose={() => { if (!busy) onCancel(); }} title="Delete archived chats?" role="alertdialog" width={420} placement="center">
     <div className="desktop-chat-design" style={{ padding: "24px 24px 20px", display: "flex", flexDirection: "column", gap: 8 }}>
       <h2 style={{ fontFamily: "inherit", fontSize: 14, fontWeight: 600, lineHeight: "20px", margin: 0 }}>Delete “{target?.chat.title}” forever?</h2>
       <p style={{ color: "var(--chat-muted)" }}>Its messages are deleted too. You can't undo this.</p>
       {error ? <p role="alert" style={{ color: "var(--chat-danger)" }}>{error}</p> : null}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 16 }}>
-        <Button variant="secondary" size="sm" style={buttonStyle} disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button variant="destructive" size="sm" style={buttonStyle} disabled={busy} onClick={onConfirm}>Delete forever</Button>
+      <div style={{ paddingTop: 16 }}>
+        <AlertDialogActions permanent confirmLabel="Delete forever" busy={busy} onCancel={onCancel} onConfirm={onConfirm} />
       </div>
     </div>
   </Dialog>;

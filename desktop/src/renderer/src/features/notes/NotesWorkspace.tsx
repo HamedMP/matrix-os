@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Plus, Search, Trash2, X } from "@renderer/lib/hugeicons";
 import { useConnection } from "../../stores/connection";
@@ -142,9 +143,9 @@ function NotesSession({ api, active }: { api: ApiClient; active: boolean }) {
           <div className="p-6 text-center">
             <h2 className="text-lg font-medium">Delete this note?</h2>
             <p className="mt-2 text-sm text-[var(--text-tertiary)]">This can’t be undone.</p>
-            <div className="mt-5 flex justify-center gap-3">
-              <button type="button" disabled={deleting} className="rounded-lg px-4 py-2 text-sm hover:bg-[var(--bg-hover)]" onClick={() => setDeleteTarget(null)}>Cancel</button>
-              <button type="button" disabled={deleting} className="rounded-lg bg-[var(--danger)] px-4 py-2 text-sm text-white" onClick={async () => { if (!deleteTarget) return; setDeleting(true); if (await controller.remove(deleteTarget)) setDeleteTarget(null); setDeleting(false); }}>{deleting ? "Deleting…" : "Delete"}</button>
+            <div className="mt-5 flex justify-center">
+              <AlertDialogActions permanent confirmLabel="Delete" busyLabel="Deleting…" busy={deleting} onCancel={() => setDeleteTarget(null)}
+                onConfirm={async () => { if (!deleteTarget) return; setDeleting(true); if (await controller.remove(deleteTarget)) setDeleteTarget(null); setDeleting(false); }} />
             </div>
             {state.error && <p role="alert" className="mt-3 text-xs text-[var(--text-secondary)]">{state.error}</p>}
           </div>

@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import { FileCode2, FolderTree, X } from "@renderer/lib/hugeicons";
 import { useEffect, useState } from "react";
 import { Button, Dialog, EmptyState } from "../../design/primitives";
@@ -103,12 +104,11 @@ export default function DesktopEditorWorkspace() {
         <div className="p-5">
           <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>Discard unsaved changes?</h2>
           <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{discardPath ? basename(discardPath) : "This file"} has changes that have not been saved.</p>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setDiscardPath(null)}>Cancel</Button>
-            <Button variant="danger" onClick={() => {
+          <div className="mt-5">
+            <AlertDialogActions confirmLabel="Discard" onCancel={() => setDiscardPath(null)} onConfirm={() => {
               if (discardPath) closeFile(discardPath);
               setDiscardPath(null);
-            }}>Discard</Button>
+            }} />
           </div>
         </div>
       </Dialog>

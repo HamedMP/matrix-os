@@ -1,7 +1,8 @@
 // Confirmation dialog for the destructive disconnect action. Rendered with
 // connection=null closed; the parent closes it once the disconnect settles
 // (success or failure — failures surface via the store's error banner).
-import { Button, Dialog } from "../../design/primitives";
+import { AlertDialogActions } from "@matrix-os/ui";
+import { Dialog } from "../../design/primitives";
 import type { ConnectedIntegration } from "./types";
 
 export function DisconnectConfirmDialog({
@@ -16,7 +17,7 @@ export function DisconnectConfirmDialog({
   onConfirm: () => void;
 }) {
   return (
-    <Dialog open={connection !== null} onClose={onCancel} width={400}>
+    <Dialog open={connection !== null} onClose={onCancel} width={400} role="alertdialog" title={connection ? `Disconnect ${connection.accountLabel}?` : "Disconnect?"}>
       {connection ? (
         <div className="flex flex-col gap-4 p-5">
           <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
@@ -25,14 +26,7 @@ export function DisconnectConfirmDialog({
           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
             The agent will no longer be able to use this account. You can reconnect it at any time.
           </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={onCancel} disabled={disconnecting}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={onConfirm} disabled={disconnecting}>
-              {disconnecting ? "Removing..." : "Disconnect"}
-            </Button>
-          </div>
+          <AlertDialogActions confirmLabel="Disconnect" busyLabel="Removing..." busy={disconnecting} onCancel={onCancel} onConfirm={onConfirm} />
         </div>
       ) : null}
     </Dialog>

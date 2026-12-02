@@ -1,6 +1,6 @@
 "use client";
 
-import { ChatRailOrderContext, ChatRailOrderItem, ChatRailSection, OverflowingChatTitle, filterChatsByImportSource, useMinuteClock,
+import { AlertDialogActions, ChatRailOrderContext, ChatRailOrderItem, ChatRailSection, OverflowingChatTitle, filterChatsByImportSource, useMinuteClock,
   type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { ChevronRight, Folder, FolderOpen } from "lucide-react";
 import { useContext, useState, type ReactNode } from "react";
@@ -189,7 +189,7 @@ export function ProjectChatPaging({ projectName, hiddenCount, loading, error, ha
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Archive, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 export function WebProjectArchiveAction({ projectId, projectSlug, projectName, onArchive }: {
   projectId: string;
@@ -210,16 +210,13 @@ export function WebProjectArchiveAction({ projectId, projectSlug, projectName, o
         <DialogHeader><DialogTitle>Archive chats in {projectName}?</DialogTitle>
           <DialogDescription>Archive all idle chats in {projectName}? Running chats will be skipped.</DialogDescription></DialogHeader>
         {error ? <p role="alert" className="text-destructive">Project chats could not be archived. Try again.</p> : null}
-        <DialogFooter>
-          <Button type="button" variant="ghost" disabled={pending} onClick={() => { setConfirm(false); setError(false); }}>Cancel</Button>
-          <Button type="button" disabled={pending} onClick={() => {
+        <AlertDialogActions tone="default" confirmLabel="Archive chats" busy={pending} onCancel={() => { setConfirm(false); setError(false); }} onConfirm={() => {
             setPending(true);
             setError(false);
             void onArchive(projectId, projectSlug, projectName).then(done => { if (done) setConfirm(false); else setError(true); })
               .catch((cause: unknown) => { console.warn("[web-projects] Archive failed:", cause instanceof Error ? cause.name : "UnknownError"); setError(true); })
               .finally(() => setPending(false));
-          }}>Archive chats</Button>
-        </DialogFooter>
+          }} />
       </DialogContent>
     </Dialog>
   </>;

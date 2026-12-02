@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "../AlertDialogActions.js";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ArchiveRestore, Check, MessageSquare, Search, Trash2, X } from "lucide-react";
 import type { CanonicalChatListResponse, CanonicalChatRecord } from "@matrix-os/contracts";
@@ -232,7 +233,7 @@ function ArchiveDeleteConfirmation({ rows, busy, error, onClose, onConfirm }: { 
     <h2>Delete {rows?.length === 1 ? "this chat" : `${rows?.length ?? 0} chats`} forever?</h2><p>{rows?.length === 1 ? "This permanently deletes the chat and its messages. This can’t be undone." : "This permanently deletes the selected chats and their messages. This can’t be undone."}</p>
     <ul aria-label="Chats to delete" style={{ maxHeight: 160, overflowY: "auto", overflowWrap: "anywhere" }}>{rows?.map(row => <li key={row.chat.id}>{row.chat.title}</li>)}</ul>
     {error ? <p role="alert">{error}</p> : null}
-    <div><Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button><Button variant="destructive" size="sm" disabled={busy} onClick={onConfirm}>Delete forever</Button></div>
+    <div><AlertDialogActions permanent confirmLabel="Delete forever" busy={busy} onCancel={onClose} onConfirm={onConfirm}/></div>
   </Dialog>;
 }
 

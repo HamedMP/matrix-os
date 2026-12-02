@@ -1,4 +1,5 @@
-import { Button, Dialog } from "../../design/primitives";
+import { AlertDialogActions } from "@matrix-os/ui";
+import { Dialog } from "../../design/primitives";
 export function DeleteConversationDialog({
   conversation,
   deleting,
@@ -36,14 +37,7 @@ export function DeleteConversationDialog({
               {error}
             </p>
           ) : null}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={onCancel} disabled={deleting}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={onConfirm} disabled={deleting}>
-              {deleting ? "Deleting chat" : "Delete chat"}
-            </Button>
-          </div>
+          <AlertDialogActions permanent confirmLabel="Delete chat" busyLabel="Deleting chat" busy={deleting} onCancel={onCancel} onConfirm={onConfirm} />
         </div>
       ) : null}
     </Dialog>

@@ -22,7 +22,7 @@ import { projectWorkTerminalSessions } from "./work-terminal-scope";
 import { parseTerminalRefKey, runtimeTerminalTabs } from "../../lib/terminal-workspaces";
 import { Dialog } from "../../design/primitives";
 import { chatInspectorLayoutKey, useChatInspectorLayout } from "../../stores/files-navigation";
-import { Button, SideChatPanel, ChatInspectorTabs, ChatInspectorNewTab, type InspectorTool, InspectorToolIcon } from "@matrix-os/ui";
+import { AlertDialogActions, Button, SideChatPanel, ChatInspectorTabs, ChatInspectorNewTab, type InspectorTool, InspectorToolIcon } from "@matrix-os/ui";
 import { useScopedCanonicalChatClient } from "../chat/CanonicalChatClientContext";
 import { useSideChatDraft } from "./WorkSurfaceRuntime";
 
@@ -613,14 +613,11 @@ function WorkInspectorContent({
           </div>
         </div>
       </aside>
-      <Dialog open={terminalCloseTarget !== null} onClose={() => setTerminalCloseTarget(null)} width={400} title="Stop this terminal?">
+      <Dialog open={terminalCloseTarget !== null} onClose={() => setTerminalCloseTarget(null)} width={400} role="alertdialog" title="Stop this terminal?">
         <div className="desktop-chat-design space-y-4 p-4 text-sm" style={{ color: "var(--text-primary)" }}>
           <p>Closing this tab stops its terminal session.</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setTerminalCloseTarget(null)}>Cancel</Button>
-            <Button variant="destructive" size="sm"
-              onClick={() => { if (terminalCloseTarget) void stopTerminalTab(terminalCloseTarget); }}>Stop terminal</Button>
-          </div>
+          <AlertDialogActions confirmLabel="Stop terminal" onCancel={() => setTerminalCloseTarget(null)}
+            onConfirm={() => { if (terminalCloseTarget) void stopTerminalTab(terminalCloseTarget); }} />
         </div>
       </Dialog>
     </Tooltip.Provider>

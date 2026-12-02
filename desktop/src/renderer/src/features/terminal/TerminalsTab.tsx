@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import { RefreshCw, SquareTerminal } from "@renderer/lib/hugeicons";
 import { systemTerminalLabel } from "@renderer/lib/platform-labels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -529,12 +530,8 @@ export default function TerminalsTab({
               This terminates the tab process and detaches every viewer. Closing a Matrix view alone never terminates it.
             </p>
           </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" disabled={!!deleteTarget && isShellBusy(deleteTarget.name)} onClick={() => setDeleteTarget(null)}>Cancel</Button>
-            <Button variant="danger" disabled={!deleteTarget || isShellBusy(deleteTarget.name)} onClick={() => void confirmDelete()}>
-              {deleteTarget && isShellBusy(deleteTarget.name) ? "Deleting…" : "Delete"}
-            </Button>
-          </div>
+          <AlertDialogActions confirmLabel="Delete" busyLabel="Deleting…" busy={!!deleteTarget && isShellBusy(deleteTarget.name)}
+            confirmDisabled={!deleteTarget} onCancel={() => setDeleteTarget(null)} onConfirm={() => void confirmDelete()} />
         </div>
       </Dialog>
     </TerminalSidebarLayout>

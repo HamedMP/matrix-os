@@ -1,7 +1,7 @@
 // The Terminal window's small dialogs (spec 2706): the Cmd+P picker, F2
 // rename, and the confirmation before Cmd+W ends a running program.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Button, Dialog, Input } from "@matrix-os/ui";
+import { AlertDialogActions, Button, Dialog, Input } from "@matrix-os/ui";
 import type { TerminalSidebarEntry } from "@matrix-os/ui/terminal-status-sidebar";
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
@@ -100,15 +100,12 @@ export function CloseTerminalDialog({ target, onConfirm, onClose }: {
   onClose(): void;
 }) {
   return (
-    <Dialog open={target !== null} onClose={onClose} aria-label="End terminal" style={{ maxWidth: 400 }}>
+    <Dialog open={target !== null} onClose={onClose} role="alertdialog" aria-label="End terminal" style={{ maxWidth: 400 }}>
       {target ? (
         <div className="flex flex-col gap-3">
           <h2 className="text-[15px] font-semibold">End “{target.name}”?</h2>
           <p className="text-[13px]" style={secondaryText}>Its program is still running and will stop.</p>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-            <Button type="button" variant="destructive" size="sm" autoFocus onClick={() => { onConfirm(target.key); onClose(); }}>End terminal</Button>
-          </div>
+          <AlertDialogActions confirmLabel="End terminal" onCancel={onClose} onConfirm={() => { onConfirm(target.key); onClose(); }} />
         </div>
       ) : null}
     </Dialog>

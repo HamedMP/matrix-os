@@ -1,9 +1,10 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import { Trash2 } from "@renderer/lib/hugeicons";
 import { useEffect, useState } from "react";
 import type { Project } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useProjectLifecycle } from "../../stores/project-lifecycle";
-import { Button, Dialog } from "../../design/primitives";
+import { Dialog } from "../../design/primitives";
 
 export default function ProjectLifecycleDialog({
   open,
@@ -88,15 +89,9 @@ export default function ProjectLifecycleDialog({
         {error ? <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>{error}</p> : null}
       </div>
 
-      <div className="flex justify-end gap-2 border-t px-5 py-3" style={{ borderColor: "var(--border-subtle)" }}>
-        <Button variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
-        <Button
-          variant="danger"
-          disabled={!api || pending || !deleteEnabled}
-          onClick={() => void submit()}
-        >
-          {pending ? "Working…" : "Delete project"}
-        </Button>
+      <div className="border-t px-5 py-3" style={{ borderColor: "var(--border-subtle)" }}>
+        <AlertDialogActions permanent confirmLabel="Delete project" busyLabel="Working…" busy={pending}
+          confirmDisabled={!api || !deleteEnabled} onCancel={onClose} onConfirm={() => void submit()} />
       </div>
     </Dialog>
   );

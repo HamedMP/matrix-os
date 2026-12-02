@@ -5,7 +5,7 @@
 // file, jump host) and Tailscale peers become an ssh command only in the
 // main process.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button, Dialog, Input } from "@matrix-os/ui";
+import { AlertDialogActions, Button, Dialog, Input } from "@matrix-os/ui";
 import {
   LocalMachineNameSchema, SshOptionsSchema, SshTargetSchema, type LocalMachineAddFailure, type SshOptions, type TailscalePeer,
 } from "../../../../shared/local-terminals";
@@ -233,12 +233,7 @@ function RemoveMachineBody({ name, onConfirm, onClose }: { name: string; onConfi
       <h2 className="text-[15px] font-semibold">Remove “{name}”?</h2>
       <p className="text-[13px]" style={secondaryText}>This window forgets the machine. Its terminals keep running there.</p>
       {failed ? <p role="alert" className="text-[12px]">Couldn't remove it. Try again.</p> : null}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        <Button type="button" variant="destructive" size="sm" disabled={removing} onClick={() => { void remove(); }}>
-          {removing ? "Removing…" : "Remove"}
-        </Button>
-      </div>
+      <AlertDialogActions confirmLabel="Remove" busyLabel="Removing…" busy={removing} onCancel={onClose} onConfirm={() => { void remove(); }} />
     </div>
   );
 }

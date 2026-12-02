@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { CanonicalChatListResponse, CanonicalChatRecord } from "@matrix-os/contracts";
-import { type ChatArchiveClient, type ChatNavigationRecord } from "@matrix-os/ui";
+import { AlertDialogActions, type ChatArchiveClient, type ChatNavigationRecord } from "@matrix-os/ui";
 import {
   Dialog,
   DialogContent,
@@ -476,20 +476,8 @@ export function WebChatSearchDialog({
               The chat could not be deleted. Try again.
             </p>
           ) : null}
-          <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setDeletion(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                if (deletion) void apply("delete", deletion);
-              }}
-            >
-              Delete forever
-            </Button>
-          </DialogFooter>
+          <AlertDialogActions permanent confirmLabel="Delete forever" busy={busy} onCancel={() => setDeletion(null)}
+            onConfirm={() => { if (deletion) void apply("delete", deletion); }} />
         </DialogContent>
       </Dialog>
     </>

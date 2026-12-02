@@ -1,8 +1,8 @@
 "use client";
 
+import { AlertDialogActions } from "@matrix-os/ui";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 
 export interface DeleteChatTarget {
@@ -30,10 +30,7 @@ export function DeleteChatDialog({ target, deleting, error, onCancel, onConfirm 
           <DialogDescription>This permanently deletes this chat and its messages. This action cannot be undone.</DialogDescription>
         </DialogHeader>
         {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
-        <DialogFooter>
-          <Button type="button" variant="ghost" disabled={deleting} onClick={onCancel}>Cancel</Button>
-          <Button type="button" variant="destructive" disabled={deleting} onClick={onConfirm}>{deleting ? "Deleting chat" : "Delete chat"}</Button>
-        </DialogFooter>
+        <AlertDialogActions permanent confirmLabel="Delete chat" busyLabel="Deleting chat" busy={deleting} onCancel={onCancel} onConfirm={onConfirm} />
       </DialogContent>
     </Dialog>
   );

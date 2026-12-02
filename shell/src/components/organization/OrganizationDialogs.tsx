@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertDialogActions } from "@matrix-os/ui";
 import { useState, type KeyboardEvent } from "react";
 import type { OrganizationManagementMember, OrganizationManagementRole, OrganizationManagementSummary } from "@matrix-os/contracts";
 import { Button } from "@/components/ui/button";
@@ -84,7 +85,7 @@ export function LeaveOrganizationDialog({ organization, open, onOpenChange, onCo
         <li>· An admin has to invite you to come back.</li>
       </ul></DialogDescription></DialogHeader>
       {!onConfirm ? <p role="note" className="text-xs text-muted-foreground">Leaving will be enabled with the organization actions service.</p> : null}
-      <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={!onConfirm || busy} onClick={() => { void onConfirm?.(); }}>{busy ? "Leaving…" : "Leave"}</Button></DialogFooter>
+      <AlertDialogActions confirmLabel="Leave" busyLabel="Leaving…" busy={busy} confirmDisabled={!onConfirm} onCancel={() => onOpenChange(false)} onConfirm={() => { void onConfirm?.(); }} />
     </DialogContent>
   </Dialog>;
 }
@@ -101,7 +102,7 @@ export function DeleteOrganizationDialog({ organization, open, onOpenChange, onC
     <DialogContent role="alertdialog" aria-label={title} className="sm:max-w-[420px]">
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>This permanently deletes the organization and removes access for every member.</DialogDescription></DialogHeader>
       {!onConfirm ? <p role="note" className="text-xs text-muted-foreground">Deletion will be enabled with the organization actions service.</p> : null}
-      <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={!onConfirm || busy} onClick={() => { void onConfirm?.(); }}>{busy ? "Deleting…" : "Delete organization"}</Button></DialogFooter>
+      <AlertDialogActions permanent confirmLabel="Delete organization" busyLabel="Deleting…" busy={busy} confirmDisabled={!onConfirm} onCancel={() => onOpenChange(false)} onConfirm={() => { void onConfirm?.(); }} />
     </DialogContent>
   </Dialog>;
 }
@@ -140,7 +141,7 @@ export function RemoveMemberDialog({ member, open, onOpenChange, onConfirm, busy
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent role="alertdialog" aria-label={title} className="sm:max-w-[420px]">
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>They’ll lose access to everything shared with the organization. An Admin can invite them again later.</DialogDescription></DialogHeader>
-      <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={busy} onClick={() => { void onConfirm(); }}>{busy ? "Removing…" : "Remove member"}</Button></DialogFooter>
+      <AlertDialogActions confirmLabel="Remove member" busyLabel="Removing…" busy={busy} onCancel={() => onOpenChange(false)} onConfirm={() => { void onConfirm(); }} />
     </DialogContent>
   </Dialog>;
 }

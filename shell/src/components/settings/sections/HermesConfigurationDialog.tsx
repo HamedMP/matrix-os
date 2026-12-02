@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertDialogActions } from "@matrix-os/ui";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangleIcon,
@@ -857,12 +858,11 @@ export function HermesConfigurationDialog({ open, onOpenChange, version }: Herme
               <DialogDescription className="mt-2 text-xs">
                 Your unsaved Hermes setting changes will be lost.
               </DialogDescription>
-              <div className="mt-4 flex justify-end gap-2">
-                <Button size="sm" variant="outline" onClick={() => setConfirmation(null)}>Cancel</Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => {
+              <div className="mt-4">
+                <AlertDialogActions
+                  confirmLabel={confirmation === "refresh" ? "Discard and refresh" : "Discard and close"}
+                  onCancel={() => setConfirmation(null)}
+                  onConfirm={() => {
                     const action = confirmation;
                     setConfirmation(null);
                     if (action === "refresh") {
@@ -874,9 +874,7 @@ export function HermesConfigurationDialog({ open, onOpenChange, version }: Herme
                       onOpenChange(false);
                     }
                   }}
-                >
-                  {confirmation === "refresh" ? "Discard and refresh" : "Discard and close"}
-                </Button>
+                />
               </div>
             </DialogContent>
           )}

@@ -47,6 +47,26 @@
 .matrix-btn-ghost:hover:not(:disabled) { --matrix-btn-bg: color-mix(in srgb, var(--matrix-fg) 6%, transparent); }
 .matrix-btn:focus-visible { outline: 2px solid var(--matrix-ring) !important; outline-offset: 2px; }
 
+.matrix-alert-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.matrix-keycaps { display: inline-flex; gap: 2px; }
+.matrix-keycaps kbd {
+  align-items: center;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 4px;
+  display: inline-flex;
+  font: 500 12px/1 var(--matrix-font-sans);
+  height: 20px;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+}
+.matrix-btn:active:not(:disabled) kbd { background: color-mix(in srgb, currentColor 26%, transparent); transform: translateY(1px); }
+/* Touch-only devices have no keys to show. */
+@media (hover: none) and (pointer: coarse) {
+  .matrix-keycaps { display: none; }
+  .matrix-alert-actions .matrix-btn { padding: 0 14px !important; }
+}
+
 *,
 *::before,
 *::after {

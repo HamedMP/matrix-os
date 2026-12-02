@@ -3,7 +3,7 @@ import { Copy01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
-import { DialogFooter } from "../DialogFooter.js";
+import { AlertDialogActions } from "../AlertDialogActions.js";
 import { DialogTitle } from "../DialogTitle.js";
 import { PRIVATE_NETWORK_ERRORS, logRequestFailure, mutedText } from "./presentation.js";
 
@@ -64,17 +64,12 @@ export function ConfirmDialog({
 }) {
   if (!open) return null;
   return (
-    <Dialog open onClose={busy ? () => undefined : onClose} aria-label={title}>
+    <Dialog open onClose={busy ? () => undefined : onClose} role="alertdialog" aria-label={title}>
       <DialogTitle>{title}</DialogTitle>
       <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.875rem" }}>{children}</div>
-      <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
-        <Button variant="destructive" onClick={onConfirm} disabled={busy}>
-          {confirmLabel}
-        </Button>
-      </DialogFooter>
+      <div style={{ marginTop: "24px" }}>
+        <AlertDialogActions confirmLabel={confirmLabel} busy={busy} onCancel={onClose} onConfirm={onConfirm} />
+      </div>
     </Dialog>
   );
 }

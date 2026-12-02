@@ -1,3 +1,4 @@
+import { AlertDialogActions } from "@matrix-os/ui";
 import { useState, type KeyboardEvent } from "react";
 import type { OrganizationManagementMember, OrganizationManagementRole, OrganizationManagementSummary } from "@matrix-os/contracts";
 import { X } from "@renderer/lib/hugeicons";
@@ -107,9 +108,8 @@ export function LeaveOrganizationDialog({ organization, open, onClose, onConfirm
           <li>What you shared with {organization.name} stops being shared. It stays on your computer.</li>
           <li>An admin has to invite you to come back.</li>
         </ul>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" disabled={!onConfirm || busy} onClick={() => { void onConfirm?.(); }}>{busy ? "Leaving…" : "Leave"}</Button>
+        <div className="mt-5">
+          <AlertDialogActions confirmLabel="Leave" busyLabel="Leaving…" busy={busy} confirmDisabled={!onConfirm} onCancel={onClose} onConfirm={() => { void onConfirm?.(); }} />
         </div>
       </div>
     </Dialog>
@@ -129,9 +129,8 @@ export function DeleteOrganizationDialog({ organization, open, onClose, onConfir
       <div className="p-5">
         <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>{title}</h2>
         <p className="mt-2 text-sm leading-5" style={{ color: "var(--text-secondary)" }}>This permanently deletes the organization and removes access for every member.</p>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" disabled={!onConfirm || busy} onClick={() => { void onConfirm?.(); }}>{busy ? "Deleting…" : "Delete organization"}</Button>
+        <div className="mt-5">
+          <AlertDialogActions permanent confirmLabel="Delete organization" busyLabel="Deleting…" busy={busy} confirmDisabled={!onConfirm} onCancel={onClose} onConfirm={() => { void onConfirm?.(); }} />
         </div>
       </div>
     </Dialog>
@@ -176,9 +175,8 @@ export function RemoveMemberDialog({ member, open, onClose, onConfirm, busy = fa
       <div className="p-5">
         <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>Remove {member.displayName}?</h2>
         <p className="mt-2 text-sm leading-5" style={{ color: "var(--text-secondary)" }}>They’ll lose access to everything shared with the organization. An Admin can invite them again later.</p>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" disabled={busy} onClick={() => { void onConfirm(); }}>{busy ? "Removing…" : "Remove member"}</Button>
+        <div className="mt-5">
+          <AlertDialogActions confirmLabel="Remove member" busyLabel="Removing…" busy={busy} onCancel={onClose} onConfirm={() => { void onConfirm(); }} />
         </div>
       </div>
     </Dialog>

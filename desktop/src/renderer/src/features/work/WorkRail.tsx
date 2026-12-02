@@ -1,4 +1,4 @@
-import { Button, ChatArchiveFeedback, archiveRestoreLocation } from "@matrix-os/ui";
+import { AlertDialogActions, ChatArchiveFeedback, archiveRestoreLocation } from "@matrix-os/ui";
 import { ChatSourceFilterMenu } from "@matrix-os/ui";
 import { filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
@@ -741,8 +741,7 @@ export function WorkRail({
         <div className="desktop-chat-design p-4 text-sm">
           <p>Archive all idle chats in this project? Running chats will be skipped.</p>
           {bulkArchiveError ? <p role="alert" className="mt-2" style={{ color: "var(--danger-text)" }}>{bulkArchiveError}</p> : null}
-          <div className="mt-4 flex justify-end gap-3"><Button variant="ghost" size="sm" disabled={bulkArchivePending} onClick={() => setArchiveProjectTarget(null)}>Cancel</Button>
-            <Button size="sm" disabled={bulkArchivePending} onClick={() => { void archiveProject(); }}>Archive chats</Button></div>
+          <div className="mt-4"><AlertDialogActions tone="default" confirmLabel="Archive chats" busy={bulkArchivePending} onCancel={() => setArchiveProjectTarget(null)} onConfirm={() => { void archiveProject(); }} /></div>
         </div>
       </Dialog>
       <WorkRailSearchDialog
