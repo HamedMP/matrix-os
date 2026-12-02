@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_SCOPES, AppOsError, AppOsGrantListSchema, AppOsGrantRequestSchema, appOsFailure, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
@@ -294,6 +294,44 @@ describe("AppPermissionsPanel", () => {
     expect(screen.getByRole("button", { name: "Revoke Start agent tasks for Term" })).toBeTruthy();
   });
 
+  it("says when a broader permission still includes the revoked one, and not otherwise", async () => {
+    const held: AppOsGrantList = { apps: [{ app: "term", name: "Term", scopes: ["terminal.observe", "terminal.control"] }] };
+    render(<AppPermissionsPanel client={{ list: async () => held, revoke: async () => undefined, onGranted: () => () => undefined }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Read terminal output for Term" }));
+    expect((await screen.findByText(/can still do this/)).textContent)
+      .toBe("Read terminal output. Term can still do this through “Control your terminals”. Revoke that permission too to stop it.");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Control your terminals for Term" }));
+    await waitFor(() => expect(screen.queryByText(/can still do this/)).toBeNull());
+    expect(screen.getByText("No apps have permissions yet")).toBeTruthy();
+  });
+
+  it("shows an approval saved while it is open, and not a row revoked while that list was on its way", async () => {
+    const held = new Set<"agents.run" | "apps.write">();
+    let hold: Promise<void> | null = null;
+    const client = createAppGrantsClient({ request: async (method, path, body) => {
+      if (method === "POST") held.add((body as { scope: "agents.run" }).scope);
+      if (method === "DELETE") held.delete(path.split("/").at(-1) as "agents.run");
+      const scopes = [...held];
+      if (method === "GET") await hold;
+      return { ok: true, result: method === "GET" ? { apps: scopes.length ? [{ app: "term", name: "Term", scopes }] : [] } : null };
+    } });
+    const view = render(<AppPermissionsPanel client={client} />);
+    await screen.findByText("No apps have permissions yet");
+    const grant = (scope: "agents.run" | "apps.write") => client.grant({ app: "term", scope, installation: "a".repeat(64) });
+    await act(() => grant("agents.run"));
+    const revoke = await screen.findByRole("button", { name: "Revoke Start agent tasks for Term" });
+    let release!: () => void;
+    hold = new Promise((resolve) => { release = resolve; });
+    await act(() => grant("apps.write"));
+    fireEvent.click(revoke);
+    await waitFor(() => expect(held.has("agents.run")).toBe(false));
+    await act(async () => { release(); await hold; });
+    expect(await screen.findByRole("button", { name: "Revoke Change your apps for Term" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Revoke Start agent tasks for Term" })).toBeNull();
+    view.unmount();
+    await grant("agents.run");
+  });
+
   it.each<[string, () => unknown]>([
     ["the request fails", () => { throw new Error("/home/secret"); }],
     ["the reply has no result", () => ({ ok: true })],
@@ -308,7 +346,7 @@ describe("AppPermissionsPanel", () => {
   });
 
   it("explains an empty list", async () => {
-    render(<AppPermissionsPanel client={{ list: async () => ({ apps: [] }), revoke: async () => undefined }} />);
+    render(<AppPermissionsPanel client={{ list: async () => ({ apps: [] }), revoke: async () => undefined, onGranted: () => () => undefined }} />);
     expect(await screen.findByText("No apps have permissions yet")).toBeTruthy();
   });
 
