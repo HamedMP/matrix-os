@@ -6,6 +6,7 @@ import { ChatApp } from "@/components/ChatApp";
 import { DesktopWindow } from "@/components/desktop/DesktopWindow";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CanvasWindow } from "@/components/canvas/CanvasWindow";
+import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
 import { ChatProvider } from "@/stores/chat-context";
 import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import type { ChatState } from "@/hooks/useChatState";
@@ -42,14 +43,18 @@ function chatState(): ChatState {
     },
   };
 }
-function renderWindow(surface: "Web Desktop" | "Web Canvas", chat: ChatState) {
+function chatWindow(surface: "Web Desktop" | "Web Canvas" | "Web Mobile", chat: ChatState) {
+  if (surface === "Web Mobile") return <ChatProvider value={chat}><MobileShell launchAppPath="__chat__" /></ChatProvider>;
   const noop = vi.fn();
-  return render(surface === "Web Canvas"
+  return surface === "Web Canvas"
     ? <ChatProvider value={chat}><CanvasWindow win={win} /></ChatProvider>
     : <DesktopWindow win={win} chat={chat} dockPosition="bottom" fullscreenWindowId={null}
         interacting={false} minimizingIds={new Set()} onAnimateMinimize={noop}
         onCloseWindow={noop} onDragEnd={noop} onDragMove={noop} onDragStart={noop}
-        onFocusWindow={noop} onOpenWindow={noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} />);
+        onFocusWindow={noop} onOpenWindow={noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} />;
+}
+function renderWindow(surface: "Web Desktop" | "Web Canvas", chat: ChatState) {
+  return render(chatWindow(surface, chat));
 }
 function renderChat(chat: ChatState, mobile = false) {
   return render(<ChatApp messages={chat.messages} sessionId={chat.sessionId} busy={chat.busy}
@@ -68,6 +73,34 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("Web Chat notification presence", () => {
+  it.each(["Web Desktop", "Web Canvas", "Web Mobile"] as const)("%s reports only the rendered matching Chat while a run is active", async (surface) => {
+    const watches = createNotificationChatPresence();
+    const updatePresence = vi.fn();
+    const unsubscribe = watches.subscribe(updatePresence);
+    const scene = (chat: ChatState) => (
+      <NotificationChatPresenceContext value={watches}>{chatWindow(surface, chat)}</NotificationChatPresenceContext>
+    );
+    try {
+      const current = chatState();
+      const loading = { ...current, messages: [], activeRunId: undefined };
+      const view = render(scene(loading));
+      await screen.findByRole("textbox", { name: "Message chat" });
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+
+      await act(async () => view.rerender(scene({ ...current, loadedChatId: current.sessionId })));
+      await screen.findByText("Original request", { exact: true });
+      expect(updatePresence).toHaveBeenLastCalledWith({ chatId: current.sessionId, runActive: true });
+
+      await act(async () => view.rerender(scene({ ...loading, sessionId: "chat_next", loadedChatId: current.sessionId })));
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+      await act(async () => view.rerender(scene({ ...loading, sessionId: "chat_next", busy: false,
+        messages: [{ id: "load_error", role: "system", content: "Chat could not be loaded. Try again.", timestamp: 0 }] })));
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+    } finally { unsubscribe(); }
+  });
+});
 
 describe("shared Web Chat run cancellation", () => {
   it.each(["Web Desktop", "Web Canvas"] as const)("%s stops the active run once without submitting or clearing the draft", async (surface) => {
