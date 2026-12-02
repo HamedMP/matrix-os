@@ -22,6 +22,7 @@ import {
   type NotificationDestination,
   type NotificationScreen,
 } from "@/lib/push";
+import { SELF_HOSTED_NOTIFICATION_OWNER } from "@/lib/notifications/native-state";
 import { recordNotificationOpened } from "@/lib/notifications/requests";
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { parseNotificationAlert } from "@/lib/notifications/wire";
@@ -73,6 +74,7 @@ async function isChatOnComputer(session: GatewaySession, chatId: string): Promis
 interface NotificationRouterProps {
   /** Whether the app can reach a computer: not while signed out of a hosted one. */
   connected: boolean;
+  selectedGatewayUrl?: string;
   setGateway: (gateway: GatewayConnection) => void;
 }
 
@@ -81,7 +83,7 @@ interface NotificationRouterProps {
  * or reached it while running, and keeps notifications about the chat or
  * thread on screen from showing while the app is open.
  */
-export function NotificationRouter({ connected, setGateway }: NotificationRouterProps) {
+export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }: NotificationRouterProps) {
   const navigation = useNavigationContainerRef();
   const router = useRouter();
   const segments = useSegments();
@@ -283,5 +285,11 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
     );
   }, [ready, taps, open]);
 
-  return ready ? <NativeNotificationPresence open={openBanner} /> : null;
+  const terminalGatewayUrl = selectedGatewayUrl === HOSTED_GATEWAY_URL ? activeGatewayUrl : selectedGatewayUrl;
+  const visibleTerminal = screen?.kind === "terminal" && terminalGatewayUrl ? {
+    ownerId: userId === "signed-out" ? SELF_HOSTED_NOTIFICATION_OWNER : userId,
+    gatewayUrl: terminalGatewayUrl,
+    session: screen.session,
+  } : null;
+  return ready ? <NativeNotificationPresence open={openBanner} visibleTerminal={visibleTerminal} /> : null;
 }

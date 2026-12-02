@@ -59,6 +59,7 @@ export class NotificationPresenceSocket {
   private connection: Connection | null = null;
   private active = false;
   private viewing: ViewedNotificationChat | null = null;
+  private viewingTerminal: string | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private backoff = MIN_RECONNECT_MS;
 
@@ -82,6 +83,10 @@ export class NotificationPresenceSocket {
     if (this.viewing?.chatId === viewing?.chatId && this.viewing?.runActive === viewing?.runActive) return;
     this.viewing = viewing;
     if (this.connection?.ready) this.sendPresence(this.connection);
+  }
+
+  setViewingTerminal(session: string | null): void {
+    this.viewingTerminal = session;
   }
 
   acknowledgeDisplayed(id: string): void {
@@ -110,6 +115,7 @@ export class NotificationPresenceSocket {
     if (!this.active || this.connection || !this.options.current()) return;
     const connection: Connection = { cancellation: new AbortController(), ready: false };
     this.connection = connection;
+    connection.handshake = setTimeout(() => this.reconnect(connection), HANDSHAKE_TIMEOUT_MS);
     try {
       const socket = await this.options.connect(connection.cancellation.signal);
       if (!this.isCurrent(connection)) {
@@ -121,7 +127,6 @@ export class NotificationPresenceSocket {
         return;
       }
       connection.socket = socket;
-      connection.handshake = setTimeout(() => this.reconnect(connection), HANDSHAKE_TIMEOUT_MS);
       socket.onopen = () => this.send(connection, {
         type: "hello", surface: "mobile", deviceId: this.options.deviceId,
         appVersion: this.options.appVersion, permission: "granted",
@@ -217,7 +222,12 @@ export class NotificationPresenceSocket {
     const finish = (session: string | null) => {
       if (!isCurrent()) return;
       this.cancelThreadLookup(connection);
-      this.show(connection, notification, session ? { type: "terminal", session } : null);
+      // Focus can change while the gateway looks up the thread's terminal.
+      if (session && session === this.viewingTerminal) {
+        this.send(connection, { type: "ack", id: notification.id, outcome: "inline" });
+      } else {
+        this.show(connection, notification, session ? { type: "terminal", session } : null);
+      }
     };
     const timeout = setTimeout(() => finish(null), THREAD_LOOKUP_TIMEOUT_MS);
     const lookup = {
