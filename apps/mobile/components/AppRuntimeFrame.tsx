@@ -3,7 +3,8 @@ import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native"
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker, type MobileAppBridgeRequest } from "@/lib/app-capability-bridge";
-
+import { appOsApprovals } from "@/lib/app-os-approvals";
+import { createMobileAppOsHost, type AppOsConnection } from "@/lib/app-os-host";
 import { appRuntimeNavigation } from "@/lib/app-runtime-navigation";
 import { colors, fonts, radius, spacing } from "@/lib/theme";
 
@@ -15,6 +16,8 @@ interface AppRuntimeFrameProps {
   /** Verified against the authenticated owner catalog before creating this session. */
   runtimeSlug?: string;
   requestAppBridge?: MobileAppBridgeRequest;
+  /** App OS connection of the verified app. Its name is what approval prompts show. */
+  appOs?: AppOsConnection;
   /** Host-reviewed web destinations only; this does not grant payment permission. */
   canOpenExternalUrl?: (url: string) => boolean;
 }
@@ -31,16 +34,18 @@ export default function AppRuntimeFrame(props: AppRuntimeFrameProps) {
   return <AppRuntimeFrameContent key={launchId} {...props} launchId={launchId} />;
 }
 
-function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, launchId }: AppRuntimeFrameProps & { launchId: string }) {
+function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, appOs, launchId }: AppRuntimeFrameProps & { launchId: string }) {
   const [linkBlocked, setLinkBlocked] = useState(false);
   // react-native-webview 14 defaults the class's extra-props parameter to
   // `undefined`, which would leave every prop typed `never` through the ref.
   const webViewRef = useRef<WebView<object>>(null);
   const brokerRef = useRef<ReturnType<typeof createMobileAppCapabilityBroker> | null>(null);
   const requestRef = useRef(requestAppBridge);
+  const appOsRef = useRef(appOs);
   useLayoutEffect(() => {
     requestRef.current = requestAppBridge;
-  }, [requestAppBridge]);
+    appOsRef.current = appOs;
+  }, [requestAppBridge, appOs]);
   const hasBridge = Boolean(requestAppBridge);
   const bootstrap = app && hasBridge ? buildMobileAppBridgeScript(app, launchId) : undefined;
   useEffect(() => {
@@ -54,9 +59,10 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
           return request(path, init);
         },
         reply: (script) => webViewRef.current?.injectJavaScript(script),
+        appOs: () => createMobileAppOsHost({ app, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals }),
       });
       brokerRef.current = broker;
-      return () => { broker.dispose(); brokerRef.current = null; };
+      return () => { broker.dispose(); appOsApprovals.closeLaunch(launchId); brokerRef.current = null; };
     } catch (error) {
       console.warn("[mobile] app bridge unavailable", error instanceof Error ? error.name : "UnknownError");
     }
@@ -93,6 +99,8 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
         injectedJavaScriptBeforeContentLoaded={bootstrap}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
         onLoadStart={() => brokerRef.current?.resetDocument()}
+        onContentProcessDidTerminate={() => brokerRef.current?.resetDocument()}
+        onRenderProcessGone={() => brokerRef.current?.resetDocument()}
         onMessage={(event: WebViewMessageEvent) => {
           void brokerRef.current?.receive(event.nativeEvent.data, event.nativeEvent.url);
         }}
