@@ -141,7 +141,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     const googlePurchase = event.type === 'invoice.paid' ? invoiceTrackingEvent(event.data.object) : null;
     const googleAcquisition = event.type === 'invoice.paid' ? invoiceAcquisitionIdentity(event.data.object) : null;
     let preparationToResume: { intentId: string; clerkUserId: string } | undefined;
-    // Owners whose stored entitlement this event wrote: their plan reaches Clerk after the commit (ENG-520).
+    // Owners whose stored entitlement this event wrote: after the commit their plan reaches Clerk
+    // and PostHog person properties (ENG-520), so a rolled-back plan is never published.
     const entitlementOwners = new Set<string>();
     const persistEntitlement: typeof persistStoredEntitlement = async (trx, record) => {
       await persistStoredEntitlement(trx, record);
@@ -474,11 +475,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
           projection.clerkUserId,
           projection.runtimeSlot,
         );
-        const storedPlan = restoredFree ?? summary;
         emitTelemetry(BILLING_SUBSCRIPTION_UPDATED_EVENT, {
           distinctId: entitlement.clerkUserId,
-          // Every owner shows a plan in PostHog (ENG-520); the stored entitlement is the plan.
-          ...(storedPlan ? { set: { matrix_plan: storedPlan.planSlug, matrix_plan_status: storedPlan.status } } : {}),
           properties: buildSubscriptionTelemetryProperties({
             entitlement,
             recurringItem,

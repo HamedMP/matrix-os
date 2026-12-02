@@ -1,10 +1,13 @@
 import { MATRIX_FREE_PLAN_SLUG } from '@matrix-os/contracts';
 import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
 import type { PlatformDB } from '../db.js';
-import type { OwnerTelemetryCapture } from '../owner-plan-identity.js';
+import type { OwnerPlanSync, OwnerTelemetryCapture } from '../owner-plan-identity.js';
 import type { MetalBuildLifecycle } from '../substrates/metal-provisioner.js';
 import { isFreeMetalRuntime } from './free-runtime.js';
-import { FREE_DAILY_ALLOWANCE_MICROUSD, FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD, readMonthAllowanceUsage } from './funded-policy.js';
+import { sql } from 'kysely';
+import {
+  FREE_DAILY_ALLOWANCE_MICROUSD, FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD, freeAllowanceEntryId, readMonthAllowanceUsage,
+} from './funded-policy.js';
 
 /**
  * Server-side PostHog events for the free plan lifecycle (spec 2691, ENG-520).
@@ -131,6 +134,8 @@ export interface FreeRuntimeLifecycleReporter {
 export function createFreeRuntimeLifecycleReporter(deps: {
   db: PlatformDB;
   telemetry: FreeTierTelemetry;
+  /** Re-syncs the owner's Clerk metadata once a free runtime registers (substrate now known). */
+  planSync?: Pick<OwnerPlanSync, 'schedule'>;
   log?: (message: string) => void;
   maxPending?: number;
 }): FreeRuntimeLifecycleReporter {
@@ -167,9 +172,10 @@ export function createFreeRuntimeLifecycleReporter(deps: {
     registered(machine, at) {
       if (machine.substrate !== 'metal') return;
       const started = machine.provisionedAt === null ? Number.NaN : Date.parse(machine.provisionedAt);
-      whenFree('free_runtime_ready', machine.machineId, () => deps.telemetry.ready({
-        clerkUserId: machine.clerkUserId, machineId: machine.machineId, buildDurationMs: at.getTime() - started,
-      }));
+      whenFree('free_runtime_ready', machine.machineId, () => {
+        deps.telemetry.ready({ clerkUserId: machine.clerkUserId, machineId: machine.machineId, buildDurationMs: at.getTime() - started });
+        deps.planSync?.schedule(machine.clerkUserId);
+      });
     },
     woke(input) {
       whenFree('free_runtime_woke', input.machineId, () => deps.telemetry.woke(input));
@@ -183,12 +189,19 @@ export function createFreeRuntimeLifecycleReporter(deps: {
 /** Owner, window and period keys remembered to report an exhaustion once; oldest evicted first. */
 export const FREE_ALLOWANCE_REPORTED_MAX = 10_000;
 
+/** Allowance left below this (one cent) counts as used up. */
+export const FREE_ALLOWANCE_DUST_MICROUSD = 10_000;
+
 /**
  * Turns funded AI refusals of a free runtime into one
  * `free_ai_allowance_exhausted` per owner, window and period (per replica).
- * `budget_exceeded` is the monthly cap. `insufficient_credit` is the monthly
- * cap when the cap left today less than the full daily allowance, else the
- * daily allowance. The window is read from the ledger off the request path.
+ * A refusal is only an exhaustion when today's allowance has (almost) nothing
+ * left: a request larger than what remains is refused while the rest is still
+ * usable, and is not reported. Today's remaining allowance is the day's grant
+ * balance less active holds; with no grant yet (the refused admission rolled
+ * its grant back) it is what today's grant would be. The window is monthly
+ * when the $20 cap limited today's grant, else daily. Read off the request
+ * path, from the ledger.
  */
 export function createFreeAllowanceExhaustionReporter(deps: {
   db: PlatformDB;
@@ -205,21 +218,38 @@ export function createFreeAllowanceExhaustionReporter(deps: {
   // Insertion-ordered; capped at FREE_ALLOWANCE_REPORTED_MAX.
   const reported = new Set<string>();
 
-  async function windowFor(ownerId: string, code: 'insufficient_credit' | 'budget_exceeded', at: Date): Promise<FreeAllowanceWindow> {
-    if (code === 'budget_exceeded') return 'monthly';
+  async function todayRemaining(ownerId: string, at: Date, todayGrant: number): Promise<number> {
+    const entryId = freeAllowanceEntryId(ownerId, at);
+    const balance = await deps.db.executor.selectFrom('ai_funded_promotional_grant_balances')
+      .select('remaining_microusd').where('grant_entry_id', '=', entryId).where('owner_id', '=', ownerId)
+      .executeTakeFirst();
+    if (!balance) return todayGrant;
+    const held = await deps.db.executor.selectFrom('ai_funded_reservation_promotional_allocations as a')
+      .innerJoin('ai_funded_usage_reservations as r', 'r.reservation_id', 'a.reservation_id')
+      .select(sql<string | number>`COALESCE(SUM(a.amount_microusd), 0)`.as('held'))
+      .where('a.grant_entry_id', '=', entryId)
+      .where('r.status', 'in', ['reserved', 'starting', 'in_flight', 'settling'])
+      .executeTakeFirst();
+    return Number(balance.remaining_microusd) - Number(held?.held ?? 0);
+  }
+
+  async function exhaustedWindow(ownerId: string, at: Date): Promise<FreeAllowanceWindow | null> {
     const earlier = await readMonthAllowanceUsage(deps.db.executor, ownerId, at);
-    return FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD - earlier < FREE_DAILY_ALLOWANCE_MICROUSD ? 'monthly' : 'daily';
+    const todayGrant = Math.max(0, Math.min(FREE_DAILY_ALLOWANCE_MICROUSD, FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD - earlier));
+    if (await todayRemaining(ownerId, at, todayGrant) >= FREE_ALLOWANCE_DUST_MICROUSD) return null;
+    return todayGrant < FREE_DAILY_ALLOWANCE_MICROUSD ? 'monthly' : 'daily';
   }
 
   return {
-    refused({ ownerId, code, at }) {
+    refused({ ownerId, at }) {
       if (pending.size >= maxPending) {
         log(`[free-tier] dropped free_ai_allowance_exhausted telemetry: ${pending.size} checks pending`);
         return;
       }
       const check = (async () => {
         try {
-          const window = await windowFor(ownerId, code, at);
+          const window = await exhaustedWindow(ownerId, at);
+          if (window === null) return;
           const period = window === 'daily' ? at.toISOString().slice(0, 10) : at.toISOString().slice(0, 7);
           const key = `${ownerId}:${window}:${period}`;
           if (reported.has(key)) return;

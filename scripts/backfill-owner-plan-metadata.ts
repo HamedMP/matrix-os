@@ -54,13 +54,12 @@ async function main(): Promise<void> {
         db,
         clerk: createClerkPlanMetadataWriter({ secretKey: readRequiredEnv('CLERK_SECRET_KEY') }),
         ...(tracker?.enabled ? {
-          capture: (event) => {
-            void tracker.captureEvent(event.event, {
-              distinctId: event.distinctId,
-              ...(event.set ? { set: event.set } : {}),
-              ...(event.setOnce ? { setOnce: event.setOnce } : {}),
-            });
-          },
+          // Awaited by the sync: a capture or flush that fails counts the owner as failed.
+          capture: (event) => tracker.captureEvent(event.event, {
+            distinctId: event.distinctId,
+            ...(event.set ? { set: event.set } : {}),
+            ...(event.setOnce ? { setOnce: event.setOnce } : {}),
+          }),
         } : {}),
       })
       : { sync: async () => true };

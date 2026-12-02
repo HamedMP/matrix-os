@@ -127,7 +127,12 @@ describe('free funded policy', () => {
     const customer = await paid.credential(await addRuntime(db, 2, 'customer', NOV));
 
     const today = await free.credential(identity);
-    await free.spend(today, 5 * USD);
+    await free.spend(today, 3 * USD);
+    // Refused for its size while $2 is still usable: not an exhaustion.
+    await expect(free.authorize(today, 2 * USD + 1)).rejects.toThrow(refusal('insufficient_credit'));
+    await reporter.drain();
+    expect(allowanceExhausted).not.toHaveBeenCalled();
+    await free.spend(today, 2 * USD);
     await expect(free.authorize(today, 1)).rejects.toThrow(refusal('insufficient_credit'));
     await expect(free.authorize(today, 1)).rejects.toThrow(refusal('insufficient_credit'));
     // A paid runtime's refusal is not a free allowance.

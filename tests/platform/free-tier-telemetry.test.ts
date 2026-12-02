@@ -141,8 +141,9 @@ describe('free plan admission telemetry and refusal records', () => {
     await Promise.all(pending);
 
     expect(of('admitted')).toEqual([{ clerkUserId: OWNER, admittedAt: NOW, source: 'journey', inviteRequired: true }]);
-    expect(planSync.schedule).toHaveBeenCalledTimes(1);
-    expect(committed).toEqual(['free']);
+    // Once after admission commits, once after the runtime row commits (so Clerk gets the substrate).
+    expect(planSync.schedule).toHaveBeenCalledTimes(2);
+    expect(committed).toEqual(['free', 'free']);
     expect(of('refused')).toEqual([]);
     expect(await refusals()).toEqual([]);
   });
@@ -264,6 +265,32 @@ describe('free plan admission telemetry and refusal records', () => {
     await runtime?.provisioner?.provision({ clerkUserId: OWNER, handle: 'freeowner' });
     expect(of('admitted')).toHaveLength(1);
     expect(planSync.schedule).toHaveBeenCalledWith(OWNER);
+  });
+
+  it('records and reports nothing for an owner whose account deletion is pending', async () => {
+    const secret = 'deletion-test-secret'.repeat(2);
+    const env = { ACCOUNT_DELETION_SECRET: secret };
+    const { AccountDeletionRepository } = await import('../../packages/platform/src/account-deletion/repository.js');
+    await new AccountDeletionRepository(db.kysely, { secret, now: () => NOW }).accept({ clerkUserId: OWNER, appleTokens: [] }, false);
+    const { telemetry, of } = recordingTelemetry();
+    const free = createFreeRuntimeProvisioner({ db, config: { maxRuntimes: 10, inviteRequired: true }, metal: metal(), env, now: () => clock, telemetry });
+    // A refusal row written now would outlive the erasure that deletion runs later.
+    const { recordFreeAdmissionRefusal } = await import('../../packages/platform/src/free-tier/admission-refusals.js');
+    expect(await recordFreeAdmissionRefusal(db, { clerkUserId: OWNER, reason: 'invite_required', at: NOW }, env)).toBe(false);
+    await free.provision({ clerkUserId: OWNER, handle: 'freeowner' });
+    expect(await refusals()).toEqual([]);
+    expect(of('refused')).toEqual([]);
+  });
+
+  it('ends a started build with a failure when no host has capacity', async () => {
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const lifecycle = { buildStarted: vi.fn(), buildFailed: vi.fn() };
+    const full = fakeHostd(async () => { throw new HostdError('capacity'); });
+    expect((await provisioner({ lifecycle, hostd: full }).provision({ clerkUserId: OWNER, handle: 'freeowner' })).kind).toBe('busy');
+    expect(lifecycle.buildStarted).toHaveBeenCalledTimes(1);
+    expect(lifecycle.buildFailed).toHaveBeenCalledExactlyOnceWith({
+      clerkUserId: OWNER, machineId: expect.stringMatching(/01$/), failureCode: 'host_capacity_full',
+    });
   });
 });
 

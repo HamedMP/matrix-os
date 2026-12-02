@@ -22,6 +22,8 @@ const CLERK_METADATA_BACKOFF_MS = 500;
 /** Scheduled syncs in flight at once (per replica); above it a sync is dropped and the backfill heals it. */
 export const OWNER_PLAN_SYNC_MAX_IN_FLIGHT = 256;
 export const OWNER_PLAN_RECONCILE_MAX_LIMIT = 500;
+/** Write-then-reread rounds per sync before giving up to the next sync or the backfill. */
+export const OWNER_PLAN_SYNC_MAX_ROUNDS = 3;
 
 const ClerkUserIdSchema = z.string().regex(/^user_[A-Za-z0-9]{1,128}$/);
 
@@ -121,14 +123,18 @@ export function createClerkPlanMetadataWriter(options: {
   };
 }
 
-/** A PostHog capture that may set person properties. Must not throw into callers; wrapped anyway. */
+/**
+ * A PostHog capture that may set person properties. Must not throw into
+ * callers (wrapped anyway). It may return its delivery result; `false` counts
+ * as a failed sync (the backfill uses this), `void` is fire-and-forget.
+ */
 export type OwnerTelemetryCapture = (input: {
   event: string;
   distinctId: string;
   properties?: Record<string, string | number | boolean>;
   set?: Record<string, string | number | boolean>;
   setOnce?: Record<string, string | number | boolean>;
-}) => void;
+}) => void | Promise<boolean>;
 
 /** PostHog person properties for the facts (the same ones every free plan event sets). */
 export function ownerPlanPersonProperties(facts: Pick<OwnerPlanFacts, 'matrixPlan' | 'matrixPlanStatus' | 'matrixSubstrate' | 'freeAdmittedAt'>): {
@@ -167,20 +173,22 @@ export function createOwnerPlanSync(deps: {
   // so an older read never lands after a newer one on this replica. Capped by maxInFlight.
   const running = new Map<string, { promise: Promise<void>; rerun: boolean }>();
 
-  async function sync(clerkUserId: string): Promise<boolean> {
-    let facts: OwnerPlanFacts | null;
+  async function read(clerkUserId: string): Promise<OwnerPlanFacts | null | 'error'> {
     try {
-      facts = await readOwnerPlanFacts(deps.db, clerkUserId);
+      return await readOwnerPlanFacts(deps.db, clerkUserId);
     } catch (error: unknown) {
       log('plan_read_failed', { error: errorKind(error) });
-      return false;
+      return 'error';
     }
-    if (!facts) return true;
+  }
+
+  async function write(facts: OwnerPlanFacts): Promise<boolean> {
     let ok = true;
     if (deps.capture) {
       try {
         const { set, setOnce } = ownerPlanPersonProperties(facts);
-        deps.capture({ event: '$set', distinctId: clerkUserId, set, setOnce });
+        // A capture that reports its outcome (the backfill) counts a failed send.
+        if (await deps.capture({ event: '$set', distinctId: facts.clerkUserId, set, setOnce }) === false) ok = false;
       } catch (error: unknown) {
         ok = false;
         log('posthog_person_failed', { error: errorKind(error) });
@@ -188,6 +196,26 @@ export function createOwnerPlanSync(deps: {
     }
     if (deps.clerk && !await deps.clerk.write(facts)) ok = false;
     return ok;
+  }
+
+  /**
+   * Writes, then rereads the stored plan and writes again if it changed while
+   * the write was in flight. Writers on other replicas or the backfill may
+   * finish in any order; whichever finishes last sees the newest row on its
+   * reread, so Clerk and PostHog converge to Postgres. Bounded rounds.
+   */
+  async function sync(clerkUserId: string): Promise<boolean> {
+    let facts = await read(clerkUserId);
+    for (let round = 0; round < OWNER_PLAN_SYNC_MAX_ROUNDS; round += 1) {
+      if (facts === 'error') return false;
+      if (facts === null) return true;
+      const ok = await write(facts);
+      const current = await read(clerkUserId);
+      if (current !== 'error' && JSON.stringify(current) === JSON.stringify(facts)) return ok;
+      facts = current;
+    }
+    log('plan_sync_unsettled', { rounds: OWNER_PLAN_SYNC_MAX_ROUNDS });
+    return false;
   }
 
   function schedule(clerkUserId: string): void {

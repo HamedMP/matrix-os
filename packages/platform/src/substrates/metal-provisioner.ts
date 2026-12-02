@@ -814,6 +814,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         const next = await place(shape.bootMiB, excluded);
         if ('error' in next || !await retargetClaim(machineId, target.id, next.host.id)) {
           await releaseClaim(machineId, target.id);
+          // The started build ends here: no host had capacity for it.
+          notifyFailed(clerkUserId, machineId, 'host_capacity_full');
           return busy();
         }
         target = next.host;

@@ -218,20 +218,25 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
   async function reportRefusal(clerkUserId: string, kind: RefusalKind, reason: FreeAdmissionRefusalReason | undefined, source: FreeRequestSource): Promise<void> {
     const recorded = reason ?? REFUSAL_REASON[kind];
     try {
-      await recordFreeAdmissionRefusal(db, { clerkUserId, reason: recorded, at: now() });
+      // False once account deletion is pending: nothing about that owner is recorded or reported.
+      if (!await recordFreeAdmissionRefusal(db, { clerkUserId, reason: recorded, at: now() }, deps.env)) return;
     } catch (error: unknown) {
       console.error('[free-tier] refused admission record failed:', error instanceof Error ? error.name : 'unknown');
     }
     deps.telemetry?.refused({ clerkUserId, reason: recorded, source });
   }
 
-  function reportAdmitted(clerkUserId: string, newly: { at: Date; inviteRequired: boolean }, source: FreeRequestSource): void {
-    deps.telemetry?.admitted({ clerkUserId, admittedAt: newly.at, source, inviteRequired: newly.inviteRequired });
+  function schedulePlanSync(clerkUserId: string): void {
     try {
       deps.planSync?.schedule(clerkUserId);
     } catch (error: unknown) {
       console.error('[free-tier] plan metadata sync scheduling failed:', error instanceof Error ? error.name : 'unknown');
     }
+  }
+
+  function reportAdmitted(clerkUserId: string, newly: { at: Date; inviteRequired: boolean }, source: FreeRequestSource): void {
+    deps.telemetry?.admitted({ clerkUserId, admittedAt: newly.at, source, inviteRequired: newly.inviteRequired });
+    schedulePlanSync(clerkUserId);
   }
 
   async function admitOrRefuse(clerkUserId: string): Promise<Admission> {
@@ -317,6 +322,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       }
       const machine = await getActiveUserMachineByClerkId(db, input.clerkUserId, FREE_RUNTIME_SLOT);
       if (!machine || machine.machineId !== result.machineId) return { kind: 'provisioning_unavailable' };
+      // The runtime row has committed: sync again so Clerk also gets the substrate.
+      schedulePlanSync(input.clerkUserId);
       return { kind: 'created', runtime: toRecord(machine) };
     },
   };

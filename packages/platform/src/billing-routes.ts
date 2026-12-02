@@ -140,11 +140,10 @@ export interface PrebillingCheckoutCoordinator {
   ): Promise<{ cleaned: boolean; intentId: string | null }>;
 }
 
-/** A billing telemetry event's distinct id, properties, and PostHog person properties (`$set`). */
+/** A billing telemetry event's distinct id and properties. */
 export interface BillingTelemetryOptions {
   distinctId?: string;
   properties?: Record<string, string | number | boolean | undefined>;
-  set?: Record<string, string | number | boolean | undefined>;
 }
 
 export function createBillingRoutes(options: {

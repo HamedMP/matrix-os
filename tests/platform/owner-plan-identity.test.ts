@@ -195,7 +195,45 @@ describe('owner plan sync and backfill', () => {
     release();
     await sync.drain();
 
+    // The first run rereads after its write and catches up; the requested rerun writes the same plan again.
+    expect(plans).toEqual(['matrix_free', 'matrix_starter', 'matrix_starter']);
+  });
+
+  it('a sync whose write raced a plan change (another replica, the backfill) rereads and writes the newer plan', async () => {
+    await seedFree('user_free1');
+    const plans: string[] = [];
+    const clerk: ClerkPlanMetadataWriter = {
+      async write(facts) {
+        plans.push(facts.matrixPlan);
+        // A live paid upgrade commits while this (older) write is in flight.
+        if (plans.length === 1) await upsertBillingEntitlement(db, paid('user_free1'));
+        return true;
+      },
+    };
+    const sync = createOwnerPlanSync({ db, clerk, log: () => {} });
+    await expect(sync.sync('user_free1')).resolves.toBe(true);
     expect(plans).toEqual(['matrix_free', 'matrix_starter']);
+  });
+
+  it('gives up after bounded rounds when the plan keeps changing, leaving it to the next sync or backfill', async () => {
+    await seedFree('user_free1');
+    let flip = false;
+    const log = vi.fn();
+    const clerk: ClerkPlanMetadataWriter = {
+      async write() {
+        flip = !flip;
+        await upsertBillingEntitlement(db, flip ? paid('user_free1') : buildFreeEntitlement('user_free1', ADMITTED));
+        return true;
+      },
+    };
+    await expect(createOwnerPlanSync({ db, clerk, log }).sync('user_free1')).resolves.toBe(false);
+    expect(log).toHaveBeenCalledWith('plan_sync_unsettled', { rounds: 3 });
+  });
+
+  it('counts a PostHog capture that reports failure (the backfill path)', async () => {
+    await seedFree('user_free1');
+    const sync = createOwnerPlanSync({ db, clerk: { write: async () => true }, capture: async () => false, log: () => {} });
+    await expect(sync.sync('user_free1')).resolves.toBe(false);
   });
 
   it('drops scheduled syncs above the in-flight cap instead of growing without bound', async () => {

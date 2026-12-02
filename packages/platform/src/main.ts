@@ -347,12 +347,11 @@ export function createApp(deps: {
   function capturePlatformEvent(
     event: MatrixTelemetryEvent,
     properties: Record<string, string | number | boolean | null | undefined>,
-    options?: { distinctId?: string; set?: Record<string, string | number | boolean | undefined> },
+    options?: { distinctId?: string },
   ): void {
     void posthogErrorTracker.captureEvent(event, {
       distinctId: options?.distinctId ?? 'matrix-platform',
       properties,
-      ...(options?.set ? { set: options.set } : {}),
     }).catch((err: unknown) => {
       const kind = err instanceof Error ? err.name : typeof err;
       console.warn(`[posthog] Failed to queue platform event ${event}: ${kind}`);
@@ -367,9 +366,7 @@ export function createApp(deps: {
       console.warn(`[posthog] Dropping unknown platform funnel event: ${event}`);
       return;
     }
-    capturePlatformEvent(event, options?.properties ?? {}, {
-      distinctId: options?.distinctId, ...(options?.set ? { set: options.set } : {}),
-    });
+    capturePlatformEvent(event, options?.properties ?? {}, { distinctId: options?.distinctId });
   }
 
   const BILLING_AUTH_FAILURE_HEADER = 'X-Auth-Failure';

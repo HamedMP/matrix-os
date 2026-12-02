@@ -53,7 +53,7 @@ export function createOwnerTelemetryRuntime(input: {
   const planSync = createOwnerPlanSync({
     db: input.db, capture, ...(secretKey ? { clerk: createClerkPlanMetadataWriter({ secretKey }) } : {}),
   });
-  const lifecycle = createFreeRuntimeLifecycleReporter({ db: input.db, telemetry });
+  const lifecycle = createFreeRuntimeLifecycleReporter({ db: input.db, telemetry, planSync });
   const allowanceExhaustion = createFreeAllowanceExhaustionReporter({ db: input.db, telemetry });
   let closing: Promise<void> | undefined;
   return {
