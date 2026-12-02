@@ -1,0 +1,401 @@
+import { createContext, runInContext, type Context } from "node:vm";
+import { TextDecoder } from "node:util";
+import {
+  APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_SOCKET_IDLE_MS, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, appOsFailure,
+} from "@matrix-os/contracts/app-os";
+import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../lib/app-capability-bridge";
+import { createAppOsApprovals } from "../lib/app-os-approvals";
+import { createMobileAppOsHost } from "../lib/app-os-host";
+
+const runtimeUrl = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
+const installation = "c".repeat(64);
+const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+const attach = { ref, mode: "control", cols: 80, rows: 24 };
+const challenge = appOsFailure("approval_required", "terminal.control", installation);
+const list = { workspaces: [] };
+const settle = async () => { for (let index = 0; index < 12; index++) await new Promise((resolve) => setImmediate(resolve)); };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+class FakeSocket {
+  sent: Array<Record<string, unknown>> = [];
+  closed = false;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  send(text: string) { this.sent.push(JSON.parse(text)); }
+  close() { this.closed = true; this.onclose?.(); }
+  receive(frame: unknown) { this.onmessage?.({ data: typeof frame === "string" ? frame : JSON.stringify(frame) }); }
+  opens() { return this.sent.filter((frame) => frame.type === "open"); }
+}
+
+let cleanup: Array<() => void> = [];
+function launch(reply: (body: Record<string, unknown>, path: string) => Response | Promise<Response> = () => json({ ok: true, result: list })) {
+  const sockets: FakeSocket[] = [];
+  const scripts: string[] = [];
+  const answers: Array<(allowed: boolean) => void> = [];
+  const ask = jest.fn((_request: { name: string; scope: string }) => new Promise<boolean>((resolve) => { answers.push(resolve); }));
+  const approvals = createAppOsApprovals({ ask });
+  const bridgeRequest = jest.fn(async () => json({}));
+  const request = jest.fn(async (path: string, init: RequestInit) => reply(JSON.parse(init.body as string), path));
+  const connection = {
+    computer: "https://app.matrix-os.com/vm/fixture", name: "Verified Notes", request,
+    openSocket: jest.fn(async () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      setImmediate(() => socket.receive({ type: "ready" }));
+      return socket as unknown as WebSocket;
+    }),
+  };
+  let context: Context;
+  let delivering = true;
+  const broker = createMobileAppCapabilityBroker({
+    app: "notes", runtimeUrl, launchId: "launch", request: bridgeRequest,
+    reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); },
+    appOs: () => createMobileAppOsHost({ app: "notes", launch: "launch", connection: () => connection, approvals }),
+  });
+  const posted: string[] = [];
+  const listeners: Record<string, () => void> = {};
+  const timers: Array<ReturnType<typeof setTimeout>> = [];
+  function load() {
+    context = createContext({
+      setTimeout: (run: () => void, ms: number) => { const timer = setTimeout(run, ms); timers.push(timer); return timer; }, clearTimeout, console, events: [] as unknown[],
+      window: {
+        top: null, addEventListener: (name: string, listener: () => void) => { listeners[name] = listener; },
+        ReactNativeWebView: { postMessage: (data: string) => { posted.push(data); setImmediate(() => void broker.receive(data, runtimeUrl)); } },
+      },
+    });
+    runInContext(buildMobileAppBridgeScript("notes", "launch"), context);
+  }
+  load();
+  cleanup.push(() => { broker.dispose(); timers.forEach(clearTimeout); answers.forEach((answer) => answer(false)); });
+  const run = (code: string) => runInContext(`(function(){var MatrixOS=window.MatrixOS;return ${code};})()`, context);
+  const subscribe = () => run(`MatrixOS.terminal.tab.attach(${JSON.stringify(attach)},{onEvent:function(e){events.push(e)},onClose:function(r){events.push("closed:"+r)}})`) as Promise<{ send(frame: unknown): void; close(): void }>;
+  /** Opens one accepted stream. */
+  async function open() {
+    const pending = subscribe();
+    await settle();
+    const socket = sockets.at(-1)!;
+    const id = socket.opens().at(-1)!.id as string;
+    socket.receive({ type: "opened", id });
+    return { stream: await pending, socket, id };
+  }
+  const calls = (path: string) => request.mock.calls.filter(([target]) => target === path).map(([, init]) => JSON.parse(init.body as string));
+  return {
+    answers, ask, bridgeRequest, broker, calls, connection, listeners, load, open, posted, request, run, scripts, sockets, subscribe,
+    events: () => JSON.parse(JSON.stringify((context as unknown as { events: unknown[] }).events)) as unknown[],
+    stall: () => { delivering = false; },
+  };
+}
+
+beforeEach(() => {
+  Object.defineProperty(globalThis, "TextDecoder", { configurable: true, value: TextDecoder });
+  jest.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+afterEach(() => { for (const step of cleanup) step(); cleanup = []; jest.useRealTimers(); jest.restoreAllMocks(); });
+
+describe("calls", () => {
+  it("sends the call route exactly the app, operation and input, and returns the result", async () => {
+    const app = launch();
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).resolves.toEqual(list);
+    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "terminal.tabs.list", input: {} }]);
+    expect(app.connection.openSocket).not.toHaveBeenCalled();
+  });
+
+  it("describes operations, and reports them unavailable from an older computer", async () => {
+    const app = launch((body) => body.operation === "os.describe"
+      ? json({ ok: true, result: { version: 1, operations: [{ name: "terminal.tabs.list", state: "available" }] } }) : json({}, 500));
+    const described = await app.run("MatrixOS.os.describe()");
+    expect(described.operations).toContainEqual({ name: "terminal.tabs.list", state: "available" });
+    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "os.describe", input: {} }]);
+    const old = await launch(() => json({}, 404)).run("MatrixOS.os.describe()");
+    expect(old.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
+  });
+
+  it.each([[401, "unavailable"], [403, "unavailable"], [413, "too_large"]])("maps transport refusal %s to %s", async (status, code) => {
+    await expect(launch(() => json({ error: "private" }, status)).run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code });
+  });
+
+  it("refuses a reply that is not an App OS envelope", async () => {
+    await expect(launch(() => json({ result: "raw" })).run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("ends a call after the host deadline", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    // Jest does not fake the platform's own timeout signal.
+    jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    const pending = launch(() => new Promise<Response>(() => {})).run("MatrixOS.terminal.tabs.list()");
+    const outcome = expect(pending).rejects.toMatchObject({ code: "unavailable" });
+    await settle();
+    jest.advanceTimersByTime(APP_OS_HOST_TIMEOUT_MS);
+    await outcome;
+  });
+
+  it("splits a large reply into bounded scripts", async () => {
+    const text = "é<\u2028\"".repeat(100_000);
+    const app = launch(() => json({ ok: true, result: { text } }));
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).resolves.toEqual({ text });
+    expect(app.scripts.length).toBeGreaterThan(5);
+    expect(Math.max(...app.scripts.map((script) => script.length))).toBeLessThan(512 * 1024);
+    expect(app.scripts.some((script) => /[<\u2028]/.test(script))).toBe(false);
+  });
+
+  it("admits sixteen calls at once and answers the next as busy", async () => {
+    const app = launch(() => new Promise<Response>(() => {}));
+    for (let index = 0; index < 16; index++) void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "busy" });
+    expect(app.request).toHaveBeenCalledTimes(16);
+  });
+});
+
+describe("approval", () => {
+  const untilGranted = () => {
+    let granted = false;
+    return (_body: Record<string, unknown>, path: string) => {
+      if (path === APP_GRANTS_PATH) { granted = true; return json({ ok: true, result: null }); }
+      return granted ? json({ ok: true, result: list }) : json(challenge);
+    };
+  };
+
+  it("asks with the verified name, returns the installation unchanged, and retries once", async () => {
+    const app = launch(untilGranted());
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    expect(app.ask).toHaveBeenCalledWith(expect.objectContaining({ name: "Verified Notes", scope: "terminal.control" }));
+    app.answers[0](true);
+    await expect(pending).resolves.toEqual(list);
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(2);
+    expect(app.scripts.join("")).not.toContain(installation);
+  });
+
+  it("keeps the installation out of the page when the retry is challenged again", async () => {
+    const app = launch((_body, path) => path === APP_GRANTS_PATH ? json({ ok: true, result: null }) : json(challenge));
+    const pending = app.run("MatrixOS.terminal.tabs.list()").catch((error: unknown) => error);
+    await settle();
+    app.answers[0](true);
+    expect(await pending).toMatchObject({ code: "approval_required", scope: "terminal.control" });
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(2);
+    expect(app.ask).toHaveBeenCalledTimes(1);
+    expect(app.scripts.length).toBeGreaterThan(0);
+    expect(app.scripts.join("")).not.toContain(installation);
+    expect(app.scripts.join("")).not.toContain("installation");
+  });
+
+  it("returns denied without a grant or a retry", async () => {
+    const app = launch(untilGranted());
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.answers[0](false);
+    await expect(pending).rejects.toMatchObject({ code: "denied" });
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "denied" });
+    expect(app.ask).toHaveBeenCalledTimes(1);
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([]);
+  });
+
+  it.each(["reload", "navigation", "unmount"])("sends no grant and no retry after %s", async (change) => {
+    const app = launch(untilGranted());
+    void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    await settle();
+    if (change === "reload") app.load();
+    else if (change === "navigation") app.broker.resetDocument();
+    else app.broker.dispose();
+    await settle();
+    app.answers[0](true);
+    await settle();
+    expect(app.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a refused stream and opens it again once", async () => {
+    const app = launch(untilGranted());
+    const pending = app.subscribe();
+    await settle();
+    const socket = app.sockets[0];
+    socket.receive({ type: "error", id: socket.opens()[0].id, error: challenge.error });
+    await settle();
+    app.answers[0](true);
+    await settle();
+    expect(socket.opens()).toHaveLength(2);
+    expect(socket.opens()[1]).toMatchObject({ operation: "terminal.tab.attach", input: attach });
+    socket.receive({ type: "opened", id: socket.opens()[1].id });
+    await expect(pending).resolves.toBeDefined();
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+  });
+});
+
+describe("page boundary", () => {
+  it("refuses a stale launch, document and source", async () => {
+    const app = launch();
+    await settle();
+    const ready = JSON.parse(app.posted[0]);
+    const frame = { type: "matrix:app-request", launchId: "launch", documentId: ready.documentId, id: 7, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
+    await app.broker.receive(JSON.stringify({ ...frame, launchId: "old" }), runtimeUrl);
+    await app.broker.receive(JSON.stringify({ ...frame, documentId: "old" }), runtimeUrl);
+    await app.broker.receive(JSON.stringify(frame), "https://app.matrix-os.com/settings");
+    expect(app.request).not.toHaveBeenCalled();
+    void app.broker.receive(JSON.stringify(frame), runtimeUrl);
+    await settle();
+    expect(app.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores stream and ready messages from a stale launch or document", async () => {
+    const app = launch();
+    const { socket } = await app.open();
+    const before = socket.sent.length;
+    const { documentId } = JSON.parse(app.posted[0]);
+    const input = { type: "matrix:app-stream", launchId: "launch", documentId, stream: 1, frame: { type: "input", data: "x" } };
+    for (const message of [{ ...input, documentId: "old" }, { ...input, launchId: "old" }, { type: "matrix:app-ready", launchId: "old", documentId: "other" }]) {
+      await app.broker.receive(JSON.stringify(message), runtimeUrl);
+    }
+    expect(socket.sent).toHaveLength(before);
+    expect(socket.closed).toBe(false);
+  });
+
+  it("gives page code no way to the grant route", async () => {
+    const app = launch();
+    await settle();
+    const documentId = JSON.parse(app.posted[0]).documentId;
+    const attempts = [
+      { kind: "os.grant", input: { app: "notes", scope: "terminal.control", installation } },
+      { kind: APP_GRANTS_PATH, input: {} },
+      { kind: "os.call", input: { operation: APP_GRANTS_PATH, input: {} } },
+      { kind: "os.call", input: { operation: "terminal.tabs.list", input: {}, path: APP_GRANTS_PATH } },
+      { kind: "capability", input: { kind: APP_GRANTS_PATH } },
+    ];
+    for (const [index, attempt] of attempts.entries()) {
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: index + 50, ...attempt }), runtimeUrl);
+    }
+    await settle();
+    expect(app.request).not.toHaveBeenCalled();
+    expect(app.bridgeRequest).not.toHaveBeenCalled();
+  });
+
+  it("offers no generate or navigate", () => {
+    const app = launch();
+    expect(app.run("[typeof MatrixOS.os.call, typeof MatrixOS.terminal.tab.attach, typeof MatrixOS.generate, typeof MatrixOS.navigate].join()"))
+      .toBe("function,function,undefined,undefined");
+  });
+});
+
+describe("streams", () => {
+  it("carries events and input over one socket", async () => {
+    const app = launch();
+    const first = await app.open();
+    const second = await app.open();
+    expect(app.connection.openSocket).toHaveBeenCalledTimes(1);
+    first.socket.receive({ type: "event", id: first.id, event: { type: "output", seq: 1, data: "</script>" } });
+    await settle();
+    expect(app.events()).toEqual([{ type: "output", seq: 1, data: "</script>" }]);
+    expect(app.scripts.join("")).not.toContain("<");
+    second.stream.send({ type: "input", data: "ls\r" });
+    await settle();
+    expect(second.socket.sent.at(-1)).toEqual({ type: "data", id: second.id, frame: { type: "input", data: "ls\r" } });
+    second.stream.close();
+    await settle();
+    expect(second.socket.sent.at(-1)).toEqual({ type: "close", id: second.id });
+    expect(second.socket.closed).toBe(false);
+  });
+
+  it.each(["unmount", "reload"])("closes the socket and its streams on %s", async (change) => {
+    const app = launch();
+    const { socket, id } = await app.open();
+    if (change === "unmount") app.broker.dispose(); else app.load();
+    await settle();
+    expect(socket.closed).toBe(true);
+    const scripts = app.scripts.length;
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "late" } });
+    await settle();
+    expect(app.scripts).toHaveLength(scripts);
+  });
+
+  it("closes a socket that only connects after the document is gone", async () => {
+    const app = launch();
+    const late = new FakeSocket();
+    let connect!: (socket: WebSocket) => void;
+    app.connection.openSocket.mockImplementationOnce(() => new Promise((resolve) => { connect = resolve; }));
+    void app.subscribe().catch(() => undefined);
+    await settle();
+    app.broker.dispose();
+    connect(late as unknown as WebSocket);
+    await settle();
+    expect(late.closed).toBe(true);
+  });
+
+  it("delivers a chunked snapshot intact in bounded scripts, while another stream keeps going", async () => {
+    const app = launch();
+    const snapshot = await app.open();
+    const other = await app.open();
+    const event = { type: "snapshot", seq: 9, ansi: "\u001b[1m😀é<\u2028".repeat(90_000) };
+    const text = JSON.stringify(event);
+    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
+    const total = Math.ceil(text.length / size);
+    for (let index = 0; index < total; index++) {
+      snapshot.socket.receive({ type: "chunk", id: snapshot.id, seq: 0, index, total, data: text.slice(index * size, (index + 1) * size) });
+    }
+    other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
+    for (let round = 0; round < 20; round++) await settle();
+    const received = app.events() as Array<{ type: string; data?: string }>;
+    expect(received[0]).toMatchObject({ data: "quick" });
+    expect(received[1]).toEqual(event);
+    expect(Math.max(...app.scripts.map((script) => script.length))).toBeLessThan(512 * 1024);
+  });
+
+  it("closes only the stream whose chunks do not fit together", async () => {
+    const app = launch();
+    const broken = await app.open();
+    const other = await app.open();
+    broken.socket.receive({ type: "chunk", id: broken.id, seq: 0, index: 1, total: 2, data: "x" });
+    other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "fine" } });
+    await settle();
+    expect(app.events()).toEqual(["closed:unavailable", { type: "output", seq: 1, data: "fine" }]);
+    expect(broken.socket.sent.at(-1)).toEqual({ type: "close", id: broken.id });
+  });
+
+  it.each(["not json", { type: "surprise" }, { type: "event" }, { type: "closed", id: "s1", reason: "because" }])("closes the streams on malformed frame %j", async (frame) => {
+    const app = launch();
+    const { socket, stream } = await app.open();
+    socket.receive(frame);
+    await settle();
+    expect(app.events()).toEqual(["closed:unavailable"]);
+    expect(socket.closed).toBe(true);
+    expect(() => stream.send({ type: "input", data: "x" })).toThrow(APP_OS_ERROR_MESSAGES.unavailable);
+    await app.open();
+    expect(app.connection.openSocket).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes with overflow when the page stops taking events, and injects nothing more meanwhile", async () => {
+    const app = launch();
+    const { socket, id } = await app.open();
+    await settle();
+    app.stall();
+    const before = app.scripts.length;
+    for (let index = 0; index < 40; index++) socket.receive({ type: "event", id, event: { type: "output", seq: index, data: "x".repeat(30_000) } });
+    await settle();
+    expect(app.scripts.length - before).toBe(1);
+    expect(socket.sent.at(-1)).toEqual({ type: "close", id });
+  });
+
+  it("refuses a ninth stream", async () => {
+    const app = launch();
+    for (let index = 0; index < 8; index++) await app.open();
+    await expect(app.subscribe()).rejects.toMatchObject({ code: "busy" });
+  });
+
+  it("pings well inside the idle limit and gives up on a silent socket", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    const { socket } = await app.open();
+    jest.advanceTimersByTime(APP_OS_SOCKET_IDLE_MS / 3);
+    expect(socket.sent.at(-1)).toEqual({ type: "ping" });
+    socket.receive({ type: "pong" });
+    jest.advanceTimersByTime(APP_OS_SOCKET_IDLE_MS / 3);
+    expect(socket.closed).toBe(false);
+    jest.advanceTimersByTime(APP_OS_SOCKET_IDLE_MS / 3);
+    await settle();
+    expect(socket.closed).toBe(true);
+    expect(app.events()).toEqual(["closed:unavailable"]);
+  });
+});

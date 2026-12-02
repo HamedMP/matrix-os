@@ -1,5 +1,8 @@
-import { AppAiInputSchema, AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, appRuntimeSlugFromIdentity, appCapabilityReplyBytes } from "@matrix-os/contracts";
+import { AppAiInputSchema, AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, appRuntimeSlugFromIdentity, appCapabilityReplyBytes } from "@matrix-os/contracts";
+import type { MobileAppOsHost } from "./app-os-host";
+import { APP_OS_PAGE_SOURCE, APP_OS_PAGE_TIMEOUT_MS, createAppOsPage, isAppOsKind, maxAppOsMessageBytes } from "./app-os-page";
 import { appRuntimeNavigation } from "./app-runtime-navigation";
+import { readBoundedJsonReply, untilAborted } from "./bounded-json-reply";
 
 const MAX_BYTES = MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES;
 const TIMEOUT_MS = 35_000;
@@ -24,9 +27,16 @@ function requestFor(app: string, kind: unknown, input: unknown): { path: string;
   throw new Error("Invalid app request");
 }
 
+/** Escaped so a value can never end or alter the injected script. */
+function scriptJson(value: object): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
 /** A broker is scoped to one launch; navigation/unmount destroys every pending request. */
 export function createMobileAppCapabilityBroker(options: {
   app: string; runtimeUrl: string; runtimeSlug?: string; launchId: string; request: MobileAppBridgeRequest; reply: (script: string) => void;
+  /** Makes the App OS host of one document. The broker disposes it with that document. */
+  appOs?: () => MobileAppOsHost;
 }) {
   AppIdentitySchema.parse(options.app);
   const routeApp = new URL(options.runtimeUrl).pathname.match(/\/apps\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/)?.[1];
@@ -37,9 +47,12 @@ export function createMobileAppCapabilityBroker(options: {
   let active = true;
   let documentId: string | null = null;
   let generation = 0;
+  let appOsPage: ReturnType<typeof createAppOsPage> | null = null;
   function resetDocument() {
     generation++;
     documentId = null;
+    appOsPage?.dispose();
+    appOsPage = null;
     for (const controller of pending.values()) controller.abort();
     pending.clear();
   }
@@ -57,53 +70,43 @@ export function createMobileAppCapabilityBroker(options: {
       console.warn("[mobile-app-bridge] invalid frame", error instanceof Error ? error.name : "UnknownError");
       return;
     }
-    if (!frame || frame.launchId !== options.launchId || (frame.kind !== "db" && bytes(data) > MAX_APP_CAPABILITY_BYTES)) return;
+    if (!frame || frame.launchId !== options.launchId || (frame.kind !== "db" && bytes(data) > (maxAppOsMessageBytes(frame) ?? MAX_APP_CAPABILITY_BYTES))) return;
     if (frame.type === "matrix:app-ready" && typeof frame.documentId === "string" && /^[a-z0-9]{1,64}$/.test(frame.documentId)) {
       resetDocument();
-      documentId = frame.documentId;
+      const currentDocument = documentId = frame.documentId;
+      appOsPage = createAppOsPage(options.appOs?.() ?? null, (batch) => {
+        options.reply(`window.__matrixAppStream&&window.__matrixAppStream(${scriptJson({ ...batch, launchId: options.launchId, documentId: currentDocument })});true;`);
+      });
       return;
     }
     if (frame.documentId !== documentId || !documentId) return;
+    if (frame.type === "matrix:app-stream") { appOsPage?.receive(frame); return; }
     const requestGeneration = generation;
     if (frame.type !== "matrix:app-request" || frame.launchId !== options.launchId || !Number.isSafeInteger(frame.id) || Number(frame.id) <= 0) return;
     const id = Number(frame.id);
     if (pending.has(id)) return;
     const send = (result: unknown) => {
       if (!active || generation !== requestGeneration) return;
-      const json = JSON.stringify({ launchId: options.launchId, id, ...result as object });
-      options.reply(`window.__matrixAppReply&&window.__matrixAppReply(${json.replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")});true;`);
+      options.reply(`window.__matrixAppReply&&window.__matrixAppReply(${scriptJson({ launchId: options.launchId, id, ...result as object })});true;`);
     };
     if (pending.size >= 32) { send({ ok: false }); return; }
     const controller = new AbortController();
     pending.set(id, controller);
+    if (isAppOsKind(frame.kind)) {
+      // The App OS host has its own deadlines: an approval can take minutes.
+      await appOsPage?.request(id, { kind: frame.kind, input: frame.input });
+      if (pending.get(id) === controller) pending.delete(id);
+      return;
+    }
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const { path, init } = requestFor(options.app, frame.kind, frame.input);
       if (path === "/api/bridge/query" && (typeof init.body !== "string" || bytes(init.body) > MAX_APP_DATABASE_REQUEST_BYTES)) throw new Error("Invalid app request");
-      const aborted = new Promise<never>((_resolve, reject) => {
-        controller.signal.addEventListener("abort", () => reject(new Error("App request unavailable")), { once: true });
-      });
-      const response = await Promise.race([options.request(path, { ...init, headers: { "content-type": "application/json" }, signal: controller.signal, redirect: "error" }), aborted]);
+      const response = await untilAborted(options.request(path, { ...init, headers: { "content-type": "application/json" }, signal: controller.signal, redirect: "error" }), controller.signal);
       if (!response.ok) throw new Error("App request unavailable");
       const maxReply = frame.kind === "db" ? MAX_APP_DATABASE_REPLY_BYTES : frame.kind === "capability" ? appCapabilityReplyBytes(AppCapabilityInputSchema.parse(frame.input)) : MAX_APP_BRIDGE_REPLY_BYTES;
-      if (Number(response.headers.get("content-length")) > maxReply) { await response.body?.cancel(); throw new Error("App response unavailable"); }
-      if (!response.body?.getReader) throw new Error("App response unavailable");
-      const reader = response.body.getReader();
-      const cancel = () => { void reader.cancel().catch(error => console.warn("[mobile-app-bridge] cancellation failed", error instanceof Error ? error.name : "UnknownError")); };
-      controller.signal.addEventListener("abort", cancel, {once:true});
-      let text=""; let size=0; let chunks=0;
-      const decoder=new TextDecoder();
-      try {
-        for (;;) {
-          const chunk=await Promise.race([reader.read(),aborted]);
-          if(chunk.done) break;
-          size+=chunk.value.byteLength;
-          if(size>maxReply || ++chunks>MAX_APP_RESPONSE_CHUNKS) { await reader.cancel(); throw new Error("App response unavailable"); }
-          text+=decoder.decode(chunk.value,{stream:true});
-        }
-        text+=decoder.decode();
-      } finally { controller.signal.removeEventListener("abort",cancel); reader.releaseLock(); }
-      if (!controller.signal.aborted) send({ ok: true, body: JSON.parse(text) });
+      const body = await readBoundedJsonReply(response, maxReply, controller.signal);
+      if (!controller.signal.aborted) send({ ok: true, body });
     } catch (error) {
       console.warn("[mobile-app-bridge] request unavailable", error instanceof Error ? error.name : "UnknownError");
       send({ ok: false });
@@ -125,16 +128,19 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
     function onChange(table,callback){if(typeof table!=="string"||!${SAFE_DATABASE_TABLE}.test(table)||typeof callback!=="function")throw new Error("Invalid database subscription");var item={table:table,callback:callback};subscriptions.push(item);if(subscriptions.length>64)subscriptions.shift();return function(){var index=subscriptions.indexOf(item);if(index>=0)subscriptions.splice(index,1);};}
     function call(kind,input){return new Promise(function(resolve,reject){
       var id=++seq, text=JSON.stringify({type:"matrix:app-request",launchId:launch,documentId:documentId,id:id,kind:kind,input:input});
-      var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:${MAX_APP_CAPABILITY_BYTES};
+      var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:kind==="os.call"?${maxAppOsMessageBytes({ type: "matrix:app-request", kind: "os.call" })}:${MAX_APP_CAPABILITY_BYTES};
       if(count>=32||utf8Bytes(text)>maximum||(kind==="db"&&utf8Bytes(JSON.stringify(Object.assign({},input,{app:app})))>${MAX_APP_DATABASE_REQUEST_BYTES})){reject(new Error("App request unavailable"));return;}
-      var timer=setTimeout(function(){delete pending[id];count--;reject(new Error("App request unavailable"));},35000);
+      var timer=setTimeout(function(){delete pending[id];count--;reject(new Error("App request unavailable"));},kind.indexOf("os.")===0?${APP_OS_PAGE_TIMEOUT_MS}:35000);
       pending[id]={resolve:resolve,reject:reject,timer:timer};count++;
       window.ReactNativeWebView.postMessage(text);
     });}
-    window.__matrixAppReply=function(reply){if(!reply||reply.launchId!==launch)return;var item=pending[reply.id];if(!item)return;clearTimeout(item.timer);delete pending[reply.id];count--;if(reply.ok)item.resolve(reply.body);else item.reject(new Error("App request unavailable"));};
+    function takePending(id){var item=pending[id];if(!item)return null;clearTimeout(item.timer);delete pending[id];count--;return item;}
+    function resolveReply(id,body){var item=takePending(id);if(item)item.resolve(body);}
+    window.__matrixAppReply=function(reply){if(!reply||reply.launchId!==launch)return;if(reply.ok)resolveReply(reply.id,reply.body);else{var item=takePending(reply.id);if(item)item.reject(new Error("App request unavailable"));}};
+    ${APP_OS_PAGE_SOURCE}
     window.addEventListener("pagehide",function(){Object.keys(pending).forEach(function(id){var item=pending[id];clearTimeout(item.timer);item.reject(new Error("App request unavailable"));});pending={};count=0;subscriptions=[];});
     window.ReactNativeWebView.postMessage(JSON.stringify({type:"matrix:app-ready",launchId:launch,documentId:documentId}));
-    window.MatrixOS={app:{name:${JSON.stringify(app)}},
+    window.MatrixOS={app:{name:${JSON.stringify(app)}},os:appOs.os,terminal:appOs.terminal,
       capabilities:function(){return call("capability",{kind:"capabilities"});},
       integrations:function(){return call("capability",{kind:"integrations.list"}).then(function(d){return d.services||[];});},
       describeService:function(service){return call("capability",{kind:"integrations.describe",service:service});},
