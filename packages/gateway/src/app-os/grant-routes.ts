@@ -76,9 +76,12 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
   }));
 
   // A nested identity such as `tools/lite` may arrive encoded or, after a proxy, decoded.
-  routes.delete("/:app{.+}/:scope", appOsBodyLimit(MAX_GRANT_BODY_BYTES), context => answer(context, async () => {
-    const app = AppIdentitySchema.safeParse(context.req.param("app"));
-    const scope = AppOsScopeSchema.safeParse(context.req.param("scope"));
+  // The scope is cut off here: not every Hono router matches a segment after `{.+}`.
+  routes.delete("/:target{.+}", appOsBodyLimit(MAX_GRANT_BODY_BYTES), context => answer(context, async () => {
+    const target = context.req.param("target") ?? "";
+    const cut = target.lastIndexOf("/");
+    const app = AppIdentitySchema.safeParse(target.slice(0, Math.max(cut, 0)));
+    const scope = AppOsScopeSchema.safeParse(target.slice(cut + 1));
     if (!app.success || !scope.success) return appOsFailure("invalid_request");
     // An uninstalled app resolves to nothing; its stored identity is revoked as given.
     const installed = await describeInstalledApp(homePath, app.data);

@@ -1,8 +1,12 @@
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Hono } from "hono";
+import { TrieRouter } from "hono/router/trie-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_ERROR_MESSAGES, AppOsGrantListSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
-import { createGateway, stubManagedEnv } from "./gateway";
+import { authMiddleware } from "../../../packages/gateway/src/auth";
+import { registerAppOs } from "../../../packages/gateway/src/server/app-os-routes";
+import { createGateway, OWNER, platformHeaders, stubManagedEnv, TOKEN } from "./gateway";
 import { createHome, installApp, installationOf, removeHome } from "./helpers";
 
 let home: string;
@@ -76,6 +80,21 @@ describe("/api/app-grants", () => {
     expect(await grantsFile()).not.toContain("terminal.control");
     expect(await reply(gateway.send("DELETE", "/api/app-grants/lite/root"))).toEqual(failure("invalid_request"));
     expect(await reply(gateway.send("DELETE", "/api/app-grants/..%2Fx/terminal.control"))).toEqual(failure("invalid_request"));
+  });
+
+  it("revokes on the router the whole gateway falls back to", async () => {
+    await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.control"] });
+    await installApp(home, "term", { permissions: ["terminal.control"] });
+    const app = new Hono({ router: new TrieRouter() });
+    app.use("*", authMiddleware(TOKEN));
+    registerAppOs(app, { homePath: home, terminal: null, terminalOwnerIds: [OWNER] });
+    const gateway = createGateway(home);
+    for (const [path, identity] of [["tools%2Flite", "tools/lite"], ["tools/lite", "tools/lite"], ["term", "term"]] as const) {
+      await grant(gateway, identity, "terminal.control");
+      const response = await app.request(`/api/app-grants/${path}/terminal.control`, { method: "DELETE", headers: platformHeaders() });
+      expect([path, response.status]).toEqual([path, 200]);
+      expect(await grantsFile()).not.toContain("terminal.control");
+    }
   });
 
   it("answers unavailable for a malformed file and leaves it as it was", async () => {
