@@ -295,6 +295,8 @@ export function createApp(deps: {
   collaboration?: PlatformCollaborationComposition;
   accountDeletion?: AccountDeletionRuntime;
   slackRoutes?: Hono<any>;
+  /** Spec 2730 factory routes: relay, GitHub token and webhook, provisioning, Linear (each authenticates itself). */
+  factoryRoutes?: Hono<any>;
   customerVpsService?: CustomerVpsService;
   activateManagedFeatures?: import('./managed-feature-activation.js').ManagedFeatureActivator;
   activatePreviewRuntimeAccess?: import('./preview-runtime-activation.js').PreviewRuntimeAccessActivator;
@@ -444,6 +446,7 @@ export function createApp(deps: {
   // Slack owns signature/runtime/account authentication. Employees may link
   // without a personal computer, so these routes precede tenant routing.
   if (deps.slackRoutes) app.route('/', deps.slackRoutes);
+  if (deps.factoryRoutes) app.route('/', deps.factoryRoutes);
 
   const platformMetricsRoutes = createPlatformMetricsRoutes({
     db,

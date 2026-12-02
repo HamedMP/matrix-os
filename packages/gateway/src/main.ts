@@ -13,12 +13,21 @@ import {
   resolveOwnerTelemetryDistinctId,
 } from "@matrix-os/observability";
 import { createGateway } from "./server.js";
+import { assertFactoryStartupEnv } from "./server/factory-env.js";
 import { tryRegisterAgentBridges } from "./shell/agent-session-bridges.js";
 
 try {
   process.loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env"));
 } catch (err: unknown) {
   console.warn("[gateway] Could not load .env:", err instanceof Error ? err.message : String(err));
+}
+
+// Factory local test mode is development-only: refuse to start rather than run without it (spec 2730).
+try {
+  assertFactoryStartupEnv(process.env);
+} catch (err: unknown) {
+  console.error(`[gateway] ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
 }
 
 const processPosthogErrorTracker = createPostHogErrorTracker({

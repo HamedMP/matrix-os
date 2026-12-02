@@ -1,0 +1,8 @@
+#!/bin/sh
+# `matrix-factory` inside a factory stage tab (specs/2730-software-factory, "Runner"):
+# done, ask, reply and evidence for the stage this tab runs. A wrapper for
+# `matrix factory`, which calls the local gateway with the local terminal token and
+# the stage token from $MATRIX_FACTORY_STAGE_DIR.
+set -eu
+APP_DIR="${MATRIX_APP_DIR:-/opt/matrix/app}"
+exec "${MATRIX_NODE_BIN:-/opt/matrix/runtime/node/bin/node}" "$APP_DIR/packages/sync-client/bin/matrix.mjs" factory "$@"

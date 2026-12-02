@@ -13,6 +13,7 @@ import {
   type MatrixDB,
   type OsViewAgentTools,
   type OwnerAudioTranscriber,
+  type FactoryKernelBinding,
   type ProjectTaskKernelBinding,
   type TerminalAgentKernelTools,
 } from "@matrix-os/kernel";
@@ -80,6 +81,8 @@ export interface KernelDispatchOverrides {
   requestApproval?: RequestApprovalFn;
   /** Project board binding for a task session's run. Server-set only; bounds the board tools to that project. */
   projectTasks?: ProjectTaskKernelBinding;
+  /** Factory designer binding (spec 2730) on the main computer. Server-set only; the principal comes from server auth. */
+  factory?: FactoryKernelBinding;
 }
 
 export interface BatchEntry {
@@ -251,6 +254,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
         terminalTools: opts.terminalTools,
         documentTools: opts.documentTools,
         ...(entry.kernelOverrides?.projectTasks ? { projectTasks: entry.kernelOverrides.projectTasks } : {}),
+        ...(entry.kernelOverrides?.factory ? { factory: entry.kernelOverrides.factory } : {}),
         ownerAudioTranscriber: opts.ownerAudioTranscriber,
       };
       try {

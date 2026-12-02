@@ -23,6 +23,8 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["PATCH"], path: new RegExp(`^/api/terminal/workspaces/${ID}/tabs/${ID}/labels$`) },
   { methods: ["POST"], path: /^\/api\/terminal\/agents\/(?:run|report|resolve|wait-children)$/ },
   { methods: ["GET"], path: /^\/api\/terminal\/templates$/ },
+  // `matrix factory done|ask|reply|evidence` (spec 2730): the runner also checks the stage's own token.
+  { methods: ["POST"], path: /^\/api\/factory\/local\/(?:done|ask|reply|evidence)$/ },
 ];
 
 /** Set by gateway auth on a request it admitted with the local token; the board then binds it to the caller's pane. */
