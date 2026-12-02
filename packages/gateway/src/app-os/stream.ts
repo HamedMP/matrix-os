@@ -1,4 +1,5 @@
 import {
+  APP_OS_ERROR_MESSAGES,
   APP_OS_GATEWAY_TIMEOUT_MS,
   APP_OS_OPERATIONS,
   APP_OS_REAUTHORIZE_MS,
@@ -8,6 +9,7 @@ import {
   type AppOsErrorCode,
   type AppOsFailure,
   type AppOsScope,
+  type AppOsServerFrame,
   type AppOsSubscribeName,
 } from "@matrix-os/contracts/app-os";
 import type { AppOsLane, AppOsOutbox } from "./outbox.js";
@@ -32,7 +34,7 @@ function refusedCloseReason(code: AppOsErrorCode): AppOsCloseReason {
 
 /** What a source writes to. `end` before `opened` refuses the open with `code`. */
 export interface AppOsStreamSink {
-  /** False once the stream has closed; a source must then attach nothing. */
+  /** False once the stream has closed or its source has ended; a source must then attach nothing. */
   isOpen(): boolean;
   /** Authorizes again now. True only for a check that nothing has overtaken; a refusal closes the stream. */
   confirm(): Promise<boolean>;
@@ -47,6 +49,7 @@ export interface AppOsStreamSink {
 
 /** A running source. `close` must release everything it holds. */
 export interface AppOsStreamHandle {
+  /** The frame matched the operation's `send` schema. */
   receive(frame: unknown): void;
   /** Called at least every 5 s while the socket is alive and the app is still allowed. */
   touch(): void;
@@ -67,7 +70,8 @@ const MAX_HELD_FRAMES = 32;
  * waits whenever the last passed check started 5 s ago or more, or the latest
  * grant change has not been checked yet. Output goes on during a check, which
  * has 5 s from the first unanswered one: a revoke therefore ends output within
- * 5 s, and a change nobody announces within 5 s of the next timed check.
+ * 5 s, and a change nobody announces within 5 s of the next timed check. All
+ * of this goes on after the source ended, until its last frame has been sent.
  */
 export function openAppOsStream(options: {
   app: string;
@@ -80,17 +84,22 @@ export function openAppOsStream(options: {
   authorize: AppOsAuthorize;
   open(sink: AppOsStreamSink): Promise<AppOsStreamHandle | null>;
   outbox: AppOsOutbox;
-  /** The stream closed: its id can be reused. */
+  /** Its last frame has been sent, or never will be: its id can be reused. */
   onClosed(): void;
   /** Its check has settled and its output has drained: its slot is free. */
   onReleased(): void;
 }): AppOsStream {
   const { app, installation, id, operation, input, outbox } = options;
   const lane: AppOsLane = outbox.lane(id);
-  const eventSchema = APP_OS_OPERATIONS[operation].event;
+  const contract = APP_OS_OPERATIONS[operation];
+  const eventSchema = contract.event;
+  const sendSchema = "send" in contract ? contract.send : null;
   let identity: string | null = null;
   let handle: AppOsStreamHandle | null = null;
   let opened = false;
+  /** The source is gone, and what it sent is still going out. */
+  let ending = false;
+  /** Decided for good: the last frame is sent, or is the only one left to send. */
   let closed = false;
   let drained = false;
   let gated = true;
@@ -113,17 +122,11 @@ export function openAppOsStream(options: {
     options.onReleased();
   }
 
-  /** Detach first, then tell the host. False when already closed. */
-  function detach(): boolean {
-    if (closed) return false;
-    closed = true;
+  function closeSource(): void {
     clearTimeout(openTimer);
-    clearTimeout(recheckTimer);
     held = [];
     closeHandle(handle);
     handle = null;
-    options.onClosed();
-    return true;
   }
 
   function closeHandle(target: AppOsStreamHandle | null): void {
@@ -131,42 +134,62 @@ export function openAppOsStream(options: {
     catch (error: unknown) { console.warn("[app-os] stream close failed", error instanceof Error ? error.name : "unknown_error"); }
   }
 
-  function refuse(error: AppOsFailure["error"]): void {
-    if (!detach()) return;
-    lane.discard({ type: "error", id, error });
+  /** Detach first, then drop what is queued and tell the host. */
+  function settle(last?: AppOsServerFrame): void {
+    if (closed) lane.discard();
+    else {
+      closed = true;
+      clearTimeout(recheckTimer);
+      closeSource();
+      lane.discard(last, options.onClosed);
+      if (!last) options.onClosed();
+    }
     drained = true;
     releaseWhenIdle();
   }
+
+  function refuse(error: AppOsFailure["error"]): void { settle({ type: "error", id, error }); }
 
   /** The source finished or failed. What it already sent still goes out, unless the stream overflowed. */
   function end(reason: AppOsSourceCloseReason, code: AppOsRefusalCode = "unavailable"): void {
+    if (closed || ending) return;
     if (!opened) { refuse(appOsFailure(code).error); return; }
     if (reason === "overflow") { close(reason); return; }
-    if (!detach()) return;
-    lane.finish({ type: "closed", id, reason }, () => { drained = true; releaseWhenIdle(); });
+    ending = true;
+    closeSource();
+    lane.finish({ type: "closed", id, reason }, () => {
+      closed = true;
+      clearTimeout(recheckTimer);
+      options.onClosed();
+    }, () => { drained = true; releaseWhenIdle(); });
   }
 
-  /** Detach and drop what is queued. Also drops what an ended stream is still sending. */
-  function close(reason?: AppOsCloseReason): void {
-    const last = detach() && reason ? { type: "closed" as const, id, reason } : undefined;
-    lane.discard(last);
-    drained = true;
-    releaseWhenIdle();
+  /** Also drops what an ended stream is still sending. */
+  function close(reason?: AppOsCloseReason): void { settle(reason && { type: "closed", id, reason }); }
+
+  /** Counts as the stream's work until it settles, however long that takes. */
+  async function countedAuthorize(): ReturnType<AppOsAuthorize> {
+    pendingWork++;
+    try { return await options.authorize(app, operation, input, installation); }
+    catch (error: unknown) {
+      console.warn("[app-os] stream authorization failed", error instanceof Error ? error.name : "unknown_error");
+      return appOsFailure("unavailable");
+    } finally {
+      pendingWork--;
+      releaseWhenIdle();
+    }
   }
 
   async function authorizeInTime(timeoutMs: number): ReturnType<AppOsAuthorize> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        options.authorize(app, operation, input, installation),
+        countedAuthorize(),
         new Promise<AppOsFailure>((resolve) => {
           timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, timeoutMs);
           timer.unref();
         }),
       ]);
-    } catch (error: unknown) {
-      console.warn("[app-os] stream authorization failed", error instanceof Error ? error.name : "unknown_error");
-      return appOsFailure("unavailable");
     } finally { clearTimeout(timer); }
   }
 
@@ -178,8 +201,11 @@ export function openAppOsStream(options: {
     const current = ++checks;
     const startedAt = Date.now();
     clearTimeout(recheckTimer);
-    unansweredSince ??= startedAt;
-    const result = await authorizeInTime(Math.max(0, unansweredSince + APP_OS_REAUTHORIZE_MS - startedAt));
+    const since = unansweredSince ??= startedAt;
+    const answer = await authorizeInTime(Math.max(0, since + APP_OS_REAUTHORIZE_MS - startedAt));
+    // The timer can be late, so the time itself decides.
+    const elapsed = Date.now() - since;
+    const result = elapsed >= 0 && elapsed < APP_OS_REAUTHORIZE_MS ? answer : answer.ok ? appOsFailure("unavailable") : answer;
     if (closed || current !== checks) return false;
     if (!result.ok) {
       if (!opened) refuse(result.error);
@@ -236,7 +262,7 @@ export function openAppOsStream(options: {
       end("unavailable");
       return;
     }
-    if (closed) { closeHandle(started); return; }
+    if (closed || ending) { closeHandle(started); return; }
     handle = started;
     flush();
   }
@@ -247,22 +273,22 @@ export function openAppOsStream(options: {
   }
 
   async function confirm(): Promise<boolean> {
-    while (!closed) if (await check()) return !closed;
+    while (sink.isOpen()) if (await check()) return sink.isOpen();
     return false;
   }
 
   const sink: AppOsStreamSink = {
-    isOpen: () => !closed,
+    isOpen: () => !closed && !ending,
     confirm,
-    confirmCurrent: async () => current() ? !closed : confirm(),
+    confirmCurrent: async () => current() ? sink.isOpen() : confirm(),
     opened() {
-      if (closed || opened) return;
+      if (!sink.isOpen() || opened) return;
       opened = true;
       clearTimeout(openTimer);
       lane.frame({ type: "opened", id });
     },
     event(event) {
-      if (closed) return;
+      if (!sink.isOpen()) return;
       const parsed = eventSchema.safeParse(event);
       if (!parsed.success) {
         console.warn("[app-os] stream event did not match its schema", operation);
@@ -278,8 +304,15 @@ export function openAppOsStream(options: {
   void check();
 
   return {
-    receive(frame, bytes) {
-      if (closed) return;
+    receive(raw, bytes) {
+      if (!sink.isOpen() || !sendSchema) return;
+      const parsed = sendSchema.safeParse(raw);
+      if (!parsed.success) {
+        // Nothing was shown before it opened, so there is nowhere to show this.
+        if (opened) sink.event({ type: "error", code: "invalid_request", message: APP_OS_ERROR_MESSAGES.invalid_request } as { type: string });
+        return;
+      }
+      const frame = parsed.data;
       if (handle && current()) { handle.receive(frame); return; }
       if (held.length >= MAX_HELD_FRAMES || heldBytes + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) { end("overflow", "too_large"); return; }
       held.push(frame);

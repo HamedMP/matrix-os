@@ -326,6 +326,20 @@ describe("staying authorized", () => {
     expect(peer.closedWith("t")).toEqual([]);
   });
 
+  it("refuses a frame of the wrong shape while a check is pending, without holding it", async () => {
+    const h = await appOsHarness();
+    const peer = await h.connect();
+    await peer.opened("t");
+    const pending = Promise.withResolvers<Awaited<ReturnType<Harness["authorize"]>>>();
+    h.authorize.mockReturnValueOnce(pending.promise);
+    h.grantsChanged();
+    for (let index = 0; index < 40; index++) peer.send({ type: "data", id: "t", frame: { type: "input", data: 1 } });
+    expect(peer.received.t!.at(-1)).toMatchObject({ type: "error", code: "invalid_request" });
+    peer.type("t", "held");
+    pending.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
+    await vi.waitFor(() => expect(typed(h)).toEqual(["held"]));
+  });
+
   it("bounds input held during a check", async () => {
     const h = await appOsHarness();
     const peer = await h.connect();
@@ -443,6 +457,35 @@ describe("staying authorized", () => {
       expect(typed(h)).toEqual(["held"]);
     });
 
+    it("ignores a check that passes after its time, also when the timer for that is late", async () => {
+      const h = await appOsHarness();
+      const peer = await openedWithFakeTimers(h);
+      const late = Promise.withResolvers<Awaited<ReturnType<Harness["authorize"]>>>();
+      h.authorize.mockReturnValueOnce(late.promise);
+      h.grantsChanged();
+      peer.type("t", "held");
+      vi.setSystemTime(Date.now() + APP_OS_REAUTHORIZE_MS);
+      late.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect([typed(h), peer.closedWith("t")]).toEqual([[], ["unavailable"]]);
+    });
+
+    it("keeps a slot for a check that ran out of time until that check settles", async () => {
+      const h = await appOsHarness();
+      const peer = await h.connect();
+      const hung = Promise.withResolvers<AppOsFailure>();
+      h.authorize.mockReturnValue(hung.promise);
+      for (let index = 0; index < APP_OS_STREAMS_PER_DOCUMENT; index++) peer.open(`s${index}`);
+      await vi.advanceTimersByTimeAsync(APP_OS_REAUTHORIZE_MS);
+      expect(peer.refusedWith("s0")).toEqual(["unavailable"]);
+      peer.open("more");
+      expect(peer.refusedWith("more")).toEqual(["busy"]);
+      hung.resolve(appOsFailure("denied"));
+      await vi.advanceTimersByTimeAsync(0);
+      peer.open("after");
+      expect(peer.refusedWith("after")).toEqual([]);
+    });
+
     it("checks before input when its timer is late, as after a suspended computer", async () => {
       const h = await appOsHarness();
       const peer = await openedWithFakeTimers(h);
@@ -547,6 +590,58 @@ describe("staying authorized", () => {
       expect(h.attachments[0]!.closed).toBe(true);
       expect(active.raw.close).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("a stream whose source ended while its output is queued", () => {
+  async function ending() {
+    const h = await appOsHarness();
+    const peer = await h.connect();
+    await peer.opened("t");
+    peer.hold();
+    h.attachments[0]!.emit(snapshot("s".repeat(1024 * 1024)));
+    h.attachments[0]!.emit({ type: "exit", exitCode: 0 });
+    h.attachments[0]!.input.onClose();
+    expect([h.attachments[0]!.closed, peer.closedWith("t")]).toEqual([true, []]);
+    const held = peer.frames.length;
+    return { h, peer, sentLater: () => peer.frames.slice(held).map((frame) => frame.type === "closed" ? `closed:${frame.reason}` : frame.type) };
+  }
+
+  it("drops what is not sent yet when the app loses its access", async () => {
+    const { h, peer, sentLater } = await ending();
+    h.authorize.mockResolvedValue(needsApproval());
+    h.grantsChanged();
+    await settle();
+    peer.release();
+    expect(sentLater()).toEqual(["closed:denied"]);
+  });
+
+  it("drops it when the app closes the stream, and takes a new stream of that ID after the final frame only", async () => {
+    const { peer, sentLater } = await ending();
+    peer.send({ type: "close", id: "t" });
+    peer.release();
+    expect(sentLater()).toEqual(["closed:closed"]);
+    await peer.opened("t");
+    expect(peer.raw.close).not.toHaveBeenCalled();
+    for (const closing of [false, true]) {
+      const other = await ending();
+      if (closing) other.peer.send({ type: "close", id: "t" });
+      other.peer.open("t");
+      expect(other.peer.raw.close).toHaveBeenCalledWith(1003, expect.any(String));
+    }
+  });
+
+  it("sends all of it while the app keeps its access, and frees the slot once it is written", async () => {
+    const { h, peer, sentLater } = await ending();
+    h.grantsChanged();
+    await settle();
+    for (let index = 1; index < APP_OS_STREAMS_PER_DOCUMENT; index++) peer.open(`s${index}`);
+    peer.open("more");
+    peer.release();
+    expect(sentLater().at(-1)).not.toBe("closed:denied");
+    expect([peer.closedWith("t"), peer.refusedWith("more"), peer.received.t!.at(-1)]).toEqual([["ended"], ["busy"], { type: "exit", exitCode: 0 }]);
+    peer.open("after");
+    expect(peer.refusedWith("after")).toEqual([]);
   });
 });
 
@@ -740,7 +835,7 @@ describe("over a real WebSocket", () => {
       socket.on("message", (data) => { frames.push(JSON.parse(String(data))); });
       await once(socket, "open");
       socket.send(JSON.stringify({ type: "open", id: "t", operation: "terminal.tab.attach", input: ATTACH }));
-      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event"]));
+      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event", "event"]));
       socket.close();
       await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
     }));

@@ -3,7 +3,7 @@ import {
   APP_OS_ERROR_MESSAGES,
   APP_OS_OPERATIONS,
   AppOsTerminalAttachInputSchema,
-  AppOsTerminalSendSchema,
+  type AppOsTerminalSendSchema,
   type AppOsSubscribeName,
 } from "@matrix-os/contracts/app-os";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
@@ -115,9 +115,7 @@ async function openTerminalTab(
   });
   return {
     receive(frame) {
-      const parsed = AppOsTerminalSendSchema.safeParse(frame);
-      if (parsed.success) session.receive({ ...parsed.data, terminalRef });
-      else fail("invalid_request");
+      session.receive({ ...frame as z.output<typeof AppOsTerminalSendSchema>, terminalRef });
     },
     touch() {
       if (!attached || Date.now() - lastKeepalive < KEEPALIVE_MS) return;

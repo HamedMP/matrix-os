@@ -60,7 +60,10 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
         emit: (frame: RuntimeFrame) => onFrame({ terminalRef: REF, revision: 1, ...frame }),
       };
       attachments.push(attachment);
-      queueMicrotask(() => attachment.emit({ type: "attached", canonicalSize: SIZE, nextSeq: 0, capabilities: ["binary-input-v1"] }));
+      queueMicrotask(() => {
+        attachment.emit({ type: "attached", canonicalSize: SIZE, nextSeq: 0, capabilities: ["binary-input-v1"] });
+        attachment.emit({ type: "replay-end", nextSeq: 0 });
+      });
       return { send: (frame: RuntimeFrame) => { attachment.sent.push(frame); }, close: () => { attachment.closed = true; } };
     }),
   };
@@ -124,7 +127,8 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
         if (raw.failSend) throw new Error("EPIPE /home/matrix/secret");
         const frame = AppOsServerFrameSchema.parse(JSON.parse(text));
         frames.push(frame);
-        if (frame.type === "event") (received[frame.id] ??= []).push(frame.event as never);
+        // Every attach ends its replay once. Tests are about what comes before and after.
+        if (frame.type === "event" && frame.event.type !== "replay-end") (received[frame.id] ??= []).push(frame.event as never);
         if (frame.type === "chunk") {
           if (Buffer.byteLength(frame.data) > MAX_APP_OS_SNAPSHOT_CHUNK_BYTES) throw new Error("oversized chunk");
           const assembler = assemblers.get(frame.id) ?? createAppOsChunkAssembler(frame.id);
