@@ -8,6 +8,19 @@ function resolved(node: ts.Expression, modules: Modules): ts.Node | undefined {
   return ts.isIdentifier(node) ? valueOf(node, modules) : node;
 }
 
+/** Whether a handler calls `upgradeWebSocket`: as itself, in its body, by name, or in the function that makes it. */
+export function upgrades(handler: ts.Expression, modules: Modules): boolean {
+  const isUpgrade = (node: ts.Node): boolean => {
+    if (!ts.isCallExpression(node)) return false;
+    const { expression: callee } = node;
+    return (ts.isPropertyAccessExpression(callee) ? callee.name : callee).getText() === "upgradeWebSocket";
+  };
+  const contains = (node: ts.Node): boolean => isUpgrade(node) || ts.forEachChild(node, contains) === true;
+  const value = resolved(handler, modules);
+  const maker = value && ts.isCallExpression(value) ? calledFunction(value.expression, modules) : null;
+  return (value !== undefined && contains(value)) || (maker !== null && contains(maker));
+}
+
 /** Whether a handler is middleware: it takes `next`, or it is Hono's body limit. */
 export function passesOn(handler: ts.Expression, modules: Modules): boolean {
   const value = resolved(handler, modules);
