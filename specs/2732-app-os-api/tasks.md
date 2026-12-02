@@ -84,9 +84,9 @@ The spec states acceptance checks rather than numbered stories. They map to:
 
 **Independent test**: the example builds and runs against the real client.
 
-- [ ] T035 [P] [US4] Write failing example tests in `tests/default-apps/terminal-lite.test.tsx`
-- [ ] T036 [US4] Build the example in `examples/apps/terminal-lite/`
-- [ ] T037 [P] [US4] Write `docs/dev/app-os-api.md` and update `docs/dev/app-capabilities.md`, `skills/matrix/app-builder/SKILL.md` and `home/agents/knowledge/app-generation.md`
+- [x] T035 [P] [US4] Write failing example tests in `tests/default-apps/terminal-lite.test.tsx`
+- [x] T036 [US4] Build the example in `examples/apps/terminal-lite/`
+- [x] T037 [P] [US4] Write `docs/dev/app-os-api.md` and update `docs/dev/app-capabilities.md`, `skills/matrix/app-builder/SKILL.md` and `home/agents/knowledge/app-generation.md`
 
 ## Phase 7: Polish and release readiness
 
