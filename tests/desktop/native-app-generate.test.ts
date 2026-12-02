@@ -5,7 +5,7 @@ import { APP_GENERATE_CHANNEL, createAppGenerateClient } from "@matrix-os/contra
 
 const sender = { id: 1, url: "https://gateway.test/apps/brain/" };
 // The gateway accepts every task here. `native-app-os.test.ts` covers its refusals.
-const accepting = { connect: vi.fn(), submitTask: async () => true };
+const accepting = { connect: vi.fn(), readBinding: async () => null, submitTask: async (_document: unknown, _text: string) => true };
 function fixture() {
   const generate = vi.fn();
   const bridge = new NativeAppBridge({ authGeneration: () => 0, generate, appOs: accepting, aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(), gatewayOrigin: () => "https://gateway.test" });
@@ -40,6 +40,41 @@ it("bounds kernel submissions without affecting the new text API", async () => {
   now.mockReturnValue(160_000);
   await bridge.generate(sender, "hello");
   expect(generate).toHaveBeenCalledTimes(11);
+});
+it("gives back the place of a task that was refused, so refusals do not use up the minute", async () => {
+  const { bridge, generate } = fixture();
+  vi.spyOn(Date, "now").mockReturnValue(100_000);
+  const submit = vi.spyOn(accepting, "submitTask").mockResolvedValue(false);
+  for (let i = 0; i < 12; i++) await expect(bridge.generate(sender, "hello")).rejects.toThrow("refused");
+  submit.mockRejectedValue(new Error("offline"));
+  await expect(bridge.generate(sender, "hello")).rejects.toThrow("offline");
+  submit.mockResolvedValue(true);
+  for (let i = 0; i < 10; i++) await bridge.generate(sender, "hello");
+  await expect(bridge.generate(sender, "hello")).rejects.toThrow("rate limit");
+  expect(generate).toHaveBeenCalledTimes(10);
+});
+it("does not give a place in this minute back for a task refused from the last one", async () => {
+  const { bridge } = fixture();
+  const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  let refuse!: () => void;
+  vi.spyOn(accepting, "submitTask").mockReturnValueOnce(new Promise((resolve) => { refuse = () => resolve(false); }));
+  const late = bridge.generate(sender, "late");
+  now.mockReturnValue(160_000);
+  for (let i = 0; i < 10; i++) await bridge.generate(sender, "hello");
+  refuse();
+  await expect(late).rejects.toThrow("refused");
+  await expect(bridge.generate(sender, "hello")).rejects.toThrow("rate limit");
+});
+it("has the exact kernel text accepted, and refuses a task whose text is too long with its prefix", async () => {
+  const { bridge, generate } = fixture();
+  const submit = vi.spyOn(accepting, "submitTask");
+  await bridge.generate(sender, "hello");
+  expect(submit.mock.calls.map(([, text]) => text)).toEqual(["[App: owner/brain] hello"]);
+  const longest = "x".repeat(32_000 - "[App: owner/brain] ".length);
+  await bridge.generate(sender, longest);
+  await expect(bridge.generate(sender, `${longest}x`)).rejects.toThrow();
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(generate).toHaveBeenLastCalledWith("owner/brain", longest);
 });
 it("rejects child-frame IPC and normalizes dispatcher failures", async () => {
   const { bridge, generate } = fixture();
