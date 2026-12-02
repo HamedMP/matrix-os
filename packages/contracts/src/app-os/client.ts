@@ -19,6 +19,8 @@ import {
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
   MAX_APP_OS_SEND_BYTES,
+  MAX_APP_OS_SNAPSHOT_BYTES,
+  MAX_APP_OS_STREAM_BUFFER_BYTES,
   appOsUtf8Bytes,
   isAppOsAppOperationName,
   type AppOsCallReply,
@@ -131,6 +133,12 @@ function jsonCopy(value: unknown, maxBytes: number): unknown {
   return JSON.parse(text) as unknown;
 }
 
+/** What an event costs while it waits. One that is not JSON costs more than any limit. */
+function heldCost(event: unknown): number {
+  try { return appOsUtf8Bytes(JSON.stringify(event) ?? ""); }
+  catch (error: unknown) { console.warn("[app-os] event rejected", errorKind(error)); return Infinity; }
+}
+
 /**
  * The app-facing API over a host transport. It checks only size and shape; the
  * gateway decides everything else. `MATRIX_APP_OS_SOURCE` is the same client
@@ -171,8 +179,29 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     let closed = false;
     /** The host ended the stream: nothing more comes or goes. */
     let ended: string | null = null;
+    /** The host closed the stream, or was told to: it is told once at most. */
+    let released = false;
     /** What the host said before the app had its stream, in order. Null once the app is caught up. */
     let held: (() => void)[] | null = [];
+    let heldBytes = 0;
+    let heldSnapshot = false;
+    /** Whether one more event still fits. One snapshot has its own limit. */
+    function fits(event: unknown): boolean {
+      if (!held) return true;
+      if (held.length >= APP_OS_OPENING_EVENTS) return false;
+      const cost = heldCost(event);
+      if (!heldSnapshot && isRecord(event) && event.type === "snapshot") {
+        heldSnapshot = true;
+        return cost <= MAX_APP_OS_SNAPSHOT_BYTES;
+      }
+      heldBytes += cost;
+      return heldBytes <= MAX_APP_OS_STREAM_BUFFER_BYTES;
+    }
+    /** Ends the stream here and drops what waits. */
+    function abandon(): void {
+      ended = "unavailable";
+      held = held && [];
+    }
     function notify(method: "onEvent" | "onClose", value: unknown): void {
       const failed = (error: unknown) => console.warn("[app-os] app handler failed", errorKind(error));
       // Delivery does not wait for an async handler; its rejection is only logged.
@@ -198,21 +227,25 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       stream = await transport.open(name, payload, {
         onEvent: (event) => {
           if (ended !== null) return;
-          if (held && held.length >= APP_OS_OPENING_EVENTS) { ended = "unavailable"; flooded = true; return; }
+          if (!fits(event)) { abandon(); flooded = true; return; }
           deliver(() => { if (!closed) notify("onEvent", event); });
         },
         onClose: (reason) => {
+          released = true;
           if (ended !== null) return;
           ended = reason;
           deliver(() => { finish(reason); });
         },
       });
-    } catch (error: unknown) { throw errorFrom(error); }
+    } catch (error: unknown) { abandon(); throw errorFrom(error); }
     // One task later, not a number of promise turns: those differ between clients and realms.
     await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-    if (ended !== null) {
-      if (flooded) void closeStream();
-      throw errorFrom({ code: ended });
+    // A source that finished is no failure: the app gets its stream, what it said, then the close.
+    if (ended !== null && ended !== "ended") {
+      const code = ended;
+      abandon();
+      void closeStream();
+      throw errorFrom({ code });
     }
     setTimeout(() => {
       for (let step = held?.shift(); step; step = held?.shift()) step();
@@ -221,6 +254,8 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     }, 0);
     /** A promise only for an asynchronous close. It never rejects. */
     function closeStream(): Promise<void> | undefined {
+      if (released) return undefined;
+      released = true;
       const failed = (error: unknown) => { console.warn("[app-os] close failed", errorKind(error)); };
       try {
         const result = stream.close() as unknown;
@@ -241,7 +276,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       },
       close() {
         // The transport first: an app may open a replacement from `onClose` while at the stream limit.
-        finish("closed", ended === null ? closeStream : undefined);
+        finish("closed", closeStream);
       },
     });
   }

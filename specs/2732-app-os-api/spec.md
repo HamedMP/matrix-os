@@ -303,6 +303,10 @@ required scope).
   out of lists and events, and attach returns `not_found` **(call)**.
 - Snapshots can carry 5 MiB of ANSI text, and more once JSON-encoded. The gateway
   splits them into ordered chunks that the host reassembles before `onEvent`.
+- Until the app has its stream, the client holds its events, at most 256 and
+  1 MiB beside one snapshot. A stream that opened and then `ended` in that time
+  is delivered in full and then closed. A refused open, an overflow or any other
+  close in that time is a failed subscription, and nothing held is delivered.
 - `terminal.tab.attach` resumes with the existing `fromSeq`. Hosts reconnect the
   socket, but the app decides whether to resume a stream.
 
