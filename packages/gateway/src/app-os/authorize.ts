@@ -12,7 +12,10 @@ export interface AppOsAuthorizeDeps {
 /** `input` is the validated request input. */
 export type AppOsAuthorization = { ok: true; app: AppOsApp; scope: AppOsScope; input: unknown };
 
-/** `generate()` and `navigate()` predate scopes, so an eligible app counts as having declared theirs. */
+/**
+ * Only hosts call `kernel.submit`, to admit `generate()` and `navigate()`. Those
+ * predate scopes, so for it alone an eligible app counts as having declared theirs.
+ */
 export const APP_OS_IMPLIED_SCOPES: Readonly<Partial<Record<AppOsOperationName, AppOsScope>>> = Object.freeze({ "kernel.submit": "agents.run" });
 
 function declares(app: AppOsApp, scope: AppOsScope): boolean {
@@ -70,7 +73,12 @@ export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string, in
     && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
 }
 
-/** Every operation's state for one app, and the installation of an eligible one. `served` says whether this gateway can run an operation at all. */
+/**
+ * Every operation's state for one app, and the installation of an eligible one.
+ * This is the host's view: it includes the operations only hosts call, which
+ * the app-facing client leaves out. `served` says whether this gateway can run
+ * an operation at all.
+ */
 export async function describeAppOs(
   deps: AppOsAuthorizeDeps, app: string, served: (operation: AppOsOperationName) => boolean,
 ): Promise<AppOsDescription> {

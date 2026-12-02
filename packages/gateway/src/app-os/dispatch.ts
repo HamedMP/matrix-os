@@ -28,6 +28,7 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
     async "permissions.request"() {
       return { ok: true, result: { granted: true } };
     },
+    // Only hosts call this. A host starts the task itself once it is accepted.
     async "kernel.submit"(_principal, { app }) {
       const release = submits.admitApp(app.identity);
       if (!release) return appOsFailure("busy");
