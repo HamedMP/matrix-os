@@ -86,6 +86,8 @@ export function ProjectBoard({ client, preferencesKey, storage, accessory, onImp
     // Reloaded whenever the board reloads (saves and change signals), so the sheet never edits a stale copy.
   }, [client, needsFetch, openTaskId, board.tasks]);
   const openTask = listedOpenTask ?? (fetchedTask?.id === openTaskId ? fetchedTask : undefined);
+  // The open sheet's task may be loaded alone (archived, archives hidden): moves and close confirmations still find it.
+  const findTask = (id: string) => board.tasks.find((task) => task.id === id) ?? (openTask?.id === id ? openTask : undefined);
   const liveCount = board.tasks.filter((task) => task.archivedAt === null).length;
   const hasArchived = liveCount < board.tasks.length;
   const empty = liveCount === 0 && !filter.showArchived;
@@ -99,7 +101,7 @@ export function ProjectBoard({ client, preferencesKey, storage, accessory, onImp
   }, [notice, dismissNotice]);
 
   const requestMove = async (taskId: string, status: TaskStatus, index: number) => {
-    const task = board.tasks.find((candidate) => candidate.id === taskId);
+    const task = findTask(taskId);
     const closing = (status === "done" || status === "canceled") && task?.status !== status;
     if (closing && (task?.chatStatus === "working" || task?.sessions.some((session) => session.agentStatus === "working"))) {
       setPendingClose({ taskId, status, index });
@@ -112,7 +114,7 @@ export function ProjectBoard({ client, preferencesKey, storage, accessory, onImp
     if (pendingClose) void board.moveTask(pendingClose.taskId, pendingClose.status, pendingClose.index, columns[pendingClose.status], { force: true });
     setPendingClose(null);
   };
-  const pendingTask = pendingClose ? board.tasks.find((task) => task.id === pendingClose.taskId) : undefined;
+  const pendingTask = pendingClose ? findTask(pendingClose.taskId) : undefined;
 
   if (board.status === "loading") {
     return <div role="status" className="flex flex-1 items-center justify-center py-16 text-[13px]" style={tone.muted}>Loading the board…</div>;

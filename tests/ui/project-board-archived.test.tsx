@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectBoard } from "../../packages/ui/src/project-board/ProjectBoard";
+import { TaskAgentWorkingError } from "../../packages/ui/src/project-board/client";
 import { boardTask, fakeBoardClient } from "./project-board-fake-client";
 
 afterEach(cleanup);
@@ -46,4 +47,16 @@ describe("ProjectBoard first open", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Archived tasks" }));
     await waitFor(() => expect(client.listTasks).toHaveBeenLastCalledWith({ includeArchived: true }));
   });
+});
+
+it("asks to confirm closing an archived task opened by id when its agent is working", async () => {
+  const all = [boardTask("t1", { title: "Live" }), boardTask("t2", { title: "Old", archivedAt: "2026-11-10T00:00:00.000Z" })];
+  const { client } = fakeBoardClient(() => all);
+  client.listTasks.mockImplementation(async (options?: { includeArchived?: boolean }) => (options?.includeArchived ? all : all.slice(0, 1)));
+  client.moveTask.mockRejectedValueOnce(new TaskAgentWorkingError());
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
+  render(<ProjectBoard client={client} detailsTaskId="t2" />);
+  fireEvent.click((await screen.findByRole("dialog", { name: "MOS-2: Old" })).querySelector<HTMLElement>("aside button[aria-haspopup=listbox]")!);
+  fireEvent.click(screen.getAllByRole("option", { name: /Done/ })[0]!);
+  expect(await screen.findByRole("dialog", { name: "Agent still working" })).toBeTruthy();
 });

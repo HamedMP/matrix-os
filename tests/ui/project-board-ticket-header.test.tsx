@@ -6,7 +6,7 @@ import { ProjectBoard } from "../../packages/ui/src/project-board/ProjectBoard";
 import { TicketHeader } from "../../packages/ui/src/project-board/TicketHeader";
 import { useChatTicket } from "../../packages/ui/src/project-board/use-chat-ticket";
 import { ProjectBoardRequestError, TaskConflictError } from "../../packages/ui/src/project-board/client";
-import { boardTask, fakeBoardClient } from "./project-board-fake-client";
+import { boardTask, deferred, fakeBoardClient } from "./project-board-fake-client";
 
 afterEach(cleanup);
 
@@ -124,4 +124,17 @@ describe("chat ticket review fixes", () => {
     act(() => fake.emit({ type: "task.updated", taskId: "t2", revision: 2 }));
     expect(await screen.findByRole("dialog", { name: "MOS-2: Renamed elsewhere" })).toBeTruthy();
   });
+});
+
+it("keeps the newer ticket when two status saves reply out of order", async () => {
+  const fake = fakeBoardClient(() => [boardTask("t1", { chatId: "chat_a", revision: 1 })]);
+  const first = deferred<ReturnType<typeof boardTask>>();
+  fake.client.moveTask.mockReturnValueOnce(first.promise).mockResolvedValueOnce(boardTask("t1", { chatId: "chat_a", status: "done", revision: 3 }));
+  const { result } = renderHook(() => useChatTicket(fake.client, "chat_a"));
+  await waitFor(() => expect(result.current.task?.id).toBe("t1"));
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.setStatus("in_progress"); });
+  await act(() => result.current.setStatus("done"));
+  await act(async () => { first.resolve(boardTask("t1", { chatId: "chat_a", status: "in_progress", revision: 2 })); await pending; });
+  expect(result.current.task).toMatchObject({ status: "done", revision: 3 });
 });

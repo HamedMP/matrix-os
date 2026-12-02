@@ -67,7 +67,8 @@ export function useChatTicket(client: ProjectBoardClient | null, chatId: string 
     setNotice(null);
     try {
       const saved = await action(task);
-      if (scope.current.client === askedClient && scope.current.chatId === askedChat) setTask(saved);
+      // Replies can land out of order (or after a newer reload): never step back to an older revision.
+      if (scope.current.client === askedClient && scope.current.chatId === askedChat) setTask((shown) => (shown?.id === saved.id && shown.revision > saved.revision ? shown : saved));
     } catch (error: unknown) {
       if (scope.current.client !== askedClient || scope.current.chatId !== askedChat) return;
       if (error instanceof TaskConflictError) {
