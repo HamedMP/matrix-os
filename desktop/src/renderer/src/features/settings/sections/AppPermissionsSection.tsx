@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { AppPermissionsPanel, createAppGrantsClient } from "@matrix-os/ui/app-os";
+import { onEvent } from "../../../lib/operator";
 import { useConnection } from "../../../stores/connection";
 import { Card, Empty, SettingsSectionHeader } from "./section-kit";
 
@@ -8,9 +9,13 @@ export default function AppPermissionsSection() {
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const authGeneration = useConnection((s) => s.authGeneration);
-  const client = useMemo(() => api && createAppGrantsClient({
-    request: (method, path, body) => method === "GET" ? api.get(path) : method === "POST" ? api.post(path, body) : api.delete(path),
-  }), [api]);
+  const client = useMemo(() => api && {
+    ...createAppGrantsClient({
+      request: (method, path, body) => method === "GET" ? api.get(path) : method === "POST" ? api.post(path, body) : api.delete(path),
+    }),
+    // The main process asks the owner and saves the answer.
+    onGranted: (listener: () => void) => onEvent("app:permission-granted", listener),
+  }, [api]);
 
   return (
     <>
