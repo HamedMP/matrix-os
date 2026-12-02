@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FleetRole } from '../../packages/contracts/src/fleet-admin.js';
 import { factorVerificationAgeMinutes } from '../../packages/platform/src/clerk-auth.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
-import type { FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
+import { monthsPerPeriod, type FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
+import { stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
 import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
 import { expirePreparedActions } from '../../packages/platform/src/fleet-admin/action-store.js';
 import { createFleetAdminAuth, type FleetActor } from '../../packages/platform/src/fleet-admin/auth.js';
@@ -326,5 +327,81 @@ describe('Clerk factor verification age', () => {
 
   it('is a typed FleetAdminError at the boundary', () => {
     expect(new FleetAdminError('limit').code).toBe('limit');
+  });
+});
+
+describe('review fixes (Greptile, layer 4)', () => {
+  async function subscription(interval: string, count: number, amount: number) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'active', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
+      stripe_price_id, billing_interval, price_unit_amount_minor, price_currency, price_interval_count, price_quantity, status,
+      latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_1', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', ${interval}, ${amount}, 'usd', ${count}, 1, 'active',
+        ${NOW.toISOString()}, 'evt_1', ${NOW.toISOString()})`.execute(db.executor);
+  }
+  const credit = { action: { type: 'billing.add_month' as const, clerkUserId: OWNER, mode: 'stripe_credit' as const }, reasonCode: 'billing_error' as const, reason: 'Outage' };
+
+  it('credits one month of an annual price, not the whole year', async () => {
+    await subscription('year', 1, 24_000);
+    const prepared = await service({ stripe: fakeStripe() }).prepare(actor('billing'), credit);
+    expect(prepared.summary.title).toContain('20.00 USD');
+    expect(monthsPerPeriod('month', 3)).toBe(3);
+    expect(monthsPerPeriod('annual', null)).toBe(12);
+    expect(monthsPerPeriod('week', 1)).toBeNull();
+  });
+
+  it('sends only one of two credits prepared together', async () => {
+    await subscription('month', 1, 2_000);
+    const credits: unknown[] = [];
+    const svc = service({ stripe: fakeStripe({ createCredit: async (input) => { credits.push(input); return { id: `cbtxn_${credits.length}` }; } }) });
+    const a = await svc.prepare(actor('billing'), credit);
+    const b = await svc.prepare(actor('billing'), credit);
+    await svc.execute(actor('billing'), a.actionId, { idempotencyKey: KEY });
+    await expect(svc.execute(actor('billing'), b.actionId, { idempotencyKey: '66666666-6666-4666-8666-666666666666' }))
+      .rejects.toMatchObject({ code: 'limit' });
+    expect(credits).toHaveLength(1);
+    expect(await events(b.actionId)).toEqual(['prepared', 'executing', 'refused']);
+  });
+
+  it('does not grant a comp to an owner who subscribed after prepare', async () => {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode: 'comp_override' }, reasonCode: 'other', reason: 'x' });
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
+      stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_new', ${CUSTOMER}, ${OWNER}, 'primary', 'max', 'price_2', 'active', ${NOW.toISOString()}, 'evt_2', ${NOW.toISOString()})`.execute(db.executor);
+    await expect(svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await db.executor.selectFrom('billing_entitlement_overrides').selectAll().execute()).toHaveLength(0);
+  });
+
+  it('never lets an old ban or unban overwrite a newer decision', async () => {
+    const calls: boolean[] = [];
+    let fail = true;
+    const clerk = { setBanned: async (_id: string, banned: boolean) => { calls.push(banned); if (fail) throw new Error('lost response'); } };
+    await db.executor.insertInto('user_machines').values({ machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running' } as never).execute();
+    const svc = service({ clerk });
+    const unban = await svc.prepare(actor('owner'), { action: { type: 'user.unban', clerkUserId: OWNER }, reasonCode: 'other', reason: 'x' });
+    expect(await svc.execute(actor('owner'), unban.actionId, { idempotencyKey: KEY, confirmText: 'alice' })).toMatchObject({ status: 'executing' });
+    // While the unban's outcome is unknown, a new ban is refused.
+    fail = false;
+    const ban = await svc.prepare(actor('owner'), { action: { type: 'user.ban', clerkUserId: OWNER }, reasonCode: 'abuse', reason: 'x' });
+    await expect(svc.execute(actor('owner'), ban.actionId, { idempotencyKey: '77777777-7777-4777-8777-777777777777', confirmText: 'alice' }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    expect(calls).toEqual([false]);
+  });
+
+  it('ends a refund Stripe refuses outright instead of leaving it open for a day', async () => {
+    const svc = service({ stripe: fakeStripe({ createRefund: async () => stripeDefinite(async () => {
+      throw Object.assign(new Error('charge_already_refunded'), { statusCode: 400 });
+    }) }) });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    await expect(svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'failed', result_code: 'conflict' });
+    await expect(stripeDefinite(async () => { throw Object.assign(new Error('rate'), { statusCode: 429 }); })).rejects.toThrow('rate');
   });
 });

@@ -142,7 +142,8 @@ export function createFleetActionService(deps: FleetActionDeps & {
     // The action stays prepared, so the same request can be retried after reverification.
     if (FLEET_STEP_UP_ACTIONS.has(action.type) && !stepUpFresh(actor)) throw new FleetAdminError('step_up_required');
 
-    const plan = fleetActionHandler(action.type).execute(action, deps);
+    const handler = fleetActionHandler(action.type);
+    const plan = handler.execute(action, deps);
     const claimInput = { actionId, actorId: actor.actorId, idempotencyKey: body.idempotencyKey, now: deps.now() };
 
     if (plan.kind === 'db') {
@@ -150,16 +151,23 @@ export function createFleetActionService(deps: FleetActionDeps & {
         const done = await deps.db.transaction(async (trx) => {
           const claimed = await claimForExecution(trx, claimInput);
           if (!claimed) return null;
+          const refusal = handler.guardClaim ? await handler.guardClaim(action, trx, claimed, deps) : null;
+          if (refusal) {
+            await finishAction(trx, claimed, { status: 'refused', resultCode: refusal, now: deps.now() });
+            return { refusal };
+          }
           const outcome = await plan.run(trx, claimed);
           await finishAction(trx, claimed, { status: 'succeeded', ...outcome, now: deps.now() });
-          return outcome;
+          return { outcome };
         });
         if (!done) throw new FleetAdminError('conflict');
-        return { actionId, status: 'succeeded', resultCode: done.resultCode ?? null };
+        if ('refusal' in done && done.refusal) throw new FleetAdminError(done.refusal, { cause: 'claim_guard' });
+        return { actionId, status: 'succeeded', resultCode: done.outcome?.resultCode ?? null };
       } catch (err: unknown) {
         // The change rolled back with its claim; record the refusal on its own.
         const code = err instanceof FleetAdminError ? err.code : 'internal';
-        if ((await getFleetAction(deps.db, actionId))?.status === 'prepared') {
+        if (!(err instanceof FleetAdminError && err.cause === 'claim_guard')
+          && (await getFleetAction(deps.db, actionId))?.status === 'prepared') {
           await refuse({ ...record, idempotencyKey: body.idempotencyKey }, code);
         }
         throw err;
@@ -169,6 +177,11 @@ export function createFleetActionService(deps: FleetActionDeps & {
     const claimed = await deps.db.transaction(async (trx) => {
       const c = await claimForExecution(trx, claimInput);
       if (!c) return null;
+      const refusal = handler.guardClaim ? await handler.guardClaim(action, trx, c, deps) : null;
+      if (refusal) {
+        await finishAction(trx, c, { status: 'refused', resultCode: refusal, now: deps.now() });
+        return { refusal };
+      }
       if (action.type === 'billing.refund') {
         // The daily cap is enforced inside the claim, serialized per actor.
         await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`fleet-refund:${actor.actorId}`}, 0))`.execute(trx.executor);
@@ -176,13 +189,13 @@ export function createFleetActionService(deps: FleetActionDeps & {
         const total = await actorRefundTotalMinor(trx, actor.actorId, since, c.actionId);
         if (total + (c.amountMinor ?? 0) > deps.refundDailyMaxMinor) {
           await finishAction(trx, c, { status: 'refused', resultCode: 'limit', now: deps.now() });
-          return 'limit' as const;
+          return { refusal: 'limit' as const };
         }
       }
       return c;
     });
     if (claimed === null) throw new FleetAdminError('conflict');
-    if (claimed === 'limit') throw new FleetAdminError('limit');
+    if ('refusal' in claimed) throw new FleetAdminError(claimed.refusal);
 
     try {
       const outcome = await plan.run(claimed);
@@ -218,7 +231,9 @@ export function createFleetActionService(deps: FleetActionDeps & {
       const handler = fleetActionHandler(action.type);
       const recovered = handler.recover ? await handler.recover(action, record, deps) : null;
       if (recovered) {
-        await deps.db.transaction((trx) => finishAction(trx, record, { status: 'succeeded', ...recovered, now: deps.now() }));
+        // A superseded decision is not replayed; its own outcome stays unconfirmed.
+        const status = recovered.resultCode === 'superseded' ? 'failed' : 'succeeded';
+        await deps.db.transaction((trx) => finishAction(trx, record, { status, ...recovered, now: deps.now() }));
         return true;
       }
       const plan = handler.execute(action, deps);
