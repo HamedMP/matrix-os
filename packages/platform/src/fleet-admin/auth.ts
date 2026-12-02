@@ -8,7 +8,7 @@ import {
   type FleetPermission,
   type FleetRole,
 } from '@matrix-os/contracts/fleet-admin';
-import type { ClerkAuth } from '../clerk-auth.js';
+import { hasVerifiedClerkBrowserSession, type ClerkAuth } from '../clerk-auth.js';
 import { CLERK_DEFAULT_ROLES } from '../organizations/roles.js';
 import { isSyncJwtConfigError, isUserSessionProvenance, verifySyncJwt, type UserSessionProvenance } from '../sync-jwt.js';
 import { FleetAdminError } from './errors.js';
@@ -53,10 +53,13 @@ export function createFleetViewerResolver(opts: {
     if (bearer && opts.platformJwtSecret) {
       try {
         const claims = await verifySyncJwt(bearer, { secret: opts.platformJwtSecret });
-        if (claims.exp > nowSeconds() && isUserSessionProvenance(claims.session_provenance)) {
-          return { actorId: claims.sub, provenance: claims.session_provenance };
-        }
-        return null;
+        if (claims.exp <= nowSeconds() || !isUserSessionProvenance(claims.session_provenance)) return null;
+        // An approved device keeps its device provenance. A browser-labelled
+        // token counts only with the server-issued human-browser evidence: the
+        // app-session exchange labels every Clerk token as a browser, including
+        // ones that never were a live browser session.
+        if (claims.session_provenance === 'clerk-browser' && claims.verified_human_browser !== true) return null;
+        return { actorId: claims.sub, provenance: claims.session_provenance };
       } catch (err: unknown) {
         // A misconfigured secret is a server fault. Anything else means this
         // is not a valid sync JWT; it may still be a Clerk session bearer.
@@ -68,6 +71,9 @@ export function createFleetViewerResolver(opts: {
     if (!token) return null;
     const result = await opts.clerkAuth.verify(token);
     if (!result.authenticated || !result.userId) return null;
+    // Only a live Clerk browser session (session id, unexpired token) is a
+    // human staff browser; other valid Clerk JWTs for the same subject are not.
+    if (!hasVerifiedClerkBrowserSession(result, result.userId, nowSeconds())) return null;
     return {
       actorId: result.userId,
       provenance: 'clerk-browser',
