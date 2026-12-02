@@ -13,6 +13,8 @@ import {
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
   MAX_APP_OS_SEND_BYTES,
+  MAX_APP_OS_SNAPSHOT_BYTES,
+  MAX_APP_OS_STREAM_BUFFER_BYTES,
   isAppOsAppOperationName,
 } from "#app-os/protocol";
 import { APP_OS_SCOPE_NAMES } from "#app-os/scopes";
@@ -83,6 +85,11 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     return JSON.parse(text);
   }
 
+  function heldCost(event) {
+    try { return utf8Bytes(JSON.stringify(event) || ""); }
+    catch (error) { warn("event rejected", error); return Infinity; }
+  }
+
   /** Runs now, so the input is copied before the app can change it. A throw becomes a rejection. */
   function attempt(work) { return new Promise(function(resolve) { resolve(work()); }); }
 
@@ -121,7 +128,22 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   function subscribe(name, input, handlers) {
     var closed = false;
     var ended = null;
+    var released = false;
     var held = [];
+    var heldBytes = 0;
+    var heldSnapshot = false;
+    function fits(event) {
+      if (!held) return true;
+      if (held.length >= ${APP_OS_OPENING_EVENTS}) return false;
+      var cost = heldCost(event);
+      if (!heldSnapshot && isRecord(event) && event.type === "snapshot") {
+        heldSnapshot = true;
+        return cost <= ${MAX_APP_OS_SNAPSHOT_BYTES};
+      }
+      heldBytes += cost;
+      return heldBytes <= ${MAX_APP_OS_STREAM_BUFFER_BYTES};
+    }
+    function abandon() { ended = "unavailable"; held = held && []; }
     var flooded = false;
     function notify(method, value) {
       var failed = function(error) { warn("app handler failed", error); };
@@ -143,22 +165,25 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
         return transport.open(name, payload, {
           onEvent: function(event) {
             if (ended !== null) return;
-            if (held && held.length >= ${APP_OS_OPENING_EVENTS}) { ended = "unavailable"; flooded = true; return; }
+            if (!fits(event)) { abandon(); flooded = true; return; }
             deliver(function() { if (!closed) notify("onEvent", event); });
           },
           onClose: function(reason) {
+            released = true;
             if (ended !== null) return;
             ended = reason;
             deliver(function() { finish(reason); });
           }
         });
-      }).then(null, function(error) { throw errorFrom(error); });
+      }).then(null, function(error) { abandon(); throw errorFrom(error); });
     }).then(function(stream) {
       return new Promise(function(resolve) { setTimeout(function() { resolve(stream); }, 0); });
     }).then(function(stream) {
-      if (ended !== null) {
-        if (flooded) closeStream();
-        throw errorFrom({ code: ended });
+      if (ended !== null && ended !== "ended") {
+        var code = ended;
+        abandon();
+        closeStream();
+        throw errorFrom({ code: code });
       }
       setTimeout(function() {
         while (held.length > 0) held.shift()();
@@ -166,6 +191,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
         if (flooded) finish("overflow", closeStream);
       }, 0);
       function closeStream() {
+        if (released) return;
+        released = true;
         var failed = function(error) { warn("close failed", error); };
         try {
           var result = stream.close();
@@ -180,7 +207,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
           try { Promise.resolve(stream.send(payload)).then(null, failed); } catch (error) { failed(error); }
         },
         close: function() {
-          finish("closed", ended === null ? closeStream : undefined);
+          finish("closed", closeStream);
         }
       });
     });

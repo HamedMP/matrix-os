@@ -24,6 +24,7 @@ import {
   MAX_APP_OS_CLIENT_FRAME_BYTES,
   MAX_APP_OS_SEND_BYTES,
   MAX_APP_OS_SNAPSHOT_CHUNK_BYTES,
+  MAX_APP_OS_STREAM_BUFFER_BYTES,
   appOsDisplayName,
   appOsFailure,
   appOsScopeSatisfied,
@@ -682,8 +683,8 @@ describe.each([
     warn.mockRestore();
   });
 
-  it("rejects a subscription whose stream ended while it was opening", async () => {
-    for (const [reason, code] of [["denied", "denied"], ["conflict", "conflict"], ["ended", "unavailable"], ["x", "unavailable"]] as const) {
+  it("rejects a subscription whose stream failed while it was opening", async () => {
+    for (const [reason, code] of [["denied", "denied"], ["conflict", "conflict"], ["overflow", "unavailable"], ["x", "unavailable"]] as const) {
       const onClose = vi.fn();
       const close = vi.fn();
       const { matrix } = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
@@ -694,6 +695,81 @@ describe.each([
       expect(onClose).not.toHaveBeenCalled();
       expect(close).not.toHaveBeenCalled();
     }
+  });
+
+  it("delivers a stream that opened and finished before the app had it", async () => {
+    const order: unknown[] = []; const close = vi.fn(); const send = vi.fn();
+    const { matrix } = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+      handlers.onEvent({ type: "output", seq: 1, data: "a" });
+      handlers.onEvent({ type: "exit", exitCode: 0 });
+      handlers.onClose("ended");
+      handlers.onEvent({ type: "output", seq: 2, data: "late" });
+      return { send, close };
+    } });
+    const tab = await matrix.terminal.tab.attach(attach, {
+      onEvent: (frame) => { order.push(frame.type); }, onClose: (reason) => { order.push(reason); },
+    });
+    order.push("handed");
+    expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
+    await vi.waitFor(() => { expect(order).toEqual(["handed", "output", "exit", "ended"]); });
+    tab.close();
+    expect(close).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(order).toHaveLength(4);
+    // A refused open is a failure, whatever the host said about it before.
+    const refused = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+      handlers.onClose("ended");
+      throw Object.assign(new Error("x"), { code: "denied" });
+    } });
+    expect(await failure(() => refused.matrix.terminal.tab.attach(attach, {}))).toEqual(fails("denied"));
+  });
+
+  it("releases the transport once after an overflow of its own, and not after a host close", async () => {
+    for (const [act, reason, releases] of [["none", "overflow", 1], ["app", "closed", 1], ["host", "overflow", 0], ["both", "closed", 0]] as const) {
+      const { matrix, state } = await setup();
+      const onEvent = vi.fn(); const onClose = vi.fn();
+      const tab = await matrix.terminal.tab.attach(attach, { onEvent, onClose });
+      for (let seq = 0; seq <= APP_OS_OPENING_EVENTS; seq++) state.handlers!.onEvent({ type: "output", seq, data: "a" });
+      if (act === "host" || act === "both") state.handlers!.onClose("unavailable");
+      if (act === "app" || act === "both") tab.close();
+      await caughtUp();
+      tab.close();
+      expect(state.close, act).toHaveBeenCalledTimes(releases);
+      expect(onClose.mock.calls, act).toEqual([[reason]]);
+      expect(onEvent, act).not.toHaveBeenCalled();
+    }
+    // A send that fails after the host closed has nothing left to release.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { matrix, state } = await setup();
+    const tab = await matrix.terminal.tab.attach(attach, {});
+    state.send.mockImplementation(async () => { throw new Error("gone"); });
+    tab.send({ type: "input", data: "x" });
+    state.handlers!.onClose("ended");
+    await caughtUp();
+    expect(state.close).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("bounds what it holds while opening by bytes, beside one snapshot", async () => {
+    const output = (bytes: number) => ({ type: "output", seq: 1, data: "\u20ac".repeat(bytes / 3) });
+    const snapshot = (ansi: string) => ({ type: "snapshot", seq: 1, ansi });
+    const half = MAX_APP_OS_STREAM_BUFFER_BYTES / 2;
+    const large = snapshot("x".repeat(2 * MAX_APP_OS_STREAM_BUFFER_BYTES));
+    const opening = async (events: unknown[]) => {
+      const onEvent = vi.fn(); const close = vi.fn();
+      const { matrix } = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+        for (const event of events) handlers.onEvent(event);
+        return { send: vi.fn(), close };
+      } });
+      const outcome = await matrix.terminal.tab.attach(attach, { onEvent }).then(() => "opened", (error: { code: string }) => error.code);
+      await caughtUp();
+      expect([onEvent.mock.calls.length, close.mock.calls.length]).toEqual(outcome === "opened" ? [events.length, 0] : [0, 1]);
+      return outcome;
+    };
+    expect(await opening([large, snapshot("small"), output(half)])).toBe("opened");
+    expect(await opening([output(half), output(half)])).toBe("unavailable");
+    expect(await opening([large, large])).toBe("unavailable");
+    expect(await opening([snapshot("x".repeat(APP_OS_SNAPSHOT_MAX_CHUNKS * MAX_APP_OS_SNAPSHOT_CHUNK_BYTES))])).toBe("unavailable");
   });
 
   it("describes operations of a newer gateway, but never the host's own", async () => {
