@@ -4,6 +4,7 @@ import { join, sep } from "node:path";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { resolveWithinHome } from "../path-security.js";
+import { APP_SESSION_ONLY_HEADER } from "../security/document-isolation.js";
 import { SAFE_SLUG } from "./manifest-schema.js";
 import { resolveAppBySlug } from "./app-index.js";
 import { loadManifest } from "./manifest-loader.js";
@@ -37,7 +38,7 @@ const CLIENT_CONTROLLED_FORWARDED = new Set([
 // (server.ts::deriveAppSessionKey). A malicious app reading it could mint
 // cookies for any slug. Shell-origin cookies (Clerk session, other apps'
 // matrix_app_session__*) are scoped to the shell and not meant for the app.
-const SENSITIVE_FORWARDED = new Set(["authorization"]);
+const SENSITIVE_FORWARDED = new Set(["authorization", APP_SESSION_ONLY_HEADER]);
 
 export function sanitizeCookieHeader(value: string): string | null {
   const kept = value

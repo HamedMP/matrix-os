@@ -126,6 +126,7 @@ import {
   resolveContainerEndpoint,
 } from './container-endpoint.js';
 import { scopeExplicitVmAppSessionCookie } from './session-routing-cookie-rewrite.js';
+import { applyAppSessionOnlyProof } from './app-session-only-proof.js';
 import { logAppDomainUpstreamFailure } from './app-domain-upstream-log.js';
 import { isFailedRuntimeBuild } from './substrates/metal-registration-window.js';
 
@@ -1073,6 +1074,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           }
         }
       }
+      if (isAppDomain) applyAppSessionOnlyProof(headers, { identity, path, cookieHeader, handle: runningMachine.handle, platformSecret });
       if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
         headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
       }
@@ -1312,6 +1314,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         }
       }
     }
+    if (isAppDomain) applyAppSessionOnlyProof(headers, { identity, path, cookieHeader, handle: record.handle, platformSecret });
     if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
       headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
     }

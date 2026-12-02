@@ -1,0 +1,111 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
+import { createServer, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, expect, it, vi } from "vitest";
+import { createAdaptorServer } from "../../packages/gateway/node_modules/@hono/node-server";
+import { registerGatewayAccessMiddleware } from "../../packages/gateway/src/server/access-middleware.js";
+import { registerAppRuntimeRoutes } from "../../packages/gateway/src/server/app-runtime-routes.js";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { APP_IFRAME_SANDBOX, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers.js";
+
+const require = createRequire(new URL("../../shell/package.json", import.meta.url));
+const TOKEN = "synthetic-runtime-token-for-browser-check";
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
+});
+
+const APP = `<!doctype html><html><head></head><body><script type="module" src="./assets/app.js"></script></body></html>`;
+// Reports what the page can do; runs as a module so asset loading is covered too.
+const SCRIPT = `
+const attempt = async (run) => { try { return await run(); } catch { return "blocked"; } };
+const report = {
+  type: "report", origin: self.origin, bridge: typeof window.MatrixOS,
+  api: await attempt(async () => (await fetch("/api/files/stat?path=apps/fixture/matrix.json")).status),
+  storage: await attempt(() => { localStorage.setItem("probe", "1"); return "available"; }),
+  worker: await attempt(async () => { await navigator.serviceWorker.register("/apps/fixture/assets/app.js"); return "registered"; }),
+};
+document.documentElement.dataset.report = JSON.stringify(report);
+parent.postMessage(report, "*");`;
+
+it("keeps raw app pages away from the owner's origin in a real browser", async () => {
+  vi.stubEnv("MATRIX_AUTH_TOKEN", TOKEN);
+  const home = await mkdtemp(join(tmpdir(), "document-isolation-browser-"));
+  cleanups.push(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, "apps/fixture/assets"), { recursive: true });
+  await writeFile(join(home, "apps/fixture/matrix.json"), JSON.stringify({
+    name: "fixture", slug: "fixture", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0", listingTrust: "first_party",
+  }));
+  await writeFile(join(home, "apps/fixture/index.html"), APP);
+  await writeFile(join(home, "apps/fixture/assets/app.js"), SCRIPT);
+  const inline = `<script type="module">${SCRIPT}</script>`;
+  await writeFile(join(home, "apps/fixture/inline.html"), inline);
+
+  const app = new Hono();
+  registerGatewayAccessMiddleware(app, { resolveAllowedOrigin: () => undefined, devAppAuthBypass: false, authToken: TOKEN, auth: {} });
+  registerFileRoutes(app, { homePath: home });
+  const manager = registerAppRuntimeRoutes(app, {
+    homePath: home, appSessionMasterSecret: TOKEN, devAppAuthBypass: false, publicHost: "localhost", onAppError: () => {},
+  });
+  cleanups.push(() => manager.shutdownAll());
+  const gateway = createAdaptorServer({ fetch: app.fetch });
+  await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => gateway.close());
+  const gatewayPort = (gateway.address() as AddressInfo).port;
+
+  // An ingress that signs the owner in, as a self-hosted install does.
+  const ingress = createServer((req, res) => {
+    if (req.url === "/") { res.writeHead(200, { "content-type": "text/html" }).end("<body></body>"); return; }
+    req.pipe(httpRequest({
+      host: "127.0.0.1", port: gatewayPort, path: req.url, method: req.method,
+      headers: { ...req.headers, authorization: `Bearer ${TOKEN}`, "x-real-ip": "127.0.0.1" },
+    }, (upstream) => { res.writeHead(upstream.statusCode ?? 502, upstream.headers); upstream.pipe(res); }));
+  });
+  await new Promise<void>((resolve) => ingress.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => ingress.close());
+  const origin = `http://localhost:${(ingress.address() as AddressInfo).port}`;
+
+  const { chromium } = require("@playwright/test") as typeof import("@playwright/test");
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, headless: true });
+  cleanups.push(() => browser.close());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const readReport = async () => {
+    await page.waitForSelector("html[data-report]", { state: "attached" });
+    return JSON.parse((await page.getAttribute("html", "data-report"))!) as Record<string, unknown>;
+  };
+
+  await page.goto(`${origin}/`);
+  expect(await page.evaluate(async () => (await fetch("/api/apps/fixture/session", { method: "POST" })).status)).toBe(200);
+
+  // The web shell's path: fetch the HTML, then run it in the sandboxed srcdoc frame.
+  const html = await page.evaluate(async () => (await fetch("/apps/fixture/")).text());
+  const framed = await page.evaluate(({ srcdoc, sandbox }) => new Promise((resolve) => {
+    addEventListener("message", (event) => { if (event.data?.type === "report") resolve(event.data); });
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", sandbox);
+    frame.srcdoc = srcdoc;
+    document.body.append(frame);
+  }), { srcdoc: injectBridgeIntoAppHtml(html, "fixture", {}, `${origin}/apps/fixture/`), sandbox: APP_IFRAME_SANDBOX });
+  expect(framed).toMatchObject({ origin: "null", api: "blocked", bridge: "object" });
+
+  const isolated = { origin: "null", api: "blocked", storage: "blocked", worker: "blocked" };
+  for (const path of ["/apps/fixture/", "/apps/fixture/inline.html", "/files/apps/fixture/inline.html", "/api/files/blob?path=apps/fixture/inline.html"]) {
+    await page.goto(`${origin}${path}`);
+    expect(await readReport(), path).toMatchObject(isolated);
+    await page.reload();
+    expect(await readReport(), `${path} reloaded`).toMatchObject(isolated);
+  }
+
+  // An app session on a direct connection has no owner authority and keeps its origin.
+  const minted = await app.request("/api/apps/fixture/session-token", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
+  const direct = `http://localhost:${gatewayPort}`;
+  await page.goto(`${direct}${((await minted.json()) as { launchUrl: string }).launchUrl}`);
+  expect(await readReport()).toMatchObject({ origin: direct, api: 401, storage: "available" });
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
+}, 60_000);

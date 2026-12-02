@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
+import { appDocumentIsolation } from "../security/document-isolation.js";
 import { registerBrowserLabRoutes, type BrowserLabOptions } from "../browser-lab/routes.js";
 import {
   createAppDispatcher,
@@ -287,6 +288,9 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     sharedBrowser: deps.browserLab?.sharedBrowser,
   });
   deps.browserLab?.onRegistered?.(browserLab);
+
+  // Below this point every /apps/ response is app content, not an OS surface.
+  app.use("/apps/:slug/*", appDocumentIsolation());
 
   if (!devAppAuthBypass) {
     app.use(

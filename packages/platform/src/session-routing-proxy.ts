@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
 import {
+  APP_SESSION_ONLY_PROXY_HEADER,
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
 } from './session-cookies.js';
@@ -22,6 +23,7 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
   'x-matrix-code-proxy-token',
+  APP_SESSION_ONLY_PROXY_HEADER,
   'x-matrix-custom-mcp-approval-proof',
   'x-matrix-browser-approval-proof',
   'x-matrix-routine-action-proof',
