@@ -7,6 +7,7 @@ import {
   APP_OS_STREAMS,
   APP_OS_STREAMS_PER_DOCUMENT,
   AppOsClientFrameSchema,
+  AppOsInstallationSchema,
   MAX_APP_OS_CLIENT_FRAME_BYTES,
   appOsFailure,
   isAppOsOperationName,
@@ -24,6 +25,8 @@ import { openAppOsSource, parseAppOsStreamInput, type AppOsTerminalDeps } from "
 export const APP_OS_SOCKETS = 64;
 export const APP_OS_SOCKETS_PER_APP = 8;
 const IDLE_SWEEP_MS = 5_000;
+/** An accepted upgrade that has not finished by then gives its place back. */
+const UPGRADE_MS = 10_000;
 
 export interface AppOsSocketOptions extends AppOsTerminalDeps {
   app: Hono;
@@ -45,6 +48,8 @@ interface RawSocket extends AppOsPeer {
 interface Connection {
   /** As the host named it. Every authorization starts from this. */
   app: string;
+  /** The installation whose document this socket serves. Streams are checked against it. */
+  installation: string;
   /** Only for counting one app's sockets. */
   identity: string;
   principal: RequestPrincipal;
@@ -57,7 +62,8 @@ interface Connection {
   slots: Set<AppOsStream>;
 }
 
-type Admitted = Pick<Connection, "app" | "identity" | "principal">;
+/** An accepted upgrade. It counts as a socket from here on. */
+type Admitted = Pick<Connection, "app" | "installation" | "identity" | "principal">;
 
 function isSubscribeOperation(name: string): name is AppOsSubscribeName {
   return isAppOsOperationName(name) && APP_OS_OPERATIONS[name].kind === "subscribe";
@@ -71,9 +77,10 @@ function parseClientFrame(text: string): AppOsClientFrame | null {
   }
 }
 
-/** `GET /ws/app-os?app=<identity>`: one socket per app document, carrying all of its streams. */
+/** `GET /ws/app-os?app=<identity>&installation=<hex>`: one socket per app document, carrying all of its streams. */
 export function registerAppOsSocket(options: AppOsSocketOptions): { close(): void } {
   const connections = new Set<Connection>();
+  const upgrading = new Map<Admitted, NodeJS.Timeout>();
   let streamSlots = 0;
   let sweepTimer: NodeJS.Timeout | null = null;
   let stopped = false;
@@ -112,15 +119,30 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     }
   }
 
-  function connect({ app, identity, principal }: Admitted, ws: WSContext): Connection | null {
+  /** Takes a place for an upgrade, unless all are taken by sockets and other upgrades. */
+  function reserve(admitted: Admitted): boolean {
+    const sameApp = [...connections, ...upgrading.keys()].filter(({ identity }) => identity === admitted.identity).length;
+    if (connections.size + upgrading.size >= APP_OS_SOCKETS || sameApp >= APP_OS_SOCKETS_PER_APP) return false;
+    const timer = setTimeout(() => { upgrading.delete(admitted); }, UPGRADE_MS);
+    timer.unref();
+    upgrading.set(admitted, timer);
+    return true;
+  }
+
+  /** Gives the place back. False when the upgrade no longer had one. */
+  function unreserve(admitted: Admitted): boolean {
+    clearTimeout(upgrading.get(admitted));
+    return upgrading.delete(admitted);
+  }
+
+  function connect(admitted: Admitted, ws: WSContext): Connection | null {
     const raw = ws.raw as RawSocket;
-    const sameApp = [...connections].filter((connection) => connection.identity === identity).length;
-    if (stopped || connections.size >= APP_OS_SOCKETS || sameApp >= APP_OS_SOCKETS_PER_APP) {
+    if (!unreserve(admitted) || stopped) {
       closePeer(raw, stopped ? 1001 : 1013, stopped ? "Closing" : "Busy");
       return null;
     }
     const connection: Connection = {
-      app, identity, principal, raw, lastFrameAt: Date.now(), streams: new Map(), slots: new Set(),
+      ...admitted, raw, lastFrameAt: Date.now(), streams: new Map(), slots: new Set(),
       outbox: createAppOsOutbox({ send: (text, done) => { raw.send(text, done); } }, () => { evictDead(connection); }),
     };
     connections.add(connection);
@@ -142,7 +164,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     // Both slots are taken here, before anything is awaited.
     streamSlots++;
     const stream = openAppOsStream({
-      app: connection.app, id, operation, input,
+      app: connection.app, installation: connection.installation, id, operation, input,
       authorize: options.authorize,
       open: (sink) => openAppOsSource(options, connection.principal, operation, parsed.input, sink),
       outbox: connection.outbox,
@@ -180,19 +202,25 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     }
   });
 
-  /** Everything the upgrade depends on, decided before it. */
-  async function admit(c: Context): Promise<Admitted | { status: 400 | 401 | 403 | 500 | 503 }> {
+  /** Everything the upgrade depends on, its place included, decided before it. */
+  async function admit(c: Context): Promise<Admitted | { status: 400 | 401 | 403 | 429 | 500 | 503 }> {
     if (stopped) return { status: 503 };
     const owner = options.resolveOwner(c);
     if (!owner.ok) return { status: owner.status };
     const apps = c.req.queries("app") ?? [];
     const app = AppIdentitySchema.safeParse(apps[0]);
-    if (apps.length !== 1 || !app.success) return { status: 400 };
-    try { return { app: app.data, identity: await options.resolveIdentity(app.data), principal: owner.principal }; }
+    const installations = c.req.queries("installation") ?? [];
+    const installation = AppOsInstallationSchema.safeParse(installations[0]);
+    if (apps.length !== 1 || !app.success || installations.length !== 1 || !installation.success) return { status: 400 };
+    let identity: string;
+    try { identity = await options.resolveIdentity(app.data); }
     catch (error: unknown) {
       console.warn("[app-os] socket app unresolved", error instanceof Error ? error.name : "unknown_error");
       return { status: 503 };
     }
+    if (stopped) return { status: 503 };
+    const admitted: Admitted = { app: app.data, installation: installation.data, identity, principal: owner.principal };
+    return reserve(admitted) ? admitted : { status: 429 };
   }
 
   options.app.get(APP_OS_SOCKET_PATH, async (c, next) => {
@@ -207,7 +235,11 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
         onError() { if (connection) evictDead(connection); },
       };
     });
-    return upgrade(c, next);
+    // Reached only by a request that is not an upgrade.
+    return upgrade(c, async () => {
+      unreserve(admitted);
+      await next();
+    });
   });
 
   return {
@@ -215,6 +247,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
       if (stopped) return;
       stopped = true;
       stopListening();
+      for (const admitted of [...upgrading.keys()]) unreserve(admitted);
       for (const connection of [...connections]) {
         for (const { stream } of [...connection.streams.values()]) stream.close("unavailable");
         disconnect(connection, 1001, "Closing");
