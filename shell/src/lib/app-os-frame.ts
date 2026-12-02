@@ -61,10 +61,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   let ahead: { app: string; binding: Promise<AppOsBinding> } | null = null;
   let current: AppDocument | null = null;
 
-  function loadOf(key: unknown, app: string): AppLoad | null {
-    const load = typeof key === "string" ? loads.get(key) : undefined;
-    return load?.app === app ? load : null;
-  }
+  const loadOf = (key: unknown): AppLoad | undefined => typeof key === "string" ? loads.get(key) : undefined;
   /** Starts the read that the next `beginLoad` of the app uses, so it can run beside other work. */
   async function prepareLoad(app: string): Promise<void> {
     ahead = { app, binding: readBinding(app) };
@@ -100,7 +97,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   }
   function documentOf(data: Record<string, unknown>, app: string): AppDocument | null {
     const id = DocumentIdSchema.safeParse(data.documentId);
-    const load = loadOf(data.documentKey, app);
+    const load = loadOf(data.documentKey);
     if (!id.success || data.app !== app || !load) return null;
     if (current?.id !== id.data || current.app !== app) {
       dispose();
@@ -161,7 +158,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
     prepareLoad,
     beginLoad,
     /** For a file request of the document with this key. */
-    installationOf: (key: unknown, app: string): string | undefined => loadOf(key, app)?.binding?.installation,
+    installationOf: (key: unknown): string | undefined => loadOf(key)?.binding?.installation,
     /** The document went away. What the owner refused this viewer stays refused. */
     dispose,
     /** The viewer closed or shows another app, so a later document may ask again. */
