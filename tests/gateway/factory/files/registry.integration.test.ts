@@ -44,6 +44,16 @@ describe("factory file registry", () => {
     expect(await registry.diff("factory", "matrix-os", 1, 2)).toContain("-    maxRounds: 3\n+    maxRounds: 2");
   });
 
+  // Fault detected: a restore confirmed against v1 overwrote a v2 saved after the confirmation.
+  it("refuses a restore whose base version is stale, under the file lock", async () => {
+    await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
+    const v2 = factoryYaml.replace("maxRounds: 3", "maxRounds: 2");
+    await registry.saveFactory("matrix-os", v2, { message: "Two rounds", author, baseVersion: 1 });
+    expect(await registry.restore("factory", "matrix-os", 1, author, undefined, { baseVersion: 1 })).toMatchObject({ ok: false, code: "revision_conflict" });
+    expect((await registry.getFactory("matrix-os"))!.version).toBe(2);
+    expect(await registry.restore("factory", "matrix-os", 1, author, undefined, { baseVersion: 2 })).toMatchObject({ ok: true, version: 3 });
+  });
+
   it("picks up an owner file edit as a new version with author file", async () => {
     await registry.saveFactory("matrix-os", factoryYaml, { message: "Create factory", author });
     await writeFile(join(home, "agents/factories/matrix-os.yaml"), factoryYaml.replace("maxActiveRuns: 3", "maxActiveRuns: 5"));
