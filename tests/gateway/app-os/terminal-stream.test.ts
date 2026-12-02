@@ -200,7 +200,7 @@ describe("terminal.events", () => {
   });
 
   it("is refused for a principal who does not own this computer's terminals", async () => {
-    const h = await appOsHarness({ getPrincipal: () => ({ userId: "user_other", source: "jwt" }) });
+    const h = await appOsHarness({ resolveOwner: () => ({ ok: true, principal: { userId: "user_other", source: "jwt" } }) });
     const peer = await h.connect();
     peer.open("e", {}, "terminal.events");
     peer.open("t");

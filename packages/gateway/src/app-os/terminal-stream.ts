@@ -18,11 +18,6 @@ export interface AppOsTerminalDeps {
   terminal: TerminalTabSessionDeps;
   terminalEvents: Pick<TerminalEventHub, "subscribe">;
 }
-/** Who opened the socket. Fixed for all of its streams. */
-export interface AppOsViewer {
-  principal: RequestPrincipal;
-  previewOwnerId?: string;
-}
 
 type ServerFrame = z.infer<typeof TerminalTabServerFrameSchema>;
 type AttachInput = z.output<typeof AppOsTerminalAttachInputSchema>;
@@ -54,14 +49,14 @@ export function parseAppOsStreamInput(
 /** Attach to one tab. The app never chooses a Chat, an attachment token, a lease or a hard size. */
 async function openTerminalTab(
   deps: TerminalTabSessionDeps,
-  viewer: AppOsViewer,
+  principal: RequestPrincipal,
   input: AttachInput,
   sink: AppOsStreamSink,
 ): Promise<AppOsStreamHandle | null> {
   const terminalRef: TerminalRef = input.ref;
   // The session makes this check again. Here it gives the refusal its own code.
   const access = await terminalRuntimeRefAccess(
-    viewer.principal, deps.terminalRuntimeOwnerIds, deps.terminalWorkspaceRuntime, terminalRef, viewer.previewOwnerId,
+    principal, deps.terminalRuntimeOwnerIds, deps.terminalWorkspaceRuntime, terminalRef,
   );
   if (access === "not_found" || access === "unavailable" || access === "chat_required") {
     sink.end("denied", access === "chat_required" ? "denied" : access);
@@ -76,8 +71,7 @@ async function openTerminalTab(
     if (attached) sink.event({ type: "error", code, message: APP_OS_ERROR_MESSAGES[code] } as { type: string });
   };
   const session = createTerminalTabSession(deps, {
-    principal: viewer.principal,
-    ...(viewer.previewOwnerId ? { previewOwnerId: viewer.previewOwnerId } : {}),
+    principal,
     terminalRef,
     client: "app",
     lease: input.mode === "control" ? "exclusive" : "observe",
@@ -129,8 +123,8 @@ async function openTerminalTab(
 }
 
 /** Terminal names and status, without Herdr terminals. */
-async function openTerminalEvents(deps: AppOsTerminalDeps, viewer: AppOsViewer, sink: AppOsStreamSink): Promise<AppOsStreamHandle | null> {
-  const access = terminalRuntimeOwnerAccess(viewer.principal, deps.terminal.terminalRuntimeOwnerIds, viewer.previewOwnerId);
+async function openTerminalEvents(deps: AppOsTerminalDeps, principal: RequestPrincipal, sink: AppOsStreamSink): Promise<AppOsStreamHandle | null> {
+  const access = terminalRuntimeOwnerAccess(principal, deps.terminal.terminalRuntimeOwnerIds);
   if (access !== "allowed") { sink.end("denied", access); return null; }
   const subscription = deps.terminalEvents.subscribe({
     send(frame) {
@@ -152,13 +146,13 @@ async function openTerminalEvents(deps: AppOsTerminalDeps, viewer: AppOsViewer, 
 /** Open the source of one stream. `input` is the output of `parseAppOsStreamInput`. */
 export function openAppOsSource(
   deps: AppOsTerminalDeps,
-  viewer: AppOsViewer,
+  principal: RequestPrincipal,
   operation: AppOsSubscribeName,
   input: unknown,
   sink: AppOsStreamSink,
 ): Promise<AppOsStreamHandle | null> {
   switch (operation) {
-    case "terminal.tab.attach": return openTerminalTab(deps.terminal, viewer, AppOsTerminalAttachInputSchema.parse(input), sink);
-    case "terminal.events": return openTerminalEvents(deps, viewer, sink);
+    case "terminal.tab.attach": return openTerminalTab(deps.terminal, principal, AppOsTerminalAttachInputSchema.parse(input), sink);
+    case "terminal.events": return openTerminalEvents(deps, principal, sink);
   }
 }

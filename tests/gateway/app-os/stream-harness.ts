@@ -87,8 +87,8 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
       grantListeners.add(listener);
       return () => { grantListeners.delete(listener); };
     },
-    getPrincipal: () => ({ userId: OWNER, source: "jwt" as const }),
-    isAllowedPrincipal: () => true,
+    resolveOwner: () => ({ ok: true as const, principal: { userId: OWNER, source: "jwt" as const } }),
+    resolveIdentity: async (name: string) => name,
     terminalEvents: hub,
     terminal: {
       homePath,

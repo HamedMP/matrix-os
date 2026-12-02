@@ -15,9 +15,10 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { AppOsOwnerResolver } from "./owner.js";
 import { createAppOsOutbox, type AppOsOutbox, type AppOsPeer } from "./outbox.js";
 import { openAppOsStream, type AppOsAuthorize, type AppOsRefusalCode, type AppOsStream } from "./stream.js";
-import { openAppOsSource, parseAppOsStreamInput, type AppOsTerminalDeps, type AppOsViewer } from "./terminal-stream.js";
+import { openAppOsSource, parseAppOsStreamInput, type AppOsTerminalDeps } from "./terminal-stream.js";
 
 /** Each app document has one socket. Twice the stream limit, so idle documents do not block busy ones. */
 export const APP_OS_SOCKETS = 64;
@@ -30,12 +31,10 @@ export interface AppOsSocketOptions extends AppOsTerminalDeps {
   authorize: AppOsAuthorize;
   /** Calls back with the app identity whose grants changed. Returns an unsubscribe function. */
   onGrantsChanged(listener: (identity: string) => void): () => void;
-  /** Throws when the request has no principal. */
-  getPrincipal(context: Context): RequestPrincipal;
-  /** Only the interactive computer owner. Delegated principals are refused. */
-  isAllowedPrincipal(context: Context, principal: RequestPrincipal): boolean;
-  /** Signed preview delegation, as the built-in Terminal uses it. Omit to refuse it. */
-  getPreviewTerminalOwner?(context: Context): string | undefined;
+  /** The owner rule of the call route, so a caller refused there is refused here. */
+  resolveOwner: AppOsOwnerResolver;
+  /** The installed app's one identity, or the name as given when none is installed. */
+  resolveIdentity(app: string): Promise<string>;
 }
 
 interface RawSocket extends AppOsPeer {
@@ -44,8 +43,11 @@ interface RawSocket extends AppOsPeer {
 }
 
 interface Connection {
+  /** As the host named it. Every authorization starts from this. */
   app: string;
-  viewer: AppOsViewer;
+  /** Only for counting one app's sockets. */
+  identity: string;
+  principal: RequestPrincipal;
   raw: RawSocket;
   outbox: AppOsOutbox;
   lastFrameAt: number;
@@ -54,6 +56,8 @@ interface Connection {
   /** Streams holding a slot: the open ones, and closed ones still settling. At most 8. */
   slots: Set<AppOsStream>;
 }
+
+type Admitted = Pick<Connection, "app" | "identity" | "principal">;
 
 function isSubscribeOperation(name: string): name is AppOsSubscribeName {
   return isAppOsOperationName(name) && APP_OS_OPERATIONS[name].kind === "subscribe";
@@ -108,15 +112,15 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     }
   }
 
-  function connect(app: string, viewer: AppOsViewer, ws: WSContext): Connection | null {
+  function connect({ app, identity, principal }: Admitted, ws: WSContext): Connection | null {
     const raw = ws.raw as RawSocket;
-    const sameApp = [...connections].filter((connection) => connection.app === app).length;
+    const sameApp = [...connections].filter((connection) => connection.identity === identity).length;
     if (stopped || connections.size >= APP_OS_SOCKETS || sameApp >= APP_OS_SOCKETS_PER_APP) {
       closePeer(raw, stopped ? 1001 : 1013, stopped ? "Closing" : "Busy");
       return null;
     }
     const connection: Connection = {
-      app, viewer, raw, lastFrameAt: Date.now(), streams: new Map(), slots: new Set(),
+      app, identity, principal, raw, lastFrameAt: Date.now(), streams: new Map(), slots: new Set(),
       outbox: createAppOsOutbox({ send: (text, done) => { raw.send(text, done); } }, () => { evictDead(connection); }),
     };
     connections.add(connection);
@@ -140,7 +144,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     const stream = openAppOsStream({
       app: connection.app, id, operation, input,
       authorize: options.authorize,
-      open: (sink) => openAppOsSource(options, connection.viewer, operation, parsed.input, sink),
+      open: (sink) => openAppOsSource(options, connection.principal, operation, parsed.input, sink),
       outbox: connection.outbox,
       onClosed: () => { connection.streams.delete(id); },
       onReleased: () => {
@@ -177,29 +181,27 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
   });
 
   /** Everything the upgrade depends on, decided before it. */
-  function admit(c: Context): { app: string; viewer: AppOsViewer } | { status: 400 | 401 | 403 | 503 } {
+  async function admit(c: Context): Promise<Admitted | { status: 400 | 401 | 403 | 500 | 503 }> {
     if (stopped) return { status: 503 };
-    let principal: RequestPrincipal;
-    try { principal = options.getPrincipal(c); }
-    catch (error: unknown) {
-      console.warn("[app-os] socket principal unavailable", error instanceof Error ? error.name : "unknown_error");
-      return { status: 401 };
-    }
-    if (!options.isAllowedPrincipal(c, principal)) return { status: 403 };
+    const owner = options.resolveOwner(c);
+    if (!owner.ok) return { status: owner.status };
     const apps = c.req.queries("app") ?? [];
     const app = AppIdentitySchema.safeParse(apps[0]);
     if (apps.length !== 1 || !app.success) return { status: 400 };
-    const previewOwnerId = options.getPreviewTerminalOwner?.(c);
-    return { app: app.data, viewer: { principal, ...(previewOwnerId ? { previewOwnerId } : {}) } };
+    try { return { app: app.data, identity: await options.resolveIdentity(app.data), principal: owner.principal }; }
+    catch (error: unknown) {
+      console.warn("[app-os] socket app unresolved", error instanceof Error ? error.name : "unknown_error");
+      return { status: 503 };
+    }
   }
 
   options.app.get(APP_OS_SOCKET_PATH, async (c, next) => {
-    const admitted = admit(c);
+    const admitted = await admit(c);
     if ("status" in admitted) return c.json({ error: "Request refused" }, admitted.status);
     const upgrade = options.upgradeWebSocket(() => {
       let connection: Connection | null = null;
       return {
-        onOpen(_event, ws) { connection = connect(admitted.app, admitted.viewer, ws); },
+        onOpen(_event, ws) { connection = connect(admitted, ws); },
         onMessage(event) { if (connection && connections.has(connection)) receive(connection, event.data); },
         onClose() { if (connection) release(connection); },
         onError() { if (connection) evictDead(connection); },

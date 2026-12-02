@@ -35,15 +35,29 @@ describe("connecting", () => {
     expect(peer.raw.close).toHaveBeenCalledWith(1003, expect.any(String));
   });
 
-  it("refuses a missing or disallowed principal before the upgrade", async () => {
-    const missing = await appOsHarness({ getPrincipal: () => { throw new Error("no principal at /home/matrix"); } });
-    const unauthenticated = (await missing.connect()).response;
-    expect(unauthenticated.status).toBe(401);
-    expect(await unauthenticated.text()).not.toContain("/home");
-    const delegated = await appOsHarness({ isAllowedPrincipal: () => false });
-    const refused = await delegated.connect();
-    expect(refused.response.status).toBe(403);
+  it.each([401, 403, 500] as const)("answers %s before the upgrade when the owner check does", async (status) => {
+    const h = await appOsHarness({ resolveOwner: () => ({ ok: false, status }) });
+    const refused = await h.connect();
+    expect(refused.response.status).toBe(status);
     expect(refused.frames).toEqual([]);
+  });
+
+  it("counts sockets of one app together, whichever name they connect by", async () => {
+    const h = await appOsHarness({ resolveIdentity: async (name: string) => name === "chess" ? "games/chess" : name });
+    for (let index = 0; index < APP_OS_SOCKETS_PER_APP; index++) {
+      expect((await h.connect(index % 2 ? "app=chess" : "app=games%2Fchess")).frames).toEqual([{ type: "ready" }]);
+    }
+    for (const query of ["app=chess", "app=games%2Fchess"]) {
+      expect((await h.connect(query)).raw.close).toHaveBeenCalledWith(1013, expect.any(String));
+    }
+    expect((await h.connect("app=other")).frames).toEqual([{ type: "ready" }]);
+  });
+
+  it("is unavailable when the installed apps cannot be read", async () => {
+    const h = await appOsHarness({ resolveIdentity: async () => { throw new Error("EACCES /home/matrix/apps"); } });
+    const { response } = await h.connect();
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain("/home");
   });
 
   it("caps sockets per app and overall, and frees the slot on close", async () => {
