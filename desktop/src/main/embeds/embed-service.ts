@@ -115,6 +115,7 @@ export class EmbedService {
         allowPublicNavigation,
         sharedAppTarget,
         ownerAppParticipant,
+        appOs,
         onState,
       }) => {
         const window = this.deps.getWindow();
@@ -126,7 +127,7 @@ export class EmbedService {
               preloadPath: this.deps.appPreloadPath,
               participant: ownerAppParticipant ?? null,
               register: (senderId: number, appIdentity: string, appRouteSlug: string) =>
-                this.deps.appBridge!.register(senderId, appIdentity, appRouteSlug),
+                this.deps.appBridge!.register(senderId, appIdentity, appRouteSlug, appOs),
               unregister: (senderId: number) => this.deps.appBridge!.unregister(senderId),
             }
           : undefined;
@@ -244,6 +245,14 @@ export class EmbedService {
       const handoff = await this.runCodeEditorHandoff(this.deps.getGatewayOrigin());
       if (!handoff.ok) return false;
       if (generation !== this.codeEditorGeneration || !this.codeEditorIds.has(embedId)) return false;
+    }
+    // An app's document may use only the installation read before it loads.
+    const app = this.manager.appOf(embedId);
+    if (app && this.deps.appBridge) {
+      const next = await this.deps.appBridge.readAppOsBinding(app.identity);
+      if (next?.installation && next.installation !== app.binding?.installation && this.manager.replaceView(embedId, next)) {
+        return this.manager.focus(embedId);
+      }
     }
     return this.manager.reload(embedId);
   }
@@ -900,6 +909,7 @@ export class EmbedService {
     shouldAttach: () => boolean = () => true,
   ): Promise<"loading" | "auth-required" | "failed"> {
     const product = nativeBrowserProduct(appIdentity, slug);
+    const readBinding = this.deps.appBridge?.readAppOsBinding(appIdentity);
     let cached = product ? null : this.tokenCache.get(slug);
     if (!cached) {
       let token;
@@ -927,12 +937,14 @@ export class EmbedService {
       console.warn("[embed-service] owner collaboration state unavailable", error instanceof Error ? error.name : "UnknownError");
       return null;
     }) ?? null;
+    const appOsBinding = await readBinding ?? null;
     if (!shouldAttach()) return "failed";
     this.manager.open("app", appIdentity, bounds, resolved, {
       id: embedId,
       active,
       routeSlug: slug,
       ownerAppParticipant,
+      appOsBinding,
       onState: (state) => this.deps.emitState(embedId, state),
     });
     return "loading";

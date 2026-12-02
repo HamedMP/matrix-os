@@ -75,10 +75,9 @@ export function createAppOsHost({ app, viewerId, documentId, binding, approvals,
   const disposal = new AbortController();
   const { installation, name } = binding ?? {};
   const unbound = binding ? "denied" : "unavailable";
-  const socket = createAppOsSocket({ openSocket: async (signal) => {
-    if (!installation) throw new AppOsError(unbound);
-    return openSocket(installation, signal);
-  } });
+  const socket = createAppOsSocket({
+    openSocket: (signal) => installation ? openSocket(installation, signal) : Promise.reject(new AppOsError(unbound)),
+  });
 
   async function send(operation: string, input: unknown): Promise<AppOsCallReply> {
     if (!installation) return appOsFailure(unbound);

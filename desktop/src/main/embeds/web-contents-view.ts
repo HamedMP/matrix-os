@@ -108,6 +108,7 @@ export function createWebContentsView(options: {
     routeSlug: string;
     preloadPath: string;
     participant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
+    /** Every registration of this view uses the installation read before the view was made. */
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
