@@ -5,7 +5,7 @@ import {
   type UsageHistoryCoverage,
 } from "@matrix-os/contracts/ai-usage";
 import { readUsageRootConfig } from "./history-config.js";
-import { UsageHistoryRepository } from "./history-repository.js";
+import { LOCAL_USAGE_MACHINE, UsageHistoryRepository } from "./history-repository.js";
 import { indexUsageRoots } from "./history-collector.js";
 export async function readUsageHistory(
   repo: UsageHistoryRepository,
@@ -143,7 +143,7 @@ export function startUsageHistory(options: {
         const result = await indexUsageRoots(
           repo,
           options.owner,
-          "Matrix computer",
+          LOCAL_USAGE_MACHINE,
           [
             { path: claude, agent: "claude", optional: true },
             { path: codex, agent: "codex", optional: true },
