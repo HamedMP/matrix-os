@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startTestGateway, type TestGateway } from "../fixtures/gateway.js";
@@ -41,6 +41,36 @@ describe("E2E: App OS API wiring", () => {
     expect(await call("/api/app-os/call", submit)).toEqual({ status: 200, body: { ok: true, result: { accepted: true } } });
     expect(await call("/api/app-grants")).toEqual({ status: 200, body: { ok: true, result: { apps: [{ app: "os-e2e", name: "OS E2E", scopes: ["agents.run"] }] } } });
   });
+
+  it("ends an approval when the file API or anything else removes the app", async () => {
+    const approve = async () => {
+      const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
+      expect((await call("/api/app-grants", { app: "os-e2e", scope: "agents.run", installation })).body).toEqual({ ok: true, result: null });
+    };
+    const approvals = () => readFileSync(join(gateway.homePath, "system/app-os-grants.json"), "utf8");
+    const manifest = join(gateway.homePath, "apps/os-e2e/matrix.json");
+    const content = readFileSync(manifest, "utf8");
+    await approve();
+    expect((await call("/api/files/delete", { path: "apps/os-e2e/matrix.json" })).status).toBe(200);
+    expect(approvals()).not.toContain("os-e2e");
+    writeFileSync(manifest, content);
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await approve();
+    expect(approvals()).toContain("os-e2e");
+    expect((await gateway.request("/api/apps/os-e2e", { method: "DELETE" })).status).toBe(200);
+    expect(approvals()).not.toContain("os-e2e");
+    mkdirSync(join(gateway.homePath, "apps/os-e2e"));
+    writeFileSync(manifest, content);
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await approve();
+    // Long enough for the file watcher, which polls, to know the manifest.
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    expect(approvals()).toContain("os-e2e");
+    rmSync(manifest);
+    await vi.waitFor(() => expect(approvals()).not.toContain("os-e2e"), { timeout: 20_000, interval: 250 });
+    writeFileSync(manifest, content);
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+  }, 60_000);
 
   it("reports the missing terminal runtime as unavailable", async () => {
     const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
