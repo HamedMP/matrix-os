@@ -300,6 +300,11 @@ export function startWebNotificationClient(options: ClientOptions) {
     try {
       if (!scope) await loadRuntime(isCurrent);
       if (!isCurrent()) return;
+      // Register presence only once delivery has a verified owner/runtime scope.
+      if (!scope) {
+        retry();
+        return;
+      }
       const url = await buildAuthenticatedWebSocketUrl("/ws/notifications", undefined, {
         requireToken: true, gatewayUrl: options.gatewayUrl, signal,
       });
