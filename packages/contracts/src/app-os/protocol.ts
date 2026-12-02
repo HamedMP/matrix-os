@@ -103,6 +103,12 @@ export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope, installat
 
 export const APP_OS_OPERATION_NAME_MAX_CHARS = 128;
 export const APP_OS_OPERATION_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+/** Names under `os.` are the host's own. The trusted side of a bridge refuses them from an app as well. */
+export const APP_OS_HOST_OPERATION_PREFIX = "os.";
+export function isAppOsAppOperationName(name: unknown): name is string {
+  return typeof name === "string" && name.length <= APP_OS_OPERATION_NAME_MAX_CHARS
+    && APP_OS_OPERATION_NAME_PATTERN.test(name) && !name.startsWith(APP_OS_HOST_OPERATION_PREFIX);
+}
 const OperationName = z.string().min(1).max(APP_OS_OPERATION_NAME_MAX_CHARS).regex(APP_OS_OPERATION_NAME_PATTERN);
 
 /**
@@ -162,12 +168,19 @@ export type AppOsGrantList = z.infer<typeof AppOsGrantListSchema>;
 
 /** Chosen by the host, unique among one socket's open streams. */
 export const AppOsStreamIdSchema = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
-/** `closed`: the app or host closed it. `ended`: its source finished. */
-export const APP_OS_CLOSE_REASONS = ["closed", "ended", "overflow", "denied", "unavailable"] as const;
+/**
+ * `closed`: the app or host closed it. `ended`: its source finished.
+ * `conflict`: the app was replaced; final for this document.
+ */
+export const APP_OS_CLOSE_REASONS = ["closed", "ended", "overflow", "denied", "conflict", "unavailable"] as const;
 export const AppOsCloseReasonSchema = z.enum(APP_OS_CLOSE_REASONS);
 export type AppOsCloseReason = z.infer<typeof AppOsCloseReasonSchema>;
 
-/** `?app=` and `?installation=` are fixed when the socket opens, so no frame carries them. */
+/**
+ * `?app=` and `?installation=` are fixed when the socket opens, so no frame
+ * carries them. A socket of a replaced app still opens, because a browser
+ * cannot read a refused upgrade; each `open` is then answered with `conflict`.
+ */
 export const AppOsClientFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("open"), id: AppOsStreamIdSchema, operation: OperationName, input: z.unknown() }),
   z.strictObject({ type: z.literal("data"), id: AppOsStreamIdSchema, frame: z.unknown() }),

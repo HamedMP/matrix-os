@@ -3,6 +3,7 @@ import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
   APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
+  APP_OS_HOST_OPERATION_PREFIX,
   APP_OS_OPERATION_NAME_MAX_CHARS,
   APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
@@ -50,7 +51,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   var namePattern = new RegExp(${JSON.stringify(APP_OS_OPERATION_NAME_PATTERN.source)});
   function requireName(name) {
-    if (typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)) throw appOsError("invalid_request");
+    if (typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)
+      || name.indexOf(${JSON.stringify(APP_OS_HOST_OPERATION_PREFIX)}) === 0) throw appOsError("invalid_request");
   }
 
   function utf8Bytes(text) {
@@ -127,16 +129,23 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
         });
       }).then(null, function(error) { throw errorFrom(error); });
     }).then(function(stream) {
+      function closeStream() {
+        var failed = function(error) { warn("close failed", error); };
+        try { Promise.resolve(stream.close()).then(null, failed); } catch (error) { failed(error); }
+      }
       return Object.freeze({
         send: function(frame) {
           if (closed) throw appOsError("unavailable");
           var payload = jsonCopy(frame, ${MAX_APP_OS_SEND_BYTES});
-          try { stream.send(payload); } catch (error) { throw errorFrom(error); }
+          try {
+            Promise.resolve(stream.send(payload)).then(null, function(error) {
+              warn("send failed", error);
+              finish("unavailable", closeStream);
+            });
+          } catch (error) { throw errorFrom(error); }
         },
         close: function() {
-          finish("closed", function() {
-            try { stream.close(); } catch (error) { warn("close failed", error); }
-          });
+          finish("closed", closeStream);
         }
       });
     });
