@@ -314,7 +314,7 @@ required scope).
 | Call deadline | 30 s gateway, 35 s host |
 | Calls | 600 per minute and 16 in flight per app; 64 in flight overall |
 | Streams | 8 per app document; 32 overall |
-| Sockets, with or without streams | 8 per app; 64 overall, refused before they register |
+| Sockets, with or without streams | 8 per app installation; 64 overall, refused before they register |
 | Client stream frame | 64 KiB, of which an app may use 63 KiB (255 KiB of a call) |
 | Snapshot chunk | 64 KiB; one snapshot in flight per stream |
 | Outbound buffer | 1 MiB per stream, excluding the snapshot in flight, then close that stream (not the socket) with `overflow` |

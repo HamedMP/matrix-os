@@ -430,7 +430,7 @@ describe.each([
     const unavailable = Object.fromEntries(all.map((name) => [name, "unavailable"]));
     expect(await states(async () => ({ version: 1, operations: [
       { name: "terminal.tabs.list", state: "available" }, { name: "terminal.tab.attach", state: "needs_approval" },
-      { name: "terminal.events", state: "root" }, { name: "made.up", state: "available" }, null,
+      { name: "terminal.events", state: "root" }, { name: "os.made_up", state: "available" }, null,
     ] }))).toEqual({ ...unavailable, "terminal.tabs.list": "available", "terminal.tab.attach": "needs_approval" });
     expect(await states(async () => { throw new Error("404 at http://10.0.0.1"); })).toEqual(unavailable);
     expect(await states(async () => null)).toEqual(unavailable);
@@ -658,6 +658,34 @@ describe.each([
     expect(onClose.mock.calls).toEqual([["overflow"]]);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("rejects a subscription whose stream ended while it was opening", async () => {
+    for (const [reason, code] of [["denied", "denied"], ["conflict", "conflict"], ["ended", "unavailable"], ["x", "unavailable"]] as const) {
+      const onClose = vi.fn();
+      const close = vi.fn();
+      const { matrix } = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+        handlers.onClose(reason);
+        return { send: vi.fn(), close };
+      } });
+      expect(await failure(() => matrix.terminal.tab.attach(attach, { onClose }))).toEqual(fails(code));
+      expect(onClose).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+    }
+  });
+
+  it("describes operations of a newer gateway, but never the host's own", async () => {
+    const { matrix } = await setup({ describe: async () => ({ version: 1, installation: "a".repeat(64), operations: [
+      { name: "notes.list", state: "available" }, { name: "kernel.submit", state: "available" }, { name: "os.describe", state: "available" },
+      { name: "terminal.tabs.list", state: "needs_approval" }, { name: "Bad Name", state: "available" }, { name: "notes.add", state: "odd" },
+    ] }) as never });
+    const description = plain(await matrix.os.describe()) as { operations: { name: string; state: string }[] };
+    const states = Object.fromEntries(description.operations.map(({ name, state }) => [name, state]));
+    expect(states).toEqual({
+      "notes.list": "available", "notes.add": "unavailable", "terminal.tabs.list": "needs_approval",
+      "terminal.events": "unavailable", "terminal.tab.attach": "unavailable", "permissions.request": "unavailable",
+    });
+    expect(Object.keys(description)).toEqual(["version", "operations"]);
   });
 
   it("turns a refused stream into a coded error", async () => {

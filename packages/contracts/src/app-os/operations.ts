@@ -188,7 +188,7 @@ const operations = {
 } as const satisfies Record<string, AppOsOperation>;
 
 type Operations = typeof operations;
-export type AppOsOperationName = "permissions.request" | "kernel.submit" | "terminal.tabs.list" | "terminal.events" | "terminal.tab.attach";
+export type AppOsOperationName = keyof Operations;
 export const APP_OS_OPERATIONS: Operations & Record<AppOsOperationName, AppOsOperation> = operations;
 
 export type AppOsCallName = { [N in AppOsOperationName]: Operations[N]["kind"] extends "call" ? N : never }[AppOsOperationName];

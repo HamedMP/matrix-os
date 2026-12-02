@@ -11,6 +11,7 @@ import {
 import {
   APP_OS_ERROR_CODES,
   APP_OS_CLOSE_REASONS,
+  APP_OS_DESCRIBED_OPERATIONS,
   APP_OS_ERROR_MESSAGES,
   type APP_OS_HOST_OPERATIONS,
   APP_OS_OPERATION_STATES,
@@ -128,9 +129,11 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     try { reply = await transport.describe(); }
     catch (error: unknown) { console.warn("[app-os] describe failed", error instanceof Error ? error.name : "UnknownError"); }
     const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+    // A newer gateway can serve operations this host was not built with. Their calls pass through it unchanged.
+    const names = [...Object.keys(APP_OS_OPERATIONS), ...entries.map((entry) => isRecord(entry) ? entry.name : undefined)];
     return {
       version: APP_OS_VERSION,
-      operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsAppOperationName).map((name) => {
+      operations: [...new Set(names.filter(isAppOsAppOperationName))].slice(0, APP_OS_DESCRIBED_OPERATIONS).map((name) => {
         const entry = entries.find((candidate) => isRecord(candidate) && candidate.name === name);
         const state: AppOsOperationState = APP_OS_OPERATION_STATES.find((known) => isRecord(entry) && entry.state === known) ?? "unavailable";
         return { name, state };
@@ -152,6 +155,8 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     requireName(name);
     const payload = jsonCopy(input ?? {}, MAX_APP_OS_SEND_BYTES);
     let closed = false;
+    let opened = false;
+    let endedWhileOpening = "";
     function notify(method: "onEvent" | "onClose", value: unknown): void {
       const failed = (error: unknown) => console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError");
       // Delivery does not wait for an async handler; its rejection is only logged.
@@ -162,6 +167,8 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     function finish(reason: string, release?: () => Promise<void> | undefined): void {
       if (closed) return;
       closed = true;
+      // Before the app has its stream, the rejected subscription says it instead.
+      if (!opened) { endedWhileOpening = reason; return; }
       const tell = () => { notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable"); };
       const released = release?.();
       if (released) void released.then(tell);
@@ -174,6 +181,8 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         onClose: (reason) => { finish(reason); },
       });
     } catch (error: unknown) { throw errorFrom(error); }
+    if (closed) throw errorFrom({ code: endedWhileOpening });
+    opened = true;
     /** A promise only for an asynchronous close. It never rejects. */
     function closeStream(): Promise<void> | undefined {
       const failed = (error: unknown) => { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); };
