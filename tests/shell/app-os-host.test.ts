@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
+  APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
   MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
 } from "@matrix-os/contracts/app-os";
 import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/src/app-os/approval-queue";
@@ -81,6 +81,20 @@ describe("calls", () => {
     expect(await host().call("kernel.submit", { context: "go" })).toEqual(challenge);
     expect(prompts).toHaveLength(1);
     expect(gateway.operations()).toHaveLength(2);
+  });
+
+  it("does not ask about a refusal that was on its way while the owner approved the same", async () => {
+    answers = [true];
+    const app = host();
+    let late!: () => void;
+    gateway.onCall = () => { gateway.onCall = null; return new Promise((resolve) => { late = () => resolve(appOsFailure("approval_required", "agents.run", gateway.installation!)); }); };
+    const slow = app.call("kernel.submit", { context: "slow" });
+    await flush();
+    expect(await app.call("kernel.submit", { context: "fast" })).toMatchObject({ ok: true });
+    late();
+    expect(await slow).toEqual({ ok: true, result: { accepted: true } });
+    expect(prompts).toHaveLength(1);
+    expect(gateway.paths("/api/app-grants")).toHaveLength(1);
   });
 
   it("returns denied without a second call when the owner refuses", async () => {
@@ -282,6 +296,50 @@ describe("streams", () => {
     await vi.waitFor(() => expect(right.events).toHaveLength(1));
     expect(left.events).toEqual([snapshot(texts[0]!)]);
     expect(right.events).toEqual([snapshot(texts[1]!)]);
+  });
+
+  it("passes fields a newer gateway adds, and only fixed error text", async () => {
+    gateway.held.add("terminal.control");
+    const tab = recorder();
+    const list = recorder();
+    const app = host();
+    await app.open("terminal.tab.attach", attach, tab);
+    await app.open("terminal.events", {}, list);
+    const [socket] = gateway.sockets;
+    const [tabId, listId] = socket!.open;
+    const newer = { ...output(1), added: { by: ["a newer gateway"] } };
+    const error = { type: "error", code: "busy", added: 1 };
+    const facts = { type: "snapshot", seq: 1, added: 2, tabs: [{ ref: { ...ref, added: 3 }, name: "one", state: "live", added: 4 }] };
+    for (const [id, event] of [[tabId!, newer], [tabId!, { ...error, message: "pg: /home/x missing" }], [listId!, facts]] as const) socket!.push({ type: "event", id, event });
+    await flush();
+    expect(tab.events).toEqual([newer, { ...error, message: APP_OS_ERROR_MESSAGES.busy }]);
+    expect(list.events).toEqual([facts]);
+  });
+
+  it("gives each stream its own send budget on a slow connection", async () => {
+    gateway.held.add("terminal.control");
+    const app = host();
+    const [flood, quiet] = [recorder(), recorder()];
+    const flooding = await app.open("terminal.tab.attach", attach, flood);
+    const typing = await app.open("terminal.tab.attach", attach, quiet);
+    const [socket] = gateway.sockets;
+    socket!.stalled = true;
+    const frame = { type: "input", data: "x".repeat(60_000) };
+    for (let sent = 0; sent < 17; sent++) flooding.send(frame);
+    typing.send({ type: "input", data: "a" });
+    expect(flood.closed).toEqual([]);
+    flooding.send(frame);
+    flooding.send(frame);
+    expect(flood.closed).toEqual(["overflow"]);
+    typing.send({ type: "input", data: "b" });
+    expect(quiet.closed).toEqual([]);
+    expect(socket!.frames.filter(({ type }) => type === "data")).toHaveLength(20);
+    // What the connection took no longer counts.
+    for (let round = 0; round < 3; round++) {
+      socket!.drain();
+      for (let sent = 0; sent < 17; sent++) typing.send(frame);
+    }
+    expect(quiet.closed).toEqual([]);
   });
 
   it.each<[string, (id: string) => unknown]>([
