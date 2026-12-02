@@ -428,7 +428,7 @@
 /* Navigation group controls are quiet until pointer hover or keyboard focus. */
 .matrix-chat-agents-rail > [data-slot="chat-sidebar-section-heading"] { height: 32px; display: flex; align-items: center; gap: 0; position: relative; padding-inline: 10px 8px; border-radius: 8px; color: var(--matrix-chat-rail-text, var(--text-primary, var(--foreground))); }
 .matrix-chat-agents-group-heading:hover, .matrix-chat-agents-group-heading:focus-within { background: var(--matrix-chat-rail-hover, var(--bg-hover, var(--secondary))); }
-.matrix-chat-agents-heading { display: flex; align-items: center; gap: 6px; padding: 0; height: 32px; background: none; border: 0; font: inherit; font-size: 14px; line-height: 20px; font-weight: 400; color: inherit; cursor: pointer; }
+.matrix-chat-agents-heading { display: flex; align-items: center; gap: 10px; padding: 0; height: 32px; background: none; border: 0; font: inherit; font-size: 14px; line-height: 20px; font-weight: 400; color: inherit; cursor: pointer; }
 .matrix-chat-agents-heading > svg { width: 15px; height: 15px; }
 .matrix-chat-agents-heading-spacer { flex: 1; }
 .matrix-chat-agents-count { position: absolute; right: 8px; font-size: 11px; line-height: 15px; color: var(--matrix-chat-rail-count, var(--text-tertiary, var(--muted-foreground))); }
