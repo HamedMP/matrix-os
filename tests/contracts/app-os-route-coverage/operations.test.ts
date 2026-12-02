@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { collectClientRoutes, findCoverageProblems } from "./collect.js";
 import { fixture } from "./fixture.js";
 import { collectGatewayRegistrations, type Registrations } from "./gateway-routes.js";
+import { findNonGatewayProblems, findUnservedRoutes } from "./non-gateway.js";
 import { clientOperations, methodsOf } from "./operations.js";
 
 const gateway = async (source: string): Promise<Registrations> =>
@@ -88,9 +89,38 @@ describe("methods of a client route", () => {
   it("keeps one entry for a WebSocket path and never exposes ANY", async () => {
     const registrations = await gateway(`app.get("/ws/feed", upgradeWebSocket(handler)); app.delete("/ws/feed", handler);`);
     expect(methodsOf("/ws/feed", registrations)).toEqual(["DELETE", "WS"]);
-    expect(methodsOf("/ws/elsewhere", registrations)).toEqual(["WS"]);
     expect(findCoverageProblems(new Map([["ANY /api/a", [FILE]]]), { "ANY /api/a": { exposed: "terminal.tabs.list" } }))
       .toEqual(["Name the exact method that terminal.tabs.list uses for /api/a"]);
+  });
+});
+
+describe("who serves a route", () => {
+  it("takes a socket only from an upgrade, in any form of registration", async () => {
+    const registrations = await gateway(`
+      const PATH = "/ws/app-os"; const named = upgradeWebSocket(events); const create = (hub: Hub) => hub.upgradeWebSocket(events);
+      app.get("/ws/inline", upgradeWebSocket(events)); app.get("/ws/guarded", guard, upgradeWebSocket(events), after);
+      app.get(PATH, async (c, next) => { if (!ok(c)) return c.json({}, 401); return upgradeWebSocket(() => events(c))(c, next); });
+      app.get("/ws/named", named); app.get("/ws/created", create(hub));
+      function register(options: Options) { options.app.get("/ws/registered", options.upgradeWebSocket(events)); }
+      app.get("/ws/plain", handler); app.get("/ws/old", (c) => c.json({}, 426)); app.all("/ws/*", handler);
+      app.get("/ws/unused", (c) => c.json(describe({ upgradeWebSocket })));`);
+    const served = ["inline", "guarded", "app-os", "named", "created", "registered"].map((name) => `/ws/${name}`);
+    const unserved = ["plain", "old", "unused", "missing"].map((name) => `/ws/${name}`);
+    expect([...served, ...unserved].filter((route) => methodsOf(route, registrations).includes("WS"))).toEqual(served);
+    expect(findUnservedRoutes(new Map([...served, ...unserved].map((route) => [route, [FILE]])), registrations))
+      .toEqual(unserved.map((route) => `No gateway WebSocket upgrade serves ${route} in ${FILE}`));
+  });
+
+  it("does not give the gateway a path it only refuses", async () => {
+    const refusing = `app.on(["POST"], "/api/people/*", bodyLimit({ maxSize: 1 })); app.all("/api/people/*", (c) => c.json({}, 503));`;
+    const routes = new Map([["/api/people/inbox", [FILE]]]);
+    const listed = { "/api/people/inbox": "Platform" };
+    const platform = await gateway(refusing);
+    expect(findNonGatewayProblems(routes, platform, listed)).toEqual([]);
+    expect(findUnservedRoutes(routes, platform)).toEqual([`No gateway handler serves /api/people/inbox in ${FILE}`]);
+    const both = await gateway(`${refusing} app.get("/api/people/inbox", handler);`);
+    expect(findNonGatewayProblems(routes, both, listed)).toEqual(["The gateway registers /api/people/inbox: classify it instead"]);
+    expect(findUnservedRoutes(routes, both)).toEqual([]);
   });
 });
 

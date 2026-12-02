@@ -1,4 +1,4 @@
-import { UNNAMED, isSocket, servingPatterns, unresolvedMount, type Registrations } from "./gateway-routes.js";
+import { UNNAMED, UPGRADE, isRegistered, isSocket, servingPatterns, unresolvedMount, type Registrations } from "./gateway-routes.js";
 
 /**
  * Each method of one client route. The value is the route itself, or the shapes
@@ -14,10 +14,11 @@ function servedMethods(route: string, registrations: Registrations): Map<string,
   }));
   if (unresolvedMount(route, registrations) !== undefined) served.set(UNNAMED, [route]);
   if (served.has("GET")) served.delete("HEAD");
+  served.delete(UPGRADE);
   if (isSocket(route)) {
     served.delete("GET");
     served.delete(UNNAMED);
-    served.set("WS", [route]);
+    served.set(isRegistered(route, registrations) ? UPGRADE : UNNAMED, [route]);
   }
   return served.size > 0 ? served : new Map([[UNNAMED, [route]]]);
 }
@@ -28,7 +29,8 @@ function servedMethods(route: string, registrations: Registrations): Map<string,
  * Client code does not show its method reliably, so every method the gateway
  * registers for the path counts. `ANY` stands for methods the gateway does not
  * name: an answering `all()`, a computed method, an unresolved mount, or no
- * registration. It never stands for a named one. A WebSocket path has `WS`.
+ * registration. It never stands for a named one. A WebSocket path has `WS`
+ * when the gateway registers an upgrade for it.
  */
 export function methodsOf(route: string, registrations: Registrations): string[] {
   return [...servedMethods(route, registrations).keys()].sort();
