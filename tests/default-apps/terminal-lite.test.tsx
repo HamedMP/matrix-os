@@ -7,10 +7,12 @@ import {
   type AppOsErrorCode, type AppOsOperationState, type AppOsSubscribeName, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { FitAddon } from "@xterm/addon-fit";
 import React, { StrictMode } from "react";
+import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../examples/apps/terminal-lite/src/App";
-import { ATTACH_ERROR_COPY, ATTACH_STATE_COPY, CLOSE_COPY, ERROR_COPY, MISSING_API, NO_TABS, PASTE_TOO_LARGE } from "../../examples/apps/terminal-lite/src/copy";
+import { ATTACH_ERROR_COPY, ATTACH_STATE_COPY, CLOSE_COPY, ERROR_COPY, INPUT_REFUSED, MISSING_API, OPENING, NO_TABS, PASTE_TOO_LARGE } from "../../examples/apps/terminal-lite/src/copy";
 import { MAX_PASTE_FRAMES, MAX_SEND_BYTES, splitInput } from "../../examples/apps/terminal-lite/src/split-input";
 
 const APP_DIR = resolve("examples/apps/terminal-lite");
@@ -40,6 +42,8 @@ interface FakeStream {
   input: Record<string, unknown>;
   sent: Record<string, unknown>[];
   open: boolean;
+  /** Another viewer has the input. The gateway may not have said so: a holder can also expire. */
+  lostLease: boolean;
   event(event: unknown): void;
   end(reason: string): void;
 }
@@ -58,12 +62,15 @@ function installMatrix() {
     ownership: "writer",
     nextSeq: 5,
     calls: [] as string[],
+    /** Attaches that reached the host, also while the owner has not answered. */
+    opening: 0,
     open: () => streams.filter((stream) => stream.open),
     attachments: () => streams.filter((stream) => stream.operation === "terminal.tab.attach"),
   };
   const transport: AppOsTransport = {
     async describe() {
-      return { version: 1, operations: Object.keys(APP_OS_OPERATIONS).map((name) => ({ name, state: fake.states[name] ?? "available" })) };
+      // A newer gateway names operations this client has no types for.
+      return { version: 1, operations: ["terminal.later.thing", ...Object.keys(APP_OS_OPERATIONS)].map((name) => ({ name, state: fake.states[name] ?? "available" })) };
     },
     async call(operation, input) {
       fake.calls.push(operation);
@@ -76,12 +83,19 @@ function installMatrix() {
       const definition = APP_OS_OPERATIONS[operation as AppOsSubscribeName];
       definition.input.parse(input);
       const attaching = operation === "terminal.tab.attach";
+      if (attaching) fake.opening++;
       if (attaching && fake.beforeOpen) await fake.beforeOpen;
       if (attaching && fake.attachError) throw new AppOsError(fake.attachError);
       if (fake.open().length >= APP_OS_STREAMS_PER_DOCUMENT) throw new AppOsError("busy");
       const stream: FakeStream = {
-        operation: operation as AppOsSubscribeName, input: input as Record<string, unknown>, sent: [], open: true,
-        event: (event) => { handlers.onEvent(definition.event.parse(event)); },
+        operation: operation as AppOsSubscribeName, input: input as Record<string, unknown>, sent: [], open: true, lostLease: false,
+        event: (event) => {
+          const parsed = definition.event.parse(event) as { type: string; code?: string };
+          // `terminal-stream.ts` maps a native `conflict` to `busy`; only an authorizer answers `conflict`.
+          expect(["conflict", "approval_required"]).not.toContain(parsed.code);
+          if (parsed.type === "lease-revoked") stream.lostLease = true;
+          handlers.onEvent(parsed);
+        },
         end: (reason) => { stream.open = false; handlers.onClose(reason); },
       };
       streams.push(stream);
@@ -93,7 +107,10 @@ function installMatrix() {
         send(frame) {
           if (!("send" in definition)) throw new Error("This stream takes no input");
           expect(appOsUtf8Bytes(JSON.stringify(frame))).toBeLessThanOrEqual(MAX_APP_OS_SEND_BYTES);
-          stream.sent.push(definition.send.parse(frame));
+          const parsed = definition.send.parse(frame);
+          stream.sent.push(parsed);
+          // As in `tab-session.ts`: a soft resize is allowed without the lease, input is `read_only`, sent as `busy`.
+          if (stream.lostLease && parsed.type !== "resize") queueMicrotask(() => { act(() => { stream.event({ type: "error", code: "busy", message: "" }); }); });
         },
         close() { stream.open = false; },
       };
@@ -115,6 +132,8 @@ async function openTab(fake: Fake, name = "build"): Promise<FakeStream> {
 const emit = (stream: FakeStream, event: unknown) => act(async () => { stream.event(event); });
 const snapshot = (seq: number, ansi: string) => ({ type: "snapshot", canonicalSize: { cols: 80, rows: 24 }, seq, ansi, viewport: { top: 0, rows: 24 } });
 const type = (text: string) => act(async () => { emulators.at(-1)!.input(text, true); });
+const resizes = (stream: FakeStream) => stream.sent.filter((frame) => frame.type === "resize").map((frame) => frame.size);
+const paneSize = (cols: number, rows: number) => { vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols, rows }); };
 const typed = (stream: FakeStream) => stream.sent.filter((frame) => frame.type === "input").map((frame) => frame.data).join("");
 
 const resizers = new Set<() => void>();
@@ -205,10 +224,13 @@ describe("Terminal Lite before a terminal is open", () => {
     await alertText("This list stopped updating.");
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(fake.open()).toHaveLength(1));
-    // A gateway may end the stream of a replaced app with `denied`; the next call has the reason.
-    fake.listError = "conflict";
-    await act(async () => { fake.open()[0]!.end("denied"); });
+    // Final for this document, whatever a list would answer.
+    await act(async () => { fake.open()[0]!.end("conflict"); });
     await alertText("This app was updated. Reload it.");
+    const calls = fake.calls.length;
+    await new Promise((done) => setTimeout(done, 350));
+    expect(fake.calls).toHaveLength(calls);
+    expect(screen.getAllByRole("alert").map((node) => node.textContent)).toEqual(["This app was updated. Reload it."]);
   });
 });
 
@@ -240,6 +262,17 @@ describe("Terminal Lite with a terminal open", () => {
     for (const file of readdirSync(`${APP_DIR}/src`)) {
       expect(readFileSync(`${APP_DIR}/src/${file}`, "utf8"), file).not.toMatch(/innerHTML|insertAdjacentHTML|localStorage|\bfetch\(/);
     }
+  });
+
+  it("logs nothing of malformed output", async () => {
+    const fake = installMatrix();
+    render(<App />);
+    const stream = await openTab(fake);
+    const logs = (["log", "info", "warn", "error", "debug", "trace"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => {}));
+    for (const log of logs) log.mockClear();
+    await emit(stream, { type: "output", seq: 1, data: "\u001b[31\u00e9 \u001b[7331\u0080\u001b[0mafter" });
+    await waitFor(() => expect(emulators.at(-1)!.screen()).toContain("after"));
+    expect(logs.flatMap((log) => log.mock.calls)).toEqual([]);
   });
 
   it.each(APP_OS_ERROR_CODES)("explains an attach refused with %s", async (code) => {
@@ -294,7 +327,8 @@ describe("Terminal Lite with a terminal open", () => {
     await type("secret");
     act(() => { for (const resize of resizers) resize(); });
     await new Promise((done) => setTimeout(done, 200));
-    expect(first.sent).toEqual([]);
+    expect(typed(first)).toBe("");
+    expect(resizes(first)).toEqual([{ cols: 80, rows: 24 }]);
     expect(fake.attachments()).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Take over" }));
     await screen.findByText("You are typing in this terminal.");
@@ -305,20 +339,34 @@ describe("Terminal Lite with a terminal open", () => {
     expect([typed(first), typed(second)]).toEqual(["", "ok"]);
   });
 
-  it.each([
-    ["it attached as an observer", async (fake: Fake) => { fake.ownership = "observer"; return openTab(fake); }],
-    ["the gateway refused its input", async (fake: Fake) => {
-      const stream = await openTab(fake);
-      await emit(stream, { type: "error", code: "conflict", message: "" });
-      return stream;
-    }],
-  ])("shows that it is watching when %s", async (_name, open) => {
+  it("shows that it is watching when it attached as an observer", async () => {
     const fake = installMatrix();
+    fake.ownership = "observer";
     render(<App />);
-    const stream = await open(fake);
+    const stream = await openTab(fake);
     expect(screen.getByRole("button", { name: "Take over" })).toBeTruthy();
     await type("x");
-    expect(typed(stream)).toBe("");
+    expect(stream.sent).toEqual([]);
+  });
+
+  it("offers to take over when the gateway refuses its input, until the owner does", async () => {
+    const fake = installMatrix();
+    render(<App />);
+    const first = await openTab(fake);
+    first.lostLease = true;
+    await type("x");
+    await alertText(INPUT_REFUSED);
+    // More typing cannot hide the way out, even before its own answer. A refusal does not say who has the input.
+    first.lostLease = false;
+    await type("y");
+    await alertText(INPUT_REFUSED);
+    expect(screen.queryByText(/You are watching/)).toBeNull();
+    expect(fake.attachments()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+    await screen.findByText("You are typing in this terminal.");
+    await type("ok");
+    expect(typed(fake.attachments()[1]!)).toBe("ok");
+    expect(screen.queryByText(INPUT_REFUSED)).toBeNull();
   });
 
   it("splits a large paste into frames that arrive complete and in order", async () => {
@@ -343,12 +391,31 @@ describe("Terminal Lite with a terminal open", () => {
     expect(screen.queryByText(PASTE_TOO_LARGE)).toBeNull();
   });
 
+  it("asks for the size the pane has when it becomes the writer", async () => {
+    const fake = installMatrix();
+    let approve = () => {};
+    fake.beforeOpen = new Promise((done) => { approve = done; });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /build/ }));
+    await waitFor(() => expect(fake.opening).toBe(1));
+    // The pane changes while the owner reads the prompt.
+    paneSize(120, 40);
+    act(() => { for (const resize of resizers) resize(); });
+    await new Promise((done) => setTimeout(done, 200));
+    await act(async () => { approve(); });
+    await screen.findByText("You are typing in this terminal.");
+    const first = fake.attachments()[0]!;
+    expect(first.input).toMatchObject({ cols: 80, rows: 24 });
+    expect(resizes(first)).toEqual([{ cols: 120, rows: 40 }]);
+  });
+
   it("asks for a new size when the pane changes, and draws the gateway's grid", async () => {
     const fake = installMatrix();
     render(<App />);
     const stream = await openTab(fake);
+    paneSize(90, 20);
     act(() => { for (const resize of resizers) resize(); });
-    await waitFor(() => expect(stream.sent).toContainEqual({ type: "resize", size: { cols: 80, rows: 24 }, mode: "soft" }));
+    await waitFor(() => expect(stream.sent).toContainEqual({ type: "resize", size: { cols: 90, rows: 20 }, mode: "soft" }));
     await emit(stream, { type: "canonical-size", canonicalSize: { cols: 100, rows: 30 } });
     expect(emulators.at(-1)).toMatchObject({ cols: 100, rows: 30 });
   });
@@ -376,14 +443,47 @@ describe("Terminal Lite cleanup", () => {
     expect(emulators.at(-1)!.screen()).toBe("");
   });
 
-  it("closes a terminal whose approval arrives after the owner left it", async () => {
+  it.each(["first open", "take over"])("cannot be left while a %s is pending", async (kind) => {
+    const fake = installMatrix();
+    render(<App />);
+    if (kind === "take over") await emit(await openTab(fake), { type: "lease-revoked" });
+    const before = fake.opening;
+    let approve = () => {};
+    fake.beforeOpen = new Promise((done) => { approve = done; });
+    fireEvent.click(await screen.findByRole("button", { name: kind === "take over" ? "Take over" : /build/ }));
+    await waitFor(() => expect(fake.opening).toBe(before + 1));
+    expect(screen.getByText(OPENING)).toBeTruthy();
+    const ways = ["Close", /build/, /server/].map((name) => screen.getByRole<HTMLButtonElement>("button", { name }));
+    expect(ways.map(({ disabled }) => disabled)).toEqual([true, true, true]);
+    for (const way of ways) fireEvent.click(way);
+    expect(screen.getByRole("region", { name: "Terminal build" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => { approve(); });
+    await screen.findByText("You are typing in this terminal.");
+    expect(fake.opening).toBe(before + 1);
+    expect(ways.map(({ disabled }) => disabled)).toEqual([false, false, false]);
+    fireEvent.click(ways[0]!);
+    await waitFor(() => expect(fake.attachments().filter(({ open }) => open)).toEqual([]));
+  });
+
+  it("can be left after a refusal", async () => {
+    const fake = installMatrix();
+    fake.attachError = "denied";
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /build/ }));
+    await alertText(ATTACH_ERROR_COPY.denied);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("Choose a terminal to open it.")).toBeTruthy();
+  });
+
+  it("closes a terminal whose approval arrives after the app unmounted", async () => {
     const fake = installMatrix();
     let approve = () => {};
     fake.beforeOpen = new Promise((done) => { approve = done; });
-    render(<App />);
+    const { unmount } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /build/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
-    await act(async () => { approve(); });
+    await waitFor(() => expect(fake.opening).toBe(1));
+    unmount();
+    approve();
     await waitFor(() => expect(fake.attachments()).toHaveLength(1));
     await waitFor(() => expect(fake.attachments()[0]!.open).toBe(false));
   });
@@ -394,6 +494,8 @@ describe("Terminal Lite cleanup", () => {
     fireEvent.click(await screen.findByRole("button", { name: /build/ }));
     await screen.findByText("You are typing in this terminal.");
     await waitFor(() => expect(fake.open()).toHaveLength(2));
+    // StrictMode mounts twice. A second attach would take the input from the first.
+    expect(fake.opening).toBe(1);
     unmount();
     await waitFor(() => expect(fake.open()).toEqual([]));
     expect([resizers.size, schemeListeners.size]).toEqual([0, 0]);
@@ -409,11 +511,47 @@ describe("Terminal Lite package", () => {
     expect(splitInput(`${full}x`)).toEqual([full, "x"]);
     for (let offset = 0; offset < 12; offset++) {
       const text = "x".repeat(offset) + "👩‍💻".repeat(20);
-      const parts = splitInput(text, 60);
+      const parts = splitInput(text, 60)!;
       expect(parts.join("")).toBe(text);
       // Half of a surrogate pair would reach the terminal as a replacement character.
       for (const part of parts) expect(new TextDecoder().decode(new TextEncoder().encode(part))).toBe(part);
     }
+  });
+
+  it("reads no more of a paste than it can send", () => {
+    let read = 0;
+    const paste = (character: string, length: number) => {
+      read = 0;
+      return { length, *[Symbol.iterator]() { for (let index = 0; index < length; index++) { read++; yield character; } } } as unknown as string;
+    };
+    // Every character costs at least a byte, so the length alone can be too much.
+    expect(splitInput(paste("x", MAX_SEND_BYTES * MAX_PASTE_FRAMES))).toBeNull();
+    expect(read).toBe(0);
+    // ESC costs six bytes, so here only the ninth frame shows it. 5 fit into 60 bytes with their envelope.
+    const fits = MAX_PASTE_FRAMES * 5;
+    expect(splitInput(paste("\u001b", fits), 60)).toHaveLength(MAX_PASTE_FRAMES);
+    expect(splitInput(paste("\u001b", fits + 100), 60)).toBeNull();
+    expect(read).toBe(fits + 1);
+  });
+
+  it("keeps the stream of the guide's first example open, and shows its output", async () => {
+    const guide = readFileSync("docs/dev/app-os-api.md", "utf8");
+    const example = /```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    const fake = installMatrix();
+    const shown: string[] = [];
+    const closed: string[] = [];
+    const closeButton = document.createElement("button");
+    const { outputText } = transpileModule(`async function run() {\n${example}\n}`, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext } });
+    const run = new Function("window", "xterm", "showUnsupported", "showEmpty", "showClosed", "closeButton", `${outputText}; return run();`) as (...values: unknown[]) => Promise<void>;
+    await run(window, { write: (data: string) => shown.push(data), reset() { shown.length = 0; }, resize() {} }, () => {}, () => {}, (reason: string) => closed.push(reason), closeButton);
+    const stream = fake.attachments()[0]!;
+    expect(typed(stream)).toBe("ls\r");
+    await new Promise((done) => setTimeout(done, 20));
+    stream.event(snapshot(0, "$ "));
+    stream.event({ type: "output", seq: 1, data: "README.md" });
+    expect([stream.open, shown.join("")]).toEqual([true, "$ README.md"]);
+    closeButton.click();
+    expect([stream.open, closed]).toEqual([false, ["closed"]]);
   });
 
   it("declares the smallest scopes, owner trust and a shipped icon, outside the default apps", () => {

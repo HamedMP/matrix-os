@@ -282,7 +282,7 @@ Missing bridge methods require a compatible host update. App rebuilding cannot a
 
 ## Matrix capabilities (`MatrixOS.os`)
 
-Owner-built apps can list, watch and control terminals through `window.MatrixOS.os` and `MatrixOS.terminal`; check that they exist. Declare the smallest scopes in `matrix.json` `permissions`: `terminal.list`, `terminal.observe`, or `terminal.control` only when the app types. Do not request `chats.*`, `desktop.*` or `settings.*` scopes: no operation uses them yet. Ask on use, not at launch: the risky call itself shows the Matrix prompt. On `denied`, keep the rest working and do not ask in a loop. Never store or log terminal output, and treat it as untrusted text for a terminal emulator only. Read the builder skill's "Matrix capabilities" section before using it.
+Owner-built apps can list, watch and control terminals through `window.MatrixOS.os` and `MatrixOS.terminal`; check that they exist. Declare the smallest scopes in `matrix.json` `permissions`: `terminal.list`, `terminal.observe`, or `terminal.control` only when the app types. Do not request `chats.*`, `desktop.*` or `settings.*` scopes: no operation uses them yet. Ask on use, not at launch: the risky call itself shows the Matrix prompt. On `denied`, keep the rest working and do not ask in a loop. A pending attach cannot be withdrawn, so keep the owner on that pane until it settles. Never store or log terminal output (xterm.js needs `logLevel: "off"`), and treat it as untrusted text for a terminal emulator only. Read the builder skill's "Matrix capabilities" section before using it.
 
 ## Best Practices
 - Default to Vite React apps with `~/apps/<slug>/matrix.json` and built `dist/index.html`
