@@ -197,6 +197,8 @@ it('keeps the opaque iframe without credentialed private asset requests',()=>{
 });
 it('opens guide links with no opener and preserves in-page anchors without granting private access', () => {
  const dom = new JSDOM(siteFrame('<head></head><body><a id="post" href="https://matrix-os.com/community">Posts</a><a id="other" href="https://matrix.page/other-guide" rel="opener nofollow">Another guide</a><a id="toc" href="#support">Support</a><h2 id="support">Support Matrix</h2></body>', site), { url: site.url + '/frame', runScripts: 'dangerously', beforeParse(window) { Object.defineProperty(window, 'TextDecoder', { value: TextDecoder }); } });
+ // A public site visitor never gets the App OS API.
+ expect(Object.keys((dom.window as unknown as { MatrixOS: object }).MatrixOS)).toEqual(['site']);
  try {
   const { document, MouseEvent } = dom.window;
   const post = document.getElementById('post')!;
