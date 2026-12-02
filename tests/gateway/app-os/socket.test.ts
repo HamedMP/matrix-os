@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
-  APP_OS_REAUTHORIZE_MS, APP_OS_SOCKET_IDLE_MS, APP_OS_STREAMS, APP_OS_STREAMS_PER_DOCUMENT,
+  APP_OS_GATEWAY_TIMEOUT_MS, APP_OS_REAUTHORIZE_MS, APP_OS_SOCKET_IDLE_MS, APP_OS_STREAMS, APP_OS_STREAMS_PER_DOCUMENT,
   MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsFailure,
 } from "@matrix-os/contracts/app-os";
 import { authMiddleware } from "../../../packages/gateway/src/auth.js";
@@ -427,6 +427,99 @@ describe("staying authorized", () => {
       expect(peer.closedWith("t")).toEqual(["unavailable"]);
     });
 
+    it("holds input from the moment its last check is 5 s old until the next one passes, and keeps showing output", async () => {
+      const h = await appOsHarness();
+      const peer = await openedWithFakeTimers(h);
+      const next = Promise.withResolvers<Awaited<ReturnType<Harness["authorize"]>>>();
+      h.authorize.mockReturnValueOnce(next.promise);
+      await vi.advanceTimersByTimeAsync(APP_OS_REAUTHORIZE_MS);
+      peer.type("t", "held");
+      h.attachments[0]!.emit(output(7, "still shown"));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(typed(h)).toEqual([]);
+      expect(peer.received.t!.at(-1)).toEqual(output(7, "still shown"));
+      next.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(typed(h)).toEqual(["held"]);
+    });
+
+    it("checks before input when its timer is late, as after a suspended computer", async () => {
+      const h = await appOsHarness();
+      const peer = await openedWithFakeTimers(h);
+      h.authorize.mockResolvedValue(needsApproval());
+      vi.setSystemTime(Date.now() + APP_OS_REAUTHORIZE_MS);
+      peer.type("t", "late");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(peer.closedWith("t")).toEqual(["denied"]);
+      expect(typed(h)).toEqual([]);
+    });
+
+    it("checks input again that waited for project admission", async () => {
+      const waits: Array<() => void> = [];
+      let wait = false;
+      const h = await appOsHarness({}, { withWorkspace: async (_owner: string, _workspace: string, _action: string, run: () => Promise<unknown>) => {
+        if (wait) await new Promise<void>((resolve) => { waits.push(resolve); });
+        return run();
+      } });
+      const peer = await openedWithFakeTimers(h);
+      wait = true;
+      peer.type("t", "waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(waits).toHaveLength(1);
+      h.authorize.mockReturnValue(new Promise(() => {}));
+      await vi.advanceTimersByTimeAsync(APP_OS_REAUTHORIZE_MS);
+      waits[0]!();
+      await vi.advanceTimersByTimeAsync(APP_OS_REAUTHORIZE_MS);
+      expect(typed(h)).toEqual([]);
+      expect(peer.closedWith("t")).toEqual(["unavailable"]);
+    });
+
+    it("closes within 5 s of a grant change that no check answers, whatever else changes meanwhile", async () => {
+      const h = await appOsHarness();
+      const peer = await openedWithFakeTimers(h);
+      h.authorize.mockReturnValue(new Promise(() => {}));
+      h.grantsChanged();
+      await vi.advanceTimersByTimeAsync(APP_OS_REAUTHORIZE_MS - 1_000);
+      h.grantsChanged();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(peer.closedWith("t")).toEqual(["unavailable"]);
+    });
+
+    it("answers unavailable when a source never has anything to show", async () => {
+      const h = await appOsHarness();
+      h.listWorkspaces.mockReturnValue(new Promise(() => {}));
+      const peer = await h.connect();
+      peer.open("e", {}, "terminal.events");
+      await vi.advanceTimersByTimeAsync(APP_OS_GATEWAY_TIMEOUT_MS - 1);
+      expect(peer.of("e")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(peer.refusedWith("e")).toEqual(["unavailable"]);
+      expect(h.hub.size()).toBe(0);
+    });
+
+    it("gives shutdown notices a second to leave, and no longer", async () => {
+      const h = await appOsHarness();
+      const peers = [await openedWithFakeTimers(h), await openedWithFakeTimers(h)];
+      for (const [index, peer] of peers.entries()) {
+        peer.hold();
+        // More than the socket takes at once, so a notice has to wait.
+        h.attachments[index]!.emit(snapshot("s".repeat(1024 * 1024)));
+      }
+      const closed = vi.fn();
+      void Promise.resolve(h.socket.close()).then(closed);
+      expect(h.attachments[0]!.closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(peers[0]!.raw.close).not.toHaveBeenCalled();
+      peers[0]!.release();
+      expect(peers[0]!.closedWith("t")).toEqual(["unavailable"]);
+      expect(peers[0]!.raw.close).toHaveBeenCalledWith(1001, expect.any(String));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(closed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(peers[1]!.raw.terminate).toHaveBeenCalled();
+      expect(closed).toHaveBeenCalled();
+    });
+
     it("counts sockets that only send pings, for as long as they do", async () => {
       const h = await appOsHarness();
       const idle = await connectAll(h, Array.from({ length: APP_OS_SOCKETS }, (_, index) => `app${index % (APP_OS_SOCKETS / APP_OS_SOCKETS_PER_APP)}`));
@@ -597,7 +690,7 @@ describe("over a real WebSocket", () => {
       return response.statusCode;
     };
     try { await test({ h, url: `http://127.0.0.1:${address.port}`, connect, refusal }); }
-    finally { await new Promise<void>((resolve) => { h.socket.close(); server.close(() => resolve()); }); }
+    finally { await h.socket.close(); await new Promise<void>((resolve) => { server.close(() => resolve()); }); }
   }
   const PATH = `/ws/app-os?app=my-terminal&installation=${INSTALLATION}`;
 
@@ -620,21 +713,6 @@ describe("over a real WebSocket", () => {
       await once(connect(`${PATH}&token=test-token`), "open");
     }));
 
-  it("accepts the query token on exactly this path", () =>
-    serveSocket(async ({ h, connect, refusal }) => {
-      expect(await refusal(PATH)).toBe(401);
-      expect(await refusal(`${PATH}&token=wrong`)).toBe(401);
-      expect(await refusal("/ws/app-os/extra?token=test-token")).toBe(401);
-      const socket = connect(`${PATH}&token=test-token`);
-      const frames: Array<{ type: string }> = [];
-      socket.on("message", (data) => { frames.push(JSON.parse(String(data))); });
-      await once(socket, "open");
-      socket.send(JSON.stringify({ type: "open", id: "t", operation: "terminal.tab.attach", input: ATTACH }));
-      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event"]));
-      socket.close();
-      await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
-    }));
-});
   it("refuses an oversized message before it is complete, and leaves other routes alone", () =>
     serveSocket(async ({ h, url, connect }) => {
       const other = new WebSocket(`${url.replace("http", "ws")}/ws/other`, { headers: { authorization: "Bearer test-token" } });
@@ -652,3 +730,18 @@ describe("over a real WebSocket", () => {
       expect(h.attachments).toEqual([]);
     }));
 
+  it("accepts the query token on exactly this path", () =>
+    serveSocket(async ({ h, connect, refusal }) => {
+      expect(await refusal(PATH)).toBe(401);
+      expect(await refusal(`${PATH}&token=wrong`)).toBe(401);
+      expect(await refusal("/ws/app-os/extra?token=test-token")).toBe(401);
+      const socket = connect(`${PATH}&token=test-token`);
+      const frames: Array<{ type: string }> = [];
+      socket.on("message", (data) => { frames.push(JSON.parse(String(data))); });
+      await once(socket, "open");
+      socket.send(JSON.stringify({ type: "open", id: "t", operation: "terminal.tab.attach", input: ATTACH }));
+      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event"]));
+      socket.close();
+      await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
+    }));
+});

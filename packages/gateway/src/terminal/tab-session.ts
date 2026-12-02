@@ -59,6 +59,8 @@ export interface TerminalTabRequest {
    * and again before its confirmed attach takes the lease; both need true.
    */
   confirmLease?(): Promise<boolean>;
+  /** For the same streams. A frame from the viewer is dropped unless this answers true right before it is used. */
+  confirmInput?(): Promise<boolean>;
 }
 
 export interface TerminalTabSink {
@@ -312,6 +314,7 @@ export function createTerminalTabSession(
         terminalRef.workspaceId,
         "run",
         async () => {
+          if (request.confirmInput && !await request.confirmInput()) return;
           if (closed || !stream || !attachmentMode || !ownershipKey) return;
           terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
           if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();

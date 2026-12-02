@@ -27,6 +27,8 @@ export const APP_OS_SOCKETS_PER_APP = 8;
 const IDLE_SWEEP_MS = 5_000;
 /** An accepted upgrade that has not finished by then gives its place back. */
 const UPGRADE_MS = 10_000;
+/** How long shutdown waits for a peer to take its `closed` notices. */
+const SHUTDOWN_FLUSH_MS = 1_000;
 
 export interface AppOsSocketOptions extends AppOsTerminalDeps {
   app: Hono;
@@ -78,7 +80,7 @@ function parseClientFrame(text: string): AppOsClientFrame | null {
 }
 
 /** `GET /ws/app-os?app=<identity>&installation=<hex>`: one socket per app document, carrying all of its streams. */
-export function registerAppOsSocket(options: AppOsSocketOptions): { close(): void } {
+export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Promise<void> } {
   const connections = new Set<Connection>();
   const upgrading = new Map<Admitted, NodeJS.Timeout>();
   let streamSlots = 0;
@@ -234,7 +236,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
       let connection: Connection | null = null;
       return {
         onOpen(_event, ws) { connection = connect(admitted, ws); },
-        onMessage(event) { if (connection && connections.has(connection)) receive(connection, event.data); },
+        onMessage(event) { if (!stopped && connection && connections.has(connection)) receive(connection, event.data); },
         onClose() { if (connection) release(connection); },
         onError() { if (connection) evictDead(connection); },
       };
@@ -246,16 +248,29 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     });
   });
 
+  /** Streams are detached already. Their notices go out before the socket closes, if the peer takes them in time. */
+  function flushAndDisconnect(connection: Connection): Promise<void> {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { evictDead(connection); }, SHUTDOWN_FLUSH_MS);
+      // Also runs when the connection is released, whoever does it.
+      connection.outbox.whenIdle(() => {
+        clearTimeout(timer);
+        disconnect(connection, 1001, "Closing");
+        resolve();
+      });
+    });
+  }
+
   return {
-    close() {
+    async close() {
       if (stopped) return;
       stopped = true;
       stopListening();
       for (const admitted of [...upgrading.keys()]) unreserve(admitted);
       for (const connection of [...connections]) {
         for (const { stream } of [...connection.streams.values()]) stream.close("unavailable");
-        disconnect(connection, 1001, "Closing");
       }
+      await Promise.all([...connections].map(flushAndDisconnect));
     },
   };
 }

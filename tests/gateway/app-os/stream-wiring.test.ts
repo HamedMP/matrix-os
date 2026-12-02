@@ -1,3 +1,4 @@
+import type { WSEvents } from "hono/ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGateway, stubManagedEnv, streamDeps } from "./gateway";
 import { createHome, NO_INSTALLATION, removeHome } from "./helpers";
@@ -29,6 +30,26 @@ describe("registering the stream socket", () => {
     expect((await gateway.send("GET", SOCKET)).status).toBe(200);
     await gateway.handle.close();
     expect((await gateway.send("GET", SOCKET)).status).toBe(503);
+  });
+
+  it("finishes closing only once its peers took their notices", async () => {
+    const gateway = createGateway(home);
+    let events: WSEvents = {};
+    gateway.handle.registerStreams({ ...streamDeps(home), upgradeWebSocket: ((createEvents: () => WSEvents) => async () => {
+      events = createEvents();
+      return new Response(null);
+    }) as never });
+    await gateway.send("GET", SOCKET);
+    let written = () => {};
+    const raw = { send: (_text: string, done: () => void) => { written = done; }, close: vi.fn(), terminate: vi.fn() };
+    events.onOpen?.(new Event("open"), { raw } as never);
+    const closed = vi.fn();
+    const closing = gateway.handle.close().then(closed);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).not.toHaveBeenCalled();
+    written();
+    await closing;
+    expect(raw.close).toHaveBeenCalledWith(1001, expect.any(String));
   });
 
   it("closes its sockets before it settles pending approvals", async () => {

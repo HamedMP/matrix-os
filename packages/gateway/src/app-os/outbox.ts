@@ -51,6 +51,14 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
   let inFlight = 0;
   let pumping = false;
   let dead = false;
+  let idle: (() => void) | null = null;
+
+  function settleIdle(): void {
+    if (!idle || (!dead && (inFlight > 0 || control.length > 0 || lanes.some(items => items.length > 0)))) return;
+    const done = idle;
+    idle = null;
+    done();
+  }
 
   function die(error?: unknown): void {
     if (dead) return;
@@ -88,6 +96,7 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
           if (error) { die(error); return; }
           item.written?.();
           pump();
+          settleIdle();
         });
       }
     } catch (error: unknown) {
@@ -160,6 +169,16 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
     };
   }
 
-  return { reply, lane, close: () => { dead = true; control.length = 0; lanes.length = 0; } };
+  return {
+    reply, lane,
+    /** Calls `done` once everything queued has been written out, or never can be. */
+    whenIdle(done: () => void) { idle = done; settleIdle(); },
+    close() {
+      dead = true;
+      control.length = 0;
+      lanes.length = 0;
+      settleIdle();
+    },
+  };
 }
 export type AppOsOutbox = ReturnType<typeof createAppOsOutbox>;

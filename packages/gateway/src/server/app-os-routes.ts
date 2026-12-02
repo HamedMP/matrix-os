@@ -99,7 +99,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
     },
     async close() {
       closed = true;
-      socket?.close();
+      await socket?.close();
       await grants.close();
     },
   };
