@@ -90,7 +90,7 @@ describe("installed app identity and runtime sessions", () => {
       const pending = mockUseQuery.mock.calls[1][0].queryFn().catch((error: unknown) => error);
       await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
 
-      expect(await pending).toEqual(launch ? { ...session, appIdentity: "games/chess", runtimeSlug: "chess" } : apps);
+      expect(await pending).toEqual(launch ? { ...session, appIdentity: "games/chess", appName: "Chess", runtimeSlug: "chess" } : apps);
       expect(bearerAttempts).toEqual(["Bearer expiring", "Bearer renewed"]);
     } finally {
       unmount();
@@ -115,7 +115,7 @@ describe("installed app identity and runtime sessions", () => {
     const { unmount } = renderHook(() => useComputerAppSession("tools/timer", "timer"));
     const session = mockUseQuery.mock.calls[1][0];
     expect(session.queryKey).toEqual(["session", "owner", "fixture:live", "tools/timer", "timer"]);
-    await expect(session.queryFn()).resolves.toEqual({ launchUrl: "/apps/timer/?session=fixture", appIdentity: "tools/timer", runtimeSlug: "timer" });
+    await expect(session.queryFn()).resolves.toEqual({ launchUrl: "/apps/timer/?session=fixture", appIdentity: "tools/timer", appName: "Timer", runtimeSlug: "timer" });
     expect(mockFetchInstalledApps).toHaveBeenCalledWith(mockGetToken, "https://app.matrix-os.com/vm/fixture");
     expect(mockCreateAppSession).toHaveBeenCalledWith(mockGetToken, "https://app.matrix-os.com/vm/fixture", "timer");
     unmount();
