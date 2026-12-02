@@ -5,6 +5,9 @@ const UNDECLARED = "This app does not list the permission it needs. Add it to pe
 
 export const MISSING_API = "This version of Matrix cannot show terminals in apps. Update Matrix, then reopen this app.";
 export const CONNECTION_LOST = "The connection to Matrix was lost. The terminal keeps running.";
+/** The API cannot withdraw a request, and a late answer would take the input from another window. */
+export const OPENING = "Opening. If Matrix asks for your approval, answer it first. Then you can close this terminal or choose another.";
+export const INPUT_REFUSED = "Matrix did not accept your typing. Another window may be using this terminal.";
 export const PASTE_TOO_LARGE = "That paste is too large. Save the text as a file and open it in the terminal.";
 export const NO_TABS = "No terminals are open. Open one in the Matrix Terminal and it appears here.";
 

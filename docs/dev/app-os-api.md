@@ -68,19 +68,34 @@ const { os, terminal } = window.MatrixOS ?? {};
 if (!os || !terminal) return showUnsupported();
 
 const { workspaces } = await terminal.tabs.list();
-const ref = workspaces[0].tabs[0].ref;
+const ref = workspaces.flatMap(({ tabs }) => tabs)[0]?.ref;
+if (!ref) return showEmpty();
 
 const stream = await terminal.tab.attach({ ref, mode: "control", cols: 80, rows: 24 }, {
-  onEvent(frame) { if (frame.type === "output") xterm.write(frame.data); },
+  onEvent(frame) {
+    if (frame.type === "snapshot") { xterm.reset(); xterm.write(frame.ansi); }
+    if (frame.type === "output") xterm.write(frame.data);
+  },
   onClose(reason) { showClosed(reason); },
 });
 stream.send({ type: "input", data: "ls\r" });
-stream.close(); // the terminal keeps running
+// Output arrives until the stream closes, so keep it open. The terminal keeps running afterwards.
+closeButton.addEventListener("click", () => { stream.close(); });
 ```
 
 `os.call(name, input)` and `os.subscribe(name, input, handlers)` are the general
-forms. Event handlers may run before the `await` continues, so do not depend on
-`stream` in them. `onClose` runs once, also after the app's own `close()`.
+forms. A left-out input is `{}`; `null` is sent as it is, and these operations
+refuse it with `invalid_request`.
+
+Events that arrive while a stream opens are held, in order, until the app has the
+stream, so handlers can use it. The client holds 256: one more fails the subscription
+with `unavailable`, or closes it with `overflow` if the app has the stream by then. A
+stream that ends before the app has it rejects instead, without `onClose`. Otherwise
+`onClose` runs once, also after the app's own `close()`.
+
+`os.dynamic.call(name, input)` and `os.dynamic.subscribe(name, input, handlers)` are
+for operations that `describe()` names but the app's types do not know. Nothing about
+their results is typed, so check every result and event before use.
 
 ### `os.describe()`
 
@@ -93,6 +108,9 @@ Returns `{ version, operations: [{ name, state }] }` and never asks the owner.
 | `undeclared` | Add the scope to `matrix.json` |
 | `denied` | This app is not eligible |
 | `unavailable` | This gateway cannot serve it, or approvals cannot be read |
+
+The list can name operations that are newer than the host; hosts pass their calls
+through. Find an operation by name, and ignore the ones the app does not know.
 
 The state is a hint for the interface. `terminal.tab.attach` reports its weakest
 scope, `terminal.observe`, so `available` can still lead to a prompt for `control`.
@@ -127,18 +145,25 @@ sometimes a `scope`. Read `code`; `instanceof` does not work across the bridge.
 | `conflict` | The app was replaced; final for this document |
 | `unavailable` | The connection, gateway or terminal runtime went away; attach again |
 
-The gateway currently ends an open stream of a replaced app with `denied`; the next
-call or subscription then answers `conflict`. Make one before telling the owner that
-access was removed. Nothing reconnects by itself: the app decides.
+Treat a reason the app does not know as `unavailable`. Nothing reconnects by itself:
+the app decides.
 
 ### Terminal attach
 
 - `attached` carries `ownership`: `writer` or `observer`. `control` takes the input
   from any other window, so attach only when the user opens or takes over a tab.
+- A pending attach cannot be withdrawn. If the user leaves, a later approval still
+  takes the input before the app can close the stream. So show that it is pending,
+  and do not let the user close the pane, switch tabs or attach again until it settles.
+- Ask for the pane's size with `resize` after every `attached` as `writer`: the pane
+  may have changed while the prompt was open.
 - `lease-revoked` means another window took the input. The stream stays open for
   reading. Offer "Take over", which attaches again; never do it automatically.
-- An `error` frame does not close the stream. In `control` mode its `conflict` means
-  the input belongs to another window, not that the app was replaced.
+- An `error` frame does not close the stream. In `control` mode `busy` means that the
+  gateway refused input: usually the stream no longer holds it, also when no
+  `lease-revoked` came, or the terminal is busy. Keep `lease-revoked` as the sign of
+  who has the input, and offer "Take over" on `busy`. In `observe` mode input is
+  answered with `denied`. `conflict` is never sent here.
 - `snapshot` is the whole screen: reset the emulator, then write `ansi`. Hosts join
   its chunks before `onEvent`.
 - `canonicalSize` and `canonical-size` are the grid programs draw for. Resize the
@@ -154,12 +179,13 @@ arrived between the two is not replayed line by line. Keep the old screen until 
 
 **Large input.** One sent frame may be `MAX_APP_OS_SEND_BYTES` of JSON, counted in
 UTF-8 after escaping, where ESC costs six bytes. Split pastes between characters.
-`send` gives no back pressure, so also cap one paste; `splitInput` in the example
-does both.
+`send` gives no back pressure, so also cap one paste, and refuse a larger one before
+splitting all of it; `splitInput` in the example does both.
 
 **Output is untrusted.** Write it only to a terminal emulator. Never log it, store
 it, render it as HTML, put it in a prompt as instructions, or let its links open by
-themselves. It often contains secrets.
+themselves. It often contains secrets. xterm.js logs sequences it cannot parse unless
+`logLevel` is `"off"`.
 
 ### Terminal events
 
