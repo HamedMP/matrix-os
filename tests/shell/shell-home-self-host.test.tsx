@@ -305,6 +305,101 @@ describe("notification client at the authenticated shell root", () => {
     expect(replacement.close).toHaveBeenCalledOnce();
   });
 
+  it("reconciles reconnect cards through a complete open feed without removing newly displayed cards", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const cursor = "Y2Y0ZjJlOTMtYWYzMC00YzA4LTliMWQtM2U1OGRjNWE0MTNm";
+    const kept = "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const missed = "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const live = "6f4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    let finishPage!: (response: Response) => void;
+    const finalPage = new Promise<Response>(resolve => { finishPage = resolve; });
+    const feed = vi.fn((url: URL) => url.searchParams.has("cursor") ? finalPage : Promise.resolve(Response.json({
+      handle: "alice", runtimeSlot: "review", notifications: [{ id: kept }], nextCursor: cursor, badge: 1,
+    })));
+    const gateway = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.includes("/api/notifications?state=open")
+      ? feed(new URL(input)) : gateway(input, init));
+
+    render(<ShellHome />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    const socket = BrowserSocket.instances[0]!;
+    const show = (connection: BrowserSocket, id: string, title: string) => connection.receive({
+      type: "show", notification: { id, title, kind: "approval", target: { type: "chat", chatId: "chat_example" }, urgency: "high" },
+    });
+    act(() => {
+      socket.receive({ type: "ready" });
+      show(socket, kept, "Still open");
+      show(socket, missed, "Answered elsewhere");
+      socket.dispatchEvent(new CloseEvent("close", { code: 1006 }));
+    });
+    expect(screen.getByText("Answered elsewhere")).toBeTruthy();
+    await advance(1_000);
+    const replacement = BrowserSocket.instances[1]!;
+    act(() => replacement.receive({ type: "ready" }));
+    await advance(0);
+    expect(feed.mock.calls[1]?.[0].searchParams.get("cursor")).toBe(cursor);
+    expect(screen.getByText("Answered elsewhere")).toBeTruthy();
+    act(() => show(replacement, live, "New approval"));
+    await act(async () => finishPage(Response.json({
+      handle: "alice", runtimeSlot: "review", notifications: [], nextCursor: null, badge: 1,
+    })));
+    expect(screen.queryByText("Answered elsewhere")).toBeNull();
+    expect(screen.getByText("Still open")).toBeTruthy();
+    expect(screen.getByText("New approval")).toBeTruthy();
+  });
+
+  it.each([
+    "complete", "different computer", "different runtime", "failed continuation", "page budget",
+  ])("reconciles only scoped durable banners after reload with a %s feed", async mode => {
+    const binding = "scope_previous_page_123";
+    const authority = JSON.stringify([`user_1\0sess_1\0${location.origin}/vm/alice/~runtime/review`, "alice", "review"]);
+    sessionStorage.setItem("matrix:notifications-os-scope", JSON.stringify({ authority, binding }));
+    const tag = "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const keep = "6f4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const bannerKind = "matrix-shell-banner";
+    const closed = { owned: vi.fn(), unrelated: vi.fn(), test: vi.fn() };
+    const banners = [
+      { tag, data: { id: tag, bannerKind, bannerScope: binding }, close: closed.owned },
+      { tag, data: { id: tag, bannerKind, bannerScope: "other_owner_scope" }, close: closed.unrelated },
+      { tag: "test-banner", data: { bannerKind, bannerScope: binding }, close: closed.test },
+    ];
+    const previousWorker = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
+      getRegistration: async () => ({ getNotifications: async () => banners }),
+    } });
+    const gateway = vi.mocked(fetch).getMockImplementation()!;
+    let pageCount = 0;
+    const feed = vi.fn(async (url: URL) => {
+      pageCount++;
+      if (mode === "failed continuation" && url.searchParams.has("cursor")) return new Response(null, { status: 503 });
+      const more = mode === "failed continuation" || mode === "page budget";
+      const anchor = keep.slice(0, -2) + String(pageCount).padStart(2, "0");
+      return Response.json({
+        handle: mode === "different computer" ? "bob" : "alice",
+        runtimeSlot: mode === "different runtime" ? "primary" : "review",
+        notifications: more ? [{ id: anchor }] : [],
+        nextCursor: more ? btoa(anchor) : null, badge: 0,
+      });
+    });
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.includes("/api/notifications?state=open")
+      ? feed(new URL(input)) : gateway(input, init));
+    try {
+      render(<ShellHome />);
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      await act(async () => BrowserSocket.instances[0]!.receive({ type: "ready" }));
+      expect(feed).toHaveBeenCalledTimes(mode === "page budget" ? 10 : mode === "failed continuation" ? 2 : 1);
+      expect(closed.owned).toHaveBeenCalledTimes(mode === "complete" ? 1 : 0);
+      expect(closed.unrelated).not.toHaveBeenCalled();
+      expect(closed.test).not.toHaveBeenCalled();
+    } finally {
+      if (previousWorker) Object.defineProperty(navigator, "serviceWorker", previousWorker);
+      else Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
   it.each(["socket loss", "page restore"])("preserves an acknowledged OS banner through %s until resolve or sign-out", async (interruption) => {
     const close = vi.fn();
     const showNotification = vi.fn(async (_title: string, _options: NotificationOptions) => {});

@@ -12,7 +12,10 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
-import { claimWebNotificationScope, closeScopeBanners, closeWebNotificationTag, shellBannerData, WEB_NOTIFICATION_SIGN_OUT } from "./web-notification-alerts";
+import {
+  claimWebNotificationScope, closeScopeBanners, closeWebNotificationTag,
+  findClosedWebNotificationIds, listDurableWebBanners, shellBannerData, WEB_NOTIFICATION_SIGN_OUT,
+} from "./web-notification-alerts";
 
 export type NotificationChatView = { chatId: string; runActive: boolean } | null;
 export type BrowserNotificationScope = { handle: string | null; runtimeSlot: string | null };
@@ -107,6 +110,8 @@ export function startWebNotificationClient(options: ClientOptions) {
   let appVersion = "";
   let scope: BrowserNotificationScope | null = null;
   let bannerScope: string | null = null;
+  let runtimeIdentity: { handle: string; runtimeSlot: string } | null = null;
+  let reconciliation: AbortController | undefined;
 
   function send(frame: NotificationClientFrame): void {
     if (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
@@ -155,12 +160,40 @@ export function startWebNotificationClient(options: ClientOptions) {
     schedulePresence();
   }
 
-  function removeDisplay(id: string, resolved = false): void {
+  function forgetDisplay(id: string): Display | undefined {
     const display = displays.get(id);
     displays.delete(id);
     window.clearTimeout(display?.deadline);
     options.removeCard(id);
+    return display;
+  }
+
+  function removeDisplay(id: string, resolved = false): void {
+    const display = forgetDisplay(id);
     if (bannerScope && (display?.registration || resolved)) void closeWebNotificationTag(id, bannerScope, display?.registration);
+  }
+
+  async function reconcileDisplays(): Promise<void> {
+    if (!runtimeIdentity || !bannerScope) return;
+    const controller = new AbortController();
+    reconciliation = controller;
+    const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]);
+    const snapshot = new Map([...displays].filter(([, display]) => display.outcome === "displayed"));
+    const banners = await listDurableWebBanners(bannerScope, MAX_DISPLAYS);
+    if (requestSignal.aborted) return;
+    const missing = new Set([...snapshot.keys(), ...banners.map(banner => banner.tag)]);
+    if (!missing.size) return;
+    const closed = await findClosedWebNotificationIds(options.gatewayUrl, runtimeIdentity, missing, requestSignal);
+    if (!closed || requestSignal.aborted) return;
+
+    for (const id of closed) {
+      // Preserve any replacement sent by the socket since reconciliation began.
+      if (displays.get(id) !== snapshot.get(id)) continue;
+      if (snapshot.has(id)) forgetDisplay(id);
+      for (const banner of banners) {
+        if (banner.tag === id) banner.close();
+      }
+    }
   }
 
   async function show(notification: NotificationView, connection: WebSocket): Promise<void> {
@@ -263,6 +296,7 @@ export function startWebNotificationClient(options: ClientOptions) {
         || location.hostname === "app.matrix-os.com" || location.hostname === "app.localhost";
       if (hosted && !handle) return;
       appVersion = parsed.data.version;
+      runtimeIdentity = handle ? { handle, runtimeSlot } : null;
       bannerScope = claimWebNotificationScope(JSON.stringify([options.authority, handle, runtimeSlot]), newBrowserId());
       scope = hosted ? { handle, runtimeSlot } : { handle: null, runtimeSlot: null };
     } catch (error) {
@@ -272,6 +306,8 @@ export function startWebNotificationClient(options: ClientOptions) {
 
   function disconnect(clearDisplayed = false) {
     connectionGeneration++;
+    reconciliation?.abort();
+    reconciliation = undefined;
     const current = socket;
     socket = null;
     ready = false;
@@ -340,9 +376,11 @@ export function startWebNotificationClient(options: ClientOptions) {
         if (!parsed.success) return;
         const frame = parsed.data;
         if (frame.type === "ready") {
+          if (ready) return;
           window.clearTimeout(handshakeTimer);
           reconnectDelay = 1_000;
           ready = true;
+          void reconcileDisplays();
           sendPresence();
           return;
         }
