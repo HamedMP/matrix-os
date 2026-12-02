@@ -12,8 +12,8 @@ import {
 } from "@matrix-os/contracts/app-os";
 import type { AppOsLane, AppOsOutbox } from "./outbox.js";
 
-/** Trust, declaration and grant check of one app, operation and input. */
-export type AppOsAuthorize = (app: string, operation: string, input: unknown) =>
+/** Trust, installation, declaration and grant check of one app, operation and input. */
+export type AppOsAuthorize = (app: string, operation: string, input: unknown, installation: string) =>
   Promise<{ ok: true; app: { identity: string }; scope: AppOsScope } | AppOsFailure>;
 
 /** Only the authorizer asks for approval: it alone knows the installation to name. */
@@ -54,6 +54,8 @@ const MAX_HELD_FRAMES = 32;
  */
 export function openAppOsStream(options: {
   app: string;
+  /** The socket's. Every check is about this one, so the stream ends when the app is replaced. */
+  installation: string;
   id: string;
   operation: AppOsSubscribeName;
   /** As the app sent it, for the authorizer. */
@@ -66,7 +68,7 @@ export function openAppOsStream(options: {
   /** Its check has settled and its output has drained: its slot is free. */
   onReleased(): void;
 }): AppOsStream {
-  const { app, id, operation, input, outbox } = options;
+  const { app, installation, id, operation, input, outbox } = options;
   const lane: AppOsLane = outbox.lane(id);
   const eventSchema = APP_OS_OPERATIONS[operation].event;
   let identity: string | null = null;
@@ -135,7 +137,7 @@ export function openAppOsStream(options: {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        options.authorize(app, operation, input),
+        options.authorize(app, operation, input, installation),
         new Promise<AppOsFailure>((resolve) => {
           timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, APP_OS_REAUTHORIZE_MS);
           timer.unref();
