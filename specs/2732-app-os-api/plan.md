@@ -69,7 +69,7 @@ export function requiredAppOsScope(name: AppOsOperationName, input: unknown): Ap
 
 // protocol.ts
 export type AppOsErrorCode = "invalid_request" | "undeclared" | "approval_required" | "denied" | "not_found" | "conflict" | "busy" | "too_large" | "unavailable";
-export type AppOsCallRequest = { app: string; operation: string; input: unknown };
+export type AppOsCallRequest = { app: string; operation: string; input: unknown; installation?: string }; // optional only for os.describe
 export type AppOsCallReply = { ok: true; result: unknown } | { ok: false; error: { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string } };
 export type AppOsGrantRequest = { app: string; scope: AppOsScope; installation: string }; // installation: from approval_required
 export type AppOsGrantList = { apps: { app: string; name: string; scopes: AppOsScope[] }[] };

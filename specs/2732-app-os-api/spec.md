@@ -223,6 +223,11 @@ The prompt, the owner's answer and the grant all name one installation. If the
 app is replaced while the prompt is open, the grant is refused and nothing is
 stored.
 
+The host also notes the installation before it loads an app document, and sends
+it with every call and socket. The gateway refuses a different one with
+`conflict`, on calls, on opening a socket and while a stream is open, so a window
+of a replaced app cannot use its successor's approvals.
+
 A grant belongs to one installed app. A different app that later reuses the slug
 must not inherit it. Asking again after a restore is acceptable; inheriting is
 not. The mechanism is left to the builder. Editing or rebuilding the same app
@@ -304,6 +309,7 @@ required scope).
 | Call deadline | 30 s gateway, 35 s host |
 | Calls | 600 per minute and 16 in flight per app; 64 in flight overall |
 | Streams | 8 per app document; 32 overall |
+| Sockets, with or without streams | 8 per app; 64 overall, refused before they register |
 | Client stream frame | 64 KiB, of which an app may use 63 KiB (255 KiB of a call) |
 | Snapshot chunk | 64 KiB; one snapshot in flight per stream |
 | Outbound buffer | 1 MiB per stream, excluding the snapshot in flight, then close that stream (not the socket) with `overflow` |

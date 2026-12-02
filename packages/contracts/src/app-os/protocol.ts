@@ -105,9 +105,17 @@ export const APP_OS_OPERATION_NAME_MAX_CHARS = 128;
 export const APP_OS_OPERATION_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const OperationName = z.string().min(1).max(APP_OS_OPERATION_NAME_MAX_CHARS).regex(APP_OS_OPERATION_NAME_PATTERN);
 
-/** The host supplies `app`; an app never does. The operation's own schema validates `input`. */
-export const AppOsCallRequestSchema = z.strictObject({ app: AppIdentitySchema, operation: OperationName, input: z.unknown() });
-export type AppOsCallRequest = { app: string; operation: string; input: unknown };
+/**
+ * The host supplies `app` and `installation`; an app never does. The
+ * installation is the one `os.describe` named before the host loaded the app
+ * document, so code of a replaced app cannot use its successor's approvals. A
+ * gateway answers another installation with `conflict`. The operation's own
+ * schema validates `input`.
+ */
+export const AppOsCallRequestSchema = z.strictObject({
+  app: AppIdentitySchema, operation: OperationName, input: z.unknown(), installation: AppOsInstallationSchema.optional(),
+}).refine((request) => request.operation === APP_OS_DESCRIBE_OPERATION || request.installation !== undefined);
+export type AppOsCallRequest = { app: string; operation: string; input: unknown; installation?: string };
 export const AppOsCallReplySchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), result: z.unknown() }),
   z.strictObject({ ok: z.literal(false), error: AppOsErrorSchema }),
@@ -120,6 +128,8 @@ export type AppOsOperationState = z.infer<typeof AppOsOperationStateSchema>;
 export const AppOsDescriptionSchema = z.strictObject({
   version: z.number().int().min(1),
   operations: z.array(z.strictObject({ name: OperationName, state: AppOsOperationStateSchema })).max(256),
+  /** For the host only; the app-facing client drops it. Absent for an app that cannot use the API. */
+  installation: AppOsInstallationSchema.optional(),
 });
 export type AppOsDescription = z.infer<typeof AppOsDescriptionSchema>;
 
@@ -127,10 +137,24 @@ export const AppOsGrantRequestSchema = z.strictObject({
   app: AppIdentitySchema, scope: AppOsScopeSchema, installation: AppOsInstallationSchema,
 });
 export type AppOsGrantRequest = z.infer<typeof AppOsGrantRequestSchema>;
+export const APP_OS_DISPLAY_NAME_MAX_CHARS = 256;
+/**
+ * The name a prompt or the permissions list shows. Control and direction
+ * characters become spaces, so a name cannot rearrange the text around it.
+ */
+export function appOsDisplayName(name: string, app: string): string {
+  const clean = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  let short = "";
+  for (const character of clean) {
+    if (short.length + character.length > APP_OS_DISPLAY_NAME_MAX_CHARS) break;
+    short += character;
+  }
+  return short.trim() || app;
+}
 export const AppOsGrantListSchema = z.strictObject({
   apps: z.array(z.strictObject({
     app: AppIdentitySchema,
-    name: z.string().min(1).max(256),
+    name: z.string().min(1).max(APP_OS_DISPLAY_NAME_MAX_CHARS),
     scopes: z.array(AppOsScopeSchema).max(AppOsScopeSchema.options.length),
   })).max(MAX_APP_GRANTS_APPS),
 });
@@ -143,7 +167,7 @@ export const APP_OS_CLOSE_REASONS = ["closed", "ended", "overflow", "denied", "u
 export const AppOsCloseReasonSchema = z.enum(APP_OS_CLOSE_REASONS);
 export type AppOsCloseReason = z.infer<typeof AppOsCloseReasonSchema>;
 
-/** App identity is fixed when the socket opens, so no frame carries it. */
+/** `?app=` and `?installation=` are fixed when the socket opens, so no frame carries them. */
 export const AppOsClientFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("open"), id: AppOsStreamIdSchema, operation: OperationName, input: z.unknown() }),
   z.strictObject({ type: z.literal("data"), id: AppOsStreamIdSchema, frame: z.unknown() }),
