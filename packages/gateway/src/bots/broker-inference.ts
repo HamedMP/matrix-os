@@ -87,6 +87,7 @@ export interface BotInferenceDependencies {
   /** Server-owned provenance/profile authority. Never populated from model input. */
   googleData?: GoogleDataInferenceAuthority;
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
+  consumeReadonlyInference?(binding: PiRuntimeBinding): Promise<boolean>;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
   matrixOpenAi?: import("./matrix-openai-api.js").MatrixOpenAiAuthority;
@@ -184,6 +185,7 @@ export async function forwardBotInference(
     }
     return failure(request.requestId, "invalid_request");
   }
+  if (binding.readonlySummary && !validReadonlySummaryInference(request, binding, parsedBody)) return failure(request.requestId, "invalid_request");
   const imageInput = validateBotImageInferenceBody(request.body);
   if (!imageInput.valid || (imageInput.imageCount > 0 && !binding.route.input.includes("image"))) return failure(request.requestId, "invalid_request");
   const isolated = deps.isolatedChat?.targets(binding) === true;
@@ -386,6 +388,7 @@ export async function forwardBotInference(
         }
         if (!await liveAfterPolicy() || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
       }
+        if (binding.readonlySummary && (!deps.consumeReadonlyInference || !await deps.consumeReadonlyInference(binding) || signal.aborted || !await stillAuthorized())) { analyticsAttempt?.cancel(); return false; }
         return true;
       });
       if (!permitted) return "denied";
@@ -529,4 +532,14 @@ function validIsolatedInference(request: ScopeRuntimeBotInferenceRequest, bindin
     console.warn("[bots] Isolated inference refused:", error instanceof Error ? error.name : "UnknownError");
     return false;
   }
+}
+
+const ReadonlySummaryInferenceSchema = IsolatedInferenceSchema.extend({
+ max_tokens:z.number().int().positive().max(2048).optional(),max_completion_tokens:z.number().int().positive().max(2048).optional(),
+});
+function validReadonlySummaryInference(request:ScopeRuntimeBotInferenceRequest,binding:PiRuntimeBinding,body:unknown){
+ if(binding.group||isManagedPiBinding(binding)||binding.capabilities.length||binding.route.maxOutputTokens>2048||Buffer.byteLength(request.body)>131072)return false;
+ const parsed=ReadonlySummaryInferenceSchema.safeParse(body);
+ return parsed.success&&parsed.data.model===binding.route.modelId&&parsed.data.messages.filter(m=>m.role==="user").length===1&&parsed.data.messages.at(-1)?.role==="user"
+  &&(binding.route.api==="anthropic-messages"?request.action==="inference.messages"&&request.path==="/v1/messages?beta=true":binding.route.api==="openai-completions"&&request.action==="inference.chat_completions"&&request.path==="/v1/chat/completions");
 }
