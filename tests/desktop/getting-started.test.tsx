@@ -30,6 +30,7 @@ import { resolveShortcuts, type ShortcutOverrides } from "@matrix-os/contracts/k
 import { useIntegrations } from "@desktop/renderer/src/features/integrations/integrations-store";
 import { useRetainedComposerDrafts } from "@desktop/renderer/src/features/chat/retained-composer-drafts";
 import { desktopComposerDraftIdentity, seedNewChatDraft } from "@desktop/renderer/src/features/chat/use-chat-composer-drafts";
+import { drawnKeys } from "../ui/kbd-keys";
 
 function render(ui: React.ReactNode) {
   return rtlRender(ui, { wrapper: ({ children }) => <GettingStartedVisibilityProvider scope="test">{children}</GettingStartedVisibilityProvider> });
@@ -511,7 +512,7 @@ describe("GettingStartedPopover", () => {
       const dialog = await openChecklist();
       const row = await within(dialog).findByRole("button", { name: /^Learn keyboard shortcuts/ });
       // A customized key shows as customized, and the launcher keeps the macOS default.
-      expect(within(row).getByRole("group", { name: "Command Shift J" }).textContent).toBe("⌘⇧J");
+      expect(drawnKeys(within(row).getByRole("group", { name: "Command Shift J" }))).toEqual(["Cmd", "Shift", "J"]);
       expect(within(row).getByRole("group", { name: "Option Space" })).not.toBeNull();
       expect(within(row).getByText("Next app")).not.toBeNull();
       expect(within(row).getByText("Open App Launcher")).not.toBeNull();

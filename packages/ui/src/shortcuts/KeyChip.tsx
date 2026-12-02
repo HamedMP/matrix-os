@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { X } from "lucide-react";
-import { formatBinding, type ShortcutPlatform } from "@matrix-os/contracts/keyboard-shortcuts";
+import type { ShortcutPlatform } from "@matrix-os/contracts/keyboard-shortcuts";
 import { Button } from "../Button.js";
+import { KeyGlyph } from "../Kbd.js";
 import { quietButtonStyle } from "./quiet-button-style.js";
 import { removeLabel } from "./shortcut-copy.js";
 
@@ -25,14 +26,14 @@ export interface KeyChipProps {
 
 /** Keys for one binding in a single chip, with an optional remove control. */
 export function KeyChip({ binding, platform, label, onRemove, removeDisabled, compact = false }: KeyChipProps) {
-  const parts = formatBinding(binding, platform);
+  const parts = binding.split("+");
   return (
     <span className="mxs-chip-line">
       <span className={compact ? "mxs-chip mxs-chip-compact" : "mxs-chip"} role="group" aria-label={label}>
         {parts.map((part, index) => (
           // A binding never repeats a part, but the index keeps keys unique regardless.
           <kbd key={`${index}-${part}`} className="mxs-key">
-            {part}
+            <KeyGlyph part={part} platform={platform} />
           </kbd>
         ))}
       </span>

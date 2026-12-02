@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { AlertDialogActions, type AlertDialogActionsProps } from "../../packages/ui/src/AlertDialogActions";
+import { drawnKeys } from "./kbd-keys";
 
 function setup(props: Partial<AlertDialogActionsProps> = {}, children?: React.ReactNode) {
   const onConfirm = vi.fn();
@@ -23,8 +24,10 @@ afterEach(cleanup);
 describe("AlertDialogActions", () => {
   it("shows the keys without changing the button names", () => {
     const { confirm, cancel } = setup();
-    expect([...confirm.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual(["↩"]);
-    expect([...cancel.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual(["esc"]);
+    expect(drawnKeys(confirm)).toEqual(["Enter"]);
+    expect(drawnKeys(cancel)).toEqual(["Esc"]);
+    // Characters such as U+21A9 render as emoji on macOS.
+    expect(confirm.textContent).toBe("Delete chat");
     expect(confirm).toHaveAttribute("aria-keyshortcuts", "Enter");
   });
 
@@ -35,11 +38,11 @@ describe("AlertDialogActions", () => {
     expect(onConfirm).toHaveBeenCalledOnce();
   });
 
-  it.each([["mac", { metaKey: true }, ["⌘", "↩"]], ["other", { ctrlKey: true }, ["Ctrl", "Enter"]]] as const)(
+  it.each([["mac", { metaKey: true }, ["Cmd", "Enter"]], ["other", { ctrlKey: true }, ["Ctrl", "Enter"]]] as const)(
     "needs the modifier for a permanent delete on %s", async (platform, modifier, keys) => {
       const { confirm, cancel, onConfirm } = setup({ permanent: true, platform });
       await waitFor(() => expect(cancel).toHaveFocus());
-      expect([...confirm.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual(keys);
+      expect(drawnKeys(confirm)).toEqual(keys);
       expect(fireEvent.keyDown(confirm, { key: "Enter" })).toBe(false);
       expect(onConfirm).not.toHaveBeenCalled();
       fireEvent.keyDown(cancel, { key: "Enter", ...modifier });

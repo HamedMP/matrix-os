@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, type CSSProperties } from "react";
-import { formatBinding, type ShortcutPlatform } from "@matrix-os/contracts/keyboard-shortcuts";
+import type { ShortcutPlatform } from "@matrix-os/contracts/keyboard-shortcuts";
 import { Button } from "./Button.js";
+import { KbdBinding } from "./Kbd.js";
 
 export interface AlertDialogActionsProps {
   confirmLabel: string;
@@ -22,10 +23,6 @@ const buttonStyle: CSSProperties = { height: 36, padding: "0 8px 0 14px", fontSi
 
 function currentPlatform(): ShortcutPlatform {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "mac" : "other";
-}
-
-function Keycaps({ keys }: { keys: readonly string[] }) {
-  return <span className="matrix-keycaps" aria-hidden="true">{keys.map((key) => <kbd key={key}>{key}</kbd>)}</span>;
 }
 
 /**
@@ -81,11 +78,11 @@ export function AlertDialogActions({
   return (
     <div ref={row} className="matrix-alert-actions">
       <Button ref={cancel} variant="secondary" style={buttonStyle} disabled={busy} aria-keyshortcuts="Escape" onClick={onCancel}>
-        {cancelLabel}<Keycaps keys={["esc"]} />
+        {cancelLabel}<KbdBinding binding="Esc" platform={platform} />
       </Button>
       <Button ref={confirm} variant={tone === "destructive" ? "destructive" : "primary"} style={buttonStyle}
         disabled={busy || confirmDisabled} aria-keyshortcuts={ariaKeys} onClick={onConfirm}>
-        {busy && busyLabel ? busyLabel : confirmLabel}<Keycaps keys={formatBinding(binding, platform)} />
+        {busy && busyLabel ? busyLabel : confirmLabel}<KbdBinding binding={binding} platform={platform} />
       </Button>
     </div>
   );

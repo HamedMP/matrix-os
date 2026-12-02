@@ -3,6 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { drawnKeys } from "./kbd-keys";
 import {
   EMPTY_SHORTCUT_OVERRIDES,
   resolveShortcuts,
@@ -380,7 +381,7 @@ describe("KeyChip and copy", () => {
   it("renders parts in one chip with a labelled remove control", () => {
     const onRemove = vi.fn();
     render(<KeyChip binding="Ctrl+Tab" platform="mac" label="Control Tab" onRemove={onRemove} />);
-    expect(screen.getByRole("group", { name: "Control Tab" })).toHaveTextContent("⌃⇥");
+    expect(drawnKeys(screen.getByRole("group", { name: "Control Tab" }))).toEqual(["Ctrl", "Tab"]);
     fireEvent.click(screen.getByRole("button", { name: "Remove ⌃⇥" }));
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
@@ -389,7 +390,7 @@ describe("KeyChip and copy", () => {
     const { container } = render(<KeyChip binding="Alt+Space" platform="mac" label="Option Space" compact />);
     const chip = screen.getByRole("group", { name: "Option Space" });
     expect(chip).toHaveClass("mxs-chip-compact");
-    expect(chip).toHaveTextContent("⌥Space");
+    expect(drawnKeys(chip)).toEqual(["Alt", "Space"]);
     expect(container.querySelector(".mxs-chip-remove-space")).toBeNull();
   });
 

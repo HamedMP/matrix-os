@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_SHORTCUT_OVERRIDES } from "@matrix-os/contracts/keyboard-shortcuts";
 import { RECORDING_TIMEOUT_MS, ShortcutSettings } from "@matrix-os/ui/shortcuts";
+import { drawnKeys } from "./kbd-keys";
 
 afterEach(() => {
   cleanup();
@@ -57,10 +58,9 @@ describe("shortcut recorder", () => {
     startRecording();
     fireEvent.keyDown(recordingChip()!, { key: "Meta", code: "MetaLeft", metaKey: true });
     fireEvent.keyDown(recordingChip()!, { key: "Shift", code: "ShiftLeft", metaKey: true, shiftKey: true });
-    expect(recordingChip()).toHaveTextContent("⌘⇧");
+    expect(drawnKeys(recordingChip()!)).toEqual(["Cmd", "Shift"]);
     fireEvent.keyUp(recordingChip()!, { key: "Shift", code: "ShiftLeft", metaKey: true });
-    expect(recordingChip()).toHaveTextContent("⌘");
-    expect(recordingChip()).not.toHaveTextContent("⇧");
+    expect(drawnKeys(recordingChip()!)).toEqual(["Cmd"]);
   });
 
   it("records Tab instead of moving focus", async () => {

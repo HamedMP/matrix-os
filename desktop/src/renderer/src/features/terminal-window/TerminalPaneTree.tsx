@@ -123,7 +123,7 @@ function Divider({ frame, area, covered, onResize }: {
 const PANE_BUTTONS: Array<{ id: PaneButton; label: string; keys: string }> = [
   { id: "split-right", label: "Split right", keys: "⌘D" },
   { id: "split-down", label: "Split down", keys: "⌘⇧D" },
-  { id: "zoom", label: "Zoom", keys: "⌘⇧↩" },
+  { id: "zoom", label: "Zoom", keys: "⌘⇧↵" },
   { id: "close", label: "Close", keys: "⌘W" },
 ];
 

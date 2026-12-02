@@ -383,7 +383,7 @@ describe("isOverridden", () => {
 describe("formatBinding", () => {
   it("uses symbols on mac", () => {
     expect(formatBinding("Ctrl+Shift+Tab", "mac")).toEqual(["⌃", "⇧", "⇥"]);
-    expect(formatBinding("Cmd+Alt+Enter", "mac")).toEqual(["⌘", "⌥", "↩"]);
+    expect(formatBinding("Cmd+Alt+Enter", "mac")).toEqual(["⌘", "⌥", "↵"]);
     expect(formatBinding("Alt+Space", "mac")).toEqual(["⌥", "Space"]);
   });
 

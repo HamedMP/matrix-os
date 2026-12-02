@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, type MouseEvent } from "react";
 import {
   MAX_BINDINGS_PER_ACTION,
-  formatBinding,
   type ShortcutActionDefinition,
   type ShortcutPlatform,
 } from "@matrix-os/contracts/keyboard-shortcuts";
 import { Button } from "../Button.js";
+import { KeyGlyph } from "../Kbd.js";
 import { KeyChip } from "./KeyChip.js";
 import { quietButtonStyle } from "./quiet-button-style.js";
 import { SHORTCUT_COPY, recordingLabel, spokenBinding } from "./shortcut-copy.js";
@@ -161,9 +161,9 @@ function RecordingChip({
         onBlur={onBlur}
       >
         {held.length > 0 ? (
-          formatBinding(held.join("+"), platform).map((part) => (
+          held.map((part) => (
             <kbd key={part} className="mxs-key">
-              {part}
+              <KeyGlyph part={part} platform={platform} />
             </kbd>
           ))
         ) : (

@@ -48,22 +48,33 @@
 .matrix-btn:focus-visible { outline: 2px solid var(--matrix-ring) !important; outline-offset: 2px; }
 
 .matrix-alert-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.matrix-keycaps { display: inline-flex; gap: 2px; }
-.matrix-keycaps kbd {
+/* shadcn Kbd: 20px, rounded-sm, muted fill, 12px medium label, 12px icons. */
+.matrix-kbd-group { align-items: center; display: inline-flex; font: inherit; gap: 4px; }
+.matrix-kbd {
   align-items: center;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: var(--matrix-muted);
   border-radius: 4px;
+  color: var(--matrix-muted-fg);
   display: inline-flex;
-  font: 500 12px/1 var(--matrix-font-sans);
+  font: 500 12px/16px var(--matrix-font-sans);
+  gap: 4px;
   height: 20px;
   justify-content: center;
   min-width: 20px;
-  padding: 0 5px;
+  padding: 0 4px;
+  pointer-events: none;
+  user-select: none;
+  width: fit-content;
 }
-.matrix-btn:active:not(:disabled) kbd { background: color-mix(in srgb, currentColor 26%, transparent); transform: translateY(1px); }
+.matrix-kbd svg { flex: none; height: 12px; width: 12px; }
+/* On a filled button, the way shadcn draws Kbd inside a dark tooltip. */
+.matrix-btn-primary .matrix-kbd, .matrix-btn-destructive .matrix-kbd {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  color: inherit;
+}
 /* Touch-only devices have no keys to show. */
 @media (hover: none) and (pointer: coarse) {
-  .matrix-keycaps { display: none; }
+  .matrix-alert-actions .matrix-kbd-group { display: none; }
   .matrix-alert-actions .matrix-btn { padding: 0 14px !important; }
 }
 

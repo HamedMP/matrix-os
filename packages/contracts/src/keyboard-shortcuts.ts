@@ -543,7 +543,7 @@ export function isOverridden(overrides: ShortcutOverrides, id: ShortcutActionId)
 
 const MAC_SYMBOLS: Readonly<Record<string, string>> = {
   Cmd: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧",
-  Tab: "⇥", Enter: "↩", Backspace: "⌫", Delete: "⌦",
+  Tab: "⇥", Enter: "↵", Backspace: "⌫", Delete: "⌦",
   Up: "↑", Down: "↓", Left: "←", Right: "→",
 };
 
