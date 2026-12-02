@@ -33,6 +33,8 @@ export interface MemberRouteDeps {
   status(): {
     localMode: boolean; integrations: { github: boolean; linear: boolean; slack: boolean }; localSetup: { githubToken: boolean } | null;
   };
+  /** The platform's software-factory flag for the owner; null while unknown. Omitted (local test mode), always yes. */
+  platformAccess?: () => Promise<boolean | null>;
 }
 
 const KEEPALIVE_MS = 25_000;
@@ -136,8 +138,10 @@ export function registerMemberRoutes(app: Hono, deps: MemberRouteDeps): void {
       if (projects !== "all" && projects.length === 0) fail("forbidden", 403);
     }
     const status = deps.status();
+    const enabled = deps.platformAccess ? await deps.platformAccess() : true;
     return c.json({
-      available: true, code: null, role: who.owner ? "owner" : "member", localMode: status.localMode, integrations: status.integrations,
+      available: enabled === true, code: enabled === true ? null : enabled === false ? "factory_not_enabled" : "factory_unavailable",
+      role: who.owner ? "owner" : "member", localMode: status.localMode, integrations: status.integrations,
       localSetup: who.owner ? status.localSetup : null,
     });
   });

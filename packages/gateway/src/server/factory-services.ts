@@ -26,6 +26,7 @@ import { createDevGithubTokenStore } from "../factory/runner/dev-github-token.js
 import { createFactoryDeliverDispatcher } from "../factory/relay/dispatch.js";
 import { createInMemoryFactoryRelay } from "../factory/relay/in-memory.js";
 import { createPlatformFactoryRelay } from "../factory/relay/platform-client.js";
+import { createFactoryPlatformAccess } from "../factory/relay/platform-access.js";
 import type { FactoryRelay } from "../factory/relay/types.js";
 import type { FactoryGithubApi, FactoryGithubTokens } from "../factory/runner/github-api.js";
 import type { FactoryGit } from "../factory/runner/git.js";
@@ -167,6 +168,14 @@ export function createFactoryWiring() {
         }),
       } : null,
       boardSignals, platform: env.platform, localMode: Boolean(local), log,
+      // Outside local test mode the platform says whether the owner may use the factory (the software-factory flag);
+      // without platform access that answer is unknown, so the status reports factory_unavailable.
+      ...(!local ? { platformAccess: env.platform ? (() => {
+        const access = createFactoryPlatformAccess({
+          ...env.platform, log, ...(input.testing?.platformFetch ? { fetchImpl: input.testing.platformFetch } : {}),
+        });
+        return () => access.enabled();
+      })() : async () => null } : {}),
       devGithubToken: devToken ? {
         present: () => devToken.present(),
         async save(token) {

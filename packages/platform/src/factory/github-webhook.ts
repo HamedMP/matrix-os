@@ -1,6 +1,6 @@
 /**
  * `POST /webhooks/factory/github` (spec 2730 "Platform pieces" 3). Verifies
- * the Matrix Factory app's HMAC signature, keeps the listed events for mapped
+ * the Matrix Factory app's HMAC signature, keeps the listed events for linked
  * repos (`issue_comment` only on pull requests), projects each payload to the
  * small set of fields the coordinator uses, and relays it to the owner's main
  * computer (waking it). GitHub gets a 2xx only after that computer accepted.
@@ -14,7 +14,7 @@ import {
   type FactoryRelayMessage,
 } from "@matrix-os/contracts/factory";
 import type { PlatformDB } from "../db.js";
-import type { FactoryGithubConfig } from "./config.js";
+import type { FactoryGithubRepoLinkStore } from "./github-repo-links.js";
 import { getFactoryCoordinatorMachine } from "./database.js";
 import type { FactoryMachineDelivery } from "./delivery.js";
 import { isRepoWriter, type GithubPermissionResolver } from "./github-permissions.js";
@@ -108,7 +108,8 @@ function commentAuthor(event: string, payload: Json): { login: string; type: str
 
 export function createFactoryGithubWebhookRoutes(deps: {
   db: PlatformDB;
-  github: FactoryGithubConfig;
+  webhookSecret: string;
+  sources: Pick<FactoryGithubRepoLinkStore, "findByRepo">;
   delivery: FactoryMachineDelivery;
   /** Comment authors' repo permission; omitted, every comment author is forwarded as a non-member. */
   permissions?: GithubPermissionResolver;
@@ -125,7 +126,7 @@ export function createFactoryGithubWebhookRoutes(deps: {
     bodyLimit({ maxSize: FACTORY_LIMITS.webhookBodyLimitBytes, onError: (c) => c.json(factoryErrorBody("payload_too_large"), 413) }),
     async (c) => {
       const body = await c.req.text();
-      if (!verifyGithubSignature(deps.github.webhookSecret, body, c.req.header("x-hub-signature-256"))) {
+      if (!verifyGithubSignature(deps.webhookSecret, body, c.req.header("x-hub-signature-256"))) {
         return c.json(factoryErrorBody("forbidden"), 401);
       }
       const event = c.req.header("x-github-event") ?? "";
@@ -141,7 +142,7 @@ export function createFactoryGithubWebhookRoutes(deps: {
       }
       if (!payload) return c.json(factoryErrorBody("invalid_request"), 400);
       const repo = asString(asObject(payload.repository)?.full_name, 140);
-      const source = repo ? deps.github.sourcesByRepo.get(repo.toLowerCase()) : undefined;
+      const source = repo ? await deps.sources.findByRepo(repo) : undefined;
       if (!source) return ignored(c);
       if (event === "issue_comment" && !asObject(asObject(payload.issue)?.pull_request)) return ignored(c);
       const coordinator = await getFactoryCoordinatorMachine(deps.db, source.ownerClerkUserId);

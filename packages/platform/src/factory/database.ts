@@ -9,7 +9,7 @@ import type { PlatformDB, PlatformDatabase } from "../db.js";
 import { FACTORY_PROVISIONING_CLASS } from "./isolation.js";
 
 export const FACTORY_PLATFORM_MIGRATION_SCOPE = "factory" as const;
-export const FACTORY_PLATFORM_MIGRATION_REVISION = { generation: 2, fingerprint: "software-factory-computers-v2" } as const;
+export const FACTORY_PLATFORM_MIGRATION_REVISION = { generation: 3, fingerprint: "software-factory-repo-links-v3" } as const;
 /** Hire requests older than this are pruned; a retry after that window creates a new computer. */
 export const FACTORY_REQUEST_RETENTION_DAYS = 30;
 
@@ -56,6 +56,20 @@ export async function migratePlatformFactorySchema(db: Executor): Promise<void> 
       machine_id TEXT PRIMARY KEY CHECK (char_length(machine_id) BETWEEN 1 AND 128),
       access_source TEXT NOT NULL CHECK (access_source IN ('matrix_ai', 'own_login')),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `.execute(db);
+  // Generation 3: which owner each GitHub repo belongs to (replaces MATRIX_FACTORY_GITHUB_SOURCES).
+  // A repo routes to exactly one owner, so the lower-cased name is unique across owners too.
+  await sql`
+    CREATE TABLE IF NOT EXISTS factory_github_repo_links (
+      owner_clerk_user_id TEXT NOT NULL CHECK (char_length(owner_clerk_user_id) BETWEEN 1 AND 128),
+      repo TEXT NOT NULL CHECK (char_length(repo) BETWEEN 3 AND 140),
+      repo_key TEXT NOT NULL CHECK (repo_key = lower(repo)),
+      installation_id BIGINT NOT NULL CHECK (installation_id > 0),
+      created_by TEXT NOT NULL CHECK (char_length(created_by) BETWEEN 1 AND 128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (owner_clerk_user_id, repo_key),
+      CONSTRAINT factory_github_repo_links_repo_key_unique UNIQUE (repo_key)
     )
   `.execute(db);
 }
@@ -127,7 +141,7 @@ export async function getFactoryCoordinatorMachine(db: PlatformDB, clerkUserId: 
   return row ? mapRow(row) : undefined;
 }
 
-/** Non-deleted factory computers the owner holds; counted against MATRIX_FACTORY_INTERNAL_COMPUTER_LIMIT. */
+/** Non-deleted factory computers the owner holds; counted against the factory computer limit. */
 export async function countFactoryComputers(db: PlatformDB, clerkUserId: string): Promise<number> {
   await db.ready;
   const row = await db.executor.selectFrom("user_machines")

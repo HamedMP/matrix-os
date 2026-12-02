@@ -1,10 +1,14 @@
 /**
  * `POST /internal/factory/github-token` (spec 2730 "Platform pieces" 2). A
- * computer's runtime token asks for `{ repo, purpose }`; the repo must be one
- * of that owner's `MATRIX_FACTORY_GITHUB_SOURCES`. The platform mints an
+ * computer's runtime token asks for `{ repo, purpose }`; the repo must be
+ * linked to that owner (`factory_github_repo_links`). The platform mints an
  * installation token for that one repository with only that purpose's
  * permissions (never `workflows`), at most one hour. Tokens are cached in a
  * bounded map (≤ 64) and reused while they have more than 10 minutes left.
+ * Unlinking a repo revokes its cached tokens at GitHub, so tokens computers
+ * already hold stop working, and a token minted while an unlink lands is
+ * revoked before it is returned; a token evicted from the cache (or minted by
+ * another platform instance) lives until its expiry, at most one hour.
  */
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -15,6 +19,7 @@ import {
 import type { PlatformDB } from "../db.js";
 import { createGitHubAppJwt } from "../core-repo/github.js";
 import type { FactoryGithubConfig, FactoryGithubSource } from "./config.js";
+import type { FactoryGithubRepoLinkStore } from "./github-repo-links.js";
 import { readCappedText } from "./read-capped.js";
 import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./runtime-auth.js";
 
@@ -51,6 +56,8 @@ export interface FactoryGithubToken {
 
 export interface FactoryGithubTokenMinter {
   mint(source: FactoryGithubSource, purpose: FactoryGithubTokenPurpose): Promise<FactoryGithubToken>;
+  /** Revokes at GitHub and forgets every cached token for one repo. Best effort: never throws. */
+  revokeRepo(repo: string): Promise<void>;
   readonly cacheSize: number;
   clear(): void;
 }
@@ -124,6 +131,38 @@ export function createFactoryGithubTokenMinter(options: {
       while (cache.size > maxCache) cache.delete(cache.keys().next().value!);
       return { token: minted.token, expiresAt: minted.expiresAt };
     },
+    async revokeRepo(repo) {
+      const repoKey = repo.toLowerCase();
+      const held: string[] = [];
+      for (const [key, entry] of cache) {
+        // Keys are `installationId:owner/name:purpose`.
+        if (key.slice(key.indexOf(":") + 1, key.lastIndexOf(":")) !== repoKey) continue;
+        cache.delete(key);
+        held.push(entry.token);
+      }
+      await Promise.all(held.map(async (token) => {
+        try {
+          const response = await fetchImpl(`${API}/installation/token`, {
+            method: "DELETE",
+            headers: {
+              accept: "application/vnd.github+json",
+              authorization: `Bearer ${token}`,
+              "x-github-api-version": "2022-11-28",
+              "user-agent": "matrix-os-factory",
+            },
+            redirect: "error",
+            signal: AbortSignal.timeout(FACTORY_LIMITS.providerApiTimeoutMs),
+          });
+          await response.body?.cancel();
+          // 401: the token already expired or was revoked.
+          if (response.status !== 204 && response.status !== 401) {
+            console.warn("[platform-factory] GitHub token revocation answered", response.status);
+          }
+        } catch (error: unknown) {
+          console.warn("[platform-factory] GitHub token revocation failed:", error instanceof Error ? error.name : "unknown");
+        }
+      }));
+    },
     get cacheSize() {
       return cache.size;
     },
@@ -136,7 +175,9 @@ export function createFactoryGithubTokenMinter(options: {
 export function createFactoryGithubTokenRoutes(deps: {
   db: PlatformDB;
   platformSecret: string;
-  github: FactoryGithubConfig;
+  sources: Pick<FactoryGithubRepoLinkStore, "findByRepo">;
+  /** The app's bot login (from the app slug), returned for outcome attribution. */
+  botLogin: () => Promise<string>;
   minter: FactoryGithubTokenMinter;
 }): Hono {
   const app = new Hono();
@@ -156,7 +197,7 @@ export function createFactoryGithubTokenRoutes(deps: {
       }
       const parsed = FactoryGithubTokenRequestSchema.safeParse(raw);
       if (!parsed.success) return c.json(factoryErrorBody("invalid_request"), 400);
-      const source = deps.github.sourcesByRepo.get(parsed.data.repo.toLowerCase());
+      const source = await deps.sources.findByRepo(parsed.data.repo);
       // Unknown repos and other owners' repos answer the same way.
       if (!source || source.ownerClerkUserId !== auth.machine.clerkUserId
         || !FACTORY_GITHUB_PURPOSES_BY_ROLE[auth.role].includes(parsed.data.purpose)) {
@@ -164,7 +205,14 @@ export function createFactoryGithubTokenRoutes(deps: {
       }
       try {
         const minted = await deps.minter.mint(source, parsed.data.purpose);
-        return c.json({ token: minted.token, expiresAt: minted.expiresAt, botLogin: deps.github.botLogin }, 200);
+        // An unlink can land while GitHub mints: it deletes the link, then sweeps a cache
+        // this token was not in yet. Re-check the link and revoke the fresh token if it is gone.
+        const still = await deps.sources.findByRepo(parsed.data.repo);
+        if (!still || still.ownerClerkUserId !== auth.machine.clerkUserId) {
+          await deps.minter.revokeRepo(parsed.data.repo);
+          return c.json(factoryErrorBody("forbidden"), 403);
+        }
+        return c.json({ token: minted.token, expiresAt: minted.expiresAt, botLogin: await deps.botLogin() }, 200);
       } catch (error: unknown) {
         if (!(error instanceof FactoryGithubUnavailableError)) throw error;
         return c.json(factoryErrorBody("github_unavailable"), 502);
