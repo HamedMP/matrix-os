@@ -83,6 +83,7 @@ async function openTerminalTab(
     fromSeq: input.fromSeq ?? 0,
     binaryInput: true,
     nativeScroll: false,
+    readyBy: sink.deadline,
     confirmLease: () => sink.confirm(),
     confirmInput: () => sink.confirmCurrent(),
   }, {
@@ -114,6 +115,7 @@ async function openTerminalTab(
     },
   });
   return {
+    settled: session.settled,
     receive(frame) {
       session.receive({ ...frame as z.output<typeof AppOsTerminalSendSchema>, terminalRef });
     },
