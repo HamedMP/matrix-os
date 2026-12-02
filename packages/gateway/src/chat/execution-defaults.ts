@@ -14,6 +14,7 @@ import {
   type CanonicalChatExecutionRootRef, type CanonicalProviderSupport,
 } from "@matrix-os/contracts";
 import type { ChatDatabase } from "./database.js";
+import { ChatExecutionRootError, type ChatExecutionRootResolver, type ResolvedChatExecutionRoot } from "./execution-root.js";
 import type { ChatOwner, ChatRecord } from "./records.js";
 
 /** Additive schema only; the repository remains the sole pool owner. */
@@ -87,4 +88,24 @@ export function chatDefaultExecutionRoot(
     return { kind: "worktree", projectId: record.projectId, worktreeId: executionDefault.worktreeId };
   }
   return { kind: "project", projectId: record.projectId };
+}
+
+/**
+ * Resolve a turn's root. When the root came from the Chat's default and that worktree no longer
+ * exists (removed through Projects), the turn runs in the Project folder instead of failing every
+ * send. A root the turn named, and a transient validation failure, still fail.
+ */
+export async function resolveChatTurnRoot(
+  resolver: ChatExecutionRootResolver,
+  owner: Parameters<ChatExecutionRootResolver["resolve"]>[0],
+  ref: CanonicalChatExecutionRootRef,
+  fromDefault: boolean,
+): Promise<ResolvedChatExecutionRoot> {
+  try {
+    return await resolver.resolve(owner, ref);
+  } catch (error: unknown) {
+    if (!fromDefault || ref.kind !== "worktree" || !(error instanceof ChatExecutionRootError) || error.code !== "invalid_root") throw error;
+    console.warn("[chat] default worktree unavailable; running in the Project folder");
+    return resolver.resolve(owner, { kind: "project", projectId: ref.projectId });
+  }
 }

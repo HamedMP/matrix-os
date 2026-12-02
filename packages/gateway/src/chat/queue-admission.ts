@@ -11,7 +11,7 @@ import {
   canonicalExecutionRootProjectId,
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
-import { chatDefaultExecutionRoot } from "./execution-defaults.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver } from "./execution-root.js";
 import {
   validateChatProviderSelection,
@@ -163,7 +163,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
       );
     }
     try {
-      resolvedRoot = await options.executionRoots.resolve(options.owner, rootRef);
+      resolvedRoot = await resolveChatTurnRoot(options.executionRoots, options.owner, rootRef, input.executionRoot === undefined);
     } catch (error: unknown) {
       console.warn(
         "[chat/queue] Execution root resolution failed:",

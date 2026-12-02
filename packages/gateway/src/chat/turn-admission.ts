@@ -17,7 +17,7 @@ import { ChatBusyError, ChatNotFoundError } from "./errors.js";
 import { dispatchAdmissionKey } from "./dispatch-ownership.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { CanonicalChatProviderRegistry, CanonicalChatProviderAdapter } from "./provider-adapter.js";
-import { chatDefaultExecutionRoot } from "./execution-defaults.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver, ResolvedChatExecutionRoot } from "./execution-root.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, requirementsFor } from "./orchestration-input.js";
 import { loadChatResumeState } from "./resume-checkpoint.js";
@@ -206,7 +206,7 @@ async function admitTimedTurn(
         );
       }
       try {
-        resolvedRoot = await deps.executionRoots.resolve(owner, rootRef);
+        resolvedRoot = await resolveChatTurnRoot(deps.executionRoots, owner, rootRef, input.executionRoot === undefined);
       } catch (error: unknown) {
         console.warn("[chat/orchestrator] Execution root resolution failed:", error instanceof Error ? error.name : "UnknownError");
         throw new CanonicalChatOrchestrationError(

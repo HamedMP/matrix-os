@@ -119,6 +119,13 @@ describe("board session ports over gh and git", () => {
     expect(await ports(run).git.summary({ cwd: "/repo", defaultBranch: "main" }))
       .toEqual({ branch: "task/bd-1", dirty: true, ahead: 4, behind: 1, changedFiles: 2 });
   });
+
+  it("reads the remote's default branch from origin/HEAD, and null when it is not recorded", async () => {
+    const recorded = vi.fn<TaskCommandRunner>(async () => ({ stdout: "origin/master\n", stderr: "" }));
+    expect(await ports(recorded).git.defaultBranch("/repo")).toBe("master");
+    expect(recorded).toHaveBeenCalledWith("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], expect.objectContaining({ cwd: "/repo" }));
+    expect(await ports(vi.fn<TaskCommandRunner>(async () => { throw failure("not a symbolic ref"); })).git.defaultBranch("/repo")).toBeNull();
+  });
 });
 
 describe("board session ports over the terminal runtime", () => {

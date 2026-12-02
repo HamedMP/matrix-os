@@ -114,7 +114,7 @@ describe("board chat port over the owner chat store", () => {
         const selection: CanonicalChatModelSelection = { instanceId, model: "fixture-model" };
         await port.admitFirstTurn({
           principal: { userId: OWNER.id, source: "configured" } as never, ownerScope: OWNER, chatId: "chat_task", baseRevision: 1,
-          clientRequestId: "req_turn_task", text: "Start BD-1", selection, executionRoot: { kind: "project", projectId: "proj_demo" },
+          clientRequestId: "req_turn_task", text: "Start BD-1", selection,
         });
         expect(admitted).toEqual([{ interactionMode: "default", permissionMode: "supervised" }]);
       },
@@ -125,7 +125,6 @@ describe("board chat port over the owner chat store", () => {
       await expect(port.admitFirstTurn({
         principal: { userId: OWNER.id, source: "configured" } as never, ownerScope: OWNER, chatId: "chat_task", baseRevision: 1,
         clientRequestId: "req_turn_task", text: "Start BD-1", selection: { instanceId: "missing_instance", model: "fixture-model" },
-        executionRoot: { kind: "project", projectId: "proj_demo" },
       })).rejects.toThrow();
       expect(admitted).toEqual([]);
     });
