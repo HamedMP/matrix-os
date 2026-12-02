@@ -4,6 +4,7 @@ import type { FleetAction, FleetActionType } from '@matrix-os/contracts/fleet-ad
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
 import { ResizeMachineRequestSchema } from '../customer-vps-schema.js';
+import { FLEET_COMP_ID_PREFIX } from './comp-expiry.js';
 import { cancelOutstandingBillingRuntimeActions, enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
 import type { FleetActionRecord } from './action-store.js';
 
@@ -362,7 +363,7 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
             .where('expires_at', '>', now.toISOString()).orderBy('expires_at', 'desc').executeTakeFirst();
           const start = current?.expires_at ? Math.max(Date.parse(current.expires_at), now.getTime()) : now.getTime();
           const expiresAt = new Date(start + COMP_OVERRIDE_DAYS * DAY_MS).toISOString();
-          const id = `fleet-comp-${randomUUID()}`;
+          const id = `${FLEET_COMP_ID_PREFIX}${randomUUID()}`;
           await trx.executor.insertInto('billing_entitlement_overrides').values({
             id,
             clerk_user_id: a.clerkUserId,

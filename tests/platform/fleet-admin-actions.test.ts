@@ -5,7 +5,10 @@ import type { FleetRole } from '../../packages/contracts/src/fleet-admin.js';
 import { factorVerificationAgeMinutes } from '../../packages/platform/src/clerk-auth.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { monthsPerPeriod, type FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
-import { stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
+import { createStripeActions, startFleetActionWorker, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
+import Stripe from 'stripe';
+import { suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
+import { listDispatchableBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-action-store.js';
 import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
 import { expirePreparedActions } from '../../packages/platform/src/fleet-admin/action-store.js';
 import { createFleetAdminAuth, type FleetActor } from '../../packages/platform/src/fleet-admin/auth.js';
@@ -276,16 +279,14 @@ describe('staff grants and build approval', () => {
     expect((await getActiveFleetGrant(db, 'user_member1'))?.role).toBe('viewer');
   });
 
-  it('approves a build from the platform page and revokes the previous one', async () => {
+  it('refuses build approval from any app context while no server-verified approval page exists', async () => {
     await bootstrapFleetOwner(db, { clerkUserId: STAFF, now: NOW });
     const svc = service();
-    const page = actor('owner', { appContext: { kind: 'platform_page' } });
-    for (const [i, build] of ['b', 'c'].entries()) {
-      const prepared = await svc.prepare(page, { action: { type: 'app.approve_build', ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin', buildId: build.repeat(64) }, reasonCode: 'other', reason: 'release' });
-      await svc.execute(page, prepared.actionId, { idempotencyKey: `5555555${i}-5555-4555-8555-555555555555` });
+    const approve = { action: { type: 'app.approve_build' as const, ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin', buildId: 'b'.repeat(64) }, reasonCode: 'other' as const, reason: 'release' };
+    for (const appContext of [{ kind: 'platform_page' as const }, { kind: 'owner' as const, appId: 'matrix-fleet-admin', buildId: 'a'.repeat(64) }]) {
+      await expect(svc.prepare(actor('owner', { appContext }), approve)).rejects.toMatchObject({ code: 'forbidden' });
     }
-    expect((await getLiveFleetAppBuild(db, { ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin' }))?.buildId).toBe('c'.repeat(64));
-    expect(await db.executor.selectFrom('fleet_admin_app_builds').selectAll().where('revoked_at', 'is not', null).execute()).toHaveLength(1);
+    expect(await getLiveFleetAppBuild(db, { ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin' })).toBeNull();
   });
 });
 
@@ -487,5 +488,149 @@ describe('review fixes (Greptile, layer 4, round 3)', () => {
     await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
     expect(await db.executor.selectFrom('billing_runtime_actions').select('status').where('id', '=', 'bra-1').executeTakeFirstOrThrow())
       .toEqual({ status: 'canceled' });
+  });
+});
+
+describe('review fixes (Greptile, layer 4, round 4)', () => {
+  it('refuses a forged platform_page header over HTTP', async () => {
+    await bootstrapFleetOwner(db, { clerkUserId: STAFF, now: NOW });
+    const auth = createFleetAdminAuth({
+      resolveViewer: async () => ({ actorId: STAFF, provenance: 'clerk-browser', factorAgeMinutes: 1 }),
+      internalOrganizationId: 'org_internal1',
+      membership: { isCurrentMember: async () => true, membershipRole: async () => 'org:admin' },
+      grants: { activeRole: async () => 'owner' },
+      flags: { panelEnabled: async () => true, moneyEnabled: async () => true },
+      // The real verifier still trusts the label; the routes must refuse it anyway.
+      appContext: { verify: async () => 'ok' },
+    });
+    const host = new Hono();
+    host.route('/api/admin/fleet', createFleetAdminRoutes({ auth, db, actions: service(), allowedOrigins: [], logError: () => {} }));
+    const headers = { 'content-type': 'application/json', 'x-matrix-admin': '1', 'x-matrix-app-context': 'platform_page' };
+    const forged = await host.request('/api/admin/fleet/actions/prepare', {
+      method: 'POST', headers,
+      body: JSON.stringify({ action: { type: 'app.approve_build', ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin', buildId: 'b'.repeat(64) }, reasonCode: 'other', reason: 'x' }),
+    });
+    expect(forged.status).toBe(403);
+    expect(await forged.json()).toEqual({ error: 'forbidden' });
+    for (const path of ['/api/admin/fleet/session', '/api/admin/fleet/app-builds']) {
+      expect((await host.request(path, { headers: { 'x-matrix-app-context': 'platform_page' } })).status).toBe(403);
+    }
+    expect(await getLiveFleetAppBuild(db, { ownerClerkUserId: STAFF, appId: 'matrix-fleet-admin' })).toBeNull();
+    expect(await db.executor.selectFrom('fleet_admin_actions').select('action_id').where('type', '=', 'app.approve_build').execute()).toHaveLength(0);
+  });
+
+  it('scenario 3: Stripe rejects createRefund because another refund used up the charge', async () => {
+    // The real Stripe SDK error for this case, raised by the real adapter around a stubbed client.
+    const exhausted = new Stripe.errors.StripeInvalidRequestError({
+      type: 'invalid_request_error', code: 'charge_already_refunded', statusCode: 400,
+      message: 'Charge ch_owner1 has already been refunded.',
+    } as never);
+    const real = createStripeActions({
+      charges: { retrieve: async () => ({ id: CHARGE, customer: CUSTOMER, amount: 3000, amount_refunded: 0, currency: 'usd', status: 'succeeded', disputed: false, created: NOW.getTime() / 1000 }) },
+      refunds: { create: async () => { throw exhausted; }, list: async () => ({ data: [] }) },
+      customers: {},
+    } as never);
+    const svc = service({ stripe: real });
+    const prepared = await svc.prepare(actor('billing'), refund(2500));
+    await expect(svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row.status).toBe('failed');
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'failed']);
+    // The failed refund holds none of the daily cap: a further full refund is admitted.
+    const next = await svc.prepare(actor('billing'), refund(2500));
+    await expect(svc.execute(actor('billing'), next.actionId, { idempotencyKey: '12121212-1212-4212-8212-121212121212' }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    expect((await db.executor.selectFrom('fleet_admin_actions').select('result_code').where('action_id', '=', next.actionId).executeTakeFirstOrThrow()).result_code).not.toBe('limit');
+    // Nothing is left for the reconciler.
+    clock = new Date(NOW.getTime() + 60 * 60_000);
+    expect(await svc.reconcileOne()).toBe(false);
+  });
+
+  async function lapsedOwnerWithRunningVps(actionStatus: 'queued' | 'running') {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, stripe_subscription_id, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', 'sub_old', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-run', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running', substrate: 'vps',
+    } as never).execute();
+    await db.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-1', machine_id: 'mach-run', stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'trial_ended_unpaid',
+      status: actionStatus, execute_after: NOW.toISOString(), attempts: actionStatus === 'running' ? 1 : 0,
+      created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    } as never).execute();
+  }
+  const comp = { action: { type: 'billing.add_month' as const, clerkUserId: OWNER, mode: 'comp_override' as const }, reasonCode: 'billing_error' as const, reason: 'x' };
+
+  it('scenario 4: a running VPS with a queued suspension, then a comp is granted', async () => {
+    await lapsedOwnerWithRunningVps('queued');
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['status']).where('id', '=', 'bra-1').executeTakeFirstOrThrow())
+      .toEqual({ status: 'canceled' });
+    // The billing dispatcher has nothing left to run against the computer.
+    expect(await listDispatchableBillingRuntimeActions(db, new Date(NOW.getTime() + 86_400_000).toISOString(), 10)).toHaveLength(0);
+  });
+
+  it('scenario 4b: the suspension is already in flight when the comp is granted', async () => {
+    await lapsedOwnerWithRunningVps('running');
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    const action = await db.executor.selectFrom('billing_runtime_actions').select(['status', 'cancel_requested_at']).where('id', '=', 'bra-1').executeTakeFirstOrThrow();
+    expect(action.cancel_requested_at).not.toBeNull();
+  });
+
+  it('suspends a lapsed owner when the comp expires, but not one whose comp was extended', async () => {
+    await lapsedOwnerWithRunningVps('queued');
+    await db.executor.deleteFrom('billing_runtime_actions').execute();
+    const svc = service();
+    const first = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), first.actionId, { idempotencyKey: KEY });
+    // Before expiry: nothing to do.
+    expect(await suspendExpiredComps(db, new Date(NOW.getTime() + 29 * 86_400_000))).toEqual({ handled: 0, suspended: 0 });
+    // Extended before expiry: the first comp expires, the extension keeps access.
+    clock = new Date(NOW.getTime() + 20 * 86_400_000);
+    const second = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), second.actionId, { idempotencyKey: '34343434-3434-4434-8434-343434343434' });
+    expect(await suspendExpiredComps(db, new Date(NOW.getTime() + 31 * 86_400_000))).toEqual({ handled: 1, suspended: 0 });
+    expect(await db.executor.selectFrom('billing_runtime_actions').selectAll().execute()).toHaveLength(0);
+    // The extension runs out with no paid access: the running computer is suspended, once.
+    const after = new Date(NOW.getTime() + 61 * 86_400_000);
+    expect(await suspendExpiredComps(db, after)).toEqual({ handled: 1, suspended: 1 });
+    expect(await suspendExpiredComps(db, after)).toEqual({ handled: 0, suspended: 0 });
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason', 'stripe_subscription_id']).execute())
+      .toEqual([{ action: 'suspend', reason: 'comp_expired', stripe_subscription_id: 'fleet-comp-expiry:' + (await db.executor.selectFrom('billing_entitlement_overrides').select('id').orderBy('expires_at', 'desc').executeTakeFirstOrThrow()).id }]);
+  });
+
+  it('runs the comp expiry on the worker pass', async () => {
+    await lapsedOwnerWithRunningVps('queued');
+    await db.executor.deleteFrom('billing_runtime_actions').execute();
+    await db.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'fleet-comp-expired1', clerk_user_id: OWNER, plan_slug: 'builder', status: 'active', max_runtime_slots: 1,
+      included_runtime_slots: 1, addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]',
+      reason: 'fleet admin', created_by: STAFF, expires_at: '2026-01-01T00:00:00.000Z', revoked_at: null, created_at: '2025-12-01T00:00:00.000Z',
+    } as never).execute();
+    const worker = startFleetActionWorker(db, { reconcileOne: async () => false }, () => {}, 20);
+    try {
+      for (let i = 0; i < 50 && (await db.executor.selectFrom('billing_runtime_actions').select('id').execute()).length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await worker.drain();
+      }
+    } finally { worker.stop(); await worker.drain(); }
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason']).execute())
+      .toEqual([{ action: 'suspend', reason: 'comp_expired' }]);
+  });
+
+  it('does not suspend an owner who subscribed again after the comp', async () => {
+    await lapsedOwnerWithRunningVps('queued');
+    await db.executor.deleteFrom('billing_runtime_actions').execute();
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
+      stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_new', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', 'active', ${NOW.toISOString()}, 'evt_n', ${NOW.toISOString()})`.execute(db.executor);
+    expect(await suspendExpiredComps(db, new Date(NOW.getTime() + 31 * 86_400_000))).toEqual({ handled: 1, suspended: 0 });
   });
 });
