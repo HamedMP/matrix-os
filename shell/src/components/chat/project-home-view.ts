@@ -31,9 +31,14 @@ export function writeProjectHomeView(storage: Pick<Storage, "setItem"> | undefin
   }
 }
 
-/** The Overview | Board choice on a Web Desktop / Web Canvas project page, remembered per project. */
-export function useProjectHomeView(projectId: string | undefined): [ProjectHomeView, (view: ProjectHomeView, forProjectId?: string) => void] {
+/**
+ * The Overview | Board choice on a Web Desktop / Web Canvas project page, remembered per project.
+ * `composeIn(projectId)` shows that project's Overview, whose composer starts a new chat, until the
+ * next view change, without changing the remembered choice; `composeIn(null)` ends it.
+ */
+export function useProjectHomeView(projectId: string | undefined): [ProjectHomeView, (view: ProjectHomeView, forProjectId?: string) => void, (projectId: string | null) => void] {
   const [state, setState] = useState<{ projectId: string; view: ProjectHomeView } | null>(null);
+  const [composeIn, setComposeIn] = useState<string | null>(null);
   let current = state;
   if (projectId && state?.projectId !== projectId) {
     current = { projectId, view: readProjectHomeView(browserStorage(), projectId) };
@@ -42,10 +47,11 @@ export function useProjectHomeView(projectId: string | undefined): [ProjectHomeV
   // `forProjectId` sets the view of a project that is not shown yet, for example before opening it from a chat.
   const setView = (view: ProjectHomeView, forProjectId = projectId) => {
     if (!forProjectId) return;
+    setComposeIn(null);
     setState({ projectId: forProjectId, view });
     writeProjectHomeView(browserStorage(), forProjectId, view);
   };
-  return [current?.view ?? "overview", setView];
+  return [projectId && composeIn === projectId ? "overview" : current?.view ?? "overview", setView, setComposeIn];
 }
 
 /** Board filters and layout share the same per-project, per-surface memory. */
