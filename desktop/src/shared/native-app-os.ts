@@ -1,5 +1,5 @@
 import {
-  APP_OS_HELPER_NAMESPACES, APP_OS_OPERATIONS, AppOsError, appOsFailure, createMatrixAppOs,
+  APP_OS_HELPER_NAMESPACES, APP_OS_OPERATIONS, AppOsError, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, createMatrixAppOs,
   type AppOsCallReply, type AppOsDescription, type AppOsErrorBody, type AppOsErrorCode, type AppOsScope, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import { z } from "zod/v4";
@@ -15,12 +15,17 @@ export const NATIVE_APP_OS_MAX_PENDING = 32;
 
 const Id = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const Operation = z.string().max(128);
-/** `data`, `ack` and `close` name an open stream. `ack` confirms one delivered event. */
+/** What a sent frame counts besides its JSON, so many tiny ones are bounded too. */
+const FRAME_OVERHEAD_BYTES = 64;
+/**
+ * `data`, `ack` and `close` name an open stream. `ack` confirms one delivered
+ * event. `bytes` is what `data` counts until the main process answers `taken`.
+ */
 export const NativeAppOsRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ id: Id, kind: z.literal("describe") }),
   z.strictObject({ id: Id, kind: z.literal("call"), operation: Operation, input: z.unknown() }),
   z.strictObject({ id: Id, kind: z.literal("open"), operation: Operation, input: z.unknown() }),
-  z.strictObject({ id: Id, kind: z.literal("data"), frame: z.unknown() }),
+  z.strictObject({ id: Id, kind: z.literal("data"), frame: z.unknown(), bytes: z.number().int().min(0).max(MAX_APP_OS_STREAM_BUFFER_BYTES) }),
   z.strictObject({ id: Id, kind: z.literal("ack") }),
   z.strictObject({ id: Id, kind: z.literal("close") }),
 ]);
@@ -31,6 +36,7 @@ export type NativeAppOsMessage =
   | { id: number; type: "opened" }
   /** `text` is the JSON of the event. */
   | { id: number; type: "event"; text: string }
+  | { id: number; type: "taken"; bytes: number }
   | { id: number; type: "closed"; reason: string }
   | { id: number; type: "error"; error: SafeError };
 
@@ -92,15 +98,31 @@ export function createNativeAppOsTransport(connect: () => MessagePort): AppOsTra
       let to: MessagePort | null = null;
       const post = (message: NativeAppOsRequest) => to?.postMessage(message);
       let open = false;
+      /** Sent, and not taken by the main process yet. */
+      let untaken = 0;
+      const send = (frame: unknown) => {
+        if (!waiting.has(id)) return;
+        const bytes = appOsUtf8Bytes(JSON.stringify(frame)) + FRAME_OVERHEAD_BYTES;
+        if (untaken + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+          waiting.delete(id);
+          post({ id, kind: "close" });
+          handlers.onClose("overflow");
+          return;
+        }
+        untaken += bytes;
+        post({ id, kind: "data", frame, bytes });
+      };
       const receive = (message: NativeAppOsMessage | null) => {
         if (message?.type !== "event") leave();
         if (message?.type === "event") {
           handlers.onEvent(JSON.parse(message.text));
           post({ id, kind: "ack" });
+        } else if (message?.type === "taken") {
+          untaken -= message.bytes;
         } else if (message?.type === "opened") {
           open = true;
           resolve({
-            send: (frame) => post({ id, kind: "data", frame }),
+            send,
             close: () => { waiting.delete(id); post({ id, kind: "close" }); },
           });
         } else {

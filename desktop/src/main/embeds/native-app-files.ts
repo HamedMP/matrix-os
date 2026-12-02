@@ -56,7 +56,7 @@ export interface NativeAppFilesRequester {
 }
 
 /** What the bridge knows about a registered app view. */
-export interface NativeAppFilesIdentity { appIdentity: string; controller: AbortController; binding: { installation?: string } | null }
+export interface NativeAppFilesIdentity { appIdentity: string; routeSlug: string; controller: AbortController; binding: { installation?: string } | null }
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
@@ -188,7 +188,8 @@ export function registerNativeAppFilesIpc(
     if (pendingFiles >= MAX_PENDING_FILE_REQUESTS) return appFileErrorBody("unavailable");
     pendingFiles++;
     try {
-      const reply = await requester.files(identity.appIdentity, input.data, identity.controller.signal, identity.binding?.installation);
+      // The slug picked the page, so its app's file access and approvals count.
+      const reply = await requester.files(identity.routeSlug, input.data, identity.controller.signal, identity.binding?.installation);
       return isCurrent(sender, identity) ? reply : appFileErrorBody("unavailable");
     } catch (error: unknown) {
       console.warn("[native-app-files] request failed", errorName(error));
