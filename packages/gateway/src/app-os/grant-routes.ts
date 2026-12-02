@@ -1,0 +1,81 @@
+import { Hono, type Context } from "hono";
+import { AppIdentitySchema } from "@matrix-os/contracts";
+import {
+  APP_OS_SCOPES, AppOsGrantRequestSchema, AppOsScopeSchema, appOsFailure, appOsScopeSatisfied,
+  type AppOsCallReply, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope,
+} from "@matrix-os/contracts/app-os";
+import type { AppFileAdmission } from "../app-files/admission.js";
+import { APP_OS_IMPLIED_SCOPES } from "./authorize.js";
+import { GrantsFullError, GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
+import type { AppOsOwnerResolver } from "./owner.js";
+import { appOsBodyLimit, readAppOsBody, requireAppOsOwner } from "./routes.js";
+import { describeInstalledApp, resolveEligibleApp } from "./trust.js";
+
+const MAX_GRANT_BODY_BYTES = 4 * 1024;
+
+export interface AppOsGrantRouteOptions {
+  homePath: string;
+  grants: AppOsGrantStore;
+  resolveOwner: AppOsOwnerResolver;
+  admission: AppFileAdmission;
+}
+
+/** The owner's approvals, for hosts only. Success is `{ ok: true, result }`, like a call. */
+export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
+  const { homePath, grants } = options;
+  const routes = new Hono();
+  routes.use("*", requireAppOsOwner(options.resolveOwner));
+
+  async function answer(context: Context, work: () => Promise<AppOsCallReply | Response>): Promise<Response> {
+    const leave = options.admission.enter();
+    if (!leave) return context.json(appOsFailure("busy"));
+    try {
+      const reply = await work();
+      return reply instanceof Response ? reply : context.json(reply);
+    } catch (error: unknown) {
+      if (error instanceof GrantsFullError) return context.json(appOsFailure("too_large"));
+      if (!(error instanceof GrantsUnavailableError)) {
+        console.warn("[app-os] grant request failed", error instanceof Error ? error.name : "UnknownError");
+      }
+      return context.json(appOsFailure("unavailable"));
+    } finally { leave(); }
+  }
+
+  routes.get("/", context => answer(context, async () => {
+    const apps: AppOsGrantList["apps"] = [];
+    for (const { identity } of await grants.list()) {
+      // Installed is enough: an approval stays visible while its app is, for example, hidden.
+      const installed = await describeInstalledApp(homePath, identity);
+      if (!installed || installed.app.identity !== identity) continue;
+      const scopes = await grants.scopes(installed.app);
+      if (scopes.length > 0) apps.push({ app: identity, name: installed.app.name, scopes });
+    }
+    return { ok: true, result: { apps } satisfies AppOsGrantList };
+  }));
+
+  routes.post("/", appOsBodyLimit(MAX_GRANT_BODY_BYTES), context => answer(context, async () => {
+    const body = await readAppOsBody<AppOsGrantRequest>(context, AppOsGrantRequestSchema);
+    if ("response" in body) return body.response;
+    const { app, scope } = body.data;
+    if (APP_OS_SCOPES[scope].tier !== "risky") return appOsFailure("invalid_request");
+    const resolved = await resolveEligibleApp(homePath, app);
+    if (!resolved) return appOsFailure("denied");
+    const implied: AppOsScope[] = Object.values(APP_OS_IMPLIED_SCOPES);
+    if (!implied.includes(scope) && !appOsScopeSatisfied(resolved.declared, scope)) return appOsFailure("undeclared", scope);
+    await grants.grant(resolved, scope);
+    return { ok: true, result: null };
+  }));
+
+  // A nested identity such as `tools/lite` may arrive encoded or, after a proxy, decoded.
+  routes.delete("/:app{.+}/:scope", appOsBodyLimit(MAX_GRANT_BODY_BYTES), context => answer(context, async () => {
+    const app = AppIdentitySchema.safeParse(context.req.param("app"));
+    const scope = AppOsScopeSchema.safeParse(context.req.param("scope"));
+    if (!app.success || !scope.success) return appOsFailure("invalid_request");
+    // An uninstalled app resolves to nothing; its stored identity is revoked as given.
+    const installed = await describeInstalledApp(homePath, app.data);
+    await grants.revoke(app.data, scope.data);
+    if (installed && installed.app.identity !== app.data) await grants.revoke(installed.app.identity, scope.data);
+    return { ok: true, result: null };
+  }));
+  return routes;
+}

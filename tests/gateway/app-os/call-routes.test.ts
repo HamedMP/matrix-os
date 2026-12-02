@@ -1,0 +1,235 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
+import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import { createGateway, HERDR_WORKSPACE_ID, jwtHeaders, stubManagedEnv, workspace, WORKSPACE_ID } from "./gateway";
+import { createHome, installApp, removeHome } from "./helpers";
+
+let home: string;
+beforeEach(async () => { stubManagedEnv(); home = await createHome(); });
+afterEach(async () => { vi.useRealTimers(); vi.unstubAllEnvs(); await removeHome(home); });
+
+async function reply(response: Response | Promise<Response>): Promise<AppOsCallReply> {
+  const settled = await response;
+  expect(settled.status).toBe(200);
+  return await settled.json() as AppOsCallReply;
+}
+const failure = (code: keyof typeof APP_OS_ERROR_MESSAGES, scope?: string) =>
+  ({ ok: false, error: { code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}) } });
+
+describe("POST /api/app-os/call authorization", () => {
+  it("refuses each missing condition with its own code, then accepts", async () => {
+    const gateway = createGateway(home);
+    const submit = { context: "Summarize my notes" };
+    expect(await reply(gateway.call("kernel.submit", submit))).toEqual(failure("denied"));
+    await installApp(home, "term", { manifest: { installed_from: { slug: "term", installedAt: "2026-12-01T00:00:00.000Z" } } });
+    expect(await reply(gateway.call("kernel.submit", submit))).toEqual(failure("denied"));
+    await installApp(home, "term");
+    expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("undeclared", "terminal.list"));
+    // `generate()` predates scopes, so an eligible app counts as having declared it.
+    expect(await reply(gateway.call("kernel.submit", submit))).toEqual(failure("approval_required", "agents.run"));
+    expect(await reply(gateway.send("POST", "/api/app-grants", { app: "term", scope: "agents.run" }))).toMatchObject({ ok: true });
+    expect(await reply(gateway.call("kernel.submit", submit))).toEqual({ ok: true, result: { accepted: true } });
+    expect(await reply(gateway.send("DELETE", "/api/app-grants/term/agents.run"))).toMatchObject({ ok: true });
+    expect(await reply(gateway.call("kernel.submit", submit))).toEqual(failure("approval_required", "agents.run"));
+  });
+
+  it("refuses bad requests, unknown operations and streams without reading the app", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const gateway = createGateway(home);
+    for (const body of ["{", JSON.stringify([]), JSON.stringify({ app: "../x", operation: "terminal.tabs.list", input: {} }),
+      JSON.stringify({ app: "term", operation: "terminal.tabs.list", input: {}, scope: "terminal.control" })]) {
+      expect(await reply(gateway.send("POST", "/api/app-os/call", body))).toEqual(failure("invalid_request"));
+    }
+    expect(await reply(gateway.call("terminal.tabs.list", { all: true }))).toEqual(failure("invalid_request"));
+    expect(await reply(gateway.call("kernel.submit", { context: " " }))).toEqual(failure("invalid_request"));
+    expect(await reply(gateway.call("terminal.events"))).toEqual(failure("invalid_request"));
+    expect(await reply(gateway.call("terminal.tabs.destroy"))).toEqual(failure("not_found"));
+    expect(await reply(gateway.call("constructor.name"))).toEqual(failure("not_found"));
+  });
+
+  it("answers 413 above 256 KiB, with and without a declared length", async () => {
+    const gateway = createGateway(home);
+    const body = JSON.stringify({ app: "term", operation: "kernel.submit", input: { context: "a".repeat(256 * 1024) } });
+    const declared = await gateway.send("POST", "/api/app-os/call", body);
+    expect([declared.status, await declared.json()]).toEqual([413, failure("too_large")]);
+    const stream = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(body)); controller.close(); } });
+    const request = new Request("http://gateway/api/app-os/call", { method: "POST", body: stream, duplex: "half", headers: await jwtHeaders() } as RequestInit);
+    const chunked = await gateway.app.request(request);
+    expect([chunked.status, await chunked.json()]).toEqual([413, failure("too_large")]);
+  });
+
+  it("refuses the 11th kernel.submit in a minute, per app", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const gateway = createGateway(home);
+    for (const app of ["term", "other"]) {
+      await installApp(home, app);
+      await gateway.send("POST", "/api/app-grants", { app, scope: "agents.run" });
+    }
+    const submit = (app = "term") => reply(gateway.call("kernel.submit", { context: "go" }, app));
+    for (let index = 0; index < 10; index++) expect((await submit()).ok).toBe(true);
+    expect(await submit()).toEqual(failure("busy"));
+    expect((await submit("other")).ok).toBe(true);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await submit()).ok).toBe(true);
+  });
+
+  it("refuses the 601st call in a minute", async () => {
+    const gateway = createGateway(home);
+    const codes: string[] = [];
+    for (let index = 0; index < 601; index++) {
+      const answer = await reply(gateway.call("terminal.tabs.list"));
+      codes.push(answer.ok ? "ok" : answer.error.code);
+    }
+    expect(codes.slice(0, 600).every((code) => code === "denied")).toBe(true);
+    expect(codes[600]).toBe("busy");
+  });
+
+  it("holds an app to 16 calls in flight and all apps to 64, until the work ends", async () => {
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const gateway = createGateway(home, { terminal: { listWorkspaces: async () => { await gate; return []; } } });
+    for (const app of ["a", "b", "c", "d", "e"]) await installApp(home, app, { permissions: ["terminal.list"] });
+    const apps = ["a", "b", "c", "d"];
+    const answers: string[] = [];
+    const pending = apps.flatMap((app) => Array.from({ length: 16 }, () => reply(gateway.call("terminal.tabs.list", {}, app))
+      .then((answer) => { answers.push(answer.ok ? "ok" : answer.error.code); })));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(answers).toEqual([]);
+    expect(await reply(gateway.call("os.describe", {}, "e"))).toEqual(failure("busy"));
+    finish();
+    await Promise.all(pending);
+    expect(answers).toEqual(Array.from({ length: 64 }, () => "ok"));
+    const one = await Promise.all(Array.from({ length: 20 }, () => reply(gateway.call("terminal.tabs.list", {}, "a"))));
+    expect(one.filter((answer) => !answer.ok && answer.error.code === "busy")).toHaveLength(4);
+  });
+
+  it("answers unavailable when the work passes its deadline", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const gateway = createGateway(home, { callTimeoutMs: 20, terminal: { listWorkspaces: () => new Promise(() => {}) } });
+    expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+  });
+
+  it("refuses calls after close", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const gateway = createGateway(home);
+    await gateway.handle.close();
+    expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+    expect(await reply(gateway.send("POST", "/api/app-grants", { app: "term", scope: "agents.run" }))).toEqual(failure("unavailable"));
+  });
+});
+
+describe("terminal.tabs.list", () => {
+  beforeEach(() => installApp(home, "term", { permissions: ["terminal.list"] }));
+
+  it("returns only the public fields and no Herdr terminal", async () => {
+    const tab = `tt_${"b".repeat(32)}`;
+    const chat = `tt_${"c".repeat(32)}`;
+    const herdr = `tt_${"d".repeat(32)}`;
+    const gateway = createGateway(home, { terminal: { listWorkspaces: async () => [
+      workspace(WORKSPACE_ID, [{ id: tab, name: "build", accessScope: "owner" }, { id: chat, name: "chat tab", accessScope: "chat" }]),
+      workspace(HERDR_WORKSPACE_ID, [{ id: herdr, name: "herdr" }]),
+    ] } });
+    expect(await reply(gateway.call("terminal.tabs.list"))).toEqual({ ok: true, result: { workspaces: [{
+      id: WORKSPACE_ID, scope: "main", status: "running",
+      tabs: [
+        { ref: { workspaceId: WORKSPACE_ID, tabId: tab }, name: "build", status: "running" },
+        // Same list as the owner's native route: a Chat's tab is named here, and attaching to it stays refused.
+        { ref: { workspaceId: WORKSPACE_ID, tabId: chat }, name: "chat tab", status: "running" },
+      ],
+    }] } });
+  });
+
+  it("applies the terminal owner rule of the native route before reading the runtime", async () => {
+    const listWorkspaces = vi.fn(async () => []);
+    expect(await reply(createGateway(home, { terminalOwnerIds: ["someone_else"], terminal: { listWorkspaces } }).call("terminal.tabs.list")))
+      .toEqual(failure("not_found"));
+    expect(await reply(createGateway(home, { terminalOwnerIds: [], terminal: { listWorkspaces } }).call("terminal.tabs.list")))
+      .toEqual(failure("unavailable"));
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it("answers unavailable, never an empty list, without a working runtime", async () => {
+    expect(await reply(createGateway(home, { terminal: null }).call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+    const broken = createGateway(home, { terminal: { listWorkspaces: async () => { throw new TerminalRuntimeError("unavailable", "/run/matrix/terminal-runtime.sock"); } } });
+    expect(await reply(broken.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+    const invalid = createGateway(home, { terminal: { listWorkspaces: async () => [{ ...workspace(WORKSPACE_ID, []), status: "on fire" }] as never } });
+    expect(await reply(invalid.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+  });
+
+  it("refuses a reply above 8 MiB", async () => {
+    const tabs = Array.from({ length: 10_000 }, (_, index) => ({ id: `tt_${index.toString(16).padStart(32, "0")}`, name: "n".repeat(120) }));
+    const ids = ["1", "2", "3", "4"].map((digit) => `tws_${digit.repeat(32)}`);
+    const gateway = createGateway(home, { terminal: { listWorkspaces: async () => ids.map((id) => workspace(id, tabs)) } });
+    expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("too_large"));
+  });
+});
+
+describe("os.describe", () => {
+  async function states(gateway: ReturnType<typeof createGateway>): Promise<Record<string, string>> {
+    const answer = await reply(gateway.call("os.describe"));
+    if (!answer.ok) throw new Error(answer.error.code);
+    return Object.fromEntries(AppOsDescriptionSchema.parse(answer.result).operations.map(({ name, state }) => [name, state]));
+  }
+
+  it("reports denied, undeclared, approval and availability without needing a scope", async () => {
+    const gateway = createGateway(home, { streams: true });
+    const names = ["kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach"];
+    expect(await states(gateway)).toEqual(Object.fromEntries(names.map((name) => [name, "denied"])));
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    expect(await states(gateway)).toEqual({
+      "kernel.submit": "needs_approval", "terminal.tabs.list": "available", "terminal.events": "available", "terminal.tab.attach": "undeclared",
+    });
+    await installApp(home, "term", { permissions: ["terminal.control"] });
+    await gateway.send("POST", "/api/app-grants", { app: "term", scope: "terminal.control" });
+    expect(await states(gateway)).toEqual({
+      "kernel.submit": "needs_approval", "terminal.tabs.list": "undeclared", "terminal.events": "undeclared", "terminal.tab.attach": "available",
+    });
+  });
+
+  it("reports what this gateway cannot serve as unavailable", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list", "terminal.observe"] });
+    expect(await states(createGateway(home))).toMatchObject({ "terminal.tabs.list": "available", "terminal.events": "unavailable" });
+    expect(await states(createGateway(home, { streams: true, terminal: null }))).toEqual({
+      "kernel.submit": "needs_approval", "terminal.tabs.list": "unavailable", "terminal.events": "unavailable", "terminal.tab.attach": "unavailable",
+    });
+    await writeFile(join(home, "system/app-os-grants.json"), "{");
+    expect(await states(createGateway(home, { streams: true }))).toMatchObject({
+      "kernel.submit": "unavailable", "terminal.tabs.list": "available", "terminal.tab.attach": "unavailable",
+    });
+  });
+
+  it("takes no input", async () => {
+    expect(await reply(createGateway(home).call("os.describe", { app: "other" }))).toEqual(failure("invalid_request"));
+  });
+});
+
+describe("authorize, as the stream socket uses it", () => {
+  it("picks the scope from the attach mode and reports a revoke to listeners", async () => {
+    await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.control"] });
+    const { handle, send } = createGateway(home, { streams: true });
+    const attach = (mode: string) => handle.authorize("lite", "terminal.tab.attach", {
+      ref: { workspaceId: WORKSPACE_ID, tabId: `tt_${"b".repeat(32)}` }, mode, cols: 80, rows: 24,
+    });
+    expect(await attach("observe")).toEqual(failure("approval_required", "terminal.observe"));
+    await send("POST", "/api/app-grants", { app: "lite", scope: "terminal.observe" });
+    expect(await attach("observe")).toMatchObject({ ok: true, app: { identity: "tools/lite" }, scope: "terminal.observe" });
+    expect(await attach("control")).toEqual(failure("approval_required", "terminal.control"));
+    expect(await handle.authorize("lite", "terminal.tab.attach", { mode: "observe" })).toEqual(failure("invalid_request"));
+    const changed: string[] = [];
+    const stop = handle.grants.onChanged((identity) => { changed.push(identity); });
+    await send("DELETE", "/api/app-grants/lite/terminal.observe");
+    stop();
+    expect(changed).toEqual(["tools/lite"]);
+    expect(await attach("observe")).toEqual(failure("approval_required", "terminal.observe"));
+  });
+
+  it("refuses risky scopes while the grants file is malformed", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    await writeFile(join(home, "system/app-os-grants.json"), "{}");
+    const { handle } = createGateway(home);
+    expect(await handle.authorize("term", "kernel.submit", { context: "go" })).toEqual(failure("unavailable"));
+    expect(await handle.authorize("term", "terminal.tabs.list", {})).toMatchObject({ ok: true, scope: "terminal.list" });
+  });
+});
