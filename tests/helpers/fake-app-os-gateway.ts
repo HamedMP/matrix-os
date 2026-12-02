@@ -125,7 +125,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     readonly url: URL;
     readonly frames: AppOsClientFrame[] = [];
     private readonly refused = new Set<string>();
-    constructor(url: string | URL) {
+    constructor(url: string | URL, readonly options?: { headers?: Record<string, string> } | string[]) {
       this.url = new URL(url);
       if (!this.url.pathname.endsWith(APP_OS_SOCKET_PATH) || !this.url.searchParams.get("app")
         || !AppOsInstallationSchema.safeParse(this.url.searchParams.get("installation")).success) violations.push("invalid socket url");

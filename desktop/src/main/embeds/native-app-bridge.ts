@@ -5,6 +5,7 @@ import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./nativ
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
+import { registerNativeAppOsIpc, type NativeAppOs, type NativeAppOsDocument } from "./native-app-os";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
 import { nativeBrowserProduct } from "../../shared/browser-products";
@@ -74,8 +75,13 @@ function isSafeAppIdentity(value: string): boolean {
 
 interface NativeAppBridgeOptions {
   authGeneration: () => number;
-  /** `isCurrent` reports whether the same registered app document, under the same session, still asks. */
+  /**
+   * Starts a task. Called only after `appOs` got it accepted. `isCurrent` reports
+   * whether the same registered app document, under the same session, still asks.
+   */
   generate: (app: string, context: string, isCurrent: () => boolean) => void | Promise<void>;
+  /** Without it, apps have no `MatrixOS.os` and start no tasks. */
+  appOs?: NativeAppOs;
   aiRequest: (slug: string, input: AppAiInput, signal?: AbortSignal) => Promise<unknown>;
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
@@ -456,10 +462,14 @@ export class NativeAppBridge {
 
   private authorizeCapability(sender: NativeAppSender) {
     const identity = this.senders.get(sender.id);
-    if (!identity || identity.authGeneration !== this.options.authGeneration()
-      || identity.gatewayOrigin !== new URL(this.options.gatewayOrigin()).origin
-      || !isSenderAtApp(sender, identity.gatewayOrigin, identity.routeSlug)) throw new Error("not authorized");
+    if (!identity || !this.isAuthorized(sender, identity)) throw new Error("not authorized");
     return identity;
+  }
+
+  private isAuthorized(sender: NativeAppSender, identity: NativeAppRegistration): boolean {
+    return identity.authGeneration === this.options.authGeneration()
+      && identity.gatewayOrigin === new URL(this.options.gatewayOrigin()).origin
+      && isSenderAtApp(sender, identity.gatewayOrigin, identity.routeSlug);
   }
 
   async capability(sender: NativeAppSender, rawInput: unknown): Promise<unknown> {
@@ -487,21 +497,26 @@ export class NativeAppBridge {
     } finally { this.pendingCapabilities--; }
   }
 
-  /** Validation and rate limits fail synchronously; delivery may wait for a reopened main window. */
-  generate(sender: NativeAppSender, rawContext: unknown): void | Promise<void> {
-    const identity = this.senders.get(sender.id);
-    const authorized = () => !!identity && this.senders.get(sender.id) === identity
-      && identity.authGeneration === this.options.authGeneration()
-      && isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug);
-    if (!identity || !authorized()) {
-      throw new Error("not authorized");
-    }
+  /** The sender's registration now, and whether it still is the current one later. */
+  private appOsDocument(sender: NativeAppSender): NativeAppOsDocument {
+    const identity = this.authorizeCapability(sender);
+    return {
+      identity, viewerId: String(sender.id),
+      isCurrent: () => this.senders.get(sender.id) === identity && this.isAuthorized(sender, identity),
+    };
+  }
+
+  /** Delivery may wait for a reopened main window. */
+  async generate(sender: NativeAppSender, rawContext: unknown): Promise<void> {
+    const document = this.appOsDocument(sender);
+    if (!this.options.appOs) throw new Error("App task admission is unavailable");
     const context = AppGenerateContextSchema.parse(rawContext);
     const now = Date.now();
     if (now - this.generateWindow >= 60_000) { this.generateWindow = now; this.generateCount = 0; }
     if (this.generateCount >= 10) throw new Error("App task rate limit exceeded");
     this.generateCount++;
-    return this.options.generate(identity.appIdentity, context, authorized);
+    if (!await this.options.appOs.submitTask(document, context) || !document.isCurrent()) throw new Error("App task refused");
+    await this.options.generate(document.identity.appIdentity, context, document.isCurrent);
   }
 
   async openApp(sender: NativeAppSender, rawRequest: unknown): Promise<void> {
@@ -553,7 +568,11 @@ export class NativeAppBridge {
     }
   }
 
-  registerIpc(ipcMain: Pick<IpcMain, "handle">): void {
+  registerIpc(ipcMain: Pick<IpcMain, "handle"> & Partial<Pick<IpcMain, "on">>): void {
+    if (this.options.appOs) {
+      if (!ipcMain.on) throw new Error("App OS channel is required");
+      registerNativeAppOsIpc({ on: ipcMain.on.bind(ipcMain) }, this.options.appOs, (sender) => this.appOsDocument(sender));
+    }
     if (this.options.collaborationRequest) ipcMain.handle(NATIVE_APP_COLLABORATION_CHANNEL, async (event: IpcMainInvokeEvent, rawRequest: unknown) => {
       try {
         if (event.senderFrame !== event.sender.mainFrame) throw new Error("not authorized");
