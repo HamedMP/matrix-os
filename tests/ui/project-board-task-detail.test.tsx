@@ -218,3 +218,14 @@ describe("TaskDetail review fixes, round 4", () => {
     expect(onOpenChat).toHaveBeenCalledWith(task);
   });
 });
+
+describe("TaskDetail terminal tabs", () => {
+  it("keeps a comment draft when the person checks a terminal tab and comes back", () => {
+    const task = boardTask("t1", { sessions: [{ ref: "term.main.tab1", kind: "terminal", title: "Agent", role: "main", agentStatus: "idle" }] });
+    render(<TaskDetail {...detailProps(task)} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Add a comment" }), { target: { value: "Half-written note" } });
+    fireEvent.click(screen.getByRole("tab", { name: /^Agent, terminal/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    expect((screen.getByRole("combobox", { name: "Add a comment" }) as HTMLTextAreaElement).value).toBe("Half-written note");
+  });
+});

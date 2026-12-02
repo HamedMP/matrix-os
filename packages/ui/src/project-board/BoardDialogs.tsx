@@ -8,7 +8,7 @@ import { ActorAvatar, PriorityIcon, StatusIcon } from "./board-primitives.js";
 import { focusOnMount, primaryButtonClass, secondaryButtonClass, tone } from "./board-style.js";
 import type { CreateTaskInput } from "./client.js";
 import {
-  BOARD_COLUMN_STATUSES, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUS_LABEL,
+  BOARD_COLUMN_STATUSES, TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUS_LABEL,
   type ActorRef, type BoardMember, type TaskPriority, type TaskStatus,
 } from "./types.js";
 
@@ -65,7 +65,7 @@ function NewTaskForm({ onClose, members, labels, defaultStatus, onCreate }: {
     <h2 className="text-[17px] font-semibold leading-[25px]">New task</h2>
     <label className="flex flex-col gap-1 text-[12px] font-medium" style={tone.secondary}>
       Title
-      <input required maxLength={300} value={title} onChange={(event) => setTitle(event.currentTarget.value)} readOnly={busy}
+      <input required maxLength={TASK_LIMITS.chatTitle} value={title} onChange={(event) => setTitle(event.currentTarget.value)} readOnly={busy}
         placeholder="What needs doing?" className={fieldClass} style={{ ...tone.border, ...tone.primary }}
         ref={focusOnMount} />
     </label>
