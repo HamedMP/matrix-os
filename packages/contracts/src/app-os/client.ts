@@ -12,13 +12,12 @@ import {
   APP_OS_ERROR_CODES,
   APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
-  APP_OS_OPERATION_NAME_MAX_CHARS,
-  APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
   MAX_APP_OS_SEND_BYTES,
   appOsUtf8Bytes,
+  isAppOsAppOperationName,
   type AppOsCallReply,
   type AppOsDescription,
   type AppOsErrorCode,
@@ -103,9 +102,7 @@ function errorFrom(value: unknown): AppOsError {
 }
 
 function requireName(name: unknown): void {
-  if (typeof name !== "string" || name.length > APP_OS_OPERATION_NAME_MAX_CHARS || !APP_OS_OPERATION_NAME_PATTERN.test(name)) {
-    throw new AppOsError("invalid_request");
-  }
+  if (!isAppOsAppOperationName(name)) throw new AppOsError("invalid_request");
 }
 
 /** A JSON copy of the payload, so a host boundary never receives a value it cannot carry. */
@@ -172,19 +169,26 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         onClose: (reason) => { finish(reason); },
       });
     } catch (error: unknown) { throw errorFrom(error); }
+    function closeStream(): void {
+      const failed = (error: unknown) => { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); };
+      try { Promise.resolve(stream.close() as unknown).catch(failed); }
+      catch (error: unknown) { failed(error); }
+    }
+    function closeTransport(what: string, error: unknown): void {
+      console.warn(`[app-os] ${what}`, error instanceof Error ? error.name : "UnknownError");
+      finish("unavailable", closeStream);
+    }
     return Object.freeze({
       send(frame: unknown) {
         if (closed) throw new AppOsError("unavailable");
         const payload = jsonCopy(frame, MAX_APP_OS_SEND_BYTES);
-        try { stream.send(payload); }
+        // A host may send over asynchronous IPC. A late failure ends the stream.
+        try { Promise.resolve(stream.send(payload) as unknown).catch((error: unknown) => { closeTransport("send failed", error); }); }
         catch (error: unknown) { throw errorFrom(error); }
       },
       close() {
         // The transport first: an app may open a replacement from `onClose` while at the stream limit.
-        finish("closed", () => {
-          try { stream.close(); }
-          catch (error: unknown) { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); }
-        });
+        finish("closed", closeStream);
       },
     });
   }
