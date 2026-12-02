@@ -37,6 +37,7 @@ import {
   buildStagingKey,
   type R2Client,
 } from "./r2-client.js";
+import { isApprovalsAuthority } from "../app-os/authority.js";
 import type { AppOsGrantStore } from "../app-os/grant-store.js";
 import { isAppManifestPath } from "../app-os/installations.js";
 import type { Manifest, ManifestEntry } from "./types.js";
@@ -331,7 +332,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
 
   async function publishLocalFile(safeRelPath: string): Promise<void> {
     const absPath = join(config.homeRoot, safeRelPath);
-    if (ignored(safeRelPath)) return;
+    if (ignored(safeRelPath) || await isApprovalsAuthority(config.homeRoot, absPath)) return;
 
     await enqueue(async () => {
       const localFile = await readLocalFileForPush(absPath, maxPushBytes);
@@ -482,6 +483,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       }
     }
 
+    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
     let key = entry.objectKey;
     if (!key) {
       const current = await readManifest(store, scope);
@@ -655,7 +657,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
           await localState.remember(safeRelPath, localFile.hash);
           continue;
         }
-        if (!localState.blocked(safeRelPath)) localFiles.push({ path: safeRelPath, file: localFile });
+        if (!localState.blocked(safeRelPath) && !await isApprovalsAuthority(config.homeRoot, absPath)) localFiles.push({ path: safeRelPath, file: localFile });
       }
 
       if (localFiles.length === 0) {
@@ -739,6 +741,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
+    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
     const remove = () => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
       try {
         const localStat = await lstat(absPath); // throws ENOENT if already gone
