@@ -1,0 +1,504 @@
+import { EventEmitter } from "node:events";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { MessagePort as NodePort } from "node:worker_threads";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsChunk, type MatrixAppOs } from "@matrix-os/contracts/app-os";
+import { NativeAppBridge } from "../../desktop/src/main/embeds/native-app-bridge";
+import { createNativeAppOpenResolver } from "../../desktop/src/main/embeds/native-app-open";
+import { createNativeAppOs, createNativeAppPermissionDialog } from "../../desktop/src/main/embeds/native-app-os";
+import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge } from "../../desktop/src/shared/native-app-os";
+import { NativeAppGatewayRequestSchema, isAllowedNativeAppGatewayRequest } from "../../desktop/src/shared/native-app-gateway";
+import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
+import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
+
+const electron = vi.hoisted(() => {
+  const state = {
+    world: {} as Record<string, unknown>,
+    /** Everything that crossed from the preload, or from main, to the page. */
+    crossed: [] as unknown[],
+    contextBridge: {
+      exposeInMainWorld: (name: string, value: unknown) => { state.world[name] = value; },
+      executeInMainWorld: ({ func, args = [] }: { func: (...args: unknown[]) => unknown; args?: unknown[] }) => {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+        Object.defineProperty(globalThis, "window", { value: state.world, configurable: true });
+        try { return func(...args); }
+        finally { if (previous) Object.defineProperty(globalThis, "window", previous); else Reflect.deleteProperty(globalThis, "window"); }
+      },
+    },
+    ipcRenderer: { invoke: vi.fn(), postMessage: vi.fn(), on: vi.fn(), removeListener: vi.fn() },
+  };
+  return state;
+});
+vi.mock("electron", () => electron);
+
+const ORIGIN = "https://gateway.test";
+const TOKEN = "host-only-token";
+const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
+const attach = { ref, mode: "control", cols: 80, rows: 24 } as const;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+type Page = MatrixAppOs & { generate(context: string): unknown; navigate?: unknown; gatewayFetch?: unknown };
+type Dialog = { options: Electron.MessageBoxOptions; answer(response: number): void };
+
+/** A worker_threads port with the API Electron gives the main process. */
+function mainPort(port: NodePort) {
+  const emitter = new EventEmitter();
+  port.on("close", () => emitter.emit("close"));
+  return Object.assign(emitter, {
+    start: () => { port.on("message", (data: unknown) => emitter.emit("message", { data, ports: [] })); },
+    postMessage: (data: unknown) => { electron.crossed.push(data); port.postMessage(data); },
+    close: () => port.close(),
+  });
+}
+
+function desktop() {
+  const gateway = createFakeAppOsGateway();
+  const state = { generation: 1, origin: ORIGIN, token: TOKEN as string | null };
+  const dialogs: Dialog[] = [];
+  const tasks: [string, string][] = [];
+  const window = { isDestroyed: () => false } as Electron.BaseWindow;
+  const requester = { getGatewayOrigin: () => state.origin, getToken: () => state.token, fetchFn: gateway.fetch as typeof fetch };
+  const resolveApp = createNativeAppOpenResolver(requester);
+  const contents = new Map<number, EventEmitter & { isDestroyed(): boolean }>();
+  const bridge = new NativeAppBridge({
+    authGeneration: () => state.generation, gatewayOrigin: () => state.origin,
+    generate: (app, context) => { tasks.push([app, context]); },
+    aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
+    getSenderLifecycle: (id) => contents.get(id) as never,
+    appOs: createNativeAppOs({
+      ...requester, resolveApp,
+      createSocket: (url, headers) => new gateway.WebSocket(url, { headers }) as never,
+      ask: createNativeAppPermissionDialog({
+        getWindow: () => window,
+        showMessageBox: (_window, options) => new Promise((resolve) => {
+          const answer = (response: number) => resolve({ response, checkboxChecked: false });
+          options.signal?.addEventListener("abort", () => answer(options.cancelId!));
+          dialogs.push({ options, answer });
+        }),
+      }),
+    }),
+  });
+  const handlers = new Map<string, (...args: never[]) => unknown>();
+  const register = (channel: string, handler: unknown) => { handlers.set(channel, handler as never); };
+  bridge.registerIpc({ handle: register, on: register } as never);
+
+  /** One embedded view. `load` runs the real preload for a new document in it. */
+  function view(id = 7, app = "term", identity = app) {
+    const frame = {};
+    const lifecycle = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+    const event = { senderFrame: frame as object | null, sender: { id, mainFrame: frame, getURL: () => `${ORIGIN}/apps/${app}/`, isDestroyed: () => false } };
+    contents.set(id, lifecycle);
+    bridge.register(id, identity, app);
+    return {
+      event, lifecycle,
+      navigate: () => lifecycle.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+      async load(): Promise<Page> {
+        vi.resetModules();
+        electron.world = {};
+        electron.ipcRenderer.invoke.mockImplementation(async (channel: string, input: unknown) => handlers.get(channel)!(event as never, input as never));
+        electron.ipcRenderer.postMessage.mockImplementation((channel: string, _message: unknown, ports: NodePort[]) => {
+          handlers.get(channel)!({ ...event, ports: ports.map(mainPort) } as never);
+        });
+        vi.spyOn(process, "argv", "get").mockReturnValue(["electron", "--matrix-app-bridge"]);
+        await import("../../desktop/src/preload/index.js");
+        return electron.world.MatrixOS as Page;
+      },
+    };
+  }
+  return { gateway, state, dialogs, tasks, bridge, handlers, view };
+}
+
+/** What a page sees of the error a promise fails with. */
+async function fieldsOf(work: Promise<unknown>): Promise<unknown> {
+  const [outcome] = await Promise.allSettled([work]);
+  return outcome!.status === "rejected" ? { ...outcome!.reason as object } : "resolved";
+}
+
+function recorder() {
+  const events: unknown[] = [];
+  const closed: string[] = [];
+  return { events, closed, onEvent: (event: unknown) => { events.push(event); }, onClose: (reason: string) => { closed.push(reason); } };
+}
+
+let app: ReturnType<typeof desktop>;
+beforeEach(() => {
+  electron.crossed = [];
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  app = desktop();
+});
+afterEach(() => {
+  app.bridge.clear();
+  expect(app.gateway.violations).toEqual([]);
+  vi.restoreAllMocks();
+});
+
+describe("MatrixOS.os on Electron Desktop", () => {
+  it("calls with the owner's credentials in the main process, and shows the page none of them", async () => {
+    const page = await app.view().load();
+    expect(await page.terminal.tabs.list()).toEqual({ workspaces: [] });
+    const [call] = app.gateway.paths("/api/app-os/call");
+    expect(call!.body).toEqual({ app: "term", operation: "terminal.tabs.list", input: {} });
+    expect(new Headers(call!.init.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+    await page.os.subscribe("terminal.events", {}, {});
+    const [socket] = app.gateway.sockets;
+    expect(socket!.url.href).toBe("wss://gateway.test/ws/app-os?app=term");
+    expect(socket!.options).toEqual({ headers: { authorization: `Bearer ${TOKEN}` } });
+    const posted = [electron.ipcRenderer.invoke.mock.calls, electron.ipcRenderer.postMessage.mock.calls.map(([channel, message]) => [channel, message]), electron.crossed];
+    expect(JSON.stringify(posted)).not.toContain(TOKEN);
+    expect(electron.crossed.length).toBeGreaterThan(0);
+  });
+
+  it("gives up on a call after the host deadline", async () => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    const page = await app.view().load();
+    await page.terminal.tabs.list();
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), APP_OS_HOST_TIMEOUT_MS);
+  });
+
+  it("rebuilds each refusal in the page, with its code and scope", async () => {
+    const page = await app.view().load();
+    app.gateway.onCall = () => appOsFailure("undeclared", "terminal.list");
+    await expect(page.terminal.tabs.list()).rejects.toMatchObject({
+      name: "AppOsError", code: "undeclared", scope: "terminal.list", message: APP_OS_ERROR_MESSAGES.undeclared,
+    });
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    for (const input of [cycle, () => 1, 10n]) {
+      await expect(page.os.call("terminal.tabs.list", input as never)).rejects.toMatchObject({ code: "invalid_request" });
+    }
+    await expect(page.os.call("terminal.tabs.list", { x: "x".repeat(256 * 1024) } as never)).rejects.toMatchObject({ code: "too_large" });
+    await expect(page.os.subscribe("terminal.nope" as "terminal.events", {}, {})).rejects.toMatchObject({ code: "not_found" });
+    app.gateway.onCall = () => ({ ok: true, result: { version: 1, operations: [{ name: "terminal.events", state: "available" }] } });
+    expect((await page.os.describe()).operations).toContainEqual({ name: "terminal.events", state: "available" });
+    expect(page.navigate).toBeUndefined();
+  });
+
+  it.each<[string, (view: ReturnType<typeof app.view>) => void]>([
+    ["a child frame", (view) => { view.event.senderFrame = {}; }],
+    ["a view that is not registered", () => { app.bridge.clear(); }],
+    ["a page outside the app", (view) => { view.event.sender.getURL = () => `${ORIGIN}/apps/other/`; }],
+    ["another gateway", (view) => { view.event.sender.getURL = () => "https://elsewhere.test/apps/term/"; }],
+    ["an earlier sign-in", () => { app.state.generation++; }],
+  ])("refuses %s", async (_name, arrange) => {
+    app.gateway.held.add("agents.run");
+    const view = app.view();
+    const page = await view.load();
+    arrange(view);
+    await expect(page.terminal.tabs.list()).rejects.toMatchObject({ code: "unavailable" });
+    page.generate("go");
+    await settle();
+    expect(app.gateway.requests).toEqual([]);
+    expect(app.tasks).toEqual([]);
+  });
+
+  it("stops serving a connected page once its sender is no longer the registered app", async () => {
+    const view = app.view();
+    const page = await view.load();
+    const tab = recorder();
+    await page.os.subscribe("terminal.events", {}, tab);
+    view.event.sender.getURL = () => `${ORIGIN}/apps/other/`;
+    app.gateway.sockets[0]!.push({ type: "event", id: app.gateway.sockets[0]!.open[0]!, event: { type: "missed", seq: 1 } });
+    await settle();
+    expect(tab).toMatchObject({ events: [], closed: ["closed"] });
+    expect(app.gateway.sockets[0]!.readyState).toBe(3);
+  });
+
+  it("streams both ways, and delivers nothing after close", async () => {
+    app.gateway.held.add("terminal.control");
+    const page = await app.view().load();
+    const tab = recorder();
+    const stream = await page.terminal.tab.attach(attach, tab);
+    const [socket] = app.gateway.sockets;
+    const id = socket!.open[0]!;
+    socket!.push({ type: "event", id, event: { type: "output", seq: 1, data: "ok" } });
+    stream.send({ type: "input", data: "ls\r" });
+    await settle();
+    expect(tab.events).toEqual([{ type: "output", seq: 1, data: "ok" }]);
+    expect(socket!.frames.at(-1)).toMatchObject({ type: "data", frame: { type: "input", data: "ls\r" } });
+    expect(() => stream.send({ type: "input", data: "x".repeat(64 * 1024) })).toThrow(APP_OS_ERROR_MESSAGES.too_large);
+    stream.close();
+    expect(tab.closed).toEqual(["closed"]);
+    expect(() => stream.send({ type: "input", data: "x" })).toThrow(APP_OS_ERROR_MESSAGES.unavailable);
+    await settle();
+    expect(socket!.open).toEqual([]);
+    socket!.push({ type: "event", id, event: { type: "output", seq: 2, data: "late" } });
+    await settle();
+    expect(tab).toMatchObject({ events: [{ seq: 1 }], closed: ["closed"] });
+  });
+
+  it("lets go of the page's callbacks when a stream closes", async () => {
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    let host!: { onClose(reason: string): void };
+    const bridge = createNativeAppOsBridge({
+      describe: vi.fn(), call: vi.fn(), open: async (_operation, _input, handlers) => { host = handlers; return { send: vi.fn(), close: vi.fn() }; },
+    });
+    const callback = await (async () => {
+      const onEvent = () => undefined;
+      await bridge.subscribe("terminal.events", "{}", onEvent, () => undefined);
+      return new WeakRef(onEvent);
+    })();
+    await settle();
+    collect();
+    expect(callback.deref()).toBeDefined();
+    host.onClose("ended");
+    await settle();
+    collect();
+    expect(callback.deref()).toBeUndefined();
+    expect(host).toBeDefined();
+  });
+
+  it("keeps events that arrive in one read with the answer to the open", async () => {
+    app.gateway.answerOpen = false;
+    const page = await app.view().load();
+    const tab = recorder();
+    const opening = page.os.subscribe("terminal.events", {}, tab);
+    await vi.waitFor(() => expect(app.gateway.sockets[0]?.open).toHaveLength(1));
+    const [socket] = app.gateway.sockets;
+    const id = socket!.open[0]!;
+    for (const frame of [{ type: "opened", id }, { type: "event", id, event: { type: "missed", seq: 1 } }]) socket!.onmessage!({ data: JSON.stringify(frame) });
+    await opening;
+    await settle();
+    expect(tab).toMatchObject({ events: [{ type: "missed", seq: 1 }], closed: [] });
+  });
+
+  it("assembles a chunked snapshot, and a malformed stream does not disturb it", async () => {
+    app.gateway.held.add("terminal.control");
+    const page = await app.view().load();
+    const [good, bad] = [recorder(), recorder()];
+    await page.terminal.tab.attach(attach, good);
+    await page.terminal.tab.attach(attach, bad);
+    const [socket] = app.gateway.sockets;
+    const [goodId, badId] = socket!.open;
+    const snapshot = { type: "snapshot", canonicalSize: { cols: 80, rows: 24 }, seq: 1, ansi: "héllo 世界 🚀 ".repeat(200_000), viewport: { top: 0, rows: 24 } };
+    const parts = JSON.stringify(snapshot).match(/[^]{1,15000}/g)!;
+    parts.forEach((data, index) => {
+      socket!.push({ type: "chunk", id: goodId!, seq: 0, index, total: parts.length, data } satisfies AppOsChunk);
+      if (index === 1) socket!.raw(JSON.stringify({ type: "chunk", id: badId, seq: 0, index: 1, total: 3, data: "x" }));
+    });
+    await vi.waitFor(() => expect(good.events).toHaveLength(1));
+    expect(good.events).toEqual([snapshot]);
+    expect(bad).toMatchObject({ events: [], closed: ["unavailable"] });
+    expect(socket!.open).toEqual([goodId]);
+  });
+
+  it("closes only the stream whose page stopped reading", async () => {
+    app.gateway.held.add("terminal.control");
+    const view = app.view();
+    await view.load();
+    // A page that never confirms what it got, as when it hangs.
+    const { port1, port2 } = new MessageChannel();
+    const got: { id: number; type: string; reason?: string }[] = [];
+    port1.onmessage = ({ data }) => { got.push(data); if (data.type === "event" && data.id === 2) port1.postMessage({ id: 2, kind: "ack" }); };
+    app.handlers.get(NATIVE_APP_OS_CHANNEL)!({ ...view.event, ports: [mainPort(port2 as unknown as NodePort)] } as never);
+    for (const id of [1, 2]) port1.postMessage({ id, kind: "open", operation: "terminal.tab.attach", input: attach });
+    await vi.waitFor(() => expect(got.filter(({ type }) => type === "opened")).toHaveLength(2));
+    const [socket] = app.gateway.sockets;
+    const ids = [...socket!.open];
+    const data = "x".repeat(60 * 1024);
+    const rounds = Math.ceil(MAX_APP_OS_STREAM_BUFFER_BYTES / data.length) + 2;
+    for (let seq = 0; seq < rounds; seq++) {
+      for (const id of ids) socket!.push({ type: "event", id, event: { type: "output", seq, data } });
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    await settle();
+    expect(got.filter(({ type }) => type === "closed")).toEqual([{ id: 1, type: "closed", reason: "overflow" }]);
+    expect(got.filter(({ id, type }) => id === 2 && type === "event")).toHaveLength(rounds);
+    port1.close();
+  });
+
+  it.each<[string, (view: ReturnType<typeof app.view>) => void]>([
+    ["the page navigates", (view) => { view.navigate(); }],
+    ["the view is destroyed", (view) => { view.lifecycle.emit("destroyed"); }],
+    ["the owner signs out or switches computer", () => { app.bridge.clear(); }],
+  ])("ends streams, calls and prompts when %s, and a late answer grants nothing", async (_name, end) => {
+    const view = app.view();
+    const page = await view.load();
+    const tab = recorder();
+    await page.os.subscribe("terminal.events", {}, tab);
+    const call = page.os.call("permissions.request", { scope: "apps.write" }).catch((error: { code: string }) => error.code);
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    end(view);
+    app.dialogs[0]!.answer(1);
+    expect(await call).toBe("unavailable");
+    expect(tab.closed).toEqual(["closed"]);
+    expect(app.dialogs[0]!.options.signal!.aborted).toBe(true);
+    expect(app.gateway.sockets[0]!.readyState).toBe(3);
+    expect(app.gateway.paths("/api/app-grants")).toEqual([]);
+    expect(app.gateway.held.size).toBe(0);
+  });
+
+  it("ends a document whose port closes, without waiting for the registration", async () => {
+    const view = app.view();
+    const { port1, port2 } = new MessageChannel();
+    app.handlers.get(NATIVE_APP_OS_CHANNEL)!({ ...view.event, ports: [mainPort(port2 as unknown as NodePort)] } as never);
+    port1.postMessage({ id: 1, kind: "call", operation: "permissions.request", input: { scope: "apps.write" } });
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    port1.close();
+    await vi.waitFor(() => expect(app.dialogs[0]!.options.signal!.aborted).toBe(true));
+  });
+});
+
+describe("owner approval", () => {
+  it("asks in a native dialog with registry text only, defaulting to Don't allow", async () => {
+    const page = await app.view().load();
+    const call = page.os.call("permissions.request", { scope: "terminal.control" });
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    const { signal, ...options } = app.dialogs[0]!.options;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(options).toEqual({
+      type: "warning", message: "Allow My Terminal?", buttons: ["Don't allow", "Allow"], defaultId: 0, cancelId: 0, noLink: true,
+      detail: [
+        "Control your terminals", "This app will be able to run any command on your Matrix computer, with your full access.",
+        "You can revoke this later in Settings, under App permissions.",
+      ].join("\n\n"),
+    });
+    app.dialogs[0]!.answer(1);
+    expect(await call).toEqual({ granted: true });
+  });
+
+  it.each<[string, string, unknown[]]>([
+    ["has no match", "term", [{ name: "Trusted Notes", slug: "notes", path: "/files/apps/notes/index.html" }]],
+    ["gives the same short name to another app", "owner/term", [{ name: "Trusted Terminal", slug: "term", path: "/files/apps/term/index.html" }]],
+  ])("names the app by its identity when the catalog %s", async (_name, identity, apps) => {
+    app.gateway.apps = apps;
+    const page = await app.view(7, "term", identity).load();
+    page.generate("go");
+    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe(`Allow ${identity}?`));
+  });
+
+  it("gives the installation back with the grant, and never to the page", async () => {
+    app.gateway.keepGrants = false;
+    const page = await app.view().load();
+    const refused = fieldsOf(page.os.call("permissions.request", { scope: "apps.write" }));
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    app.dialogs[0]!.answer(1);
+    expect(await refused).toEqual({ name: "AppOsError", code: "approval_required", scope: "apps.write" });
+    const stream = fieldsOf(page.terminal.tab.attach(attach, {}));
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(2));
+    app.dialogs[1]!.answer(1);
+    expect(await stream).toEqual({ name: "AppOsError", code: "approval_required", scope: "terminal.control" });
+    expect(app.gateway.paths("/api/app-grants").map(({ body }) => body)).toEqual([
+      { app: "term", scope: "apps.write", installation: app.gateway.installation },
+      { app: "term", scope: "terminal.control", installation: app.gateway.installation },
+    ]);
+    expect(JSON.stringify(electron.crossed)).toContain("approval_required");
+    expect(JSON.stringify(electron.crossed)).not.toContain(app.gateway.installation);
+  });
+
+  it("answers denied when the app was replaced while the dialog was open", async () => {
+    const page = await app.view().load();
+    const call = page.os.call("permissions.request", { scope: "apps.write" });
+    const refused = expect(call).rejects.toMatchObject({ code: "denied" });
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    app.gateway.installation = "c".repeat(64);
+    app.dialogs[0]!.answer(1);
+    await refused;
+    expect(app.gateway.held.size).toBe(0);
+  });
+
+  it("does not ask again after a refusal when the app reloads itself, only in a new view", async () => {
+    const view = app.view();
+    let page = await view.load();
+    const refused = page.os.call("permissions.request", { scope: "apps.write" }).catch((error: { code: string }) => error.code);
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    app.dialogs[0]!.answer(0);
+    expect(await refused).toBe("denied");
+    view.navigate();
+    page = await view.load();
+    await expect(page.os.call("permissions.request", { scope: "apps.write" })).rejects.toMatchObject({ code: "denied" });
+    expect(app.dialogs).toHaveLength(1);
+    page = await app.view(8).load();
+    const asked = fieldsOf(page.os.call("permissions.request", { scope: "apps.write" }));
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(2));
+    app.dialogs[1]!.answer(0);
+    expect(await asked).toMatchObject({ code: "denied" });
+  });
+
+  it("ignores an Allow that comes after the request was cancelled", async () => {
+    const request = new AbortController();
+    const ask = createNativeAppPermissionDialog({
+      getWindow: () => ({ isDestroyed: () => false }) as Electron.BaseWindow,
+      showMessageBox: async () => { request.abort(); return { response: 1 }; },
+    });
+    expect(await ask({ app: "term", name: "Term", scope: "agents.run", signal: request.signal })).toBe(false);
+  });
+
+  it("denies without a window to ask in", async () => {
+    const showMessageBox = vi.fn();
+    const ask = createNativeAppPermissionDialog({ getWindow: () => null, showMessageBox });
+    expect(await ask({ app: "term", name: "Term", scope: "agents.run", signal: new AbortController().signal })).toBe(false);
+    expect(showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
+describe("generate()", () => {
+  it("starts no task until the gateway accepts it, then sends the same text as before", async () => {
+    const page = await app.view().load();
+    expect(page.generate("Read my notes")).toBeUndefined();
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    expect(app.tasks).toEqual([]);
+    app.dialogs[0]!.answer(1);
+    await vi.waitFor(() => expect(app.tasks).toEqual([["term", "Read my notes"]]));
+    expect(app.gateway.paths("/api/app-os/call").map(({ body }) => body)).toEqual(
+      Array.from({ length: 2 }, () => ({ app: "term", operation: "kernel.submit", input: { context: "Read my notes" } })));
+  });
+
+  it.each<[string, () => void]>([
+    ["the owner refuses", () => undefined],
+    ["the gateway refuses the app", () => { app.gateway.onCall = () => appOsFailure("denied"); }],
+    ["the gateway has no such route", () => { app.gateway.onCall = () => new Response(null, { status: 404 }); }],
+    ["the reply does not say accepted", () => { app.gateway.onCall = () => ({ ok: true, result: {} }); }],
+  ])("starts nothing when %s", async (name, arrange) => {
+    arrange();
+    const page = await app.view().load();
+    page.generate("go");
+    if (name === "the owner refuses") {
+      await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+      app.dialogs[0]!.answer(0);
+    }
+    await settle();
+    expect(app.gateway.operations()).toEqual(["kernel.submit"]);
+    expect(app.tasks).toEqual([]);
+  });
+
+  it("takes its prompt away when the page navigates", async () => {
+    const view = app.view();
+    (await view.load()).generate("go");
+    await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
+    view.navigate();
+    app.dialogs[0]!.answer(1);
+    await settle();
+    expect(app.dialogs[0]!.options.signal!.aborted).toBe(true);
+    expect(app.gateway.paths("/api/app-grants")).toEqual([]);
+    expect(app.tasks).toEqual([]);
+  });
+
+  it.each<[string, (view: ReturnType<typeof app.view>) => void]>([
+    ["navigates", (view) => { view.navigate(); }],
+    ["signs out", () => { app.state.generation++; }],
+  ])("starts nothing when the view %s while the gateway decides", async (_name, end) => {
+    let accept!: () => void;
+    app.gateway.onCall = () => new Promise((resolve) => { accept = () => resolve({ ok: true, result: { accepted: true } }); });
+    const view = app.view();
+    (await view.load()).generate("late");
+    await vi.waitFor(() => expect(app.gateway.operations()).toHaveLength(1));
+    end(view);
+    accept();
+    await settle();
+    expect(app.tasks).toEqual([]);
+  });
+});
+
+// App code reaches these routes only through MatrixOS.os, where main names the app and asks the owner.
+describe("gatewayFetch", () => {
+  it.each(APP_OS_HOST_ONLY_PATHS)("refuses %s and its spellings", (target) => {
+    for (const url of pathSpellings(target)) for (const method of ["GET", "POST", "DELETE"]) {
+      const request = { url, init: { method, ...(method === "GET" ? {} : { body: "{}" }) } };
+      expect(NativeAppGatewayRequestSchema.safeParse(request).success, `${method} ${url}`).toBe(false);
+      for (const [identity, slug] of [["term", "term"], ["resource-manager", "resource-manager"], ["app-gallery", "app-gallery"], ["matrix-browser", "browser-lab"]]) {
+        expect(isAllowedNativeAppGatewayRequest(identity!, slug!, request as never), `${identity} ${method} ${url}`).toBe(false);
+      }
+    }
+  });
+});

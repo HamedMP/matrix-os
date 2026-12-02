@@ -9,6 +9,7 @@ import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-b
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
 import { createAppOsHost, readAppOsBinding } from "../../packages/ui/src/app-os/host";
 import { shellAppOsTransport } from "../../shell/src/lib/app-os-approvals";
+import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const GATEWAY = "https://app.matrix-os.test/vm/dev";
@@ -469,17 +470,10 @@ describe("streams", () => {
 
 // App code reaches the gateway only through MatrixOS.os, where the host names the app and asks the owner.
 describe("gatewayFetch", () => {
-  const targets = ["/api/app-os/call", "/api/app-os", "/ws/app-os", "/api/app-grants", "/api/app-grants/term/terminal.control"];
-  const variants = (path: string) => [
-    path, `${path}/`, `${path}?x=1`, `${path}#x`, path.toUpperCase(), path.replace("app-", "App-"), path.replace("app-", "app%2D"),
-    path.replace("/app-", "%2Fapp-"), path.replace("/app-", "//app-"), path.replace("/app-", "/./app-"), path.replace("/app-", "\\app-"),
-    `/${path}`, `/api/bridge/..${path}`, `/api/bridge/../..${path}`, `/api/bridge/%2e%2e/%2e%2e${path}`, `/api/bridge/.%2e/..${path}`,
-    `/api/bridge/proxy/../../..${path}`, `/api/bridge\\..\\..${path}`, `/api/bridge/..\t/..${path}`, `https://app.matrix-os.test${path}`, `//bridge.invalid${path}`, `https://bridge.invalid${path}`, ` ${path}`,
-  ];
   const apps = ["term", "apps/term", "resource-manager", "app-gallery", "app-store"];
 
-  it.each(targets)("refuses %s and its spellings", (target) => {
-    for (const app of apps) for (const url of variants(target)) for (const method of ["GET", "POST", "DELETE"]) {
+  it.each(APP_OS_HOST_ONLY_PATHS)("refuses %s and its spellings", (target) => {
+    for (const app of apps) for (const url of pathSpellings(target)) for (const method of ["GET", "POST", "DELETE"]) {
       expect(isAllowedBridgeFetchUrl(app, url, method), `${app} ${method} ${url}`).toBe(false);
       expect(() => prepareBridgeFetchRequest(app, { url, init: { method, body: "{}" } }), url).toThrow();
     }

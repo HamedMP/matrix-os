@@ -96,6 +96,7 @@ import { safeExternalHttpUrl, safeChatgptAuthorizationUrl } from "./external-url
 import { desktopDevHostResolverRules, resolveDesktopRendererUrl } from "./renderer-url";
 import { EVENT_CHANNELS, type EventChannel, type EventPayload } from "../shared/ipc-contract";
 import { createNativeAppOpenResolver } from "./embeds/native-app-open";
+import { createNativeAppOs, createNativeAppPermissionDialog } from "./embeds/native-app-os";
 import { installBrowserProductSessionCookie } from "./embeds/browser-product-session";
 import { createNativeAppChatNavigationBroker, registerNativeAppChatCompletionIpc } from "./embeds/native-app-chat-navigation";
 import { configureDesktopIdentity } from "./desktop-identity";
@@ -510,9 +511,16 @@ if (!gotLock) {
       const nativeAppQuery = createNativeAppQueryRequester({
         getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
       });
+      const resolveNativeApp = createNativeAppOpenResolver({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken() });
       const nativeAppBridge = new NativeAppBridge({
         getSenderLifecycle: (senderId) => webContents.fromId(senderId) ?? undefined,
-        resolveApp: createNativeAppOpenResolver({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken() }),
+        resolveApp: resolveNativeApp,
+        appOs: createNativeAppOs({
+          getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), resolveApp: resolveNativeApp,
+          ask: createNativeAppPermissionDialog({
+            getWindow: () => mainWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options),
+          }),
+        }),
         openApp: (app) => {
           const status = auth.getStatus();
           if (!status.signedIn || !mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
