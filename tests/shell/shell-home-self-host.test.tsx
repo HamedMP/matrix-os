@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clerk = vi.hoisted(() => ({
@@ -42,6 +42,7 @@ vi.mock("@/components/mobile/MobileShell", () => ({ MobileShell: () => null }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("@/components/ApprovalDialog", () => ({ ApprovalDialog: () => null }));
 
+import * as NotificationContracts from "../../packages/contracts/src/notifications.js";
 import { ShellHome } from "@/components/ShellHome";
 
 describe("ShellHome self-host mode", () => {
@@ -120,4 +121,158 @@ describe("ShellHome self-host mode", () => {
     expect(nextViewer).toContain(encodeURIComponent("/vm/alice/~runtime/review"));
   });
 
+});
+
+describe("notification client at the authenticated shell root", () => {
+  class BrowserSocket extends EventTarget {
+    static instances: BrowserSocket[] = [];
+    static OPEN = 1;
+    readyState = BrowserSocket.OPEN;
+    send = vi.fn();
+    close = vi.fn();
+
+    constructor(readonly url: string) {
+      super();
+      BrowserSocket.instances.push(this);
+    }
+
+    receive(frame: unknown) {
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+    }
+  }
+
+  beforeEach(() => {
+    BrowserSocket.instances = [];
+    clerk.useAuth.mockImplementation(() => ({ userId: "user_1", sessionId: "sess_1" }));
+    window.history.replaceState({}, "", "/vm/alice?runtime=review");
+    vi.stubGlobal("WebSocket", BrowserSocket);
+    vi.stubGlobal("Notification", { permission: "denied", requestPermission: vi.fn() });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/api/auth/ws-token")) {
+        return Response.json({ token: "scoped-token", expiresAt: Date.now() + 60_000 });
+      }
+      if (url.endsWith("/api/system/info")) {
+        return Response.json({ runtime: { handle: "alice", runtimeSlot: "review" }, version: "1.0.0" });
+      }
+      if (url.endsWith("/api/notifications/preferences")) return new Response(null, { status: 404 });
+      throw new Error("Unexpected request");
+    }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("uses the current computer's socket and answers only when a denied browser can display the card", async () => {
+    document.title = "Matrix OS";
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const shell = render(<ShellHome />);
+    await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+    const socket = BrowserSocket.instances[0]!;
+    expect(socket.url).toContain("/vm/alice/~runtime/review/ws/notifications?token=scoped-token");
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+      socket.receive({ type: "ready" });
+    });
+    const parsedFrames = () => socket.send.mock.calls.map(([value]) => NotificationContracts.NotificationClientFrameSchema.parse(JSON.parse(value)));
+    expect(parsedFrames()).toContainEqual(expect.objectContaining({ type: "hello", surface: "web", permission: "denied" }));
+    expect(parsedFrames()).toContainEqual(expect.objectContaining({ type: "presence", focused: true, visible: true }));
+    const first = {
+      id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "approval", title: "Approval needed",
+      body: "An agent needs your approval.", target: { type: "chat", chatId: "chat_example" }, urgency: "high",
+    };
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => socket.receive({ type: "show", notification: first }));
+    await screen.findByText("Approval needed");
+    expect(parsedFrames()).toContainEqual({ type: "ack", id: first.id, outcome: "displayed" });
+    act(() => socket.receive({ type: "badge", count: 2 }));
+    expect(document.title).toBe("(2) Matrix OS");
+    act(() => socket.receive({ type: "resolve", ids: [first.id] }));
+    expect(screen.queryByText("Approval needed")).toBeNull();
+
+    focus.mockReturnValue(false);
+    const hidden = { ...first, id: "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f" };
+    act(() => socket.receive({ type: "show", notification: hidden }));
+    await waitFor(() => expect(parsedFrames()).toContainEqual({ type: "ack", id: hidden.id, outcome: "unavailable" }));
+    expect(screen.queryByText("Approval needed")).toBeNull();
+    shell.unmount();
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(document.title).toBe("Matrix OS");
+  });
+
+
+  it("uses the updated OS worker and closes its exact tagged banner after resolve", async () => {
+    const close = vi.fn();
+    const showNotification = vi.fn(async () => {});
+    const getNotifications = vi.fn(async () => [{ close }]);
+    const getRegistration = vi.fn(async () => ({
+      active: { postMessage: (check: string, [port]: MessagePort[]) => {
+        port.postMessage(check === "matrix:notification-click-v1");
+        port.close();
+      } },
+      showNotification, getNotifications,
+    }));
+    const previous = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration } });
+    vi.stubGlobal("Notification", { permission: "granted" });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      render(<ShellHome />);
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      const socket = BrowserSocket.instances[0]!;
+      const notification = {
+        id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "approval", title: "Native browser alert",
+        body: "An agent needs your approval.", target: { type: "chat", chatId: "chat_example" }, urgency: "high",
+      };
+      act(() => {
+        socket.dispatchEvent(new Event("open"));
+        socket.receive({ type: "ready" });
+        socket.receive({ type: "show", notification });
+      });
+      const frames = () => socket.send.mock.calls.map(([value]) => NotificationContracts.NotificationClientFrameSchema.parse(JSON.parse(value)));
+      await waitFor(() => expect(frames()).toContainEqual({ type: "ack", id: notification.id, outcome: "displayed" }));
+      expect(showNotification).toHaveBeenCalledWith(notification.title, {
+        body: notification.body, tag: notification.id,
+        data: { id: notification.id, target: notification.target, handle: "alice", runtimeSlot: "review" },
+      });
+      expect(screen.queryByText(notification.title)).toBeNull();
+      act(() => socket.receive({ type: "resolve", ids: [notification.id] }));
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(getNotifications).toHaveBeenCalledWith({ tag: notification.id });
+    } finally {
+      if (previous) Object.defineProperty(navigator, "serviceWorker", previous);
+      else Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  it("closes old authority and never opens a stale credential after sign-out", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const shell = render(<ShellHome />);
+    await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+    const socket = BrowserSocket.instances[0]!;
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+      socket.receive({ type: "ready" });
+      socket.receive({ type: "badge", count: 7 });
+    });
+    clerk.useAuth.mockImplementation(() => ({ userId: null, sessionId: null }));
+    shell.rerender(<ShellHome />);
+    expect(socket.close).toHaveBeenCalledOnce();
+    act(() => socket.receive({ type: "badge", count: 99 }));
+    expect(document.title).not.toContain("(99)");
+  });
+
+  it("skips the hosted Electron shell and shared routes", () => {
+    window.history.replaceState({}, "", "/vm/alice?embed=electron");
+    const shell = render(<ShellHome />);
+    expect(fetch).not.toHaveBeenCalled();
+    shell.unmount();
+    window.history.replaceState({}, "", "/shared/terminal/scope_1");
+    render(<ShellHome initialCollaborationView={{ kind: "terminal", scopeId: "scope_1" }} />);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(BrowserSocket.instances).toHaveLength(0);
+  });
 });

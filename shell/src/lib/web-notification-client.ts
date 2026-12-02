@@ -1,0 +1,398 @@
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  MAX_NOTIFICATION_FRAME_BYTES,
+  MatrixComputerHandleSchema,
+  MatrixComputerRuntimeSlotSchema,
+  isNotificationAttended,
+  NOTIFICATION_HEARTBEAT_MS,
+  NotificationPreferencesSchema,
+  NotificationServerFrameSchema,
+  type NotificationClientFrame,
+  type NotificationView,
+  type NotificationPreferences,
+} from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
+
+export type NotificationChatView = { chatId: string; runActive: boolean } | null;
+export type BrowserNotificationScope = { handle: string | null; runtimeSlot: string | null };
+
+const SystemInfoSchema = z.object({
+  version: z.string().max(40),
+  runtime: z.object({ handle: MatrixComputerHandleSchema.nullable(), runtimeSlot: MatrixComputerRuntimeSlotSchema }),
+});
+
+const DEVICE_STORAGE = "matrix:notifications-device";
+const INPUT_THROTTLE_MS = 5_000;
+const MIN_PRESENCE_INTERVAL_MS = 125;
+const PREFERENCES_REFRESH_MS = 60_000;
+const OPEN_TIMEOUT_MS = 5_000;
+const MAX_RECONNECT_MS = 60_000;
+const MAX_DISPLAYS = 50;
+const MAX_IDLE_MS = 86_400_000;
+
+function currentPermission(): NotificationPermission {
+  return typeof Notification === "undefined" ? "default" : Notification.permission;
+}
+
+function readDeviceId(replaced = false): string {
+  const fresh = typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+  try {
+    const saved = sessionStorage.getItem(DEVICE_STORAGE);
+    if (!replaced && saved && /^[A-Za-z0-9_-]{16,64}$/.test(saved)) return saved;
+    sessionStorage.setItem(DEVICE_STORAGE, fresh);
+  } catch (error) {
+    console.warn("[notifications] browser device storage unavailable:", (error as Error).name);
+  }
+  return fresh;
+}
+
+async function safeClose(registration: ServiceWorkerRegistration, id: string): Promise<void> {
+  try {
+    const notifications = await registration.getNotifications({ tag: id });
+    for (const notification of notifications) notification.close();
+  } catch (error) {
+    console.warn("[notifications] browser banner cleanup failed:", (error as Error).name);
+  }
+}
+
+async function supportsNotificationClicks(worker: ServiceWorker): Promise<boolean> {
+  const channel = new MessageChannel();
+  let timer: number | undefined;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      timer = window.setTimeout(() => resolve(false), 350);
+      channel.port1.onmessage = event => resolve(event.data === true);
+      worker.postMessage("matrix:notification-click-v1", [channel.port2]);
+    });
+  } catch (error) {
+    console.warn("[notifications] worker capability check failed:", (error as Error).name);
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+    channel.port1.close();
+  }
+}
+
+function isFocusedAndVisible(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+type Display = { registration?: ServiceWorkerRegistration; outcome?: "inline" | "displayed" | "unavailable"; deadline?: number };
+type ClientOptions = {
+  gatewayUrl: string;
+  showCard: (notification: NotificationView, askPermission: boolean) => void;
+  removeCard: (id: string) => void;
+  updateBadge: (count: number) => void;
+  canOpen: (target: NotificationView["target"], signal: AbortSignal) => Promise<boolean>;
+};
+
+export function startWebNotificationClient(options: ClientOptions) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let deviceId = readDeviceId();
+  const displays = new Map<string, Display>();
+  let socket: WebSocket | null = null;
+  let ready = false;
+  let paused = false;
+  let connectionGeneration = 0;
+  let reconnectDelay = 1_000;
+  let reconnectTimer: number | undefined;
+  let handshakeTimer: number | undefined;
+  let presenceTimer: number | undefined;
+  let lastPresence = -Infinity;
+  let lastInput = isFocusedAndVisible() ? performance.now() : -Infinity;
+  let view: NotificationChatView = null;
+  let awayAfterSeconds: NotificationPreferences["phone"]["awayAfterSeconds"] = DEFAULT_NOTIFICATION_PREFERENCES.phone.awayAfterSeconds;
+  let permission = currentPermission();
+  let appVersion = "";
+  let scope: BrowserNotificationScope | null = null;
+
+  function send(frame: NotificationClientFrame): void {
+    if (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(frame));
+    }
+  }
+
+  function sendPresence(): void {
+    if (!ready) return;
+    if (currentPermission() !== permission) {
+      permission = currentPermission();
+      disconnect(false);
+      void connect();
+      return;
+    }
+    const now = performance.now();
+    const idleMs = Math.min(MAX_IDLE_MS, Math.max(0, Math.floor(now - lastInput)));
+    const visible = document.visibilityState === "visible";
+    const focused = document.hasFocus();
+    const runActiveInView = view?.runActive ?? false;
+    send({
+      type: "presence",
+      idleMs, visible, focused, runActiveInView, viewingChatId: view?.chatId ?? null,
+      attended: isNotificationAttended({ idleMs, awayAfterSeconds, visible, focused, runActiveInView }),
+    });
+    lastPresence = now;
+  }
+
+  function schedulePresence(): void {
+    if (!ready || presenceTimer !== undefined) return;
+    const wait = MIN_PRESENCE_INTERVAL_MS - (performance.now() - lastPresence);
+    if (wait <= 0) {
+      sendPresence();
+      return;
+    }
+    presenceTimer = window.setTimeout(() => {
+      presenceTimer = undefined;
+      sendPresence();
+    }, wait);
+  }
+
+  function onInput(): void {
+    const now = performance.now();
+    if (now - lastInput < INPUT_THROTTLE_MS) return;
+    lastInput = now;
+    schedulePresence();
+  }
+
+  function removeDisplay(id: string): void {
+    const display = displays.get(id);
+    displays.delete(id);
+    window.clearTimeout(display?.deadline);
+    options.removeCard(id);
+    if (display?.registration) void safeClose(display.registration, id);
+  }
+
+  async function show(notification: NotificationView, connection: WebSocket): Promise<void> {
+    const { id, target } = notification;
+    const prior = displays.get(id);
+    if (prior) {
+      if (prior.outcome) send({ type: "ack", id, outcome: prior.outcome });
+      return;
+    }
+    if (displays.size >= MAX_DISPLAYS) {
+      const oldest = displays.keys().next().value;
+      if (oldest) removeDisplay(oldest);
+    }
+    const display: Display = {};
+    displays.set(id, display);
+    const isCurrent = () => !signal.aborted && socket === connection && ready
+      && displays.get(id) === display && display.outcome === undefined;
+
+    const ack = (outcome: NonNullable<Display["outcome"]>) => {
+      if (!isCurrent()) return;
+      display.outcome = outcome;
+      send({ type: "ack", id, outcome });
+    };
+    if (target.type === "chat" && target.chatId === view?.chatId && isFocusedAndVisible()) {
+      ack("inline");
+      return;
+    }
+    if (!scope) {
+      ack("unavailable");
+      return;
+    }
+    display.deadline = window.setTimeout(() => ack("unavailable"), 4_500);
+    try {
+      if (target.type === "thread" && !(await options.canOpen(target, signal))) {
+        ack("unavailable");
+        return;
+      }
+      if (permission === "granted" && navigator.serviceWorker && isCurrent()) {
+        try {
+          const registration = await navigator.serviceWorker.getRegistration();
+          if (registration?.active && await supportsNotificationClicks(registration.active) && isCurrent()) {
+            await registration.showNotification(notification.title, {
+              body: notification.body,
+              tag: id,
+              data: { id, target, ...scope },
+            });
+            if (!isCurrent()) {
+              await safeClose(registration, id);
+              return;
+            }
+            display.registration = registration;
+            ack("displayed");
+            return;
+          }
+        } catch (error) {
+          console.warn("[notifications] browser banner unavailable:", (error as Error).name);
+        }
+      }
+      if (!isCurrent()) return;
+      if (isFocusedAndVisible()) {
+        options.showCard(notification, typeof Notification !== "undefined"
+          && permission === "default" && Boolean(navigator.serviceWorker));
+        ack("displayed");
+      } else {
+        ack("unavailable");
+      }
+    } finally {
+      window.clearTimeout(display.deadline);
+    }
+  }
+
+  async function refreshPreferences(): Promise<void> {
+    try {
+      const response = await fetch(options.gatewayUrl + "/api/notifications/preferences", {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]),
+      });
+      if (!response.ok) return;
+      const parsed = NotificationPreferencesSchema.safeParse(await response.json());
+      if (!signal.aborted && parsed.success) {
+        awayAfterSeconds = parsed.data.phone.awayAfterSeconds;
+        schedulePresence();
+      }
+    } catch (error) {
+      if (!signal.aborted) console.warn("[notifications] could not refresh preferences:", (error as Error).name);
+    }
+  }
+
+  async function loadRuntime(): Promise<void> {
+    try {
+      const response = await fetch(options.gatewayUrl + "/api/system/info", {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]),
+      });
+      if (!response.ok) return;
+      const parsed = SystemInfoSchema.safeParse(await response.json());
+      if (!parsed.success || signal.aborted) return;
+      const { handle, runtimeSlot } = parsed.data.runtime;
+      const hosted = new URL(options.gatewayUrl).pathname.startsWith("/vm/")
+        || location.hostname === "app.matrix-os.com" || location.hostname === "app.localhost";
+      if (hosted && !handle) return;
+      appVersion = parsed.data.version;
+      scope = hosted ? { handle, runtimeSlot } : { handle: null, runtimeSlot: null };
+    } catch (error) {
+      if (!signal.aborted) console.warn("[notifications] could not verify the browser runtime:", (error as Error).name);
+    }
+  }
+
+  function disconnect(clearDisplayed = true) {
+    connectionGeneration++;
+    const current = socket;
+    socket = null;
+    ready = false;
+    window.clearTimeout(handshakeTimer);
+    window.clearTimeout(presenceTimer);
+    presenceTimer = undefined;
+    current?.close();
+    for (const [id, display] of displays) {
+      if (clearDisplayed || !display.outcome) removeDisplay(id);
+    }
+    if (clearDisplayed) options.updateBadge(0);
+  }
+
+  function retry(): void {
+    if (signal.aborted || paused || reconnectTimer !== undefined) return;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = undefined;
+      void connect();
+    }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_MS);
+  }
+
+  async function connect(): Promise<void> {
+    const generation = ++connectionGeneration;
+    const isCurrent = () => !signal.aborted && !paused && connectionGeneration === generation;
+    try {
+      if (!scope) await loadRuntime();
+      if (!isCurrent()) return;
+      const url = await buildAuthenticatedWebSocketUrl("/ws/notifications", undefined, {
+        requireToken: true, gatewayUrl: options.gatewayUrl, signal,
+      });
+      if (!isCurrent()) return;
+      const connection = new WebSocket(url);
+      socket = connection;
+      handshakeTimer = window.setTimeout(() => {
+        if (socket !== connection) return;
+        disconnect();
+        retry();
+      }, OPEN_TIMEOUT_MS);
+      connection.addEventListener("open", () => {
+        if (socket !== connection) return;
+        permission = currentPermission();
+        send({ type: "hello", surface: "web", deviceId, appVersion, permission });
+      });
+      connection.addEventListener("close", (event) => {
+        if (socket !== connection) return;
+        disconnect();
+        if (event.code === 4009) deviceId = readDeviceId(true);
+        retry();
+      });
+      connection.addEventListener("message", (event) => {
+        if (socket !== connection || typeof event.data !== "string" || event.data.length > MAX_NOTIFICATION_FRAME_BYTES) return;
+        let payload: unknown;
+        try {
+          payload = JSON.parse(event.data);
+        } catch (error) {
+          console.warn("[notifications] invalid browser socket frame:", (error as Error).name);
+          return;
+        }
+        const parsed = NotificationServerFrameSchema.safeParse(payload);
+        if (!parsed.success) return;
+        const frame = parsed.data;
+        if (frame.type === "ready") {
+          window.clearTimeout(handshakeTimer);
+          reconnectDelay = 1_000;
+          ready = true;
+          sendPresence();
+          return;
+        }
+        if (!ready) return;
+        if (frame.type === "show") void show(frame.notification, connection);
+        if (frame.type === "resolve") for (const id of frame.ids) removeDisplay(id);
+        if (frame.type === "badge") options.updateBadge(frame.count);
+      });
+    } catch (error) {
+      if (isCurrent()) {
+        console.warn("[notifications] browser connection unavailable:", (error as Error).name);
+        retry();
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", schedulePresence, { signal });
+  window.addEventListener("pagehide", () => {
+    paused = true;
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    disconnect();
+  }, { signal });
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    paused = false;
+    if (!socket) retry();
+  }, { signal });
+  window.addEventListener("focus", () => {
+    if (lastInput === -Infinity) lastInput = performance.now();
+    schedulePresence();
+  }, { signal });
+  window.addEventListener("blur", schedulePresence, { signal });
+  window.addEventListener("pointerdown", onInput, { passive: true, signal });
+  window.addEventListener("keydown", onInput, { signal });
+  const heartbeat = window.setInterval(schedulePresence, NOTIFICATION_HEARTBEAT_MS);
+  const preferenceTimer = window.setInterval(() => { if (ready) void refreshPreferences(); }, PREFERENCES_REFRESH_MS);
+  void refreshPreferences();
+  void connect();
+
+  return {
+    scope: () => scope,
+    dismiss: options.removeCard,
+    refreshPermission: schedulePresence,
+    setView(next: NotificationChatView) {
+      if (view?.chatId === next?.chatId && view?.runActive === next?.runActive) return;
+      view = next;
+      schedulePresence();
+    },
+    stop() {
+      lifetime.abort();
+      window.clearTimeout(reconnectTimer);
+      window.clearInterval(heartbeat);
+      window.clearInterval(preferenceTimer);
+      disconnect();
+
+    },
+  };
+}

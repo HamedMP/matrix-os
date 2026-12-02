@@ -73,6 +73,7 @@ import { getMessageSuggestions } from "@/components/ai-elements/suggestions-util
 import { ToolCallGroup } from "@/components/ToolCallGroup";
 import { Button } from "@/components/ui/button";
 import { ShellNotificationCard } from "@/components/ShellNotificationCard";
+import { useNotificationChatPresence } from "@/components/notifications/NotificationChatPresence";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -414,8 +415,10 @@ function ChatAppContent({
     active: active && !mobile,
     projectName: id => webProjects.projects.find(project => project.id === id || project.slug === id)?.name,
   });
+  const watchingChat = active && !agentsNavigation?.opened && (mobile || !archivesOpen);
   useChatReadState({ chatId: sessionId, state: readState, throughSeq: displayedThroughSeq,
-    active: active && !agentsNavigation?.opened && (mobile || !archivesOpen), onRead: onUpdateReadState });
+    active: watchingChat, onRead: onUpdateReadState });
+  useNotificationChatPresence(sessionId, watchingChat && visible, Boolean(activeRunId));
   const [renamedTitles, setRenamedTitles] = useState<ProjectTitleOverrides>({});
   const rememberRenamedTitle = (chatId: string, title: string, titleVersion: number) => setRenamedTitles(current =>
     Object.fromEntries([...Object.entries(current).filter(([id]) => id !== chatId), [chatId, { title, titleVersion }]].slice(-100)));
