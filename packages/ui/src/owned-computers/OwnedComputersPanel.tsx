@@ -6,7 +6,7 @@ import { Input } from "../Input";
 import { Dialog } from "../Dialog";
 import { DialogFooter } from "../DialogFooter";
 import { DialogTitle } from "../DialogTitle";
-import { InstallCommand, OwnedStatusDot, OwnedSwitch } from "./owned-computer-controls";
+import { InstallCommand, OwnedStatusDot } from "./owned-computer-controls";
 import {
   OWNED_COMPUTERS_FAILURE_COPY,
   createOwnedComputersClient,
@@ -344,26 +344,7 @@ function OwnedComputerRow({
           </div>
         ) : null}
       </div>
-      <div className="flex flex-col gap-2 text-xs">
-        <label className="flex items-center justify-between gap-3">
-          <span>Automatic security updates</span>
-          <OwnedSwitch
-            label={`Automatic security updates for ${computer.name}`}
-            checked={computer.autoSecurityUpdates}
-            disabled={busy}
-            onCheckedChange={(checked) => { void onUpdate(computer, { autoSecurityUpdates: checked }, "update"); }}
-          />
-        </label>
-        <label className="flex items-center justify-between gap-3">
-          <span>Back up to Matrix (1 GB)</span>
-          <OwnedSwitch
-            label={`Back up ${computer.name} to Matrix`}
-            checked={computer.backupsEnabled}
-            disabled={busy}
-            onCheckedChange={(checked) => { void onUpdate(computer, { backupsEnabled: checked }, "update"); }}
-          />
-        </label>
-      </div>
+      <p className="text-xs opacity-70">To update this computer, run the install command on it again.</p>
       {failure ? <p role="alert" className="text-xs">{failure}</p> : null}
     </li>
   );
