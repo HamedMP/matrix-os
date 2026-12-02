@@ -225,7 +225,8 @@ stored.
 
 The host also notes the installation before it loads an app document, and sends
 it with every call and socket. The gateway refuses a different one with
-`conflict`, on calls, on opening a socket and while a stream is open, so a window
+`conflict`, on calls, on opening a stream and as the close reason of one already
+open, so a window
 of a replaced app cannot use its successor's approvals.
 
 A grant belongs to one installed app. A different app that later reuses the slug

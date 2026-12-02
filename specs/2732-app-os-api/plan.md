@@ -186,8 +186,8 @@ export function splitSnapshot(frame: SnapshotFrame, maxBytes: number): AppOsChun
 
 **Produces:**
 ```ts
-export function createApprovalQueue(deps: { ask(r: { app: string; name: string; scope: AppOsScope; signal: AbortSignal }): Promise<boolean>; grant(r: AppOsGrantRequest): Promise<void>; timeoutMs: number }):
-  { request(documentId: string, app: string, name: string, scope: AppOsScope): Promise<"granted" | "denied">; disposeDocument(id: string): void };
+export function createApprovalQueue(deps: { ask(r: { app: string; name: string; scope: AppOsScope; installation: string; signal: AbortSignal }): Promise<boolean>; grant(r: AppOsGrantRequest): Promise<void>; timeoutMs: number }):
+  { request(documentId: string, app: string, name: string, scope: AppOsScope, installation: string): Promise<"granted" | "denied">; disposeDocument(id: string): void };
 export function createAppOsHost(options: { app: string; documentId: string; gatewayUrl: string; approvals: ApprovalQueue; getWsToken(): Promise<string | null> }): AppOsTransport & { dispose(): void };
 ```
 

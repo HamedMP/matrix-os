@@ -246,7 +246,7 @@ describe("App OS protocol", () => {
     for (const frame of [
       { type: "ready" }, { type: "opened", id: "s1" }, { type: "event", id: "s1", event: { type: "x" } },
       { type: "chunk", id: "s1", seq: 0, index: 0, total: 2, data: "{" },
-      { type: "closed", id: "s1", reason: "overflow" },
+      { type: "closed", id: "s1", reason: "overflow" }, { type: "closed", id: "s1", reason: "conflict" },
       { type: "error", id: "s1", error: appOsFailure("busy").error }, { type: "pong" },
     ]) expect(AppOsServerFrameSchema.safeParse(frame).success, frame.type).toBe(true);
     expect(AppOsServerFrameSchema.safeParse({ type: "closed", id: "s1", reason: "ECONNREFUSED 10.0.0.1" }).success).toBe(false);
@@ -488,7 +488,8 @@ describe.each([
   it("refuses names the wire would refuse before using the transport", async () => {
     const { matrix, transport } = await setup();
     const os = matrix.os as unknown as { call(name: string): Promise<unknown>; subscribe(name: string, input: object): Promise<unknown> };
-    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n"]) {
+    // `os.describe` is the host's own call: its reply names the installation.
+    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n", "os.describe", "os.anything"]) {
       expect(await failure(() => os.call(name)), name.slice(0, 20)).toEqual(fails("invalid_request"));
       expect(await failure(() => os.subscribe(name, {})), name.slice(0, 20)).toEqual(fails("invalid_request"));
     }
@@ -497,7 +498,7 @@ describe.each([
   });
 
   it("gives an app only known close reasons", async () => {
-    for (const [reason, seen] of [["overflow", "overflow"], ["ECONNRESET 10.0.0.1", "unavailable"], ["toString", "unavailable"]] as const) {
+    for (const [reason, seen] of [["conflict", "conflict"], ["overflow", "overflow"], ["ECONNRESET 10.0.0.1", "unavailable"], ["toString", "unavailable"]] as const) {
       const { matrix, state } = await setup();
       const onClose = vi.fn();
       await matrix.terminal.events({}, { onClose });
@@ -571,6 +572,25 @@ describe.each([
     const tab = await matrix.terminal.tab.attach(attach, { onClose: () => { order.push("app"); tab.close(); } });
     tab.close();
     expect(order).toEqual(["transport", "app"]);
+  });
+
+  it("handles a transport whose send or close rejects later", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const { matrix, state } = await setup();
+      state.send.mockImplementation(async () => { throw new Error("pipe /run/x is gone"); });
+      state.close.mockImplementation(async () => { throw new Error("pipe /run/x is gone"); });
+      const onClose = vi.fn();
+      const tab = await matrix.terminal.tab.attach(attach, { onClose });
+      tab.send({ type: "input", data: "x" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(onClose.mock.calls).toEqual([["unavailable"]]);
+      expect(state.close).toHaveBeenCalledTimes(1);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("/run/x");
+    } finally { process.off("unhandledRejection", unhandled); warn.mockRestore(); }
   });
 
   it("does not show an app why closing a stream failed", async () => {
