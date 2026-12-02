@@ -378,16 +378,25 @@ export type AiModelDescriptorView = z.infer<typeof AiModelDescriptorViewSchema>;
 export type AiProviderSnapshotV3 = z.infer<typeof AiProviderSnapshotV3Schema>;
 
 export const MATRIX_BEDROCK_SOURCE_ID = "matrix_bedrock";
+export const MATRIX_BEDROCK_DISCLOSURE_KEY = "matrix-aws-bedrock";
 
 /** Platform routing for an exact Matrix model on the OpenAI-compatible Bedrock relay. */
 export function isEffectiveBedrockModel(
-  snapshot: Pick<AiProviderSnapshotV3, "upstreamPreference"> | undefined,
+  snapshot: (Pick<AiProviderSnapshotV3, "upstreamPreference"> & {
+    accessSources?: readonly Pick<AiAccessSourceView, "id" | "eligibleModelIds">[];
+    models?: readonly Pick<AiModelDescriptorView, "id" | "dataPolicies">[];
+  }) | undefined,
   accessSourceId: string,
   modelId: string,
 ): boolean {
   if (accessSourceId !== "matrix_included" && accessSourceId !== MATRIX_BEDROCK_SOURCE_ID) return false;
-  if (snapshot?.upstreamPreference?.effectiveUpstream !== "aws_bedrock") return false;
   const leafModelId = modelId.replace(/^anthropic\//, "");
+  if (accessSourceId === MATRIX_BEDROCK_SOURCE_ID && snapshot?.accessSources?.some(source =>
+    source.id === MATRIX_BEDROCK_SOURCE_ID && source.eligibleModelIds.includes(leafModelId))) return true;
+  if (snapshot?.models?.find(model => model.id === leafModelId)?.dataPolicies?.some(policy =>
+    policy.accessSourceId === accessSourceId && policy.route === "matrix_relay"
+      && policy.disclosureKey === MATRIX_BEDROCK_DISCLOSURE_KEY)) return true;
+  if (snapshot?.upstreamPreference?.effectiveUpstream !== "aws_bedrock") return false;
   return (snapshot.upstreamPreference.effectiveBedrockModelIds ?? [])
     .some((candidate) => candidate.replace(/^anthropic\//, "") === leafModelId);
 }

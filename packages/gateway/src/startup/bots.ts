@@ -1,4 +1,7 @@
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
+import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
+import { CLAUDE_GMAIL_HARNESS_ID } from '../chat/claude-gmail-route.js';
+import { claudeTranscriptCopy } from '../google-data/provenance/harness-transcript-copies.js';
 import { createRoutineOriginStartup, type RoutineOriginStartup } from "./routine-origin.js";
 import { createRoutineCliRuntime, type RoutineCliRuntime } from "../bots/routine-cli-runtime.js";
 import { createRoutineCliDestinationService } from "../bots/routine-cli-destination-service.js";
@@ -179,6 +182,8 @@ export interface BotServices extends RoutineOriginStartup {
 }
 
 export async function startBots(options: {
+  /** Native Gmail from chat harnesses: bound to this owner's Google broker runtime. */
+  gmailChat?: import('../google-data/runtime/chat-gmail-runtime.js').GmailChatRuntime;
   routineCliTransport?: { binPath: string; endpoint: string };
   routineActionPlatform?: { platformUrl: string; token: string; handle: string; machineId: string; runtimeSlot: string };
   /** This owner host transfers runtime lifecycle ownership; it retains its database pool. */
@@ -405,10 +410,26 @@ export async function startBots(options: {
     ...(qualifiedCredentials ? { qualifiedCredentials } : {}),
     ...(options.googleCopies ? { admitContext: createGoogleContextAdmission({ registry, repository: options.repository, adapter: options.googleCopies.context }) } : {}),
     ...(options.matrixOpenAi ? { openaiCredentials: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { credentials: options.matrixAnthropic } : {}),
-    ...(options.integrations ? { transport: options.integrations } : {}) });
+    ...(options.integrations ? { transport: options.integrations } : {}),
+    ...(options.gmailChat ? { chatRoutes: options.gmailChat.routes } : {}) });
   startupCleanup.push(() => googleData.close());
+  const transcriptSessions = createHarnessTranscriptSessions(options.repository.kysely);
+  if (pilot.enabled && options.googleCopies) await transcriptSessions.migrate();
+  options.gmailChat?.bind({ prepareCollection: googleData.prepareChatCollection, disclosures: googleData.disclosures,
+    processingEnabled: ownerId => pilot.enabled && pilot.ownerId === ownerId,
+    // Only the pilot copy lifecycle purges harness transcripts; elsewhere external harness routes stay ineligible.
+    transcriptCoverage: new Set<string>(pilot.enabled && options.googleCopies ? [CLAUDE_GMAIL_HARNESS_ID] : []),
+    async recordTranscript(input) {
+      if (!pilot.enabled || !options.googleCopies || input.harnessId !== CLAUDE_GMAIL_HARNESS_ID) throw new Error('Transcript retention unavailable');
+      await options.googleCopies.provenance.record(claudeTranscriptCopy(input));
+    },
+    async recordSession(input) {
+      if (!pilot.enabled || !options.googleCopies) throw new Error('Transcript retention unavailable');
+      await transcriptSessions.record(input);
+    } });
+  startupCleanup.push(() => options.gmailChat?.close());
   const copyLifecycle = pilot.enabled ? await createGooglePilotCopyLifecycle({ database: options.repository.kysely,
-    ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry,
+    ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry, homePath: options.homePath,
     fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;
   startupDrain.push(async () => { await copyLifecycle?.close(); });
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,

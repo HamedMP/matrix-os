@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import * as Notifications from "expo-notifications";
 import { useGlobalSearchParams, useNavigationContainerRef, useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,6 +20,9 @@ import {
   type NotificationDestination,
   type NotificationScreen,
 } from "@/lib/push";
+import { recordNotificationOpened } from "@/lib/notifications/requests";
+import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
+import { parseNotificationAlert } from "@/lib/notifications/wire";
 import { useActiveGateway, type GatewaySession } from "@/lib/queries/use-active-gateway";
 import {
   chatExists,
@@ -57,12 +60,12 @@ function warn(scope: string, err: unknown) {
  * has no such chat counts against it: when it cannot be asked, the chat opens
  * and its screen reports the failed connection.
  */
-async function isChatOnComputer(session: GatewaySession, chatId: string): Promise<boolean> {
+async function isChatOnComputer(session: GatewaySession, chatId: string): Promise<boolean | null> {
   try {
     return await chatExists(session.getToken ?? session.token, session.gatewayUrl, chatId, CHAT_TAP_LOOKUP_TIMEOUT_MS);
   } catch (err: unknown) {
     warn("Notification chat lookup failed", err);
-    return true;
+    return null;
   }
 }
 
@@ -86,20 +89,23 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   const { activeChatId, selectChat } = useCanonicalChatSession();
   const { computer, session: gatewaySession, userId, isComputerPending } = useActiveGateway();
   const handle = computer?.handle ?? null;
+  const runtimeSlot = computer?.runtimeSlot;
 
   const screen = useMemo<NotificationScreen | null>(() => {
-    if (activeChatId && isChatOnScreen(segments)) return { kind: "chat", handle, chatId: activeChatId };
+    if (activeChatId && isChatOnScreen(segments)) return { kind: "chat", handle, runtimeSlot, chatId: activeChatId };
     const session = [sessionParam].flat()[0];
-    if (segments[0] === "terminal-session" && session) return { kind: "terminal", handle, session };
+    if (segments[0] === "terminal-session" && session) return { kind: "terminal", handle, runtimeSlot, session };
     return null;
-  }, [activeChatId, segments, sessionParam, handle]);
+  }, [activeChatId, segments, sessionParam, handle, runtimeSlot]);
 
   const screenRef = useRef(screen);
+  const runtimeRef = useRef({ handle, runtimeSlot });
   const gatewaySessionRef = useRef(gatewaySession);
   // Read after a lookup, by when another chat may have been chosen.
   const activeChatIdRef = useRef(activeChatId);
   useEffect(() => {
     screenRef.current = screen;
+    runtimeRef.current = { handle, runtimeSlot };
     gatewaySessionRef.current = gatewaySession;
     activeChatIdRef.current = activeChatId;
   });
@@ -107,6 +113,7 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   useEffect(() => {
     Notifications.setNotificationHandler(createNotificationHandler({
       screen: () => screenRef.current,
+      currentRuntime: () => runtimeRef.current,
       threadTerminal: async (threadId) => {
         const session = await gatewaySessionRef.current();
         if (!session) return null;
@@ -125,15 +132,17 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
    * is on screen. Only the latest tap starts a switch, and a tap reads which
    * computer is on screen only once an earlier tap's switch has finished.
    */
-  const gatewayFor = useCallback(async (wanted: string | null, isLatest: () => boolean): Promise<GatewaySession | null> => {
+  const gatewayFor = useCallback(async (wanted: string | null, wantedSlot: string | undefined, isLatest: () => boolean): Promise<GatewaySession | null> => {
     await Promise.allSettled([switchingRef.current]);
     // Read now rather than from this render, which a switch since may have outdated.
     const current = queryClient.getQueryData<MatrixComputer | null>(mobileQueryKeys.activeComputer(userId)) ?? null;
     const session = current ? await gatewaySession() : null;
     if (!current || !session?.token) return null;
-    if (wanted === null || wanted === current.handle) return { ...session, gatewayUrl: hostedGatewayUrl(current) };
+    const matchesRuntime = (candidate: MatrixComputer) => candidate.handle === wanted
+      && (wantedSlot === undefined || candidate.runtimeSlot === wantedSlot);
+    if (wanted === null || matchesRuntime(current)) return { ...session, gatewayUrl: hostedGatewayUrl(current) };
     const inventory = await fetchComputers(session.token);
-    const matches = inventory.items.filter((computer) => computer.handle === wanted);
+    const matches = inventory.items.filter(matchesRuntime);
     // The account's own choice of computer outranks the phone's.
     if (matches.length !== 1 || (inventory.selectedSlot ?? matches[0].runtimeSlot) !== matches[0].runtimeSlot) {
       return null;
@@ -152,27 +161,34 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
    * Opens a tap's destination. Each lookup can be slow, so after every one a
    * tap that a later tap has replaced stops without changing anything.
    */
-  const open = useCallback(async ({ handle: wanted, target }: NotificationDestination, isLatest: () => boolean) => {
+  const open = useCallback(async ({ handle: wanted, runtimeSlot: wantedSlot, target }: NotificationDestination, notificationId: string | undefined, isLatest: () => boolean) => {
     const showChatList = () => {
       if (isLatest()) showChatListFromRoot(navigation, router);
     };
     try {
-      const session = await gatewayFor(wanted, isLatest);
+      const session = await gatewayFor(wanted, wantedSlot, isLatest);
+      if (!isLatest()) return;
       if (!session || !target) {
         showChatList();
         return;
       }
+      const acknowledge = () => {
+        if (!notificationId || wantedSlot === undefined || !isLatest()) return;
+        void recordNotificationOpened(session.gatewayUrl, session.token, notificationId)
+          .catch((error: unknown) => warn("Notification acknowledgment failed", error));
+      };
       if (target.type === "chat") {
         // A push that does not name its computer may be about another one.
         const onComputer = await isChatOnComputer(session, target.chatId);
         if (!isLatest()) return;
-        if (!onComputer) {
+        if (onComputer === false) {
           showChatList();
           return;
         }
         // Choosing the open chat again would drop the model picked for it.
         if (target.chatId !== activeChatIdRef.current) selectChat(target.chatId);
         showChatScreenFromRoot(navigation, router);
+        if (onComputer) acknowledge();
         return;
       }
       const requestToken = session.getToken ?? session.token;
@@ -184,8 +200,12 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
       const listed = terminal !== null
         && (await fetchTerminalSessions(requestToken, session.gatewayUrl)).some((tab) => tab.id === terminal);
       if (!isLatest()) return;
-      if (terminal !== null && listed) openTerminalFromRoot(navigation, router, terminal);
-      else showChatList();
+      if (terminal !== null && listed) {
+        openTerminalFromRoot(navigation, router, terminal);
+        acknowledge();
+      } else {
+        showChatList();
+      }
     } catch (err: unknown) {
       warn("Notification could not be opened", err);
       showChatList();
@@ -199,6 +219,15 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   // Counts the taps being opened; only the latest may still change the screen.
   const openingRef = useRef(0);
   const [taps, countTap] = useReducer((count: number) => count + 1, 0);
+  const tapOwnerRef = useRef(userId);
+  useLayoutEffect(() => {
+    if (tapOwnerRef.current === userId) return;
+    if (tapOwnerRef.current !== "signed-out") {
+      pendingRef.current = null;
+      openingRef.current += 1;
+    }
+    tapOwnerRef.current = userId;
+  }, [userId]);
 
   const receive = useCallback((response: Notifications.NotificationResponse) => {
     if (!isNotificationTap(response)) return;
@@ -236,9 +265,11 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
       warn("Launch notification not cleared", err);
     }
     const opening = ++openingRef.current;
+    const data = response.notification.request.content.data;
     void open(
-      parseNotificationDestination(response.notification.request.content.data),
-      () => opening === openingRef.current,
+      parseNotificationDestination(data),
+      parseNotificationAlert(data)?.notificationId,
+      () => opening === openingRef.current && !isNotificationSignOutInProgress(),
     );
   }, [ready, taps, open]);
 

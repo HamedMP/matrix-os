@@ -10,7 +10,10 @@ import {
   forwardClientErrorToPostHog, writeClientErrorReport,
 } from "../client-error-log.js";
 import type { InteractionLogger } from "../logger.js";
-import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import {
+  hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError,
+  requireRequestPrincipal,
+} from "../request-principal.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { getSystemInfo, readReleaseInfo } from "../system-info.js";
 import {
@@ -31,6 +34,7 @@ const PushStatusBodySchema = z.object({
 }).strict();
 const PushUnregisterBodySchema = PushStatusBodySchema.extend({
   deliveryToken: z.string().trim().min(1).max(512).optional(),
+  mode: z.literal("unregister").optional(),
 });
 
 function pushStorageFailure(c: Context, err: unknown): Response {
@@ -323,8 +327,13 @@ export function registerSystemOperatorRoutes(options: SystemOperatorRouteOptions
     }
 
     try {
-      if (parsed.data.deliveryToken) await pushAdapter.removeToken(parsed.data.token, principal.userId, parsed.data.deliveryToken);
-      else await pushAdapter.removeToken(parsed.data.token, principal.userId);
+      const { token, deliveryToken, mode } = parsed.data;
+      if (mode === "unregister") {
+        if (!hasVerifiedRuntimeBearer(c) && !isInteractiveOwnerPrincipal(c, principal)) return c.json({ error: "Unauthorized" }, 401);
+        if (!pushOwnerIds.includes(principal.userId)) return c.json({ error: "Push registration unavailable" }, pushOwnerIds.length ? 403 : 503);
+        await pushAdapter.unregisterToken(token, principal.userId, deliveryToken);
+      } else if (deliveryToken) await pushAdapter.removeToken(token, principal.userId, deliveryToken);
+      else await pushAdapter.removeToken(token, principal.userId);
     } catch (err: unknown) {
       return pushStorageFailure(c, err);
     }

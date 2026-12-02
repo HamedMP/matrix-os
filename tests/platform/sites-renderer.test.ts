@@ -147,6 +147,27 @@ it.each(['TypeError', 'Error', 'UnknownError'])('logs only a coarse %s category 
   expect(close).toHaveBeenCalledOnce();
  } finally { dom.window.close(); }
 });
+it('forwards the page hash into the app frame so links can open a view inside the app', () => {
+ const dom = new JSDOM(sitePage(site), { url: `${site.url}#day-2`, runScripts: 'dangerously' });
+ try {
+  const frame = dom.window.document.querySelector('iframe')!;
+  expect(frame.getAttribute('src')).toBe(`/${site.id}/frame#day-2`);
+  dom.window.location.hash = '#day-5';
+  dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
+  expect(frame.getAttribute('src')).toBe(`/${site.id}/frame#day-5`);
+  dom.window.location.hash = `#access=${'a'.repeat(36)}.${'b'.repeat(43)}`;
+  dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
+  expect(frame.getAttribute('src')).toBe(`/${site.id}/frame#day-5`);
+  dom.window.location.hash = `#${'x'.repeat(200)}`;
+  dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
+  expect(frame.getAttribute('src')).toBe(`/${site.id}/frame#day-5`);
+ } finally { dom.window.close(); }
+});
+it('leaves the frame source unchanged when the page has no hash', () => {
+ const dom = new JSDOM(sitePage(site), { url: site.url, runScripts: 'dangerously' });
+ try { expect(dom.window.document.querySelector('iframe')!.getAttribute('src')).toBe(`/${site.id}/frame`); }
+ finally { dom.window.close(); }
+});
 it('keeps app head intact while inserting bridge before any app script', () => {
     const result = siteFrame('<!doctype html><html><head><title>Event</title><script type="module" src="./assets/main.js"></script></head><body><form>RSVP</form></body></html>', site);
     expect(result.match(/<!doctype html>/gi)).toHaveLength(1);

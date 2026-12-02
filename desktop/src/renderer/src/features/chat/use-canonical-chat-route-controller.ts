@@ -1002,7 +1002,7 @@ export function useCanonicalChatRouteController({
   useChatReadState({
     chatId: activeChatId,
     state: detail?.record.chat.id === activeChatId ? detail.record.readState : undefined,
-    throughSeq: canonicalChatDisplayedIncomingSeq(detail?.messages ?? []),
+    throughSeq: canonicalChatDisplayedIncomingSeq(detail?.messages ?? [], detail?.runs),
     active, onRead: updateReadState,
   });
 

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Text } from "react-native";
 import * as Haptics from "expo-haptics";
 import * as Notifications from "expo-notifications";
 
@@ -20,7 +21,7 @@ jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ getToken: async () => "clerk-token", isLoaded: true, isSignedIn: true, userId: mockUserId }),
 }));
 jest.mock("@/app/_layout", () => ({
-  useGateway: () => ({ client: mockClient, gateway: { id: "cloud", url: "https://app.example.test", name: "Cloud" } }),
+  useGateway: () => ({ client: mockClient, gateway: { id: "cloud", url: "https://app.matrix-os.com", name: "Cloud" } }),
 }));
 
 jest.mock("@/lib/push", () => ({
@@ -35,16 +36,12 @@ jest.mock("@/lib/requests", () => ({
   mobileQueryKeys: { activeComputer: (userId: string) => ["active-computer", userId] },
 }));
 
-jest.mock("@/lib/storage", () => ({
-  HOSTED_GATEWAY_URL: "https://app.example.test",
-}));
-
 describe("Device push settings", () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
     mockUserId = "user_1";
-    mockClient = new GatewayClient("https://app.example.test", "clerk-token");
+    mockClient = new GatewayClient("https://app.matrix-os.com", "clerk-token");
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     jest.mocked(Haptics.selectionAsync).mockClear();
     mockEnablePush.mockClear();
@@ -67,7 +64,8 @@ describe("Device push settings", () => {
   }
 
   function SelectedDevicePushSettings() {
-    return <DevicePushSettings computer={useNotificationComputer()} />;
+    const computer = useNotificationComputer();
+    return <><Text>{computer.address}</Text><DevicePushSettings computer={computer} /></>;
   }
 
   async function findEnabledSwitch(name: string) {
@@ -132,7 +130,7 @@ describe("Device push settings", () => {
       expect(push.props.accessibilityState).toMatchObject({ checked: true });
 
       await act(async () => {
-        await expect(syncPushRegistration({ clerkToken: "clerk-token", gatewayUrl: "https://app.example.test/vm/amin", scopeKey: "user_1:https://app.example.test/vm/amin" }))
+        await expect(syncPushRegistration({ clerkToken: "clerk-token", gatewayUrl: "https://app.matrix-os.com/vm/amin", scopeKey: "user_1:https://app.matrix-os.com/vm/amin" }))
           .resolves.toBe("denied");
       });
 
@@ -141,6 +139,30 @@ describe("Device push settings", () => {
     } finally {
       jest.mocked(isPushNotificationsEnabled).mockResolvedValue(false);
     }
+  });
+
+  it("keeps the switch off when an older status read returns after a confirmed opt-out", async () => {
+    let finishStatus!: (enabled: boolean) => void;
+    const staleStatus = new Promise<boolean>((resolve) => { finishStatus = resolve; });
+    jest.mocked(isPushNotificationsEnabled).mockClear().mockReturnValueOnce(staleStatus).mockResolvedValue(true);
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({
+      granted: false, status: "denied", canAskAgain: false,
+    } as Notifications.NotificationPermissionsStatus);
+
+    renderScreen();
+    await waitFor(() => expect(isPushNotificationsEnabled).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await expect(syncPushRegistration({
+        clerkToken: "clerk-token", gatewayUrl: "https://app.matrix-os.com/vm/amin",
+        scopeKey: "user_1:https://app.matrix-os.com/vm/amin",
+      })).resolves.toBe("denied");
+    });
+    expect(disablePushNotifications).toHaveBeenCalledTimes(1);
+    const switchState = () => screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState;
+    expect(switchState()).toMatchObject({ checked: false, disabled: false });
+
+    await act(async () => { finishStatus(true); await staleStatus; });
+    expect(switchState()).toMatchObject({ checked: false, disabled: false });
   });
 
   it("puts the push switch back when push cannot be turned on", async () => {
@@ -203,17 +225,28 @@ describe("Device push settings", () => {
   });
 
   it("ignores a prior computer's completed enable operation", async () => {
-    let finish!: () => void;
-    mockEnablePush.mockImplementationOnce(() => new Promise<boolean>((done) => { finish = () => done(true); }));
+    let finishEnable!: () => void;
+    let finishOtherStatus!: () => void;
+    const otherGateway = "https://app.matrix-os.com/vm/other";
+    const otherStatus = new Promise<boolean>((resolve) => { finishOtherStatus = () => resolve(false); });
+    jest.mocked(isPushNotificationsEnabled).mockImplementation(async (session) =>
+      session.gatewayUrl === otherGateway ? otherStatus : false);
+    mockEnablePush.mockImplementationOnce(() => new Promise<boolean>((done) => { finishEnable = () => done(true); }));
     renderScreen();
     fireEvent.press(await findEnabledSwitch("Push notifications"));
     await waitFor(() => expect(mockEnablePush).toHaveBeenCalledTimes(1));
     await act(async () => {
       queryClient.setQueryData(["active-computer", "user_1"], { handle: "other", runtimeSlot: "primary", gatewayPath: "/vm/other" });
     });
-    await act(async () => finish());
-    await findEnabledSwitch("Push notifications");
-    expect(screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState).toMatchObject({ checked: false });
+    await screen.findByText(otherGateway);
+    const switchState = () => screen.getByRole("switch", { name: "Push notifications" }).props.accessibilityState;
+    expect(switchState()).toMatchObject({ checked: false, disabled: true });
+
+    await act(async () => finishEnable());
+    await waitFor(() => expect(isPushNotificationsEnabled).toHaveBeenCalledWith(expect.objectContaining({ gatewayUrl: otherGateway })));
+    expect(switchState()).toMatchObject({ checked: false, disabled: true });
+    await act(async () => finishOtherStatus());
+    await waitFor(() => expect(switchState()).toMatchObject({ checked: false, disabled: false }));
   });
 
   it("reconciles an ambiguous disable failure with the computer's actual registration", async () => {

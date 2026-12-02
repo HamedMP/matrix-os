@@ -38,7 +38,7 @@ describe('managed processing identity with current trusted control proof', () =>
     expect(JSON.stringify(identity)).not.toContain('sk-matrix'); expect(identity.managed?.requestClass).toBe('interactive');
   });
   it('requires an existing reviewed profile and affirmative consent even with genuine managed proof', async () => {
-    const f = setup(); expect((await f.post('authorize', request())).status).toBe(503);
+    const f = setup(); const missing = await f.post('authorize', request()); expect(missing.status).toBe(403); expect(await missing.json()).toEqual({ error: 'route_not_approved' });
     const profile = await reviewed(); const required = await f.post('authorize', request()); expect(required.status).toBe(428);
     expect(JSON.stringify(await required.json())).not.toMatch(/fingerprint|generation|accountSettingsReferenceDigest/);
     await db.repository.recordConsent(consentInput(profile.id, { expiresAt: '2026-10-22T12:00:00.000Z' }), 0);

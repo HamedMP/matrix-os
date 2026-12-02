@@ -20,7 +20,7 @@ import type { BotAudience, BotEffect, BotToolRequest, BotToolResult } from "@mat
 import type { ChatAgentStore } from "../chat/agent-store.js";
 import { getAction, getService } from "../integrations/registry.js";
 import { BotBrokerActionError, untilAborted } from "./broker-actions.js";
-import type { BotStateTransaction, BotStateTransactions } from "./events.js";
+import { publishBotInteractionResolved, type BotStateTransaction, type BotStateTransactions } from "./events.js";
 import { BotIntegrationError, type BotIntegrationClient, type BotIntegrationConnection } from "./integration-client.js";
 import type { BotRecipeCatalog } from "./recipe-catalog.js";
 import { createBotApprovalsRepository } from "./repositories/approvals.js";
@@ -162,9 +162,7 @@ export function createBotIntegrationTools(deps: {
         sourceRunId: binding.runId, kind: payload.kind, payload, responderActorId: binding.ownerId, blocking: true,
         expiresAt: expiresAt(payload.kind === "connect_request" ? CONNECT_LIFETIME_MS : REQUEST_LIFETIME_MS), now: at.toISOString(),
       }, tx.db);
-      for (const overdue of expired) {
-        await tx.publish(overdue.chatId, "interaction.resolved", { interactionId: overdue.interactionId, chatId: overdue.chatId, status: overdue.status, revision: overdue.revision });
-      }
+      for (const overdue of expired) await publishBotInteractionResolved(tx, overdue);
       await tx.publish(interaction.chatId, "interaction.requested", {
         interactionId: interaction.interactionId, chatId: interaction.chatId, agentId: interaction.botId,
         kind: interaction.kind, blocking: true, expiresAt: interaction.expiresAt, revision: interaction.revision,
@@ -199,7 +197,7 @@ export function createBotIntegrationTools(deps: {
         return { approved: false as const, message: "The owner has not decided on this action yet. End your turn now." };
       }
       try {
-        const { interaction } = await createBotInteractionsRepository(tx.db).create({
+        const { interaction, expired } = await createBotInteractionsRepository(tx.db).create({
           ownerId: binding.ownerId, botId: binding.botId, chatId: binding.chatId, taskId: binding.taskId, kind: "approval",
           payload: {
             kind: "approval", tool: APPROVAL_TOOL, argsDigest: argsHash,
@@ -212,6 +210,7 @@ export function createBotIntegrationTools(deps: {
           ownerId: binding.ownerId, approvalId: interaction.interactionId, botId: binding.botId, runId: binding.runId, ...policy,
           expiresAt: interaction.expiresAt, now: at.toISOString(),
         }, tx.db);
+        for (const overdue of expired) await publishBotInteractionResolved(tx, overdue);
         await tx.publish(interaction.chatId, "interaction.requested", {
           interactionId: interaction.interactionId, chatId: interaction.chatId, agentId: interaction.botId,
           kind: "approval", blocking: true, expiresAt: interaction.expiresAt, revision: interaction.revision,

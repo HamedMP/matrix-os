@@ -24,7 +24,7 @@ export function NativeRoutineActionConfirmation({ challengeId, gatewayUrl }: { c
   const { view, status, busy, active, error } = state;
   return <ApprovalRequestCard accessibilityLabel="Routine operation confirmation"
     title={view?.title ?? "Routine operation confirmation"} summary={ROUTINE_ACTION_NOTICE}
-    waiting={active} label={active ? undefined : status ? ROUTINE_ACTION_OUTCOME[status] : "Loading confirmation…"}
+    waiting={active} submitting={busy} label={active ? undefined : status ? ROUTINE_ACTION_OUTCOME[status] : "Loading confirmation…"}
     error={error} actions={(["approve", "decline", "cancel"] as const).map(decision => ({
       key: decision, label: decision === "approve" ? "Allow once" : decision === "decline" ? "Not now" : "Cancel request",
       primary: decision === "approve", disabled: busy, onPress: () => void state.submit(decision),

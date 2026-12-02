@@ -1,7 +1,7 @@
 import {
   ALIBABA_QWEN_37_PLUS_MODEL_ID, ALIBABA_QWEN_37_PLUS_PREVIEW_MAX_OUTPUT_TOKENS,
   GOOGLE_GEMINI_38_FLASH_MODEL_ID, GOOGLE_GEMINI_38_FLASH_PREVIEW_MAX_OUTPUT_TOKENS,
-  MANAGED_WORKERS_AI_MODELS, MANAGED_WORKERS_AI_MODEL_IDS, MATRIX_BEDROCK_SOURCE_ID,
+  MANAGED_WORKERS_AI_MODELS, MANAGED_WORKERS_AI_MODEL_IDS, MATRIX_BEDROCK_DISCLOSURE_KEY, MATRIX_BEDROCK_SOURCE_ID,
   MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
   MOONSHOT_KIMI_K31_PRO_MODEL_ID, MOONSHOT_KIMI_K31_PRO_PREVIEW_MAX_OUTPUT_TOKENS, retiredManagedWorkersAiModel,
   type AiModelDescriptorView,
@@ -58,6 +58,8 @@ export function buildBundledModelCatalog(
 
   const anthropicModels: AiModelDescriptorView[] = modelIds.map((id) => {
     const option = resolveKernelModelOption(id);
+    const matrixDisclosureKey = effectiveBedrockModelIds.has(id)
+      ? MATRIX_BEDROCK_DISCLOSURE_KEY : "matrix-cloudflare-anthropic";
     const eligibleAccessSourceIds = [
       ...(matrixIncludedModelIds.has(id)
         ? ["matrix_included"]
@@ -80,7 +82,7 @@ export function buildBundledModelCatalog(
           ? "matrix_relay" as const
           : "owner_direct" as const,
         disclosureKey: accessSourceId === "matrix_included"
-          ? "matrix-cloudflare-anthropic"
+          ? matrixDisclosureKey
           : "owner-direct-anthropic",
       })),
       aliases: [],
@@ -143,7 +145,7 @@ function bedrockModels(effectiveBedrockModelIds: ReadonlySet<string>): AiModelDe
     ...model, vendor: "amazon", status: "preview",
     capabilities: model.id === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID ? ["tools"] : ["tools", "long_context"], effortControls: [],
     eligibleAccessSourceIds: [MATRIX_BEDROCK_SOURCE_ID],
-    dataPolicies: [{ accessSourceId: MATRIX_BEDROCK_SOURCE_ID, route: "matrix_relay", disclosureKey: "matrix-aws-bedrock" }],
+    dataPolicies: [{ accessSourceId: MATRIX_BEDROCK_SOURCE_ID, route: "matrix_relay", disclosureKey: MATRIX_BEDROCK_DISCLOSURE_KEY }],
     aliases: [], catalogVersion: AI_PROVIDER_CATALOG_VERSION,
   }));
 }

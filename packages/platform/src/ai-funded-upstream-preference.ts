@@ -32,7 +32,7 @@ export type AiFundedUpstreamPreferenceConfig = { enabled: false } | {
   enabled: true;
   ownerIds: readonly string[];
   bedrockModelIds: readonly string[];
-  validThrough: string;
+  validThrough?: string;
 };
 
 export interface FundedBedrockProbeResult {
@@ -55,14 +55,17 @@ export function loadAiFundedUpstreamPreferenceConfig(
     if (!(error instanceof SyntaxError)) throw error;
     throw new Error("Funded AI upstream preference is misconfigured");
   }
-  const ownerIds = CohortSchema.safeParse((env.AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS ?? "").split(","));
   const bedrockModelIds = ModelIdsSchema.safeParse(rawModels);
-  const validThrough = IsoTimestampSchema.safeParse(env.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH);
-  if (!ownerIds.success || !bedrockModelIds.success || !validThrough.success
+  if (!bedrockModelIds.success) throw new Error("Funded AI upstream preference is misconfigured");
+  const rawOwners = env.AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS;
+  const rawExpiry = env.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH;
+  if (!rawOwners && !rawExpiry) return { enabled: true, ownerIds: [], bedrockModelIds: bedrockModelIds.data };
+  const ownerIds = CohortSchema.safeParse(rawOwners?.split(","));
+  const validThrough = IsoTimestampSchema.safeParse(rawExpiry);
+  if (!ownerIds.success || !validThrough.success
     || Date.parse(validThrough.data) - now.getTime() > MAX_CONFIG_WINDOW_MS) {
     throw new Error("Funded AI upstream preference is misconfigured");
   }
-  if (Date.parse(validThrough.data) <= now.getTime()) return { enabled: false };
   return { enabled: true, ownerIds: ownerIds.data, bedrockModelIds: bedrockModelIds.data, validThrough: validThrough.data };
 }
 
@@ -78,6 +81,7 @@ function selectionPayload(input: {
   ownerId: string;
   modelId: string;
   selection: Omit<FundedAiUpstreamSelection, "proof">;
+  globalRevision?: number;
 }): string {
   return JSON.stringify([
     input.ownerId,
@@ -87,6 +91,7 @@ function selectionPayload(input: {
     input.selection.checkedAt,
     input.selection.staleAfter,
     input.selection.bedrockRouteFingerprint,
+    ...(input.globalRevision === undefined ? [] : [input.globalRevision]),
   ]);
 }
 
@@ -104,32 +109,45 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   }
   const config = options.config;
   const now = options.now ?? (() => new Date());
-  const entitled = async (ownerId: string) => Date.parse(config.validThrough) > now().getTime()
-    && config.ownerIds.includes(ownerId)
-    && await resolveRuntimeSwitch(options.featureFlags, BEDROCK_SWITCH, { distinctId: ownerId });
+  const rolloutActive = (ownerId: string) =>
+    resolveRuntimeSwitch(options.featureFlags, BEDROCK_SWITCH, { distinctId: ownerId });
+  const developerExpiry = (ownerId: string) => config.validThrough
+    && Date.parse(config.validThrough) > now().getTime() && config.ownerIds.includes(ownerId)
+    ? config.validThrough : undefined;
+  const readGlobalDefault = (db: PlatformDB) => db.executor.selectFrom("ai_funded_global_policy")
+    .select(["default_upstream", "revision"]).where("policy_id", "=", "default").executeTakeFirstOrThrow();
+  const readOwnerPreference = (db: PlatformDB, ownerId: string) => db.executor.selectFrom("ai_funded_upstream_preferences")
+    .selectAll().where("owner_id", "=", ownerId).executeTakeFirst();
 
   async function getPreference(ownerIdInput: string): Promise<FundedAiUpstreamPreference | null> {
     const ownerId = OwnerIdSchema.parse(ownerIdInput);
-    if (!await entitled(ownerId)) return null;
+    const validThrough = developerExpiry(ownerId);
+    if (!validThrough || !await rolloutActive(ownerId)) return null;
     await options.db.ready;
-    const row = await options.db.executor.selectFrom("ai_funded_upstream_preferences")
-      .selectAll().where("owner_id", "=", ownerId).executeTakeFirst();
-    return FundedAiUpstreamPreferenceSchema.parse(row ? {
-      selectedUpstream: row.selected_upstream,
-      revision: row.revision,
-      updatedAt: row.updated_at,
-      validThrough: config.validThrough,
-    } : {
-      selectedUpstream: "cloudflare",
-      revision: 0,
-      updatedAt: null,
-      validThrough: config.validThrough,
+    const row = await readOwnerPreference(options.db, ownerId);
+    return FundedAiUpstreamPreferenceSchema.parse({
+      selectedUpstream: row?.selected_upstream ?? (await readGlobalDefault(options.db)).default_upstream,
+      revision: row?.revision ?? 0,
+      updatedAt: row?.updated_at ?? null,
+      validThrough,
     });
+  }
+
+  async function getRoutingPreference(ownerId: string) {
+    const db = options.db;
+    if (!await rolloutActive(ownerId)) return null;
+    await db.ready;
+    const validThrough = developerExpiry(ownerId);
+    const row = validThrough ? await readOwnerPreference(db, ownerId) : undefined;
+    if (row) return { selectedUpstream: row.selected_upstream, revision: row.revision, validThrough };
+    const global = await readGlobalDefault(db);
+    return { selectedUpstream: global.default_upstream, revision: 0, globalRevision: global.revision };
   }
 
   async function setPreference(input: z.input<typeof SetPreferenceSchema>): Promise<FundedAiUpstreamPreference> {
     const request = SetPreferenceSchema.parse(input);
-    if (request.actorOwnerId !== request.ownerId || !await entitled(request.ownerId)) {
+    const validThrough = developerExpiry(request.ownerId);
+    if (request.actorOwnerId !== request.ownerId || !validThrough || !await rolloutActive(request.ownerId)) {
       throw new AiFundedPolicyError("not_found");
     }
     const updatedAt = now().toISOString();
@@ -153,14 +171,15 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
           selectedUpstream: replay.selected_upstream,
           revision: replay.revision,
           updatedAt: replay.created_at,
-          validThrough: config.validThrough,
+          validThrough,
         });
       }
       const stored = await trx.executor.selectFrom("ai_funded_upstream_preferences")
         .selectAll().where("owner_id", "=", request.ownerId).forUpdate().executeTakeFirst();
       const previousRevision = stored?.revision ?? 0;
-      const previousUpstream = stored?.selected_upstream ?? "cloudflare";
       if (previousRevision !== request.expectedRevision) throw new AiFundedPolicyError("revision_conflict");
+      const previousUpstream = stored?.selected_upstream ?? (await trx.executor.selectFrom("ai_funded_global_policy")
+        .select("default_upstream").where("policy_id", "=", "default").forShare().executeTakeFirstOrThrow()).default_upstream;
       const revision = previousRevision + 1;
       const updated = stored
         ? await trx.executor.updateTable("ai_funded_upstream_preferences").set({
@@ -192,14 +211,19 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
         selectedUpstream: updated.selected_upstream,
         revision: updated.revision,
         updatedAt: updated.updated_at,
-        validThrough: config.validThrough,
+        validThrough,
       });
     });
   }
 
-  function sign(ownerId: string, modelId: string, selection: Omit<FundedAiUpstreamSelection, "proof">): FundedAiUpstreamSelection {
+  function sign(
+    ownerId: string,
+    modelId: string,
+    selection: Omit<FundedAiUpstreamSelection, "proof">,
+    globalRevision?: number,
+  ): FundedAiUpstreamSelection {
     const proof = createHmac("sha256", options.selectionSecret)
-      .update(selectionPayload({ ownerId, modelId, selection })).digest("hex");
+      .update(selectionPayload({ ownerId, modelId, selection, globalRevision })).digest("hex");
     return FundedAiUpstreamSelectionSchema.parse({ ...selection, proof });
   }
 
@@ -209,11 +233,15 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   ): Promise<{ selection: FundedAiUpstreamSelection; bedrockProbe?: FundedBedrockProbeResult }> {
     const ownerId = OwnerIdSchema.parse(input.ownerId);
     const modelId = ProviderModelReferenceSchema.parse(input.modelId);
-    const preference = await getPreference(ownerId);
+    const preference = await getRoutingPreference(ownerId);
     let probe: FundedBedrockProbeResult | undefined;
     if (preference?.selectedUpstream === "aws_bedrock" && config.bedrockModelIds.includes(modelId)) {
       probe = await probeBedrock(modelId);
-      if (!await entitled(ownerId)) probe = undefined;
+      const current = await getRoutingPreference(ownerId);
+      if (current?.selectedUpstream !== "aws_bedrock" || current.revision !== preference.revision
+        || current.globalRevision !== preference.globalRevision) {
+        probe = undefined;
+      }
     }
     const checked = now();
     let upstream: "cloudflare" | "aws_bedrock" = "cloudflare";
@@ -229,7 +257,8 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
         && Number.isFinite(priceValidThrough) && priceValidThrough > checked.getTime()) {
         upstream = "aws_bedrock";
         bedrockRouteFingerprint = fingerprint.data;
-        staleAt = Math.min(staleAt, probeStale, priceValidThrough, Date.parse(config.validThrough));
+        staleAt = Math.min(staleAt, probeStale, priceValidThrough);
+        if (preference?.validThrough) staleAt = Math.min(staleAt, Date.parse(preference.validThrough));
       }
     }
     const selection = {
@@ -239,7 +268,8 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
       staleAfter: new Date(staleAt).toISOString(),
       ...(bedrockRouteFingerprint ? { bedrockRouteFingerprint } : {}),
     } as const;
-    return { selection: sign(ownerId, modelId, selection), ...(probe ? { bedrockProbe: probe } : {}) };
+    const globalRevision = upstream === "aws_bedrock" ? preference?.globalRevision : undefined;
+    return { selection: sign(ownerId, modelId, selection, globalRevision), ...(probe ? { bedrockProbe: probe } : {}) };
   }
 
   async function resolveUpstream(input: { ownerId: string; modelId: string }): Promise<FundedAiUpstreamSelection> {
@@ -253,9 +283,24 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     return resolveUpstreamWithProbe(input, probeBedrock);
   }
 
-  async function getEntitledBedrockModelIds(ownerIdInput: string): Promise<readonly string[]> {
+  async function usesCustomerBedrockDefault(ownerIdInput: string): Promise<boolean> {
     const ownerId = OwnerIdSchema.parse(ownerIdInput);
-    return await entitled(ownerId) ? config.bedrockModelIds : [];
+    const preference = await getRoutingPreference(ownerId);
+    return preference?.selectedUpstream === "aws_bedrock"
+      && (preference.globalRevision !== undefined
+        || (await readGlobalDefault(options.db)).default_upstream === "aws_bedrock");
+  }
+
+  async function getEntitledBedrockModelIds(
+    ownerIdInput: string,
+    supportsCustomerDefault = false,
+  ): Promise<readonly string[]> {
+    const ownerId = OwnerIdSchema.parse(ownerIdInput);
+    const developer = developerExpiry(ownerId);
+    if ((!developer && !supportsCustomerDefault) || !await rolloutActive(ownerId)) return [];
+    if (developer) return config.bedrockModelIds;
+    await options.db.ready;
+    return (await readGlobalDefault(options.db)).default_upstream === "aws_bedrock" ? config.bedrockModelIds : [];
   }
 
   async function verifyUpstream(input: {
@@ -266,18 +311,22 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
     const parsed = FundedAiUpstreamSelectionSchema.safeParse(input.selection);
     if (!parsed.success || Date.parse(parsed.data.checkedAt) > now().getTime()
       || Date.parse(parsed.data.staleAfter) <= now().getTime()) return false;
+    let globalRevision: number | undefined;
+    if (parsed.data.upstream === "aws_bedrock") {
+      if (!parsed.data.bedrockRouteFingerprint || !config.bedrockModelIds.includes(input.modelId)) return false;
+      const preference = await getRoutingPreference(input.ownerId);
+      if (preference?.selectedUpstream !== "aws_bedrock" || preference.revision !== parsed.data.preferenceRevision) return false;
+      globalRevision = preference.globalRevision;
+    }
     const expected = createHmac("sha256", options.selectionSecret).update(selectionPayload({
       ownerId: input.ownerId,
       modelId: input.modelId,
       selection: parsed.data,
+      globalRevision,
     })).digest();
     const supplied = Buffer.from(parsed.data.proof, "hex");
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false;
-    if (parsed.data.upstream === "cloudflare") return true;
-    if (!parsed.data.bedrockRouteFingerprint || !config.bedrockModelIds.includes(input.modelId)) return false;
-    const preference = await getPreference(input.ownerId);
-    return preference?.selectedUpstream === "aws_bedrock"
-      && preference.revision === parsed.data.preferenceRevision;
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+      && Date.parse(parsed.data.staleAfter) > now().getTime();
   }
 
   async function getPreferenceView(
@@ -300,7 +349,7 @@ export function createAiFundedUpstreamPreferenceRepository(options: {
   }
 
   return { getPreference, getPreferenceView, setPreference, resolveUpstream,
-    resolveUpstreamForReadiness, getEntitledBedrockModelIds, verifyUpstream };
+    resolveUpstreamForReadiness, getEntitledBedrockModelIds, usesCustomerBedrockDefault, verifyUpstream };
 }
 
 export type AiFundedUpstreamPreferenceRepository = ReturnType<typeof createAiFundedUpstreamPreferenceRepository>;

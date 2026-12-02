@@ -37,6 +37,7 @@ export function createFundedAiRouteReadinessClient(
           ...(options.modelId === undefined ? {
             [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
             [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion,
+            [FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader]: FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion,
           } : {}),
           ...(bound ? { "x-matrix-isolated-chat-phase": phase!.phaseId,
             ...(scoped.canonical ? { "x-matrix-isolated-chat-config": scoped.digest! } : {}) } : {}) },

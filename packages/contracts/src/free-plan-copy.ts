@@ -25,6 +25,8 @@ export const FREE_PLAN_COPY = {
   setupRetry: "Matrix could not start setting up your computer. Try again.",
   setupLabel: "Set up",
   settingUpLabel: "Setting up…",
+  /** The setup button after a refused start, such as a full free plan. */
+  retryLabel: "Try again",
   /** Sign-up page lead when the Free plan is open. */
   signUpLead: "Start on the Free plan. No card needed.",
 } as const;

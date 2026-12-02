@@ -1,4 +1,4 @@
-import { MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
+import { MANAGED_WORKERS_AI_MODEL_IDS, type FundedAiUpstreamPreferenceValue } from '@matrix-os/contracts';
 import { sql } from 'kysely';
 import { parseModels } from './ai-funded-metering-helpers.js';
 import type { PlatformDB } from './db.js';
@@ -7,9 +7,15 @@ import { freeMetalMachine } from './free-tier/free-runtime.js';
 
 /** Ordinary models are shared customer entitlement. Specialized routes such as
  * Jev and funded-native Opus retain their explicit per-runtime authorization. */
-export function ordinaryCustomerModelIds(globalModels: readonly string[]): string[] {
-  return ['anthropic/claude-sonnet-5', ...MANAGED_WORKERS_AI_MODEL_IDS]
-    .filter(model => globalModels.includes(model));
+export function ordinaryCustomerModelIds(
+  globalModels: readonly string[],
+  defaultUpstream: FundedAiUpstreamPreferenceValue,
+): string[] {
+  const ordinary: string[] = ['anthropic/claude-sonnet-5', ...MANAGED_WORKERS_AI_MODEL_IDS];
+  if (defaultUpstream === 'aws_bedrock') {
+    ordinary.push(...globalModels.filter(model => model.startsWith('bedrock/')));
+  }
+  return ordinary.filter(model => globalModels.includes(model));
 }
 
 /** Free metal runtimes get the managed default model only (spec 2691 D2, ENG-520 P7). */
@@ -23,9 +29,9 @@ export async function restorePaidModelDefaults(db: PlatformDB, ownerId: string, 
   const pending = await db.executor.selectFrom('ai_funded_runtime_policies').select('machine_id')
     .where('owner_id', '=', ownerId).where('uses_free_model_default', '=', true).executeTakeFirst();
   if (!pending) return;
-  const global = await db.executor.selectFrom('ai_funded_global_policy').select('allowed_model_ids')
+  const global = await db.executor.selectFrom('ai_funded_global_policy').select(['allowed_model_ids', 'default_upstream'])
     .where('policy_id', '=', 'default').forShare().executeTakeFirstOrThrow();
-  const models = ordinaryCustomerModelIds(parseModels(global.allowed_model_ids));
+  const models = ordinaryCustomerModelIds(parseModels(global.allowed_model_ids), global.default_upstream);
   if (models.length === 0) return;
   await db.executor.updateTable('ai_funded_runtime_policies').set({
     allowed_model_ids: JSON.stringify(models), uses_free_model_default: false,
@@ -40,10 +46,10 @@ export async function restorePaidModelDefaults(db: PlatformDB, ownerId: string, 
  * the global revision too. Use a set-based write and return only one aggregate,
  * so fleet size does not produce an unbounded in-process inventory. */
 export async function alignCustomerOrdinaryModels(
-  db: PlatformDB, globalModels: readonly string[], updatedAt: string,
+  db: PlatformDB, globalModels: readonly string[], defaultUpstream: FundedAiUpstreamPreferenceValue, updatedAt: string,
 ): Promise<void> {
   if (!db.executor.isTransaction) throw new Error('Customer model alignment requires a transaction');
-  const ordinary = ordinaryCustomerModelIds(globalModels);
+  const ordinary = ordinaryCustomerModelIds(globalModels, defaultUpstream);
   if (ordinary.length === 0) return;
   const modelsJson = JSON.stringify(ordinary);
   const managedJson = JSON.stringify(MANAGED_WORKERS_AI_MODEL_IDS);

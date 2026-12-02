@@ -1,11 +1,16 @@
-export const FREE_MANAGED_MODEL_ID = "@cf/zai-org/glm-5.3-flash";
+/** The one model a free runtime may use. It must stay a served model: keep it
+ * equal to the managed Chat default and out of the retired list below. */
+export const FREE_MANAGED_MODEL_ID = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+/** Earlier free defaults Cloudflare no longer serves; platform migration moves
+ * free default policies off them. */
+export const RETIRED_FREE_MANAGED_MODEL_IDS = ["@cf/zai-org/glm-5.3-flash"] as const;
 
 /** Exact managed Workers AI routes reviewed against the Cloudflare catalog.
  * Keep the inexpensive existing default first. Only models with verified
  * inline image support advertise vision.
  */
 export const LEGACY_MANAGED_WORKERS_AI_MODEL_IDS = [
-  FREE_MANAGED_MODEL_ID,
+  "@cf/zai-org/glm-5.3-flash",
   "@cf/deepseek-ai/deepseek-v4-flash-0731",
   "@cf/zai-org/glm-5.3",
   "@cf/moonshotai/kimi-k2.7-code",

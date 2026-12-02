@@ -48,6 +48,21 @@ describe("funded AI readiness", () => {
     } });
   });
 
+  it("uses a customer Bedrock readiness receipt without exposing an upstream preference", async () => {
+    const f = setup();
+    const modelId = "bedrock/amazon.nova-pro-v1:0";
+    f.state.policy.allowedModelIds = [modelId];
+    f.getRouteReadiness.mockResolvedValue({
+      contractVersion: 1, globalRevision: 1, runtimeRevision: 1,
+      checkedAt: now.toISOString(), staleAfter: "2026-09-05T12:00:30.000Z",
+      readyModelIds: [modelId], bedrockReadyModelIds: [modelId],
+    } as Awaited<ReturnType<typeof f.getRouteReadiness>>);
+    const result = await f.reader.read();
+    expect(result).toMatchObject({ readiness: { state: "ready" }, allowedModelIds: [modelId],
+      effectiveBedrockModelIds: [modelId] });
+    expect(result.upstreamPreference).toBeUndefined();
+  });
+
   const customBedrockModels = ["anthropic/claude-opus-5", "bedrock/amazon.nova-pro-v1:0"];
   it.each(customBedrockModels)("re-reads platform upstream truth after readiness refreshes %s", async (modelId) => {
     const f = setup();

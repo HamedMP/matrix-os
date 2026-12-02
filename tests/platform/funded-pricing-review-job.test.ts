@@ -22,6 +22,9 @@ const glm = "@cf/zai-org/glm-5.3";
 const deepseek = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 const qwen = "@cf/qwen/qwen3.8-27b";
 const gemma = "@cf/google/gemma-4-26b-a4b-it";
+const gptOss120b = "@cf/openai/gpt-oss-120b";
+const gptOss20b = "@cf/openai/gpt-oss-20b";
+const noCacheModels = [gptOss120b, gptOss20b, gemma] as const;
 const sonnet = "anthropic/claude-sonnet-5";
 const now = new Date("2026-11-11T00:00:00.000Z");
 const digest = "e".repeat(64);
@@ -33,6 +36,8 @@ const pricing = [
   "| @cf/deepseek-ai/deepseek-v4.1-flash-1017 | $0.300 per M input tokens <br> $0.006 per M cached input tokens <br> $1.200 per M output tokens | 27273 neurons per M input tokens |",
   "| @cf/qwen/qwen3.8-27b | $0.450 per M input tokens <br> $3.200 per M output tokens | 40909 neurons per M input tokens |",
   "| @cf/google/gemma-4-26b-a4b-it | $0.100 per M input tokens <br> $0.300 per M output tokens | 9091 neurons per M input tokens |",
+  "| @cf/openai/gpt-oss-120b | $0.350 per M input tokens <br> $0.750 per M output tokens | 31818 neurons per M input tokens |",
+  "| @cf/openai/gpt-oss-20b | $0.200 per M input tokens <br> $0.300 per M output tokens | 18182 neurons per M input tokens |",
 ].join("\n");
 const changelog = [
   "# Workers AI Changelog",
@@ -57,6 +62,12 @@ function sourceFetch(
     }
     if (url.endsWith("/gemma-4-26b-a4b-it/index.md")) {
       return new Response("Model ID\n\n`@cf/google/gemma-4-26b-a4b-it` Copy\n\n| Unit Pricing | $0.10 per M input tokens, $0.30 per M output tokens |");
+    }
+    if (url.endsWith("/gpt-oss-120b/index.md")) {
+      return new Response("Model ID\n\n`@cf/openai/gpt-oss-120b` Copy\n\n| Unit Pricing | $0.35 per M input tokens, $0.75 per M output tokens |");
+    }
+    if (url.endsWith("/gpt-oss-20b/index.md")) {
+      return new Response("Model ID\n\n`@cf/openai/gpt-oss-20b` Copy\n\n| Unit Pricing | $0.20 per M input tokens, $0.30 per M output tokens |");
     }
     if (url === FUNDED_PRICING_SOURCE_URLS.sonnet) {
       return new Response("Model ID\n\n`anthropic/claude-sonnet-5` Copy\n\n| Pricing | <ul><li>Input (per 1M tokens)$2.00</li><li>Output (per 1M tokens)$10.00</li><li>Cached input (per 1M tokens)$0.20</li><li>Cache creation (per 1M tokens)$2.50</li></ul> |");
@@ -147,7 +158,7 @@ describe("official funded pricing verification", () => {
     expect(result).toMatchObject({
       [glm]: { kind: "match", retiredAt: "2026-11-20T00:00:00.000Z" },
       [qwen]: { kind: "match", retiredAt: null },
-      [gemma]: { kind: "inconclusive", retiredAt: null },
+      [gemma]: { kind: "match", retiredAt: null },
       [sonnet]: { kind: "match", retiredAt: null },
     });
     expect(result[glm]?.sourceDigest).toMatch(/^[a-f0-9]{64}$/);
@@ -175,8 +186,33 @@ describe("official funded pricing verification", () => {
       [glm]: { kind: "match", retiredAt: "2026-11-20T00:00:00.000Z" },
       [deepseek]: { kind: "match", retiredAt: null },
       [qwen]: { kind: "match", retiredAt: null },
-      [gemma]: { kind: "inconclusive", sourceDigest: null },
+      [gemma]: { kind: "match", sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/) },
     });
+  });
+
+  it("keeps a missing cache rate inconclusive without model-specific proof of no caching", async () => {
+    const missingCachePrice = pricing.replace("$0.260 per M cached input tokens <br> ", "");
+    const fetchFn = sourceFetch(missingCachePrice);
+    const result = await readOfficialFundedPricing({
+      fetchFn, signal: new AbortController().signal, catalog: { [glm]: FUNDED_PRICING_CATALOG[glm]! },
+    });
+    expect(result[glm]?.kind).toBe("inconclusive");
+  });
+
+  it("requires same-model corroboration and treats a newly published cache tier as a change", async () => {
+    const get = (catalogPage: string, modelPage: string) => {
+      const base = sourceFetch(catalogPage);
+      return readOfficialFundedPricing({
+        fetchFn: (url) => String(url).endsWith("/gemma-4-26b-a4b-it/index.md")
+          ? Promise.resolve(new Response(modelPage)) : base(url),
+        signal: new AbortController().signal, catalog: { [gemma]: FUNDED_PRICING_CATALOG[gemma]! },
+      });
+    };
+    const modelPage = `Model ID\n\n\`${gemma}\` Copy\n\n| Unit Pricing | $0.10 per M input tokens, $0.30 per M output tokens |`;
+    expect((await get(pricing, modelPage.replace(gemma, qwen)))[gemma]?.kind).toBe("inconclusive");
+    expect((await get(pricing, modelPage.replace("$0.30", "$0.31")))[gemma]?.kind).toBe("inconclusive");
+    expect((await get(pricing, modelPage.replace("$0.30 per M output tokens", "$0.30 per M output tokens, $0.10 per M cached input tokens")))[gemma]?.kind)
+      .toBe("changed");
   });
 
   it("blocks confirmed rate changes but refuses duplicate or malformed evidence", async () => {
@@ -237,6 +273,20 @@ describe("funded pricing review job", () => {
     store,
     linear: { notify: vi.fn(async () => undefined), resolve: vi.fn(async () => undefined) },
     now: () => now,
+  });
+
+  it("records initial approvals for the three verified uncached Workers AI prices", async () => {
+    const store = jobStore([]);
+    const opts = { ...options(store), fetchFn: sourceFetch(), now: () => new Date("2026-12-01T00:00:00.000Z") };
+    await runFundedPricingReview(opts, signal);
+    for (const modelId of noCacheModels) {
+      expect(store.save).toHaveBeenCalledWith(expect.objectContaining({
+        modelId, version: FUNDED_PRICING_CATALOG[modelId]?.version,
+        sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/), blockedAt: null,
+        reviewedAt: "2026-12-01T00:00:00.000Z", validThrough: "2026-12-31T00:00:00.000Z",
+      }), "lease-1");
+      expect(opts.linear.resolve).toHaveBeenCalledWith(modelId, signal);
+    }
   });
 
   it("renews only matching pricing and clamps retirement, without replacing inconclusive evidence", async () => {

@@ -1,21 +1,25 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { CanonicalChatTransportFrameSchema } from "@matrix-os/contracts";
+import { canonicalChatDisplayedIncomingSeq, CanonicalChatTransportFrameSchema, DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import type { Kysely } from "kysely";
 import { fetchChatDetail, updateChatReadState } from "../../apps/mobile/lib/requests/canonical-chat";
 import { createCanonicalChatClient } from "../../desktop/src/renderer/src/lib/canonical-chat-client";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service";
 import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes";
-import { createCanonicalChatEventStream } from "../../packages/gateway/src/chat/event-stream";
+import { createGatewayChatEventStream } from "../../packages/gateway/src/chat/gateway-event-stream";
 import { registerCanonicalChatEventHttpRoute } from "../../packages/gateway/src/chat/event-http-route";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, type CollaborationTestDatabase } from "./collaboration-test-support";
+import { createNotificationRouter } from "../../packages/gateway/src/notifications/router";
+import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema";
 
 // HTTP dispatch/auth are local seams; the mobile serializer/parser, gateway,
 // transactions, outbox, SSE negotiation and desktop consumer stay real.
 let fixture: CollaborationTestDatabase;
 let repository: ChatRepository;
-let stream: ReturnType<typeof createCanonicalChatEventStream>;
+let stream: ReturnType<typeof createGatewayChatEventStream>;
+let router: ReturnType<typeof createNotificationRouter> | undefined;
 let app: Hono;
 let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 const owner = { type: "personal" as const, ownerId: "owner_mobile_read" };
@@ -35,8 +39,7 @@ beforeEach(async () => {
     turn: { ...snapshot.turns[0]!, status: "accepted" }, run: { ...run, status: "accepted" } });
   await repository.markRunRunning(owner, { chatId, runId: run.id, startedAt: run.createdAt });
   await repository.appendAssistantDelta(owner, { chatId, runId: run.id, messageId: "msg_mobile_reply", delta: "Read this reply.", createdAt: run.createdAt });
-  await repository.finishRun(owner, { chatId, runId: run.id, outcome: "completed", completedAt: run.createdAt });
-  stream = createCanonicalChatEventStream({ repository });
+  stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: input => router?.onChatEvent(input) });
   app = new Hono();
   const getPrincipal = (context: import("hono").Context) => ({
     userId: context.req.header("authorization") === `Bearer ${token}` ? owner.ownerId : "other_owner", source: "jwt" as const,
@@ -49,9 +52,14 @@ beforeEach(async () => {
 afterEach(async () => {
   await reader?.cancel(); reader = undefined;
   stream?.shutdown();
+  await router?.close(); router = undefined;
   await fixture?.destroy();
   vi.restoreAllMocks();
 });
+
+function finish(outcome: "completed" | "failed" | "aborted", completedAt = snapshot.runs[0]!.createdAt) {
+  return repository.finishRun(owner, { chatId, runId: snapshot.runs[0]!.id, outcome, completedAt });
+}
 
 function desktopRequest(path: string, method = "GET", body?: unknown) {
   return app.request(path, { method, headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -62,6 +70,7 @@ function desktopRequest(path: string, method = "GET", body?: unknown) {
 }
 
 it("a mobile HTTP acknowledgement persists the cursor and publishes the same cleared state to desktop and SSE", async () => {
+  await finish("completed");
   const desktop = createCanonicalChatClient({ get: desktopRequest, post: (path, body) => desktopRequest(path, "POST", body),
     patch: (path, body) => desktopRequest(path, "PATCH", body), delete: path => desktopRequest(path, "DELETE") });
   const shown = await fetchChatDetail(token, origin, chatId);
@@ -93,6 +102,7 @@ it("a mobile HTTP acknowledgement persists the cursor and publishes the same cle
 });
 
 it("a mobile read cannot clear a newer desktop manual reminder or acknowledge a different owner's chat", async () => {
+  await finish("completed");
   const shown = await fetchChatDetail(token, origin, chatId);
   const marked = await repository.updateReadState(owner, chatId, { type: "mark_unread" });
   const saved = await updateChatReadState(token, origin, chatId, {
@@ -104,4 +114,32 @@ it("a mobile read cannot clear a newer desktop manual reminder or acknowledge a 
     type: "mark_read", throughSeq: shown.record.readState!.latestIncomingSeq, baseVersion: marked.readState!.version,
   })).rejects.toThrow("Could not update the chat.");
   expect((await repository.get(owner, chatId))?.readState).toEqual(marked.readState);
+});
+
+it.each(["failed", "aborted"] as const)("consumes the displayed output of a %s run using the real read request and router", async outcome => {
+  const db = repository.kysely as unknown as Kysely<NotificationDatabase>;
+  await bootstrapNotificationDatabase(db);
+  const send = vi.fn().mockResolvedValue(undefined);
+  let now = Date.now();
+  router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences: async () => DEFAULT_NOTIFICATION_PREFERENCES,
+    transport: { send }, now: () => now });
+  await finish(outcome, new Date(now).toISOString());
+  await router.flush();
+  const displayed = await fetchChatDetail(token, origin, chatId);
+  expect(displayed.messages.find(message => message.role === "assistant")?.state).toBe("failed");
+  expect(displayed.record.readState).toMatchObject({ latestIncomingSeq: outcome === "failed" ? 2 : 0, unread: outcome === "failed" });
+  const throughSeq = canonicalChatDisplayedIncomingSeq(displayed.messages, displayed.runs);
+  expect(throughSeq).toBe(outcome === "failed" ? 2 : 0);
+  if (outcome === "failed") {
+    const saved = await updateChatReadState(token, origin, chatId, {
+      type: "mark_read", throughSeq, baseVersion: displayed.record.readState!.version,
+    });
+    expect(saved.readState).toMatchObject({ readThroughSeq: 2, unread: false });
+    await router.flush();
+  }
+  now += 60_000;
+  await router.tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(await db.selectFrom("notification_events").select("state").execute())
+    .toEqual(outcome === "failed" ? [{ state: "resolved" }] : []);
 });

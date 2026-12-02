@@ -9,6 +9,10 @@ export interface AttentionRequest {
   source: "canonical_chat" | "bot"; dedupeKey: string; createdAt: Date; expiresAt: Date;
   preview?: string; answerInFlight?: boolean;
 }
+export function canonicalAttentionKey(runId: string, kind: AttentionRequest["kind"], requestId: string): string {
+  return `${runId}:${kind}:${requestId}`;
+}
+
 type RequestRow = { ref: string; chat_id: string; run_id: string | null; event: unknown; created_at: Date; expires_at?: Date; kind?: string; answer_in_flight?: boolean };
 
 /** Reads the same durable requests/outcomes as Needs you, never transcript/replay buffers. */
@@ -51,7 +55,7 @@ export function createAttentionRequestSource(db: Kysely<NotificationDatabase>, o
     const requests: AttentionRequest[] = [];
     for (const row of canonical) {
       const parsed = CanonicalChatRunActivitySchema.safeParse(row.event);
-      if (!parsed.success) continue;
+      if (!parsed.success || !row.run_id) continue;
       const activity = parsed.data;
       if (activity.type !== "approval.requested" && activity.type !== "input.requested") continue;
       if (activity.type === "input.requested" && !activity.questions?.length) continue;
@@ -63,7 +67,7 @@ export function createAttentionRequestSource(db: Kysely<NotificationDatabase>, o
       const expiresAt = new Date(expiry ?? createdAt.getTime() + 24 * 60 * 60_000);
       if (expiresAt.getTime() <= now) continue;
       requests.push({ ref: row.ref, chatId: row.chat_id, runId: row.run_id, source: "canonical_chat", kind,
-        dedupeKey: `${row.run_id}:${kind}:${requestId}`, createdAt, expiresAt, preview: activity.title, answerInFlight: row.answer_in_flight });
+        dedupeKey: canonicalAttentionKey(row.run_id, kind, requestId), createdAt, expiresAt, preview: activity.title, answerInFlight: row.answer_in_flight });
     }
     // Bot tables are bootstrapped later than Chats and are optional on older owner databases.
     const hasBots = options.source !== "canonical_chat" && (await sql<{ present: boolean }>`SELECT to_regclass('bot_interactions') IS NOT NULL AS present`.execute(db)).rows[0]?.present;

@@ -17,6 +17,7 @@ import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { buildPlatformUserProof } from "../../packages/platform/src/session-routing-websocket.js";
 import { buildPreviewTerminalAccess } from "../../packages/platform/src/preview-terminal-access.js";
+import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
 
 function createApp(homePath: string, pushAdapter: PushAdapter, ownerId = "owner_a", auth?: MiddlewareHandler): Hono {
   const app = new Hono();
@@ -102,6 +103,44 @@ describe("POST/DELETE /api/push/register", () => {
       expect(await status()).toEqual({ enabled: true, registered: false });
     } finally {
       await db.destroy();
+    }
+  });
+
+  it("unregisters only this signed-out device while retaining its stored consent", async () => {
+    const fixture = process.env.MATRIX_TEST_POSTGRES_URL ? await createRealCollaborationTestDatabase() : undefined;
+    const dialect = fixture?.dialect ?? (await createTestPGlite()).dialect;
+    const db = new Kysely<NotificationDatabase>({ dialect });
+    try {
+      await bootstrapNotificationDatabase(db);
+      const push = createPushAdapter({ tokens: createPushTokenStore(db) });
+      adapters.push(push);
+      const app = createApp(homePath, push);
+      await push.registerToken("current_delivery", "ios", "owner_a", "my_phone");
+      await push.registerToken("other_delivery", "ios", "owner_a", "other_phone");
+      await push.registerToken("old_legacy_delivery", "ios", "owner_a");
+      await db.updateTable("notification_push_tokens").set({ identity: null }).where("token", "=", "old_legacy_delivery").execute();
+      await push.registerToken("foreign_delivery", "ios", "owner_b", "my_phone");
+      await push.removeToken("previously_disabled", "owner_a");
+
+      const unregister = { token: "my_phone", deliveryToken: "old_legacy_delivery", mode: "unregister" };
+      const foreign = createApp(homePath, push, "owner_b");
+      expect((await foreign.request("/api/push/register", pushRequest("DELETE", unregister))).status).toBe(403);
+      for (const payload of [unregister, unregister, { ...unregister, deliveryToken: "other_delivery" }]) {
+        const response = await app.request("/api/push/register", pushRequest("DELETE", payload));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true });
+      }
+      expect(await push.getRegistrationStatus("my_phone", "owner_a")).toEqual({ enabled: true, registered: false });
+      expect(await push.getRegistrationStatus("old_legacy_delivery", "owner_a")).toEqual({ enabled: true, registered: false });
+      expect(await push.getRegistrationStatus("other_phone", "owner_a")).toEqual({ enabled: true, registered: true });
+      expect(await push.getRegistrationStatus("my_phone", "owner_b")).toEqual({ enabled: true, registered: true });
+      expect(await push.getRegistrationStatus("previously_disabled", "owner_a")).toEqual({ enabled: false, registered: false });
+      expect(await db.selectFrom("notification_push_tokens").select("token").where("owner_id", "=", "owner_a").execute())
+        .toEqual([{ token: "other_delivery" }]);
+      expect(await push.refreshToken("renewed_delivery", "ios", "owner_a", "my_phone")).toBe(true);
+    } finally {
+      if (fixture) await fixture.destroy();
+      else await db.destroy();
     }
   });
 

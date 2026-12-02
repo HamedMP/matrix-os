@@ -225,6 +225,21 @@ text review environment values. The exact check set also includes
 `pricing_registry`. See [Funded AI pricing operations](./funded-pricing-operations.md)
 for the required evidence and activation order.
 
+## Production-only Bedrock candidate
+
+The `AI Relay Cloud Run` workflow accepts `production_bedrock_candidate=true`
+with `environment=production`, `promote=false`, and the full `expected_sha`
+of the reviewed main commit. This creates a zero-default-traffic revision
+in the existing production service without a Preview receipt. It takes the
+Cloudflare prices and token bindings from the single serving production
+revision and adds the pinned Bedrock role and routes. The workflow preserves
+service ingress, existing tags, and default traffic. It refuses to refresh
+price windows or move an existing candidate tag.
+
+Use the tagged URL for production relay checks. Retain the serving revision
+for rollback. To move canonical traffic, qualify the exact candidate and use
+the existing production promotion step with the reviewed production receipt.
+
 ## Canonical Platform control-plane staging
 
 Before production candidate acceptance, deploy the reviewed Platform control

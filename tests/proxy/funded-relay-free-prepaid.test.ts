@@ -40,7 +40,11 @@ function relayConfig() {
   })!;
 }
 
-/** A Workers AI stream whose exact usage prices at 24 microdollars (the shape the GLM relay tests use). */
+/** Exact cost of `workersAiStream` usage at the free model's reviewed rate (DeepSeek V4.1 Flash:
+ * 90 uncached input x $0.30 + 10 cached x $0.006 + 20 output x $1.20 per million tokens = 51.06, rounded up). */
+const STREAM_COST_MICROUSD = 52;
+
+/** A Workers AI stream whose exact usage prices at STREAM_COST_MICROUSD (the shape the GLM relay tests use). */
 function workersAiStream(): string {
   const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 10 } };
   const chunk = (value: object) => `data: ${JSON.stringify({ id: "response_1", model: MODEL, ...value })}\n\n`;
@@ -109,7 +113,7 @@ describe("relay billing choice", () => {
     expect(request).toMatchObject({ billingMode: "usage" });
     expect(request).not.toHaveProperty("billingPolicy");
     await vi.waitFor(() => expect(control.finalize).toHaveBeenCalledWith({ reservationId: "reservation_1",
-      tokenId: IDENTITY.tokenId, mode: "exact", actualCostMicrousd: 24 }, expect.any(AbortSignal)));
+      tokenId: IDENTITY.tokenId, mode: "exact", actualCostMicrousd: STREAM_COST_MICROUSD }, expect.any(AbortSignal)));
   });
 
   it.each([
@@ -181,9 +185,9 @@ describe("free Matrix AI end to end through the relay and the platform", () => {
     await vi.waitFor(async () => expect((await reservations(owner.identity.machineId))[0]?.status).toBe("settled"));
     const [settled] = await reservations(owner.identity.machineId);
     expect(Number(settled!.reserved_microusd)).toBeGreaterThan(0);
-    expect(Number(settled!.actual_microusd)).toBe(24);
+    expect(Number(settled!.actual_microusd)).toBe(STREAM_COST_MICROUSD);
     expect(JSON.parse(settled!.authorization_response).reservation).not.toHaveProperty("billingPolicy");
-    expect(await owner.repo.getFundingSummary(owner.identity)).toMatchObject({ reservedMicrousd: 0, settledThisMonthMicrousd: 24 });
+    expect(await owner.repo.getFundingSummary(owner.identity)).toMatchObject({ reservedMicrousd: 0, settledThisMonthMicrousd: STREAM_COST_MICROUSD });
     await expect(owner.repo.authorize({ credential: owner.credential.token, requestId: "direct_postpaid", modelId: MODEL,
       maxCostMicrousd: 1_000, billingMode: "usage", billingPolicy: "postpaid" })).rejects.toMatchObject({ code: "access_disabled" });
   });

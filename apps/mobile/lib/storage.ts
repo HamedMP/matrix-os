@@ -55,7 +55,7 @@ interface HostedGatewayRoute {
   runtimeSlot: string;
 }
 
-function parseHostedGatewayUrl(input: string): HostedGatewayRoute | null {
+export function parseHostedGatewayUrl(input: string): HostedGatewayRoute | null {
   let parsed: URL;
   try {
     parsed = new URL(input.trim());
