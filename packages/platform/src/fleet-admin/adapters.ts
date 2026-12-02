@@ -12,10 +12,23 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 
 type FetchLike = typeof fetch;
 
-async function readBoundedJson(res: Response): Promise<unknown> {
-  const text = await res.text();
-  if (Buffer.byteLength(text) > MAX_RESPONSE_BYTES) throw new Error('response_too_large');
-  return JSON.parse(text);
+/** Reads at most MAX_RESPONSE_BYTES, cancelling the body as soon as it would pass the limit. */
+export async function readBoundedJson(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
+  if (!res.body) return JSON.parse('');
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error('response_too_large');
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 const epochMs = z.number().int().nonnegative().nullable().optional();
