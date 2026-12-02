@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Alert, AppState } from "react-native";
 import { useRouter } from "expo-router";
 
+import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { syncPushRegistration } from "@/lib/push-registration-sync";
 import { useNotificationComputer } from "@/lib/use-notification-computer";
 
@@ -24,12 +25,12 @@ export function PushRegistrationSync() {
     let running = false;
 
     async function sync() {
-      if (!active || running) return;
+      if (!active || running || isNotificationSignOutInProgress()) return;
       running = true;
       try {
         const current = await computer.session();
-        if (!active || !current) return;
-        const result = await syncPushRegistration(current, () => active);
+        if (!active || !current || isNotificationSignOutInProgress()) return;
+        const result = await syncPushRegistration(current, () => active && !isNotificationSignOutInProgress());
         if (active && result === "confirmation-required" && AppState.currentState === "active"
           && recoveryScope.current !== computer.key) {
           recoveryScope.current = computer.key;

@@ -12,6 +12,7 @@ import type { ManagedPiRuntimeBinding } from "../bots/runtime-registry.js";
 import { getService } from "../integrations/registry.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { CanonicalProviderRunEventSchema, type CanonicalProviderRunEvent } from "./provider-adapter.js";
+import { GMAIL_CONSENT_TITLE, gmailConsentDescription } from "../google-data/runtime/consent-notice.js";
 import { CALL_TOOL, createClaudeCustomMcpApprovalControl } from "./claude-custom-mcp-approval.js";
 import type { CustomMcpApprovalClient } from "./custom-mcp-approval-client.js";
 import type { ManagedPiMcpClient } from "./managed-pi-mcp-client.js";
@@ -150,20 +151,8 @@ export function createManagedPiOwnerTools(deps: {
     if (!deps.googleCollection) throw new BotBrokerActionError("unavailable");
     return deps.googleCollection.prepare(binding, selected.connectionId, signal, async (notice, consentSignal) => {
       if (!allowPrompt) throw new BotBrokerActionError("not_granted");
-      const { disclosure, expiresAt } = notice;
-      const kinds = { 'gmail-metadata': 'Email details', 'gmail-content': 'Email contents',
-        'gmail-attachments': 'Attachments', 'google-derived-context': 'Saved email context' };
-      const seconds = disclosure.retention.maxAgeSeconds;
-      const unit = seconds % 86400 === 0 ? [seconds / 86400, "day"] as const
-        : seconds % 3600 === 0 ? [seconds / 3600, "hour"] as const
-          : seconds % 60 === 0 ? [seconds / 60, "minute"] as const : [seconds, "second"] as const;
-      const duration = `${unit[0]} ${unit[1]}${unit[0] === 1 ? "" : "s"}`;
-      const description = [`Account: ${selected.label}`, `Purpose: ${disclosure.purpose}`,
-        `Recipients: ${disclosure.recipients.map(recipient => `${recipient.name} (${recipient.role})`).join(", ")}`,
-        `Data: ${disclosure.dataKinds.map(kind => kinds[kind]).join(", ")}`,
-        `Retention: up to ${duration}`, `Permission expires: ${expiresAt}`,
-        'This permission is separate from connecting Gmail.'].join("\n");
-      const proof = await askOwner(run, "Allow this AI to use Gmail data?", description, consentSignal, notice.actionDigest);
+      const description = gmailConsentDescription({ disclosure: notice.disclosure, expiresAt: notice.expiresAt, accountLabel: selected.label });
+      const proof = await askOwner(run, GMAIL_CONSENT_TITLE, description, consentSignal, notice.actionDigest);
       if (!proof) throw new BotBrokerActionError("denied");
       return { platformApprovalProof: proof };
     }, actionId);

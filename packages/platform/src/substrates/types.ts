@@ -72,7 +72,18 @@ export interface RuntimeSubstrate {
    * running from another state (for example to push managed-feature config
    * to the woken runtime). Must not throw or block.
    */
-  onResumed?(ref: RuntimeRef): void;
+  onResumed?(ref: RuntimeRef, info?: RuntimeResumeInfo): void;
+}
+
+/** What started a wake: an owner HTTP request, an owner WebSocket, the scheduled-wake pass, or a cancelled sleep. */
+export type WakeTrigger = 'request' | 'websocket' | 'scheduled' | 'sleep_cancelled';
+
+/** Facts about a wake that moved the platform record to running (ENG-520 telemetry). */
+export interface RuntimeResumeInfo {
+  clerkUserId: string;
+  trigger: WakeTrigger;
+  /** From the start of the host start request to the recorded running state. */
+  wakeDurationMs: number;
 }
 
 export type StopRuntimeResult =

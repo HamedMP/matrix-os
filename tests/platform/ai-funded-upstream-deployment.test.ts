@@ -87,6 +87,17 @@ describe("funded upstream preference deployment", () => {
       'AI_FUNDED_BEDROCK_MODEL_IDS=["claude-sonnet-5"]',
       `AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH=${validThrough}`,
     ]);
+    expect(production.env).not.toHaveProperty("AI_FUNDED_BEDROCK_DEFAULT_ENABLED");
+    expect(preview.env).not.toHaveProperty("AI_FUNDED_BEDROCK_DEFAULT_ENABLED");
+    const noCohort = { AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "" };
+    const standalone = run("env-bindings", "production", noCohort);
+    expect(standalone.status, standalone.stderr).toBe(0);
+    expect(standalone.stdout.split("|")).toEqual(bindings.stdout.split("|").slice(0, -1));
+    expect(run("secret-bindings", "production", noCohort).stdout)
+      .toBe(",AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest");
+    expect(run("env-bindings", "production", {
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "2020-01-01T00:00:00.000Z",
+    }).status).toBe(0);
     const previewSecrets = run("secret-bindings", "preview").stdout.split(",");
     expect(previewSecrets).toEqual([
       "",
@@ -105,17 +116,17 @@ describe("funded upstream preference deployment", () => {
     expect(run("secret-bindings", "preview", { AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false" }).stdout)
       .toBe("");
 
-    const enabledRevision = JSON.stringify({
-      spec: { containers: [{ env: [
-        { name: "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED", value: "true" },
-        { name: "AI_FUNDED_BEDROCK_MODEL_IDS", value: '["claude-sonnet-5"]' },
-        { name: "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH", value: validThrough },
-        { name: "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-preference-owner-ids-preview", key: "latest" } } },
-        { name: "AI_FUNDED_UPSTREAM_SELECTION_SECRET", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-selection-secret-preview", key: "latest" } } },
-        { name: "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY", valueFrom: { secretKeyRef: { name: "posthog-feature-flags-secure-api-key-preview", key: "latest" } } },
-        { name: "POSTHOG_PROJECT_TOKEN", valueFrom: { secretKeyRef: { name: "posthog-project-token-preview", key: "latest" } } },
-      ] }] },
-    });
+    const env = [
+      { name: "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED", value: "true" },
+      { name: "AI_FUNDED_BEDROCK_MODEL_IDS", value: '["claude-sonnet-5"]' },
+      { name: "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH", value: validThrough },
+      { name: "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-preference-owner-ids-preview", key: "latest" } } },
+      { name: "AI_FUNDED_UPSTREAM_SELECTION_SECRET", valueFrom: { secretKeyRef: { name: "ai-funded-upstream-selection-secret-preview", key: "latest" } } },
+      { name: "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY", valueFrom: { secretKeyRef: { name: "posthog-feature-flags-secure-api-key-preview", key: "latest" } } },
+      { name: "POSTHOG_PROJECT_TOKEN", valueFrom: { secretKeyRef: { name: "posthog-project-token-preview", key: "latest" } } },
+    ];
+    const revision = (bindings = env) => JSON.stringify({ spec: { containers: [{ env: bindings }] } });
+    const enabledRevision = revision();
     const verify = (target: string, revision: string, extra: Record<string, string> = {}) => spawnSync(
       "bash",
       ["-c", 'printf "%s" "$REVISION_JSON" | scripts/ci/platform-funded-upstream-env.sh verify-revision "$TARGET"'],
@@ -127,6 +138,10 @@ describe("funded upstream preference deployment", () => {
     );
     const verified = verify("preview", enabledRevision);
     expect(verified.status, verified.stderr).toBe(0);
+    const withoutCohort = revision(env.filter(({ name }) => name !== "AI_FUNDED_UPSTREAM_PREFERENCE_OWNER_IDS"
+      && name !== "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH"));
+    expect(verify("preview", withoutCohort, noCohort).status).toBe(0);
+    expect(verify("preview", enabledRevision, noCohort).status).not.toBe(0);
     const productionRevision = enabledRevision.replaceAll('-preview"', '"');
     expect(verify("production", productionRevision).status).toBe(0);
     expect(verify("preview", enabledRevision.replace("POSTHOG_PROJECT_TOKEN", "UNRELATED_TOKEN")).status).not.toBe(0);
@@ -154,7 +169,7 @@ describe("funded upstream preference deployment", () => {
     ["empty models", { AI_FUNDED_BEDROCK_MODEL_IDS: "[]" }],
     ["duplicate models", { AI_FUNDED_BEDROCK_MODEL_IDS: '["claude-sonnet-5","claude-sonnet-5"]' }],
     ["delimiter injection", { AI_FUNDED_BEDROCK_MODEL_IDS: '["claude|sonnet"]' }],
-    ["expired window", { AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "2026-01-01T00:00:00.000Z" }],
+    ["invalid UTC date", { AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "2026-02-31T00:00:00.000Z" }],
     ["oversized window", { AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: new Date(Date.now() + 31 * 24 * 60 * 60_000).toISOString() }],
   ])("rejects %s before deployment", (_name, extra) => {
     const result = spawnSync("bash", ["scripts/ci/platform-funded-upstream-env.sh", "env-bindings", "preview"], {

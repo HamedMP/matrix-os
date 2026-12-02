@@ -11,7 +11,9 @@ export interface GoogleInferenceIdentity {
   api: BotModelRoute["api"];
   modelId: string;
   harnessVersion: string;
-  credential: { kind: "api_key" | "auth_token"; fingerprint: string; generation: string | null };
+  /** External chat harness identity. Absent for the Matrix Pi broker, which uses its scope-runtime adapter id. */
+  harnessId?: string;
+  credential: { kind: "api_key" | "auth_token" | "subscription" | "harness_profile"; fingerprint: string; generation: string | null };
   /** Stable downstream descriptor from authenticated control, never a temporary relay credential. */
   managed?: import('@matrix-os/contracts').GoogleQualifiedFundedBinding;
 }

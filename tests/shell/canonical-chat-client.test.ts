@@ -175,6 +175,17 @@ describe("canonical shell Chat client", () => {
     await expect(client.delete("chat_shell_test", "req_delete_1")).rejects.toThrow();
   });
 
+  it("sends archive deletion to the guarded route and never falls back on an older gateway", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 404 }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn });
+    await expect(client.delete("chat_shell_test", "req_archive_delete", 3)).rejects.toThrow();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://matrix.test/api/chats/chat_shell_test/archived?clientRequestId=req_archive_delete&baseRevision=3&readStateVersion=1&fundingVersion=1&importSourceVersion=1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
   it("projects canonical parts without exposing raw structured payloads", () => {
     expect(projectCanonicalMessages([{
       id: "msg_shell_user", chatId: "chat_shell_test", seq: 1, role: "user", state: "committed",

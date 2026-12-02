@@ -4,10 +4,10 @@ import { appOrigin } from '../origins.js';
 import { createHostdClient, createHostdDispatcher } from './hostd-client.js';
 import { loadMetalSubstrateConfig } from './metal-config.js';
 import { createMetalHostsRepository } from './metal-hosts-repository.js';
-import { createMetalProvisioner, type MetalProvisioner } from './metal-provisioner.js';
+import { createMetalProvisioner, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
 import { createMetalVmDeletionDrainer } from './metal-vm-deletions.js';
 import { createLifecycleReader } from './metal-lifecycle-reader.js';
-import { createMetalSleeper, startMetalSleeperWorker, type MetalSleeperWorker } from './metal-sleeper.js';
+import { createMetalSleeper, startMetalSleeperWorker, type MetalSleeperDeps, type MetalSleeperWorker } from './metal-sleeper.js';
 import { METAL_MAINTENANCE_LOCK_KEY, METAL_SCHEDULED_WAKE_LOCK_KEY, METAL_SLEEPER_LOCK_KEY, runAsSingleton } from './metal-singleton.js';
 import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { createFreeTierSleepSwitch } from '../free-tier/switches.js';
@@ -130,6 +130,10 @@ export function createConfiguredMetalRuntime(input: {
   platformSecret?: string;
   /** Server-side PostHog flags (ENG-608) for the `free-tier-sleep` switch; absent keeps env behavior. */
   flags?: ServerFeatureFlags;
+  /** Build start/failure hooks for free runtime telemetry (ENG-520). */
+  lifecycle?: MetalBuildLifecycle;
+  /** Called after the sleeper records a free runtime asleep (ENG-520 telemetry). */
+  onSlept?: MetalSleeperDeps['onSlept'];
   log?: Log;
 }): MetalRuntime | undefined {
   const log = input.log ?? defaultLog;
@@ -161,6 +165,7 @@ export function createConfiguredMetalRuntime(input: {
     publicAppOrigin: appOrigin(input.env),
     drainMachineDeletions: (machineId, signal) => drainer.drainMachine(machineId, signal),
     cloudInitTemplate,
+    ...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),
   });
   const worker = input.backgroundWorkersEnabled
     ? startMetalMaintenanceWorker({
@@ -171,7 +176,7 @@ export function createConfiguredMetalRuntime(input: {
     })
     : undefined;
   const sleeper = input.backgroundWorkersEnabled && isFreeTierSleepEnabled(input.env)
-    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, log, input.flags)
+    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, log, input.flags, input.onSlept)
     : undefined;
   let closing: Promise<void> | undefined;
   return {
@@ -197,6 +202,7 @@ function startConfiguredSleeper(
   platformSecret: string | undefined,
   log: Log,
   flags: ServerFeatureFlags | undefined,
+  onSlept: MetalSleeperDeps['onSlept'],
 ): MetalSleeperWorker | undefined {
   const lookup = substrates?.get('metal');
   const metal = lookup?.ok ? lookup.substrate : undefined;
@@ -213,6 +219,7 @@ function startConfiguredSleeper(
     substrate: metal as OnDemandRuntimeSubstrate,
     readLifecycle: createLifecycleReader({ substrates, platformSecret }),
     sleepAllowed: createFreeTierSleepSwitch(flags),
+    ...(onSlept ? { onSlept } : {}),
   });
   const worker = startMetalSleeperWorker({
     sleeper: { tick: sleeper.sleepTick },

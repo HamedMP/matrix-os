@@ -22,7 +22,7 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
   ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)])) : value;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 /** Shared with explicit collection admission; never exposes the observed identity. */
-export const googleRuntimeIdentityDigest = (value: { binding: PiRuntimeBinding; identity: GoogleInferenceIdentity }) => digest(value);
+export const googleRuntimeIdentityDigest = (value: { binding: PiRuntimeBinding | import('./chat-run-routes.js').GoogleChatRunBinding; identity: GoogleInferenceIdentity }) => digest(value);
 const sourceIds = (context: GoogleContext) => context.sources.map(source => source.originId).sort();
 
 /** Broker-only composition. A null marker preserves ordinary runs but DOES NOT qualify unknown saved

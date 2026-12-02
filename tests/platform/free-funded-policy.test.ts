@@ -11,6 +11,7 @@ import { initializeCustomerFundedStarterPolicy } from '../../packages/platform/s
 import { insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { FREE_MANAGED_MODEL_ID } from '../../packages/platform/src/free-tier/funded-policy.js';
+import { createFreeAllowanceExhaustionReporter, type FreeTierTelemetry } from '../../packages/platform/src/free-tier/telemetry.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from './free-tier-postgres-helper.js';
 import { insertFreeMetalRuntime } from './free-funded-test-helper.js';
@@ -19,7 +20,7 @@ import { insertFreeMetalRuntime } from './free-funded-test-helper.js';
  * Free Matrix AI on metal (spec 2691, ENG-520 Task P7; ported from PR #3437,
  * container fixtures swapped for metal). A free runtime pays only from a $5
  * allowance each UTC day, capped at $20 of allowance usage per UTC month, with
- * no starter credit, on the managed GLM model only, under a global daily spend ceiling
+ * no starter credit, on the managed default model only, under a global daily spend ceiling
  * answered as busy. Faults detected: a free owner given starter credit or reaching other models, an
  * allowance granted twice, kept past its day, or not reset at the month
  * boundary, allowance usage passing the monthly cap, free spend passing the
@@ -57,10 +58,14 @@ async function addRuntime(db: PlatformDB, index: number, kind: 'free' | 'custome
   return { ownerId: `user_${kind}${index}`, machineId, runtimeSlot: 'primary' };
 }
 
-function harness(db: PlatformDB, dailyFundedSpendMicrousd: number | undefined, clock: { now: Date }) {
+function harness(
+  db: PlatformDB, dailyFundedSpendMicrousd: number | undefined, clock: { now: Date },
+  onFreeAllowanceRefused?: Parameters<typeof createAiFundedPolicyRepository>[0]['onFreeAllowanceRefused'],
+) {
   const repo = createAiFundedPolicyRepository({
     db, credentialHashSecret: 'h'.repeat(32), now: () => clock.now,
     freeFunding: dailyFundedSpendMicrousd === undefined ? {} : { dailyFundedSpendMicrousd },
+    ...(onFreeAllowanceRefused ? { onFreeAllowanceRefused } : {}),
   });
   return {
     repo,
@@ -110,6 +115,51 @@ describe('free funded policy', () => {
       .where('kind', '=', 'promotional_grant').orderBy('entry_id').execute();
     expect(grants.map((grant) => [grant.entry_id.split(':')[0], Number(grant.amount_microusd)]))
       .toEqual([['free-daily', 5 * USD]]);
+  });
+
+  it('reports a free owner out of allowance once per window and period, daily then monthly (ENG-520)', async () => {
+    const allowanceExhausted = vi.fn();
+    const telemetry = { allowanceExhausted } as unknown as FreeTierTelemetry;
+    const reporter = createFreeAllowanceExhaustionReporter({ db, telemetry });
+    const free = harness(db, 100 * USD, clock, reporter.refused);
+    const identity = await addRuntime(db, 1, 'free', NOV);
+    const paid = harness(db, 100 * USD, clock, reporter.refused);
+    const customer = await paid.credential(await addRuntime(db, 2, 'customer', NOV));
+
+    const today = await free.credential(identity);
+    await free.spend(today, 3 * USD);
+    // Refused for its size while $2 is still usable: not an exhaustion.
+    await expect(free.authorize(today, 2 * USD + 1)).rejects.toThrow(refusal('insufficient_credit'));
+    await reporter.drain();
+    expect(allowanceExhausted).not.toHaveBeenCalled();
+    await free.spend(today, 2 * USD);
+    await expect(free.authorize(today, 1)).rejects.toThrow(refusal('insufficient_credit'));
+    await expect(free.authorize(today, 1)).rejects.toThrow(refusal('insufficient_credit'));
+    // A paid runtime's refusal is not a free allowance.
+    await expect(paid.authorize(customer, 10_000 * USD)).rejects.toThrow();
+    await reporter.drain();
+    expect(allowanceExhausted.mock.calls).toEqual([[{ clerkUserId: identity.ownerId, window: 'daily' }]]);
+
+    // Days 21 to 23 spend the rest of the month's $20: the next refusal is the monthly cap.
+    for (const day of ['21', '22', '23']) {
+      clock.now = new Date(`2026-11-${day}T12:00:00.000Z`);
+      await free.spend(await free.credential(identity), 5 * USD);
+    }
+    clock.now = new Date('2026-11-24T12:00:00.000Z');
+    const capped = await free.credential(identity);
+    await expect(free.authorize(capped, 1)).rejects.toThrow();
+    clock.now = new Date('2026-11-25T12:00:00.000Z');
+    await expect(free.authorize(await free.credential(identity), 1)).rejects.toThrow();
+    await reporter.drain();
+    expect(allowanceExhausted.mock.calls.slice(1)).toEqual([[{ clerkUserId: identity.ownerId, window: 'monthly' }]]);
+  });
+
+  it('answers a free refusal unchanged when the allowance hook throws', async () => {
+    const free = harness(db, 100 * USD, clock, () => { throw new Error('hook'); });
+    const credential = await free.credential(await addRuntime(db, 1, 'free', NOV));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(free.authorize(credential, 5 * USD + 1)).rejects.toThrow(refusal('insufficient_credit'));
+    warn.mockRestore();
   });
 
   it('grants a new $5 each UTC day and retires the unused remainder when its day ends', async () => {

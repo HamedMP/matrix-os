@@ -342,6 +342,48 @@ describe('metal idle sleeper', () => {
     expect(sleepAllowed.mock.calls.length).toBeLessThanOrEqual(2 * SLEEP_CANDIDATES_PER_TICK);
   });
 
+  it('reports each recorded sleep with its reason, and a scheduled wake with its trigger (ENG-520)', async () => {
+    const idle = await seedMachine();
+    const guarded = await seedMachine({ overrides: { awakeSince: ago(IDLE_GUARD_AFTER_MS), lastActivityAt: ago(IDLE_GUARD_AFTER_MS + MINUTE) } });
+    const onSlept = vi.fn();
+    const { sleeper: s, substrate } = sleeper({
+      onSlept,
+      lifecycle: async (m) => ({ ok: true, status: m.machineId === guarded ? { ...IDLE, busy: true, busyReasons: ['routine'] } : IDLE }),
+    });
+    const onResumed = vi.fn();
+    substrate.onResumed = onResumed;
+
+    await s.tick(NOW);
+
+    expect(onSlept.mock.calls.map(([m, reason]) => [m.machineId, reason]).sort()).toEqual([[guarded, 'idle_guard'], [idle, 'idle']].sort());
+    expect(onSlept.mock.calls[0]?.[0].clerkUserId).toMatch(/^user_owner/);
+
+    // A saved wake run by the wake pass reports `scheduled`.
+    await db.executor.updateTable('user_machines').set({ next_wake_at: NOW }).where('machine_id', '=', idle).execute();
+    await s.wakeTick(new Date(NOW.getTime() + MINUTE));
+    expect(onResumed).toHaveBeenCalledWith(expect.objectContaining({ machineId: idle }), expect.objectContaining({
+      trigger: 'scheduled', clerkUserId: (await machine(idle)).clerkUserId, wakeDurationMs: expect.any(Number),
+    }));
+  });
+
+  it('reports a VM the host already put to sleep as host_asleep, and a throwing hook changes nothing', async () => {
+    const id = await seedMachine();
+    const onSlept = vi.fn(() => { throw new Error('hook'); });
+    const { sleeper: s } = sleeper({ onSlept, lifecycle: { ok: false, code: 'asleep' } });
+    await s.tick(NOW);
+    expect(onSlept).toHaveBeenCalledWith(expect.objectContaining({ machineId: id }), 'host_asleep');
+    expect(await machine(id)).toMatchObject({ status: 'suspended' });
+    expect(logs).toContainEqual({ event: 'sleep_hook_failed', fields: { machineId: id, code: 'Error' } });
+  });
+
+  it('reports no sleep for a VM it did not suspend', async () => {
+    await seedMachine({ paid: true, overrides: { awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR) } });
+    await seedMachine({ overrides: { lastActivityAt: ago(30 * MINUTE) } });
+    const onSlept = vi.fn();
+    await sleeper({ onSlept }).sleeper.tick(NOW);
+    expect(onSlept).not.toHaveBeenCalled();
+  });
+
   it('never sleeps paid VMs', async () => {
     const paid = await seedMachine({ paid: true, overrides: { awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR) } });
     const { sleeper: s, stop, readLifecycle } = sleeper();

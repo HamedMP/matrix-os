@@ -81,7 +81,7 @@ const TRIAL_PAYMENT_SUSPEND_DELAY_MS = 24 * 60 * 60 * 1000;
 export function createStripeWebhookHandler(options: Parameters<typeof createBillingRoutes>[0], emitTelemetry: NonNullable<Parameters<typeof createBillingRoutes>[0]['captureEvent']>) {
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
-  const persistEntitlement = options.upsertEntitlement ?? upsertBillingEntitlement;
+  const persistStoredEntitlement = options.upsertEntitlement ?? upsertBillingEntitlement;
 
   /**
    * ENG-520 launch guard, layer 3, strictly attempt-scoped: a completed
@@ -141,6 +141,13 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     const googlePurchase = event.type === 'invoice.paid' ? invoiceTrackingEvent(event.data.object) : null;
     const googleAcquisition = event.type === 'invoice.paid' ? invoiceAcquisitionIdentity(event.data.object) : null;
     let preparationToResume: { intentId: string; clerkUserId: string } | undefined;
+    // Owners whose stored entitlement this event wrote: after the commit their plan reaches Clerk
+    // and PostHog person properties (ENG-520), so a rolled-back plan is never published.
+    const entitlementOwners = new Set<string>();
+    const persistEntitlement: typeof persistStoredEntitlement = async (trx, record) => {
+      await persistStoredEntitlement(trx, record);
+      entitlementOwners.add(record.clerkUserId);
+    };
     try {
       const webhookProcessedAt = now();
       const result = await runBillingWebhookTransaction(options.db, async (trx) => {
@@ -512,6 +519,13 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         }
         return { received: true, processed: true };
       });
+      for (const owner of entitlementOwners) {
+        try {
+          options.planSync?.schedule(owner);
+        } catch (err: unknown) {
+          console.error('[billing] plan metadata sync scheduling failed:', err instanceof Error ? err.name : typeof err);
+        }
+      }
       if (preparationToResume && options.prebilling) {
         void options.prebilling.resumePreparation(preparationToResume).catch((err: unknown) => {
           console.error(

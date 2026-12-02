@@ -144,7 +144,12 @@ export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder
 /** Stored server receipts count as incoming; user text/metadata never does. */
 export function incomingChatMessagePredicate(alias = "chat_messages"): RawBuilder<boolean> {
   const role = sql.ref<string>(`${alias}.role`), parts = sql.ref(`${alias}.parts`), state = sql.ref<string>(`${alias}.state`);
-  return sql<boolean>`${state}='committed' AND (${role}='assistant' OR (${role}='system' AND ${parts} @> '[{"type":"routine_receipt","engine":"matrix"}]'::jsonb))
+  const chatId = sql.ref<string>(`${alias}.chat_id`), runId = sql.ref<string>(`${alias}.run_id`);
+  return sql<boolean>`((${state}='committed' AND (${role}='assistant' OR (${role}='system'
+    AND ${parts} @> '[{"type":"routine_receipt","engine":"matrix"}]'::jsonb)))
+    OR (${state}='failed' AND ${role}='assistant' AND EXISTS (
+      SELECT 1 FROM chat_runs failed_run WHERE failed_run.chat_id=${chatId} AND failed_run.id=${runId} AND failed_run.status='failed'
+    )))
     AND ${visibleChatMessagePredicate(alias)}`;
 }
 

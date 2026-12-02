@@ -4,6 +4,7 @@ import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { PushRegistrationSync } from "../components/PushRegistrationSync";
 import { DevicePushSettings } from "../components/settings/DevicePushSettings";
+import { GatewayClient } from "../lib/gateway-client";
 import type { NotificationComputer } from "../lib/use-notification-computer";
 import { jsonResponse } from "./mobile-shell-test-utils";
 
@@ -13,10 +14,11 @@ jest.mock("@/lib/use-notification-computer", () => ({ useNotificationComputer: (
 
 const TOKEN = "ExponentPushToken[retained-before-upgrade]";
 const GATEWAY_URL = "https://app.matrix-os.com/vm/preview?runtime=review";
-const computerA = {
-  client: {}, url: GATEWAY_URL, key: `owner:${GATEWAY_URL}`, name: "Preview computer", address: "https://app.matrix-os.com/vm/preview",
+const computerA: NotificationComputer = {
+  client: new GatewayClient(GATEWAY_URL, "owner-token"), nativeOwnerId: "owner", url: GATEWAY_URL,
+  key: `owner:${GATEWAY_URL}`, name: "Preview computer", address: "https://app.matrix-os.com/vm/preview",
   session: async () => ({ clerkToken: "owner-token", gatewayUrl: GATEWAY_URL, scopeKey: `owner:${GATEWAY_URL}` }),
-} as NotificationComputer;
+};
 let mockComputer = computerA;
 let enabled: boolean | null;
 let listener: ((state: AppStateStatus) => void) | undefined;

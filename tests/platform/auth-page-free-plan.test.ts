@@ -132,7 +132,11 @@ describe('platform pre-VPS page on the Free plan', () => {
     expect(dom.window.document.querySelector('.default-installs-error')?.textContent).toBe(FREE_PLAN_COPY.capacityFull);
     const provision = requests.find((request) => request.url === '/api/auth/provision-runtime');
     expect(JSON.parse(String(provision?.init?.body))).not.toHaveProperty('developerTools');
-    expect(button(dom, FREE_PLAN_COPY.setupLabel)?.disabled).toBe(false);
+    // The full plan is not a dead end: the same button retries the start (ENG-520).
+    const retry = button(dom, FREE_PLAN_COPY.retryLabel);
+    expect(retry?.disabled).toBe(false);
+    retry!.click();
+    await waitForCondition(() => requests.filter((request) => request.url === '/api/auth/provision-runtime').length === 2);
   });
 
   it('says setup could not start, without VPS, when a free start fails for another reason', async () => {

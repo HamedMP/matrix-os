@@ -18,6 +18,7 @@ import { createGoogleOwnerConsentClient } from '../google-data/runtime/owner-con
 import { createGoogleToolEgressGuard } from '../google-data/runtime/tool-egress.js';
 import { googleCollectionActionKinds } from '../google-data/runtime/collection-action-kinds.js';
 import { assertGoogleCollectionChat } from './google-context-admission.js';
+import type { ChatRunRouteRegistry, GoogleChatRunBinding } from '../google-data/runtime/chat-run-routes.js';
 
 /** Owner database composition only. Missing platform transport denies classified
  * Google work. No profiles, consent or classification are invented at startup;
@@ -32,6 +33,8 @@ export async function createGoogleBrokerRuntime<DB>(options: {
   pilotAdmission?: GoogleDataPilotConfig;
   /** Owning snapshot adapter. Required for an enabled production pilot, before any source transfer. */
   admitContext?: (binding: PiRuntimeBinding, signal: AbortSignal) => Promise<void>;
+  /** Attested chat-harness routes (Claude Code, Codex, Hermes, Kernel). */
+  chatRoutes?: Pick<ChatRunRouteRegistry, 'lookupRun' | 'inferenceSignal' | 'resolveIdentity'>;
 }) {
   const contexts = createGoogleContextStore(options.database);
   const pins = createGoogleRunPinStore(options.database);
@@ -159,6 +162,23 @@ export async function createGoogleBrokerRuntime<DB>(options: {
         return await collection.prepare(binding, accountUUID, AbortSignal.any([signal, closing.signal]));
       } finally { if (--collections === 0) { collectionsDone?.(); collectionsDone = undefined; } }
     },
+    /** Same collection flow for an attested chat-harness run. Host pilot admission still applies. */
+    async prepareChatCollection(binding: GoogleChatRunBinding, accountUUID: string, signal: AbortSignal,
+      requestConsent: GoogleCollectionClientDependencies['requestConsent'], actionId = 'get_message') {
+      const routes = options.chatRoutes;
+      if (!routes || closed || collections >= 32 || (options.pilotAdmission && !(options.pilotAdmission.enabled
+        && binding.ownerId === options.pilotAdmission.ownerId))) return deny();
+      if (collections++ === 0) collectionDrain = new Promise(resolve => { collectionsDone = resolve; });
+      try {
+        const collection = createGoogleCollectionClient({ registry: routes, contexts: collectionContexts, pins: collectionPins,
+          policyClient, ownerConsentClient, requestConsent, requiredDataKinds: googleCollectionActionKinds(actionId),
+          resolveIdentity: (value, identitySignal) => routes!.resolveIdentity(value, AbortSignal.any([identitySignal, closing.signal])) });
+        return await collection.prepare(binding, accountUUID, AbortSignal.any([signal, closing.signal]));
+      } finally { if (--collections === 0) { collectionsDone?.(); collectionsDone = undefined; } }
+    },
+    /** Owner-scoped reviewed-profile disclosures, used only to offer eligible chat routes. */
+    disclosures: (ownerId: string, accountUUID: string, signal: AbortSignal) =>
+      ownerConsentClient.disclosures(ownerId, accountUUID, AbortSignal.any([signal, closing.signal])),
     start: () => { if (!closed) pins.startCleanup(); },
     async close() {
       closed = true; closing.abort(); observed.clear();
