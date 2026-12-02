@@ -718,3 +718,51 @@ describe('review fixes (Greptile, layer 4, round 6)', () => {
       .toEqual([{ action: 'resume', status: 'queued', stripe_subscription_id: 'sub_back' }]);
   });
 });
+
+describe('review fixes (Greptile, layer 4, round 7)', () => {
+  it('ends a refund when the reconciler retry gets a definite Stripe refusal', async () => {
+    let attempt = 0;
+    const stripe = fakeStripe({
+      createRefund: async () => {
+        attempt += 1;
+        // First a lost response; on retry, Stripe says the charge is already fully refunded.
+        if (attempt === 1) throw new Error('socket hang up');
+        throw Object.assign(new Error('charge_already_refunded'), { statusCode: 400 });
+      },
+      findRefund: async () => null,
+    });
+    const svc = service({ stripe });
+    const prepared = await svc.prepare(actor('billing'), refund(2500));
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'executing' });
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    await svc.reconcileOne();
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'failed', result_code: 'provider_refused' });
+    // The cap it held is released at once, not after 23 hours.
+    const next = await svc.prepare(actor('billing'), refund(2000));
+    await expect(svc.execute(actor('billing'), next.actionId, { idempotencyKey: '56565656-5656-4656-8656-565656565656' }))
+      .rejects.not.toMatchObject({ code: 'limit' });
+  });
+
+  it('resumes a repaid owner even when more than a page of unpaid owners comes first', async () => {
+    // 120 completed comp_expired suspensions of owners who have not paid, then one who has.
+    const t = NOW.toISOString();
+    for (let i = 0; i < 121; i += 1) {
+      const owner = i === 120 ? 'user_repaid1' : `user_unpaid${i}`;
+      await db.executor.insertInto('user_machines').values({
+        machine_id: `m-${i}`, clerk_user_id: owner, handle: `h${i}`, provisioned_at: t, status: 'suspended', substrate: 'vps',
+      } as never).execute();
+      await db.executor.insertInto('billing_runtime_actions').values({
+        id: `bra-${i}`, machine_id: `m-${i}`, stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'comp_expired',
+        status: 'completed', execute_after: t, attempts: 1, created_at: t, updated_at: t,
+        completed_at: new Date(NOW.getTime() - (121 - i) * 1000).toISOString(),
+      } as never).execute();
+    }
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
+      stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_repaid', 'cus_r', 'user_repaid1', 'primary', 'builder', 'price_1', 'active', ${t}, 'evt_r', ${t})`.execute(db.executor);
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await db.executor.selectFrom('billing_runtime_actions').select('machine_id').where('action', '=', 'resume').execute())
+      .toEqual([{ machine_id: 'm-120' }]);
+  });
+});

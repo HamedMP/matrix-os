@@ -264,7 +264,20 @@ export function createFleetActionService(deps: FleetActionDeps & {
       }
       const plan = handler.execute(action, deps);
       if (handler.recover && plan.kind === 'external' && now.getTime() - record.createdAt.getTime() < FLEET_RETRY_WINDOW_MS) {
-        await settleExternal(record, await plan.run(record));
+        let outcome: ExternalOutcome;
+        try {
+          outcome = await plan.run(record);
+        } catch (err: unknown) {
+          // A definite refusal on the retry (for example the charge is already
+          // fully refunded) is a final answer: end the action now instead of
+          // holding it, and the refund cap, until the retry window closes.
+          if (isDefiniteRefusal(err) || (err instanceof FleetAdminError && err.code !== 'unavailable')) {
+            await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'provider_refused', now: deps.now() }));
+            return true;
+          }
+          throw err;
+        }
+        await settleExternal(record, outcome);
         return true;
       }
       await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'outcome_unknown', now: deps.now() }));
