@@ -168,8 +168,15 @@ export function useProjectBoard(client: ProjectBoardClient, options: { includeAr
     }
   }, [refresh]);
 
-  const createTask = useCallback((input: Omit<CreateTaskInput, "clientRequestId">) =>
-    run(() => client.createTask({ ...input, clientRequestId: requestId() }), "Couldn't create the task. Try again."), [client, run]);
+  // A failed create may still have committed (lost reply): retrying the same input reuses its request id, so the server dedupes it.
+  const failedCreate = useRef<{ payload: string; id: string } | null>(null);
+  const createTask = useCallback(async (input: Omit<CreateTaskInput, "clientRequestId">) => {
+    const payload = JSON.stringify(input);
+    const id = failedCreate.current?.payload === payload ? failedCreate.current.id : requestId();
+    const created = await run(() => client.createTask({ ...input, clientRequestId: id }), "Couldn't create the task. Try again.");
+    failedCreate.current = created ? null : { payload, id };
+    return created;
+  }, [client, run]);
 
   const updateTask = useCallback(async (task: ProjectTask, input: UpdateTaskInput, options: { resolvesConflict?: boolean } = {}): Promise<UpdateResult> => {
     try {

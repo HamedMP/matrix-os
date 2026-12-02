@@ -118,7 +118,9 @@ export function TaskDetail({ client, task, allTasks, members, settings, boardLab
       <TitleEditor key={task.id} task={task} onSave={(title, base) => onUpdate(base, { title }, { resolvesConflict: true })} />
       <TaskSessionTabs task={task} tab={session ? tab : "details"} onTabChange={setTab} onStartTerminal={() => void startTerminal()}
         loadAttachable={loadAttachable} onAttach={(attachable) => void attach(attachable)} busy={busy} />
-      {session ? <TaskSessionPane session={session} onOpen={onOpenSession} /> : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] overflow-hidden max-[720px]:grid-cols-1 max-[720px]:overflow-y-auto">
+      {session ? <TaskSessionPane session={session} onOpen={onOpenSession} /> : null}
+      {/* Hidden, not unmounted, behind a terminal tab: unsaved description and comment drafts survive the switch. */}
+      <div className={`${session ? "hidden" : "grid"} min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] overflow-hidden max-[720px]:grid-cols-1 max-[720px]:overflow-y-auto`}>
         <div className="min-h-0 overflow-y-auto px-5 py-4">
           <DescriptionEditor key={task.id} task={task} onSave={(description, base) => onUpdate(base, { description }, { resolvesConflict: true })} />
           <h3 className="mb-1 mt-6 text-[12px] font-medium" style={tone.muted}>Activity</h3>
@@ -132,7 +134,7 @@ export function TaskDetail({ client, task, allTasks, members, settings, boardLab
             onUpdate={(input) => void onUpdate(task, input)} onStatusChange={(status) => onStatusChange(task, status)} onOpenTask={onOpenTask}
             onCreatePullRequest={() => void withBusy(() => client.createPullRequest(task.id), "Couldn't open the pull request. Try again.")} />
         </div>
-      </div>}
+      </div>
     </div>
     </FocusScope>
   </div>;
