@@ -1,3 +1,4 @@
+import { codexChatRunnerModelOptions } from "./codex-chat-speed.js";
 import { createCodexRoutineSources } from "./codex-routine-source.js";
 import { createPiRoutineSources } from "./pi-routine-source.js";
 import { createOpenCodeRoutineSources } from "./opencode-routine-source.js";
@@ -62,6 +63,11 @@ function driverKind(providerId: string): "codex" | "claude_code" | "opencode" | 
   throw new Error("Unsupported canonical coding Provider");
 }
 
+function chatModelOptions(input: CanonicalProviderRunInput, providerId: string) {
+  const options = input.selection.options ?? [];
+  return providerId === "codex" ? codexChatRunnerModelOptions(options) : options;
+}
+
 function legacyRequestId(runId: string): string {
   return `req_${runId.slice("run_".length)}`;
 }
@@ -73,7 +79,9 @@ function principal(ownerId: string) {
 function permissions(
   permissionMode: string,
   providerId: "codex" | "claude" | "opencode" | "pi",
+  setupDraft = false,
 ): Pick<CreateAgentThreadRequest, "approvalPolicy" | "sandboxMode"> {
+  if (setupDraft) return { approvalPolicy: "never", sandboxMode: "read_only" };
   if (providerId === "pi" || providerId === "opencode") {
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
@@ -565,8 +573,8 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           ...(input.worktreeId ? { worktreeId: input.worktreeId } : {}),
           mode,
           model: input.selection.model,
-          modelOptions: input.selection.options ?? [],
-          ...permissions(input.permissionMode, options.providerId),
+          modelOptions: chatModelOptions(input, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
           attachments: attachments(input),
           clientRequestId: requestId,
         }));
@@ -631,8 +639,8 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           message: input.prompt,
           attachments: attachments(input),
           model: input.selection.model,
-          modelOptions: input.selection.options ?? [],
-          ...permissions(input.permissionMode, options.providerId),
+          modelOptions: chatModelOptions(input, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
           clientRequestId: requestId,
         }));
         admittedTurnId = accepted.turnId;

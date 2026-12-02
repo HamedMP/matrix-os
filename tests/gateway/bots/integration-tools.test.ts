@@ -116,6 +116,14 @@ const read = { service: "gmail", action: "list_threads", connectionId: "conn_wor
 const send = { service: "gmail", action: "send_email", connectionId: "conn_work", params: { to: "a@example.com", subject: "Hi", body: "Hello" } };
 
 describe("bot integration tools", () => {
+  it("reports expired Gmail history without pretending the mailbox is current", async () => {
+    await grant(WORK);
+    const call = vi.fn(async () => { throw new BotIntegrationError("resync_required"); });
+    const result = await setup(call).tools.call(binding, { ...read, action: "list_history", params: { startHistoryId: "9007199254740993" } });
+    expect(result).toEqual({ ok: true, content: [{ type: "text", text: expect.stringContaining("bounded resync") }] });
+    expect(JSON.stringify(result)).toContain("Keep the prior checkpoint");
+  });
+
   it.each(["existing", "reconciled"])("grants disclosed Jev labels through a %s multi-account connection choice", async (path) => {
     connected = [];
     const recipe = { ...RECIPE, integrations: [{ service: "gmail", effects: ["read", "label"], required: true }] } as BotRecipe;
@@ -347,7 +355,7 @@ describe("bot integration tools", () => {
       expect(providerRead).not.toHaveBeenCalled();
     } else {
       await expect(tools.call(binding, read)).resolves.toMatchObject({ ok: true });
-      expect(providerRead).toHaveBeenCalledWith(expect.objectContaining({ accountId: "apn_work", externalUserId: "pd_owner" }));
+      expect(providerRead).toHaveBeenCalledWith(expect.objectContaining({ accountId: "apn_work", externalUserId: "pd_owner", kind: "threads" }), expect.any(AbortSignal));
     }
     expect(transport).toHaveBeenCalledWith(OWNER, expect.objectContaining({ path: "/read-call", readScope: true, body: expect.objectContaining({ connectionId: WORK.connectionId, label: "Work" }) }));
   });
@@ -380,7 +388,7 @@ describe("bot integration tools", () => {
     } else {
       await expect(tools.call(later, send)).resolves.toMatchObject({ ok: true });
       expect(providerWrite).toHaveBeenCalledOnce();
-      expect(providerWrite).toHaveBeenCalledWith(expect.objectContaining({ accountId: "apn_work", externalUserId: "pd_owner" }));
+      expect(providerWrite).toHaveBeenCalledWith(expect.objectContaining({ accountId: "apn_work", externalUserId: "pd_owner" }), undefined, expect.any(AbortSignal));
       await expect(tools.call(later, send)).resolves.toMatchObject({ ok: true });
       expect(providerWrite).toHaveBeenCalledOnce();
     }

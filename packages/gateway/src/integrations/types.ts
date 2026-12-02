@@ -21,6 +21,11 @@ export interface DirectApi {
   mapBody?: (params: Record<string, unknown>) => Record<string, unknown>;
   /** Header names and values are compile-time registry data, never caller input. */
   staticHeaders?: Readonly<Record<string, string>>;
+  /**
+   * The `If-Match` value for a conditional write, from a schema-validated
+   * param; undefined sends none. Only the value comes from the caller.
+   */
+  ifMatch?: (params: Record<string, unknown>) => string | undefined;
 }
 
 export type IntegrationActionRisk = "read" | "write" | "destructive";

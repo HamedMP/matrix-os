@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerIntegrationReadTools, INTEGRATION_READ_INSTRUCTIONS } from "./integration-read.js";
 import { registerOwnerDataImportTools } from "./data-imports.js";
+import { registerDocumentTools } from "./documents.js";
 import { registerChatAgentTools } from "./chat-agents.js";
 import { registerCompanyDriveTools } from "./company-drive.js";
 import { registerJevInboxTool } from "./jev-inbox.js";
@@ -8,6 +9,10 @@ import { CORE_MCP_INSTRUCTIONS, registerCoreMcpTools } from "./core-mcp.js";
 import {
   callServiceHandler,
   connectServiceHandler,
+  getGmailConnectionOptionsHandler,
+  getConnectionAttemptHandler,
+  ConnectionAttemptInputSchema,
+  ConnectServiceInputSchema,
   describeServiceHandler,
   disconnectServiceHandler,
   listConnectedServicesHandler,
@@ -98,6 +103,7 @@ export function createIntegrationsMcpServer(
   if (surface.endsWith("-drive")) registerCompanyDriveTools(server, fetcher);
 
   if (full) registerOwnerDataImportTools(server, fetcher);
+  if (full) registerDocumentTools(server, fetcher);
   if (full || chat) {
     server.registerTool(
       "list_integration_inventory",
@@ -123,13 +129,23 @@ export function createIntegrationsMcpServer(
       },
       async (input) => describeServiceHandler(input, fetcher),
     );
+    if (full) server.registerTool(
+      "get_gmail_connection_options",
+      { description: "Discover the authenticated owner's available Gmail connection methods. Honor their explicit Matrix or Pipedream choice." },
+      async () => getGmailConnectionOptionsHandler(fetcher),
+    );
+    if (full) server.registerTool(
+      "get_connection_attempt",
+      { description: "Check the exact consent receipt returned by connect_service; account inventory is not completion proof.", inputSchema: ConnectionAttemptInputSchema.shape },
+      input => getConnectionAttemptHandler(input, fetcher),
+    );
     if (!discovery) {
       if (!previewDrive) server.registerTool(
         "connect_service",
         {
           description:
             "Start a Matrix Settings-compatible OAuth connection and return the browser authorization URL.",
-          inputSchema: { service: serviceSchema, label: labelSchema, ...approvalSchema },
+          inputSchema: { ...ConnectServiceInputSchema.shape, ...approvalSchema },
         },
         async (input) => connectServiceHandler(input, actionFetcher(input)),
       );

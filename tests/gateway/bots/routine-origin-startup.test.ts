@@ -66,7 +66,7 @@ it("wires real source-origin reads and verified decision dependencies without cr
   await expect(f.services.routineOrigin!.wake()).resolves.toBeUndefined();
 });
 
-it("resolves the stored Bot name through the real source-origin startup route", async () => {
+it.each(["2", "3"])("resolves the stored Bot name through source-origin timeline %s", async timeline => {
   await start(true, async db => {
     const f = await proposalFixture(db);
     fixture = f;
@@ -75,7 +75,7 @@ it("resolves the stored Bot name through the real source-origin startup route", 
     await f.canonical.drain();
     return f;
   });
-  const read = await app().request("/api/chats/chat_source/routine-origin?timeline=2", {
+  const read = await app().request(`/api/chats/chat_source/routine-origin?timeline=${timeline}`, {
     headers: { authorization: "Bearer fixture-owner-token" },
   });
   expect(read.status).toBe(200);

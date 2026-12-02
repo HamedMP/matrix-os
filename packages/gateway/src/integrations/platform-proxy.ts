@@ -7,7 +7,10 @@ import { INTEGRATION_READ_SCOPE_HEADER, hasIntegrationReadScope } from "./scope-
 import { requireRequestPrincipal } from "../request-principal.js";
 import { authorizeChatIntegrationRequest, MATRIX_PREVIEW_DRIVE_ACTION_GRANT_KEY } from "./chat-action-guard.js";
 import type { PreviewDrivePlatformClient } from "../chat/preview-drive-platform-client.js";
-import { previewDriveActionCanonical } from "@matrix-os/contracts";
+import { GOOGLE_PROCESSING_HEADER, prepareGmailChatProxyRequest, type GmailChatProxyOptions } from "./gmail-chat-proxy.js";
+import { namesConsentPath } from "../google-data/consent-route-guard.js";
+import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER, gmailConsentRevocationAccount,
+  isGmailConsentGrant, previewDriveActionCanonical } from "@matrix-os/contracts";
 
 function buildIntegrationProxyUrl(c: Context, targetBase: string, routePrefix: string): string {
   const targetUrl = new URL(targetBase);
@@ -33,6 +36,8 @@ export async function proxyIntegrationRequest(
     routePrefix?: string;
     fetcher?: typeof fetch;
     previewDriveClient?: Pick<PreviewDrivePlatformClient, "discover" | "execute">;
+    /** Native Gmail from chat runs: the shared processing gate and host pilot admission. */
+    gmailChat?: GmailChatProxyOptions;
   },
 ): Promise<Response> {
   const routePrefix = options.routePrefix ?? "/api/integrations";
@@ -81,9 +86,19 @@ export async function proxyIntegrationRequest(
     if (routePrefix === "/api/integrations") {
       // Platform verifies this machine's token, so sign the authenticated
       // Gateway principal rather than forwarding any caller-supplied ID.
-      const actorId = requireRequestPrincipal(c).userId;
-      for (const [key, value] of Object.entries(delegatedIntegrationHeaders(actorId, options.machineToken))) {
+      const principal = requireRequestPrincipal(c);
+      for (const [key, value] of Object.entries(delegatedIntegrationHeaders(principal.userId, options.machineToken))) {
         headers.set(key, value);
+      }
+      const proofHeader = gmailConsentRevocationAccount(c.req.method, c.req.path, routePrefix)
+        ? GMAIL_HOSTED_REVOCATION_PROOF_HEADER : isGmailConsentGrant(c.req.method, c.req.path, routePrefix)
+          ? GMAIL_HOSTED_GRANT_PROOF_HEADER : null;
+      const proof = proofHeader && c.req.header(proofHeader);
+      const session = c.req.header("authorization");
+      if (proofHeader && proof && principal.source === "platform-verified") {
+        headers.set(proofHeader, proof);
+      } else if (session && c.req.method !== "GET" && c.req.method !== "HEAD" && namesConsentPath(c)) {
+        headers.set("x-matrix-google-owner-authorization", session);
       }
       const runContext = c.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
       if (hasIntegrationReadScope(runContext)) {
@@ -91,12 +106,41 @@ export async function proxyIntegrationRequest(
       }
     }
   }
+  let body: Blob | string | undefined = ["GET", "HEAD"].includes(c.req.method) ? undefined : await c.req.blob();
+  const chatRun = c.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
+  const callPath = c.req.path === `${routePrefix}/call` ? "/call" : c.req.path === `${routePrefix}/read-call` ? "/read-call" : null;
+  if (options.gmailChat && options.machineToken && routePrefix === "/api/integrations" && c.req.method === "POST"
+    && callPath && chatRun?.runId && body !== undefined) {
+    const rawBody = await body.text();
+    const inventoryUrl = upstreamUrl.slice(0, upstreamUrl.length - callPath.length - new URL(upstreamUrl).search.length);
+    const inventoryHeaders = new Headers(headers); inventoryHeaders.delete("content-type"); inventoryHeaders.delete("content-length");
+    const decision = await prepareGmailChatProxyRequest({
+      ownerId: requireRequestPrincipal(c).userId, runId: chatRun.runId, path: callPath, rawBody,
+      machineToken: options.machineToken, signal: c.req.raw.signal, options: options.gmailChat,
+      listInventory: async signal => {
+        const response = await (options.fetcher ?? fetch)(inventoryUrl, { method: "GET", headers: inventoryHeaders,
+          redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+        if (!response.ok) { await response.body?.cancel(); return null; }
+        return response.json();
+      },
+    });
+    if (decision.kind === "refused") {
+      return c.json(decision.refusal.body, decision.refusal.status, { "cache-control": "no-store" });
+    }
+    body = rawBody;
+    if (decision.kind === "signed") {
+      body = decision.body;
+      headers.set(GOOGLE_PROCESSING_HEADER, decision.header);
+      headers.set("content-type", "application/json");
+      headers.delete("content-length");
+    }
+  }
   const upstream = await (options.fetcher ?? fetch)(upstreamUrl, {
     method: c.req.method,
     headers,
     redirect: "manual",
     signal: AbortSignal.timeout(30_000),
-    body: ["GET", "HEAD"].includes(c.req.method) ? undefined : await c.req.blob(),
+    body,
   });
   return createIntegrationProxyResponse(upstream);
 }

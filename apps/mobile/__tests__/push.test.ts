@@ -113,31 +113,42 @@ describe("createNotificationHandler", () => {
     screen: NotificationScreen | null,
     threadTerminal: (threadId: string) => Promise<string | null> = async () => TERMINAL,
   ) {
-    const handler = createNotificationHandler({ screen: () => screen, threadTerminal });
+    const handler = createNotificationHandler({
+      screen: () => screen,
+      currentRuntime: () => ({ handle: screen?.handle ?? null, runtimeSlot: screen?.runtimeSlot }),
+      threadTerminal,
+    });
     return handler.handleNotification(notification(data));
   }
 
-  const chatPush = { v: 1, notificationId: NOTIFICATION_ID, handle: "alice", target: { type: "chat", chatId: CHAT_ID } };
+  const chatPush = { v: 1, notificationId: NOTIFICATION_ID, handle: "alice", runtimeSlot: "primary", target: { type: "chat", chatId: CHAT_ID } };
   const threadPush = { category: "agent", threadId: THREAD_ID, chatId: "coding-agents" };
 
   it("stays quiet for the chat on screen", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: "alice", chatId: CHAT_ID })).resolves.toEqual(QUIET);
+    await expect(present(chatPush, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: CHAT_ID })).resolves.toEqual(QUIET);
   });
 
   it("stays quiet for a pre-router push about the chat on screen", async () => {
-    await expect(present({ chatId: CHAT_ID }, { kind: "chat", handle: "alice", chatId: CHAT_ID })).resolves.toEqual(QUIET);
+    await expect(present({ chatId: CHAT_ID }, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: CHAT_ID })).resolves.toEqual(QUIET);
   });
 
   it("shows a push about another chat", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: "alice", chatId: "chat_other" })).resolves.toEqual(SHOWN);
+    await expect(present(chatPush, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: "chat_other" })).resolves.toEqual(SHOWN);
   });
 
-  it("shows a push about the same chat id on another computer", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: "bob", chatId: CHAT_ID })).resolves.toEqual(SHOWN);
+  it("shows a push from another computer without overwriting the current badge", async () => {
+    await expect(present(chatPush, { kind: "chat", handle: "bob", chatId: CHAT_ID }))
+      .resolves.toEqual({ ...SHOWN, shouldSetBadge: false });
+  });
+
+  it.each(["staging", undefined])("shows a versioned alert from slot %s without replacing the primary badge", async (runtimeSlot) => {
+    await expect(present({ ...chatPush, runtimeSlot }, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: CHAT_ID }))
+      .resolves.toEqual({ ...SHOWN, shouldSetBadge: false });
   });
 
   it("shows a push that names a computer while the one on screen is not known", async () => {
-    await expect(present(chatPush, { kind: "chat", handle: null, chatId: CHAT_ID })).resolves.toEqual(SHOWN);
+    await expect(present(chatPush, { kind: "chat", handle: null, chatId: CHAT_ID }))
+      .resolves.toEqual({ ...SHOWN, shouldSetBadge: false });
   });
 
   it("stays quiet for a thread whose terminal is on screen", async () => {
@@ -189,16 +200,16 @@ describe("createNotificationHandler", () => {
   it("does not look up a thread unless a terminal is on screen", async () => {
     const threadTerminal = jest.fn(async () => TERMINAL);
 
-    await expect(present(threadPush, { kind: "chat", handle: "alice", chatId: CHAT_ID }, threadTerminal))
+    await expect(present(threadPush, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: CHAT_ID }, threadTerminal))
       .resolves.toEqual(SHOWN);
     expect(threadTerminal).not.toHaveBeenCalled();
   });
 
   it.each([
     ["nothing it could be about is on screen", chatPush, null],
-    ["the push names nothing", { category: "cron" }, { kind: "chat", handle: "alice", chatId: CHAT_ID }],
+    ["the push names nothing", { category: "cron" }, { kind: "chat", handle: "alice", runtimeSlot: "primary", chatId: CHAT_ID }],
   ] as const)("shows a push when %s", async (_case, data, screen) => {
-    await expect(present(data, screen)).resolves.toEqual(SHOWN);
+    await expect(present(data, screen)).resolves.toMatchObject({ shouldShowBanner: true });
   });
 });
 

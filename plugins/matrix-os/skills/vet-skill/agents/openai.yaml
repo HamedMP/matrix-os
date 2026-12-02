@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vet a Skill"
+  short_description: "Check a skill, plugin or MCP server for security red flags before installing it"
+  default_prompt: "Use $vet-skill to check this skill before I install it."

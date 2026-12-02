@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
+import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
 import {
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
@@ -28,6 +29,9 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   'x-matrix-routine-creation-proof',
   'x-matrix-routine-full-access-proof',
   'x-matrix-preview-drive-turn-proof',
+  'x-matrix-google-owner-authorization',
+  GMAIL_HOSTED_REVOCATION_PROOF_HEADER,
+  GMAIL_HOSTED_GRANT_PROOF_HEADER,
 ]);
 
 export function applyCookieRoutedShellAssetCacheHeaders(headers: Headers): void {
@@ -37,9 +41,22 @@ export function applyCookieRoutedShellAssetCacheHeaders(headers: Headers): void 
   addVaryHeader(headers, ['Cookie', 'Accept-Encoding']);
 }
 
-export function applyAppDomainRuntimeAssetCacheHeaders(headers: Headers, path: string, rawUrl: string): void {
+export function applyAppDomainRuntimeAssetCacheHeaders(
+  headers: Headers,
+  path: string,
+  rawUrl: string,
+  status: number,
+): void {
   const policy = getAppDomainRuntimeAssetCachePolicy(headers, path, rawUrl);
   if (policy === null) return;
+  // Only real asset bytes are content-addressed. A 404/5xx for a hashed chunk
+  // (runtime restarting, waking, or mid-update) cached as `immutable` survives
+  // every reload and turns one transient miss into a permanent ChunkLoadError.
+  // A 304 revalidates bytes the browser already holds, so it keeps the policy.
+  if (status !== 304 && (status < 200 || status >= 300)) {
+    applyCookieRoutedShellAssetCacheHeaders(headers);
+    return;
+  }
   const immutable = policy.maxAge === ONE_YEAR_SECONDS ? ', immutable' : '';
   headers.set('cache-control', `private, max-age=${policy.maxAge}${immutable}`);
   headers.set('cdn-cache-control', 'no-store');
