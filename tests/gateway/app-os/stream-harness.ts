@@ -127,8 +127,8 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
         if (raw.failSend) throw new Error("EPIPE /home/matrix/secret");
         const frame = AppOsServerFrameSchema.parse(JSON.parse(text));
         frames.push(frame);
-        // Every attach ends its replay once. Tests are about what comes before and after.
-        if (frame.type === "event" && frame.event.type !== "replay-end") (received[frame.id] ??= []).push(frame.event as never);
+        // Every attach ends its replay once, and a writer then hears of its lease. Tests are about the rest.
+        if (frame.type === "event" && frame.event.type !== "replay-end" && frame.event.ownership !== "writer") (received[frame.id] ??= []).push(frame.event as never);
         if (frame.type === "chunk") {
           if (Buffer.byteLength(frame.data) > MAX_APP_OS_SNAPSHOT_CHUNK_BYTES) throw new Error("oversized chunk");
           const assembler = assemblers.get(frame.id) ?? createAppOsChunkAssembler(frame.id);

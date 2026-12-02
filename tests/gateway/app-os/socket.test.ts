@@ -854,7 +854,7 @@ describe("over a real WebSocket", () => {
       socket.on("message", (data) => { frames.push(JSON.parse(String(data))); });
       await once(socket, "open");
       socket.send(JSON.stringify({ type: "open", id: "t", operation: "terminal.tab.attach", input: ATTACH }));
-      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event", "event"]));
+      await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event", "event", "event"]));
       socket.close();
       await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
     }));
