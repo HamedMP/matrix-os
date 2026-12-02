@@ -59,6 +59,8 @@ export interface TerminalTabRequest {
    * and again before its confirmed attach takes the lease; both need true.
    */
   confirmLease?(): Promise<boolean>;
+  /** When an app's attach must hold its lease, as `Date.now()`. By default 30 s from now. */
+  readyBy?: number;
   /** For the same streams. A frame from the viewer is dropped unless this answers true right before it is used. */
   confirmInput?(): Promise<boolean>;
 }
@@ -71,6 +73,8 @@ export interface TerminalTabSink {
 export interface TerminalTabSession {
   /** Accepts frames immediately; they wait in a bounded queue until the attach completes. */
   receive(frame: TerminalTabClientFrame): void;
+  /** Its attach is complete, refused or given up: none of it goes on after this. Never rejects. */
+  settled: Promise<void>;
   /** Releases the lease, queue and stream. Transports must call it once their peer is gone, including after `sink.close`. */
   close(): void;
 }
@@ -147,7 +151,7 @@ export function createTerminalTabSession(
     logBestEffortFailure("Terminal tab attach timed out", new Error("Terminal attach not confirmed"));
     failAttach();
     stream?.close();
-  }, APP_OS_GATEWAY_TIMEOUT_MS) : undefined;
+  }, request.readyBy === undefined ? APP_OS_GATEWAY_TIMEOUT_MS : Math.max(0, request.readyBy - Date.now())) : undefined;
   readyTimer?.unref();
 
   const authorizeChatBinding = async (
@@ -333,12 +337,13 @@ export function createTerminalTabSession(
     });
   };
 
-  void attach().catch((error: unknown) => {
+  const settled = attach().catch((error: unknown) => {
     logBestEffortFailure("Terminal tab authorization failed", error);
     failAttach();
   });
 
   return {
+    settled,
     receive(frame) {
       if (!closed) inputQueue.enqueue(frame);
     },
