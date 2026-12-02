@@ -9,6 +9,7 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { createAppFileAdmission, type AppFileAdmission } from "../app-files/admission.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { describeAppOs, type AppOsAuthorization, type AppOsAuthorizeDeps } from "./authorize.js";
 import type { createAppOsDispatch } from "./dispatch.js";
 import type { AppOsOwnerResolver } from "./owner.js";
@@ -54,7 +55,7 @@ export async function readAppOsBody<T>(context: Context, schema: z.ZodType<T>): 
 
 export interface AppOsCallRouteOptions {
   deps: AppOsAuthorizeDeps;
-  authorize(app: string, operation: string, input: unknown): Promise<AppOsAuthorization | AppOsFailure>;
+  authorize(app: string, operation: string, input: unknown, installation: string): Promise<AppOsAuthorization | AppOsFailure>;
   dispatch: ReturnType<typeof createAppOsDispatch>;
   /** Whether this gateway can run the operation at all. */
   served(operation: AppOsOperationName): boolean;
@@ -76,14 +77,20 @@ async function withDeadline(work: Promise<AppOsCallReply>, timeoutMs: number): P
 export function createAppOsCallRoutes(options: AppOsCallRouteOptions): Hono {
   const routes = new Hono();
 
-  async function run(principal: RequestPrincipal, { app, operation, input }: AppOsCallRequest): Promise<AppOsCallReply> {
+  async function run(principal: RequestPrincipal, { app, operation, input, installation }: AppOsCallRequest): Promise<AppOsCallReply> {
     try {
       if (operation === APP_OS_DESCRIBE_OPERATION) {
         if (!DescribeInput.safeParse(input).success) return appOsFailure("invalid_request");
-        return { ok: true, result: await describeAppOs(options.deps, app, options.served) };
+        const description = await describeAppOs(options.deps, app, options.served);
+        // A host may ask before it knows the installation. One that names it is held to it.
+        if (installation !== undefined && description.installation !== undefined
+          && !timingSafeStringEquals(installation, description.installation)) return appOsFailure("conflict");
+        return { ok: true, result: description };
       }
       if (isAppOsOperationName(operation) && APP_OS_OPERATIONS[operation].kind !== "call") return appOsFailure("invalid_request");
-      const authorization = await options.authorize(app, operation, input);
+      // The request schema requires it here.
+      if (installation === undefined) return appOsFailure("invalid_request");
+      const authorization = await options.authorize(app, operation, input, installation);
       if (!authorization.ok) return authorization;
       // `authorize` accepts registered operations only, and streams were refused above.
       return await options.dispatch(operation as AppOsCallName, principal, authorization);
