@@ -10,7 +10,7 @@ import {
 } from '@matrix-os/contracts/fleet-admin';
 import type { FleetActor } from './auth.js';
 import { FleetAdminError } from './errors.js';
-import { fleetActionHandler, type FleetActionDeps } from './action-handlers.js';
+import { fleetActionHandler, type ExternalOutcome, type FleetActionDeps } from './action-handlers.js';
 import {
   actorRefundTotalMinor,
   claimForExecution,
@@ -20,6 +20,7 @@ import {
   hashParams,
   insertPreparedAction,
   leaseStaleExecution,
+  markPending,
   type FleetActionRecord,
 } from './action-store.js';
 import { createFleetRateLimiter, type FleetRateLimiter } from './rate-limit.js';
@@ -199,8 +200,7 @@ export function createFleetActionService(deps: FleetActionDeps & {
 
     try {
       const outcome = await plan.run(claimed);
-      await deps.db.transaction((trx) => finishAction(trx, claimed, { status: 'succeeded', ...outcome, now: deps.now() }));
-      return { actionId, status: 'succeeded', resultCode: outcome.resultCode ?? null };
+      return await settleExternal(claimed, outcome);
     } catch (err: unknown) {
       if (err instanceof FleetAdminError) {
         await deps.db.transaction((trx) => finishAction(trx, claimed, { status: 'failed', resultCode: err.code, now: deps.now() }));
@@ -226,6 +226,22 @@ export function createFleetActionService(deps: FleetActionDeps & {
   }
 
   /**
+   * Records an external outcome: success and provider-reported failure end the
+   * action; a pending answer keeps it executing with its external reference so
+   * the reconciler reads it again, and it keeps counting against limits.
+   */
+  async function settleExternal(record: FleetActionRecord, outcome: ExternalOutcome): Promise<FleetExecuteResult> {
+    const { outcome: kind = 'succeeded', ...fields } = outcome;
+    if (kind === 'pending') {
+      await markPending(deps.db, record, fields.externalRef ?? null, fields.resultCode ?? 'pending', deps.now());
+      return { actionId: record.actionId, status: 'executing', resultCode: fields.resultCode ?? null };
+    }
+    const status = kind === 'failed' ? 'failed' : 'succeeded';
+    await deps.db.transaction((trx) => finishAction(trx, record, { status, ...fields, now: deps.now() }));
+    return { actionId: record.actionId, status, resultCode: fields.resultCode ?? null };
+  }
+
+  /**
    * Finishes one interrupted external action: reads its outcome back by the
    * durable action marker; retries with the same idempotency key only while
    * the key is surely still valid; otherwise records an unknown outcome.
@@ -240,14 +256,12 @@ export function createFleetActionService(deps: FleetActionDeps & {
       const recovered = handler.recover ? await handler.recover(action, record, deps) : null;
       if (recovered) {
         // A superseded decision is not replayed; its own outcome stays unconfirmed.
-        const status = recovered.resultCode === 'superseded' ? 'failed' : 'succeeded';
-        await deps.db.transaction((trx) => finishAction(trx, record, { status, ...recovered, now: deps.now() }));
+        await settleExternal(record, recovered.resultCode === 'superseded' ? { ...recovered, outcome: 'failed' } : recovered);
         return true;
       }
       const plan = handler.execute(action, deps);
       if (handler.recover && plan.kind === 'external' && now.getTime() - record.createdAt.getTime() < FLEET_RETRY_WINDOW_MS) {
-        const outcome = await plan.run(record);
-        await deps.db.transaction((trx) => finishAction(trx, record, { status: 'succeeded', ...outcome, now: deps.now() }));
+        await settleExternal(record, await plan.run(record));
         return true;
       }
       await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'outcome_unknown', now: deps.now() }));
