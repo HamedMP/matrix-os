@@ -34,6 +34,12 @@ it("shows loading, then each app's approved powers", async () => {
   expect(String(request.mock.calls[0][0])).toBe(`${gatewayUrl}/api/app-grants`);
 });
 
+it("lists an app whose name has no readable text by its identity", async () => {
+  request.mockImplementation(async () => reply({ ok: true, result: { apps: [{ app: "tools/timer", name: "\u202e\u{e0041}", scopes: ["terminal.control"] }] } }));
+  open();
+  expect(await screen.findByText("tools/timer")).toBeTruthy();
+});
+
 it("says when no app has a permission", async () => {
   request.mockImplementation(async () => reply(list([])));
   open();

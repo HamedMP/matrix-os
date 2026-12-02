@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { APP_OS_SCOPES, appOsDisplayName, type AppOsScope } from "@matrix-os/contracts/app-os";
 
 import { SettingsGroup, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
 import { Button, ConfirmDialog, SectionLabel, Spacer, Text } from "@/components/ui";
-import { appPermissionName } from "@/lib/app-os-approvals";
 import { useAppPermissions } from "@/lib/queries/use-app-permissions";
 
 export default function AppPermissionsScreen() {
@@ -33,7 +32,7 @@ export default function AppPermissionsScreen() {
             <Text tone="subtle">When an app you built asks for a sensitive power and you allow it, it appears here.</Text>
           </>
         ) : apps.map((entry) => {
-          const name = appPermissionName(entry.name);
+          const name = appOsDisplayName(entry.name, entry.app);
           return (
             <SettingsSection key={entry.app} name={name}>
               {entry.scopes.map((scope) => (
