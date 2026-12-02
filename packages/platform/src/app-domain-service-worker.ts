@@ -1,5 +1,5 @@
 const APP_DOMAIN_SAFE_SERVICE_WORKER = `
-const VERSION = "app-v3";
+const VERSION = "app-v4";
 const CACHE_STATIC = "matrix-os-static-" + VERSION;
 
 self.addEventListener("install", () => {
@@ -10,7 +10,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys
-      .filter((key) => key.startsWith("matrix-os-static-") && key !== CACHE_STATIC)
+      .filter((key) => key.startsWith("matrix-os-") && key !== CACHE_STATIC)
       .map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
@@ -47,9 +47,20 @@ function isStaticAsset(url) {
   );
 }
 
+// The network decides the security headers of anything shown as a document.
+function isDocumentRequest(req) {
+  return req.mode === "navigate" ||
+    ["document", "iframe", "frame", "embed", "object", "fencedframe"].includes(req.destination);
+}
+
+function isStorableAsset(res) {
+  return res.ok && res.type === "basic" &&
+    !/(?:^|[ \\t,])(?:no-store|private)(?:$|[ \\t,=])/i.test(res.headers.get("cache-control") ?? "");
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
+  if (req.method !== "GET" || isDocumentRequest(req)) return;
   const url = new URL(req.url);
   if (isBypassed(url) || !isStaticAsset(url)) return;
   event.respondWith(cacheFirst(req));
@@ -61,7 +72,7 @@ async function cacheFirst(req) {
   if (cached) return cached;
   try {
     const res = await fetch(req, { signal: AbortSignal.timeout(30000) });
-    if (res.ok && res.type === "basic") {
+    if (isStorableAsset(res)) {
       cache.put(req, res.clone()).catch((err) => {
         console.warn("[app sw] static cache put failed:", err?.message ?? err);
       });

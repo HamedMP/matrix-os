@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { createServer, request as httpRequest } from "node:http";
@@ -11,6 +11,7 @@ import { createAdaptorServer } from "../../packages/gateway/node_modules/@hono/n
 import { registerGatewayAccessMiddleware } from "../../packages/gateway/src/server/access-middleware.js";
 import { registerAppRuntimeRoutes } from "../../packages/gateway/src/server/app-runtime-routes.js";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { appDomainServiceWorkerResponse } from "../../packages/platform/src/app-domain-service-worker.js";
 import { APP_IFRAME_SANDBOX, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers.js";
 
 const require = createRequire(new URL("../../shell/package.json", import.meta.url));
@@ -34,6 +35,14 @@ const report = {
 document.documentElement.dataset.report = JSON.stringify(report);
 parent.postMessage(report, "*");`;
 
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg"><script>document.documentElement.setAttribute("data-origin", self.origin)</script></svg>`;
+// Answers from storage by address alone, as Matrix's workers did for images.
+const EARLIER_MATRIX_WORKER = `
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => {
+  if (event.request.url.endsWith(".svg")) event.respondWith(caches.match(event.request).then((hit) => hit ?? fetch(event.request)));
+});`;
+
 it("keeps raw app pages away from the owner's origin in a real browser", async () => {
   vi.stubEnv("MATRIX_AUTH_TOKEN", TOKEN);
   const home = await mkdtemp(join(tmpdir(), "document-isolation-browser-"));
@@ -44,6 +53,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   }));
   await writeFile(join(home, "apps/fixture/index.html"), APP);
   await writeFile(join(home, "apps/fixture/assets/app.js"), SCRIPT);
+  await writeFile(join(home, "apps/fixture/icon.svg"), SVG);
   const inline = `<script type="module">${SCRIPT}</script>`;
   await writeFile(join(home, "apps/fixture/inline.html"), inline);
 
@@ -61,7 +71,9 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
 
   // An ingress that signs the owner in, as a self-hosted install does.
   let servesEarlierWorker = true;
+  let matrixWorker = EARLIER_MATRIX_WORKER;
   const ingress = createServer((req, res) => {
+    if (req.url === "/service-worker.js") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(matrixWorker); return; }
     if (req.headers["service-worker"] && servesEarlierWorker) {
       res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/" }).end("/* earlier worker */");
       return;
@@ -119,6 +131,47 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   servesEarlierWorker = false;
   await page.evaluate(async () => { for (const worker of await navigator.serviceWorker.getRegistrations()) await worker.update(); });
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), { timeout: 10_000 }).toBe(0);
+
+  // After the update, neither Matrix worker answers a navigation from storage, whichever cache holds the page.
+  for (const [current, script] of [
+    ["matrix-os-static-app-v4", await appDomainServiceWorkerResponse().text()],
+    ["matrix-os-static-v4", await readFile("shell/public/service-worker.js", "utf8")],
+  ] as const) {
+    matrixWorker = EARLIER_MATRIX_WORKER;
+    const openSvg = async () => { await page.goto(`${origin}/apps/fixture/icon.svg`); return page.getAttribute("svg", "data-origin"); };
+    const store = (name: string) => page.evaluate(async ({ name, svg }) => {
+      await (await caches.open(name)).put("/apps/fixture/icon.svg", new Response(svg, { headers: { "content-type": "image/svg+xml" } }));
+    }, { name, svg: SVG });
+    await page.goto(`${origin}/`);
+    await store("matrix-os-static-v3");
+    await page.evaluate(async () => {
+      const controlled = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
+      await navigator.serviceWorker.register("/service-worker.js", { scope: "/", updateViaCache: "none" });
+      await controlled;
+    });
+    expect(await openSvg(), "the fixture reproduces a stored page").toBe(origin);
+
+    matrixWorker = script;
+    await page.goto(`${origin}/`);
+    await page.evaluate(async () => {
+      const registration = (await navigator.serviceWorker.getRegistration())!;
+      await registration.update();
+      // The shell page sends this message to a waiting worker.
+      registration.waiting?.postMessage("skipWaiting");
+      registration.installing?.addEventListener("statechange", () => registration.waiting?.postMessage("skipWaiting"));
+    });
+    await expect.poll(() => page.evaluate(() => caches.keys()), { timeout: 10_000 }).not.toContain("matrix-os-static-v3");
+    expect(await openSvg()).toBe("null");
+    await page.goto(`${origin}/`);
+    await store(current);
+    expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe("activated");
+    expect(await openSvg()).toBe("null");
+    await page.goto(`${origin}/`);
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.getRegistration())!.unregister();
+      for (const name of await caches.keys()) await caches.delete(name);
+    });
+  }
 
   // A session that a page creates, or a native launch URL that a page opens, never gives the real origin.
   const direct = `http://localhost:${gatewayPort}`;

@@ -1,17 +1,19 @@
 // Matrix OS PWA service worker.
 // Strategy:
 //   - HTML navigation: network-first with 3s timeout, falls back to cache.
-//   - Safe media and font assets: cache-first. Executable JS/CSS stays on the
-//     browser/CDN HTTP cache so releases cannot mix application generations.
+//   - Safe media and font assets: cache-first, never for a request that is shown
+//     as a document, and never stored when marked no-store or private. Only the
+//     shell's own pages may be kept for offline use despite that marking.
+//     Executable JS/CSS stays on the browser/CDN HTTP cache so releases cannot
+//     mix application generations.
 //   - Skip everything authenticated/dynamic: /api/*, /v1/*, Clerk, gateway
 //     WebSocket upgrades, anything cross-origin we don't serve.
 // On version bump, old caches are pruned during activate.
 
-const VERSION = "v3";
+const VERSION = "v4";
 const CACHE_STATIC = `matrix-os-static-${VERSION}`;
 const CACHE_HTML = `matrix-os-html-${VERSION}`;
 const PRECACHE = [
-  "/",
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png",
@@ -21,20 +23,21 @@ const PRECACHE = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_STATIC).then((cache) =>
-      Promise.all(
-        PRECACHE.map((url) =>
-          fetch(url, { credentials: "same-origin", signal: AbortSignal.timeout(10_000) })
-            .then((res) => (res.ok ? cache.put(url, res.clone()) : null))
-            .catch((err) => {
-              console.warn("[sw] precache failed for", url, err?.message ?? err);
-              return null;
-            }),
-        ),
-      ),
-    ),
+    Promise.all([
+      precache(CACHE_HTML, "/", (res) => res.ok),
+      ...PRECACHE.map((url) => precache(CACHE_STATIC, url, isStorableAsset)),
+    ]),
   );
 });
+
+async function precache(cacheName, url, isStorable) {
+  try {
+    const res = await fetch(url, { credentials: "same-origin", signal: AbortSignal.timeout(10_000) });
+    if (isStorable(res)) await (await caches.open(cacheName)).put(url, res);
+  } catch (err) {
+    console.warn("[sw] precache failed for", url, err?.message ?? err);
+  }
+}
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -78,9 +81,24 @@ function isStaticAsset(url) {
   );
 }
 
+// Lists the shell's pages, so any other path under /vm/<handle>/, such as app,
+// file, icon and module content, is left to the network.
+const VM_SHELL_PAGE =
+  /^\/vm\/[a-z0-9-]+(?:\/~runtime\/[a-z0-9_-]+)?(?:\/(?:(?:onboarding|open|runtime|shared)(?:\/[A-Za-z0-9_-]+)*\/?)?)?$/;
+
 function isShellNavigation(url) {
-  const p = url.pathname;
-  return p === "/" || p.startsWith("/vm/");
+  return url.pathname === "/" || VM_SHELL_PAGE.test(url.pathname);
+}
+
+// The network decides the security headers of anything shown as a document.
+function isDocumentRequest(req) {
+  return req.mode === "navigate" ||
+    ["document", "iframe", "frame", "embed", "object", "fencedframe"].includes(req.destination);
+}
+
+function isStorableAsset(res) {
+  return res.ok && res.type === "basic" &&
+    !/(?:^|[ \t,])(?:no-store|private)(?:$|[ \t,=])/i.test(res.headers.get("cache-control") ?? "");
 }
 
 self.addEventListener("fetch", (event) => {
@@ -95,7 +113,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isStaticAsset(url)) {
+  if (!isDocumentRequest(req) && isStaticAsset(url)) {
     event.respondWith(cacheFirst(req));
   }
 });
@@ -117,8 +135,7 @@ async function networkFirstHtml(req) {
     console.warn("[sw] network-first fetch failed, trying cache:", err?.message ?? err);
     const cached = await cache.match(req);
     if (cached) return cached;
-    const staticCache = await caches.open(CACHE_STATIC);
-    const fallback = await staticCache.match("/");
+    const fallback = await cache.match("/");
     if (fallback) return fallback;
     throw new Error("offline and no cached HTML");
   }
@@ -130,7 +147,7 @@ async function cacheFirst(req) {
   if (cached) return cached;
   try {
     const res = await fetch(req, { signal: AbortSignal.timeout(30_000) });
-    if (res.ok && res.type === "basic") {
+    if (isStorableAsset(res)) {
       cache.put(req, res.clone()).catch((err) => {
         console.warn("[sw] static cache put failed:", err?.message ?? err);
       });
