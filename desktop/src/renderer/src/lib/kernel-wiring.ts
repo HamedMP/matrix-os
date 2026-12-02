@@ -1,6 +1,7 @@
 import { RUNTIME_RECONNECTED_EVENT } from "./runtime-compatibility";
 // Wires the singleton kernel socket into the stores: thread routing, board
 // task events and native notifications.
+import { appTaskText } from "../../../shared/app-task-text";
 import { invoke, onEvent } from "./operator";
 import { KernelSocket, type KernelServerMessage } from "./kernel-socket";
 import { createDefaultOsViewDesktopIcons } from "@matrix-os/contracts";
@@ -178,7 +179,7 @@ export function wireKernel(): () => void {
     if (request.runtimeSlot !== runtimeSlot || current.runtimeSlot !== runtimeSlot
       || request.authGeneration !== authGeneration || current.authGeneration !== authGeneration
       || current.status !== "signed-in") return;
-    const text = `[App: ${request.app}] ${request.context}`;
+    const text = appTaskText(request.app, request.context);
     const requestId = crypto.randomUUID();
     // Register before dispatch so kernel:init cannot bind to another pending run.
     useThreads.getState().startThread({ text, requestId, title: `App: ${request.app}` });
