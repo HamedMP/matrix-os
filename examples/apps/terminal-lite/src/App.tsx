@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ATTACH_STATE_COPY, ERROR_COPY, MISSING_API, NO_TABS, TAB_STATUS_COPY, workspaceName } from "./copy";
 import type { MatrixOs, MatrixTerminal, Tab, Workspace } from "./matrix-os";
 import type { SessionState } from "./session";
@@ -54,13 +54,20 @@ function TabList({ workspaces, selected, disabled, onOpen }: {
 }
 
 function TerminalApp({ os, terminal }: { os: MatrixOs; terminal: MatrixTerminal }) {
-  const { workspaces, error, live, attachState, retry } = useTerminals(os, terminal);
+  /** Any `conflict` is final for this document: only a reload makes the app work again. */
+  const [replaced, setReplaced] = useState(false);
+  const onReplaced = useCallback(() => { setReplaced(true); }, []);
+  const { workspaces, error, live, attachState, retry } = useTerminals({ os, terminal, replaced, onReplaced });
   /** Kept by value: an open terminal stays on screen after it leaves the list. */
   const [selected, setSelected] = useState<Tab | null>(null);
   const [session, setSession] = useState<SessionState>({ status: "connecting" });
   /** A pending attach cannot be withdrawn, so the owner cannot leave it: it would still take the input. */
   const pending = selected !== null && session.status === "connecting";
 
+  const onSession = useCallback((next: SessionState) => {
+    setSession(next);
+    if ((next.status === "refused" && next.code === "conflict") || (next.status === "closed" && next.reason === "conflict")) onReplaced();
+  }, [onReplaced]);
   function open(tab: Tab): void {
     if (selected && keyOf(selected) === keyOf(tab)) return;
     setSelected(tab);
@@ -72,8 +79,8 @@ function TerminalApp({ os, terminal }: { os: MatrixOs; terminal: MatrixTerminal 
     retry();
   }
 
-  // Final for this document: nothing here works until the app is loaded again.
-  if (error === "conflict") return <Blocked text={ERROR_COPY.conflict} />;
+  // In place of the list, which is stale, and of the terminal, whose stream ends with it.
+  if (replaced) return <Blocked text={ERROR_COPY.conflict} />;
   if (!workspaces) {
     if (error) return <Blocked text={ERROR_COPY[error]} {...(error === "undeclared" || error === "denied" ? {} : { onRetry: retry })} />;
     return <main className="blocked"><p role="status">Loading terminals</p></main>;
@@ -93,7 +100,7 @@ function TerminalApp({ os, terminal }: { os: MatrixOs; terminal: MatrixTerminal 
         <TabList workspaces={workspaces} selected={selected} disabled={pending} onOpen={open} />
       </nav>
       {selected
-        ? <TerminalPane key={keyOf(selected)} terminal={terminal} terminalRef={selected.ref} name={selected.name} state={session} onState={setSession} onLeave={leave} />
+        ? <TerminalPane key={keyOf(selected)} terminal={terminal} terminalRef={selected.ref} name={selected.name} state={session} onState={onSession} onLeave={leave} />
         : <section className="pane idle"><p>Choose a terminal to open it.</p></section>}
     </main>
   );

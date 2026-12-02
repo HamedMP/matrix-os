@@ -55,6 +55,9 @@ function installMatrix() {
     streams,
     list: listOf(tab("build", "a"), tab("server", "b")) as unknown,
     listError: null as AppOsErrorCode | null,
+    eventsError: null as AppOsErrorCode | null,
+    /** Runs before the list answers. */
+    beforeList: null as Promise<void> | null,
     states: {} as Record<string, AppOsOperationState>,
     attachError: null as AppOsErrorCode | null,
     /** Runs while the owner reads the approval prompt. */
@@ -76,13 +79,16 @@ function installMatrix() {
       fake.calls.push(operation);
       if (operation !== "terminal.tabs.list") throw new Error(`Unexpected call ${operation}`);
       APP_OS_OPERATIONS[operation].input.parse(input);
-      if (fake.listError) return appOsFailure(fake.listError as "busy");
+      const { listError } = fake;
+      if (fake.beforeList) await fake.beforeList;
+      if (listError) return appOsFailure(listError as "busy");
       return { ok: true, result: APP_OS_OPERATIONS[operation].output.parse(fake.list) };
     },
     async open(operation, input, handlers) {
       const definition = APP_OS_OPERATIONS[operation as AppOsSubscribeName];
       definition.input.parse(input);
       const attaching = operation === "terminal.tab.attach";
+      if (operation === "terminal.events" && fake.eventsError) throw new AppOsError(fake.eventsError);
       if (attaching) fake.opening++;
       if (attaching && fake.beforeOpen) await fake.beforeOpen;
       if (attaching && fake.attachError) throw new AppOsError(fake.attachError);
@@ -431,6 +437,65 @@ describe("Terminal Lite with a terminal open", () => {
   });
 });
 
+describe("Terminal Lite after the app was replaced", () => {
+  const UPDATED = "This app was updated. Reload it.";
+  const shown: [string, (fake: Fake) => Promise<void>][] = [
+    ["the first list", async (fake) => { fake.listError = "conflict"; render(<App />); }],
+    ["a later list, with a terminal open", async (fake) => {
+      render(<App />);
+      await openTab(fake);
+      fake.listError = "conflict";
+      await act(async () => { fake.streams[0]!.end("unavailable"); });
+    }],
+    ["a list that a refresh overtook", async (fake) => {
+      render(<App />);
+      await screen.findByRole("button", { name: /build/ });
+      await act(async () => { fake.open()[0]!.end("unavailable"); });
+      let answer = () => {};
+      fake.beforeList = new Promise((done) => { answer = done; });
+      fake.listError = "conflict";
+      const calls = fake.calls.length;
+      await waitFor(() => expect(fake.calls.length).toBe(calls + 1));
+      fake.beforeList = null;
+      fake.listError = null;
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(fake.calls.length).toBe(calls + 2));
+      await act(async () => { answer(); });
+    }],
+    ["refused events", async (fake) => { fake.eventsError = "conflict"; render(<App />); }],
+    ["closed events", async (fake) => {
+      render(<App />);
+      await openTab(fake);
+      await act(async () => { fake.streams[0]!.end("conflict"); });
+    }],
+    ["a refused attach", async (fake) => {
+      fake.attachError = "conflict";
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: /build/ }));
+    }],
+    ["a closed terminal", async (fake) => {
+      render(<App />);
+      const stream = await openTab(fake);
+      await act(async () => { stream.end("conflict"); });
+    }],
+  ];
+
+  it.each(shown)("only asks for a reload, for good, on conflict from %s", async (_source, replace) => {
+    const fake = installMatrix();
+    await replace(fake);
+    await alertText(UPDATED);
+    // Everything else answers again, as a host that does not remember the conflict would.
+    fake.listError = fake.eventsError = fake.attachError = null;
+    const before = [fake.calls.length, fake.streams.length, fake.opening];
+    await new Promise((done) => setTimeout(done, 350));
+    expect(screen.getAllByRole("alert").map((node) => node.textContent)).toEqual([UPDATED]);
+    // No stale list to open a terminal from, and no way back to one.
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect([fake.calls.length, fake.streams.length, fake.opening]).toEqual(before);
+    expect(fake.open()).toEqual([]);
+  });
+});
+
 describe("Terminal Lite cleanup", () => {
   it("detaches from one terminal before it shows another", async () => {
     const fake = installMatrix();
@@ -534,24 +599,41 @@ describe("Terminal Lite package", () => {
     expect(read).toBe(fits + 1);
   });
 
-  it("keeps the stream of the guide's first example open, and shows its output", async () => {
+  it("runs the guide's first example: the owner selects a tab, and sends input separately", async () => {
     const guide = readFileSync("docs/dev/app-os-api.md", "utf8");
     const example = /```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     const fake = installMatrix();
-    const shown: string[] = [];
-    const closed: string[] = [];
-    const closeButton = document.createElement("button");
+    const output: string[] = [];
+    const view = {
+      showUnsupported: vi.fn(), showOpening: vi.fn(), showClosed: vi.fn(), showRefused: vi.fn(),
+      showTabs: vi.fn<(tabs: { name: string }[], select: (tab: unknown) => Promise<void>) => void>(),
+      showTerminal: vi.fn<(actions: { send(text: string): void; close(): void }) => void>(),
+      xterm: { write: (data: string) => output.push(data), reset() { output.length = 0; } },
+    };
     const { outputText } = transpileModule(`async function run() {\n${example}\n}`, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext } });
-    const run = new Function("window", "xterm", "showUnsupported", "showEmpty", "showClosed", "closeButton", `${outputText}; return run();`) as (...values: unknown[]) => Promise<void>;
-    await run(window, { write: (data: string) => shown.push(data), reset() { shown.length = 0; }, resize() {} }, () => {}, () => {}, (reason: string) => closed.push(reason), closeButton);
-    const stream = fake.attachments()[0]!;
-    expect(typed(stream)).toBe("ls\r");
+    await (new Function("window", ...Object.keys(view), `${outputText}; return run();`) as (...values: unknown[]) => Promise<void>)(window, ...Object.values(view));
     await new Promise((done) => setTimeout(done, 20));
+    expect(fake.opening).toBe(0);
+
+    const [tabs, select] = view.showTabs.mock.calls[0]!;
+    expect(tabs.map(({ name }) => name)).toEqual(["build", "server"]);
+    await select(tabs[1]);
+    await new Promise((done) => setTimeout(done, 20));
+    const stream = fake.attachments()[0]!;
+    expect([fake.opening, stream.input.ref, stream.sent]).toEqual([1, ref("b"), []]);
     stream.event(snapshot(0, "$ "));
     stream.event({ type: "output", seq: 1, data: "README.md" });
-    expect([stream.open, shown.join("")]).toEqual([true, "$ README.md"]);
-    closeButton.click();
-    expect([stream.open, closed]).toEqual([false, ["closed"]]);
+    expect([stream.open, output.join("")]).toEqual([true, "$ README.md"]);
+
+    const actions = view.showTerminal.mock.calls[0]![0];
+    actions.send("ls\r");
+    expect(stream.sent).toEqual([{ type: "input", data: "ls\r" }]);
+    actions.close();
+    expect([stream.open, view.showClosed.mock.calls]).toEqual([false, [["closed"]]]);
+
+    fake.attachError = "denied";
+    await select(tabs[0]);
+    expect(view.showRefused.mock.calls).toEqual([[expect.objectContaining({ code: "denied" })]]);
   });
 
   it("declares the smallest scopes, owner trust and a shipped icon, outside the default apps", () => {

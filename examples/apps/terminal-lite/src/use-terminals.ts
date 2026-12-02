@@ -15,20 +15,28 @@ export interface Terminals {
 }
 const LOADING: Terminals = { workspaces: null, error: null, live: true, attachState: "available" };
 
-/** The terminal list, refreshed from `terminal.events`. Neither operation asks the owner anything. */
-export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals & { retry(): void } {
+/**
+ * The terminal list, refreshed from `terminal.events`. Neither operation asks the owner anything.
+ * `onReplaced` must be stable. It runs on any `conflict`, also from a request that a retry overtook.
+ */
+export function useTerminals({ os, terminal, replaced, onReplaced }: {
+  os: MatrixOs;
+  terminal: MatrixTerminal;
+  /** Stops everything here for good. */
+  replaced: boolean;
+  onReplaced(): void;
+}): Terminals & { retry(): void } {
   const [terminals, setTerminals] = useState(LOADING);
   const [run, setRun] = useState(0);
 
   useEffect(() => {
+    if (replaced) return;
     let active = true;
     let loading = false;
     let stale = false;
-    /** Final for this document, so nothing may replace it on screen. */
-    let replaced = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let events: Stream | null = null;
-    const update = (change: Partial<Terminals>) => { if (active && !replaced) setTerminals((current) => ({ ...current, ...change })); };
+    const update = (change: Partial<Terminals>) => { if (active) setTerminals((current) => ({ ...current, ...change })); };
 
     async function load(): Promise<void> {
       if (loading) { stale = true; return; }
@@ -37,7 +45,8 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
       catch (error: unknown) {
         const code = errorCode(error);
         console.warn("[terminal-lite] list failed", code);
-        update({ error: code });
+        if (code === "conflict") onReplaced();
+        else update({ error: code });
       }
       loading = false;
       if (!stale) return;
@@ -45,7 +54,7 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
       refresh();
     }
     function refresh(): void {
-      if (!active || replaced) return;
+      if (!active) return;
       timer ??= setTimeout(() => { timer = undefined; void load(); }, REFRESH_DELAY_MS);
     }
     async function follow(): Promise<void> {
@@ -55,8 +64,7 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
           onClose(reason) {
             events = null;
             if (reason === "conflict") {
-              update({ error: "conflict" });
-              replaced = true;
+              onReplaced();
               return;
             }
             update({ live: false });
@@ -67,8 +75,10 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
         if (active) events = opened;
         else opened.close();
       } catch (error: unknown) {
-        console.warn("[terminal-lite] events refused", errorCode(error));
-        update({ live: false });
+        const code = errorCode(error);
+        console.warn("[terminal-lite] events refused", code);
+        if (code === "conflict") onReplaced();
+        else update({ live: false });
       }
     }
     async function describe(): Promise<void> {
@@ -87,7 +97,7 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
       clearTimeout(timer);
       events?.close();
     };
-  }, [os, terminal, run]);
+  }, [os, terminal, replaced, onReplaced, run]);
 
   return { ...terminals, retry: () => { setTerminals((current) => ({ ...current, live: true })); setRun((count) => count + 1); } };
 }
