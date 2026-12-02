@@ -109,7 +109,7 @@ export function createIntegrationReadCallRoutes(options: {
         connection: selected.connection, action, params, signal: c.req.raw.signal });
       if (native) {
         const { data } = await native;
-        return integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data });
+        return integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, risk: actionDef.risk });
       }
       if (options.outlookLegacyRetired && isOutlookService(service)) throw new OutlookError("consent_required");
       const user = await options.db.getUserById(uid);

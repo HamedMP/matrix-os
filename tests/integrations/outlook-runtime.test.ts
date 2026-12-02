@@ -1,8 +1,10 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createPlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createUnavailablePipedreamClient } from "../../packages/gateway/src/integrations/pipedream.js";
+import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { createOutlookRuntime } from "../../packages/gateway/src/integrations/outlook/runtime.js";
 
 const service = "microsoft_outlook";
@@ -31,6 +33,8 @@ describe("Outlook lifecycle through the existing integration routes", () => {
       .mockResolvedValueOnce(Response.json(tokens))
       .mockResolvedValueOnce(Response.json({ id: "graph-id", mail: "outlook@example.com" }))
       .mockResolvedValueOnce(Response.json({ value: [{ id: "message" }] }))
+      .mockResolvedValueOnce(Response.json({ id: "draft", isDraft: true }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ value: [{ id: "core-message" }] }))
       .mockResolvedValueOnce(Response.json({ ...tokens, refresh_token: "refreshed" }));
     const outlook = await createOutlookRuntime({
       db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
@@ -65,14 +69,77 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     const [connection] = await (await req("/")).json();
     expect(connection).toMatchObject({ service, account_label: "Work", account_email: "outlook@example.com", outlook_connection: "matrix" });
     expect(connection).not.toHaveProperty("pipedream_account_id");
+    const status = await req(`/${connection.id}/status`);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ status: "active", service });
     const binding = { connectionId: connection.id, service, accountLabel: "Work", expectedEmail: "outlook@example.com" };
     const read = await req("/read-call", "POST", { service, action: "list_messages", label: "Work", accountBinding: binding });
     expect(read.status).toBe(200);
     expect(await read.json()).toMatchObject({ data: { value: [{ id: "message" }] } });
+    const write = await req("/call", "POST", {
+      service, action: "create_draft", label: "Work", connectionId: connection.id,
+      params: { subject: "Draft subject", body: "Draft body" },
+    });
+    expect(write.status).toBe(200);
+    expect(await write.json()).toMatchObject({ data: { id: "draft", isDraft: true }, service, action: "create_draft" });
+    expect(fetcher.mock.calls[3][0]).toBe("https://graph.microsoft.com/v1.0/me/messages");
+    expect(fetcher.mock.calls[3][1]).toMatchObject({ method: "POST" });
+    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ subject: "Draft subject", body: { contentType: "Text", content: "Draft body" } });
+    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookLegacyRetired: true });
+    expect((await core.list(ownerId))[0]).toMatchObject({ connectionId: connection.id, serviceId: service,
+      tools: expect.arrayContaining([expect.objectContaining({ name: "create_draft", risk: "write" })]),
+    });
+    await expect(core.call({ userId: ownerId, connectionId: connection.id, action: "list_messages",
+      signal: AbortSignal.timeout(1_000),
+    })).resolves.toEqual({ value: [{ id: "core-message" }] });
     expect((await req(`/${connection.id}/refresh`, "POST")).status).toBe(200);
     expect((await req(`/${connection.id}`, "DELETE")).status).toBe(200);
     expect(await (await req("/")).json()).toEqual([]);
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(6);
     expect((await db.getUserById(ownerId))?.pipedream_external_id).toBeNull();
+  });
+
+  it("rejects retired Outlook execution and ignores stale Pipedream grants in a mixed runtime", async () => {
+    await db.updatePipedreamExternalId(ownerId, "legacy-owner");
+    const legacy = await db.connectService({ userId: ownerId, service, pipedreamAccountId: "apn_existing",
+      accountLabel: "Legacy Outlook", accountEmail: "outlook@example.com", scopes: [] });
+    const fetcher = vi.fn<typeof fetch>();
+    const outlook = await createOutlookRuntime({
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
+      encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, fetcher, legacyRetired: true,
+    });
+    const unavailable = createUnavailablePipedreamClient();
+    const pipedream = {
+      ...unavailable,
+      listAccounts: vi.fn().mockResolvedValue([{ id: "apn_stale", app: service, healthy: true }]),
+      proxyGet: vi.fn(unavailable.proxyGet),
+    };
+    const webhookSecret = "fixture-secret";
+    const app = createIntegrationRoutes({ db, pipedream, webhookSecret, outlook, outlookGraph: outlook.graph,
+      resolveUserId: async () => ownerId });
+    const call = (path: string, method: string, body?: unknown) => app.request(path, { method,
+      headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+    const stale = JSON.stringify({ external_user_id: "legacy-owner", account_id: "apn_stale", app: service });
+    const webhook = await app.request("/webhook/connected", { method: "POST", body: stale,
+      headers: { "x-pd-signature": createHmac("sha256", webhookSecret).update(stale).digest("hex") } });
+    expect(webhook.status).toBe(200);
+    const sync = await call("/sync", "POST");
+    expect(sync.status).toBe(200);
+    expect(await sync.json()).toMatchObject({ synced: 0, services: [{ id: legacy.id, outlook_connection: "legacy" }] });
+
+    for (const path of ["/call", "/read-call"]) {
+      const denied = await call(path, "POST", { service, action: "list_messages", label: "Legacy Outlook" });
+      expect(denied.status).toBe(409);
+      expect(await denied.json()).toMatchObject({ code: "consent_required" });
+    }
+    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookLegacyRetired: true });
+    expect(await core.list(ownerId)).toEqual([]);
+    await expect(core.call({ userId: ownerId, connectionId: legacy.id, action: "list_messages",
+      signal: AbortSignal.timeout(1_000),
+    })).rejects.toMatchObject({ code: "unavailable" });
+    expect(pipedream.listAccounts).toHaveBeenCalledTimes(1);
+    expect(pipedream.proxyGet).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
