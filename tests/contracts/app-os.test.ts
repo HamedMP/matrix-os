@@ -387,7 +387,7 @@ describe("App OS snapshot chunks", () => {
 /** Runs the page script where only the language itself exists: no DOM, TextEncoder or module loader. */
 async function pageScriptFactory(): Promise<typeof createMatrixAppOs> {
   const { createContext, runInContext } = await import("node:vm");
-  const context = createContext({ console });
+  const context = createContext({ console, setTimeout });
   const evaluate = runInContext(
     `"use strict"; ${MATRIX_APP_OS_SOURCE}; createMatrixAppOs`, context) as typeof createMatrixAppOs;
   return evaluate;
@@ -533,7 +533,7 @@ describe.each([
       const onClose = vi.fn();
       await matrix.terminal.events({}, { onClose });
       state.handlers!.onClose(reason);
-      expect(onClose.mock.calls).toEqual([[seen]]);
+      await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([[seen]]); });
     }
   });
 
@@ -660,7 +660,7 @@ describe.each([
     state.handlers!.onEvent({ type: "missed", seq: 2 });
     state.handlers!.onClose("overflow"); state.handlers!.onClose("unavailable");
     expect(onEvent).toHaveBeenCalledTimes(2);
-    expect(onClose.mock.calls).toEqual([["overflow"]]);
+    await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([["overflow"]]); });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -693,15 +693,48 @@ describe.each([
     expect(Object.keys(description)).toEqual(["version", "operations"]);
   });
 
-  it("treats an end right after opening as a close, not a failed subscription", async () => {
-    const onClose = vi.fn();
-    const { matrix } = await setup({ open: (_name: string, _input: unknown, handlers: Handlers) => {
-      const opened = Promise.resolve({ send: vi.fn(), close: vi.fn() });
-      void opened.then(() => undefined).then(() => { handlers.onClose("conflict"); });
-      return opened;
-    } });
-    await matrix.terminal.tab.attach(attach, { onClose });
-    await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([["conflict"]]); });
+  it("has one rule for a stream that ends as it opens, whatever the timing or realm", async () => {
+    const { runInNewContext } = await import("node:vm");
+    const ForeignPromise = runInNewContext("Promise") as PromiseConstructor;
+    for (const PromiseKind of [Promise, ForeignPromise]) for (const turns of [0, 1, 2, 3, 4]) {
+      const onClose = vi.fn();
+      const { matrix } = await setup({ open: (_name: string, _input: unknown, handlers: Handlers) => {
+        const opened = PromiseKind.resolve({ send: vi.fn(), close: vi.fn() });
+        let later: Promise<unknown> = opened;
+        for (let turn = 0; turn < turns; turn++) later = later.then(() => undefined);
+        void later.then(() => { handlers.onClose("conflict"); });
+        return opened;
+      } });
+      expect(await failure(() => matrix.terminal.tab.attach(attach, { onClose })), `${turns}`).toEqual(fails("conflict"));
+      expect(onClose).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gives the app its stream before any close of it", async () => {
+    const order: string[] = [];
+    const { matrix, state } = await setup();
+    const opening = matrix.terminal.tab.attach(attach, { onClose: () => { order.push("closed"); } });
+    const handed = opening.then(() => { order.push("handed"); });
+    void opening.then(() => { state.handlers!.onClose("ended"); });
+    await handed;
+    await vi.waitFor(() => { expect(order).toEqual(["handed", "closed"]); });
+  });
+
+  it("forwards null and leaves out only undefined", async () => {
+    const { matrix, transport } = await setup();
+    await matrix.os.dynamic.subscribe("notes.changes", null, {});
+    await matrix.os.dynamic.subscribe("notes.changes", undefined, {});
+    expect(plain(vi.mocked(transport.open).mock.calls.map((call) => call[1]))).toEqual([null, {}]);
+  });
+
+  it("reads no more of a description than its limit", async () => {
+    let read = 0;
+    const operations = new Proxy(Array.from({ length: 20_000 }, (_, index) => ({ name: `notes.op${index}`, state: "available" })), {
+      get(target, key, receiver) { if (typeof key === "string" && /^\d+$/.test(key)) read++; return Reflect.get(target, key, receiver) as unknown; },
+    });
+    const { matrix } = await setup({ describe: async () => ({ version: 1, operations }) as never });
+    expect((await matrix.os.describe()).operations).toHaveLength(256);
+    expect(read).toBeLessThanOrEqual(256);
   });
 
   it("calls operations it was not built with through the dynamic path", async () => {

@@ -89,7 +89,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       warn("describe failed", error);
       return null;
     }).then(function(reply) {
-      var entries = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+      var entries = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations.slice(0, ${APP_OS_DESCRIBED_OPERATIONS}) : [];
       var names = [];
       entries.concat(Object.keys(kinds).map(function(name) { return { name: name }; })).forEach(function(entry) {
         if (isRecord(entry) && isAppName(entry.name) && names.indexOf(entry.name) < 0) names.push(entry.name);
@@ -125,32 +125,30 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
       catch (error) { failed(error); }
     }
-    function finish(reason, release) {
+    function finish(reason, release, later) {
       if (closed) return;
       closed = true;
       if (!opened) { endedWhileOpening = reason; return; }
       var tell = function() { notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable"); };
       var released = release && release();
-      if (released) released.then(tell); else tell();
+      if (released) released.then(tell);
+      else if (later) setTimeout(tell, 0);
+      else tell();
     }
     return attempt(function() {
       requireName(name);
-      var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_SEND_BYTES});
-      var opening;
-      try {
-        // Not wrapped again: \`opened\` must be set in the first turn after the transport opens,
-        // also when its promise belongs to another realm.
-        opening = transport.open(name, payload, {
+      var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_SEND_BYTES});
+      return attempt(function() {
+        return transport.open(name, payload, {
           onEvent: function(event) { if (!closed) notify("onEvent", event); },
-          onClose: function(reason) { finish(reason); }
+          onClose: function(reason) { finish(reason, undefined, true); }
         });
-      } catch (error) { throw errorFrom(error); }
-      return opening.then(function(stream) {
-        if (closed) throw errorFrom({ code: endedWhileOpening });
-        opened = true;
-        return stream;
-      }, function(error) { throw errorFrom(error); });
+      }).then(null, function(error) { throw errorFrom(error); });
     }).then(function(stream) {
+      return new Promise(function(resolve) { setTimeout(function() { resolve(stream); }, 0); });
+    }).then(function(stream) {
+      if (closed) throw errorFrom({ code: endedWhileOpening });
+      opened = true;
       function closeStream() {
         var failed = function(error) { warn("close failed", error); };
         try {
