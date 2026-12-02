@@ -23,6 +23,7 @@ export const CHATS_ROUTES: ClassificationGroup[] = [
     "/api/chats/:p/browser-grants",
     "/api/chats/:p/browser-grants/:p",
     "/api/chats/:p/drive-project",
+    "/api/chats/:p/imports/assets/:p/content",
     "/api/chats/:p/interactions",
     "/api/chats/:p/interactions/:p/resolve",
     "/api/chats/:p/lifecycle",

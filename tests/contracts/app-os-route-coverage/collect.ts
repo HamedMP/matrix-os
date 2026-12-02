@@ -8,20 +8,21 @@ import { HOLE, addExports, evaluate, isComposite, type Exports } from "./evaluat
 /**
  * Collects the gateway routes that first-party clients name in source.
  *
- * It reads strings, templates and `+` joins, and follows constants and small
- * path functions. It cannot see a path whose `/api` part arrives as a
- * parameter from code it does not follow. Platform routes (`/billing`,
- * `/auth`) are not gateway routes.
+ * It reads strings, templates and `+` joins. It follows constants, path
+ * functions, and arguments passed to functions in the same file. It misses a
+ * path that is changed by a string method, or whose parts arrive from another
+ * file, in an object or through component props. A route that exists only in
+ * such a form is not checked. `non-gateway.ts` lists paths other servers own.
  */
 const CLIENT_TREES = ["shell/src", "desktop/src", "apps/mobile", "packages/ui/src"];
 /** Read for path constants, and for routes in its client modules, which run inside the trees above. */
-const CONTRACTS = "packages/contracts/src";
+export const CONTRACTS = "packages/contracts/src";
 const CONTRACT_CLIENT = /(?:^|[/-])client\.ts$/;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "out", "ios", "android", "coverage", "tests", "test", "e2e"]);
 const SOURCE_FILE = /\.[cm]?tsx?$/;
 const SKIPPED_FILE = /\.(?:test|spec|stories)\.[cm]?tsx?$|\.d\.[cm]?ts$/;
 
-async function listSources(root: string, directory: string): Promise<string[]> {
+export async function listSources(root: string, directory: string): Promise<string[]> {
   let entries;
   try { entries = await readdir(join(root, directory), { withFileTypes: true }); }
   catch (error: unknown) {
@@ -39,7 +40,7 @@ async function listSources(root: string, directory: string): Promise<string[]> {
   return nested.flat();
 }
 
-async function parse(root: string, path: string): Promise<ts.SourceFile> {
+export async function parse(root: string, path: string): Promise<ts.SourceFile> {
   return ts.createSourceFile(path, await readFile(join(root, path), "utf8"), ts.ScriptTarget.Latest, true);
 }
 
@@ -48,10 +49,12 @@ const ORIGIN = new RegExp(`^(?:|${HOLE}+|(?:https?|wss?)://(?:${HOLE}|localhost|
 
 /** The normalized gateway route in one evaluated string, or null. */
 export function gatewayRoute(text: string): string | null {
-  const match = /\/(?:api|ws|files|icons)(?=[/?#]|$)/.exec(text);
+  const match = /\/(?:api|ws|files|icons|system-icons|modules|apps|health|metrics)(?=[/?#]|$)/.exec(text);
   if (!match || !ORIGIN.test(text.slice(0, match.index))) return null;
   const path = text.slice(match.index).split(/[?#]/)[0]!;
-  if (/^\/(?:files|icons)(?:\/|$)/.test(path)) return /^\/\w+\/./.test(path) && !path.includes("*") ? `/${path.split("/")[1]}/:p` : null;
+  if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return path.lastIndexOf("/") === 0 ? path : null;
+  const tree = /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
+  if (tree) return path.length > tree.length + 2 && !path.includes("*") ? `/${tree}/:p` : null;
   // A closing slash marks a prefix to compare with, not a request.
   if (path === "/api" || path.endsWith("/")) return null;
   const segments: string[] = [];
@@ -73,6 +76,16 @@ export function gatewayRoute(text: string): string | null {
 const COMPARISONS = new Set(["startsWith", "endsWith", "includes"]);
 function isComparison(node: ts.Node): boolean {
   return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && COMPARISONS.has(node.expression.name.text);
+}
+
+/** `new URL(path, base)` where every base is a host that is not Matrix. */
+function joinsOtherHost(node: ts.Node, exports: Exports): boolean {
+  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "URL") return false;
+  const base = node.arguments?.[1];
+  return base !== undefined && evaluate(base, exports).every((text) => {
+    const origin = /^(?:https?|wss?):\/\/[^/]+/.exec(text)?.[0];
+    return origin !== undefined && !ORIGIN.test(origin);
+  });
 }
 
 /** Quoted paths inside a page script that is itself a string. */
@@ -100,9 +113,9 @@ function routesIn(source: ts.SourceFile, exports: Exports): Set<string> {
   };
   const visit = (node: ts.Node, joined: boolean): void => {
     if (ts.isImportDeclaration(node)) add(importedText(node, exports));
-    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node)) return;
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node) || joinsOtherHost(node, exports)) return;
     const composite = isComposite(node);
-    if (!joined && (composite || ts.isStringLiteralLike(node))) add(evaluate(node, exports));
+    if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, exports));
     const transparent = composite || (joined && (ts.isTemplateSpan(node) || ts.isParenthesizedExpression(node) || ts.isConditionalExpression(node)));
     ts.forEachChild(node, (child) => { visit(child, transparent); });
   };
