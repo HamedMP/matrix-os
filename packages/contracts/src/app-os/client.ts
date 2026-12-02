@@ -9,7 +9,6 @@ import {
   type AppOsSubscribeName,
 } from "#app-os/operations";
 import {
-  APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_CODES,
   APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
@@ -17,8 +16,8 @@ import {
   APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
-  MAX_APP_OS_CALL_REQUEST_BYTES,
-  MAX_APP_OS_CLIENT_FRAME_BYTES,
+  MAX_APP_OS_CALL_INPUT_BYTES,
+  MAX_APP_OS_SEND_BYTES,
   appOsUtf8Bytes,
   type AppOsCallReply,
   type AppOsDescription,
@@ -64,7 +63,8 @@ export interface AppOsStream<N extends AppOsSubscribeName> {
 type CallInput<N extends AppOsCallName> = Record<string, never> extends AppOsInput<N> ? [input?: AppOsInput<N>] : [input: AppOsInput<N>];
 /** Each name with its own input, so a name that could be several operations needs an input valid for all. */
 type CallArgs = { [N in AppOsCallName]: [name: N, ...input: CallInput<N>] }[AppOsCallName];
-type SubscribeArgs = { [N in AppOsSubscribeName]: [name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>] }[AppOsSubscribeName];
+/** `never` for a name that could be several operations: narrow it before subscribing. Keeps handler parameters inferred. */
+type OneName<N extends string, All extends string = N> = N extends unknown ? ([All] extends [N] ? N : never) : never;
 type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
   ? (input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>) => Promise<AppOsStream<N>>
   : N extends AppOsCallName ? (...input: CallInput<N>) => Promise<AppOsOutput<N>> : never;
@@ -81,7 +81,7 @@ export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
     call<A extends CallArgs>(...args: A): Promise<AppOsOutput<A[0]>>;
-    subscribe<A extends SubscribeArgs>(...args: A): Promise<AppOsStream<A[0]>>;
+    subscribe<N extends AppOsSubscribeName>(name: N & OneName<N>, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
   };
   terminal: Helpers<"terminal">;
 }
@@ -114,7 +114,7 @@ function jsonCopy(value: unknown, maxBytes: number): unknown {
   try { text = JSON.stringify(value); }
   catch (error: unknown) { console.warn("[app-os] payload rejected", error instanceof Error ? error.name : "UnknownError"); }
   if (text === undefined) throw new AppOsError("invalid_request");
-  if (appOsUtf8Bytes(text) > maxBytes - APP_OS_ENVELOPE_BYTES) throw new AppOsError("too_large");
+  if (appOsUtf8Bytes(text) > maxBytes) throw new AppOsError("too_large");
   return JSON.parse(text) as unknown;
 }
 
@@ -141,7 +141,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
 
   async function call(name: string, input: unknown = {}): Promise<unknown> {
     requireName(name);
-    const payload = jsonCopy(input, MAX_APP_OS_CALL_REQUEST_BYTES);
+    const payload = jsonCopy(input, MAX_APP_OS_CALL_INPUT_BYTES);
     let reply: unknown;
     try { reply = await transport.call(name, payload); }
     catch (error: unknown) { throw errorFrom(error); }
@@ -151,7 +151,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
 
   async function subscribe(name: string, input: unknown, handlers?: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }> {
     requireName(name);
-    const payload = jsonCopy(input ?? {}, MAX_APP_OS_CLIENT_FRAME_BYTES);
+    const payload = jsonCopy(input ?? {}, MAX_APP_OS_SEND_BYTES);
     let closed = false;
     function notify(method: "onEvent" | "onClose", value: unknown): void {
       const failed = (error: unknown) => console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError");
@@ -175,7 +175,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     return Object.freeze({
       send(frame: unknown) {
         if (closed) throw new AppOsError("unavailable");
-        const payload = jsonCopy(frame, MAX_APP_OS_CLIENT_FRAME_BYTES);
+        const payload = jsonCopy(frame, MAX_APP_OS_SEND_BYTES);
         try { stream.send(payload); }
         catch (error: unknown) { throw errorFrom(error); }
       },

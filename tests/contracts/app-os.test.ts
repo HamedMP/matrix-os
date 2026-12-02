@@ -19,6 +19,7 @@ import {
   MATRIX_APP_OS_SOURCE,
   MAX_APP_OS_CALL_REQUEST_BYTES,
   MAX_APP_OS_CLIENT_FRAME_BYTES,
+  MAX_APP_OS_SEND_BYTES,
   MAX_APP_OS_SNAPSHOT_CHUNK_BYTES,
   appOsFailure,
   appOsScopeSatisfied,
@@ -117,7 +118,8 @@ describe("App OS operations", () => {
 
   it("rejects Herdr tabs and out-of-range sizes on attach", () => {
     const { input } = APP_OS_OPERATIONS["terminal.tab.attach"];
-    expect(input.safeParse({ ...attach, ref: herdrRef }).success).toBe(false);
+    // Well-formed, so the gateway can answer `not_found` instead of `invalid_request`.
+    expect(input.safeParse({ ...attach, ref: herdrRef }).success).toBe(true);
     expect(input.safeParse({ ...attach, mode: "write" }).success).toBe(false);
     expect(input.safeParse({ ...attach, cols: 19 }).success).toBe(false);
     expect(input.safeParse({ ...attach, rows: 201 }).success).toBe(false);
@@ -504,6 +506,29 @@ describe.each([
     await opening;
     expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["kernel.submit", { context: "first" }]]);
     expect(plain(vi.mocked(transport.open).mock.calls[0]![1])).toMatchObject({ cols: 80 });
+  });
+
+  it("opens and closes on the transport in the order the app asked", async () => {
+    const order: string[] = [];
+    const { matrix, transport, state } = await setup();
+    const old = await matrix.terminal.tab.attach(attach, {});
+    state.close.mockImplementation(() => { order.push("close"); });
+    vi.mocked(transport.open).mockImplementationOnce(async () => { order.push("open"); return { send: vi.fn(), close: vi.fn() }; });
+    const opening = matrix.terminal.tab.attach(attach, {});
+    old.close();
+    await opening;
+    expect(order).toEqual(["open", "close"]);
+  });
+
+  it("accepts exactly the published payload sizes", async () => {
+    const { matrix, state } = await setup();
+    const tab = await matrix.terminal.tab.attach(attach, {});
+    const frame = (bytes: number) => ({ type: "input" as const, data: "x".repeat(bytes - JSON.stringify({ type: "input", data: "" }).length) });
+    tab.send(frame(MAX_APP_OS_SEND_BYTES));
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(await failure(() => tab.send(frame(MAX_APP_OS_SEND_BYTES + 1)))).toEqual(fails("too_large"));
+    const wire = JSON.stringify({ type: "data", id: "i".repeat(64), frame: frame(MAX_APP_OS_SEND_BYTES) });
+    expect(appOsUtf8Bytes(wire)).toBeLessThanOrEqual(MAX_APP_OS_CLIENT_FRAME_BYTES);
   });
 
   it("closes the transport before it tells the app, so a replacement can open at the limit", async () => {

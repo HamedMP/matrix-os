@@ -94,7 +94,8 @@ export const AppOsTerminalEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export const AppOsTerminalAttachInputSchema = z.strictObject({
-  ref: AppOsTerminalRefSchema,
+  /** A Herdr ref is valid here; the gateway answers it with `not_found`. */
+  ref: TerminalRefSchema,
   mode: z.enum(["observe", "control"]),
   cols: TerminalGridSizeSchema.shape.cols,
   rows: TerminalGridSizeSchema.shape.rows,
