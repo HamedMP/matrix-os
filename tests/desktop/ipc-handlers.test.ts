@@ -3,6 +3,16 @@ import { registerIpcHandlers, type HandlerContext } from "../../desktop/src/main
 import { AppError } from "../../desktop/src/shared/app-error";
 import { resolveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
 
+const nativeNotifications = vi.hoisted(() => ({ show: vi.fn(), click: undefined as (() => void) | undefined }));
+vi.mock("electron", () => ({
+  Notification: class {
+    static isSupported() { return true; }
+    once(event: string, callback: () => void) { if (event === "click") nativeNotifications.click = callback; }
+    show() { nativeNotifications.show(); }
+  },
+  powerMonitor: { on: vi.fn(), off: vi.fn(), getSystemIdleTime: () => 0, getSystemIdleState: () => "active" },
+}));
+
 const SHORTCUT_SNAPSHOT = {
   platform: "mac",
   overrides: { version: 1, overrides: {} },
@@ -111,6 +121,47 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
 describe("registerIpcHandlers", () => {
   beforeEach(() => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it("allows local kernel alerts while the gateway owns routing and blocks managed targets on legacy IPC", async () => {
+    const sockets: TestSocket[] = [];
+    class TestSocket extends EventTarget {
+      readyState = 1;
+      constructor() { super(); sockets.push(this); }
+      send() {}
+      close() {}
+      receive(frame: unknown) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) })); }
+    }
+    const session = { runtimeSlot: "primary", authGeneration: 3 };
+    let authGeneration = session.authGeneration;
+    const auth = { getToken: () => "fixture-token", getStatus: () => ({ ...session, authGeneration, signedIn: true,
+      platformHost: "https://runtime.example" }) } as unknown as HandlerContext["auth"];
+    const store = { get: async () => "10000000-0000-4000-8000-000000000001" } as unknown as HandlerContext["store"];
+    const open = vi.fn(), setBadge = vi.fn();
+    nativeNotifications.show.mockClear();
+    nativeNotifications.click = undefined;
+    vi.stubGlobal("WebSocket", TestSocket);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    const { createDesktopNotificationRuntime } = await import("../../desktop/src/main/notification-runtime");
+    const runtime = await createDesktopNotificationRuntime({ auth, store, appVersion: "1", window: () => null, open, setBadge });
+    try {
+      sockets[0]!.receive({ type: "ready" });
+      sockets[0]!.receive({ type: "badge", count: 7 });
+      expect(setBadge).toHaveBeenCalledWith(7);
+      const harness = makeHarness({ notify: runtime.legacy });
+      const payload = { threadId: "thread-1000-1", title: "App: Briefing", body: "Run completed", kind: "done", session };
+      await expect(harness.invoke("notify", payload)).resolves.toEqual({ ok: true });
+      expect(nativeNotifications.show).toHaveBeenCalledOnce();
+      nativeNotifications.click?.();
+      expect(open).toHaveBeenCalledExactlyOnceWith({ target: { type: "thread", threadId: payload.threadId }, session });
+      await expect(harness.invoke("notify", { ...payload, threadId: "thread_managed" })).rejects.toThrow("invalid request");
+      await expect(harness.invoke("notify", { ...payload, threadId: "chat_canonical" })).rejects.toThrow("invalid request");
+      authGeneration++;
+      await expect(harness.invoke("notify", payload)).resolves.toEqual({ ok: true });
+      nativeNotifications.click?.();
+      expect(nativeNotifications.show).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledOnce();
+    } finally { runtime.dispose(); vi.unstubAllGlobals(); }
   });
 
   it("returns a generic error when handler implementations throw raw errors", async () => {

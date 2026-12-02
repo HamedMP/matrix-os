@@ -50,6 +50,7 @@ export function createDesktopNotificationClient(options: {
   let current: Connection | null = null;
   let socket: Socket | null = null;
   let ready = false, routed = false, disposed = false, suspended = false;
+  let rendererBadge: number | undefined;
   let lockAt: number | null = null;
   let view: DesktopNotificationView | null = null;
   let lastFrame: NotificationClientFrame | null = null;
@@ -163,10 +164,9 @@ export function createDesktopNotificationClient(options: {
     const previous = socket;
     socket = null;
     ready = false;
-    if (routed) {
-      routed = false;
-      options.setBadge(0);
-    }
+    const hadRouterBadge = routed;
+    routed = false;
+    if (hadRouterBadge && rendererBadge !== undefined) options.setBadge(rendererBadge);
     lastFrame = null;
     lastPresence = -Infinity;
     clearTimeout(handshake);
@@ -245,8 +245,13 @@ export function createDesktopNotificationClient(options: {
   function refreshConnection() {
     if (disposed) return;
     const next = options.connection();
-    if (next?.runtimeSlot === current?.runtimeSlot && next?.authGeneration === current?.authGeneration
-      && next?.origin === current?.origin && next?.token === current?.token) return;
+    const sameScope = next?.runtimeSlot === current?.runtimeSlot && next?.authGeneration === current?.authGeneration
+      && next?.origin === current?.origin;
+    if (sameScope && next?.token === current?.token) return;
+    if (!sameScope) {
+      rendererBadge = undefined;
+      if (current) options.setBadge(0);
+    }
     clearSocket();
     clearTimeout(retry);
     retry = undefined;
@@ -268,7 +273,11 @@ export function createDesktopNotificationClient(options: {
       reportPresence();
     },
     clearView() { view = null; reportPresence(); },
-    ownsRouting: () => routed,
+    setRendererBadge(count: number, session: DesktopNotificationSession) {
+      if (session.runtimeSlot !== current?.runtimeSlot || session.authGeneration !== current.authGeneration) return;
+      rendererBadge = count;
+      if (!routed) options.setBadge(count);
+    },
     lock() { lockAt ??= now(); reportPresence(); },
     unlock() { lockAt = null; reportPresence(); },
     suspend() { suspended = true; reportPresence(true); clearSocket(); },
@@ -276,7 +285,9 @@ export function createDesktopNotificationClient(options: {
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (current) options.setBadge(0);
       current = null;
+      rendererBadge = undefined;
       clearTimeout(retry);
       preferencesRequest?.abort();
       clearSocket();

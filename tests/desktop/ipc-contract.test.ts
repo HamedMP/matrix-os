@@ -976,7 +976,7 @@ describe("IPC contract", () => {
 
   it("bounds legacy notification copy and fences it to the originating session", () => {
     const schema = INVOKE_CHANNELS.notify.request;
-    const input = { threadId: "t1", title: "Done", body: "ok", kind: "done", session: { runtimeSlot: "primary", authGeneration: 1 } };
+    const input = { threadId: "thread-1000-1", title: "Done", body: "ok", kind: "done", session: { runtimeSlot: "primary", authGeneration: 1 } };
     expect(schema.safeParse(input).success).toBe(true);
     expect(schema.safeParse({ ...input, title: "x".repeat(81) }).success).toBe(false);
     expect(schema.safeParse({ ...input, body: "y".repeat(201) }).success).toBe(false);

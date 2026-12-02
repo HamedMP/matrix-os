@@ -866,9 +866,7 @@ if (!gotLock) {
         shortcuts: shortcuts.service,
         embeds,
         openExternal: openExternalHttpUrl,
-        setBadgeCount: (count) => {
-          if (!desktopNotifications.ownsRouting()) app.setBadgeCount(count);
-        },
+        setBadgeCount: desktopNotifications.setRendererBadge,
         notify: desktopNotifications.legacy,
         onRuntimeChanged: (slot) => {
           notificationLinks.authChanged();
@@ -1092,8 +1090,6 @@ if (!gotLock) {
     });
 
   app.on("before-quit", (event) => {
-    disposeNotifications?.();
-    disposeNotifications = null;
     cancelDesktopPairing?.();
     organizationDriveTransfers?.cancelAll();
     nativeAppChatNavigation?.cancelAll();
@@ -1149,6 +1145,8 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    disposeNotifications?.();
+    disposeNotifications = null;
     disposeDesktopPairing?.();
     macActivityQuit?.finish();
     if (updateCheckTimer) {

@@ -56,7 +56,8 @@ export async function createDesktopNotificationRuntime(options: {
         const status = options.auth.getStatus();
         return status.signedIn && status.authGeneration === session.authGeneration && status.runtimeSlot === session.runtimeSlot;
       };
-      if (!sessionCurrent() || client.ownsRouting() || !Notification.isSupported()) return;
+      // This IPC only accepts renderer-local kernel threads, which have no router event.
+      if (!sessionCurrent() || !Notification.isSupported()) return;
       const notification = new Notification({ title, body });
       notification.once("click", () => { if (sessionCurrent()) options.open({ target: { type: "thread", threadId }, session }); });
       notification.show();

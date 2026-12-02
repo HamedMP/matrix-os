@@ -495,7 +495,7 @@ export const INVOKE_CHANNELS = {
   notify: {
     request: z
       .object({
-        threadId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+        threadId: z.string().regex(/^thread-\d{1,16}-\d{1,5}$/),
         title: z.string().min(1).max(80),
         body: z.string().max(200),
         kind: z.enum(["done", "failed", "attention", "connection"]),
@@ -505,7 +505,7 @@ export const INVOKE_CHANNELS = {
     response: Ok,
   },
   "badge:set": {
-    request: z.object({ count: z.number().int().min(0).max(999) }).strict(),
+    request: z.strictObject({ count: z.number().int().min(0).max(999), session: DesktopNotificationSessionSchema }),
     response: Ok,
   },
   "shell:open-external": {

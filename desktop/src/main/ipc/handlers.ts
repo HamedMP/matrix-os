@@ -29,7 +29,7 @@ export interface HandlerContext {
   shortcuts: Pick<ShortcutService, "snapshot" | "set" | "setRecording" | "setTerminalClaims">;
   embeds: EmbedService;
   openExternal: (url: string) => Promise<void>;
-  setBadgeCount: (count: number) => void;
+  setBadgeCount: (count: number, session: InvokeRequest<"badge:set">["session"]) => void;
   notify: (input: InvokeRequest<"notify">) => void;
   onRuntimeChanged: (slot: string) => void;
   checkUpdate: () => Promise<DesktopUpdateSnapshot>;
@@ -403,8 +403,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     return { ok: true };
   });
 
-  handle("badge:set", ({ count }) => {
-    ctx.setBadgeCount(count);
+  handle("badge:set", ({ count, session }) => {
+    ctx.setBadgeCount(count, session);
     return { ok: true };
   });
 
