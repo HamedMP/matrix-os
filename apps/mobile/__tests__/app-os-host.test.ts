@@ -39,7 +39,7 @@ const keyFrom = (script: string | undefined) => /"key":"([a-f0-9]{32})"/.exec(sc
 
 let cleanup: Array<() => void> = [];
 type Reply = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
-function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation) {
+function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation, platform?: string) {
   const sockets: FakeSocket[] = [];
   const scripts: string[] = [];
   const answers: Array<(allowed: boolean) => void> = [];
@@ -62,7 +62,7 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   let delivering = true;
   let undelivered: string[] = [];
   const broker = createMobileAppCapabilityBroker({
-    app: "notes", runtimeUrl, launchId: "launch", request: bridgeRequest,
+    app: "notes", runtimeUrl, launchId: "launch", platform, request: bridgeRequest,
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
     appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
   });
@@ -103,6 +103,8 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     identity: () => ({ documentId: JSON.parse(posted.filter((data) => data.includes("matrix:app-ready")).at(-1)!).documentId as string, key: keyFrom(keyScripts(scripts).at(-1)) }),
     events: () => JSON.parse(JSON.stringify((context as unknown as { events: unknown[] }).events)) as unknown[],
     stall: () => { delivering = false; },
+    /** Another page is current, and its bridge never announced itself. */
+    leave: () => { context = createContext({ window: {} }); },
     resume: () => { delivering = true; for (const script of undelivered.splice(0)) runInContext(script, context); },
   };
 }
@@ -489,8 +491,7 @@ describe("page boundary", () => {
   it.each([["no key", undefined], ["another key", "0".repeat(32)], ["an empty key", ""]])("takes no App OS message with %s, and every other bridge message without one", async (_name, key) => {
     const app = launch();
     const { socket } = await app.open();
-    const before = socket.sent.length;
-    const { documentId } = app.identity();
+    const before = socket.sent.length, { documentId } = app.identity();
     const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, key, ...message }), runtimeUrl);
     await send({ type: "matrix:app-stream", stream: 1, frame: { type: "input", data: "x" } });
     await send({ type: "matrix:app-stream", stream: 1, close: true });
@@ -511,6 +512,7 @@ describe("page boundary", () => {
     expect(keyScripts(app.scripts)).toHaveLength(2);
     void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
     await settle();
+    expect(JSON.parse(app.posted.at(-1)!)).toMatchObject({ kind: "os.call", key: first.key });
     expect(app.request).not.toHaveBeenCalled();
     app.load();
     await settle();
@@ -548,9 +550,8 @@ describe("page boundary", () => {
     const app = launch();
     await settle();
     expect(keyScripts(app.scripts)).toHaveLength(0);
-    for (const key of [undefined, null, ""]) {
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...app.identity(), key, id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
-    }
+    const call = { type: "matrix:app-request", launchId: "launch", ...app.identity(), id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
+    for (const key of [undefined, null, ""]) await app.broker.receive(JSON.stringify({ ...call, key }), runtimeUrl);
     expect(app.request).not.toHaveBeenCalled();
     void app.run("MatrixOS.db.schema()");
     await settle();
@@ -616,6 +617,14 @@ describe("payload limits", () => {
 });
 
 describe("streams", () => {
+  const chunksOf = (id: string, event: object) => {
+    const data = JSON.stringify(event);
+    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
+    const total = Math.ceil(data.length / size);
+    return Array.from({ length: total }, (_, index) => ({ type: "chunk", id, seq: 0, index, total, data: data.slice(index * size, (index + 1) * size) }));
+  };
+  const snapshotOf = (id: string, ansi: string) => chunksOf(id, { type: "snapshot", seq: 9, ansi });
+
   it("carries events and input over one socket", async () => {
     const app = launch();
     const first = await app.open();
@@ -689,12 +698,7 @@ describe("streams", () => {
     const snapshot = await app.open();
     const other = await app.open();
     const event = { type: "snapshot", seq: 9, ansi: "\u001b[1m😀é<\u2028".repeat(90_000) };
-    const text = JSON.stringify(event);
-    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
-    const total = Math.ceil(text.length / size);
-    for (let index = 0; index < total; index++) {
-      snapshot.socket.receive({ type: "chunk", id: snapshot.id, seq: 0, index, total, data: text.slice(index * size, (index + 1) * size) });
-    }
+    for (const chunk of chunksOf(snapshot.id, event)) snapshot.socket.receive(chunk);
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     for (let round = 0; round < 20; round++) await settle();
     const received = app.events() as Array<{ type: string; data?: string }>;
@@ -738,13 +742,6 @@ describe("streams", () => {
     expect(socket.sent.at(-1)).toEqual({ type: "close", id });
   });
 
-  const snapshotOf = (id: string, ansi: string) => {
-    const data = JSON.stringify({ type: "snapshot", seq: 9, ansi });
-    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
-    const total = Math.ceil(data.length / size);
-    return Array.from({ length: total }, (_, index) => ({ type: "chunk", id, seq: 0, index, total, data: data.slice(index * size, (index + 1) * size) }));
-  };
-
   it.each([["denied", false], ["conflict", false], ["unavailable", false], ["ended", true], ["closed", true]])("on %s, still delivers what waits for a busy page: %s", async (reason, drained) => {
     const app = launch();
     const { socket, id } = await app.open();
@@ -771,16 +768,15 @@ describe("streams", () => {
     const snapshot = await app.open();
     const other = await app.open();
     await settle();
-    const text = "x".repeat(600_000);
     app.stall();
-    for (const chunk of snapshotOf(snapshot.id, text)) snapshot.socket.receive(chunk);
+    for (const chunk of snapshotOf(snapshot.id, "x".repeat(600_000))) snapshot.socket.receive(chunk);
     // One part is with the page when the app closes.
     snapshot.stream.close();
     app.resume();
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     for (let round = 0; round < 10; round++) await settle();
     expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
-    expect(app.scripts.join("").length).toBeLessThan(text.length / 2);
+    expect(app.scripts.join("").length).toBeLessThan(300_000);
   });
 
   it("confirms the last part of a snapshot whose subscription was closed, without reading it", async () => {
@@ -820,6 +816,38 @@ describe("streams", () => {
     await settle();
     expect(socket.closed).toBe(true);
     expect(app.events()).toEqual(["closed:unavailable"]);
+  });
+});
+
+describe("an Android report that can be a new document or a history change", () => {
+  it.each([["quiet", false], ["busy", true]])("ends the host of a replaced document within three seconds, after a %s page", async (_name, busy) => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(undefined, installation, "android");
+    const { socket, id } = await app.open();
+    await settle();
+    if (busy) socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
+    app.leave();
+    for (let second = 0; second < 3; second++) {
+      expect(socket.closed).toBe(false);
+      // Later reports do not postpone it.
+      app.broker.navigated(runtimeUrl);
+      await settle();
+      jest.advanceTimersByTime(1_000);
+    }
+    expect(socket.closed).toBe(true);
+  });
+
+  it("keeps the streams of a document that answers", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(undefined, installation, "android");
+    const { socket, id } = await app.open();
+    for (let change = 0; change < 3; change++) app.broker.navigated(runtimeUrl);
+    await settle();
+    jest.advanceTimersByTime(4_000);
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "still" } });
+    await settle();
+    expect(socket.closed).toBe(false);
+    expect(app.events()).toEqual([{ type: "output", seq: 1, data: "still" }]);
   });
 });
 
