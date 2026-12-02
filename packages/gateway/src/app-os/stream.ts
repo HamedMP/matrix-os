@@ -36,6 +36,9 @@ export interface AppOsStreamSink {
   isOpen(): boolean;
   /** Authorizes again now. True only for a check that nothing has overtaken; a refusal closes the stream. */
   confirm(): Promise<boolean>;
+  /** True at once while the last check is current, otherwise `confirm()`. */
+  confirmCurrent(): Promise<boolean>;
+  /** The source is live. Without it the open is answered `unavailable` at its deadline. */
   opened(): void;
   event(event: { type: string }): void;
   end(reason: AppOsSourceCloseReason, code?: AppOsRefusalCode): void;
@@ -61,7 +64,10 @@ const MAX_HELD_FRAMES = 32;
 
 /**
  * One stream: authorize, open its source, and keep checking. The app's input
- * waits whenever the latest grant change has not been checked yet.
+ * waits whenever the last passed check started 5 s ago or more, or the latest
+ * grant change has not been checked yet. Output goes on during a check, which
+ * has 5 s from the first unanswered one: a revoke therefore ends output within
+ * 5 s, and a change nobody announces within 5 s of the next timed check.
  */
 export function openAppOsStream(options: {
   app: string;
@@ -89,6 +95,10 @@ export function openAppOsStream(options: {
   let drained = false;
   let gated = true;
   let checks = 0;
+  /** When the last passed check started. */
+  let authorizedAt = 0;
+  /** When the first check since then that has no answer started. */
+  let unansweredSince: number | null = null;
   let pendingWork = 0;
   let recheckTimer: NodeJS.Timeout | undefined;
   let held: unknown[] = [];
@@ -144,13 +154,13 @@ export function openAppOsStream(options: {
     releaseWhenIdle();
   }
 
-  async function authorizeInTime(): ReturnType<AppOsAuthorize> {
+  async function authorizeInTime(timeoutMs: number): ReturnType<AppOsAuthorize> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
         options.authorize(app, operation, input, installation),
         new Promise<AppOsFailure>((resolve) => {
-          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, APP_OS_REAUTHORIZE_MS);
+          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, timeoutMs);
           timer.unref();
         }),
       ]);
@@ -168,7 +178,8 @@ export function openAppOsStream(options: {
     const current = ++checks;
     const startedAt = Date.now();
     clearTimeout(recheckTimer);
-    const result = await authorizeInTime();
+    unansweredSince ??= startedAt;
+    const result = await authorizeInTime(Math.max(0, unansweredSince + APP_OS_REAUTHORIZE_MS - startedAt));
     if (closed || current !== checks) return false;
     if (!result.ok) {
       if (!opened) refuse(result.error);
@@ -183,7 +194,9 @@ export function openAppOsStream(options: {
     const first = identity === null;
     identity = result.app.identity;
     gated = false;
-    recheckTimer = setTimeout(() => { void check(); }, Math.max(0, startedAt + APP_OS_REAUTHORIZE_MS - Date.now()));
+    authorizedAt = startedAt;
+    unansweredSince = null;
+    recheckTimer = setTimeout(gate, Math.max(0, startedAt + APP_OS_REAUTHORIZE_MS - Date.now()));
     recheckTimer.unref();
     if (first) await start();
     else {
@@ -201,6 +214,18 @@ export function openAppOsStream(options: {
       pendingWork--;
       releaseWhenIdle();
     }
+  }
+
+  /** Holds the app's input until a check that starts now passes. */
+  function gate(): void {
+    gated = true;
+    void check();
+  }
+
+  /** The timer can be late: the event loop was busy, or the computer was suspended. */
+  function current(): boolean {
+    const age = Date.now() - authorizedAt;
+    return !gated && age >= 0 && age < APP_OS_REAUTHORIZE_MS;
   }
 
   async function start(): Promise<void> {
@@ -221,12 +246,15 @@ export function openAppOsStream(options: {
     if (held.length === 0) heldBytes = 0;
   }
 
+  async function confirm(): Promise<boolean> {
+    while (!closed) if (await check()) return !closed;
+    return false;
+  }
+
   const sink: AppOsStreamSink = {
     isOpen: () => !closed,
-    async confirm() {
-      while (!closed) if (await check()) return !closed;
-      return false;
-    },
+    confirm,
+    confirmCurrent: async () => current() ? !closed : confirm(),
     opened() {
       if (closed || opened) return;
       opened = true;
@@ -252,15 +280,15 @@ export function openAppOsStream(options: {
   return {
     receive(frame, bytes) {
       if (closed) return;
-      if (handle && !gated) { handle.receive(frame); return; }
+      if (handle && current()) { handle.receive(frame); return; }
       if (held.length >= MAX_HELD_FRAMES || heldBytes + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) { end("overflow", "too_large"); return; }
       held.push(frame);
       heldBytes += bytes;
+      if (!gated) gate();
     },
     grantsChanged(changed) {
       if (closed || (identity !== null && changed !== identity && changed !== app)) return;
-      gated = true;
-      void check();
+      gate();
     },
     close,
   };

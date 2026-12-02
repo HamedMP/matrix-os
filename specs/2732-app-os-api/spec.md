@@ -368,6 +368,15 @@ required scope).
   1 MiB beside one snapshot. A stream that opened and then `ended` in that time
   is delivered in full and then closed. A refused open, an overflow or any other
   close in that time is a failed subscription, and nothing held is delivered.
+- App input needs a passed check that started less than 5 s ago. Otherwise it is
+  held, at most 32 frames or 1 MiB, until a new check passes. Output goes on
+  during a check, which must answer within 5 s of the first unanswered one. So a
+  revoke ends output within 5 s, and a change on disk within 5 s of the next
+  timed check.
+- `opened` means live: the runtime's `attached` frame, or the first snapshot of
+  `terminal.events`. Without it the open answers `unavailable` after 30 s.
+- A client message over its limit is refused while it arrives. On shutdown each
+  peer has 1 s to take its `closed` notices.
 - `terminal.tab.attach` resumes with the existing `fromSeq`. Hosts reconnect the
   socket, but the app decides whether to resume a stream.
 
