@@ -1,4 +1,4 @@
-import { APP_OS_SCOPES, AppOsError, appOsScopeSatisfied, type AppOsGrantRequest, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { AppOsError, appOsScopeSatisfied, isAppOsRiskyScope, type AppOsGrantRequest, type AppOsScope } from "@matrix-os/contracts/app-os";
 
 export type ApprovalOutcome = "granted" | "denied";
 export interface AppPermissionAsk {
@@ -110,10 +110,13 @@ export function createApprovalQueue({ ask, grant, timeoutMs }: {
   }
 
   return {
-    request({ viewerId, documentId, name, ...wanted }) {
+    request({ viewerId, documentId, name, app, scope, installation }) {
+      // Nobody is asked about an ordinary scope.
+      if (!isAppOsRiskyScope(scope)) return Promise.resolve("denied");
+      const wanted = { app, scope, installation };
       const question = questionOf(wanted);
       const waiting = entries.reduce((total, entry) => total + entry.waiters.size, 0);
-      if (APP_OS_SCOPES[wanted.scope].tier !== "risky" || denials.get(viewerId)?.has(question) || waiting >= MAX_WAITERS) {
+      if (denials.get(viewerId)?.has(question) || waiting >= MAX_WAITERS) {
         return Promise.resolve("denied");
       }
       return new Promise((resolve, reject) => {
