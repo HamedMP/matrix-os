@@ -26,6 +26,7 @@ import {
   createAppOsChunkAssembler,
   createMatrixAppOs,
   requiredAppOsScope,
+  type AppOsCallName,
   type AppOsChunk,
   type AppOsOperationName,
   type AppOsTransport,
@@ -224,6 +225,27 @@ describe("App OS protocol", () => {
   });
 });
 
+describe("App OS approvals", () => {
+  const installation = "a".repeat(64);
+  it("binds a grant to the installation that needed it", () => {
+    const reply = appOsFailure("approval_required", "terminal.control", installation);
+    expect(AppOsCallReplySchema.parse(reply)).toEqual({ ok: false, error: {
+      code: "approval_required", message: APP_OS_ERROR_MESSAGES.approval_required, scope: "terminal.control", installation,
+    } });
+    const grant = { app: "term", scope: "terminal.control" };
+    expect(AppOsGrantRequestSchema.parse({ ...grant, installation })).toEqual({ ...grant, installation });
+    expect(AppOsGrantRequestSchema.safeParse(grant).success).toBe(false);
+    expect(AppOsGrantRequestSchema.safeParse({ ...grant, installation: "123:456" }).success).toBe(false);
+  });
+
+  it("never carries a producer's own error text", () => {
+    const error = { code: "unavailable", message: "connect ECONNREFUSED /run/zellij" };
+    const fixed = { code: "unavailable", message: APP_OS_ERROR_MESSAGES.unavailable };
+    expect(AppOsCallReplySchema.parse({ ok: false, error })).toEqual({ ok: false, error: fixed });
+    expect(AppOsServerFrameSchema.parse({ type: "error", id: "s1", error })).toEqual({ type: "error", id: "s1", error: fixed });
+  });
+});
+
 describe("App OS snapshot chunks", () => {
   const event = { type: "snapshot", ansi: "\u001b[31m漢字😀é" };
   const text = JSON.stringify(event);
@@ -398,6 +420,38 @@ describe.each([
     expect(state.send).toHaveBeenCalledTimes(2);
   });
 
+  it("refuses names the wire would refuse before using the transport", async () => {
+    const { matrix, transport } = await setup();
+    const os = matrix.os as unknown as { call(name: string): Promise<unknown>; subscribe(name: string, input: object): Promise<unknown> };
+    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n"]) {
+      expect(await failure(() => os.call(name)), name.slice(0, 20)).toEqual(fails("invalid_request"));
+      expect(await failure(() => os.subscribe(name, {})), name.slice(0, 20)).toEqual(fails("invalid_request"));
+    }
+    expect(transport.call).not.toHaveBeenCalled();
+    expect(transport.open).not.toHaveBeenCalled();
+  });
+
+  it("does not give an app the installation of an approval", async () => {
+    const { matrix } = await setup({ call: async () => appOsFailure("approval_required", "agents.run", "a".repeat(64)) });
+    const error = await matrix.os.call("terminal.tabs.list").then(() => null, (reason: unknown) => reason);
+    expect(Object.keys(error as object)).not.toContain("installation");
+  });
+
+  it("handles an app callback that rejects", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const { matrix, state } = await setup();
+      await matrix.terminal.events({}, { onEvent: async () => { throw new Error("app bug"); }, onClose: async () => { throw new Error("app bug"); } });
+      state.handlers!.onEvent({ type: "missed", seq: 1 });
+      state.handlers!.onClose("ended");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally { process.off("unhandledRejection", unhandled); warn.mockRestore(); }
+  });
+
   it("does not show an app why closing a stream failed", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { matrix, state } = await setup();
@@ -438,7 +492,10 @@ describe("typed calls", () => {
     await matrix.terminal.tabs.list();
     // @ts-expect-error -- kernel.submit needs a context
     await matrix.os.call("kernel.submit");
-    expect(call).toHaveBeenCalledTimes(3);
+    const either = "terminal.tabs.list" as AppOsCallName;
+    // @ts-expect-error -- the name could be kernel.submit, which needs a context
+    await matrix.os.call(either, {});
+    expect(call).toHaveBeenCalledTimes(4);
   });
 });
 

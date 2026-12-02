@@ -12,6 +12,8 @@ import {
   APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_CODES,
   APP_OS_ERROR_MESSAGES,
+  APP_OS_OPERATION_NAME_MAX_CHARS,
+  APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
   MAX_APP_OS_CALL_REQUEST_BYTES,
@@ -59,6 +61,8 @@ export interface AppOsStream<N extends AppOsSubscribeName> {
 
 /** The input can be left out only when `{}` is valid. */
 type CallInput<N extends AppOsCallName> = Record<string, never> extends AppOsInput<N> ? [input?: AppOsInput<N>] : [input: AppOsInput<N>];
+/** Each name with its own input, so a name that could be several operations needs an input valid for all. */
+type CallArgs = { [N in AppOsCallName]: [name: N, ...input: CallInput<N>] }[AppOsCallName];
 type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
   ? (input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>) => Promise<AppOsStream<N>>
   : N extends AppOsCallName ? (...input: CallInput<N>) => Promise<AppOsOutput<N>> : never;
@@ -74,7 +78,7 @@ type Helpers<Namespace extends string> = Merge<{
 export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
-    call<N extends AppOsCallName>(name: N, ...input: CallInput<N>): Promise<AppOsOutput<N>>;
+    call<A extends CallArgs>(...args: A): Promise<AppOsOutput<A[0]>>;
     subscribe<N extends AppOsSubscribeName>(name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
   };
   terminal: Helpers<"terminal">;
@@ -94,6 +98,12 @@ function errorFrom(value: unknown): AppOsError {
     ?? "unavailable";
   const scope = AppOsScopeSchema.safeParse(value.scope);
   return new AppOsError(code, scope.success ? scope.data : undefined);
+}
+
+function requireName(name: unknown): void {
+  if (typeof name !== "string" || name.length > APP_OS_OPERATION_NAME_MAX_CHARS || !APP_OS_OPERATION_NAME_PATTERN.test(name)) {
+    throw new AppOsError("invalid_request");
+  }
 }
 
 /** A JSON copy of the payload, so a host boundary never receives a value it cannot carry. */
@@ -128,7 +138,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
   }
 
   async function call(name: string, input: unknown = {}): Promise<unknown> {
-    if (typeof name !== "string" || name === "") throw new AppOsError("invalid_request");
+    requireName(name);
     const payload = jsonCopy(input, MAX_APP_OS_CALL_REQUEST_BYTES);
     let reply: unknown;
     try { reply = await transport.call(name, payload); }
@@ -138,12 +148,14 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
   }
 
   async function subscribe(name: string, input: unknown, handlers?: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }> {
-    if (typeof name !== "string" || name === "") throw new AppOsError("invalid_request");
+    requireName(name);
     const payload = jsonCopy(input ?? {}, MAX_APP_OS_CLIENT_FRAME_BYTES);
     let closed = false;
     function notify(method: "onEvent" | "onClose", value: unknown): void {
-      try { (handlers?.[method] as ((value: unknown) => void) | undefined)?.call(handlers, value); }
-      catch (error: unknown) { console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError"); }
+      const failed = (error: unknown) => console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError");
+      // Delivery does not wait for an async handler; its rejection is only logged.
+      try { Promise.resolve((handlers?.[method] as ((value: unknown) => unknown) | undefined)?.call(handlers, value)).catch(failed); }
+      catch (error: unknown) { failed(error); }
     }
     function finish(reason: string): boolean {
       if (closed) return false;
