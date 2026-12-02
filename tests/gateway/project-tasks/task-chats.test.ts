@@ -448,6 +448,33 @@ describe("task chats over the owner chat store", () => {
     expect(row).toBeUndefined();
   });
 
+  // Fault detected: a board rename that committed after the backfill read a chatless task's
+  // title linked the renamed task to a chat that kept the earlier name, so the two never matched.
+  it("gives a linking chat the task's current title, not the one the backfill read", async () => {
+    install();
+    const scope = { ownerId: OWNER.id, projectId: "proj_demo" };
+    await tasks.ensureBoard(scope, "BD");
+    const imported = await tasks.createTask(scope, {
+      id: "task_renamed", title: "Old name", clientRequestId: "req_renamed", payloadHash: "4".repeat(64),
+    }, "system:import");
+    // The backfill listed the task as "Old name"; a board rename commits before its chat create.
+    await tasks.updateTask(scope, imported.row.id, Number(imported.row.revision), { title: "New name" }, "user:user_owner");
+    // An archive that also landed since the read reaches the chat the same way.
+    await tasks.setArchived(scope, imported.row.id, true, "user:user_owner");
+    const created = await createCanonicalChatService(chatRepository).create(CHAT_OWNER, {
+      clientRequestId: "req_link_renamed", title: "Old name", projectId: "proj_demo",
+    }, { ticket: { linkTaskId: imported.row.id } });
+    const task = await taskFor(created.chat.id);
+    expect(task?.title).toBe("New name");
+    expect(await chatRow(created.chat.id)).toMatchObject({ title: "New name", lifecycle: "archived" });
+    // The create's own answer and its chat.created event carry the linked values, not the request's.
+    expect(created.chat).toMatchObject({ title: "New name", lifecycle: "archived" });
+    const event = await chatRepository.kysely.selectFrom("chat_outbox").select("payload")
+      .where("chat_id", "=", created.chat.id).where("event_type", "=", "chat.created").executeTakeFirstOrThrow();
+    const record = (event.payload as { streamContent?: { record?: { chat?: { title?: string; lifecycle?: string } } } }).streamContent?.record?.chat;
+    expect(record).toMatchObject({ title: "New name", lifecycle: "archived" });
+  });
+
   // Faults detected: a long imported title stopped every backfill pass, and a full board
   // made every open fail so nothing could be archived to make room.
   it("backfills long imported titles and keeps a full board usable", async () => {

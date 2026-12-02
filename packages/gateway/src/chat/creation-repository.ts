@@ -138,8 +138,15 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
     }).execute();
     await onInserted(deps.onServerCreatedEmptyChat, trx, owner, inserted.id);
     await bindDefault(trx, inserted.id);
+    if (inserted.project_id !== null && deps.projectChatHook) {
+      // The board hook may copy a linked task's title or archive onto the new chat. It runs before
+      // the chat.created event and the answer are built, so both carry the committed row.
+      await deps.projectChatHook.created(trx, owner, projectChatSnapshot(inserted), input.ticket);
+      const current = await trx.selectFrom("chats").selectAll().where("id", "=", inserted.id).executeTakeFirstOrThrow();
+      await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
+      return deps.toPrincipalRecord(trx, owner, current);
+    }
     await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
-    if (inserted.project_id !== null) await deps.projectChatHook?.created(trx, owner, projectChatSnapshot(inserted), input.ticket);
     return deps.toPrincipalRecord(trx, owner, inserted);
   });
 }
