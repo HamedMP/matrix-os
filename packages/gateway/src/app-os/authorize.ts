@@ -98,7 +98,7 @@ export async function describeAppOs(
     // Its input names the scope, so it is usable once there is a risky one to ask for.
     if (scope === null) {
       if (!resolved.declared.some(declared => APP_OS_SCOPES[declared].tier === "risky")) return "undeclared";
-      return served(name) ? "available" : "unavailable";
+      return held && served(name) ? "available" : "unavailable";
     }
     if (APP_OS_IMPLIED_SCOPES[name] !== scope && !declares(resolved, scope)) return "undeclared";
     if (!served(name)) return "unavailable";
