@@ -52,6 +52,12 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+async function startRename(from: string, to: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Rename ${from}` }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Computer name" }), { target: { value: to } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+}
+
 describe("owned computers model", () => {
   const now = new Date("2026-11-22T10:00:00.000Z");
   it("derives status, last seen and platform labels", () => {
@@ -115,15 +121,11 @@ describe("OwnedComputersPanel", () => {
     expect(t.patch).toHaveBeenCalledWith(`/api/auth/owned-computers/${ID_A}`, { name: "Garage box" });
   });
 
-  it("toggles backups and security updates", async () => {
-    const t = transport([computer()]);
-    render(<OwnedComputersPanel scope="a" transport={t} />);
-    const backups = await screen.findByRole("switch", { name: "Back up Lab server to Matrix" });
-    expect(backups.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByRole("switch", { name: "Automatic security updates for Lab server" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(backups);
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Back up Lab server to Matrix" }).getAttribute("aria-checked")).toBe("true"));
-    expect(t.patch).toHaveBeenCalledWith(`/api/auth/owned-computers/${ID_A}`, { backupsEnabled: true });
+  it("offers no updates or backups switch until those jobs exist, and says how to update (ENG-633, ENG-634)", async () => {
+    render(<OwnedComputersPanel scope="a" transport={transport([computer()])} />);
+    await screen.findByText("Lab server");
+    expect(screen.queryAllByRole("switch")).toEqual([]);
+    expect(screen.getByText("To update this computer, run the install command on it again.")).toBeTruthy();
   });
 
   it("removes a computer only after confirmation and server success", async () => {
@@ -201,17 +203,21 @@ describe("OwnedComputersPanel", () => {
     const replies: Array<(value: unknown) => void> = [];
     t.patch.mockImplementation(() => new Promise((resolve) => { replies.push(resolve); }));
     render(<OwnedComputersPanel scope="a" transport={t} />);
-    const backupsA = await screen.findByRole("switch", { name: "Back up Lab server to Matrix" });
-    fireEvent.click(backupsA);
-    const backupsB = screen.getByRole("switch", { name: "Back up Old laptop to Matrix" });
-    expect((backupsB as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole("switch", { name: "Back up Lab server to Matrix" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(backupsB);
-    replies[1]!(computer({ machineId: ID_B, name: "Old laptop", backupsEnabled: true }));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Back up Old laptop to Matrix" }).getAttribute("aria-checked")).toBe("true"));
-    expect((screen.getByRole("switch", { name: "Back up Lab server to Matrix" }) as HTMLButtonElement).disabled).toBe(true);
-    replies[0]!(computer({ backupsEnabled: true }));
-    await waitFor(() => expect((screen.getByRole("switch", { name: "Back up Lab server to Matrix" }) as HTMLButtonElement).disabled).toBe(false));
+    await startRename("Lab server", "Garage box");
+    const saveA = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(saveA.disabled).toBe(true);
+    const renameB = screen.getByRole("button", { name: "Rename Old laptop" }) as HTMLButtonElement;
+    expect(renameB.disabled).toBe(false);
+    fireEvent.click(renameB);
+    fireEvent.change(screen.getAllByRole("textbox", { name: "Computer name" })[1]!, { target: { value: "Travel laptop" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]!);
+    expect(replies).toHaveLength(2);
+    replies[1]!(computer({ machineId: ID_B, name: "Travel laptop" }));
+    await screen.findByText("Travel laptop");
+    expect(saveA.disabled).toBe(true);
+    replies[0]!(computer({ name: "Garage box" }));
+    await screen.findByText("Garage box");
+    expect(screen.getByText("Travel laptop")).toBeTruthy();
   });
 
   it("does not apply a list load that overlaps a change, then refreshes once changes settle", async () => {
@@ -219,16 +225,16 @@ describe("OwnedComputersPanel", () => {
     let resolvePatch: (value: unknown) => void = () => undefined;
     t.patch.mockImplementation(() => new Promise((resolve) => { resolvePatch = resolve; }));
     render(<OwnedComputersPanel scope="a" transport={t} />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Back up Lab server to Matrix" }));
-    // A refresh during the PATCH reads settings from before the change.
-    t.get.mockResolvedValue({ computers: [computer({ backupsEnabled: false })], limit: 3 });
+    await startRename("Lab server", "Garage box");
+    // A refresh during the PATCH reads the name from before the change.
+    t.get.mockResolvedValue({ computers: [computer()], limit: 3 });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(t.get).toHaveBeenCalledTimes(2));
-    t.get.mockResolvedValue({ computers: [computer({ backupsEnabled: true })], limit: 3 });
-    resolvePatch(computer({ backupsEnabled: true }));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Back up Lab server to Matrix" }).getAttribute("aria-checked")).toBe("true"));
+    t.get.mockResolvedValue({ computers: [computer({ name: "Garage box" })], limit: 3 });
+    resolvePatch(computer({ name: "Garage box" }));
+    await screen.findByText("Garage box");
     await waitFor(() => expect(t.get).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole("switch", { name: "Back up Lab server to Matrix" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Garage box")).toBeTruthy();
   });
 
   it("never resurrects a removed computer from a load that started before the removal", async () => {
@@ -268,9 +274,9 @@ describe("OwnedComputersPanel", () => {
     const t = transport([computer()]);
     const onChanged = vi.fn();
     render(<OwnedComputersPanel scope="a" transport={t} onChanged={onChanged} />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Back up Lab server to Matrix" }));
+    await startRename("Lab server", "Garage box");
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Lab server" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove (Lab server|Garage box)$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
   });
@@ -281,7 +287,7 @@ describe("OwnedComputersPanel", () => {
     t.patch.mockRejectedValue(new Error("down"));
     const onChanged = vi.fn();
     render(<OwnedComputersPanel scope="a" transport={t} onChanged={onChanged} />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Back up Lab server to Matrix" }));
+    await startRename("Lab server", "Garage box");
     await screen.findByRole("alert");
     expect(onChanged).not.toHaveBeenCalled();
   });

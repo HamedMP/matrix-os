@@ -569,6 +569,10 @@ Decided by Hamed on 2026-11-21 unless marked proposed.
 
 Where the build differs from the design above, or defers part of it:
 
+- **Updates and backups are deferred.** v1 has no update job or backup job on
+  owned computers. Signed automatic updates (D9) are ENG-633 and backups are
+  ENG-634; Settings shows neither switch until they exist. Owners update by
+  running the install command again.
 - **Credentials are derived, not stored.** Every machine token is an HMAC
   of machine id, slot and `runtime_token_epoch`, like VPS runtime tokens.
   Revocation bumps the epoch in the unpair transaction. A scheduled
