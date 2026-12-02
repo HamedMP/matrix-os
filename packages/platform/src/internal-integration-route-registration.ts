@@ -10,7 +10,7 @@ import type { ClerkAuth } from './clerk-auth.js';
 import { APP_SESSION_COOKIE, readCookie } from './session-cookies.js';
 import { isUserSessionProvenance, verifySyncJwt } from './sync-jwt.js';
 import { canClerkUserAccessMachine, getPersonalAccountRestrictedMachineByHandle } from './customer-vps-preview.js';
-import { getContainer, getRunningUserMachineByHandle, type PlatformDB } from './db.js';
+import { getContainer, getRunningUserMachineForBearer, type PlatformDB } from './db.js';
 import { createInternalIntegrationGuard } from './internal-integration-guard.js';
 import { createIntegrationChatApprovalRoutes } from './integration-chat-approval.js';
 import type { PrivatePreviewEligibility } from './private-preview-eligibility.js';
@@ -78,10 +78,11 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
     const auth = c.req.header('authorization');
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
     // Spec 2707: owned machines present their own epoch-bound bearer.
-    const runtimeToken = await matchRuntimeBearerForHandle(db, handle, token, platformSecret);
-    if (!runtimeToken) {
+    const matched = await matchRuntimeBearerForHandle(db, handle, token, platformSecret);
+    if (!matched) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
+    const { token: runtimeToken, ownedMachineId } = matched;
 
     c.set('internalContainerHandle', handle);
     c.set('internalRuntimeToken', runtimeToken);
@@ -97,8 +98,9 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
       }
       // Customer VPSes are persisted in user_machines. Keep the legacy
       // containers lookup for older runtimes that have not migrated yet.
-      const machine = await getRunningUserMachineByHandle(db, handle);
-      const record = machine ?? (await getContainer(db, handle));
+      // An owned computer is only ever itself, so it has no such fallback.
+      const machine = await getRunningUserMachineForBearer(db, handle, ownedMachineId);
+      const record = machine ?? (ownedMachineId ? undefined : await getContainer(db, handle));
       if (!record?.clerkUserId) {
         c.res = c.json({ error: 'Unknown handle' }, 404);
         return;
