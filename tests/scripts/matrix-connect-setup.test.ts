@@ -52,7 +52,7 @@ describe("matrix-connect-setup", () => {
   it("leaves the install usable when enrollment is not approved or Matrix is unreachable", async () => {
     const expired = await setup({ connectExit: 2 });
     expect(expired.status).toBe(0);
-    expect(expired.stderr).toContain("connection was not approved in time; run: sudo matrix-connect enroll");
+    expect(expired.stderr).toContain("this computer was not connected before the code expired; run: sudo matrix-connect enroll");
     const offline = await setup({ connectExit: 3 });
     expect(offline.status).toBe(0);
     expect(offline.stderr).toContain("could not reach Matrix; run later: sudo matrix-connect enroll");
