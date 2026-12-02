@@ -15,7 +15,7 @@ const baseStyle: React.CSSProperties = {
   alignItems: "center",
   justifyContent: "center",
   gap: "8px",
-  fontWeight: 600,
+  fontWeight: 500,
   fontFamily: "var(--matrix-font-sans)",
   borderRadius: "var(--matrix-radius-md)",
   cursor: "pointer",
@@ -26,24 +26,10 @@ const baseStyle: React.CSSProperties = {
   lineHeight: 1,
 };
 
-const variantStyles: Record<ButtonVariant, React.CSSProperties> = {
-  primary: {
-    background: "var(--matrix-primary)",
-    color: "var(--matrix-primary-fg)",
-  },
-  secondary: {
-    background: "transparent",
-    color: "var(--matrix-fg)",
-    border: "1px solid var(--matrix-border)",
-  },
-  ghost: {
-    background: "transparent",
-    color: "var(--matrix-fg)",
-  },
-  destructive: {
-    background: "var(--destructive, var(--danger, var(--matrix-destructive)))",
-    color: "var(--destructive-foreground, var(--text-on-danger, var(--matrix-destructive-fg, #ffffff)))",
-  },
+// Colors per variant and state live in styles.css as --matrix-btn-bg / --matrix-btn-fg.
+const variantStyle: React.CSSProperties = {
+  background: "var(--matrix-btn-bg)",
+  color: "var(--matrix-btn-fg)",
 };
 
 const sizeStyles: Record<ButtonSize, React.CSSProperties> = {
@@ -69,7 +55,8 @@ export function Button({
       className={cn("matrix-btn", `matrix-btn-${variant}`, className)}
       style={{
         ...baseStyle,
-        ...variantStyles[variant],
+        ...variantStyle,
+        ...(variant === "secondary" ? { border: "1px solid var(--matrix-border)" } : {}),
         ...sizeStyles[size],
         ...(disabled ? { background: "var(--muted, var(--bg-disabled))", color: "var(--muted-foreground, var(--text-disabled))", cursor: "not-allowed" } : {}),
         ...style,

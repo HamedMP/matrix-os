@@ -533,8 +533,9 @@ no tracking. Machine text uses the Geist Mono machine style on every surface.
 - Outline: white background, 1px `#E5E5E5` border, `#0A0A0A` label.
 - Secondary: `#F5F5F5` background, `#171717` label, optional leading icon.
 - Text-only: no container, `#0A0A0A` label.
-- Destructive: there is no destructive fill. Destructive actions are text in
-  Coral 500 `#BA5236`.
+- Destructive: a solid Coral 500 `#BA5236` button with a `#FAFAFA` label is for
+  the final confirm only. Everywhere else a destructive action is Coral 600
+  `#8F432D` text.
 - Focus: Gold ring, never color-only state indication.
 - Keep one dominant primary action per region.
 

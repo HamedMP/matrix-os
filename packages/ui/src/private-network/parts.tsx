@@ -39,7 +39,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 /** Reserved-height feedback line: messages appear without pushing content. */
 export function FeedbackLine({ message }: { message: string | null }) {
   return (
-    <p role="alert" style={{ ...mutedText, minHeight: "1.25rem", color: "var(--matrix-destructive)" }}>
+    <p role="alert" style={{ ...mutedText, minHeight: "1.25rem", color: "var(--matrix-destructive-text)" }}>
       {message ?? ""}
     </p>
   );

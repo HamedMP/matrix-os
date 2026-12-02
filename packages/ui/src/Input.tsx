@@ -9,7 +9,7 @@ export interface InputProps extends ComponentPropsWithRef<"input"> {
 const inputStyle: React.CSSProperties = {
   width: "100%",
   padding: "8px 12px",
-  background: "var(--matrix-card)",
+  background: "var(--matrix-popover)",
   color: "var(--matrix-fg)",
   border: "1px solid var(--matrix-input)",
   borderRadius: "var(--matrix-radius-md)",
@@ -30,7 +30,7 @@ const labelStyle: React.CSSProperties = {
 const errorStyle: React.CSSProperties = {
   marginTop: "4px",
   fontSize: "0.8125rem",
-  color: "var(--matrix-destructive)",
+  color: "var(--matrix-destructive-text)",
 };
 
 export function Input({ label, error, className, style, id, ...rest }: InputProps) {

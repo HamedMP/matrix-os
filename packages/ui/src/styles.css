@@ -1,32 +1,51 @@
+/* Shared UI tokens follow the host theme: Web names first, then Electron
+   Desktop names, then the design library value. Never put a raw color first. */
 :root {
-  --matrix-bg: #FAFAF9;
-  --matrix-fg: #32352E;
-  --matrix-card: #FCFCF8;
-  --matrix-card-fg: #32352E;
-  --matrix-primary: #434E3F;
-  --matrix-primary-fg: #FAFAF5;
-  --matrix-secondary: #F1F0E3;
-  --matrix-secondary-fg: #3E4339;
-  --matrix-muted: #E1E1D0;
-  --matrix-muted-fg: #747668;
-  --matrix-border: #D8D6C7;
-  --matrix-input: #D8D6C7;
-  --matrix-ring: #D06F25;
-  --matrix-accent: #D06F25;
-  --matrix-accent-fg: #FAFAF5;
-  --matrix-popover: #FCFCF8;
-  --matrix-popover-fg: #32352E;
-  --matrix-destructive: #D74A3A;
-  --matrix-success: #3A7D44;
-  --matrix-warning: #E0A12E;
-  --matrix-font-sans: "Inter", system-ui, sans-serif;
-  --matrix-font-mono: "JetBrains Mono", monospace;
+  --matrix-bg: var(--background, #fafafa);
+  --matrix-fg: var(--foreground, #242323);
+  --matrix-card: var(--card, var(--bg-surface, #f3f2f2));
+  --matrix-card-fg: var(--card-foreground, var(--text-primary, #242323));
+  --matrix-primary: var(--primary, var(--accent, #242323));
+  --matrix-primary-fg: var(--primary-foreground, var(--text-on-accent, #fafafa));
+  --matrix-primary-hover: var(--primary-hover, var(--accent-hover, #475926));
+  --matrix-primary-hover-fg: var(--primary-hover-foreground, var(--text-on-accent-hover, #fafafa));
+  --matrix-secondary: var(--secondary, var(--bg-hover, #f5f5f5));
+  --matrix-secondary-fg: var(--secondary-foreground, var(--text-primary, #242323));
+  --matrix-muted: var(--muted, #e1e0e0);
+  --matrix-muted-fg: var(--muted-foreground, var(--text-secondary, #635f5f));
+  --matrix-border: var(--border, var(--border-default, #c8c6c6));
+  --matrix-input: var(--input, var(--border-default, #c8c6c6));
+  --matrix-ring: var(--ring, #e0aa52);
+  --matrix-accent: var(--matrix-primary);
+  --matrix-accent-fg: var(--matrix-primary-fg);
+  --matrix-popover: var(--popover, var(--bg-overlay, #fafafa));
+  --matrix-popover-fg: var(--popover-foreground, var(--text-primary, #242323));
+  --matrix-destructive: var(--destructive, var(--danger, #ba5236));
+  --matrix-destructive-fg: var(--destructive-foreground, var(--text-on-danger, #fafafa));
+  --matrix-destructive-text: var(--destructive-text, var(--danger-text, #8f432d));
+  --matrix-success: var(--success, #288a5b);
+  --matrix-success-text: var(--success-text, #1b6541);
+  --matrix-warning: var(--warning, #d2932d);
+  --matrix-warning-text: var(--warning-text, #775622);
+  --matrix-font-sans: var(--font-sans, var(--font-ui, "Geist", system-ui, sans-serif));
+  --matrix-font-mono: var(--font-mono, "Geist Mono", monospace);
   --matrix-radius: 0.75rem;
-  --matrix-radius-sm: calc(var(--matrix-radius) - 4px);
-  --matrix-radius-md: calc(var(--matrix-radius) - 2px);
+  --matrix-radius-sm: 0.375rem;
+  --matrix-radius-md: 0.5rem;
   --matrix-radius-lg: var(--matrix-radius);
-  --matrix-radius-xl: calc(var(--matrix-radius) + 4px);
+  --matrix-radius-xl: 1rem;
 }
+
+/* Button paints inline from these, so hover works and callers can still override. */
+.matrix-btn-primary { --matrix-btn-bg: var(--matrix-primary); --matrix-btn-fg: var(--matrix-primary-fg); }
+.matrix-btn-primary:hover:not(:disabled) { --matrix-btn-bg: var(--matrix-primary-hover); --matrix-btn-fg: var(--matrix-primary-hover-fg); }
+.matrix-btn-destructive { --matrix-btn-bg: var(--matrix-destructive); --matrix-btn-fg: var(--matrix-destructive-fg); }
+.matrix-btn-destructive:hover:not(:disabled) { --matrix-btn-bg: color-mix(in srgb, var(--matrix-destructive) 82%, var(--matrix-fg)); }
+.matrix-btn-secondary { --matrix-btn-bg: var(--matrix-popover); --matrix-btn-fg: var(--matrix-fg); }
+.matrix-btn-secondary:hover:not(:disabled) { --matrix-btn-bg: var(--matrix-secondary); }
+.matrix-btn-ghost { --matrix-btn-bg: transparent; --matrix-btn-fg: var(--matrix-fg); }
+.matrix-btn-ghost:hover:not(:disabled) { --matrix-btn-bg: color-mix(in srgb, var(--matrix-fg) 6%, transparent); }
+.matrix-btn:focus-visible { outline: 2px solid var(--matrix-ring) !important; outline-offset: 2px; }
 
 *,
 *::before,

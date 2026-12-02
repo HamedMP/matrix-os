@@ -22,24 +22,24 @@ const baseStyle: React.CSSProperties = {
 
 const variantStyles: Record<BadgeVariant, React.CSSProperties> = {
   default: {
-    background: "rgba(194, 112, 58, 0.1)",
-    color: "var(--matrix-primary)",
-    border: "1px solid rgba(194, 112, 58, 0.3)",
+    background: "color-mix(in srgb, var(--matrix-fg) 10%, var(--matrix-bg))",
+    color: "var(--matrix-fg)",
+    border: "1px solid color-mix(in srgb, var(--matrix-fg) 30%, var(--matrix-bg))",
   },
   success: {
-    background: "rgba(34, 197, 94, 0.1)",
-    color: "var(--matrix-success)",
-    border: "1px solid rgba(34, 197, 94, 0.3)",
+    background: "color-mix(in srgb, var(--matrix-success) 10%, var(--matrix-bg))",
+    color: "var(--matrix-success-text)",
+    border: "1px solid color-mix(in srgb, var(--matrix-success) 30%, var(--matrix-bg))",
   },
   warning: {
-    background: "rgba(234, 179, 8, 0.1)",
-    color: "var(--matrix-warning)",
-    border: "1px solid rgba(234, 179, 8, 0.3)",
+    background: "color-mix(in srgb, var(--matrix-warning) 10%, var(--matrix-bg))",
+    color: "var(--matrix-warning-text)",
+    border: "1px solid color-mix(in srgb, var(--matrix-warning) 30%, var(--matrix-bg))",
   },
   error: {
-    background: "rgba(239, 68, 68, 0.1)",
-    color: "var(--matrix-destructive)",
-    border: "1px solid rgba(239, 68, 68, 0.3)",
+    background: "color-mix(in srgb, var(--matrix-destructive) 10%, var(--matrix-bg))",
+    color: "var(--matrix-destructive-text)",
+    border: "1px solid color-mix(in srgb, var(--matrix-destructive) 30%, var(--matrix-bg))",
   },
 };
 

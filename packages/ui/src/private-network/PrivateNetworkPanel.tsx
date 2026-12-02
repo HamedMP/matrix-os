@@ -36,10 +36,10 @@ function NeedsLogin({ status, model }: { status: PrivateNetworkStatus; model: Pr
             alignItems: "center",
             padding: "8px 20px",
             fontSize: "0.875rem",
-            fontWeight: 600,
+            fontWeight: 500,
             borderRadius: "var(--matrix-radius-md)",
-            background: "var(--matrix-primary)",
-            color: "var(--matrix-primary-fg)",
+            background: "var(--matrix-btn-bg)",
+            color: "var(--matrix-btn-fg)",
             textDecoration: "none",
           }}
         >
@@ -173,7 +173,7 @@ export function PrivateNetworkPanel({ client }: { client: PrivateNetworkClient }
       >
         <p style={{ margin: 0 }}>Other devices on your private network will no longer reach this computer.</p>
         {status?.viaPrivateNetwork && (
-          <p style={{ margin: 0, fontWeight: 600, color: "var(--matrix-destructive)" }}>
+          <p style={{ margin: 0, fontWeight: 600, color: "var(--matrix-destructive-text)" }}>
             This page is reached over the private network. Disconnecting cuts your access here until you reconnect from
             the server, for example with sudo tailscale up.
           </p>

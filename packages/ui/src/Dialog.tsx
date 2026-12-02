@@ -23,8 +23,8 @@ const overlayStyle: React.CSSProperties = {
 };
 
 const contentStyle: React.CSSProperties = {
-  background: "var(--matrix-card)",
-  color: "var(--matrix-card-fg)",
+  background: "var(--matrix-popover)",
+  color: "var(--matrix-popover-fg)",
   borderRadius: "var(--matrix-radius-xl, 16px)",
   padding: "24px",
   maxWidth: "480px",
