@@ -4,7 +4,7 @@ import {
   appOsUtf8Bytes, createAppOsChunkAssembler, isAppOsOperationName,
   type AppOsClientFrame, type AppOsCloseReason, type AppOsErrorBody, type AppOsServerFrame, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
-import type { z } from "zod/v4";
+import { z } from "zod/v4";
 
 /** The gateway evicts a socket after 90 s without a ping. A background tab may delay a timer to 60 s. */
 export const APP_OS_PING_MS = 30_000;
@@ -40,6 +40,15 @@ function withCheckedFields(value: unknown, checked: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, known.has(key) ? withCheckedFields(item, known.get(key)) : item]));
 }
 
+/** Of an operation this host does not know. The gateway checked it; the app checks it again. */
+const UnknownEventSchema = z.unknown().refine((event) => event !== undefined);
+
+function encodeFrame(frame: AppOsClientFrame): string {
+  const parsed = AppOsClientFrameSchema.safeParse(frame);
+  if (!parsed.success) throw new AppOsError("invalid_request");
+  return JSON.stringify(parsed.data);
+}
+
 /** Sent frames closer together than this are counted as one. */
 const SEND_GROUP_BYTES = 16 * 1024;
 
@@ -60,9 +69,11 @@ interface Stream {
  * When it drops, every stream ends and the app decides whether to subscribe
  * again; only a new subscription reconnects.
  */
-export function createAppOsSocket({ openSocket }: {
+export function createAppOsSocket({ openSocket, advertises }: {
   /** A new WebSocket to `/ws/app-os` for this app, with the host's own credentials. */
   openSocket(signal: AbortSignal): Promise<AppOsWebSocket>;
+  /** Whether the gateway named this operation. One this host does not know is then its to answer. */
+  advertises(operation: string): boolean;
 }) {
   const streams = new Map<string, Stream>();
   let connection: Promise<AppOsWebSocket> | null = null;
@@ -74,11 +85,8 @@ export function createAppOsSocket({ openSocket }: {
   /** Everything ever given to a connection. `bufferedAmount` says how much of its end is still waiting. */
   let sentBytes = 0;
 
-  function transmit(socket: AppOsWebSocket, frame: AppOsClientFrame): void {
-    const parsed = AppOsClientFrameSchema.safeParse(frame);
-    if (!parsed.success) throw new AppOsError("invalid_request");
+  function transmit(socket: AppOsWebSocket, frame: AppOsClientFrame, text = encodeFrame(frame)): void {
     if (socket.readyState !== SOCKET_OPEN) throw new AppOsError("unavailable");
-    const text = JSON.stringify(parsed.data);
     socket.send(text);
     sentBytes += appOsUtf8Bytes(text);
   }
@@ -162,14 +170,15 @@ export function createAppOsSocket({ openSocket }: {
     return {
       send(frame) {
         if (!streams.has(stream.id)) throw new AppOsError("unavailable");
-        if (waitingBytes(socket, stream) > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+        const data = { type: "data" as const, id: stream.id, frame: boundedAppOsInput(frame, MAX_APP_OS_SEND_BYTES) };
+        const text = encodeFrame(data);
+        const bytes = appOsUtf8Bytes(text);
+        if (waitingBytes(socket, stream) + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) {
           tellClosed(socket, stream.id);
           finish(stream, "overflow");
           return;
         }
-        const before = sentBytes;
-        transmit(socket, { type: "data", id: stream.id, frame: boundedAppOsInput(frame, MAX_APP_OS_SEND_BYTES) });
-        const bytes = sentBytes - before;
+        transmit(socket, data, text);
         const last = stream.unsent.at(-1);
         if (last && last.bytes + bytes <= SEND_GROUP_BYTES) { last.bytes += bytes; last.end = sentBytes; }
         else stream.unsent.push({ end: sentBytes, bytes });
@@ -231,13 +240,14 @@ export function createAppOsSocket({ openSocket }: {
     async open(operation: string, input: unknown, handlers: Handlers): Promise<AppOsHostStream> {
       if (disposal.signal.aborted) throw new AppOsError("unavailable");
       const definition = isAppOsOperationName(operation) ? APP_OS_OPERATIONS[operation] : null;
-      if (definition?.kind !== "subscribe") throw new AppOsError(definition ? "invalid_request" : "not_found");
+      if (definition ? definition.kind !== "subscribe" : !advertises(operation)) throw new AppOsError(definition ? "invalid_request" : "not_found");
+      const event = definition?.kind === "subscribe" ? definition.event : UnknownEventSchema;
       if (streams.size >= APP_OS_STREAMS_PER_DOCUMENT) throw new AppOsError("busy");
       const payload = boundedAppOsInput(input ?? {}, MAX_APP_OS_SEND_BYTES);
       const id = `s${++nextId}`;
       return new Promise((resolve, reject) => {
         const stream: Stream = {
-          id, handlers, event: definition.event, assembler: createAppOsChunkAssembler(id), unsent: [], opening: { resolve, reject },
+          id, handlers, event, assembler: createAppOsChunkAssembler(id), unsent: [], opening: { resolve, reject },
           timer: setTimeout(() => {
             if (live) tellClosed(live, id);
             finish(stream, "unavailable");

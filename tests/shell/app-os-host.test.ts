@@ -195,12 +195,14 @@ describe("installation", () => {
   it.each<[string, () => AppOsDescription | null, string]>([
     ["describe failed", () => null, "unavailable"],
     ["describe named none", () => ({ version: 1, name: "Term", operations: [{ name: "terminal.events", state: "denied" }] }), "denied"],
+    // The app is eligible, and the gateway could not read what its installation ID is made from.
+    ["its installation could not be read", () => ({ version: 1, operations: [{ name: "terminal.events", state: "unavailable" }, { name: "kernel.submit", state: "undeclared" }] }), "unavailable"],
   ])("answers without asking the gateway when %s before the load", async (_name, binding, expected) => {
     gateway.held.add("terminal.control");
     const app = host("doc", undefined, binding());
     expect(await app.call("terminal.tabs.list", {})).toEqual(appOsFailure(expected as "denied"));
     expect(await code(app.open("terminal.events", {}, recorder()))).toBe(expected);
-    if (expected === "denied") expect(await app.describe()).toEqual({ version: 1, operations: binding()!.operations });
+    if (binding()) expect(await app.describe()).toEqual({ version: 1, operations: binding()!.operations });
     else expect(await code(app.describe())).toBe("unavailable");
     expect(gateway.requests).toEqual([]);
     expect(gateway.sockets).toEqual([]);
@@ -327,6 +329,30 @@ describe("streams", () => {
     expect(list.events).toEqual([facts]);
   });
 
+  it("forwards a stream the gateway advertises and this host does not know", async () => {
+    const advertised = (name: string) => ({ ...loaded(), operations: [{ name, state: "available" as const }] });
+    gateway.unknownStreams.add("notes.changes").add("notes.later");
+    const app = host("doc", undefined, advertised("notes.changes"));
+    const notes = recorder();
+    const stream = await app.open("notes.changes", { folder: "x" }, notes);
+    const [socket] = gateway.sockets;
+    const id = socket!.open[0]!;
+    expect(socket!.frames).toEqual([{ type: "open", id, operation: "notes.changes", input: { folder: "x" } }]);
+    stream.send({ any: 1 });
+    socket!.push({ type: "event", id, event: { changed: ["a"] } });
+    await flush();
+    expect(notes.events).toEqual([{ changed: ["a"] }]);
+    // The envelope still holds: an event frame without an event closes the stream.
+    socket!.raw(JSON.stringify({ type: "event", id }));
+    await flush();
+    expect(notes).toMatchObject({ events: [{ changed: ["a"] }], closed: ["unavailable"] });
+    // Only what the gateway named, at the load or in a later answer.
+    expect(await code(app.open("notes.later", {}, recorder()))).toBe("not_found");
+    gateway.onDescribe = () => Response.json({ ok: true, result: advertised("notes.later") });
+    await app.describe();
+    expect(await code(app.open("notes.later", {}, recorder()))).toBe("resolved");
+  });
+
   it("gives each stream its own send budget on a slow connection", async () => {
     gateway.held.add("terminal.control");
     const app = host();
@@ -339,12 +365,12 @@ describe("streams", () => {
     for (let sent = 0; sent < 17; sent++) flooding.send(frame);
     typing.send({ type: "input", data: "a" });
     expect(flood.closed).toEqual([]);
-    flooding.send(frame);
+    // It would fit by what waits already, and not with its own bytes.
     flooding.send(frame);
     expect(flood.closed).toEqual(["overflow"]);
     typing.send({ type: "input", data: "b" });
     expect(quiet.closed).toEqual([]);
-    expect(socket!.frames.filter(({ type }) => type === "data")).toHaveLength(20);
+    expect(socket!.frames.filter(({ type }) => type === "data")).toHaveLength(19);
     // What the connection took no longer counts.
     for (let round = 0; round < 3; round++) {
       socket!.drain();

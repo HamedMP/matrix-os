@@ -74,9 +74,12 @@ export async function readAppOsBinding({ app, post }: Pick<AppOsHostOptions, "ap
 export function createAppOsHost({ app, viewerId, documentId, binding, approvals, post, openSocket }: AppOsHostOptions): AppOsHost {
   const disposal = new AbortController();
   const { installation, name } = binding ?? {};
-  const unbound = binding ? "denied" : "unavailable";
+  // The gateway denies every operation of an app that cannot use the API. Any other state means it could not name the installation.
+  const unbound = binding?.operations.every(({ state }) => state === "denied") ? "denied" : "unavailable";
+  let advertised = new Set(binding?.operations.map(({ name }) => name));
   const socket = createAppOsSocket({
     openSocket: (signal) => installation ? openSocket(installation, signal) : Promise.reject(new AppOsError(unbound)),
+    advertises: (operation) => advertised.has(operation),
   });
 
   async function send(operation: string, input: unknown): Promise<AppOsCallReply> {
@@ -112,6 +115,7 @@ export function createAppOsHost({ app, viewerId, documentId, binding, approvals,
       const reply = await send(APP_OS_DESCRIBE_OPERATION, {});
       if (!reply.ok) throw new AppOsError(reply.error.code);
       const { version, operations } = AppOsDescriptionSchema.parse(reply.result);
+      advertised = new Set(operations.map((operation) => operation.name));
       return { version, operations };
     },
     async call(operation, input) {
