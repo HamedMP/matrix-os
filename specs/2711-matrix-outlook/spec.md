@@ -38,6 +38,8 @@ The gateway keeps forwarding authenticated requests to the platform through the 
 
 Bound callback query and request bodies, token responses, Graph page size and response bytes, and pending attempts per owner. Expire and sweep pending attempts. Use bounded HTTPS requests to fixed Microsoft hosts, reject redirects, and keep provider bodies and tokens out of errors and logs. Respect Graph throttling responses without automatically retrying ambiguous writes. Use the existing bounded read and refresh pagination contracts, with the owner and account checked on every page. The direct connector builds requests from its action catalog.
 
+Calendar imports accept a bounded, advancing Graph offset for the same collection or selected calendar. The next request uses the stored account, calendar, date range, and page size to rebuild the `/me` request, including when Graph returns a user-qualified continuation link.
+
 ## Acceptance
 
 - Web Canvas, Web Desktop, Electron Desktop, Web Mobile, and Native Mobile can complete the connection journey. Confirm both personal and managed work accounts on a reviewed preview. An admin-consent failure gives the owner a way to recover.
