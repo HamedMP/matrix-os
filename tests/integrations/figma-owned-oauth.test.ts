@@ -11,6 +11,7 @@ import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
 
 const json = (value: unknown) => Response.json(value);
+const figmaUserId = "999999999999999999";
 const callback = "https://app.example.test/api/mcp-servers/oauth/callback";
 
 describe("Matrix-owned Figma", () => {
@@ -60,7 +61,7 @@ describe("Matrix-owned Figma", () => {
     await expect(oauth.complete(state + "x", "test-code")).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
 
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 60, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 60, token_type: "bearer" }));
     const { serverId } = await oauth.complete(state, "test-code");
     const token = fetcher.mock.calls[0];
     expect(String(token[0])).toBe("https://api.figma.com/v1/oauth/token");
@@ -91,7 +92,7 @@ describe("Matrix-owned Figma", () => {
     const { oauth, connect, routes } = fixture();
     const authorize = async () => {
       const consent = new URL((await (await connect()).json()).url);
-      fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+      fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
       return oauth.complete(consent.searchParams.get("state")!, "test-code");
     };
     const { serverId } = await authorize();
@@ -109,13 +110,66 @@ describe("Matrix-owned Figma", () => {
     expect(hasCompletedIntegrationConnection(after, "figma", afterRefresh)).toBe(false);
   });
 
+  it.each([false, true])("preserves the account binding across a switched-provider reconnect (prior rejection: %s)", async (rejected) => {
+    const { oauth, broker, connect, routes } = fixture();
+    const authorize = async (providerId: string, accessToken: string) => {
+      const consent = new URL((await (await connect()).json()).url);
+      fetcher.mockResolvedValueOnce(json({ user_id_string: providerId, access_token: accessToken,
+        refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+      return oauth.complete(consent.searchParams.get("state")!, "test-code");
+    };
+    const { serverId } = await authorize(figmaUserId, "original-token");
+    const action = { userId, connectionId: serverId, actionId: "get_file", params: { fileKey: "design_1" } };
+    if (rejected) {
+      fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await expect(broker.callApproved(action)).rejects.toMatchObject({ code: "expired" });
+    }
+    const before = parseConnectedIntegrations(await (await routes.request("/")).json());
+
+    await expect(authorize("999999999999999998", "different-user-token")).rejects.toMatchObject({ code: "account_mismatch" });
+    const after = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(after).toEqual(before);
+
+    if (!rejected) {
+      fetcher.mockResolvedValueOnce(json({ name: "Original account file" }));
+      await expect(broker.callApproved(action)).resolves.toEqual({ name: "Original account file" });
+      expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+    }
+    await expect(authorize(figmaUserId, "replacement-token")).resolves.toEqual({ serverId });
+  });
+
+  it.each(["/call", "/read-call"])("keeps file permissions and throttling actionable through %s", async (path) => {
+    const { oauth, connect, routes } = fixture();
+    const consent = new URL((await (await connect()).json()).url);
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token",
+      refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
+    const read = () => routes.request(path, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+
+    fetcher.mockResolvedValueOnce(Response.json({ privateProviderBody: "internal provider diagnostics" }, { status: 403 }));
+    const permission = await read();
+    fetcher.mockResolvedValueOnce(Response.json({ privateProviderBody: "internal provider diagnostics" },
+      { status: 429, headers: { "retry-after": "73", "x-figma-plan-tier": "pro" } }));
+    const throttled = await read();
+
+    expect([permission.status, throttled.status]).toEqual([403, 429]);
+    expect(await permission.json()).toEqual({ error: "File access was denied. Check the connected account's permissions." });
+    expect(throttled.headers.get("retry-after")).toBe("73");
+    expect(throttled.headers.has("x-figma-plan-tier")).toBe(false);
+    expect(await throttled.json()).toEqual({ error: "Rate limited by provider. Please try again later.", retry_after: 73 });
+
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, status: "active" }]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ["get_file", { fileKey: "design_1" }, "GET"],
     ["post_comment", { fileKey: "design_1", message: "Review please" }, "POST"],
   ] as const)("requires reconnection after Figma rejects %s without replaying the request", async (actionId, params, method) => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
     const action = { userId, actionId, params, connectionId: serverId };
@@ -129,7 +183,7 @@ describe("Matrix-owned Figma", () => {
   it("keeps a newer Figma token when an earlier request returns a late rejection", async () => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     const dispatched = Promise.withResolvers<void>();
     const late = Promise.withResolvers<Response>();
@@ -156,7 +210,7 @@ describe("Matrix-owned Figma", () => {
   it("exposes the native account to Matrix Core and preserves pending comment approval across token refresh", async () => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
     const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,

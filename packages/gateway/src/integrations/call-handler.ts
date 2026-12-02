@@ -1,3 +1,4 @@
+import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import type { Context } from "hono";
 import { z } from "zod/v4";
 import { admitGoogleCollection, type GoogleCollectionAdmission } from "./collection-hook.js";
@@ -126,6 +127,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
         if (err && typeof err === "object" && "code" in err && (err.code === "org_policy_denied" || (rest && err.code === "forbidden"))) {
           return c.json({ error: "Action not permitted" }, 403);
         }
+        if (service === FIGMA_SERVICE_ID) return integrationActionFailure(c, err, service, action);
         console.error("[integrations] MCP preset call failed:", err instanceof Error ? err.message : String(err));
         return c.json({ error: "Integration call failed" }, 502);
       }

@@ -5,11 +5,13 @@ import type { BokioCredentialCrypto, BokioCredentialRow, BokioCredentialStore } 
 import { FigmaConnectionError, requestFigma } from "./figma-rest.js";
 
 const token = z.string().min(1).max(8192).regex(/^[^\s\x00-\x1f\x7f]+$/);
+const figmaUserId = z.string().regex(/^[0-9]{1,32}$/);
 const labelSchema = z.string().trim().min(1).max(100);
 const scopes = z.array(z.enum(FIGMA_SCOPES)).max(FIGMA_SCOPES.length);
 const grantSchema = z.strictObject({ accessToken: token, refreshToken: token, expiresAt: z.number().int(), scopes });
 const credentialSchema = z.strictObject({
   kind: z.literal("figma_rest"),
+  providerUserId: figmaUserId.optional(),
   pending: z.strictObject({ state: token, verifier: token, expiresAt: z.number().int(), label: labelSchema.optional() }).optional(),
   grant: grantSchema.optional(),
   lockedUntil: z.number().int().optional(),
@@ -18,6 +20,7 @@ const stateSchema = z.strictObject({
   kind: z.literal("figma_rest"), userId: z.uuid(), serverId: z.uuid(), nonce: token,
 });
 const providerToken = z.object({
+  user_id_string: figmaUserId.optional(),
   access_token: token, refresh_token: token.optional(), token_type: z.string().regex(/^bearer$/i),
   expires_in: z.number().int().positive().max(365 * 24 * 60 * 60), scope: z.string().max(1024).optional(),
 });
@@ -104,14 +107,14 @@ export function createFigmaOAuthManager(options: {
       encrypted, "ready")) throw new FigmaConnectionError("conflict");
     return { ...row, encrypted_credentials: encrypted };
   }
-  function grantForCall(row: FigmaRow, grant: z.infer<typeof grantSchema>) {
+  function grantForCall(row: FigmaRow, grant: z.infer<typeof grantSchema>, providerUserId: string | undefined) {
     return {
       accessToken: grant.accessToken,
       scopes: grant.scopes,
       revision: row.revision,
       async markRejected() {
         try {
-          await persist(row, { kind: "figma_rest" }, "action_required");
+          await persist(row, { kind: "figma_rest", providerUserId }, "action_required");
         } catch (error: unknown) {
           // A refresh, reauthorization, or disconnect may already own the row.
           if (!(error instanceof FigmaConnectionError) || error.code !== "conflict") throw error;
@@ -139,8 +142,8 @@ export function createFigmaOAuthManager(options: {
       scopes: ceiling.filter(scope => reported.includes(scope)),
     });
   }
-  async function recover(row: FigmaRow, error: unknown): Promise<never> {
-    await persist(row, { kind: "figma_rest" }, "action_required")
+  async function recover(row: FigmaRow, providerUserId: string | undefined, error: unknown): Promise<never> {
+    await persist(row, { kind: "figma_rest", providerUserId }, "action_required")
       .catch((failure: unknown) => console.warn("[figma] connection recovery failed", failure instanceof Error ? failure.name : "unknown"));
     throw error instanceof FigmaConnectionError ? error : new FigmaConnectionError("provider");
   }
@@ -171,7 +174,7 @@ export function createFigmaOAuthManager(options: {
       }, encryptionKey);
       const verifier = randomBytes(32).toString("base64url");
       const pending = { state, verifier, expiresAt: now() + ATTEMPT_TTL_MS, label: labelSchema.optional().parse(label) };
-      await persist(row, { kind: "figma_rest", grant: existing.grant, pending }, "auth_required");
+      await persist(row, { kind: "figma_rest", providerUserId: existing.providerUserId, grant: existing.grant, pending }, "auth_required");
       const url = new URL("https://www.figma.com/oauth");
       url.search = new URLSearchParams({
         client_id: clientId!, redirect_uri: redirect.href, response_type: "code",
@@ -186,22 +189,29 @@ export function createFigmaOAuthManager(options: {
       token.parse(code);
       const binding = stateSchema.parse(credentialCrypto.decryptCustomMcpOAuthState(state, encryptionKey));
       const row = await requireRow(binding.userId, binding.serverId);
-      const pending = decrypt(row).pending;
+      const { pending, providerUserId, grant: previousGrant } = decrypt(row);
       if (!pending || pending.expiresAt <= now() || pending.state.length !== state.length
         || !timingSafeEqual(Buffer.from(pending.state), Buffer.from(state))) throw new FigmaConnectionError("invalid");
-      const claimed = await persist(row, { kind: "figma_rest", lockedUntil: now() + LOCK_TTL_MS }, "auth_required");
+      const identity = { kind: "figma_rest" as const, providerUserId };
+      const claimed = await persist(row, { ...identity, lockedUntil: now() + LOCK_TTL_MS }, "auth_required");
       try {
         const value = await exchange("token", { code, redirect_uri: redirect.href,
           grant_type: "authorization_code", code_verifier: pending.verifier });
+        const authorizedUserId = figmaUserId.parse(value.user_id_string);
+        if (providerUserId && providerUserId !== authorizedUserId) {
+          await persist(claimed, { ...identity, grant: previousGrant }, previousGrant ? "ready" : "action_required");
+          throw new FigmaConnectionError("account_mismatch");
+        }
         // Consent publishes the authorized tool catalog. Token refresh never advances this timestamp.
         const previous = new Date(row.discovered_at ?? row.created_at).getTime();
         const completedAt = new Date(Math.max(now(), previous + 1));
-        await persist(claimed, { kind: "figma_rest", grant: grantFromProvider(value) }, "ready", {
+        await persist(claimed, { kind: "figma_rest", providerUserId: authorizedUserId, grant: grantFromProvider(value) }, "ready", {
           label: pending.label, completedAt,
         });
         return { serverId: row.id };
       } catch (error: unknown) {
-        return recover(claimed, error);
+        if (error instanceof FigmaConnectionError && error.code === "account_mismatch") throw error;
+        return recover(claimed, providerUserId, error);
       }
     },
     async resolveGrant(userId: string, serverId: string, forceRefresh = false, expectedRevision?: number) {
@@ -209,28 +219,29 @@ export function createFigmaOAuthManager(options: {
       const row = await requireRow(userId, serverId);
       if (expectedRevision !== undefined && row.revision !== expectedRevision) throw new FigmaConnectionError("conflict");
       const credential = decrypt(row);
-      const grant = credential.grant;
+      const { grant, providerUserId } = credential;
       if (row.status !== "ready" || !grant) throw new FigmaConnectionError("unavailable");
       if ((credential.lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
-      if (!forceRefresh && grant.expiresAt - now() > LOCK_TTL_MS) return grantForCall(row, grant);
-      const claimed = await persistGrant(row, { kind: "figma_rest", grant, lockedUntil: now() + LOCK_TTL_MS });
+      if (!forceRefresh && grant.expiresAt - now() > LOCK_TTL_MS) return grantForCall(row, grant, providerUserId);
+      const identity = { kind: "figma_rest" as const, providerUserId };
+      const claimed = await persistGrant(row, { ...identity, grant, lockedUntil: now() + LOCK_TTL_MS });
       let refreshed: z.infer<typeof grantSchema>;
       try {
         const value = await exchange("refresh", { refresh_token: grant.refreshToken });
         refreshed = grantFromProvider(value, grant);
       } catch (error: unknown) {
         if (error instanceof FigmaConnectionError && (error.code === "rejected" || error.code === "expired")) {
-          return recover(claimed, error);
+          return recover(claimed, providerUserId, error);
         }
         // Figma refresh tokens can be reused after a transient failure.
-        await persistGrant(claimed, { kind: "figma_rest", grant });
+        await persistGrant(claimed, { ...identity, grant });
         throw new FigmaConnectionError("provider");
       }
-      const next = { kind: "figma_rest" as const, grant: refreshed };
+      const next = { ...identity, grant: refreshed };
       const updated = refreshed.scopes.length === grant.scopes.length
         ? await persistGrant(claimed, next)
         : await persist(claimed, next, "ready");
-      return grantForCall(updated, refreshed);
+      return grantForCall(updated, refreshed, providerUserId);
     },
     async rename(userId: string, serverId: string, label: string): Promise<void> {
       const row = await requireRow(userId, serverId);

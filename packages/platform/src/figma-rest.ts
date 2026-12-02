@@ -2,7 +2,11 @@ import { discardProviderBody, readProviderJson, withinProviderDeadline } from ".
 import { FIGMA_REST_PRESET } from "@matrix-os/contracts/figma-integration";
 
 export class FigmaConnectionError extends Error {
-  constructor(readonly code: "invalid" | "conflict" | "unavailable" | "provider" | "expired" | "rejected") {
+  constructor(
+    readonly code: "invalid" | "conflict" | "unavailable" | "provider" | "expired" | "rejected" | "account_mismatch" | "forbidden" | "rate_limited",
+    readonly status?: 403 | 429,
+    readonly headers?: Readonly<Record<string, string>>,
+  ) {
     super("Figma connection unavailable");
     this.name = "FigmaConnectionError";
   }
@@ -26,6 +30,14 @@ export async function requestFigma(input: {
   if (!response.ok || !response.body || (length !== null && (!/^\d+$/.test(length) || Number(length) > input.maxBytes))) {
     discardProviderBody(response.body);
     if (response.status === 401) throw new FigmaConnectionError("expired");
+    if (input.url.pathname.startsWith("/v1/files/")) {
+      if (response.status === 403) throw new FigmaConnectionError("forbidden", 403);
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("retry-after");
+        const headers = retryAfter && /^[1-9]\d{0,8}$/.test(retryAfter) ? { "retry-after": retryAfter } : undefined;
+        throw new FigmaConnectionError("rate_limited", 429, headers);
+      }
+    }
     if (response.status === 400 && input.url.pathname === "/v1/oauth/refresh") throw new FigmaConnectionError("rejected");
     throw new FigmaConnectionError("provider");
   }
