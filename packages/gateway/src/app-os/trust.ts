@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import { AppOsScopeSchema, appOsDisplayName, type AppOsScope } from "@matrix-os/contracts/app-os";
-import { APP_INDEX_SKIP_DIRS, listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
+import { listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
@@ -35,22 +35,6 @@ export async function directoryBinding(appDir: string): Promise<string | null> {
   // Without a creation time, an inode number alone could be reused. Asking
   // again after a change is acceptable; inheriting a grant is not.
   return `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
-}
-
-/**
- * The bindings of every directory under `apps/` that could hold an app, whether
- * or not its manifest is valid. Throws when one cannot be read: an approval is
- * only given up for an app that is known to be gone.
- */
-export async function appDirectoryBindings(directory: string, found = new Set<string>()): Promise<Set<string>> {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || APP_INDEX_SKIP_DIRS.has(entry.name)) continue;
-    const path = join(directory, entry.name);
-    const binding = await directoryBinding(path);
-    if (binding) found.add(binding);
-    await appDirectoryBindings(path, found);
-  }
-  return found;
 }
 
 /** The single installed app the identity names, re-read from its manifest; null when absent or ambiguous. */

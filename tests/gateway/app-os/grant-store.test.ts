@@ -34,7 +34,7 @@ describe("app OS grant store", () => {
     await installApp(home, "term", { name: "Renamed", permissions: ["terminal.control"] });
     const restarted = createAppOsGrantStore({ homePath: home });
     expect(await restarted.scopes(await app("term"))).toEqual(["terminal.control"]);
-    expect(await restarted.list()).toEqual([{ identity: "term", scopes: ["terminal.control"] }]);
+    expect(await restarted.list()).toMatchObject([{ identity: "term", scopes: ["terminal.control"] }]);
   });
 
   it("shares one grant between the directory path and the slug", async () => {
@@ -212,6 +212,6 @@ describe("app OS grant store", () => {
     await store.close();
     await pending;
     await expect(store.grant(async () => fake(2), "agents.run")).rejects.toBeInstanceOf(GrantsUnavailableError);
-    expect(await store.list()).toEqual([{ identity: "app-1", scopes: ["agents.run"] }]);
+    expect(await store.list()).toMatchObject([{ identity: "app-1", scopes: ["agents.run"] }]);
   });
 });

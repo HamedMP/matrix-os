@@ -7,7 +7,7 @@ import { appInstallation, isAppInstallation, resolveEligibleApp, type AppOsApp }
 
 export interface AppOsAuthorizeDeps {
   homePath: string;
-  grants: Pick<AppOsGrantStore, "scopes">;
+  grants: Pick<AppOsGrantStore, "scopes" | "recheck">;
 }
 /** `input` is the validated request input. */
 export type AppOsAuthorization = { ok: true; app: AppOsApp; scope: AppOsScope; input: unknown };
@@ -46,7 +46,11 @@ export async function authorizeAppOs(
   const scope = requiredAppOsScope(operation, parsed.data);
   try {
     const resolved = await resolveEligibleApp(deps.homePath, app);
-    if (!resolved) return appOsFailure("denied");
+    if (!resolved) {
+      // Its manifest may be gone; the check decides.
+      void deps.grants.recheck();
+      return appOsFailure("denied");
+    }
     if (!isAppInstallation(resolved, installation)) return appOsFailure("conflict");
     if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
     if (!await approved(deps, resolved, scope)) {
