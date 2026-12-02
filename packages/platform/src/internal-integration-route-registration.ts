@@ -60,6 +60,8 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
       internalSignedOwnerDelegation: boolean;
       internalContainerMachineId: string;
       internalContainerPersonalOwner: string;
+      /** The bearer matched for this handle: handle-wide, or an owned computer's own token. */
+      internalRuntimeToken: string;
       gmailHostedRevocationReceipt?: GmailHostedRevocationReceipt;
     };
   }>();
@@ -82,6 +84,7 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
     }
 
     c.set('internalContainerHandle', handle);
+    c.set('internalRuntimeToken', runtimeToken);
     return integrationGuard.middleware(c, async () => {
       // Preview and customer slots can share a handle, while their machine
       // bearer is derived from that handle alone. Check restricted machines
