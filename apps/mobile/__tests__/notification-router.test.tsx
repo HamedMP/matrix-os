@@ -5,6 +5,10 @@ import * as Notifications from "expo-notifications";
 
 import { NotificationRouter } from "../components/NotificationRouter";
 
+jest.mock("@/components/NativeNotificationPresence", () => ({
+  NativeNotificationPresence: () => null,
+}));
+
 const mockNavigation = { name: "root navigation" };
 const mockRouter = { name: "router" };
 let mockSegments: string[] = [];

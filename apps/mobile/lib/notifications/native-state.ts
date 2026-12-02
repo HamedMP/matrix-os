@@ -29,6 +29,7 @@ const ScopeSchema = z.strictObject({
 type Scope = z.infer<typeof ScopeSchema>;
 
 let scopeVersion = 0;
+let liveBadgeRevision = 0;
 let signingOutVersion: number | null = null;
 let nativeChanges: Promise<unknown> = Promise.resolve();
 
@@ -285,6 +286,17 @@ export async function rememberHostedDeliveryTarget(ownerId: string, gatewayUrl: 
   });
 }
 
+export function notificationBadgeRevision(): number {
+  return liveBadgeRevision;
+}
+
+export function applyLiveNotificationBadge(count: number, canWrite: () => boolean): Promise<void> {
+  const revision = ++liveBadgeRevision;
+  return queueNativeChange(async () => {
+    if (revision === liveBadgeRevision && canWrite()) await setBadge(count);
+  });
+}
+
 export function commitOpenNotifications(input: {
   version: number;
   signal: AbortSignal;
@@ -292,9 +304,11 @@ export function commitOpenNotifications(input: {
   runtimeSlot?: string;
   ids: Set<string>;
   badge: number;
+  badgeRevision?: number;
   snapshot: PresentedNotification[];
 }): Promise<void> {
   const isCurrent = () => input.version === scopeVersion && !input.signal.aborted;
+  const canWriteBadge = () => isCurrent() && (input.badgeRevision ?? liveBadgeRevision) === liveBadgeRevision;
   return queueNativeChange(async () => {
     if (!isCurrent()) return;
     const current = await readScope();
@@ -303,7 +317,7 @@ export function commitOpenNotifications(input: {
     // cannot identify the hosted alerts already on the device.
     const expected = current.gatewayUrl ? parseHostedGatewayUrl(current.gatewayUrl) : null;
     if (!expected?.handle) {
-      await setBadge(input.badge);
+      if (canWriteBadge()) await setBadge(input.badge);
       return;
     }
     const { handle, runtimeSlot } = input;
@@ -329,12 +343,16 @@ export function commitOpenNotifications(input: {
         warnNative(error);
       }
     }
-    if (isCurrent()) await setBadge(input.badge);
+    if (canWriteBadge()) await setBadge(input.badge);
   });
 }
 
-export function applyBackgroundDismiss(dismiss: { handle: string; runtimeSlot?: string; notificationIds: readonly string[] }) {
-  const isCurrent = notificationDeliveryGuard();
+export function applyBackgroundDismiss(
+  dismiss: { handle: string; runtimeSlot?: string; notificationIds: readonly string[] },
+  canDismiss: () => boolean = () => true,
+) {
+  const scopeIsCurrent = notificationDeliveryGuard();
+  const isCurrent = () => scopeIsCurrent() && canDismiss();
   return queueNativeChange(async () => {
     if (!isCurrent()) return { dismissed: 0, failed: false };
     const scope = await readScope();
