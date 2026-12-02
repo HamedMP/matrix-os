@@ -25,6 +25,18 @@ export function unresolvedNotificationPredicate(event = "notification_events") {
     OR (${state} IN ('failed','suppressed') AND ${hasAcceptedDevice(event)}))`;
 }
 
+/** Opening a previously shown alert also releases any recorded phone copies for dismissal. */
+export function watchedNotificationUpdate(now: number, previouslyPushed = false) {
+  const presented = sql<boolean>`(${previouslyPushed} OR notification_events.state IN ('delivered','pushed')
+    OR notification_events.delivered_device IS NOT NULL OR ${wasPresented("notification_events")})`;
+  return {
+    state: sql<"resolved" | "inline">`CASE WHEN ${presented} THEN 'resolved' ELSE 'inline' END`,
+    resolved_at: sql<Date | null>`CASE WHEN ${presented} THEN ${new Date(now)}::timestamptz ELSE NULL END`,
+    phone_send_after: null,
+    claim_token: null,
+  };
+}
+
 export async function countUnreadNotificationChats(db: Kysely<NotificationDatabase>, ownerId: string): Promise<number> {
   const result = await (db as unknown as Kysely<ChatDatabase>).selectFrom("chats")
     .select(({ fn }) => fn.countAll<string>().as("count"))

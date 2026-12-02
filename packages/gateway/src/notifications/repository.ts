@@ -5,7 +5,7 @@ import type { NotificationEventsTable } from "./events-schema.js";
 import type { AttentionRequest } from "./request-source.js";
 import type { CanonicalRunNotification } from "./run-source.js";
 import type { ThreadNotification } from "./thread-source.js";
-import { unresolvedNotificationPredicate } from "./event-status.js";
+import { unresolvedNotificationPredicate, watchedNotificationUpdate } from "./event-status.js";
 
 export type NotificationEvent = Selectable<NotificationEventsTable>;
 export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification;
@@ -83,7 +83,13 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
         });
       });
     },
-    async finishComputer(event: NotificationEvent, state: "open" | "inline" | "delivered" | "pushed", dueAt: number | null, deviceId?: string) {
+    async finishWatched(event: NotificationEvent & { previouslyPushed: boolean }, now: number) {
+      return db.updateTable("notification_events").set(watchedNotificationUpdate(now, event.previouslyPushed))
+        .where("id", "=", event.id).where("owner_id", "=", ownerId).where("state", "=", "sending")
+        .where("claim_token", "=", event.claim_token).where("expires_at", ">", new Date(now))
+        .returning("id").executeTakeFirst();
+    },
+    async finishComputer(event: NotificationEvent, state: "open" | "delivered" | "pushed", dueAt: number | null, deviceId?: string) {
       return db.updateTable("notification_events").set({ state, phone_send_after: dueAt === null ? null : new Date(dueAt),
         claim_token: null, ...(deviceId ? { delivered_device: deviceId } : {}) })
         .where("id", "=", event.id).where("owner_id", "=", ownerId).where("state", "=", "sending")

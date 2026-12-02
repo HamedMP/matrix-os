@@ -3,7 +3,7 @@ import { sql, type Kysely } from "kysely";
 import { NotificationViewSchema, type NotificationServerFrame, type NotificationView } from "@matrix-os/contracts";
 import type { NotificationPresenceRecord, NotificationPresenceRegistry } from "./presence-registry.js";
 import type { NotificationEvent } from "./repository.js";
-import { countUnreadNotificationChats, unresolvedNotificationPredicate } from "./event-status.js";
+import { countUnreadNotificationChats, unresolvedNotificationPredicate, watchedNotificationUpdate } from "./event-status.js";
 import type { NotificationDatabase } from "./schema.js";
 import type { AttentionPush } from "./copy.js";
 
@@ -58,10 +58,12 @@ export function createComputerDelivery(options: {
           .map(record => record.presence.viewingChatId).filter((chatId): chatId is string => chatId !== null))];
         if (watchedChats.length) {
           // Do not settle unevaluated events here: the ladder still has to apply kinds, mute and minimum length.
-          const rows = await db.updateTable("notification_events").set({ state: "inline", phone_send_after: null, claim_token: null })
+          const at = now();
+          const rows = await db.updateTable("notification_events").set(watchedNotificationUpdate(at))
             .where("owner_id", "=", ownerId).where("chat_id", "in", watchedChats)
-            .where("evaluated_at", "is not", null).where("expires_at", ">", new Date(now()))
-            .where("state", "in", ["open", "delivered", "pushed"]).returning("id").execute();
+            .where("evaluated_at", "is not", null).where("expires_at", ">", new Date(at))
+            .where("state", "not in", ["inline", "sending"]).where(unresolvedNotificationPredicate())
+            .returning("id").execute();
           resolve(rows.map(row => row.id));
         }
         await badge();

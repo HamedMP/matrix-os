@@ -230,7 +230,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         }
       }
       if (computer?.watched(event)) {
-        if (await repository.finishComputer(event, "inline", null)) computer.resolve([event.id]);
+        if (await repository.finishWatched(event, now())) computer.resolve([event.id]);
         return;
       }
       if (terminal && "read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
@@ -254,7 +254,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       const banner = computer && await computer.banner(event, copy);
       if (!storageOpen) return;
       if (banner?.outcome === "inline" || computer?.watched(event)) {
-        if (await repository.finishComputer(event, "inline", null)) computer?.resolve([event.id]);
+        if (await repository.finishWatched(event, now())) computer?.resolve([event.id]);
         return;
       }
       if (event.previouslyPushed) {
