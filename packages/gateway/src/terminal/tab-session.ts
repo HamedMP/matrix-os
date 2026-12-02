@@ -155,31 +155,37 @@ export function createTerminalTabSession(
       requiresAttachmentToken: (ref) => hasActiveWorkspaceSessionForTerminalRef(homePath, ref),
     });
     const sizeLease = createTerminalSizeLease(terminalRef, (frame) => { stream?.send(frame); });
-    ownershipKey = `${principal.userId}:${refKey}`;
-    terminalLiveOwnership.attach({
-      key: ownershipKey,
-      viewerId: ownershipViewerId,
-      exclusive: request.lease === "exclusive",
-      observe: request.lease === "observe",
-      onRevoked: (epoch) => {
-        if (closed) return;
-        try {
-          sizeLease.revoke();
-          sink.send({ type: "lease-revoked", terminalRef, epoch });
-        } catch (error: unknown) {
-          logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
-        }
-      },
-    });
+    const liveKey = `${principal.userId}:${refKey}`;
+    const joinLiveOwnership = () => {
+      ownershipKey = liveKey;
+      terminalLiveOwnership.attach({
+        key: liveKey,
+        viewerId: ownershipViewerId,
+        exclusive: request.lease === "exclusive",
+        observe: request.lease === "observe",
+        onRevoked: (epoch) => {
+          if (closed) return;
+          try {
+            sizeLease.revoke();
+            sink.send({ type: "lease-revoked", terminalRef, epoch });
+          } catch (error: unknown) {
+            logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
+          }
+        },
+      });
+    };
+    // An app joins only once project admission has passed and its stream is still
+    // open, so a closed or refused open never takes input from the current writer.
+    if (client !== "app") joinLiveOwnership();
     // The peer may have left during authorization, before there was a lease for close() to release.
     if (closed) {
-      terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
+      terminalLiveOwnership.detach(liveKey, ownershipViewerId);
       ownershipKey = null;
       return;
     }
     const mode = client === "cli"
       && attachmentMode === "owner"
-      && terminalLiveOwnership.role(ownershipKey, ownershipViewerId) === "writer"
+      && terminalLiveOwnership.role(liveKey, ownershipViewerId) === "writer"
       ? "hard" as const
       : "soft" as const;
     telemetry.attachRequest({ client, mode });
@@ -187,47 +193,53 @@ export function createTerminalTabSession(
       resourceOwnerId,
       terminalRef.workspaceId,
       "run",
-      async () => terminalWorkspaceRuntime.attach({
-        ref: terminalRef,
-        viewerId: `${client}:${randomUUID()}`,
-        fromSeq: request.fromSeq,
-        mode,
-        size: { cols: request.cols, rows: request.rows },
-        onFrame: (frame) => {
-          if (closed) return;
-          try {
-            const capableFrame = terminalFrameForInputCapabilities(frame, request.binaryInput, request.nativeScroll);
-            if (capableFrame.type === "attached" && ownershipKey) {
-              const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
-              const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
-              sink.send({
-                ...capableFrame,
-                ownership: role,
-                ...(leaseEpoch === null ? {} : { leaseEpoch }),
-              });
-            } else {
-              sink.send(capableFrame);
-            }
-          } catch (error: unknown) {
-            logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error);
-          }
-        },
-        onClose: () => { if (!closed) sink.close(); },
-        onError: (error) => {
-          telemetry.runtimeError({ client });
-          logBestEffortFailure("Terminal tab runtime stream failed", error);
-          if (!closed) {
+      async () => {
+        if (client === "app") {
+          if (closed) return null;
+          joinLiveOwnership();
+        }
+        return terminalWorkspaceRuntime.attach({
+          ref: terminalRef,
+          viewerId: `${client}:${randomUUID()}`,
+          fromSeq: request.fromSeq,
+          mode,
+          size: { cols: request.cols, rows: request.rows },
+          onFrame: (frame) => {
+            if (closed) return;
             try {
-              sink.send({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" });
-            } catch (sendError: unknown) {
-              logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
+              const capableFrame = terminalFrameForInputCapabilities(frame, request.binaryInput, request.nativeScroll);
+              if (capableFrame.type === "attached" && ownershipKey) {
+                const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
+                const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
+                sink.send({
+                  ...capableFrame,
+                  ownership: role,
+                  ...(leaseEpoch === null ? {} : { leaseEpoch }),
+                });
+              } else {
+                sink.send(capableFrame);
+              }
+            } catch (error: unknown) {
+              logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error);
             }
-            sink.close();
-          }
-        },
-      }),
+          },
+          onClose: () => { if (!closed) sink.close(); },
+          onError: (error) => {
+            telemetry.runtimeError({ client });
+            logBestEffortFailure("Terminal tab runtime stream failed", error);
+            if (!closed) {
+              try {
+                sink.send({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" });
+              } catch (sendError: unknown) {
+                logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
+              }
+              sink.close();
+            }
+          },
+        });
+      },
     );
-    if (closed) { stream.close(); stream = null; return; }
+    if (closed || !stream) { stream?.close(); stream = null; return; }
     sizeLease.attached();
     inputQueue.resume(async (frame) => {
       if (closed || !stream) return;
