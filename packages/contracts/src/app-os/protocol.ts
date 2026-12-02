@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { AppIdentitySchema } from "#app-capabilities";
-import { APP_OS_RISKY_SCOPE_NAMES, AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
+import { APP_OS_RISKY_SCOPE_NAMES, AppOsScopeSchema, type AppOsRiskyScope, type AppOsScope } from "#app-os/scopes";
 
 export const APP_OS_VERSION = 1;
 export const APP_OS_CALL_PATH = "/api/app-os/call";
@@ -21,7 +21,10 @@ export const APP_OS_CALLS_IN_FLIGHT_PER_APP = 16;
 export const APP_OS_CALLS_IN_FLIGHT = 64;
 export const APP_OS_KERNEL_SUBMITS_PER_MINUTE = 10;
 export const APP_OS_STREAMS_PER_DOCUMENT = 8;
-/** Events a client holds while a stream opens. One more fails the subscription. */
+/**
+ * Events a client holds until the app has its stream: this many, within
+ * `MAX_APP_OS_STREAM_BUFFER_BYTES` beside one snapshot. More is an overflow.
+ */
 export const APP_OS_OPENING_EVENTS = 256;
 export const APP_OS_STREAMS = 32;
 export const MAX_APP_OS_CLIENT_FRAME_BYTES = 64 * 1024;
@@ -44,6 +47,7 @@ export const MAX_APP_OS_SNAPSHOT_CHUNK_BYTES = 64 * 1024;
  * JSON can spend six bytes on one character (ESC becomes `\u001b`).
  */
 export const APP_OS_SNAPSHOT_MAX_CHUNKS = 512;
+export const MAX_APP_OS_SNAPSHOT_BYTES = APP_OS_SNAPSHOT_MAX_CHUNKS * MAX_APP_OS_SNAPSHOT_CHUNK_BYTES;
 
 /** UTF-8 length without TextEncoder. An unpaired surrogate counts as U+FFFD, three bytes. */
 export function appOsUtf8Bytes(text: string): number {
@@ -96,7 +100,7 @@ export const AppOsErrorSchema = z.strictObject({
 export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string };
 export type AppOsFailure = { ok: false; error: AppOsErrorBody };
 /** A failure reply with the fixed message of its code. An approval challenge always names what to approve. */
-export function appOsFailure(code: "approval_required", scope: AppOsScope, installation: string): AppOsFailure;
+export function appOsFailure(code: "approval_required", scope: AppOsRiskyScope, installation: string): AppOsFailure;
 export function appOsFailure(code: Exclude<AppOsErrorCode, "approval_required">, scope?: AppOsScope): AppOsFailure;
 export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope, installation?: string): AppOsFailure {
   return { ok: false, error: {
