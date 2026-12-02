@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createReportCache } from "../../packages/gateway/src/ai-usage/history-service";
+import { Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from "kysely";
+import { createReportCache, startUsageHistory } from "../../packages/gateway/src/ai-usage/history-service";
 import { indexUsageRoots } from "../../packages/gateway/src/ai-usage/history-collector";
 it("builds one report for simultaneous readers, reuses it briefly and rebuilds after new indexing", async () => {
   let now = 0, builds = 0, release = () => {};
@@ -130,4 +131,34 @@ it("refuses more waiting timezones than it can hold, and does not keep a build t
   release();
   expect(await fresh).toBe(2);
   expect(await cache.read("UTC")).toBe(2);
+});
+// Fault detected: a factory stage's final usage sample read a stale index, or a slow index held the stage end forever.
+it("refreshes the usage index on request, bounded by a timeout, and not after dispose", async () => {
+  const home = await mkdtemp(join(tmpdir(), "usage-refresh-"));
+  let open = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  // Every query waits for the gate, then fails, so each index run ends with one warning.
+  const db = new Kysely<any>({ dialect: {
+    createAdapter: () => new PostgresAdapter(), createIntrospector: (kysely) => new PostgresIntrospector(kysely), createQueryCompiler: () => new PostgresQueryCompiler(),
+    createDriver: () => ({ init: async () => {}, acquireConnection: async () => { await gate; throw new Error("database unavailable"); },
+      beginTransaction: async () => {}, commitTransaction: async () => {}, rollbackTransaction: async () => {}, releaseConnection: async () => {}, destroy: async () => {} }),
+  } });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const history = startUsageHistory({ db, owner: "owner", home });
+    const started = Date.now();
+    await history.refresh(50);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    open();
+    // The first pass, then the pass the timed-out refresh still asked for.
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    await history.refresh();
+    expect(warn).toHaveBeenCalledTimes(3);
+    await history.dispose();
+    await history.refresh();
+    expect(warn).toHaveBeenCalledTimes(3);
+  } finally {
+    warn.mockRestore();
+    await rm(home, { recursive: true, force: true });
+  }
 });

@@ -24,6 +24,33 @@ beforeEach(async () => {
 afterEach(async () => { await destroyFixture?.(); destroyFixture = undefined; });
 
 describe("durable Slack authorization metadata", () => {
+  // Fault detected: Control Tower showed a Slack link from another organization or a revoked workspace.
+  it("reports linked actors only in the given organizations on active installations", async () => {
+    await repository.createChallenge({ hash: "link-nima", appId: "A123", teamId: "T123", slackUserId: "UNIMA0001" });
+    await repository.completeLink({ hash: "link-nima", actorId: "user_nima", organizationId: "org_company" });
+    const query = { appId: "A123", memberships: [{ actorId: "user_nima", organizationId: "org_company" }, { actorId: "user_eve", organizationId: "org_company" }] };
+    expect([...await repository.linkedActors(query)]).toEqual(["user_nima"]);
+    expect([...await repository.linkedActors({ ...query, memberships: [] })]).toEqual([]);
+    // Fault detected: someone who left the link's organization but stays in another of the owner's organizations
+    // still showed as able to steer from Slack, though incoming messages fail the link organization's membership check.
+    expect([...await repository.linkedActors({ appId: "A123", memberships: [
+      { actorId: "user_nima", organizationId: "org_other" }, { actorId: "user_eve", organizationId: "org_company" },
+    ] })]).toEqual([]);
+    await repository.revokeInstallation("A123", "T123");
+    expect([...await repository.linkedActors(query)]).toEqual([]);
+  });
+
+  // Fault detected: a person whose memberships came after the first 2,000 pairs (200 people across 11 organizations)
+  // showed as unlinked in Control Tower although their Slack link worked.
+  it("checks every membership of a full directory in batches instead of truncating", async () => {
+    await repository.createChallenge({ hash: "link-late", appId: "A123", teamId: "T123", slackUserId: "ULATE0001" });
+    await repository.completeLink({ hash: "link-late", actorId: "user_199", organizationId: "org_company" });
+    const organizations = [...Array.from({ length: 10 }, (_, index) => `org_${index}`), "org_company"];
+    const memberships = Array.from({ length: 200 }, (_, person) => organizations.map((organizationId) => ({ actorId: `user_${person}`, organizationId }))).flat();
+    expect(memberships.length).toBe(2_200);
+    expect([...await repository.linkedActors({ appId: "A123", memberships })]).toEqual(["user_199"]);
+  });
+
   it("uses the live default clock and caps outstanding OAuth and private challenges",async()=>{
     const live=new SlackRepository(db);await live.createOAuthState({appId:"A123",hash:"live",actorId:"user_live",organizationId:"org_company"});expect(await live.getOAuthState("live")).not.toBeNull();
     for(let index=0;index<20;index++)await repository.createOAuthState({appId:"A123",hash:`state${index}`,actorId:"user_admin",organizationId:"org_company"});

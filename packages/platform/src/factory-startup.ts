@@ -23,6 +23,8 @@ import {
 } from "./factory/linear/index.js";
 import { registerPlatformFactory, type PlatformFactory } from "./factory/register.js";
 import { authenticateFactoryRuntime, factoryRuntimeHeaders } from "./factory/runtime-auth.js";
+import type { LinearPeople } from "./factory/linear/index.js";
+import { createFactoryLinkedAccountRoutes, createOrganizationPeopleDirectory, createOwnerOnlyPeopleDirectory } from "./factory/linked-accounts.js";
 import { registerPlatformFactorySlack, withFactorySlackIngress, type FactorySlackDatabase } from "./factory/slack/index.js";
 import type { FactoryScopeRoute } from "./factory/isolation.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
@@ -99,7 +101,9 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
     return { status: result.status };
   }
   const organizations = options.collaboration && "organizations" in options.collaboration ? options.collaboration.organizations : undefined;
+  const actorDirectory = linearActorDirectory(options.env, organizations);
   const linearConfig = loadFactoryLinearConfig(options.env);
+  let linearPeople: LinearPeople | null = null;
   if (linearConfig && delivery) {
     const linear = await registerPlatformFactoryLinear({
       db: options.db.kysely as unknown as Kysely<FactoryLinearDatabase>, config: linearConfig,
@@ -107,10 +111,11 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
       ownerAllowed: (ownerId) => core.access.allowed(ownerId),
       authenticateMainComputer: (c) => mainComputer(c, "linear-activity"),
       relayToMain: ({ ownerId, message }) => toOwner(ownerId, message),
-      directory: linearActorDirectory(options.env, organizations),
+      directory: actorDirectory,
       startCleanup: options.startCleanup,
     });
     routes.route("/", linear.routes);
+    linearPeople = linear.people;
     closers.push(() => linear.close());
   } else if (linearConfig) {
     log("[platform-factory] Linear is configured but the relay is not; Linear factory routes are off");
@@ -130,10 +135,42 @@ export async function bootstrapPlatformFactory(options: PlatformFactoryStartupOp
       authorizeFactoryChannel: async ({ actorId }) => ((await core.access.allowed(actorId)) ? { ownerId: actorId } : null),
       authenticateMainComputer: (c) => mainComputer(c, "slack-post"),
       forwardToOwner: ({ ownerId, message }) => toOwner(ownerId, message),
+      avatarOrigin: core.avatarOrigin,
       startCleanup: options.startCleanup,
     });
     slackRoutes = withFactorySlackIngress(options.slack.routes as Hono, factorySlack);
     closers.push(() => factorySlack.close());
+  }
+
+  // Control Tower "Linked accounts": Slack links, Linear matches and GitHub permission for the owner's main computer.
+  if (platformSecret) {
+    const slackRepository = options.slack.repository;
+    const slackConfig = options.slack.config;
+    const linked = createFactoryLinkedAccountRoutes({
+      db: options.db, platformSecret,
+      people: organizations
+        ? createOrganizationPeopleDirectory({
+            listOrganizationIds: async (ownerId) => (await organizations.repository.listOrganizationsForActor(ownerId)).map((row) => row.organization.organizationId),
+            isCurrentMember: (input) => organizations.projection.isCurrentMember(input),
+            listMembers: (organizationId, page) => organizations.repository.listMembers(organizationId, page),
+            listMemberships: (input) => organizations.repository.listActiveMembershipsAmong(input),
+            ownerEmail: (ownerId) => actorDirectory.ownerEmail(ownerId),
+          }, { log: (message) => log(`[factory-linked-accounts] ${message}`) })
+        : createOwnerOnlyPeopleDirectory((ownerId) => actorDirectory.ownerEmail(ownerId), { log: (message) => log(`[factory-linked-accounts] ${message}`) }),
+      // Each person's organizations are the owner's checked current organizations they are an active member of.
+      slackLinked: slackConfig && slackRepository && organizations
+        ? async ({ people }) => slackRepository.linkedActors({
+            appId: slackConfig.appId,
+            memberships: people.flatMap((person) => person.organizationIds.map((organizationId) => ({ actorId: person.actorId, organizationId }))),
+          })
+        : null,
+      linear: linearPeople,
+      github: core.githubPermissions,
+      findRepo: (repo) => core.links.findByRepo(repo),
+      log,
+    });
+    routes.route("/", linked.app);
+    closers.push(() => linked.limiter.clear());
   }
 
   return {

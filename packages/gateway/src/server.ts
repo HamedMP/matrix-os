@@ -1713,7 +1713,7 @@ export async function createGateway(config: GatewayConfig) {
     terminalRuntime: terminalWorkspaceRuntime, agentAccess: projectTaskAgentAccess });
   await factoryWiring.start({ app, homePath, env: process.env, ownerId: terminalRuntimeOwnerIds.length === 1 ? terminalRuntimeOwnerIds[0]! : null, store: ownerDatabaseServices?.factoryRepository ?? null, db: kyselyInstance, projectTasks: ownerDatabaseServices?.projectTaskRepository ?? null,
     projects: codingAgentProjectManager, taskService: projectTaskService, chatRepository, terminalAgents: terminalAgentServices, terminalRuntime: terminalWorkspaceRuntime,
-    collaboration: factoryCollaborationAccess(gatewayCollaboration, chatRepository) }).catch((error: unknown) => logBestEffortFailure("Factory services did not start", error));
+    collaboration: factoryCollaborationAccess(gatewayCollaboration, chatRepository), usageRefresh: async () => { await usageHistory?.refresh(); } }).catch((error: unknown) => logBestEffortFailure("Factory services did not start", error));
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
   const githubSettingsStore = providerSettingsStore;
   const githubDeveloperSetup = registerGithubDeveloperSetup({

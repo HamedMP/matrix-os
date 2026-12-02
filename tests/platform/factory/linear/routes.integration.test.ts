@@ -24,7 +24,7 @@ const LINEAR_EMAILS: Record<string, string> = { [OWNER_LINEAR]: "hamed@example.c
 
 interface Call { op: string; [key: string]: unknown }
 
-function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?: Promise<void> } = {}): LinearAgentApi {
+function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?: Promise<void>; failExternalUrl?: boolean; holdExternalUrl?: Promise<void> } = {}): LinearAgentApi {
   let sessions = 0;
   return {
     async exchangeCode({ code }) { calls.push({ op: "exchange", code }); return { accessToken: `tok-${code}`, refreshToken: "refresh-1", expiresAt: null }; },
@@ -44,6 +44,16 @@ function fakeApi(calls: Call[], options: { failActivity?: boolean; sessionGate?:
     },
     async userEmail({ userId }) { calls.push({ op: "userEmail", userId }); return LINEAR_EMAILS[userId] ?? null; },
     async userIdForEmail({ email }) { calls.push({ op: "userIdForEmail", email }); return email === "hamed@example.com" ? OWNER_LINEAR : null; },
+    async userForEmail({ email }) {
+      calls.push({ op: "userForEmail", email });
+      if (email === "boom@example.com") throw new LinearApiError("unavailable");
+      return email === "hamed@example.com" ? { id: OWNER_LINEAR, name: "Hamed" } : email === "nima.l@example.com" ? { id: "lin-nima", name: "Nima N" } : null;
+    },
+    async setSessionExternalUrl({ sessionId, url }) {
+      calls.push({ op: "externalUrl", sessionId, url });
+      await options.holdExternalUrl;
+      if (options.failExternalUrl) throw new LinearApiError("unavailable");
+    },
   };
 }
 
@@ -408,6 +418,80 @@ describe("Linear activity proxy", () => {
     expect(calls.filter((call) => call.op === "session")).toHaveLength(1);
     expect(sent[0]!.activityId).toBe(sent[1]!.activityId);
     expect(sent[1]!.sessionId).toBe("sess-new-1");
+  });
+
+  // Fault detected: the Linear session had no way back to the run, or a failing URL update failed the reply.
+  it("sets the session's external URL once per session and URL, best effort", async () => {
+    const url = "https://app.matrix-os.com/control-tower/runs/run_aaaaaaaa";
+    const body = { clientMessageId: "msg_dddddddd:linear", organizationId: ORG, sessionId: "sess-0001", kind: "thought", body: "Working", externalUrl: url };
+    expect((await activity(body)).status).toBe(200);
+    await linear.idle();
+    expect((await activity({ ...body, clientMessageId: "msg_eeeeeeee:linear" })).status).toBe(200);
+    await linear.idle();
+    expect(calls.filter((call) => call.op === "externalUrl")).toEqual([{ op: "externalUrl", sessionId: "sess-0001", url }]);
+    expect((await activity({ ...body, clientMessageId: "msg_ffffffff:linear", externalUrl: "http://insecure.example.com/x" })).status).toBe(400);
+    await linear.close();
+    calls.length = 0;
+    await setup(fakeApi(calls, { failExternalUrl: true }));
+    expect((await activity({ ...body, clientMessageId: "msg_gggggggg:linear", sessionId: "sess-0002" })).status).toBe(200);
+    await linear.idle();
+    expect(calls.map((call) => call.op)).toEqual(["activity", "externalUrl"]);
+  });
+
+  // Fault detected: a slow optional session-link update held a delivered activity past the gateway timeout, or shutdown dropped it.
+  it("confirms delivery without waiting for the session link and drains the link on close", async () => {
+    await linear.close();
+    calls.length = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await setup(fakeApi(calls, { holdExternalUrl: hold }));
+    const url = "https://app.matrix-os.com/control-tower/runs/run_bbbbbbbb";
+    const body = { clientMessageId: "msg_hhhhhhhh:linear", organizationId: ORG, sessionId: "sess-0003", kind: "thought", body: "Working", externalUrl: url };
+    const response = await activity(body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ sessionId: "sess-0003" });
+    expect(calls.map((call) => call.op)).toEqual(["activity", "externalUrl"]);
+    // A second activity while the first link is still running does not start a duplicate update.
+    expect((await activity({ ...body, clientMessageId: "msg_iiiiiiii:linear" })).status).toBe(200);
+    let closed = false;
+    const closing = linear.close().then(() => { closed = true; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+    expect(calls.filter((call) => call.op === "externalUrl")).toHaveLength(1);
+    await setup();
+  });
+});
+
+describe("Linear people (linked accounts)", () => {
+  beforeEach(async () => { await install(); calls.length = 0; });
+
+  // Fault detected: Control Tower could not tell who matches a Linear user, or a page load fanned out without bound.
+  it("matches people by email in the owner's workspace and caches lookups", async () => {
+    const people = [
+      { actorId: "user_owner", email: "hamed@example.com" }, { actorId: "user_nima", email: "nima.l@example.com" },
+      { actorId: "user_eve", email: "eve@example.com" }, { actorId: "user_none", email: null }, { actorId: "user_boom", email: "boom@example.com" },
+    ];
+    const status = await linear.people.statusFor("user_owner", people);
+    expect(Object.fromEntries(status)).toEqual({
+      user_owner: { status: "matched", displayName: "Hamed" }, user_nima: { status: "matched", displayName: "Nima N" },
+      user_eve: { status: "not_matched", displayName: null }, user_none: { status: "not_matched", displayName: null },
+      user_boom: { status: "unknown", displayName: null },
+    });
+    const lookups = calls.filter((call) => call.op === "userForEmail").length;
+    await linear.people.statusFor("user_owner", people);
+    // Failures are not cached; matches and misses are.
+    expect(calls.filter((call) => call.op === "userForEmail").length).toBe(lookups + 1);
+    const other = await linear.people.statusFor("user_other", people.slice(0, 1));
+    expect(other.get("user_owner")).toEqual({ status: "not_connected", displayName: null });
+  });
+
+  it("looks up one Linear user for a manual link", async () => {
+    expect(await linear.people.lookup("user_owner", "Nima.L@example.com")).toEqual({ kind: "found", organizationId: ORG, linearUserId: "lin-nima", displayName: "Nima N" });
+    expect(await linear.people.lookup("user_owner", "nobody@example.com")).toEqual({ kind: "not_found" });
+    expect(await linear.people.lookup("user_owner", "boom@example.com")).toEqual({ kind: "unavailable" });
+    expect(await linear.people.lookup("user_other", "nima.l@example.com")).toEqual({ kind: "not_connected" });
   });
 });
 

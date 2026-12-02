@@ -39,6 +39,10 @@ export interface LinearAgentApi {
   userEmail(input: { accessToken: string; userId: string }): Promise<string | null>;
   /** The workspace user with exactly this email, or null when there is none (or more than one). */
   userIdForEmail(input: { accessToken: string; email: string }): Promise<string | null>;
+  /** The workspace user (id and display name) with exactly this email, or null when there is none (or more than one). */
+  userForEmail?(input: { accessToken: string; email: string }): Promise<{ id: string; name: string } | null>;
+  /** Point the agent session at the run in Control Tower (`externalUrls`). */
+  setSessionExternalUrl?(input: { accessToken: string; sessionId: string; url: string; label: string }): Promise<void>;
 }
 
 const TokenSchema = z.object({
@@ -54,6 +58,10 @@ const IdentitySchema = z.object({
 const SessionSchema = z.object({ agentSessionCreateOnIssue: z.object({ success: z.literal(true), agentSession: z.object({ id: z.string().min(1).max(128) }) }) });
 const UserEmailSchema = z.object({ user: z.object({ email: z.string().max(320).nullish() }).nullable() });
 const UsersByEmailSchema = z.object({ users: z.object({ nodes: z.array(z.object({ id: z.string().min(1).max(128) })).max(2) }) });
+const NamedUsersSchema = z.object({ users: z.object({ nodes: z.array(z.object({
+  id: z.string().min(1).max(128), name: z.string().max(200).nullish(), displayName: z.string().max(200).nullish(),
+})).max(2) }) });
+const SessionUpdateSchema = z.object({ agentSessionUpdate: z.object({ success: z.literal(true) }) });
 const ActivitySchema = z.object({ agentActivityCreate: z.object({ success: z.literal(true), agentActivity: z.object({ id: z.string().min(1).max(128) }) }) });
 
 export function createLinearAgentApi(options: { clientId: string; clientSecret: string; fetchImpl?: typeof fetch; now?: () => Date }): LinearAgentApi {
@@ -172,6 +180,20 @@ export function createLinearAgentApi(options: { clientId: string; clientSecret: 
         "query FactoryUserByEmail($email: String!) { users(filter: { email: { eqIgnoreCase: $email } }, first: 2) { nodes { id } } }",
         { email }, UsersByEmailSchema);
       return data.users.nodes.length === 1 ? data.users.nodes[0]!.id : null;
+    },
+    async userForEmail({ accessToken, email }) {
+      const data = await graphql(accessToken,
+        "query FactoryNamedUserByEmail($email: String!) { users(filter: { email: { eqIgnoreCase: $email } }, first: 2) { nodes { id name displayName } } }",
+        { email }, NamedUsersSchema);
+      if (data.users.nodes.length !== 1) return null;
+      const user = data.users.nodes[0]!;
+      const name = (user.name?.trim() || user.displayName?.trim() || "Linear user").slice(0, 120);
+      return { id: user.id, name };
+    },
+    async setSessionExternalUrl({ accessToken, sessionId, url, label }) {
+      await graphql(accessToken,
+        "mutation FactorySessionUrl($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }",
+        { id: sessionId, input: { externalUrls: [{ label, url }] } }, SessionUpdateSchema);
     },
   };
 }

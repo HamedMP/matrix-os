@@ -56,6 +56,8 @@ export interface FactoryLinearRouteDeps {
   withOwnerAdmission<T>(ownerId: string, work: (repository: FactoryLinearRepository) => Promise<T>): Promise<T>;
   /** The owner of the calling computer when it is that owner's primary (main) computer; else null. */
   authenticateMainComputer(c: Context): Promise<{ ownerId: string } | null>;
+  /** Best-effort work that runs after the response; the owner drains it on shutdown. */
+  background: LinearBackgroundTasks;
   now?: () => Date;
 }
 
@@ -67,7 +69,48 @@ export class FactoryLinearOwnerBlockedError extends Error {
   }
 }
 
+/** At most this many session-link updates run after their responses at once; more are skipped and logged. */
+export const LINEAR_BACKGROUND_TASKS_MAX = 64;
+
+export interface LinearBackgroundTasks {
+  /** Starts `task` unless one with the same key is running, the set is full, or it is closed. */
+  run(key: string, task: () => Promise<void>): void;
+  /** Settles when every running task has finished. */
+  idle(): Promise<void>;
+  /** Refuses new tasks, then waits for the running ones. */
+  close(): Promise<void>;
+}
+
+export function createLinearBackgroundTasks(max = LINEAR_BACKGROUND_TASKS_MAX): LinearBackgroundTasks {
+  const running = new Map<string, Promise<void>>();
+  let closed = false;
+  const idle = async () => {
+    while (running.size) await Promise.allSettled([...running.values()]);
+  };
+  return {
+    run(key, task) {
+      if (closed || running.has(key)) return;
+      if (running.size >= max) {
+        console.warn("[factory-linear] background task skipped: too many in flight");
+        return;
+      }
+      const promise = task()
+        .catch((error: unknown) => console.warn("[factory-linear] background task failed", error instanceof Error ? error.name : "UnknownError"))
+        .finally(() => { running.delete(key); });
+      running.set(key, promise);
+    },
+    idle,
+    async close() {
+      closed = true;
+      await idle();
+    },
+  };
+}
+
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+/** Sessions whose external URL was set by this instance (bounded; a restart only repeats one idempotent update). */
+export const LINEAR_SESSION_URL_CACHE_MAX = 1024;
+export const LINEAR_SESSION_URL_LABEL = "Run in Control Tower";
 
 function fail(c: Context, code: FactoryErrorCode, status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 503) {
   c.header("Cache-Control", "no-store");
@@ -81,6 +124,20 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
   const redirectUri = new URL(PLATFORM_FACTORY_PATHS.linearCallback, origin).toString();
   const small = bodyLimit({ maxSize: SMALL_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
   const webhookLimit = bodyLimit({ maxSize: WEBHOOK_BODY, onError: (c) => fail(c, "payload_too_large", 413) });
+  const sessionUrls = new Set<string>();
+
+  /** Best effort: point the session at the run; a failure is logged and never fails the activity. */
+  async function linkSession(accessToken: string, sessionId: string, url: string): Promise<void> {
+    const key = `${sessionId}\n${url}`;
+    if (!deps.api.setSessionExternalUrl || sessionUrls.has(key)) return;
+    try {
+      await deps.api.setSessionExternalUrl({ accessToken, sessionId, url, label: LINEAR_SESSION_URL_LABEL });
+      sessionUrls.add(key);
+      while (sessionUrls.size > LINEAR_SESSION_URL_CACHE_MAX) sessionUrls.delete(sessionUrls.values().next().value!);
+    } catch (error) {
+      console.warn("[factory-linear] session external URL not set", error instanceof LinearApiError ? error.code : error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 
   app.onError((error, c) => {
     console.warn("[factory-linear] request failed", error.name);
@@ -253,6 +310,11 @@ export function createFactoryLinearRoutes(deps: FactoryLinearRouteDeps): Hono {
         activityId: stableLinearUuid(input.organizationId, "activity", input.clientMessageId),
       });
       await deps.repository.completeActivity(input.organizationId, input.clientMessageId, activityId);
+      // Optional: never holds the delivery confirmation (the gateway's request has a 10 s budget).
+      const externalUrl = input.externalUrl;
+      if (externalUrl && deps.api.setSessionExternalUrl && !sessionUrls.has(`${sessionId}\n${externalUrl}`)) {
+        deps.background.run(`${sessionId}\n${externalUrl}`, () => linkSession(accessToken, sessionId, externalUrl));
+      }
       return c.json({ sessionId, activityId });
     } catch (error) {
       await deps.repository.releaseActivity(input.organizationId, input.clientMessageId);

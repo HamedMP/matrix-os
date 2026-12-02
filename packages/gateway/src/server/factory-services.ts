@@ -64,6 +64,8 @@ export interface FactoryStartInput {
   collaboration?: FactoryCollaborationAccess | null;
   terminalAgents: TerminalAgentServices | null;
   terminalRuntime: FactoryTerminalRuntime;
+  /** Index new AI usage before a stage's final usage sample; bounded, and omitted when usage history is off. */
+  usageRefresh?: () => Promise<void>;
   /** Test seams: replace the harness terminal, git, GitHub API and tokens. */
   testing?: {
     terminal?: FactoryTerminalPort; git?: FactoryGit; githubApi?: FactoryGithubApi; tokens?: FactoryGithubTokens;
@@ -117,7 +119,7 @@ export function createFactoryWiring() {
       }
       const tokens = input.testing?.tokens ?? createRunnerTokens({ kind: "platform", ...env.platform });
       const runner = buildFactoryRunner({
-        homePath: input.homePath, store, terminal, tokens, usage: createRunnerUsage(input.db, input.ownerId), provisioningClass: "factory", localMode: false, log,
+        homePath: input.homePath, store, terminal, tokens, usage: createRunnerUsage(input.db, input.ownerId, input.usageRefresh), provisioningClass: "factory", localMode: false, log,
         ...(input.testing?.git ? { git: input.testing.git } : {}), ...(input.testing?.githubApi ? { github: input.testing.githubApi } : {}),
         ...(input.testing?.runnerOverrides ? { overrides: input.testing.runnerOverrides } : {}),
       }, env.slot, createPlatformFactoryRelay(env.platform));

@@ -44,4 +44,16 @@ describe("Linear teammate lookup over the platform organization tables", () => {
     expect(await lookup({ ownerId: "user_owner", email: "outsider@example.com" })).toBeNull();
     expect(await lookup({ ownerId: "user_nobody", email: "nima@example.com" })).toBeNull();
   });
+
+  // Fault detected: the linked-accounts directory gave a listed person an organization they had left, or another
+  // actor's membership, so Slack link status was checked against the wrong organizations.
+  it("lists only active memberships of the given actors in the given organizations", async () => {
+    expect(await repository.listActiveMembershipsAmong({
+      organizationIds: ["org_team", "org_other"], actorIds: ["user_owner", "user_gone", "user_outsider"],
+    })).toEqual([
+      { organizationId: "org_other", actorId: "user_outsider" },
+      { organizationId: "org_team", actorId: "user_owner" },
+    ]);
+    expect(await repository.listActiveMembershipsAmong({ organizationIds: [], actorIds: ["user_owner"] })).toEqual([]);
+  });
 });
