@@ -64,8 +64,8 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
         });
         return createWebContentsView({
           window,
-          // The host opens a view only after the record's account scope matched the session.
-          partition: installedAppPartition(record.accountScope, target.slug),
+          // The host opens a view only after the record's account scope and app identity matched.
+          partition: installedAppPartition(record.accountScope, record.appIdentity, target.slug),
           allowedOrigins: [auth.getGatewayOrigin()],
           onState,
           disableWakeLocks: true,

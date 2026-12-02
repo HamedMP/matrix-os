@@ -21,16 +21,22 @@ describe("installed app account scope", () => {
   it("gives two accounts with the same app slug separate persistent storage", () => {
     const aliceScope = installedAppAccountScope(alice)!;
     const bobScope = installedAppAccountScope({ ...alice, userId: "user_bob" })!;
-    const alicePartition = installedAppPartition(aliceScope, "notes");
+    const alicePartition = installedAppPartition(aliceScope, "notes", "notes");
     expect(alicePartition).toMatch(/^persist:/);
     expect(alicePartition).not.toBe("persist:app-notes");
-    expect(installedAppPartition(bobScope, "notes")).not.toBe(alicePartition);
-    expect(installedAppPartition(aliceScope, "todo")).not.toBe(alicePartition);
+    expect(installedAppPartition(aliceScope, "notes", "notes")).toBe(alicePartition);
+    expect(installedAppPartition(bobScope, "notes", "notes")).not.toBe(alicePartition);
+    expect(installedAppPartition(aliceScope, "todo", "todo")).not.toBe(alicePartition);
+  });
+
+  it("gives a different app that takes over a slug its own persistent storage", () => {
+    const scope = installedAppAccountScope(alice)!;
+    expect(installedAppPartition(scope, "projects/notes", "notes")).not.toBe(installedAppPartition(scope, "notes", "notes"));
   });
 
   it("rejects a malformed scope or slug", () => {
     const scope = installedAppAccountScope(alice)!;
-    expect(() => installedAppPartition("not-a-scope", "notes")).toThrow();
-    expect(() => installedAppPartition(scope, "../notes")).toThrow();
+    expect(() => installedAppPartition("not-a-scope", "notes", "notes")).toThrow();
+    expect(() => installedAppPartition(scope, "notes", "../notes")).toThrow();
   });
 });

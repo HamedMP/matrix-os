@@ -21,9 +21,16 @@ export function installedAppAccountScope(status: InstalledAppAccount): string | 
     .digest("hex");
 }
 
-/** Persistent storage for one app of one account, never shared with another account's copy. */
-export function installedAppPartition(accountScope: string, slug: string): string {
+/**
+ * Persistent storage for one app of one account. Keyed by the full app
+ * identity, not only the slug: a different app that later takes over a slug
+ * must not inherit the previous app's local storage or IndexedDB.
+ */
+export function installedAppPartition(accountScope: string, appIdentity: string, slug: string): string {
   if (!ACCOUNT_SCOPE_PATTERN.test(accountScope)) throw new Error("invalid installed app account scope");
   if (!SAFE_SLUG.test(slug)) throw new Error("invalid installed app slug");
-  return `persist:installed-app-${accountScope.slice(0, 32)}-${slug}`;
+  const key = createHash("sha256")
+    .update(JSON.stringify(["installed-app-partition/v1", accountScope, appIdentity]))
+    .digest("hex");
+  return `persist:installed-app-${key.slice(0, 32)}-${slug}`;
 }
