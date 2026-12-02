@@ -7,6 +7,8 @@ import type { Project } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { openProjectBoard, useBoardDetailsRequest } from "../../lib/project-navigation";
 import { openTerminalSession } from "../mission-control/navigation-roots";
+import { useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
+import { OS_WINDOW_GESTURE_HEIGHT } from "../desktop-shell/OSWindow";
 import { openWorkProject } from "../work/work-navigation";
 
 /** Board layout and filters stay in this renderer, beside the other per-viewer presentation choices. */
@@ -73,9 +75,12 @@ export function DesktopProjectBoard({ project, active }: { project: Project; act
 export function DesktopChatTicketBar({ project, chatId }: { project: Project; chatId: string }) {
   const { client } = useDesktopBoardClient(project);
   const ticket = useChatTicket(client, client ? chatId : null);
+  // A hosting Chat surface overlays its top bar (and, in a floating window, the drag layer) on the
+  // pane's first 48px; the ticket bar sits above the conversation, so it clears that band itself.
+  const hostedChrome = useSurfaceChromeHost() !== null;
   if (!ticket.task) return null;
   const task = ticket.task;
-  return <div data-slot="chat-ticket-bar">
+  return <div data-slot="chat-ticket-bar" style={hostedChrome ? { paddingTop: OS_WINDOW_GESTURE_HEIGHT } : undefined}>
     <TicketHeader task={task} members={ticket.members} busy={ticket.busy}
       onUpdate={(input) => void ticket.update(input)} onStatusChange={(status) => void ticket.setStatus(status)}
       onOpenDetails={() => openProjectBoard(project.slug, project.name || project.slug, task.id)}
