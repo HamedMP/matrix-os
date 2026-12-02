@@ -3,11 +3,10 @@ import * as Notifications from "expo-notifications";
 import { useGlobalSearchParams, useNavigationContainerRef, useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MatrixComputer } from "@matrix-os/contracts";
-import { RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS } from "@matrix-os/contracts/runtime-lifecycle";
 
 import { NativeNotificationPresence } from "@/components/NativeNotificationPresence";
-import type { GatewayClient } from "@/lib/gateway-client";
-import type { NotificationView } from "@matrix-os/contracts/notifications";
+import type { NativeNotificationDestination } from "@/lib/notifications/presence-socket";
+import { findNotificationTerminal } from "@/lib/notifications/thread-terminal";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import {
   openTerminalFromRoot,
@@ -30,7 +29,6 @@ import { useActiveGateway, type GatewaySession } from "@/lib/queries/use-active-
 import {
   chatExists,
   fetchComputers,
-  fetchTerminalSessions,
   fetchThreadTerminalSession,
   mobileQueryKeys,
 } from "@/lib/requests";
@@ -70,16 +68,6 @@ async function isChatOnComputer(session: GatewaySession, chatId: string): Promis
     warn("Notification chat lookup failed", err);
     return null;
   }
-}
-
-async function notificationTerminal(
-  token: NonNullable<GatewaySession["getToken"]> | string, url: string, threadId: string, isLatest: () => boolean,
-): Promise<string | null> {
-  const terminal = await fetchThreadTerminalSession(token, url, threadId, RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS);
-  if (!terminal || !isLatest()) return null;
-  // A chat's own terminal is not listed: it attaches only with that chat's context.
-  const listed = (await fetchTerminalSessions(token, url)).some((tab) => tab.id === terminal);
-  return listed && isLatest() ? terminal : null;
 }
 
 interface NotificationRouterProps {
@@ -204,7 +192,7 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
         if (onComputer) acknowledge();
         return;
       }
-      const terminal = await notificationTerminal(session.getToken ?? session.token, session.gatewayUrl, target.threadId, isLatest);
+      const terminal = await findNotificationTerminal(session.getToken ?? session.token, session.gatewayUrl, target.threadId, isLatest);
       if (!isLatest()) return;
       if (terminal !== null) {
         openTerminalFromRoot(navigation, router, terminal);
@@ -225,27 +213,19 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   // Counts the taps being opened; only the latest may still change the screen.
   const openingRef = useRef(0);
   const [taps, countTap] = useReducer((count: number) => count + 1, 0);
-  const openBanner = useCallback(async (
-    target: NotificationView["target"], client: GatewayClient, url: string, isCurrent: () => boolean,
-  ): Promise<boolean> => {
-    const opening = ++openingRef.current;
-    const isLatest = () => opening === openingRef.current && isCurrent();
-    if (!isLatest()) return false;
-    if (target.type === "chat") {
+  const openBanner = useCallback((
+    destination: NativeNotificationDestination, url: string, isCurrent: () => boolean,
+  ): boolean => {
+    openingRef.current += 1;
+    if (!isCurrent()) return false;
+    if (destination.type === "chat") {
       // The chat screen loads data from the active computer query.
       if (activeGatewayUrl !== url) return false;
-      if (target.chatId !== activeChatIdRef.current) selectChat(target.chatId);
+      if (destination.chatId !== activeChatIdRef.current) selectChat(destination.chatId);
       showChatScreenFromRoot(navigation, router);
-      return true;
+    } else {
+      openTerminalFromRoot(navigation, router, destination.session);
     }
-    const token = async () => isLatest() ? await client.getAuthToken() ?? null : null;
-    const terminal = await notificationTerminal(token, url, target.threadId, isLatest);
-    if (!isLatest()) return false;
-    if (!terminal) {
-      showChatListFromRoot(navigation, router);
-      return false;
-    }
-    openTerminalFromRoot(navigation, router, terminal);
     return true;
   }, [activeGatewayUrl, navigation, router, selectChat]);
 

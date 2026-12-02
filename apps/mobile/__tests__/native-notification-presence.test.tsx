@@ -7,6 +7,7 @@ import { NotificationClientFrameSchema, NotificationServerFrameSchema, type Noti
 import { NativeNotificationPresence } from "@/components/NativeNotificationPresence";
 import * as notificationTransport from "@/lib/notifications/transport";
 import { GatewayClient } from "@/lib/gateway-client";
+import { installGatewayFetchMock } from "./mobile-shell-test-utils";
 
 jest.mock("@/lib/use-notification-computer", () => ({ useNotificationComputer: () => mockComputer }));
 jest.mock("@/lib/notifications/device-id", () => ({
@@ -21,6 +22,20 @@ const alertFrame = NotificationServerFrameSchema.parse({
   notification: {
     id: NOTIFICATION_ID, kind: "reply_finished", title: "Matrix OS", body: "Your agent finished a reply",
     target: { type: "chat", chatId: "chat_mobile_reply" }, urgency: "normal",
+  },
+});
+
+
+const THREAD_ID = "thread_mobile_attention";
+const TERMINAL_REF = {
+  workspaceId: "tws_00000000000000000000000000000001",
+  tabId: "tt_00000000000000000000000000000001",
+};
+const threadAlert = NotificationServerFrameSchema.parse({
+  type: "show",
+  notification: {
+    id: NOTIFICATION_ID, kind: "reply_finished", title: "Matrix OS", body: "Your agent finished a reply",
+    target: { type: "thread", threadId: THREAD_ID }, urgency: "normal",
   },
 });
 
@@ -81,7 +96,7 @@ it("shows an actionable banner, clears on resolve and closes on background befor
   expect(screen.queryByText("Your agent finished a reply")).toBeNull();
   act(() => feed(socket, alertFrame));
   await act(async () => fireEvent.press(screen.getByRole("button", { name: "Matrix OS. Your agent finished a reply" })));
-  expect(open).toHaveBeenCalledWith({ type: "chat", chatId: "chat_mobile_reply" }, mockComputer.client, GATEWAY, expect.any(Function));
+  expect(open).toHaveBeenCalledWith({ type: "chat", chatId: "chat_mobile_reply" }, GATEWAY, expect.any(Function));
   expect(last(socket)).toEqual({ type: "clicked", id: NOTIFICATION_ID });
   expect(screen.queryByText("Your agent finished a reply")).toBeNull();
   await act(async () => feed(socket, { type: "badge", count: 6 }));
@@ -105,4 +120,52 @@ it("shows an actionable banner, clears on resolve and closes on background befor
   act(() => lateMessage.call(resumedSocket, { data: JSON.stringify(alertFrame) } as MessageEvent));
   expect(resumedSocket.readyState).toBe(WebSocket.CLOSED);
   expect(screen.queryByText("Your agent finished a reply")).toBeNull();
+});
+
+it.each([
+  ["lets routing fall back for an unlisted tab", false],
+  ["opens the exact listed tab", true],
+])("%s", async (_scenario, listed) => {
+  mockComputer = computer(GATEWAY);
+  setState("active");
+  const fetch = installGatewayFetchMock({
+    [`${GATEWAY}/api/coding-agents/threads/${THREAD_ID}`]: { thread: { terminalRef: TERMINAL_REF } },
+    [`${GATEWAY}/api/terminal/workspaces`]: {
+      workspaces: listed ? [{
+        id: TERMINAL_REF.workspaceId,
+        tabs: [{ id: TERMINAL_REF.tabId, name: "Agent thread", status: "running", revision: 1 }],
+      }] : [],
+    },
+  });
+  const connect = jest.spyOn(notificationTransport, "openNotificationWebSocket");
+  const open = jest.fn(() => true);
+  render(
+    <SafeAreaProvider initialMetrics={initialMetrics}>
+      <NativeNotificationPresence open={open} />
+    </SafeAreaProvider>,
+  );
+  await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+  const socket = await connect.mock.results[0].value as FakeSocket;
+  await act(async () => ready(socket));
+  await act(async () => feed(socket, threadAlert));
+
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `${GATEWAY}/api/coding-agents/threads/${THREAD_ID}`,
+    `${GATEWAY}/api/terminal/workspaces`,
+  ]);
+  if (!listed) {
+    expect(screen.queryByText("Your agent finished a reply")).toBeNull();
+    expect(last(socket)).toEqual({ type: "ack", id: NOTIFICATION_ID, outcome: "unavailable" });
+    return;
+  }
+  expect(last(socket)).toMatchObject({ type: "presence" });
+  fireEvent(screen.getByTestId("native-notification-banner"), "layout");
+  expect(last(socket)).toEqual({ type: "ack", id: NOTIFICATION_ID, outcome: "displayed" });
+  await act(async () => fireEvent.press(screen.getByRole("button", { name: "Matrix OS. Your agent finished a reply" })));
+  expect(open).toHaveBeenCalledWith(
+    { type: "terminal", session: `${TERMINAL_REF.workspaceId}:${TERMINAL_REF.tabId}` },
+    GATEWAY, expect.any(Function),
+  );
+  expect(last(socket)).toEqual({ type: "clicked", id: NOTIFICATION_ID });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
