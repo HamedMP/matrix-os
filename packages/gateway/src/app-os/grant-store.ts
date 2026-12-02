@@ -1,13 +1,13 @@
-import { lstat } from "node:fs/promises";
+import { access, constants, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import {
-  APP_OS_SCOPE_NAMES, AppOsScopeSchema, MAX_APP_GRANTS_APPS, MAX_APP_GRANTS_FILE_BYTES, type AppOsScope,
+  APP_OS_SCOPE_NAMES, AppOsScopeSchema, MAX_APP_GRANTS_APPS, MAX_APP_GRANTS_FILE_BYTES, type AppOsFailure, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { atomicWriteJson } from "../state-ops.js";
-import type { AppOsApp } from "./trust.js";
+import { resolveInstalledApp, type AppOsApp } from "./trust.js";
 
 export const APP_OS_GRANTS_FILE = "system/app-os-grants.json";
 const MAX_LISTENERS = 256;
@@ -29,11 +29,19 @@ export class GrantsUnavailableError extends Error {
 export class GrantsFullError extends Error {
   constructor() { super("App grants are full"); this.name = "GrantsFullError"; }
 }
+/** Thrown by `grant`'s `admit` to store nothing and answer with this failure. */
+export class GrantRefusedError extends Error {
+  constructor(readonly failure: AppOsFailure) { super("App grant refused"); this.name = "GrantRefusedError"; }
+}
 
 export interface AppOsGrantStore {
   /** The scopes the owner approved for exactly this installation of the app. */
   scopes(app: AppOsApp): Promise<AppOsScope[]>;
-  grant(app: AppOsApp, scope: AppOsScope): Promise<void>;
+  /**
+   * `admit` runs inside the serialized write and returns the app to store, or
+   * throws. At a limit, entries whose app is no longer installed make room.
+   */
+  grant(admit: () => Promise<AppOsApp>, scope: AppOsScope): Promise<void>;
   /** Works without the app: it may be uninstalled. */
   revoke(identity: string, scope: AppOsScope): Promise<void>;
   list(): Promise<{ identity: string; scopes: AppOsScope[] }[]>;
@@ -72,18 +80,31 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
     return parsed.data.apps;
   }
 
+  function fits(apps: GrantEntry[]): boolean {
+    const value = { version: 1, apps };
+    // `atomicWriteJson` writes two-space JSON and a newline. A larger file could not be read back.
+    return GrantsFileSchema.safeParse(value).success
+      && Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) <= MAX_APP_GRANTS_FILE_BYTES;
+  }
+
+  async function withoutUninstalled(apps: GrantEntry[], keep: string): Promise<GrantEntry[]> {
+    // An apps directory that cannot be read resolves nothing, which is not an uninstall.
+    await access(join(options.homePath, "apps"), constants.R_OK | constants.X_OK);
+    const kept: GrantEntry[] = [];
+    for (const entry of apps) if (entry.app === keep || await resolveInstalledApp(options.homePath, entry.app)) kept.push(entry);
+    return kept;
+  }
+
   /** Runs one read-change-write at a time. `change` returns null when nothing changes. */
-  async function update(identity: string, change: (apps: GrantEntry[]) => GrantEntry[] | null): Promise<void> {
+  async function update(change: (apps: GrantEntry[]) => Promise<{ apps: GrantEntry[]; identity: string } | null>): Promise<void> {
     if (closed) throw new GrantsUnavailableError();
     const run = tail.then(async () => {
-      const apps = change(await read());
-      if (!apps) return;
-      const value = { version: 1, apps };
-      const checked = GrantsFileSchema.safeParse(value);
-      // `atomicWriteJson` writes two-space JSON and a newline. A larger file could not be read back.
-      const bytes = Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`);
-      if (!checked.success || bytes > MAX_APP_GRANTS_FILE_BYTES) throw new GrantsFullError();
-      await atomicWriteJson(path, value);
+      const next = await change(await read());
+      if (!next) return;
+      const { identity } = next;
+      const apps = fits(next.apps) ? next.apps : await withoutUninstalled(next.apps, identity);
+      if (!fits(apps)) throw new GrantsFullError();
+      await atomicWriteJson(path, { version: 1, apps });
       for (const listener of [...listeners]) {
         try { listener(identity); }
         catch (error: unknown) {
@@ -101,23 +122,24 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       const entry = (await read()).find(candidate => candidate.app === app.identity);
       return entry && entry.binding === app.binding ? entry.scopes : [];
     },
-    grant(app, scope) {
-      return update(app.identity, apps => {
+    grant(admit, scope) {
+      return update(async apps => {
+        const app = await admit();
         const current = apps.find(entry => entry.app === app.identity);
         const held = current?.binding === app.binding ? current.scopes : [];
         if (held.includes(scope)) return null;
         const next = { app: app.identity, binding: app.binding, scopes: [...held, scope] };
-        return current ? apps.map(entry => entry === current ? next : entry) : [...apps, next];
+        return { identity: app.identity, apps: current ? apps.map(entry => entry === current ? next : entry) : [...apps, next] };
       });
     },
     revoke(identity, scope) {
-      return update(identity, apps => {
+      return update(async apps => {
         if (!apps.some(entry => entry.app === identity && entry.scopes.includes(scope))) return null;
-        return apps.flatMap(entry => {
+        return { identity, apps: apps.flatMap(entry => {
           if (entry.app !== identity) return [entry];
           const scopes = entry.scopes.filter(candidate => candidate !== scope);
           return scopes.length > 0 ? [{ ...entry, scopes }] : [];
-        });
+        }) };
       });
     },
     async list() {

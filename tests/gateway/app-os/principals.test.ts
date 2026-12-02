@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { issueHermesIntegrationCapability } from "../../../packages/gateway/src/chat/hermes-integration-capability";
 import { registerAppOs } from "../../../packages/gateway/src/server/app-os-routes";
 import { createGateway, jwtHeaders, OWNER, platformHeaders, stubManagedEnv, TOKEN } from "./gateway";
-import { createHome, installApp, removeHome } from "./helpers";
+import { createHome, installApp, installationOf, removeHome } from "./helpers";
 
 let home: string;
 beforeEach(async () => { home = await createHome(); await installApp(home, "term", { permissions: ["terminal.list", "terminal.control"] }); });
@@ -16,7 +16,7 @@ async function statuses(gateway: Gateway, headers: Record<string, string>, env?:
   const responses = [
     await gateway.send("POST", "/api/app-os/call", call, headers, env),
     await gateway.send("GET", "/api/app-grants", undefined, headers, env),
-    await gateway.send("POST", "/api/app-grants", { app: "term", scope: "terminal.control" }, headers, env),
+    await gateway.send("POST", "/api/app-grants", { app: "term", scope: "terminal.control", installation: await installationOf(home, "term") }, headers, env),
     await gateway.send("DELETE", "/api/app-grants/term/terminal.control", undefined, headers, env),
   ];
   return responses.map((response) => response.status);

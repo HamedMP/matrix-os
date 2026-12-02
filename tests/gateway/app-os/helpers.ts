@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index";
@@ -33,4 +34,11 @@ export async function installApp(home: string, slug: string, options: AppFixture
   }));
   invalidateAppIndexCache();
   return appDir;
+}
+
+/** The installation the gateway names in `approval_required`, worked out on its own from the documented rule. */
+export async function installationOf(home: string, identity: string): Promise<string> {
+  const info = await lstat(join(home, "apps", identity), { bigint: true });
+  const binding = `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
+  return createHash("sha256").update(`${identity}\0${binding}`).digest("hex");
 }
