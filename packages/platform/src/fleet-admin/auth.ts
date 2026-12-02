@@ -136,12 +136,18 @@ export function createFleetAdminAuth(options: FleetAdminAuthOptions) {
     // never reveals whether the feature, the membership or the grant was missing.
     if (!panel) throw new FleetAdminError('not_staff');
 
-    const [member, membershipRole, role] = await settleDependency(Promise.all([
-      options.membership.isCurrentMember(options.internalOrganizationId, viewer.actorId),
-      options.membership.membershipRole(options.internalOrganizationId, viewer.actorId),
+    // The membership check may refresh the stored membership from Clerk, so
+    // the role is read only after it settles: a member demoted to guest must
+    // not pass on the role stored before the refresh.
+    const organizationId = options.internalOrganizationId;
+    const membership = options.membership;
+    const member = await settleDependency(membership.isCurrentMember(organizationId, viewer.actorId));
+    if (!member) throw new FleetAdminError('not_staff');
+    const [membershipRole, role] = await settleDependency(Promise.all([
+      membership.membershipRole(organizationId, viewer.actorId),
       options.grants.activeRole(viewer.actorId),
     ]));
-    if (!member || membershipRole === null || !NON_GUEST_ROLES.has(membershipRole) || !role) {
+    if (membershipRole === null || !NON_GUEST_ROLES.has(membershipRole) || !role) {
       throw new FleetAdminError('not_staff');
     }
 

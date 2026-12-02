@@ -13,6 +13,7 @@ import { FUNDED_PROBE_CACHE_REVISION } from '../../packages/platform/src/databas
 import { FUNDED_PRICING_REVIEW_REVISION } from '../../packages/platform/src/database/funded-pricing-review-revision.js';
 import { WHATSAPP_SCHEMA_REVISION } from '../../packages/platform/src/database/whatsapp-migration-revision.js';
 import { GOOGLE_TRACKING_REVISION } from '../../packages/platform/src/billing/google-tracking-revision.js';
+import { FLEET_ADMIN_SCHEMA_REVISION } from '../../packages/platform/src/fleet-admin/migration.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
@@ -86,6 +87,7 @@ describe('WhatsApp schema startup', () => {
       expect(revisions.rows).toEqual([
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
+        { scope: 'fleet-admin', ...FLEET_ADMIN_SCHEMA_REVISION },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
         { scope: 'funded-pricing-review', ...FUNDED_PRICING_REVIEW_REVISION },
         { scope: 'funded-probe-cache', ...FUNDED_PROBE_CACHE_REVISION },

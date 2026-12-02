@@ -96,6 +96,17 @@ describe('fleet admin authorization', () => {
     expect(await session(authOptions(fakes))).toMatchObject({ status: 403, body: { error: 'not_staff' } });
   });
 
+  it('reads the membership role only after the membership refresh settles', async () => {
+    // The refresh demotes the stored member to a guest; a role read racing it would see org:member.
+    let stored = 'org:member';
+    const options = authOptions();
+    options.membership = {
+      isCurrentMember: async () => { await new Promise((resolve) => setTimeout(resolve, 5)); stored = 'org:guest'; return true; },
+      membershipRole: async () => stored,
+    };
+    expect(await session(options)).toMatchObject({ status: 403, body: { error: 'not_staff' } });
+  });
+
   it('fails closed with 503 when the internal org or membership projection is missing', async () => {
     expect(await session(authOptions({ internalOrganizationId: null }))).toMatchObject({ status: 503, body: { error: 'unavailable' } });
     expect(await session({ ...authOptions(), membership: undefined })).toMatchObject({ status: 503, body: { error: 'unavailable' } });
