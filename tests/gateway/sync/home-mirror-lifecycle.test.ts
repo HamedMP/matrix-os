@@ -30,15 +30,15 @@ describe("gateway home mirror lifecycle", () => {
   });
 
   it("passes the mirror what ends the approvals of a removed app", () => {
-    const onAppManifestGone = vi.fn(async () => {});
+    const appManifests = { removing: vi.fn(), creating: vi.fn() };
     const createMirror = vi.fn((_config: HomeMirrorConfig): HomeMirror => ({
       start: async () => {}, stop: async () => {}, pushLocalFile: async () => {}, pushLocalDelete: async () => {},
     }));
     createGatewayHomeMirrorLifecycle({
       enabled: true, homeRoot: "/home/matrix/home", syncR2: {} as never, kyselyInstance: {} as never, peerRegistry: null,
-      env: { MATRIX_USER_ID: "user_123" }, logger: { info() {}, warn() {}, error() {} }, createMirror, onAppManifestGone,
+      env: { MATRIX_USER_ID: "user_123" }, logger: { info() {}, warn() {}, error() {} }, createMirror, appManifests,
     });
-    expect(createMirror.mock.calls[0]![0].onAppManifestGone).toBe(onAppManifestGone);
+    expect(createMirror.mock.calls[0]![0].appManifests).toBe(appManifests);
   });
 
   it("stops a partially started mirror before reporting startup failure", async () => {
