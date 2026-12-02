@@ -84,7 +84,7 @@ describe("foreground notification socket", () => {
     socket.receive({ type: "show", notification });
     expect(display).toHaveBeenCalledWith(notification, notification.target);
     expect(socket.sent.at(-1)).toEqual({ type: "ping" });
-    client.acknowledgeDisplayed(notification.id);
+    client.acknowledgeBanner(notification.id, "displayed");
     expect(socket.sent.at(-1)).toEqual({ type: "ack", id: notification.id, outcome: "displayed" });
     socket.receive({ type: "badge", count: 7 });
     socket.receive({ type: "resolve", ids: [notification.id] });
@@ -168,7 +168,7 @@ describe("foreground notification socket", () => {
     await Promise.resolve();
     expect(display).toHaveBeenCalledWith(thread, { type: "terminal", session });
     expect(socket.sent.at(-1)).toMatchObject({ type: "presence" });
-    client.acknowledgeDisplayed(notification.id);
+    client.acknowledgeBanner(notification.id, "displayed");
     expect(socket.sent.at(-1)).toEqual({ type: "ack", id: notification.id, outcome: "displayed" });
     client.dispose();
   });

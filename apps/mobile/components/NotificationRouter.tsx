@@ -291,5 +291,7 @@ export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }
     gatewayUrl: terminalGatewayUrl,
     session: screen.session,
   } : null;
-  return ready ? <NativeNotificationPresence open={openBanner} visibleTerminal={visibleTerminal} /> : null;
+  return ready ? <NativeNotificationPresence
+    open={openBanner} chatGatewayUrl={activeGatewayUrl} visibleTerminal={visibleTerminal}
+  /> : null;
 }

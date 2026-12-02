@@ -79,7 +79,7 @@ it("shows an actionable banner, clears on resolve and closes on background befor
   const connect = jest.spyOn(notificationTransport, "openNotificationWebSocket");
   const open = jest.fn(() => true);
   const component = () => (
-    <SafeAreaProvider initialMetrics={initialMetrics}><NativeNotificationPresence open={open} /></SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialMetrics}><NativeNotificationPresence open={open} chatGatewayUrl={GATEWAY} /></SafeAreaProvider>
   );
   const view = render(component());
   await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
@@ -123,6 +123,36 @@ it("shows an actionable banner, clears on resolve and closes on background befor
   expect(screen.queryByText("Your agent finished a reply")).toBeNull();
 });
 
+it.each(["before the alert", "before native layout"] as const)(
+  "declines a chat banner when another computer becomes the active Chat runtime %s",
+  async (change) => {
+    mockComputer = computer(GATEWAY);
+    setState("active");
+    const connect = jest.spyOn(notificationTransport, "openNotificationWebSocket");
+    const open = jest.fn(() => true);
+    const component = (chatGatewayUrl: string) => (
+      <SafeAreaProvider initialMetrics={initialMetrics}>
+        <NativeNotificationPresence open={open} chatGatewayUrl={chatGatewayUrl} />
+      </SafeAreaProvider>
+    );
+    const otherGateway = "https://app.matrix-os.com/vm/other?runtime=preview-1";
+    const view = render(component(change === "before the alert" ? otherGateway : GATEWAY));
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+    const socket = await connect.mock.results[0].value as FakeSocket;
+    await act(async () => ready(socket));
+
+    act(() => feed(socket, alertFrame));
+    if (change === "before native layout") {
+      expect(screen.getByTestId("native-notification-banner")).toBeTruthy();
+      view.rerender(component(otherGateway));
+    }
+    expect(screen.queryByTestId("native-notification-banner")).toBeNull();
+    expect(last(socket)).toEqual({ type: "ack", id: NOTIFICATION_ID, outcome: "unavailable" });
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+  },
+);
+
 it.each([
   ["lets routing fall back for an unlisted tab", false, null, false],
   ["opens the exact listed tab", true, null, false],
@@ -147,6 +177,7 @@ it.each([
     <SafeAreaProvider initialMetrics={initialMetrics}>
       <NativeNotificationPresence {...{
         open,
+        chatGatewayUrl: null,
         visibleTerminal: visibleGateway ? {
           ownerId: mockComputer.nativeOwnerId,
           gatewayUrl: visibleGateway,
