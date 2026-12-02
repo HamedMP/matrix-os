@@ -3,6 +3,7 @@ import {
   NotificationPreferencesSchema, NotificationServerFrameSchema,
   type NotificationClientFrame, type NotificationPreferences, type NotificationView,
 } from "@matrix-os/contracts";
+import { z } from "zod/v4";
 import type { DesktopNotificationSession, DesktopNotificationView } from "../shared/notification-ipc";
 
 type Connection = DesktopNotificationSession & { origin: string; token: string };
@@ -16,6 +17,13 @@ type Notice = {
 };
 type Socket = Pick<WebSocket, "readyState" | "addEventListener" | "send" | "close">;
 const LOCK_GRACE_MS = 60_000;
+const PreferencesResponse = z.strictObject({ preferences: NotificationPreferencesSchema });
+
+function runtimeUrl(path: string, session: Connection): URL {
+  const url = new URL(path, session.origin);
+  if (session.runtimeSlot !== "primary") url.searchParams.set("runtime", session.runtimeSlot);
+  return url;
+}
 
 // Electron main uses Node's WebSocket, which also accepts Undici's header options.
 // The global declaration is shared with the browser and only exposes subprotocols.
@@ -96,13 +104,13 @@ export function createDesktopNotificationClient(options: {
     const cancellation = new AbortController();
     preferencesRequest = cancellation;
     try {
-      const response = await request(new URL("/api/notifications/preferences", session.origin), {
+      const response = await request(runtimeUrl("/api/notifications/preferences", session), {
         headers: { Authorization: `Bearer ${session.token}` }, redirect: "error",
         signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(10_000)]),
       });
       if (!response.ok || current !== session) return;
-      const next = NotificationPreferencesSchema.safeParse(await response.json());
-      if (next.success && current === session) { prefs = next.data; reportPresence(); }
+      const next = PreferencesResponse.safeParse(await response.json());
+      if (next.success && current === session) { prefs = next.data.preferences; reportPresence(); }
     } catch (error: unknown) {
       if (!cancellation.signal.aborted) console.warn("[notifications] Preferences unavailable", error instanceof Error ? error.name : "UnknownError");
     } finally { if (preferencesRequest === cancellation) preferencesRequest = null; }
@@ -178,7 +186,7 @@ export function createDesktopNotificationClient(options: {
   function connect() {
     const session = current;
     if (!session || disposed || suspended || socket) return;
-    const url = new URL("/ws/notifications", session.origin);
+    const url = runtimeUrl("/ws/notifications", session);
     if (url.protocol !== "https:" && url.protocol !== "http:") return;
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     let attempt: Socket;
