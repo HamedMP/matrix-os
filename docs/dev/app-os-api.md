@@ -11,8 +11,9 @@ on top of it. Other app methods are in [connected app capabilities](app-capabili
 
 Only a visible, personal app with `listingTrust: "first_party"` that was not imported
 or forked. The gateway reads the manifest again for every call and every stream
-check. Shared-app recipients, public sites and older hosts have no `MatrixOS.os`, so
-check for it first. App code never sees a credential, and cannot reach the App OS
+check. Shared-app recipients and public sites have no `MatrixOS.os`, and neither has a
+Matrix version from before it, so check for it first. [Surfaces](#surfaces) lists the
+hosts, and where they differ. App code never sees a credential, and cannot reach the App OS
 routes with `fetch` or `gatewayFetch`.
 
 ## Scopes
@@ -25,7 +26,7 @@ declared. A risky scope also needs one owner approval per app.
 | `terminal.list` | Ordinary | `terminal.tabs.list`, `terminal.events` |
 | `terminal.observe` | Risky | `terminal.tab.attach` with `mode: "observe"` |
 | `terminal.control` | Risky, includes `terminal.observe` | `terminal.tab.attach` with `mode: "control"` |
-| `agents.run` | Risky | `generate()` and `navigate()`; these two need no declaration |
+| `agents.run` | Risky | `generate()` and `navigate()`, where the host has them; these two need no declaration |
 | `apps.write` | Risky | `MatrixOS.files` writes under `apps/` (declare `files` too) |
 | `chats.read`, `chats.organize`, `desktop.windows` | Ordinary | None |
 | `chats.send`, `chats.approve`, `chats.delete`, `desktop.replace`, `settings.write` | Risky | None |
@@ -68,24 +69,33 @@ const { os, terminal } = window.MatrixOS ?? {};
 if (!os || !terminal) return showUnsupported();
 
 const { workspaces } = await terminal.tabs.list();
-const ref = workspaces.flatMap(({ tabs }) => tabs)[0]?.ref;
-if (!ref) return showEmpty();
-
-const stream = await terminal.tab.attach({ ref, mode: "control", cols: 80, rows: 24 }, {
-  onEvent(frame) {
-    if (frame.type === "snapshot") { xterm.reset(); xterm.write(frame.ansi); }
-    if (frame.type === "output") xterm.write(frame.data);
-  },
-  onClose(reason) { showClosed(reason); },
+// This runs only when the owner selects a tab. It asks for approval and takes the input from other windows.
+showTabs(workspaces.flatMap(({ tabs }) => tabs), async ({ ref }) => {
+  showOpening(); // No tab can be selected until this settles.
+  try {
+    const stream = await terminal.tab.attach({ ref, mode: "control", cols: 80, rows: 24 }, {
+      onEvent(frame) {
+        if (frame.type === "snapshot") { xterm.reset(); xterm.write(frame.ansi); }
+        if (frame.type === "output") xterm.write(frame.data);
+      },
+      onClose(reason) { showClosed(reason); },
+    });
+    // Keep the stream open while the terminal is shown, and send only what the owner types or submits.
+    showTerminal({
+      send(text) { stream.send({ type: "input", data: text }); },
+      close() { stream.close(); }, // The terminal keeps running.
+    });
+  } catch (error) { showRefused(error); }
 });
-stream.send({ type: "input", data: "ls\r" });
-// Output arrives until the stream closes, so keep it open. The terminal keeps running afterwards.
-closeButton.addEventListener("click", () => { stream.close(); });
 ```
 
 `os.call(name, input)` and `os.subscribe(name, input, handlers)` are the general
-forms. A left-out input is `{}`; `null` is sent as it is, and these operations
-refuse it with `invalid_request`.
+forms. A left-out input is `{}`. `null` is too: every shipped host, Native Mobile
+included, turns a `null` input into `{}` before it sends it. So `terminal.tabs.list`
+and `terminal.events` accept `null`, and `terminal.tab.attach` and
+`permissions.request` refuse it with `invalid_request`, because `{}` lacks their
+fields. The client itself passes `null` on, so do not rely on this: leave the input out
+or send `{}`. A `null` frame in `send` stays `null` and is never valid.
 
 Events that arrive while a stream opens are held, in order, until the app has the
 stream, so handlers can use it. The client holds 256: one more fails the subscription
@@ -95,7 +105,9 @@ stream that ends before the app has it rejects instead, without `onClose`. Other
 
 `os.dynamic.call(name, input)` and `os.dynamic.subscribe(name, input, handlers)` are
 for operations that `describe()` names but the app's types do not know. Nothing about
-their results is typed, so check every result and event before use.
+their results is typed, so check every result and event before use. Every host passes
+on a call it does not know. Only Native Mobile passes on a subscription it does not
+know; the other hosts reject it with `not_found` until Matrix is updated there.
 
 ### `os.describe()`
 
@@ -109,8 +121,8 @@ Returns `{ version, operations: [{ name, state }] }` and never asks the owner.
 | `denied` | This app is not eligible |
 | `unavailable` | This gateway cannot serve it, or approvals cannot be read |
 
-The list can name operations that are newer than the host; hosts pass their calls
-through. Find an operation by name, and ignore the ones the app does not know.
+The list can name operations that are newer than the host. Find an operation by name,
+and ignore the ones the app does not know.
 
 The state is a hint for the interface. `terminal.tab.attach` reports its weakest
 scope, `terminal.observe`, so `available` can still lead to a prompt for `control`.
@@ -129,10 +141,16 @@ sometimes a `scope`. Read `code`; `instanceof` does not work across the bridge.
 | `approval_required` | Handled by the host; treat it like `denied` if it appears |
 | `denied` | Say what does not work without the power, and do not loop |
 | `not_found` | Refresh the list. Herdr terminals are never found |
-| `conflict` | "This app was updated. Reload it." Final for this document |
+| `conflict` | The app was replaced. Final for this document, see below |
 | `busy` | Wait, then let the user try again |
 | `too_large` | Send less |
 | `unavailable` | Offer a retry |
+
+**`conflict` is final for the whole app**, wherever it comes from: a call, a refused
+subscription or a close reason. Nothing works again in this document, so do not retry.
+Replace the interface with one state that stays, "This app was updated. Reload it.",
+and leave nothing to select from a stale list. `describe()` cannot report it: it
+answers `unavailable` for every operation.
 
 ## Streams
 
@@ -222,7 +240,7 @@ hosts. All accept only the owner's own session.
 The host supplies the app identity and `installation`. It reads the installation with
 `os.describe` before it loads the document and sends it with every call, and in the
 socket URL. The gateway refuses any other installation with `conflict`. Logical
-failures are HTTP 200 with `ok: false`; a host maps 401, 403 and 413 itself. Approvals
+failures are HTTP 200 with `ok: false`; a host maps any other status itself. Approvals
 are in `system/app-os-grants.json`, which only the gateway writes.
 
 ### Add an operation
@@ -253,11 +271,26 @@ Names and schemas are public. Fields may be added; any other change needs a new 
 | --- | --- |
 | Web Canvas, Web Desktop, Web Mobile | `shell/src/lib/app-os-frame.ts` and `app-os-approvals.ts` |
 | Electron Desktop | `desktop/src/main/embeds/native-app-os.ts`, with a native dialog |
-| Native Mobile | Ships in its own layer of the stack; until then `MatrixOS.os` is absent |
+| Native Mobile | `apps/mobile/lib/app-os-host.ts`, `app-os-page.ts` and `app-os-approvals.ts`, with a native alert |
 
-Web and Electron share `packages/ui/src/app-os`. `surfaces: "all"` means an operation
-must work on every one. A missing method needs a host update; rebuilding an app cannot
-add it.
+Web and Electron share `packages/ui/src/app-os`; Native Mobile has its own host for the
+same contract. `surfaces: "all"` means an operation must work on every one. Settings
+has **App permissions** on the web, Electron Desktop and Native Mobile.
+
+**Older versions.** A web shell, Electron Desktop or Native Mobile build from before
+this API has no `MatrixOS.os`. A missing method needs a host update; rebuilding an app
+cannot add it. With a gateway from before it, `describe()` reports every operation as
+`unavailable`.
+
+**Differences between hosts:**
+
+- Native Mobile has no `generate()`, `navigate()` or `MatrixOS.files`, so `agents.run`
+  and `apps.write` have no use there. Electron Desktop has no `navigate()`.
+- An app that is not eligible gets `denied` from calls and subscriptions on web and
+  Electron, and `unavailable` on Native Mobile. `describe()` says `denied` on all.
+- Requests of one document that may wait for an answer, prompts included: 32 on web and
+  Electron, 16 on Native Mobile. One more is `busy`.
+- Unknown subscriptions: see [Operations](#operations).
 
 ## Not available
 
