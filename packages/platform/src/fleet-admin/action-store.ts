@@ -249,15 +249,22 @@ export async function expirePreparedActions(db: PlatformDB, now: Date, limit = 5
   return expired;
 }
 
-/** Sum of the actor's refunds still open or completed in the last 24 h, for the daily cap. */
+/**
+ * The actor's refund total for the daily cap: every refund still executing
+ * (its outcome unresolved, so it stays reserved however old it is) plus every
+ * refund confirmed in the last 24 h, by when it completed rather than when it
+ * was prepared, so a refund recovered late still counts for a full day.
+ */
 export async function actorRefundTotalMinor(trx: PlatformDB, actorId: string, since: Date, excludeActionId: string): Promise<number> {
   const row = await trx.executor.selectFrom('fleet_admin_actions')
     .select((eb) => eb.fn.coalesce(eb.fn.sum<string>('amount_minor'), eb.val('0')).as('total'))
     .where('actor_clerk_user_id', '=', actorId)
     .where('type', '=', 'billing.refund')
-    .where('status', 'in', ['executing', 'succeeded'])
-    .where('created_at', '>=', since)
     .where('action_id', '!=', excludeActionId)
+    .where((eb) => eb.or([
+      eb('status', '=', 'executing'),
+      eb.and([eb('status', '=', 'succeeded'), eb('completed_at', '>=', since)]),
+    ]))
     .executeTakeFirst();
   return Number(row?.total ?? 0);
 }

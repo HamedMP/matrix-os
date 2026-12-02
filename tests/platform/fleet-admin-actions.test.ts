@@ -405,3 +405,39 @@ describe('review fixes (Greptile, layer 4)', () => {
     await expect(stripeDefinite(async () => { throw Object.assign(new Error('rate'), { statusCode: 429 }); })).rejects.toThrow('rate');
   });
 });
+
+describe('review fixes (Greptile, layer 4, round 2)', () => {
+  it('queues a resume for a billing-suspended paid computer when granting a comp', async () => {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, stripe_subscription_id, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', 'sub_old', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-vps', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'suspended', substrate: 'vps',
+    } as never).execute();
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode: 'comp_override' }, reasonCode: 'billing_error', reason: 'x' });
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toMatchObject({ resultCode: 'comp_granted_resume_queued' });
+    const queued = await db.executor.selectFrom('billing_runtime_actions').selectAll().execute();
+    expect(queued).toEqual([expect.objectContaining({ machine_id: 'mach-vps', action: 'resume', status: 'queued', stripe_subscription_id: 'sub_old' })]);
+  });
+
+  it('counts unresolved refunds of any age and confirmed refunds by completion time', async () => {
+    const stripe = fakeStripe({ createRefund: async () => { throw new Error('socket hang up'); } });
+    const svc = service({ stripe });
+    const stuck = await svc.prepare(actor('billing'), refund(2500));
+    expect(await svc.execute(actor('billing'), stuck.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'executing' });
+    // Two days later the refund is still unresolved: it keeps its reservation.
+    clock = new Date(NOW.getTime() + 2 * 24 * 60 * 60_000);
+    const next = await svc.prepare(actor('billing'), refund(2000));
+    await expect(svc.execute(actor('billing'), next.actionId, { idempotencyKey: '99999999-9999-4999-8999-999999999999' }))
+      .rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('ends an action on a definite provider refusal even without a wrapped client', async () => {
+    const svc = service({ stripe: fakeStripe({ createRefund: async () => { throw Object.assign(new Error('already refunded'), { statusCode: 400 }); } }) });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    await expect(svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'failed', result_code: 'provider_refused' });
+  });
+});
