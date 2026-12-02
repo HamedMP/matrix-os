@@ -1,8 +1,8 @@
 import {
   APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, APP_OS_STREAMS_PER_DOCUMENT,
-  AppOsClientFrameSchema, AppOsError, AppOsServerFrameSchema, MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES,
+  AppOsClientFrameSchema, AppOsError, AppOsServerFrameSchema, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES,
   appOsUtf8Bytes, createAppOsChunkAssembler, isAppOsOperationName,
-  type AppOsClientFrame, type AppOsCloseReason, type AppOsServerFrame, type AppOsTransport,
+  type AppOsClientFrame, type AppOsCloseReason, type AppOsErrorBody, type AppOsServerFrame, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import type { z } from "zod/v4";
 
@@ -11,6 +11,19 @@ export const APP_OS_PING_MS = 30_000;
 
 type Handlers = Parameters<AppOsTransport["open"]>[2];
 export type AppOsHostStream = Awaited<ReturnType<AppOsTransport["open"]>>;
+
+/** A refused `open`, with the installation that a later approval must name. */
+export class AppOsOpenError extends AppOsError {
+  constructor(readonly body: AppOsErrorBody) { super(body.code, body.scope); }
+}
+
+/** A JSON copy of an app's payload within the published limit. */
+export function boundedAppOsInput(value: unknown, maxBytes: number): unknown {
+  const text = JSON.stringify(value);
+  if (text === undefined) throw new AppOsError("invalid_request");
+  if (appOsUtf8Bytes(text) > maxBytes) throw new AppOsError("too_large");
+  return JSON.parse(text) as unknown;
+}
 
 interface Stream {
   id: string;
@@ -43,10 +56,8 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
   function transmit(socket: WebSocket, frame: AppOsClientFrame): void {
     const parsed = AppOsClientFrameSchema.safeParse(frame);
     if (!parsed.success) throw new AppOsError("invalid_request");
-    const text = JSON.stringify(parsed.data);
-    if (appOsUtf8Bytes(text) > MAX_APP_OS_CLIENT_FRAME_BYTES) throw new AppOsError("too_large");
     if (socket.readyState !== WebSocket.OPEN) throw new AppOsError("unavailable");
-    socket.send(text);
+    socket.send(JSON.stringify(parsed.data));
   }
   function tellClosed(socket: WebSocket, id: string): void {
     if (socket.readyState === WebSocket.OPEN) transmit(socket, { type: "close", id });
@@ -113,7 +124,7 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
       }
       case "closed": finish(stream, frame.reason); break;
       case "error":
-        finish(stream, frame.error.code === "denied" ? "denied" : "unavailable", new AppOsError(frame.error.code, frame.error.scope));
+        finish(stream, frame.error.code === "denied" ? "denied" : "unavailable", new AppOsOpenError(frame.error));
         break;
     }
     return frame.type;
@@ -128,7 +139,7 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
           finish(stream, "overflow");
           return;
         }
-        transmit(socket, { type: "data", id: stream.id, frame });
+        transmit(socket, { type: "data", id: stream.id, frame: boundedAppOsInput(frame, MAX_APP_OS_SEND_BYTES) });
       },
       close() {
         if (!streams.has(stream.id)) return;
@@ -190,10 +201,11 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
       const definition = isAppOsOperationName(operation) ? APP_OS_OPERATIONS[operation] : null;
       if (definition?.kind !== "subscribe") throw new AppOsError(definition ? "invalid_request" : "not_found");
       if (streams.size >= APP_OS_STREAMS_PER_DOCUMENT) throw new AppOsError("busy");
+      const payload = boundedAppOsInput(input ?? {}, MAX_APP_OS_SEND_BYTES);
       const id = `s${++nextId}`;
       return new Promise((resolve, reject) => {
         const stream: Stream = {
-          id, handlers, event: definition.event, assembler: createAppOsChunkAssembler(), opening: { resolve, reject },
+          id, handlers, event: definition.event, assembler: createAppOsChunkAssembler(id), opening: { resolve, reject },
           timer: setTimeout(() => {
             if (live) tellClosed(live, id);
             finish(stream, "unavailable");
@@ -202,7 +214,7 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
         streams.set(id, stream);
         const attempt = connection ??= connect();
         attempt.then((socket) => {
-          if (streams.has(id)) transmit(socket, { type: "open", id, operation, input });
+          if (streams.has(id)) transmit(socket, { type: "open", id, operation, input: payload });
         }).catch((error: unknown) => {
           // The next subscription connects again.
           if (connection === attempt && live === null) connection = null;

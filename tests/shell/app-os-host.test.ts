@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, appOsFailure, type AppOsChunk,
+  APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
+  MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk,
 } from "@matrix-os/contracts/app-os";
 import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/src/app-os/approval-queue";
+import { createAppGrantsClient } from "../../packages/ui/src/app-os/client";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
 import { createAppOsHost } from "../../shell/src/lib/app-os-host";
@@ -38,13 +40,12 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
       const answer = answers.shift();
       return answer === undefined ? new Promise(() => undefined) : Promise.resolve(answer);
     },
-    grant: async (request) => {
-      const response = await fetch(`${GATEWAY}/api/app-grants`, { method: "POST", body: JSON.stringify(request), redirect: "error", signal: AbortSignal.timeout(1000) });
-      if (!response.ok) throw new Error("refused");
-    },
+    grant: createAppGrantsClient({
+      request: async (method, path, body) => (await fetch(`${GATEWAY}${path}`, { method, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(1000) })).json(),
+    }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", documentId, gatewayUrl: GATEWAY, approvals, appName: async () => "My Terminal", getWsToken });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, approvals, appName: async () => "My Terminal", getWsToken });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -69,8 +70,8 @@ describe("calls", () => {
 
   it("does not loop when the gateway still wants approval after a grant", async () => {
     answers = [true, true];
-    gateway.onCall = () => appOsFailure("approval_required", "agents.run");
-    expect(await host().call("kernel.submit", { context: "go" })).toEqual(appOsFailure("approval_required", "agents.run"));
+    gateway.onCall = () => appOsFailure("approval_required", "agents.run", gateway.installation);
+    expect(await host().call("kernel.submit", { context: "go" })).toEqual(appOsFailure("approval_required", "agents.run", gateway.installation));
     expect(prompts).toHaveLength(1);
     expect(gateway.operations()).toHaveLength(2);
   });
@@ -80,6 +81,30 @@ describe("calls", () => {
     expect(await host().call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
     expect(gateway.operations()).toHaveLength(1);
     expect(gateway.held.size).toBe(0);
+  });
+
+  it("gives the installation back with the grant exactly as received", async () => {
+    answers = [true];
+    gateway.installation = "0123456789abcdef".repeat(4);
+    expect(await host().call("permissions.request", { scope: "apps.write" })).toEqual({ ok: true, result: { granted: true } });
+    expect(gateway.paths("/api/app-grants").map(({ body }) => body)).toEqual([{ app: "term", scope: "apps.write", installation: gateway.installation }]);
+  });
+
+  it("reports denied and stores nothing when the app was replaced while the owner decided", async () => {
+    answers = [true, true];
+    gateway.onGrant = async () => { gateway.installation = "c".repeat(64); };
+    const app = host();
+    expect(await app.call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
+    expect(await code(app.open("terminal.tab.attach", attach, recorder()))).toBe("resolved");
+    expect([...gateway.held]).toEqual(["terminal.control"]);
+    expect(gateway.operations()).toHaveLength(1);
+  });
+
+  it("takes input up to the published limit and refuses more without sending it", async () => {
+    const fits = (bytes: number) => ({ x: "x".repeat(bytes - JSON.stringify({ x: "" }).length) });
+    expect(await host().call("terminal.nope", fits(MAX_APP_OS_CALL_INPUT_BYTES))).toEqual(appOsFailure("not_found"));
+    expect(await host().call("terminal.nope", fits(MAX_APP_OS_CALL_INPUT_BYTES + 1))).toEqual(appOsFailure("too_large"));
+    expect(gateway.operations()).toHaveLength(1);
   });
 
   it("never prompts for another refusal, and replaces server text with the fixed message", async () => {
@@ -141,6 +166,14 @@ describe("streams", () => {
     expect(socket!.open).toHaveLength(1);
   });
 
+  it("does not loop when a reopened stream is refused again", async () => {
+    answers = [true, true];
+    gateway.keepGrants = false;
+    expect(await code(host().open("terminal.tab.attach", attach, recorder()))).toBe("approval_required");
+    expect(prompts).toHaveLength(1);
+    expect(gateway.sockets[0]!.frames.filter((frame) => frame.type === "open")).toHaveLength(2);
+  });
+
   it("asks for approval on a refused open and opens once more on the same socket", async () => {
     answers = [true];
     await host().open("terminal.tab.attach", attach, recorder());
@@ -177,6 +210,7 @@ describe("streams", () => {
     ["an event the operation does not allow", (id) => ({ type: "event", id, event: { type: "output", seq: -1, data: 4 } })],
     ["an unknown frame type", (id) => ({ type: "boom", id })],
     ["a chunk out of order", (id) => ({ type: "chunk", id, seq: 1, index: 1, total: 3, data: "x" })],
+    ["a chunk whose seq does not rise", (id) => [0, 1].map(() => ({ type: "chunk", id, seq: 0, index: 0, total: 1, data: '{"type":"missed","seq":1}' }))],
     ["a chunk that is not JSON", (id) => ({ type: "chunk", id, seq: 1, index: 0, total: 1, data: "{" })],
   ])("closes only the stream that got %s", async (_name, frame) => {
     const app = host();
@@ -185,7 +219,7 @@ describe("streams", () => {
     await app.open("terminal.events", {}, good);
     const [socket] = gateway.sockets;
     const [badId, goodId] = socket!.open;
-    socket!.raw(JSON.stringify(frame(badId!)));
+    for (const raw of [frame(badId!)].flat()) socket!.raw(JSON.stringify(raw));
     await flush();
     expect(bad.closed).toEqual(["unavailable"]);
     expect(socket!.open).toEqual([goodId]);
@@ -246,7 +280,10 @@ describe("streams", () => {
     const app = host();
     const tab = recorder();
     const stream = await app.open("terminal.tab.attach", attach, tab);
-    expect(() => stream.send({ type: "input", data: "x".repeat(64 * 1024) })).toThrow("Too much data");
+    const fits = (bytes: number) => ({ type: "input", data: "x".repeat(bytes - JSON.stringify({ type: "input", data: "" }).length) });
+    expect(() => stream.send(fits(MAX_APP_OS_SEND_BYTES + 1))).toThrow("Too much data");
+    stream.send(fits(MAX_APP_OS_SEND_BYTES));
+    expect(gateway.sockets[0]!.frames.at(-1)!.type).toBe("data");
     for (let index = 1; index < APP_OS_STREAMS_PER_DOCUMENT; index++) await app.open("terminal.events", {}, recorder());
     expect(await code(app.open("terminal.events", {}, recorder()))).toBe("busy");
     stream.close();

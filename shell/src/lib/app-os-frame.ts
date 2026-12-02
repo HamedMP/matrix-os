@@ -1,5 +1,5 @@
 import { AppGenerateContextSchema } from "@matrix-os/contracts";
-import { APP_OS_OPERATIONS, AppOsError, appOsFailure } from "@matrix-os/contracts/app-os";
+import { APP_OS_ERROR_MESSAGES, APP_OS_OPERATIONS, AppOsError, appOsFailure, type AppOsCallReply, type AppOsErrorCode, type AppOsScope } from "@matrix-os/contracts/app-os";
 import { z } from "zod/v4";
 import type { AppOsHost, AppOsHostOptions } from "./app-os-host";
 
@@ -19,6 +19,14 @@ const StreamMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("close") }),
 ]);
 
+/** What an app may see of an error. The installation stays with the host. */
+export function appFacingAppOsError(error: { code: AppOsErrorCode; scope?: AppOsScope }) {
+  return { code: error.code, message: APP_OS_ERROR_MESSAGES[error.code], ...(error.scope ? { scope: error.scope } : {}) };
+}
+function appFacingReply(reply: AppOsCallReply) {
+  return reply.ok ? { ok: true, result: reply.result } : { ok: false, error: appFacingAppOsError(reply.error) };
+}
+
 interface AppDocument { app: string; id: string; host: AppOsHost; pending: number; disposed: boolean }
 
 /**
@@ -26,7 +34,11 @@ interface AppDocument { app: string; id: string; host: AppOsHost; pending: numbe
  * viewer. It names the app itself and serves one loaded document at a time:
  * another document, or another app, ends everything the previous one started.
  */
-export function createAppOsFrameBridge({ createHost }: { createHost(options: Pick<AppOsHostOptions, "app" | "documentId">): AppOsHost }) {
+export function createAppOsFrameBridge({ createHost, forgetViewer }: {
+  createHost(options: Pick<AppOsHostOptions, "app" | "viewerId" | "documentId">): AppOsHost;
+  forgetViewer(id: string): void;
+}) {
+  const viewerId = crypto.randomUUID();
   let key: { app: string; value: string } | null = null;
   let current: AppDocument | null = null;
 
@@ -47,7 +59,7 @@ export function createAppOsFrameBridge({ createHost }: { createHost(options: Pic
     if (!id.success || data.app !== app || data.documentKey !== documentKey(app)) return null;
     if (current?.id !== id.data || current.app !== app) {
       dispose();
-      current = { app, id: id.data, host: createHost({ app, documentId: crypto.randomUUID() }), pending: 0, disposed: false };
+      current = { app, id: id.data, host: createHost({ app, viewerId, documentId: crypto.randomUUID() }), pending: 0, disposed: false };
     }
     return current;
   }
@@ -59,7 +71,7 @@ export function createAppOsFrameBridge({ createHost }: { createHost(options: Pic
     try {
       if (request.success) {
         reply = request.data.kind === "describe" ? await document.host.describe()
-          : await document.host.call(request.data.operation, request.data.input);
+          : appFacingReply(await document.host.call(request.data.operation, request.data.input));
       }
     } catch (error: unknown) {
       console.warn("[app-os] request unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -88,8 +100,7 @@ export function createAppOsFrameBridge({ createHost }: { createHost(options: Pic
       };
       port.postMessage({ type: "opened" });
     } catch (error: unknown) {
-      const { code, scope } = error instanceof AppOsError ? error : new AppOsError("unavailable");
-      end({ type: "error", error: appOsFailure(code, scope).error });
+      end({ type: "error", error: appFacingAppOsError(error instanceof AppOsError ? error : new AppOsError("unavailable")) });
     }
   }
 
@@ -101,7 +112,13 @@ export function createAppOsFrameBridge({ createHost }: { createHost(options: Pic
 
   return {
     documentKey,
+    /** The document went away. What the owner refused this viewer stays refused. */
     dispose,
+    /** The viewer closed or shows another app, so a later document may ask again. */
+    close(): void {
+      dispose();
+      forgetViewer(viewerId);
+    },
     /** True when the message is finished with here. A task message that may go on returns false. */
     handleMessage(event: MessageEvent, { app, source }: { app: string; source: MessageEventSource | null | undefined }): boolean {
       const data: unknown = event.data;

@@ -2,9 +2,10 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_OS_SCOPES, AppOsGrantListSchema, AppOsGrantRequestSchema, type AppOsGrantList, type AppOsGrantRequest } from "@matrix-os/contracts/app-os";
+import { APP_OS_SCOPES, AppOsError, AppOsGrantListSchema, AppOsGrantRequestSchema, appOsFailure, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  AppPermissionPrompt, AppPermissionsPanel, appPermissionCopy, createAppGrantsClient, createApprovalQueue, type AppPermissionAsk,
+  AppPermissionPrompt, AppPermissionsPanel, appPermissionCopy, createAppGrantsClient, createApprovalQueue,
+  type AppPermissionAsk, type ApprovalQueue, type ApprovalRequest,
 } from "../../packages/ui/src/app-os/index";
 
 beforeAll(() => {
@@ -28,22 +29,28 @@ function setup(grantImpl: (request: AppOsGrantRequest) => Promise<void> = async 
   return { prompts, grants, queue };
 }
 
+const A = "a".repeat(64);
+const B = "b".repeat(64);
+/** One window whose documents share a viewer, unless the test names another. */
+const ask = (queue: ApprovalQueue, documentId: string, scope: AppOsScope, other: Partial<ApprovalRequest> = {}) =>
+  queue.request({ viewerId: `viewer-of-${documentId}`, documentId, app: "term", name: "Term", scope, installation: A, ...other });
+
 // Owner outcome: one clear question per app and power, whose answer reaches only who asked.
 describe("approval queue", () => {
   it("shows one prompt when two windows ask for one scope, and both continue", async () => {
     const { prompts, grants, queue } = setup();
-    const both = Promise.all([queue.request("window-1", "term", "Term", "terminal.control"), queue.request("window-2", "term", "Term", "terminal.control")]);
+    const both = Promise.all([ask(queue, "window-1", "terminal.control"), ask(queue, "window-2", "terminal.control")]);
     await flush();
     expect(prompts.map(({ app, scope }) => ({ app, scope }))).toEqual([{ app: "term", scope: "terminal.control" }]);
     prompts[0]!.answer(true);
     expect(await both).toEqual(["granted", "granted"]);
-    expect(grants).toEqual([{ app: "term", scope: "terminal.control" }]);
+    expect(grants).toEqual([{ app: "term", scope: "terminal.control", installation: A }]);
   });
 
   it("shows different scopes one after another", async () => {
     const { prompts, queue } = setup();
-    const first = queue.request("d", "term", "Term", "terminal.observe");
-    const second = queue.request("d", "term", "Term", "agents.run");
+    const first = ask(queue, "d", "terminal.observe");
+    const second = ask(queue, "d", "agents.run");
     await flush();
     expect(prompts).toHaveLength(1);
     prompts[0]!.answer(false);
@@ -56,27 +63,27 @@ describe("approval queue", () => {
 
   it("does not ask for a waiting scope that the approval already includes", async () => {
     const { prompts, grants, queue } = setup();
-    const control = queue.request("d", "term", "Term", "terminal.control");
-    const observe = queue.request("d", "term", "Term", "terminal.observe");
-    const other = queue.request("o", "other", "Other", "terminal.observe");
+    const control = ask(queue, "d", "terminal.control");
+    const observe = ask(queue, "d", "terminal.observe");
+    const other = ask(queue, "o", "terminal.observe", { app: "other", name: "Other" });
     await flush();
     prompts[0]!.answer(true);
     expect(await Promise.all([control, observe])).toEqual(["granted", "granted"]);
     await flush();
     expect(prompts.map((prompt) => prompt.app)).toEqual(["term", "other"]);
-    expect(grants).toEqual([{ app: "term", scope: "terminal.control" }]);
+    expect(grants).toEqual([{ app: "term", scope: "terminal.control", installation: A }]);
     prompts[1]!.answer(false);
     expect(await other).toBe("denied");
   });
 
   it("grants nothing when the document went away before a late Allow, and a new document is asked again", async () => {
     const { prompts, grants, queue } = setup();
-    const old = queue.request("before-reload", "term", "Term", "terminal.control");
+    const old = ask(queue, "before-reload", "terminal.control");
     await flush();
     queue.disposeDocument("before-reload");
     expect(await old).toBe("denied");
     expect(prompts[0]!.signal.aborted).toBe(true);
-    const fresh = queue.request("after-reload", "term", "Term", "terminal.control");
+    const fresh = ask(queue, "after-reload", "terminal.control");
     prompts[0]!.answer(true);
     await flush();
     expect(grants).toEqual([]);
@@ -87,8 +94,8 @@ describe("approval queue", () => {
 
   it("keeps the prompt for the other window when one of two closes", async () => {
     const { prompts, grants, queue } = setup();
-    const closed = queue.request("one", "term", "Term", "agents.run");
-    const open = queue.request("two", "term", "Term", "agents.run");
+    const closed = ask(queue, "one", "agents.run");
+    const open = ask(queue, "two", "agents.run");
     await flush();
     queue.disposeDocument("one");
     expect(await closed).toBe("denied");
@@ -98,24 +105,74 @@ describe("approval queue", () => {
     expect(grants).toHaveLength(1);
   });
 
-  it("remembers a denial until the app is reopened", async () => {
+  it("remembers a denial across reloads of the window, until it closes", async () => {
     const { prompts, queue } = setup();
-    const first = queue.request("d", "term", "Term", "agents.run");
+    const window = { viewerId: "window" };
+    const first = ask(queue, "d1", "agents.run", window);
     await flush();
     prompts[0]!.answer(false);
     await first;
-    expect(await queue.request("d", "term", "Term", "agents.run")).toBe("denied");
+    expect(await ask(queue, "d1", "agents.run", window)).toBe("denied");
+    queue.disposeDocument("d1");
+    expect(await ask(queue, "d2", "agents.run", window)).toBe("denied");
     expect(prompts).toHaveLength(1);
-    queue.disposeDocument("d");
-    void queue.request("reopened", "term", "Term", "agents.run");
+    queue.forgetViewer("window");
+    const reopened = ask(queue, "d3", "agents.run", window);
     await flush();
     expect(prompts).toHaveLength(2);
+    prompts[1]!.answer(false);
+    expect(await reopened).toBe("denied");
+  });
+
+  it("remembers a denial for its own app and window only", async () => {
+    const { prompts, queue } = setup();
+    const first = ask(queue, "d", "agents.run", { viewerId: "v" });
+    await flush();
+    prompts[0]!.answer(false);
+    await first;
+    const others = [ask(queue, "d", "agents.run", { viewerId: "v", app: "other" }), ask(queue, "e", "agents.run", { viewerId: "w" })];
+    await flush();
+    prompts[1]!.answer(true);
+    await flush();
+    prompts[2]!.answer(true);
+    expect(await Promise.all(others)).toEqual(["granted", "granted"]);
+  });
+
+  it("never shares an answer between two installations of one app", async () => {
+    const { prompts, grants, queue } = setup();
+    const viewer = { viewerId: "v" };
+    const old = ask(queue, "d", "terminal.control", { ...viewer, installation: A });
+    const replaced = ask(queue, "d", "terminal.control", { ...viewer, installation: B });
+    const observe = ask(queue, "d", "terminal.observe", { ...viewer, installation: B });
+    await flush();
+    prompts[0]!.answer(true);
+    expect(await old).toBe("granted");
+    expect(grants).toEqual([{ app: "term", scope: "terminal.control", installation: A }]);
+    await flush();
+    prompts[1]!.answer(false);
+    expect(await replaced).toBe("denied");
+    await flush();
+    prompts[2]!.answer(false);
+    expect(await observe).toBe("denied");
+    const again = ask(queue, "d", "terminal.control", { ...viewer, installation: A });
+    await flush();
+    expect(prompts).toHaveLength(4);
+    queue.disposeDocument("d");
+    expect(await again).toBe("denied");
+  });
+
+  it("answers denied when the app was replaced while the prompt was open", async () => {
+    const { prompts, queue } = setup(async () => { throw new AppOsError("conflict"); });
+    const request = ask(queue, "d", "agents.run");
+    await flush();
+    prompts[0]!.answer(true);
+    expect(await request).toBe("denied");
   });
 
   it("denies an unanswered prompt after the timeout and ignores a later Allow", async () => {
     vi.useFakeTimers();
     const { prompts, grants, queue } = setup();
-    const request = queue.request("d", "term", "Term", "agents.run");
+    const request = ask(queue, "d", "agents.run");
     await vi.advanceTimersByTimeAsync(TIMEOUT - 1);
     expect(prompts[0]!.signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -129,12 +186,12 @@ describe("approval queue", () => {
   it("reports a grant that could not be saved instead of continuing, and can ask again", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { prompts, queue } = setup(async () => { throw new Error("offline"); });
-    const request = queue.request("d", "term", "Term", "agents.run");
+    const request = ask(queue, "d", "agents.run");
     const refused = expect(request).rejects.toThrow("Approval unavailable");
     await flush();
     prompts[0]!.answer(true);
     await refused;
-    const again = queue.request("d", "term", "Term", "agents.run");
+    const again = ask(queue, "d", "agents.run");
     await flush();
     expect(prompts).toHaveLength(2);
     queue.disposeDocument("d");
@@ -143,7 +200,7 @@ describe("approval queue", () => {
 
   it("never prompts for an ordinary scope", async () => {
     const { prompts, queue } = setup();
-    expect(await queue.request("d", "term", "Term", "terminal.list")).toBe("denied");
+    expect(await ask(queue, "d", "terminal.list")).toBe("denied");
     expect(prompts).toHaveLength(0);
   });
 });
@@ -203,7 +260,7 @@ describe("AppPermissionsPanel", () => {
     const requests: [string, string, unknown][] = [];
     const client = createAppGrantsClient({ request: (method, path, body) => {
       requests.push([method, path, body]);
-      return method === "GET" ? Promise.resolve(list) : new Promise((resolve) => { confirm = () => resolve(null); });
+      return method === "GET" ? Promise.resolve({ ok: true, result: list }) : new Promise((resolve) => { confirm = () => resolve({ ok: true, result: null }); });
     } });
     render(<AppPermissionsPanel client={client} />);
     expect(screen.getByRole("status").textContent).toMatch(/Loading/);
@@ -217,9 +274,13 @@ describe("AppPermissionsPanel", () => {
     expect(screen.getByRole("button", { name: "Revoke Start agent tasks for Term" })).toBeTruthy();
   });
 
-  it("keeps the row and shows generic text when revoking fails", async () => {
+  it.each<[string, () => unknown]>([
+    ["the request fails", () => { throw new Error("/home/secret"); }],
+    ["the gateway refuses", () => ({ ok: false, error: { code: "unavailable", message: "/home/secret" } })],
+  ])("keeps the row and shows generic text when %s", async (_name, revoke) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    render(<AppPermissionsPanel client={{ list: async () => list, revoke: async () => { throw new Error("/home/secret"); } }} />);
+    const client = createAppGrantsClient({ request: async (method) => method === "GET" ? { ok: true, result: list } : revoke() });
+    render(<AppPermissionsPanel client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Revoke Control your terminals for Term" }));
     expect((await screen.findByText(/could not be revoked/)).textContent).not.toContain("secret");
     expect(screen.getByRole("button", { name: "Revoke Control your terminals for Term" })).toBeTruthy();
@@ -232,9 +293,10 @@ describe("AppPermissionsPanel", () => {
 
   it("offers a retry when loading fails, and never shows an empty list for a failure", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const replies: unknown[] = [{ apps: [{ app: "x" }] }, list];
+    const replies: unknown[] = [{ ok: true, result: { apps: [{ app: "x" }] } }, appOsFailure("unavailable"), { ok: true, result: list }];
     const client = createAppGrantsClient({ request: async () => replies.shift() });
     render(<AppPermissionsPanel client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Term")).toBeTruthy();
     expect(screen.queryByText("No apps have permissions yet")).toBeNull();
