@@ -310,7 +310,7 @@ export function BillingCheckoutPanel({
         </p>
       )}
       {checkoutError && (
-        <p className="mt-2 text-center text-xs text-red-300" role="alert">{checkoutError}</p>
+        <p className="mt-2 text-center text-xs text-[#E6B5A8]" role="alert">{checkoutError}</p>
       )}
     </aside>
   );

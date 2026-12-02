@@ -158,7 +158,7 @@ export function WebDesktopHeader({
                   <button
                     type="button"
                     aria-label={`Close ${windowRecord.title} preview`}
-                    className="absolute right-2 top-2 flex size-6 items-center justify-center rounded-md bg-card/90 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
+                    className="absolute right-2 top-2 flex size-6 items-center justify-center rounded-md bg-card/90 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
                     onClick={(event) => {
                       event.stopPropagation();
                       onCloseWindow(windowRecord.id);

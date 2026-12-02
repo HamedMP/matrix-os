@@ -105,7 +105,7 @@ function PreviewWindowForAuthority({ authority }: { authority: string }) {
               onKeyDown={handleTabKeyDown}
             >
               {dirtyEditors.has(tab.id) && (
-                <span className="size-1.5 rounded-full bg-amber-400 shrink-0" />
+                <span className="size-1.5 rounded-full bg-warning shrink-0" />
               )}
               <span className="truncate max-w-32">{tab.name}</span>
               <button

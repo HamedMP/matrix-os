@@ -43,7 +43,7 @@ const CHANNEL_DEFS = [
   {
     id: "whatsapp",
     name: "WhatsApp",
-    icon: <SmartphoneIcon className="size-5 text-green-500" />,
+    icon: <SmartphoneIcon className="size-5 text-success" />,
     fields: [
       { key: "authDir", label: "Auth Directory", placeholder: "system/whatsapp-auth" },
     ],

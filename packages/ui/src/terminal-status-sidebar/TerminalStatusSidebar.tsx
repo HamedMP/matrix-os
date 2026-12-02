@@ -45,13 +45,13 @@ const SECONDARY = "var(--text-secondary, var(--muted-foreground, #737373))";
 const HOVER_BG = "rgba(127,127,127,0.14)";
 const SELECTED_BG = "var(--terminal-drawer-card-selected-bg, var(--bg-hover, rgba(127,127,127,0.18)))";
 const LINE = "var(--border-default, #d4d4d4)";
-const AMBER = "#d97706";
+const AMBER = "var(--matrix-attention)";
 // Each row's time and status sit in fixed columns, so they line up and never move with the name's length.
 const TIME_COLUMN = "w-8";
 const MARK_COLUMN = "w-4";
 const INDENT_PX = 14;
 
-const COUNT_COLOR: Partial<Record<string, string>> = { "needs-you": AMBER, working: AMBER, done: "#059669" };
+const COUNT_COLOR: Partial<Record<string, string>> = { "needs-you": "var(--matrix-warning-text)", working: "var(--matrix-warning-text)", done: "var(--matrix-success-text)" };
 
 /** The terminal's status mark, in a fixed column: spinner, an amber dot for "needs you", a filled dot, or a ring. */
 function StatusMark({ status }: { status?: TerminalAgentWord }) {
@@ -61,10 +61,10 @@ function StatusMark({ status }: { status?: TerminalAgentWord }) {
   }
   if (status === "blocked" || status === "error") {
     return <span className={box}><span role="img" aria-label={status === "error" ? "Error" : "Needs you"} className="size-2 rounded-full"
-      style={{ background: status === "error" ? "#dc2626" : AMBER }} /></span>;
+      style={{ background: status === "error" ? "var(--matrix-destructive)" : AMBER }} /></span>;
   }
   if (status === "done") {
-    return <span className={box}><span aria-label="Done" role="img" className="size-2 rounded-full" style={{ background: "#10b981" }} /></span>;
+    return <span className={box}><span aria-label="Done" role="img" className="size-2 rounded-full" style={{ background: "var(--matrix-success)" }} /></span>;
   }
   return <span className={box}><span aria-label="Idle" role="img" className="size-2 rounded-full"
     style={{ boxShadow: `inset 0 0 0 1.5px ${SECONDARY}`, opacity: 0.6 }} /></span>;

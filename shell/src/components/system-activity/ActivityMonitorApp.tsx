@@ -37,7 +37,7 @@ export function ActivityMonitorApp() {
       <div className="mx-auto grid min-h-full w-full max-w-[1180px] content-start gap-4 p-4 sm:p-5">
         <header className="grid gap-3 border-b border-black/10 pb-4 dark:border-white/10 md:grid-cols-[1fr_auto] md:items-end">
           <div className="min-w-0">
-            <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-emerald-700 dark:text-emerald-300">
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-success">
               <Activity className="size-3.5" />
               <span>System Activity</span>
             </div>
@@ -63,7 +63,7 @@ export function ActivityMonitorApp() {
         </header>
 
         {error && (
-          <div className="rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-400/30 dark:bg-amber-950/40 dark:text-amber-100">
+          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
             {error}
           </div>
         )}
@@ -91,8 +91,8 @@ export function ActivityMonitorApp() {
                   />
                   {cleanupMessage && (
                     <p className={`mt-3 rounded-md px-3 py-2 text-sm ${cleanupStatus === "error"
-                      ? "bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-100"
-                      : "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"}`}>
+                      ? "bg-destructive/10 text-destructive"
+                      : "bg-success/10 text-success"}`}>
                       {cleanupMessage}
                     </p>
                   )}
@@ -134,8 +134,8 @@ function ResourceStrip({ snapshot }: { snapshot: ActivitySnapshot }) {
 function Metric(props: { icon: ReactNode; label: string; value: string; detail: string; tone: "blue" | "emerald" | "amber" | "violet"; percent: number }) {
   const tone = {
     blue: "bg-sky-500",
-    emerald: "bg-emerald-500",
-    amber: "bg-amber-500",
+    emerald: "bg-success",
+    amber: "bg-warning",
     violet: "bg-violet-500",
   }[props.tone];
   return (
@@ -238,10 +238,10 @@ function StatusPill({ status }: { status: string }) {
   return (
     <span className={`inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium ${
       healthy
-        ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-950/40 dark:text-emerald-100"
-        : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-400/30 dark:bg-amber-950/40 dark:text-amber-100"
+        ? "border-success/30 bg-success/10 text-success"
+        : "border-warning/30 bg-warning/10 text-warning"
     }`}>
-      <span className={`size-2 rounded-full ${healthy ? "bg-emerald-500" : "bg-amber-500"}`} />
+      <span className={`size-2 rounded-full ${healthy ? "bg-success" : "bg-warning"}`} />
       {status}
     </span>
   );
@@ -252,10 +252,10 @@ function StateDot({ state }: { state: string }) {
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${
       running
-        ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-400/15 dark:text-emerald-100"
-        : "bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-100"
+        ? "bg-success/10 text-success"
+        : "bg-warning/10 text-warning"
     }`}>
-      <span className={`size-1.5 rounded-full ${running ? "bg-emerald-500" : "bg-amber-500"}`} />
+      <span className={`size-1.5 rounded-full ${running ? "bg-success" : "bg-warning"}`} />
       {state}
     </span>
   );

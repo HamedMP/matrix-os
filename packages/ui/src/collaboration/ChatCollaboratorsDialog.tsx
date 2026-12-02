@@ -113,7 +113,7 @@ export function ChatCollaboratorsDialog({ api, scope, members, onRefresh, onClos
   if (scope.kind === "project") {
     return <Dialog open onClose={onClose} aria-label="Project access"
       className="ph-no-capture flex max-h-[85vh] w-[min(92vw,640px)] flex-col gap-5 overflow-y-auto rounded-2xl border p-6"
-      style={{ background: "var(--bg-surface, var(--matrix-card, #FCFCF8))", color: "var(--text-primary, var(--matrix-card-fg, #32352E))",
+      style={{ background: "var(--bg-surface, var(--matrix-card, #FCFCF8))", color: "var(--text-primary, var(--matrix-card-fg, #242323))",
         borderColor: "var(--border-default, var(--matrix-border, #D8D6C7))" }}>
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -132,7 +132,7 @@ export function ChatCollaboratorsDialog({ api, scope, members, onRefresh, onClos
   const dialogLabel = allowNewGrants ? "Invite collaborators" : "Manage legacy live access";
   return <Dialog open onClose={onClose} aria-label={dialogLabel}
     className="ph-no-capture flex max-h-[85vh] w-[min(92vw,640px)] flex-col gap-5 overflow-y-auto rounded-2xl border p-6"
-    style={{ background: "var(--bg-surface, var(--matrix-card, #FCFCF8))", color: "var(--text-primary, var(--matrix-card-fg, #32352E))",
+    style={{ background: "var(--bg-surface, var(--matrix-card, #FCFCF8))", color: "var(--text-primary, var(--matrix-card-fg, #242323))",
       borderColor: "var(--border-default, var(--matrix-border, #D8D6C7))" }}>
     <div className="flex items-start justify-between gap-4">
       <div>

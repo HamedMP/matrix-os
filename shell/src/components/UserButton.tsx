@@ -120,7 +120,7 @@ function SelfHostedUserButton({
     >
       <span
         className={cn(
-          "grid shrink-0 place-items-center rounded-full bg-emerald-600/12 text-emerald-700 dark:text-emerald-300",
+          "grid shrink-0 place-items-center rounded-full bg-success/12 text-success",
           isMenubar ? "size-7" : "size-10",
         )}
       >

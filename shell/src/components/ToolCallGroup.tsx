@@ -47,7 +47,7 @@ function ToolStatus({ tool }: { tool: ChatMessage }) {
   if (state === "running") return <LoaderCircleIcon aria-label="Running" className="size-4 shrink-0 animate-spin" />;
   if (state === "failed") return <XIcon aria-label="Failed" className="size-4 shrink-0 text-destructive" />;
   if (state === "stopped" || state === "partial") return <MinusIcon aria-label={state === "stopped" ? "Cancelled" : "Partial"} className="size-4 shrink-0" />;
-  return <CheckCircleIcon aria-label="Completed" className="size-4 shrink-0 text-green-600" />;
+  return <CheckCircleIcon aria-label="Completed" className="size-4 shrink-0 text-success" />;
 }
 
 export function ToolCallGroup({ tools }: ToolCallGroupProps) {

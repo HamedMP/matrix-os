@@ -111,7 +111,7 @@ export function BillingPortalButton({
             : "Billing management is not available for this account yet. Contact the Matrix team if you have paid."}
         </p>
       )}
-      {error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     </div>
   );
 }

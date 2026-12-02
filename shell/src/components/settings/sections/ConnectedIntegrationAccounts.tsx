@@ -38,10 +38,10 @@ function ServiceLogo({ name, category, logoUrl }: { name: string; category: stri
 function StatusDot({ status }: { status: string }) {
   const color =
     status === "active"
-      ? "bg-green-500"
+      ? "bg-success"
       : status === "expired"
         ? "bg-yellow-500"
-        : "bg-red-500";
+        : "bg-destructive";
   return <span className={`inline-block size-2 rounded-full ${color}`} />;
 }
 
@@ -208,7 +208,7 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
                                 type="button"
                                 onClick={() => handleDisconnect(conn.id)}
                                 disabled={disconnecting === conn.id}
-                                className="rounded-md bg-red-500/15 border border-red-500/40 px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/25 transition-colors disabled:opacity-50"
+                                className="rounded-md bg-destructive/15 border border-destructive/40 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/25 transition-colors disabled:opacity-50"
                               >
                                 {disconnecting === conn.id ? "Removing..." : "Confirm"}
                               </button>
@@ -224,7 +224,7 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
                             <button
                               type="button"
                               onClick={() => setConfirmDisconnect(conn.id)}
-                              className="rounded-md border border-border/60 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-red-400 hover:border-red-500/40 transition-colors"
+                              className="rounded-md border border-border/60 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors"
                             >
                               Disconnect
                             </button>

@@ -184,7 +184,7 @@ export function SpeechInput({
       variant="ghost"
       className={cn(
         "size-10 md:size-8 relative",
-        state === "listening" ? "text-red-500" : "text-muted-foreground",
+        state === "listening" ? "text-destructive" : "text-muted-foreground",
         className,
       )}
       disabled={disabled}
@@ -202,7 +202,7 @@ export function SpeechInput({
       ) : state === "listening" ? (
         <>
           <MicOffIcon className="size-5 md:size-4" />
-          <span className="absolute top-1 right-1 size-2 rounded-full bg-red-500 animate-pulse" />
+          <span className="absolute top-1 right-1 size-2 rounded-full bg-destructive animate-pulse" />
         </>
       ) : (
         <MicIcon className="size-5 md:size-4" />

@@ -138,7 +138,7 @@ export function ProjectSharingDialog({
     className="ph-no-capture flex max-h-[88vh] w-[min(94vw,480px)] max-w-[480px] flex-col overflow-hidden rounded-[12px] border p-0"
     style={{
       background: "var(--bg-surface, var(--matrix-card, #fffefc))",
-      color: "var(--text-primary, var(--matrix-card-fg, #32352E))",
+      color: "var(--text-primary, var(--matrix-card-fg, #242323))",
       borderColor: "var(--border-subtle, var(--matrix-border, #ebeae6))",
       borderRadius: "12px",
       padding: 0,

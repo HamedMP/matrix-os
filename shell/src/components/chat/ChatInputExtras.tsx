@@ -7,7 +7,7 @@ export function ChatVoiceButton({ connected, recording, transcribing, onClick }:
   connected: boolean; recording: boolean; transcribing: boolean; onClick(): void;
 }) {
   return <Button type="button" aria-label={recording ? "Stop recording" : "Record voice message"} size="icon" variant="ghost"
-    className={`size-8 rounded-full ${recording ? "text-red-500 animate-pulse" : "text-muted-foreground hover:text-foreground"}`}
+    className={`size-8 rounded-full ${recording ? "text-destructive animate-pulse" : "text-muted-foreground hover:text-foreground"}`}
     disabled={!connected || transcribing} onClick={onClick}>
     {transcribing ? <Loader2Icon className="size-4 animate-spin" /> : recording ? <MicOffIcon className="size-4" /> : <MicIcon className="size-4" />}
   </Button>;
