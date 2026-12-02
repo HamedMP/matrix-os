@@ -400,7 +400,7 @@ describe("a notification about a coding-agent thread", () => {
 
     await waitFor(() => expect(mockOpenTerminal).toHaveBeenCalledWith(mockNavigation, mockRouter, TERMINAL));
     expect(mockFetchThreadTerminalSession).toHaveBeenCalledWith(
-      "clerk-token", "https://app.matrix-os.com/vm/alice", THREAD_ID, expect.any(Number),
+      "clerk-token", "https://app.matrix-os.com/vm/alice", THREAD_ID, expect.any(Number), undefined,
     );
   });
 

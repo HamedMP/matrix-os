@@ -11,8 +11,9 @@ import { CloseIcon } from "@/components/ui/icons";
 import type { GatewayClient } from "@/lib/gateway-client";
 import { getNotificationDeviceId } from "@/lib/notifications/device-id";
 import { applyBackgroundDismiss, applyLiveNotificationBadge } from "@/lib/notifications/native-state";
-import { NotificationPresenceSocket } from "@/lib/notifications/presence-socket";
+import { NotificationPresenceSocket, type NativeNotificationDestination } from "@/lib/notifications/presence-socket";
 import { isNotificationSignOutInProgress, subscribeNotificationSignOut } from "@/lib/notifications/sign-out";
+import { findNotificationTerminal } from "@/lib/notifications/thread-terminal";
 import { openNotificationWebSocket } from "@/lib/notifications/transport";
 import { useVisibleNotificationChat } from "@/lib/notifications/visible-chat";
 import { parseHostedGatewayUrl } from "@/lib/storage";
@@ -21,8 +22,10 @@ import { useNotificationComputer } from "@/lib/use-notification-computer";
 const BANNER_DURATION_MS = 10_000;
 
 type OpenBanner = (
-  target: NotificationView["target"], client: GatewayClient, gatewayUrl: string, isCurrent: () => boolean,
+  destination: NativeNotificationDestination, gatewayUrl: string, isCurrent: () => boolean,
 ) => boolean | Promise<boolean>;
+
+type VisibleBanner = { notification: NotificationView; destination: NativeNotificationDestination };
 
 export function NativeNotificationPresence({ open }: { open: OpenBanner }) {
   const { client, url, nativeOwnerId, key } = useNotificationComputer();
@@ -39,10 +42,10 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
   const view = useVisibleNotificationChat();
   const socketRef = useRef<NotificationPresenceSocket | null>(null);
   const viewRef = useRef<typeof view>(null);
-  const bannerRef = useRef<NotificationView | null>(null);
+  const bannerRef = useRef<VisibleBanner | null>(null);
   const opening = useRef(0);
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [banner, setBanner] = useState<NotificationView | null>(null);
+  const [banner, setBanner] = useState<VisibleBanner | null>(null);
 
   useLayoutEffect(() => {
     const currentView = view?.ownerId === ownerId && view.gatewayUrl === gatewayUrl ? view : null;
@@ -66,12 +69,13 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
     };
     const isCurrent = () => !disposed && !isNotificationSignOutInProgress(ownerId);
     const canUseNative = () => isCurrent() && active;
-    const display = (notification: NotificationView) => {
+    const display = (notification: NotificationView, destination: NativeNotificationDestination) => {
       if (!canUseNative() || bannerRef.current) return false;
       const untilExpiry = notification.expiresAt ? Date.parse(notification.expiresAt) - Date.now() : BANNER_DURATION_MS;
       if (untilExpiry <= 0) return false;
-      bannerRef.current = notification;
-      setBanner(notification);
+      const banner = { notification, destination };
+      bannerRef.current = banner;
+      setBanner(banner);
       expiry.current = setTimeout(clearBanner, Math.min(BANNER_DURATION_MS, untilExpiry));
       return true;
     };
@@ -91,10 +95,19 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
         const socket = new NotificationPresenceSocket({
           deviceId, appVersion: nativeApplicationVersion?.slice(0, 40) ?? "",
           connect: (signal) => openNotificationWebSocket(client, gatewayUrl, signal),
+          findTerminal: (threadId, signal) => {
+            const canRead = () => canUseNative() && !signal.aborted;
+            const token = async () => {
+              if (!canRead()) return null;
+              const credential = await client.getAuthToken();
+              return canRead() ? credential ?? null : null;
+            };
+            return findNotificationTerminal(token, gatewayUrl, threadId, canRead, signal);
+          },
           current: isCurrent, display, clear: reset,
           badge: (count) => { void applyLiveNotificationBadge(count, canUseNative); },
           resolve: (ids) => {
-            if (bannerRef.current && ids.includes(bannerRef.current.id)) clearBanner();
+            if (bannerRef.current && ids.includes(bannerRef.current.notification.id)) clearBanner();
             if (runtime?.handle) {
               void applyBackgroundDismiss({ handle: runtime.handle, runtimeSlot: runtime.runtimeSlot, notificationIds: ids }, canUseNative)
                 .catch((error: unknown) => warnNotification(error));
@@ -123,14 +136,14 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
   }, [client, gatewayUrl, ownerId]);
 
   function dismiss(id: string): void {
-    if (bannerRef.current?.id !== id) return;
+    if (bannerRef.current?.notification.id !== id) return;
     clearTimeout(expiry.current);
     bannerRef.current = null;
     setBanner(null);
   }
 
-  async function press(notification: NotificationView): Promise<void> {
-    if (bannerRef.current?.id !== notification.id || AppState.currentState !== "active"
+  async function press({ notification, destination }: VisibleBanner): Promise<void> {
+    if (bannerRef.current?.notification.id !== notification.id || AppState.currentState !== "active"
         || isNotificationSignOutInProgress(ownerId)) return;
     const socket = socketRef.current;
     if (!socket) return;
@@ -139,7 +152,7 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
       && !isNotificationSignOutInProgress(ownerId);
     dismiss(notification.id);
     try {
-      const opened = await open(notification.target, client, gatewayUrl, isCurrent);
+      const opened = await open(destination, gatewayUrl, isCurrent);
       if (opened && isCurrent()) socket.clicked(notification.id);
     } catch (error: unknown) {
       if (isCurrent()) warnNotification(error);
@@ -147,15 +160,15 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
   }
 
   return banner ? <NotificationBanner
-    key={banner.id}
-    notification={banner}
+    key={banner.notification.id}
+    notification={banner.notification}
     onShown={() => {
       if (bannerRef.current !== banner) return;
-      socketRef.current?.acknowledgeDisplayed(banner.id);
-      AccessibilityInfo.announceForAccessibility([banner.title, banner.body].filter(Boolean).join(". "));
+      socketRef.current?.acknowledgeDisplayed(banner.notification.id);
+      AccessibilityInfo.announceForAccessibility([banner.notification.title, banner.notification.body].filter(Boolean).join(". "));
     }}
     onOpen={() => { void press(banner); }}
-    onDismiss={() => { dismiss(banner.id); }}
+    onDismiss={() => { dismiss(banner.notification.id); }}
   /> : null;
 }
 

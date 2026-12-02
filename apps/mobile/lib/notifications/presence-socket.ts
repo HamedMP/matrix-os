@@ -4,6 +4,8 @@ import {
 } from "@matrix-os/contracts/notifications";
 
 const HANDSHAKE_TIMEOUT_MS = 8_000;
+// Leave time to render the banner before the gateway's five-second ack deadline.
+const THREAD_LOOKUP_TIMEOUT_MS = 2_500;
 const MIN_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
 // The gateway replaces duplicate sockets for the same installation.
@@ -14,12 +16,17 @@ export interface ViewedNotificationChat {
   runActive: boolean;
 }
 
+export type NativeNotificationDestination =
+  | { type: "chat"; chatId: string }
+  | { type: "terminal"; session: string };
+
 interface Options {
   connect(signal: AbortSignal): Promise<WebSocket | null>;
   deviceId: string;
   appVersion: string;
   current(): boolean;
-  display(notification: NotificationView): boolean;
+  findTerminal(threadId: string, signal: AbortSignal): Promise<string | null>;
+  display(notification: NotificationView, destination: NativeNotificationDestination): boolean;
   resolve(ids: readonly string[]): void;
   badge(count: number): void;
   clear(): void;
@@ -33,6 +40,7 @@ type Connection = {
   handshake?: ReturnType<typeof setTimeout>;
   heartbeat?: ReturnType<typeof setInterval>;
   pendingDisplay?: string;
+  threadLookup?: { id: string; abort: () => void };
 };
 
 function parseFrame(data: unknown) {
@@ -176,23 +184,67 @@ export class NotificationPresenceSocket {
     if (frame.type === "badge") this.options.badge(frame.count);
     if (frame.type === "resolve") {
       if (connection.pendingDisplay && frame.ids.includes(connection.pendingDisplay)) connection.pendingDisplay = undefined;
+      if (connection.threadLookup && frame.ids.includes(connection.threadLookup.id)) this.cancelThreadLookup(connection);
       this.options.resolve(frame.ids);
     }
     if (frame.type !== "show") return;
     const { notification } = frame;
-    if (notification.target.type === "chat" && notification.target.chatId === this.viewing?.chatId) {
+    const { target } = notification;
+    if (target.type === "thread") {
+      void this.showThread(connection, notification, target.threadId);
+    } else if (target.chatId === this.viewing?.chatId) {
       this.send(connection, { type: "ack", id: notification.id, outcome: "inline" });
-    } else if (this.options.display(notification)) {
+    } else {
+      this.show(connection, notification, target);
+    }
+  }
+
+  private show(connection: Connection, notification: NotificationView, destination: NativeNotificationDestination | null): void {
+    if (destination && this.options.display(notification, destination)) {
       connection.pendingDisplay = notification.id;
     } else {
       this.send(connection, { type: "ack", id: notification.id, outcome: "unavailable" });
     }
   }
 
+  private async showThread(connection: Connection, notification: NotificationView, threadId: string): Promise<void> {
+    if (connection.threadLookup) {
+      this.show(connection, notification, null);
+      return;
+    }
+    const controller = new AbortController();
+    const isCurrent = () => this.isCurrent(connection) && connection.threadLookup === lookup;
+    const finish = (session: string | null) => {
+      if (!isCurrent()) return;
+      this.cancelThreadLookup(connection);
+      this.show(connection, notification, session ? { type: "terminal", session } : null);
+    };
+    const timeout = setTimeout(() => finish(null), THREAD_LOOKUP_TIMEOUT_MS);
+    const lookup = {
+      id: notification.id,
+      abort: () => { clearTimeout(timeout); controller.abort(); },
+    };
+    connection.threadLookup = lookup;
+    try {
+      finish(await this.options.findTerminal(threadId, controller.signal));
+    } catch (error: unknown) {
+      if (!isCurrent()) return;
+      console.warn("[mobile] Notification terminal unavailable", error instanceof Error ? error.name : "UnknownError");
+      finish(null);
+    }
+  }
+
+  private cancelThreadLookup(connection: Connection): void {
+    const lookup = connection.threadLookup;
+    connection.threadLookup = undefined;
+    lookup?.abort();
+  }
+
   private detach(connection: Connection): void {
     if (this.connection !== connection) return;
     this.connection = null;
     connection.cancellation.abort();
+    this.cancelThreadLookup(connection);
     clearTimeout(connection.handshake);
     clearInterval(connection.heartbeat);
     const socket = connection.socket;

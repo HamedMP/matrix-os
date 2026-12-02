@@ -41,14 +41,15 @@ function setup() {
     sockets.push(socket);
     return socket as unknown as WebSocket;
   });
+  const findTerminal = jest.fn<Promise<string | null>, [string, AbortSignal]>(async () => null);
   const display = jest.fn(() => true);
   const resolve = jest.fn();
   const badge = jest.fn();
   const client = new NotificationPresenceSocket({
-    connect, deviceId: "bbbb5555_bbbbbbbb", appVersion: "0.2.13", display, resolve, badge,
+    connect, findTerminal, deviceId: "bbbb5555_bbbbbbbb", appVersion: "0.2.13", display, resolve, badge,
     clear: jest.fn(), current: () => true,
   });
-  return { client, sockets, connect, display, resolve, badge };
+  return { client, sockets, connect, findTerminal, display, resolve, badge };
 }
 
 describe("foreground notification socket", () => {
@@ -81,7 +82,7 @@ describe("foreground notification socket", () => {
     socket.receive({ type: "pong" });
 
     socket.receive({ type: "show", notification });
-    expect(display).toHaveBeenCalledWith(notification);
+    expect(display).toHaveBeenCalledWith(notification, notification.target);
     expect(socket.sent.at(-1)).toEqual({ type: "ping" });
     client.acknowledgeDisplayed(notification.id);
     expect(socket.sent.at(-1)).toEqual({ type: "ack", id: notification.id, outcome: "displayed" });
@@ -117,6 +118,36 @@ describe("foreground notification socket", () => {
     staleMessage({ data: JSON.stringify({ type: "badge", count: 7 }) } as MessageEvent);
     expect(badge).not.toHaveBeenCalled();
   });
+
+  it.each(["resolved", "backgrounded", "timed out"] as const)(
+    "drops the pending terminal lookup when %s", async (reason) => {
+      const { client, sockets, findTerminal, display } = setup();
+      let complete!: (session: string) => void;
+      findTerminal.mockReturnValue(new Promise<string>((resolve) => { complete = resolve; }));
+      client.setActive(true);
+      await Promise.resolve();
+      const [socket] = sockets;
+      socket.open();
+      socket.receive({ type: "ready" });
+      socket.receive({ type: "show", notification: {
+        ...notification, target: { type: "thread", threadId: "thread_b5fixture" },
+      } });
+      const signal = findTerminal.mock.calls[0][1];
+      expect(signal.aborted).toBe(false);
+
+      if (reason === "resolved") socket.receive({ type: "resolve", ids: [notification.id] });
+      if (reason === "backgrounded") client.setActive(false);
+      if (reason === "timed out") jest.advanceTimersByTime(4_999);
+      expect(signal.aborted).toBe(true);
+      complete("tws_00000000000000000000000000000001:tt_00000000000000000000000000000001");
+      await Promise.resolve();
+      expect(display).not.toHaveBeenCalled();
+      expect(socket.sent.filter((frame) => frame.type === "ack")).toEqual(reason === "timed out"
+        ? [{ type: "ack", id: notification.id, outcome: "unavailable" }]
+        : []);
+      client.dispose();
+    },
+  );
 
   it("reconnects after gateway shutdown while active and stops when the install is replaced", async () => {
     const { client, sockets, connect } = setup();
