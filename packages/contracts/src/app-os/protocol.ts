@@ -134,7 +134,8 @@ export type AppOsClientFrame = z.infer<typeof AppOsClientFrameSchema>;
 /**
  * One piece of an event too large for one frame. The `data` of chunks
  * `0..total-1`, joined, is the JSON text of the event. All chunks of one event
- * share one `seq`, and the next chunked event of the stream uses another.
+ * share one `seq`, a per-stream counter that rises with each chunked event. It
+ * is not the terminal's own output sequence.
  */
 export const AppOsChunkSchema = z.strictObject({
   type: z.literal("chunk"),
@@ -160,11 +161,13 @@ export const AppOsServerFrameSchema = z.discriminatedUnion("type", [
 export type AppOsServerFrame = z.infer<typeof AppOsServerFrameSchema>;
 
 /**
- * Rebuilds chunked events for one stream. Any gap, repeat, mix or oversize
- * throws and drops what was collected; the host then closes the stream.
+ * Rebuilds chunked events for one stream. Each event's `seq` must be higher
+ * than the last one delivered. Any gap, repeat, mix or oversize throws and
+ * drops what was collected; the host then closes the stream.
  */
 export function createAppOsChunkAssembler() {
   let pending: { seq: number; total: number; parts: string[] } | null = null;
+  let deliveredSeq = -1;
   function invalid(): never {
     pending = null;
     throw new Error("Invalid snapshot chunk");
@@ -174,12 +177,14 @@ export function createAppOsChunkAssembler() {
       const parsed = AppOsChunkSchema.safeParse(input);
       if (!parsed.success) return invalid();
       const chunk = parsed.data;
+      if (chunk.seq <= deliveredSeq) return invalid();
       const current = pending ?? { seq: chunk.seq, total: chunk.total, parts: [] };
       if (chunk.seq !== current.seq || chunk.total !== current.total || chunk.index !== current.parts.length) return invalid();
       current.parts.push(chunk.data);
       pending = current;
       if (current.parts.length < current.total) return { done: false };
       pending = null;
+      deliveredSeq = current.seq;
       try { return { done: true, event: JSON.parse(current.parts.join("")) as unknown }; }
       catch (error: unknown) {
         console.warn("[app-os] snapshot rejected", error instanceof Error ? error.name : "UnknownError");

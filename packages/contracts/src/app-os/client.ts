@@ -57,9 +57,11 @@ export interface AppOsStream<N extends AppOsSubscribeName> {
   close(): void;
 }
 
+/** The input can be left out only when `{}` is valid. */
+type CallInput<N extends AppOsCallName> = Record<string, never> extends AppOsInput<N> ? [input?: AppOsInput<N>] : [input: AppOsInput<N>];
 type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
   ? (input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>) => Promise<AppOsStream<N>>
-  : N extends AppOsCallName ? (input?: AppOsInput<N>) => Promise<AppOsOutput<N>> : never;
+  : N extends AppOsCallName ? (...input: CallInput<N>) => Promise<AppOsOutput<N>> : never;
 /** `"tabs.list"` becomes `{ tabs: { list } }`. */
 type Nest<Path extends string, Value> = Path extends `${infer Head}.${infer Rest}`
   ? { [K in Head]: Nest<Rest, Value> } : { [K in Path]: Value };
@@ -72,7 +74,7 @@ type Helpers<Namespace extends string> = Merge<{
 export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
-    call<N extends AppOsCallName>(name: N, input?: AppOsInput<N>): Promise<AppOsOutput<N>>;
+    call<N extends AppOsCallName>(name: N, ...input: CallInput<N>): Promise<AppOsOutput<N>>;
     subscribe<N extends AppOsSubscribeName>(name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
   };
   terminal: Helpers<"terminal">;
@@ -163,7 +165,11 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         try { stream.send(payload); }
         catch (error: unknown) { throw errorFrom(error); }
       },
-      close() { if (finish("closed")) stream.close(); },
+      close() {
+        if (!finish("closed")) return;
+        try { stream.close(); }
+        catch (error: unknown) { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); }
+      },
     });
   }
 

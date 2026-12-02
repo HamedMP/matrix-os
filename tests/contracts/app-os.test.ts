@@ -175,7 +175,9 @@ describe("App OS operations", () => {
     expect(event.parse(TerminalTabServerFrameSchema.parse({ type: "lease-revoked", terminalRef: ref, epoch: 2 })))
       .toEqual({ type: "lease-revoked" });
     expect(event.safeParse({ type: "error", code: "attach_failed", message: "Shell attach failed" }).success).toBe(false);
-    expect(event.safeParse({ type: "error", code: "unavailable", message: "x" }).success).toBe(true);
+    // Whatever text a producer attaches, an app sees only the fixed message of the code.
+    expect(event.parse({ type: "error", code: "unavailable", message: "connect ECONNREFUSED /run/zellij" }))
+      .toEqual({ type: "error", code: "unavailable", message: APP_OS_ERROR_MESSAGES.unavailable });
   });
 });
 
@@ -250,6 +252,15 @@ describe("App OS snapshot chunks", () => {
       expect(() => assembler.push(sequence.at(-1)!)).toThrow("Invalid snapshot chunk");
       expect(assembler.push(first)).toEqual({ done: false });
     }
+  });
+
+  it("rejects an event that was already delivered", () => {
+    const assembler = createAppOsChunkAssembler();
+    const single = chunks(5, [text])[0]!;
+    expect(assembler.push(single)).toEqual({ done: true, event });
+    expect(() => assembler.push(single)).toThrow("Invalid snapshot chunk");
+    expect(() => assembler.push(chunks(4)[0]!)).toThrow("Invalid snapshot chunk");
+    expect(assembler.push(chunks(6, [text])[0]!)).toEqual({ done: true, event });
   });
 
   it("rejects totals and chunks over the limits", () => {
@@ -387,6 +398,18 @@ describe.each([
     expect(state.send).toHaveBeenCalledTimes(2);
   });
 
+  it("does not show an app why closing a stream failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { matrix, state } = await setup();
+    const onClose = vi.fn();
+    state.close.mockImplementationOnce(() => { throw new Error("socket at 10.0.0.1 is gone"); });
+    const tab = await matrix.terminal.tab.attach(attach, { onClose });
+    expect(() => tab.close()).not.toThrow();
+    expect(onClose.mock.calls).toEqual([["closed"]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("10.0.0.1");
+    warn.mockRestore();
+  });
+
   it("reports a host close once and keeps running when an app handler throws", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { matrix, state } = await setup();
@@ -404,6 +427,18 @@ describe.each([
   it("turns a refused stream into a coded error", async () => {
     const { matrix } = await setup({ open: async () => { throw Object.assign(new Error("x"), { code: "denied", scope: "terminal.control" }); } });
     expect(await failure(() => matrix.terminal.tab.attach(attach, {}))).toEqual({ ...fails("denied"), scope: "terminal.control" });
+  });
+});
+
+describe("typed calls", () => {
+  it("lets a call omit its input only when an empty one is valid", async () => {
+    const call = vi.fn(async () => ({ ok: true as const, result: { workspaces: [] } }));
+    const matrix = createMatrixAppOs({ describe: vi.fn(), call, open: vi.fn() } as unknown as AppOsTransport);
+    await matrix.os.call("terminal.tabs.list");
+    await matrix.terminal.tabs.list();
+    // @ts-expect-error -- kernel.submit needs a context
+    await matrix.os.call("kernel.submit");
+    expect(call).toHaveBeenCalledTimes(3);
   });
 });
 

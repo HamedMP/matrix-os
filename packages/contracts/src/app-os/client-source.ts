@@ -121,7 +121,10 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
           var payload = jsonCopy(frame, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
           try { stream.send(payload); } catch (error) { throw errorFrom(error); }
         },
-        close: function() { if (finish("closed")) stream.close(); }
+        close: function() {
+          if (!finish("closed")) return;
+          try { stream.close(); } catch (error) { warn("close failed", error); }
+        }
       });
     });
   }
