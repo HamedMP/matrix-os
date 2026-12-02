@@ -82,6 +82,11 @@ it('gives an app page the real origin only for a native app session without an o
       expect(document.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
       expect(await worker.text()).toContain('registration.unregister()');
       expect(worker.headers.get('service-worker-allowed')).toBe('/');
+      // Outside assets/ the platform forwards the gateway's decision, for shared caches too.
+      const page = await open(`${prefix}/apps/notes/`, { cookie });
+      expect(page.headers.get('cache-control')).toBe('private, no-store');
+      expect(page.headers.get('cdn-cache-control')).toBe('no-store');
+      expect(page.headers.get('cloudflare-cdn-cache-control')).toBe('no-store');
       const asset = await open(`${prefix}/apps/notes/assets/app.js`, { cookie });
       expect(asset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     }

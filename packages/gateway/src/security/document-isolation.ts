@@ -52,12 +52,15 @@ export function isNativeClientRequest(c: Context): boolean {
     && isInteractiveOwnerPrincipal(c, getOptionalRequestPrincipal(c));
 }
 
-/** Set by browsers only, and never for something a browser shows as a document. */
-const SUBRESOURCE_DESTINATIONS = new Set(["script", "style", "font", "image", "audio", "video", "track", "manifest"]);
+/** Destinations that a browser can show as a document. Browsers omit the header on plain HTTP. */
+const DOCUMENT_DESTINATIONS = new Set(["document", "iframe", "frame", "embed", "object", "fencedframe"]);
 
-/** A 304 would revive a stored document that may predate the sandbox decision. */
+/**
+ * A document is always sent in full, with the sandbox next to its own policy. A
+ * 304 would revive a stored one that may predate the sandbox, or replace its policy.
+ */
 function dropCacheValidators(c: Context): void {
-  if (SUBRESOURCE_DESTINATIONS.has(c.req.header("sec-fetch-dest") ?? "")) return;
+  if (!DOCUMENT_DESTINATIONS.has(c.req.header("sec-fetch-dest") || "document")) return;
   if (c.req.method !== "GET" && c.req.method !== "HEAD") return;
   if (!c.req.header("if-none-match") && !c.req.header("if-modified-since")) return;
   const { url, method, signal } = c.req.raw;
@@ -67,6 +70,11 @@ function dropCacheValidators(c: Context): void {
   c.req.raw = new Request(url, { method, headers, signal });
 }
 
+/** A CDN reads its own headers before Cache-Control, and an app can set those too. */
+const NEVER_CACHED = {
+  "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store",
+};
+
 function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.header("service-worker")) {
@@ -75,13 +83,13 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
         // Sandboxed pages cannot register workers, so this cannot reach the shell's own.
         ...(/^\/(?:apps|modules)\//.test(new URL(c.req.url).pathname) ? { "Service-Worker-Allowed": "/" } : {}),
         "Content-Type": "text/javascript; charset=utf-8",
-        "Cache-Control": "private, no-store",
+        ...NEVER_CACHED,
         "X-Content-Type-Options": "nosniff",
       });
     }
     // Decided before the handler runs, so the app cannot influence it.
     const nativeSession = isNativeSession(c);
-    if (!nativeSession && !keepCachePolicy) dropCacheValidators(c);
+    if (!nativeSession) dropCacheValidators(c);
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Service-Worker-Allowed", undefined);
@@ -92,7 +100,7 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
     }
     if (isInertContentType(c.res.headers.get("content-type"))) return;
     // The same URL is served with and without the sandbox; never reuse either.
-    if (!keepCachePolicy) c.header("Cache-Control", "private, no-store");
+    if (!keepCachePolicy) for (const [name, value] of Object.entries(NEVER_CACHED)) c.header(name, value);
     // Appended, because policies combine: an app's own policy cannot relax it.
     if (!nativeSession) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
   };

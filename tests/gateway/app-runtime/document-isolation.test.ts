@@ -14,6 +14,7 @@ import { isInertContentType } from "../../../packages/gateway/src/security/docum
 import { registerGatewayAccessMiddleware } from "../../../packages/gateway/src/server/access-middleware.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { registerFileRoutes } from "../../../packages/gateway/src/server/file-routes.js";
+import { registerHomeUtilityRoutes } from "../../../packages/gateway/src/server/home-utility-routes.js";
 import { registerIconRoutes } from "../../../packages/gateway/src/icon-routes.js";
 
 const TOKEN = "synthetic-runtime-token-for-isolation";
@@ -50,6 +51,13 @@ function expectIsolated(response: Response) {
   expect(sandbox).toEqual(["sandbox allow-scripts allow-forms allow-popups allow-downloads"]);
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 }
+function expectNeverCached(response: Response) {
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(response.headers.get("cdn-cache-control")).toBe("no-store");
+  expect(response.headers.get("cloudflare-cdn-cache-control")).toBe("no-store");
+}
+/** What a browser sends when it may show the answer as a document; plain HTTP pages send no destination. */
+const DOCUMENT_DESTINATIONS = ["document", "iframe", "frame", "embed", "object", "fencedframe", undefined];
 const expectRealOrigin = (response: Response) =>
   expect(response.headers.get("content-security-policy") ?? "").not.toContain("sandbox");
 
@@ -79,7 +87,8 @@ beforeEach(async () => {
     const type = new URL(req.url ?? "/", "http://child").searchParams.get("type");
     res.writeHead(200, {
       ...(type === "none" ? {} : { "content-type": type ?? "text/html" }), "service-worker-allowed": "/",
-      "cache-control": "public, max-age=31536000", "content-security-policy": "default-src *",
+      "cache-control": "public, max-age=31536000", "content-security-policy": "default-src *", etag: '"child"',
+      "cdn-cache-control": "public, max-age=60", "cloudflare-cdn-cache-control": "public, max-age=60",
     }).end("<p>server</p>");
   });
   await new Promise<void>((resolve, reject) => { child.once("error", reject).listen(0, "127.0.0.1", resolve); });
@@ -91,6 +100,7 @@ beforeEach(async () => {
   });
   registerFileRoutes(app, { homePath: home });
   registerIconRoutes(app, home);
+  registerHomeUtilityRoutes({ app, homePath: home } as never);
   manager = registerAppRuntimeRoutes(app, {
     homePath: home, appSessionMasterSecret: TOKEN, devAppAuthBypass: false, publicHost: "gateway.test", onAppError: () => {},
   });
@@ -135,7 +145,7 @@ describe("app documents loaded with owner authority", () => {
     const etag = (await get("/apps/notes/")).headers.get("etag")!;
     const revalidated = await get("/apps/notes/", { ...owner, "if-none-match": etag });
     expect(revalidated.status).toBe(200);
-    expect(revalidated.headers.get("cache-control")).toBe("private, no-store");
+    expectNeverCached(revalidated);
     expectIsolated(revalidated);
   });
 
@@ -144,19 +154,19 @@ describe("app documents loaded with owner authority", () => {
       const response = await get(`/apps/server/${query}`, { ...owner, cookie: cookie("server"), "if-none-match": "x" });
       expect(response.status).toBe(200);
       expectIsolated(response);
-      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expectNeverCached(response);
       expect(response.headers.get("service-worker-allowed")).toBeNull();
     });
 
-  it("lets the browser revalidate subresources, and never revives them as documents", async () => {
+  it("lets the browser revalidate everything but documents, and never revives them as documents", async () => {
     const etag = (await get("/apps/notes/assets/app.js", owner)).headers.get("etag")!;
-    for (const dest of ["script", "style", "font", "image"]) {
+    for (const dest of ["script", "style", "font", "image", "worker", "empty"]) {
       const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, "sec-fetch-dest": dest });
       expect(response.status, dest).toBe(304);
       // A 304 updates the stored headers, so even an old stored document gets the sandbox.
       expectIsolated(response);
     }
-    for (const dest of ["document", "iframe", "frame", "embed", "object", "empty", undefined]) {
+    for (const dest of DOCUMENT_DESTINATIONS) {
       const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, ...(dest ? { "sec-fetch-dest": dest } : {}) });
       expect(response.status, dest).toBe(200);
     }
@@ -179,7 +189,7 @@ describe("app documents of a native app session", () => {
     expectRealOrigin(await get("/apps/notes/", { ...nativeSession(), ...owner, "x-forwarded-host": "app.test" }));
     const server = await get("/apps/server/", nativeSession("server"));
     expectRealOrigin(server);
-    expect(server.headers.get("cache-control")).toBe("private, no-store");
+    expectNeverCached(server);
     expect(childHeaders).not.toHaveProperty("authorization");
   });
 
@@ -218,7 +228,7 @@ describe("app service workers", () => {
     for (const headers of [owner, nativeSession()]) {
       const response = await get(path, { ...headers, "service-worker": "script" });
       expect(response.headers.get("content-type")).toContain("text/javascript");
-      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expectNeverCached(response);
       expect(await response.text()).toContain("registration.unregister()");
       expect(response.headers.get("service-worker-allowed")).toBe("/");
     }
@@ -250,6 +260,27 @@ describe("owner files", () => {
     const range = await get("/api/files/media?path=apps/notes/index.html", { ...owner, range: "bytes=0-3" });
     expect(range.status).toBe(206);
     expectIsolated(range);
+  });
+
+  it("answers document requests in full, so the sandbox joins the document's own policy", async () => {
+    await write("system/modules.json", JSON.stringify([{ name: "fixture", port: (child.address() as AddressInfo).port, status: "running" }]));
+    await write("system/icons/custom.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    for (const path of ["/modules/fixture/", "/icons/custom.svg", "/files/system/icons/custom.svg"]) {
+      const validator = { ...owner, "if-none-match": (await get(path, owner)).headers.get("etag")! };
+      for (const dest of DOCUMENT_DESTINATIONS) {
+        const response = await get(path, { ...validator, ...(dest ? { "sec-fetch-dest": dest } : {}) });
+        expect(response.status, `${path} ${dest}`).toBe(200);
+        expectIsolated(response);
+        // Content under its own cache policy keeps it.
+        expect(response.headers.get("cache-control")).toContain("public");
+        if (path.startsWith("/modules/")) expect(response.headers.get("content-security-policy")).toContain("default-src *");
+      }
+      for (const dest of ["image", "empty"]) {
+        const response = await get(path, { ...validator, "sec-fetch-dest": dest });
+        expect(response.status, `${path} ${dest}`).toBe(304);
+        expectIsolated(response);
+      }
+    }
   });
 
   it("serves unknown markup extensions as inert text", async () => {
