@@ -1,0 +1,128 @@
+/**
+ * Platform factory routes (spec 2730 "Platform pieces"). The platform is
+ * stateless for factory data: it relays, mints scoped GitHub tokens, receives
+ * provider webhooks and provisions factory computers. Runtime-token routes
+ * carry `authorization: Bearer`, `x-matrix-machine-id` and `x-matrix-runtime-slot`.
+ */
+import { z } from "zod/v4";
+import { MatrixComputerRuntimeSlotSchema } from "../primitives.js";
+import { FactoryClientKeySchema, FactorySlugSchema, GithubRepoSchema, LinearIdentifierSchema, SlackChannelIdSchema, SlackTsSchema } from "./ids.js";
+import { FactoryRelayMessageSchema } from "./messages.js";
+import { AccessSourceSchema, IsoTimestampSchema, boundedText } from "./records.js";
+
+export const PLATFORM_FACTORY_PATHS = {
+  relay: "/internal/factory/relay",
+  githubToken: "/internal/factory/github-token",
+  githubWebhook: "/webhooks/factory/github",
+  linearWebhook: "/webhooks/factory/linear",
+  linearActivity: "/internal/factory/linear/activity",
+  linearInstall: "/api/auth/factory/linear/install",
+  linearCallback: "/api/auth/factory/linear/callback",
+  slackPost: "/internal/factory/slack/post",
+  slackReact: "/internal/factory/slack/react",
+  slackFactoryChannels: "/api/organizations/:orgId/slack/factory-channels",
+  computers: "/api/auth/factory/computers",
+  coordinatorSecrets: "/internal/factory/coordinator-secrets",
+} as const;
+
+/** Headers a gateway sends on runtime-token platform calls. */
+export const FACTORY_RUNTIME_HEADERS = {
+  machineId: "x-matrix-machine-id",
+  runtimeSlot: "x-matrix-runtime-slot",
+} as const;
+
+/** `POST /internal/factory/relay`: the platform signs with the target's secret and forwards to its deliver route. */
+export const FactoryRelayRequestSchema = z.strictObject({
+  targetSlot: MatrixComputerRuntimeSlotSchema,
+  message: FactoryRelayMessageSchema,
+  /** Wake a sleeping target first (timeout 60 s instead of 15 s). */
+  wake: z.boolean().default(false),
+});
+export type FactoryRelayRequest = z.infer<typeof FactoryRelayRequestSchema>;
+/** The target's deliver status and JSON body, passed through. */
+export const FactoryRelayResponseSchema = z.strictObject({ status: z.number().int().min(100).max(599), body: z.unknown().optional() });
+
+/**
+ * Token purposes and the only permissions each gets:
+ * `read` contents/pull_requests/checks/statuses read (ship poller, fetch);
+ * `push` contents write + pull_requests write (implement: push and open the PR);
+ * `comment` pull_requests write + issues write (review summaries and replies).
+ */
+export const FactoryGithubTokenPurposeSchema = z.enum(["read", "push", "comment"]);
+export type FactoryGithubTokenPurpose = z.infer<typeof FactoryGithubTokenPurposeSchema>;
+export const FactoryGithubTokenRequestSchema = z.strictObject({ repo: GithubRepoSchema, purpose: FactoryGithubTokenPurposeSchema });
+export const FactoryGithubTokenResponseSchema = z.strictObject({
+  token: z.string().min(1).max(512),
+  expiresAt: IsoTimestampSchema,
+  /** The app's bot login, for outcome attribution (`matrix-factory[bot]`). */
+  botLogin: z.string().max(80),
+});
+
+/** `POST /internal/factory/linear/activity` (main computer only). */
+export const LinearActivityKindSchema = z.enum(["thought", "action", "elicitation", "response", "error"]);
+export const FactoryLinearActivityRequestSchema = z.strictObject({
+  clientMessageId: FactoryClientKeySchema,
+  organizationId: z.string().min(1).max(128),
+  /** An existing agent session, or an issue to open one on (`agentSessionCreateOnIssue`). */
+  sessionId: z.string().min(1).max(128).optional(),
+  issueIdentifier: LinearIdentifierSchema.optional(),
+  kind: LinearActivityKindSchema,
+  body: boundedText(8 * 1024, 1),
+}).refine((value) => value.sessionId || value.issueIdentifier, "Give a session or an issue");
+export const FactoryLinearActivityResponseSchema = z.strictObject({
+  sessionId: z.string().max(128),
+  activityId: z.string().max(128).nullable(),
+});
+
+/** `POST /internal/factory/slack/post` (main computer only; the channel must be the owner's factory channel). */
+export const FactorySlackPostRequestSchema = z.strictObject({
+  clientMessageId: FactoryClientKeySchema,
+  channel: SlackChannelIdSchema,
+  threadTs: SlackTsSchema.optional(),
+  /** Plain text ≤ 4 KiB; the platform escapes Slack markup once. */
+  text: boundedText(4 * 1024, 1),
+});
+export const FactorySlackPostResponseSchema = z.strictObject({ ts: SlackTsSchema, duplicate: z.boolean() });
+
+export const FactorySlackReactRequestSchema = z.strictObject({
+  channel: SlackChannelIdSchema,
+  ts: SlackTsSchema,
+  emoji: z.string().regex(/^[a-z0-9_+-]{1,64}$/),
+});
+
+/** `POST /api/organizations/:orgId/slack/factory-channels` (org admin). */
+export const FactorySlackChannelBindingRequestSchema = z.strictObject({
+  channel: SlackChannelIdSchema,
+  factoryId: FactorySlugSchema,
+  enabled: z.boolean().default(true),
+});
+
+/** `POST /api/auth/factory/computers` (Clerk session or Electron Desktop device bearer, never a runtime token). */
+export const FactoryComputerRequestSchema = z.strictObject({
+  clientRequestId: FactoryClientKeySchema,
+  employeeName: z.string().trim().min(1).max(60),
+  tools: z.array(z.enum(["claude-code", "codex"])).max(4).default(["claude-code", "codex"]),
+  /** The platform refuses `matrix_ai` (409) until funded issuance accepts factory computers (ENG-622); own logins get no funded token. */
+  accessSource: AccessSourceSchema.default("own_login"),
+});
+/**
+ * `POST /internal/factory/coordinator-secrets`: a customer main computer whose
+ * host env predates the factory fetches its per-machine factory secrets at
+ * startup with the handle token it already holds (primary slot only, never a
+ * factory computer). The gateway keeps them in memory; a host config re-render
+ * on the next update writes them to host env instead.
+ */
+const FactorySecretHexSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const FactoryCoordinatorSecretsResponseSchema = z.strictObject({
+  runtimeToken: FactorySecretHexSchema,
+  relaySecret: FactorySecretHexSchema,
+  runtimeTokenEpoch: z.number().int().min(1).max(2_147_483_647),
+});
+export type FactoryCoordinatorSecretsResponse = z.infer<typeof FactoryCoordinatorSecretsResponseSchema>;
+
+export const FactoryComputerResponseSchema = z.strictObject({
+  machineId: z.string().min(1).max(128),
+  runtimeSlot: MatrixComputerRuntimeSlotSchema,
+  status: z.enum(["provisioning", "running"]),
+  duplicate: z.boolean(),
+});
