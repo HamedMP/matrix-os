@@ -96,6 +96,7 @@ describe("route tree", () => {
     expect(resolve("/integration-detail/github")).toEqual([["integration-detail"], ["[integration]"]]);
     expect(resolve("/integrations-installed")).toEqual([["integrations-installed"], ["index"]]);
     expect(resolve("/settings-detail/notifications")).toEqual([["settings-detail"], ["notifications"]]);
+    expect(resolve("/settings-detail/app-permissions")).toEqual([["settings-detail"], ["app-permissions"]]);
     expect(resolve("/settings-detail/system")).toEqual([["settings-detail"], ["system"]]);
     expect(resolve("/settings-detail/developer-access")).toEqual([["settings-detail"], ["developer-access"]]);
   });
