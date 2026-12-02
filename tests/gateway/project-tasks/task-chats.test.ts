@@ -72,15 +72,20 @@ describe("task chats over the owner chat store", () => {
   const taskFor = (chatId: string) => tasks.findByChatAny(OWNER.id, chatId);
   const chatRow = (chatId: string) => chatRepository.kysely.selectFrom("chats").selectAll().where("id", "=", chatId).executeTakeFirst();
 
+  const CAPABILITIES = {
+    revision: "test", rootChat: true, attachments: [], resources: [], tools: [], approvals: true, userInput: true, resume: true,
+    cancellation: true, worktrees: "optional", interactionModes: ["default"], permissionModes: ["default"],
+  };
   async function addRun(chatId: string, id: string, status: string, at: string) {
+      const ended = ["completed", "failed", "aborted"].includes(status);
       await sql`INSERT INTO chat_messages (id, chat_id, seq, role, state, parts, byte_count, created_at)
-        VALUES (${`msg_${id}`}, ${chatId}, ${Number(at.slice(-6, -4))}, 'user', 'committed', '[]'::jsonb, 0, ${at})`.execute(chatRepository.kysely);
+        VALUES (${`msg_${id}`}, ${chatId}, ${Number(at.slice(-6, -4))}, 'user', 'committed', '[{"type":"text","text":"Go"}]'::jsonb, 2, ${at})`.execute(chatRepository.kysely);
       await sql`INSERT INTO chat_turns (id, chat_id, client_request_id, base_message_seq, input_message_id, status, created_at, updated_at)
-        VALUES (${`turn_${id}`}, ${chatId}, ${`req_${id}`}, 0, ${`msg_${id}`}, 'accepted', ${at}, ${at})`.execute(chatRepository.kysely);
+        VALUES (${`cturn_${id}`}, ${chatId}, ${`req_${id}`}, 0, ${`msg_${id}`}, 'accepted', ${at}, ${at})`.execute(chatRepository.kysely);
       await sql`INSERT INTO chat_runs (id, chat_id, turn_id, client_request_id, attempt, driver_kind, instance_id, selection, interaction_mode,
-        permission_mode, status, history_boundary_seq, capability_snapshot, created_at, updated_at)
-        VALUES (${`run_${id}`}, ${chatId}, ${`turn_${id}`}, ${`req_${id}`}, 1, 'kernel', 'inst', '{}'::jsonb, 'default', 'default',
-        ${status}, 0, '{}'::jsonb, ${at}, ${at})`.execute(chatRepository.kysely);
+        permission_mode, status, outcome, started_at, completed_at, history_boundary_seq, capability_snapshot, created_at, updated_at)
+        VALUES (${`run_${id}`}, ${chatId}, ${`cturn_${id}`}, ${`req_${id}`}, 1, 'codex', 'inst', '{"instanceId":"inst","model":"test"}'::jsonb, 'default', 'default',
+        ${status}, ${ended ? status : null}, ${status === "accepted" ? null : at}, ${ended ? at : null}, 0, ${JSON.stringify(CAPABILITIES)}::jsonb, ${at}, ${at})`.execute(chatRepository.kysely);
   }
 
   it("gives a chat started in a project a task in To do, and none to chats outside a project", async () => {
@@ -254,6 +259,29 @@ describe("task chats over the owner chat store", () => {
     expect([...await links.boundRefs(other, [ref])]).toEqual([]);
     const moved = await service.getTask(CALLER, "other-work", task.id);
     expect(moved.sessions).toEqual([]);
+  });
+
+  // Fault detected: a chat with no task yet got To do on its first rename, so finished work looked unfinished.
+  it("gives an older chat renamed or moved in before its board opens the status of its latest run", async () => {
+    // Chats written before the board existed: no hook, so no task.
+    const done = await createChat("req_old_done", "proj_demo");
+    const live = await createChat("req_old_live", "proj_demo");
+    const movedDone = await createChat("req_old_moved");
+    const movedEmpty = await createChat("req_old_empty");
+    await addRun(done.chat.id, "old_done", "completed", "2026-11-01T10:01:00Z");
+    await addRun(live.chat.id, "old_live", "running", "2026-11-01T10:01:00Z");
+    await addRun(movedDone.chat.id, "old_moved", "completed", "2026-11-01T10:01:00Z");
+    install();
+    for (const { chat } of [done, live]) await chatRepository.update(CHAT_OWNER, chat.id, { baseRevision: chat.revision, title: "Renamed" });
+    for (const { chat } of [movedDone, movedEmpty]) await chatRepository.update(CHAT_OWNER, chat.id, { baseRevision: chat.revision, projectId: "proj_demo" });
+
+    expect(await taskFor(done.chat.id)).toMatchObject({ title: "Renamed", status: "done" });
+    expect(await taskFor(live.chat.id)).toMatchObject({ status: "in_progress" });
+    expect(await taskFor(movedDone.chat.id)).toMatchObject({ status: "done" });
+    expect(await taskFor(movedEmpty.chat.id)).toMatchObject({ status: "todo" });
+    // The board read keeps the finished chat Done.
+    await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: false });
+    expect(await taskFor(done.chat.id)).toMatchObject({ status: "done" });
   });
 
   // Fault detected: backfill took the run status from its earlier batch query, so a run that
