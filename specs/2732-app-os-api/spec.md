@@ -119,6 +119,8 @@ schemas only; the gateway binds names to handlers.
 - Gateway handlers dispatch in process to existing routes or services, so
   validation, ownership and error mapping keep one implementation. #3134's
   `createAppChatRuntime` is the pattern.
+- The gateway is the one place that checks replies. Hosts pass them on
+  unchanged, so a field a newer gateway adds reaches apps without a host update.
 - The input schema is strict. The output schema projects the reply, so a new
   internal field never leaks to apps.
 
@@ -179,7 +181,7 @@ a scope is risky if it can run code, reveal secrets, approve on the owner's
 behalf, or destroy data.
 
 **App code is protected.** The app file API refuses `write` and `mkdir` under
-`apps/` without `apps.write`. Owner-built app editors that use `MatrixOS.files`
+`apps/` without `apps.write`, and without the loaded installation below. Owner-built app editors that use `MatrixOS.files`
 get the prompt by calling `permissions.request` with `apps.write`, because the
 file API itself only answers `forbidden`. The built-in editor uses the owner file routes and is unaffected.
 
