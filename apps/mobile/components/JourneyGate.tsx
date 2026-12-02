@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-nati
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { StartupLoading } from "@/components/StartupScreen";
+import { Button } from "@/components/ui/Button";
 import {
   PROVISIONING_STAGE_LABEL,
   type JourneyFetchResult,
@@ -154,7 +155,7 @@ export function JourneyGate({ result, onRetry, onOpenUrl, onRefresh = () => {}, 
         </Centered>
       );
     case "install_choices_required":
-      return <InstallChoices journey={journey} working={working} error={setupError} onStart={onRetry} />;
+      return <InstallChoices journey={journey} working={working} error={setupError} onStart={onRetry} onSignOut={onSignOut} onSupport={() => onOpenUrl(SUPPORT_URL)} />;
     case "provisioning":
       return (
         <Centered>
@@ -186,20 +187,27 @@ export function JourneyGate({ result, onRetry, onOpenUrl, onRefresh = () => {}, 
 }
 
 /** The platform offers a direct start (free plan): no plans and no install choices. */
-function InstallChoices({ journey, working, error, onStart }: {
-  journey: MobileJourneyState; working: boolean; error: string | null; onStart: () => void;
+function InstallChoices({ journey, working, error, onStart, onSignOut, onSupport }: {
+  journey: MobileJourneyState;
+  working: boolean;
+  error: string | null;
+  onStart: () => void;
+  onSignOut: () => void;
+  onSupport: () => void;
 }) {
   if (journey.nextAction.kind !== "start_provision") return <HandOff />;
   const idleLabel = error ? "Try again" : "Set up";
   return (
-    <Centered>
-      <Title>Set up your Matrix computer</Title>
-      <Body>{journey.detail}</Body>
+    <Centered scrollable>
+      <Title>Set up your free Matrix computer</Title>
+      <Body>Set up your computer here. No card needed.</Body>
       {/* Same copy as the web install step (spec 2691): fixed preinstalls and the sleep rule. */}
       <Body>{FREE_PLAN_COPY.preinstalls}</Body>
       <Body>{FREE_PLAN_COPY.sleep}</Body>
       {error ? <SetupError message={error} /> : null}
-      <PrimaryButton label={working ? "Starting…" : idleLabel} testID="journey-start" onPress={onStart} />
+      <Button fullWidth size="large" label={working ? "Starting…" : idleLabel} testID="journey-start" disabled={working} onPress={onStart} />
+      <Button fullWidth variant="secondary" size="large" label="Use another account" disabled={working} onPress={onSignOut} />
+      <Button variant="text" label="Contact support" onPress={onSupport} />
     </Centered>
   );
 }

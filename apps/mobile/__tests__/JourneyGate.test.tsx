@@ -56,18 +56,22 @@ describe("JourneyGate", () => {
 
   it("lets a free-plan owner start building their computer without plans", () => {
     const onRetry = jest.fn();
-    const { getByText, getByTestId, queryByTestId } = render(
+    const onSignOut = jest.fn();
+    const { getByText, getByRole, getByTestId, queryByTestId } = render(
       <JourneyGate
         result={ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } })}
         onRetry={onRetry}
         onOpenUrl={noop}
+        onSignOut={onSignOut}
       />,
     );
-    expect(getByText("Set up your Matrix computer")).toBeTruthy();
-    expect(getByText("Set up your free Matrix computer.")).toBeTruthy();
+    expect(getByText("Set up your free Matrix computer")).toBeTruthy();
+    expect(getByText(/No card needed/)).toBeTruthy();
     expect(queryByTestId("journey-open-plans")).toBeNull();
     fireEvent.press(getByTestId("journey-start"));
     expect(onRetry).toHaveBeenCalled();
+    fireEvent.press(getByRole("button", { name: "Use another account" }));
+    expect(onSignOut).toHaveBeenCalled();
   });
 
   it("tells a free-plan owner which coding agents come preinstalled, as the web install step does", () => {
