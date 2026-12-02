@@ -3,6 +3,8 @@ import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
   APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_MESSAGES,
+  APP_OS_OPERATION_NAME_MAX_CHARS,
+  APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
   MAX_APP_OS_CALL_REQUEST_BYTES,
@@ -45,6 +47,11 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     return appOsError(code === undefined ? "unavailable" : code, scopes.indexOf(value.scope) >= 0 ? value.scope : undefined);
   }
 
+  var namePattern = new RegExp(${JSON.stringify(APP_OS_OPERATION_NAME_PATTERN.source)});
+  function requireName(name) {
+    if (typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)) throw appOsError("invalid_request");
+  }
+
   function utf8Bytes(text) {
     var bytes = 0;
     for (var i = 0; i < text.length; i++) {
@@ -83,7 +90,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   function call(name, input) {
     return Promise.resolve().then(function() {
-      if (typeof name !== "string" || name === "") throw appOsError("invalid_request");
+      requireName(name);
       var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_CALL_REQUEST_BYTES});
       return Promise.resolve().then(function() { return transport.call(name, payload); })
         .then(null, function(error) { throw errorFrom(error); });
@@ -96,8 +103,9 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   function subscribe(name, input, handlers) {
     var closed = false;
     function notify(method, value) {
-      try { if (handlers && typeof handlers[method] === "function") handlers[method](value); }
-      catch (error) { warn("app handler failed", error); }
+      var failed = function(error) { warn("app handler failed", error); };
+      try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
+      catch (error) { failed(error); }
     }
     function finish(reason) {
       if (closed) return false;
@@ -106,7 +114,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       return true;
     }
     return Promise.resolve().then(function() {
-      if (typeof name !== "string" || name === "") throw appOsError("invalid_request");
+      requireName(name);
       var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
       return Promise.resolve().then(function() {
         return transport.open(name, payload, {

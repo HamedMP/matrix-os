@@ -72,19 +72,32 @@ export const APP_OS_ERROR_MESSAGES: Readonly<Record<AppOsErrorCode, string>> = O
   too_large: "Too much data",
   unavailable: "This is unavailable right now",
 });
+/**
+ * Opaque name of one installation of an app. The gateway sends it with
+ * `approval_required` and requires it back with the grant, so an approval can
+ * only reach the installation the owner was asked about. Hosts keep it; the
+ * app-facing client drops it.
+ */
+export const AppOsInstallationSchema = z.string().regex(/^[a-f0-9]{64}$/);
+/** The message always becomes the fixed one of the code. */
 export const AppOsErrorSchema = z.strictObject({
   code: AppOsErrorCodeSchema,
-  message: z.string().min(1).max(200),
+  message: z.string(),
   scope: AppOsScopeSchema.optional(),
-});
-export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope };
+  installation: AppOsInstallationSchema.optional(),
+}).overwrite((error) => ({ ...error, message: APP_OS_ERROR_MESSAGES[error.code] }));
+export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string };
 export type AppOsFailure = { ok: false; error: AppOsErrorBody };
 /** A failure reply with the fixed message of its code. */
-export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope): AppOsFailure {
-  return { ok: false, error: { code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}) } };
+export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope, installation?: string): AppOsFailure {
+  return { ok: false, error: {
+    code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}), ...(installation ? { installation } : {}),
+  } };
 }
 
-const OperationName = z.string().min(1).max(128).regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/);
+export const APP_OS_OPERATION_NAME_MAX_CHARS = 128;
+export const APP_OS_OPERATION_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+const OperationName = z.string().min(1).max(APP_OS_OPERATION_NAME_MAX_CHARS).regex(APP_OS_OPERATION_NAME_PATTERN);
 
 /** The host supplies `app`; an app never does. The operation's own schema validates `input`. */
 export const AppOsCallRequestSchema = z.strictObject({ app: AppIdentitySchema, operation: OperationName, input: z.unknown() });
@@ -104,7 +117,9 @@ export const AppOsDescriptionSchema = z.strictObject({
 });
 export type AppOsDescription = z.infer<typeof AppOsDescriptionSchema>;
 
-export const AppOsGrantRequestSchema = z.strictObject({ app: AppIdentitySchema, scope: AppOsScopeSchema });
+export const AppOsGrantRequestSchema = z.strictObject({
+  app: AppIdentitySchema, scope: AppOsScopeSchema, installation: AppOsInstallationSchema,
+});
 export type AppOsGrantRequest = z.infer<typeof AppOsGrantRequestSchema>;
 export const AppOsGrantListSchema = z.strictObject({
   apps: z.array(z.strictObject({
