@@ -113,6 +113,13 @@ function isOwnerContent(url) {
 // There is no timeout, because it would cut off streamed pages, and no fallback:
 // the browser shows its own error page. Browsers do not hand embed and object
 // loads to workers, and a page may have no worker; both keep the HTTP cache.
+// An app page is re-issued only for a visit that Matrix itself started. Its
+// session cookie is SameSite=Strict, and a re-issued request counts as same-origin.
+function mayReload(req, url) {
+  if (!/\/apps(?:\/|$)|%|\/\//.test(url.pathname)) return true;
+  return req.referrer.startsWith(self.location.origin + "/");
+}
+
 function reloadDocument(req) {
   return fetch(req, { cache: "reload", referrer: req.referrer, referrerPolicy: req.referrerPolicy });
 }
@@ -136,7 +143,7 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
   if (url.origin === self.location.origin && isDocumentRequest(req) && isOwnerContent(url)) {
-    event.respondWith(reloadDocument(req));
+    if (mayReload(req, url)) event.respondWith(reloadDocument(req));
     return;
   }
   if (isBypassed(url)) return;

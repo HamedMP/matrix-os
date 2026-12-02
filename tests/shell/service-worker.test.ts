@@ -45,9 +45,9 @@ async function startWorker(kind: keyof typeof workers, stored: Record<string, Re
     network,
     cacheNames: () => [...stores.keys()],
     /** The worker's answer, or "browser" when it leaves the request alone. */
-    open: async (path: string, destination = "image", mode = destination === "image" ? "no-cors" : "navigate") => {
+    open: async (path: string, destination = "image", mode = destination === "image" ? "no-cors" : "navigate", referrer = `${ORIGIN}/`) => {
       let answer: Promise<Response> | undefined;
-      const request = { method: "GET", url: ORIGIN + path, mode, destination, headers: new Headers(), referrer: `${ORIGIN}/`, referrerPolicy: "origin" };
+      const request = { method: "GET", url: ORIGIN + path, mode, destination, headers: new Headers(), referrer, referrerPolicy: "origin" };
       listeners.fetch!({ request, respondWith: (response: Promise<Response>) => { answer = response; } });
       return answer ? (await answer).text() : "browser";
     },
@@ -100,6 +100,21 @@ describe.each(["shell", "platform"] as const)("%s worker and documents", (kind) 
       }
     }
     for (const path of ["/sign-in", "/application/", "/filesystem", "/api/apps"]) expect(await worker.open(path, "document"), path).toBe("browser");
+  });
+
+  it("re-issues an app page only for a visit that Matrix itself started", async () => {
+    // The app session cookie is SameSite=Strict, and a re-issued request counts as same-origin.
+    const worker = await startWorker(kind);
+    worker.network.mockImplementation(answerWith("fresh", "public, max-age=60"));
+    for (const path of ["/apps/notes/", "/vm/alice/apps/notes/", "/%61pps/notes/", "//apps/notes/"]) {
+      for (const referrer of ["", "https://elsewhere.example/", `${ORIGIN}.elsewhere.example/`, "about:client"]) {
+        worker.network.mockClear();
+        expect(await worker.open(path, "document", "navigate", referrer), `${path} ${referrer}`).toBe("browser");
+        expect(worker.network).not.toHaveBeenCalled();
+      }
+      expect(await worker.open(path, "document", "navigate", `${ORIGIN}/`), path).toBe("fresh");
+    }
+    expect(await worker.open("/files/a.html", "document", "navigate", "")).toBe("fresh");
   });
 
   it("keeps version-matched private icons for images only", async () => {

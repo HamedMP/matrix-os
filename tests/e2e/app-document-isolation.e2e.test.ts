@@ -154,7 +154,13 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     ["matrix-os-static-v4", await readFile("shell/public/service-worker.js", "utf8")],
   ] as const) {
     matrixWorker = EARLIER_MATRIX_WORKER;
-    const openSvg = async () => { await page.goto(`${origin}/apps/fixture/icon.svg`); return page.getAttribute("svg", "data-origin"); };
+    // From a Matrix page: the workers leave an app page that another site or a typed address opens to the browser.
+    const openFromShell = async (path: string) => {
+      await page.goto(`${origin}/`);
+      await Promise.all([page.waitForURL(`${origin}${path}`), page.evaluate((url) => { location.href = url; }, path)]);
+      return page.getAttribute("svg", "data-origin");
+    };
+    const openSvg = () => openFromShell("/apps/fixture/icon.svg");
     const store = (name: string) => page.evaluate(async ({ name, svg }) => {
       await (await caches.open(name)).put("/apps/fixture/icon.svg", new Response(svg, { headers: { "content-type": "image/svg+xml" } }));
     }, { name, svg: SVG });
@@ -168,7 +174,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     expect(await openSvg(), "the fixture reproduces a stored page").toBe(origin);
 
     // The browser's HTTP cache holds one too, under the one-day immutable policy of owner images.
-    const openCachedSvg = async () => { await page.goto(`${origin}/apps/fixture/icon.svg?stored`); return page.getAttribute("svg", "data-origin"); };
+    const openCachedSvg = () => openFromShell("/apps/fixture/icon.svg?stored");
     servesEarlierSvg = true;
     expect(await openCachedSvg()).toBe(origin);
     servesEarlierSvg = false;
