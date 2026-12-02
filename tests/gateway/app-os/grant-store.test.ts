@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GrantsFullError, GrantsUnavailableError, createAppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index";
 import { resolveEligibleApp, type AppOsApp } from "../../../packages/gateway/src/app-os/trust";
-import { createHome, installApp, removeHome } from "./helpers";
+import { bindingOf, createHome, installApp, removeHome } from "./helpers";
 
 let home: string;
 let file: string;
@@ -107,7 +107,7 @@ describe("app OS grant store", () => {
   async function fill(count: number, name = (index: number) => `app-${index}`): Promise<void> {
     const apps = await Promise.all(Array.from({ length: count }, async (_, index) => {
       await installApp(home, `app-${index}`, { dir: name(index) });
-      return { app: name(index), binding: "1:1", scopes: ["agents.run"] };
+      return { app: name(index), binding: await bindingOf(home, name(index)), scopes: ["agents.run"] };
     }));
     await writeFile(file, JSON.stringify({ version: 1, apps }));
   }
@@ -118,7 +118,7 @@ describe("app OS grant store", () => {
     const store = createAppOsGrantStore({ homePath: home });
     await expect(store.grant(() => app("late"), "agents.run")).rejects.toBeInstanceOf(GrantsFullError);
     await store.grant(() => app("app-255"), "terminal.control");
-    expect(await store.scopes(await app("app-255"))).toEqual(["terminal.control"]);
+    expect(await store.scopes(await app("app-255"))).toEqual(["agents.run", "terminal.control"]);
     expect(await store.list()).toHaveLength(256);
   });
 
@@ -137,6 +137,32 @@ describe("app OS grant store", () => {
     await store.grant(() => app("late"), "terminal.control");
     const expected = [...Array.from({ length: 256 }, (_, index) => `app-${index}`).filter((name) => name !== "app-1" && name !== "app-200"), "late"];
     expect((await store.list()).map((entry) => entry.identity).sort()).toEqual(expected.sort());
+  });
+
+  it("keeps the approval of an app on disk that cannot be resolved right now, at the limit", async () => {
+    await fill(256);
+    const index = JSON.parse(await readFile(file, "utf8")) as { apps: { app: string; binding: string }[] };
+    // Its directory is no valid identity, so its slug names it and no path does.
+    const spaced = "App Five";
+    await rename(join(home, "apps/app-5"), join(home, "apps", spaced));
+    for (const [slug, content] of [["app-1", "{ half written"], ["app-2", null]] as const) {
+      const manifest = join(home, "apps", slug, "matrix.json");
+      if (content === null) await rm(manifest); else await writeFile(manifest, content);
+    }
+    await installApp(home, "app-3", { dir: "copy-of-three" });
+    const replaced = join(home, "apps/app-4");
+    await rename(replaced, join(home, "old"));
+    await installApp(home, "app-4");
+    await installApp(home, "late");
+    const store = createAppOsGrantStore({ homePath: home });
+    await store.grant(() => app("late"), "agents.run");
+    const kept = (await store.list()).map((entry) => entry.identity);
+    expect(kept).toHaveLength(256);
+    expect(kept).toEqual([...index.apps.map((entry) => entry.app).filter((name) => name !== "app-4"), "late"]);
+    expect(await store.scopes(await app("app-5"))).toEqual(["agents.run"]);
+    // Repaired, it still has what the owner approved.
+    await installApp(home, "app-1");
+    expect(await store.scopes(await app("app-1"))).toEqual(["agents.run"]);
   });
 
   it("drops nothing while the apps directory cannot be read", async () => {

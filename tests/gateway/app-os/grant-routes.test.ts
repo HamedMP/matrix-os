@@ -7,7 +7,7 @@ import { APP_OS_ERROR_MESSAGES, AppOsGrantListSchema, type AppOsCallReply } from
 import { authMiddleware } from "../../../packages/gateway/src/auth";
 import { registerAppOs } from "../../../packages/gateway/src/server/app-os-routes";
 import { createGateway, OWNER, platformHeaders, stubManagedEnv, TOKEN } from "./gateway";
-import { createHome, installApp, installationOf, removeHome } from "./helpers";
+import { bindingOf, createHome, installApp, installationOf, removeHome } from "./helpers";
 
 let home: string;
 beforeEach(async () => { stubManagedEnv(); home = await createHome(); });
@@ -163,7 +163,7 @@ describe("/api/app-grants", () => {
     const names = Array.from({ length: 256 }, (_, index) => `a${index}`);
     for (const name of names) await installApp(home, name);
     await writeFile(join(home, "system/app-os-grants.json"), JSON.stringify({
-      version: 1, apps: names.map((app) => ({ app, binding: "1:1", scopes: ["agents.run"] })),
+      version: 1, apps: await Promise.all(names.map(async (app) => ({ app, binding: await bindingOf(home, app), scopes: ["agents.run"] }))),
     }));
     expect(await grant(createGateway(home), "term", "terminal.control")).toEqual(failure("too_large"));
   });
