@@ -9,7 +9,7 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
   notForApps("Grants and revokes app permissions", [
     "GET POST /api/app-grants",
     // The gateway takes the rest of the path as one parameter, so its method is not seen here.
-    "ANY /api/app-grants/:p/:p",
+    "DELETE /api/app-grants/:p/:p",
   ]),
   // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
