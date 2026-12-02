@@ -332,7 +332,10 @@ export function createBotBrokerActions(deps: {
       try {
         await reauthorize(binding, undefined, request.action === "bot.event" || request.action === "bot.session.save");
         switch (request.action) {
+          case "bot.review.result":
+            return refusal(request.requestId, "denied");
           case "bot.run.load":
+            if (request.reviewBatch !== undefined) return refusal(request.requestId, "denied");
             return success(request.requestId, BotRunSpecSchema.parse(await deps.runs.loadRunSpec(binding)));
           case "bot.input.image":
             return success(request.requestId, BotImageChunkSchema.parse(await deps.runs.readImageChunk(binding, request.image)));
