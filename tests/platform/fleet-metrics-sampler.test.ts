@@ -32,11 +32,16 @@ async function host(id: string, status: 'active' | 'draining' | 'down') {
   });
 }
 
-function metrics(vms: HostdMetricsResponse['vms'] = []): HostdMetricsResponse {
+function metrics(vms: HostdMetricsResponse['vms'] = [], counts?: { runningVms: number; suspendedVms: number }): HostdMetricsResponse {
   return {
-    host: { cpuPercent: 12.5, load1: 2, memTotalMiB: 262_144, memAvailableMiB: 150_000, poolFreeBytes: 10 * 1024 ** 3, thinPool: { dataPercent: 40, metadataPercent: 10 } },
+    host: {
+      cpuPercent: 12.5, load1: 2, memTotalMiB: 262_144, memAvailableMiB: 150_000, poolFreeBytes: 10 * 1024 ** 3,
+      thinPool: { dataPercent: 40, metadataPercent: 10 },
+      runningVms: counts?.runningVms ?? vms.filter((v) => v.state === 'running').length,
+      suspendedVms: counts?.suspendedVms ?? vms.filter((v) => v.state === 'suspended').length,
+    },
     vms,
-    truncated: false,
+    truncated: counts !== undefined,
   };
 }
 
@@ -109,7 +114,60 @@ describe('fleet metrics sampler', () => {
     });
     expect(await sampler.tick()).toMatchObject({ sampled: 1 });
     expect(await db.executor.selectFrom('fleet_host_samples').selectAll().executeTakeFirst())
-      .toMatchObject({ mem_available_mib: 1000, cpu_percent: null, running_vms: 0 });
+      .toMatchObject({ mem_available_mib: 1000, cpu_percent: null, running_vms: 3, suspended_vms: 2 });
+  });
+});
+
+describe('fleet metrics sampler edge cases', () => {
+  it('uses host-wide counts when the VM list is truncated', async () => {
+    await host('host-a', 'active');
+    const sampler = createFleetMetricsSampler({
+      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      clientFor: () => ({ metrics: async () => metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', 'm1', 'running')], { runningVms: 600, suspendedVms: 40 }), capacity: async () => { throw new Error('unused'); } }),
+    });
+    await sampler.tick();
+    expect(await db.executor.selectFrom('fleet_host_samples').select(['running_vms', 'suspended_vms']).executeTakeFirst())
+      .toEqual({ running_vms: 600, suspended_vms: 40 });
+  });
+
+  it('stores a stale VM reading as unknown instead of as a current measurement', async () => {
+    await host('host-a', 'active');
+    const stale = { ...vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', 'm-stale', 'running'), sampledAt: new Date(NOW.getTime() - 10 * 60_000).toISOString() };
+    const sampler = createFleetMetricsSampler({
+      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      clientFor: () => ({ metrics: async () => metrics([stale, vm('vm_bbbbbbbbbbbbbbbbbbbbbbbb', 'm-fresh', 'running')]), capacity: async () => { throw new Error('unused'); } }),
+    });
+    await sampler.tick();
+    const rows = await db.executor.selectFrom('fleet_vm_samples').select(['machine_id', 'actual_mib', 'psi_some10']).orderBy('machine_id').execute();
+    expect(rows).toEqual([
+      { machine_id: 'm-fresh', actual_mib: 4096, psi_some10: 0.5 },
+      { machine_id: 'm-stale', actual_mib: null, psi_some10: null },
+    ]);
+  });
+
+  it('starts the next pass where a budget-cut pass stopped, so later hosts are not starved', async () => {
+    for (const id of ['host-a', 'host-b', 'host-c', 'host-d']) await host(id, 'active');
+    const seen: string[][] = [];
+    let current: string[] = [];
+    let minute = 0;
+    const sampler = createFleetMetricsSampler({
+      db, hosts: createMetalHostsRepository(db.kysely), log: () => {}, concurrency: 1, passBudgetMs: 60,
+      now: () => new Date(NOW.getTime() + 60_000 * minute),
+      clientFor: (h: MetalHost) => ({
+        metrics: async (signal?: AbortSignal) => {
+          current.push(h.id);
+          // host-a and host-b hang until the pass budget ends.
+          if (h.id === 'host-a' || h.id === 'host-b') {
+            await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new HostdError('timeout')), { once: true }));
+          }
+          return metrics();
+        },
+        capacity: async () => { throw new Error('unused'); },
+      }),
+    });
+    for (let i = 0; i < 2; i += 1) { current = []; await sampler.tick(); seen.push(current); minute += 1; }
+    expect(seen[0]).toEqual(['host-a']);
+    expect(seen[1]![0]).toBe('host-b');
   });
 });
 
@@ -171,6 +229,26 @@ describe('fleet metrics worker', () => {
     expect(tick).toHaveBeenCalledOnce();
     expect(sweep).toHaveBeenCalledOnce();
     expect(new Set(keys).size).toBe(2);
+  });
+
+  it('starts passes one interval apart, start to start', async () => {
+    vi.useFakeTimers();
+    try {
+      let clock = 0;
+      const starts: number[] = [];
+      const worker = startFleetMetricsWorker({
+        sampler: { tick: async () => { starts.push(clock); clock += 30_000; await Promise.resolve(); return { hosts: 0, sampled: 0, failed: 0, vmRows: 0 }; } },
+        sweep: async () => ({}), intervalMs: 60_000, log: () => {}, now: () => clock,
+        singleton: async (_key, run) => { await run(); return true; },
+      });
+      await worker.drain();
+      // The 30 s pass leaves 30 s until the next start, not a full minute.
+      clock = 60_000;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await worker.drain();
+      worker.stop();
+      expect(starts).toEqual([0, 60_000]);
+    } finally { vi.useRealTimers(); }
   });
 
   it('logs a failing pass instead of throwing', async () => {

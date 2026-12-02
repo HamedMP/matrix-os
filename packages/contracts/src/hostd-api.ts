@@ -128,6 +128,9 @@ export const HostdMetricsResponseSchema = z.object({
     memAvailableMiB: NullableNonNegative,
     poolFreeBytes: z.number().nonnegative(),
     thinPool: z.object({ dataPercent: PercentSchema, metadataPercent: PercentSchema }).nullable(),
+    /** Counts over every VM on the host, even when `vms` is truncated. */
+    runningVms: z.int().nonnegative(),
+    suspendedVms: z.int().nonnegative(),
   }),
   vms: z.array(HostdMetricsVmSchema).max(HOSTD_METRICS_MAX_VMS),
   truncated: z.boolean(),
