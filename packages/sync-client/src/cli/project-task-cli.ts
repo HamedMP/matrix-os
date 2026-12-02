@@ -5,7 +5,7 @@ import {
 import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
-  AGENT_BOARD_TOKEN_FILE_ENV, ProjectIdSchema, TASK_SESSION_TOKEN_ENV, TASK_SESSION_TOKEN_HEADER, TaskIdSchema, type ProjectTask,
+  AGENT_BOARD_TOKEN_FILE_ENV, ProjectIdSchema, TASK_SESSION_PORT_ENV, TASK_SESSION_TOKEN_ENV, TASK_SESSION_TOKEN_HEADER, TaskIdSchema, type ProjectTask,
 } from "@matrix-os/contracts/project-tasks";
 import { requireCliAuthToken } from "./auth-state.js";
 import { resolveLocalTerminalConnection } from "./local-terminal-connection.js";
@@ -88,7 +88,8 @@ export async function resolveTaskCliContext(
 
   const sessionToken = env[TASK_SESSION_TOKEN_ENV];
   // Only a task tab carries a session credential; without one the local token reaches no board.
-  const local = sessionToken && sessionToken.length <= 1_024 ? await resolveLocalTerminalConnection(flags, env) : null;
+  const local = sessionToken && sessionToken.length <= 1_024 
+    ? await resolveLocalTerminalConnection(flags, { ...env, PORT: env[TASK_SESSION_PORT_ENV] || env.PORT }) : null;
   if (local && sessionToken) {
     const client = createProjectTaskHttpClient({
       baseUrl: local.gatewayUrl,

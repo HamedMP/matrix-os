@@ -159,6 +159,16 @@ describe("matrix tasks from a task terminal tab", () => {
     expect(other.out[0]).toMatchObject({ error: { code: "project_out_of_scope" } });
   });
 
+  // Fault detected: a project workspace does not inherit the gateway's PORT, so a gateway on another
+  // port left every task command calling 4000.
+  it("calls the port the gateway put in the tab, not the pane's PORT", async () => {
+    const seed = await ownerTask("alpha", "Seed");
+    const fetch = await inPane(SESSION_ALPHA, await taskTab("proj_alpha", seed.id));
+    vi.stubEnv("MATRIX_TASK_GATEWAY_PORT", "4100");
+    expect((await cli("list", {})).out[0]).toMatchObject({ ok: true });
+    expect(new Set(fetch.mock.calls.map(([url]) => new URL(url).origin))).toEqual(new Set(["http://127.0.0.1:4100"]));
+  });
+
   it("is refused by the gateway for another project, owner-only routes and a forged credential", async () => {
     const beta = await ownerTask("beta", "Secret");
     const token = await taskTab("proj_alpha", "task_alpha");
