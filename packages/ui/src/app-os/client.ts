@@ -1,22 +1,31 @@
-import { APP_GRANTS_PATH, AppOsGrantListSchema, AppOsGrantRequestSchema, type AppOsGrantList, type AppOsGrantRequest } from "@matrix-os/contracts/app-os";
+import {
+  APP_GRANTS_PATH, AppOsCallReplySchema, AppOsError, AppOsGrantListSchema, AppOsGrantRequestSchema,
+  type AppOsGrantList, type AppOsGrantRequest,
+} from "@matrix-os/contracts/app-os";
 
-/** Each surface sends with its own authenticated client. A refused request must reject. */
+/** Each surface sends with its own authenticated client, and resolves with the JSON of the reply. A failed request must reject. */
 export interface AppGrantsTransport {
   request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown>;
 }
+/** Every method rejects with `AppOsError` when the gateway refuses. */
 export interface AppGrantsClient {
   list(): Promise<AppOsGrantList>;
   grant(request: AppOsGrantRequest): Promise<void>;
-  revoke(request: AppOsGrantRequest): Promise<void>;
+  revoke(request: Pick<AppOsGrantRequest, "app" | "scope">): Promise<void>;
 }
 
 export function createAppGrantsClient(transport: AppGrantsTransport): AppGrantsClient {
+  /** The gateway answers a refusal with HTTP 200, so the status alone proves nothing. */
+  async function send(...request: Parameters<AppGrantsTransport["request"]>): Promise<unknown> {
+    const reply = AppOsCallReplySchema.parse(await transport.request(...request));
+    if (!reply.ok) throw new AppOsError(reply.error.code, reply.error.scope);
+    return reply.result;
+  }
   return {
-    async list() { return AppOsGrantListSchema.parse(await transport.request("GET", APP_GRANTS_PATH)); },
-    async grant(request) { await transport.request("POST", APP_GRANTS_PATH, AppOsGrantRequestSchema.parse(request)); },
-    async revoke(request) {
-      const { app, scope } = AppOsGrantRequestSchema.parse(request);
-      await transport.request("DELETE", `${APP_GRANTS_PATH}/${encodeURIComponent(app)}/${encodeURIComponent(scope)}`);
+    async list() { return AppOsGrantListSchema.parse(await send("GET", APP_GRANTS_PATH)); },
+    async grant(request) { await send("POST", APP_GRANTS_PATH, AppOsGrantRequestSchema.parse(request)); },
+    async revoke({ app, scope }) {
+      await send("DELETE", `${APP_GRANTS_PATH}/${encodeURIComponent(app)}/${encodeURIComponent(scope)}`);
     },
   };
 }

@@ -22,7 +22,7 @@ export const appGrantsClient = createAppGrantsClient({
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error("App permissions unavailable");
-    return method === "GET" ? readBoundedJson(response, MAX_GRANTS_REPLY_BYTES) : undefined;
+    return readBoundedJson(response, MAX_GRANTS_REPLY_BYTES);
   },
 });
 
@@ -79,8 +79,9 @@ export async function installedAppName(app: string): Promise<string> {
 /** The App OS side of one app viewer on Web Canvas, Web Desktop and Web Mobile. */
 export function createShellAppOsBridge() {
   return createAppOsFrameBridge({
-    createHost: ({ app, documentId }) => createAppOsHost({
-      app, documentId, approvals, gatewayUrl: getGatewayUrl(), appName: () => installedAppName(app), getWsToken: getWebSocketQueryToken,
+    forgetViewer: (id) => approvals.forgetViewer(id),
+    createHost: ({ app, viewerId, documentId }) => createAppOsHost({
+      app, viewerId, documentId, approvals, gatewayUrl: getGatewayUrl(), appName: () => installedAppName(app), getWsToken: getWebSocketQueryToken,
     }),
   });
 }

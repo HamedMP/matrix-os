@@ -185,6 +185,61 @@ describe("generate() and navigate()", () => {
 });
 
 describe("MatrixOS.os in an app window", () => {
+  it("never shows the app an installation, in a reply or a stream error", async () => {
+    const installation = gateway.installation;
+    open();
+    const { frame, post } = await load();
+    const key = /key: "([^"]+)"/.exec(frame.srcdoc)![1]!;
+    const ask = (payload: unknown) => new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.on("message", (data) => { port1.close(); resolve(data); });
+      post({ type: "os:app-os", app: "term", documentKey: key, documentId: "d", payload }, [port2], { source: frame.contentWindow! });
+    });
+    const attach = { ref: { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` }, mode: "control", cols: 80, rows: 24 };
+    // The gateway still refuses after the approval, so the challenge itself travels on.
+    gateway.keepGrants = false;
+    const error = (scope: string) => ({ code: "approval_required", message: APP_OS_ERROR_MESSAGES.approval_required, scope });
+    const call = ask({ kind: "call", operation: "kernel.submit", input: { context: "x" } });
+    await allow();
+    expect(await call).toEqual({ ok: false, error: error("agents.run") });
+    const stream = ask({ kind: "open", operation: "terminal.tab.attach", input: attach });
+    await allow();
+    expect(await stream).toEqual({ type: "error", error: error("terminal.control") });
+    expect(gateway.paths("/api/app-grants").map(({ body }) => (body as { installation: string }).installation)).toEqual([installation, installation]);
+  });
+
+  it("does not ask again after the app reloads itself, only after it is reopened", async () => {
+    const view = open();
+    const first = await load();
+    first.app.generate("one");
+    fireEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
+    await settle();
+    first.unload();
+    const second = await load();
+    second.app.generate("two");
+    await settle();
+    // An app can also ask the viewer for a fresh frame.
+    second.post({ type: "matrix-os:session-expired", slug: "term" });
+    await waitFor(() => expect(frameOf("matrix-app:term")).not.toBe(second.frame));
+    (await load()).app.generate("three");
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(gateway.operations()).toEqual(["kernel.submit", "kernel.submit", "kernel.submit"]);
+    const refuse = async () => { fireEvent.click(await screen.findByRole("button", { name: "Don't allow" })); await settle(); };
+    const show = (path: string) => view.rerender(createElement(Fragment, null,
+      createElement(AppViewer, { path, sessionId: "session-1" }), createElement(AppPermissionPromptHost)));
+    show("matrix-app:notes");
+    await load("matrix-app:notes");
+    show("matrix-app:term");
+    (await load()).app.generate("four");
+    await refuse();
+    view.unmount();
+    open();
+    (await load()).app.generate("five");
+    await refuse();
+    expect(sent()).toEqual([]);
+  });
+
   it("lists and attaches through MessagePorts, and ends streams when the document reloads", async () => {
     open();
     const { app, unload } = await load();

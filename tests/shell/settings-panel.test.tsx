@@ -119,7 +119,7 @@ describe("Settings panel", () => {
     const requests: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       requests.push(new URL(input).pathname);
-      return Response.json({ apps: [{ app: "term", name: "My Terminal", scopes: ["terminal.control"] }] });
+      return Response.json({ ok: true, result: { apps: [{ app: "term", name: "My Terminal", scopes: ["terminal.control"] }] } });
     }));
     try {
       const { Settings } = await import("../../shell/src/components/Settings.js");
