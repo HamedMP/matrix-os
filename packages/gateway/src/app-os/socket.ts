@@ -50,7 +50,7 @@ interface Connection {
   app: string;
   /** The installation whose document this socket serves. Streams are checked against it. */
   installation: string;
-  /** Only for counting one app's sockets. */
+  /** Only for counting one app's sockets, with `installation`. */
   identity: string;
   principal: RequestPrincipal;
   raw: RawSocket;
@@ -119,9 +119,13 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
     }
   }
 
-  /** Takes a place for an upgrade, unless all are taken by sockets and other upgrades. */
+  /**
+   * Takes a place for an upgrade, unless all are taken by sockets and other
+   * upgrades. Windows of a replaced app count apart from its successor's.
+   */
   function reserve(admitted: Admitted): boolean {
-    const sameApp = [...connections, ...upgrading.keys()].filter(({ identity }) => identity === admitted.identity).length;
+    const sameApp = [...connections, ...upgrading.keys()].filter(({ identity, installation }) =>
+      identity === admitted.identity && installation === admitted.installation).length;
     if (connections.size + upgrading.size >= APP_OS_SOCKETS || sameApp >= APP_OS_SOCKETS_PER_APP) return false;
     const timer = setTimeout(() => { upgrading.delete(admitted); }, UPGRADE_MS);
     timer.unref();
