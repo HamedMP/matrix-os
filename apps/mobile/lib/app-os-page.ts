@@ -125,7 +125,15 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     return lane;
   }
 
+  /** Drops what waits for one stream. A script already with the page stays. */
+  function drop(stream: number): void {
+    const key = JSON.stringify({ stream });
+    for (const item of lanes.get(key)?.items ?? []) if ("text" in item) queuedBytes -= 2 * item.text.length;
+    lanes.delete(key);
+  }
+
   return {
+    drop,
     reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
     event(stream: number, event: unknown) {
       if (stalled) return;
@@ -133,14 +141,17 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
       const lane = laneFor({ stream });
       if (text.length > MAX_BATCH_CHARS) lane.snapshots++; else lane.smallChars += text.length;
       if (lane.snapshots > MAX_WAITING_SNAPSHOTS || lane.smallChars > MAX_APP_OS_STREAM_BUFFER_BYTES) {
-        for (const item of lane.items) if ("text" in item) queuedBytes -= 2 * item.text.length;
-        lane.items = [];
+        drop(stream);
         onOverflow(stream);
         return;
       }
       push({ stream }, { text, offset: 0 });
     },
-    close(stream: number, reason: string) { push({ stream }, { close: reason }); },
+    /** Only after a normal end does the app still get what waits. */
+    close(stream: number, reason: string) {
+      if (reason !== "ended" && reason !== "closed") drop(stream);
+      push({ stream }, { close: reason });
+    },
     confirm(confirmed: unknown) {
       if (!unconfirmed || confirmed !== unconfirmed) return;
       clearTimeout(check);
@@ -228,6 +239,8 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
     receive(message: Record<string, unknown>): void {
       if (message.confirm !== undefined) { queue.confirm(message.confirm); return; }
       const stream = Number(message.stream);
+      // What waits may outlive the stream itself.
+      if (message.close === true) queue.drop(stream);
       const handle = streams.get(stream);
       if (!handle) return;
       if (message.close === true) { streams.delete(stream); handle.close(); return; }
@@ -261,11 +274,12 @@ export const APP_OS_PAGE_SOURCE = `
       var key=batch.reply?"r"+batch.reply:"s"+batch.stream;
       batch.items.forEach(function(item){
         if(item.close!==undefined){delete osParts[key];endOsStream(batch.stream,item.close);return;}
+        if(!batch.reply&&!osStreams[batch.stream]){delete osParts[key];return;}
         (osParts[key]=osParts[key]||[]).push(item.part);
         if(!item.last)return;
         var value=JSON.parse(osParts[key].join(""));delete osParts[key];
         if(batch.reply)resolveReply(batch.reply,value);
-        else if(osStreams[batch.stream])osStreams[batch.stream].onEvent(value);
+        else osStreams[batch.stream].onEvent(value);
       });
       postStream({confirm:batch.seq});
     };
