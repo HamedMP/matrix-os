@@ -88,15 +88,21 @@ export async function suspendExpiredComps(
   return { handled, suspended };
 }
 
+/** The same paid-access rule as hasPaidAccess, as a predicate on an owner id column. */
+function paidAccessSql(ownerColumn: string, nowIso: string) {
+  const owner = sql.ref(ownerColumn);
+  return sql<boolean>`(
+    EXISTS (SELECT 1 FROM billing_entitlement_overrides o WHERE o.clerk_user_id = ${owner}
+      AND o.revoked_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > ${nowIso}))
+    OR EXISTS (SELECT 1 FROM billing_subscriptions s WHERE s.clerk_user_id = ${owner}
+      AND s.status IN ('active', 'trialing', 'past_due'))
+  )`;
+}
+
 /** Paid access right now: another active override (a comp extension or operator grant) or a live subscription. */
 async function hasPaidAccess(trx: PlatformDB, clerkUserId: string, nowIso: string): Promise<boolean> {
   const rows = await sql<{ paid: boolean }>`
-    SELECT (
-      EXISTS (SELECT 1 FROM billing_entitlement_overrides o WHERE o.clerk_user_id = ${clerkUserId}
-        AND o.revoked_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > ${nowIso}))
-      OR EXISTS (SELECT 1 FROM billing_subscriptions s WHERE s.clerk_user_id = ${clerkUserId}
-        AND s.status IN ('active', 'trialing', 'past_due'))
-    ) AS paid
+    SELECT ${paidAccessSql('owner.id', nowIso)} AS paid FROM (SELECT ${clerkUserId}::text AS id) AS owner
   `.execute(trx.executor);
   return rows.rows[0]?.paid === true;
 }
@@ -142,6 +148,9 @@ export async function resumeRepaidCompOwners(db: PlatformDB, now: Date): Promise
     .where('m.status', '=', 'suspended').where('m.deleted_at', 'is', null)
     .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_runtime_actions as r').select(sql<number>`1`.as('one'))
       .whereRef('r.machine_id', '=', 'a.machine_id').where('r.action', '=', 'resume').where('r.status', 'in', ['queued', 'running']))))
+    // Paid access is filtered before the limit, so owners who have not paid
+    // can never fill the page and starve owners who have.
+    .where(paidAccessSql('m.clerk_user_id', nowIso))
     .limit(RESUME_SCAN_LIMIT).execute();
   let queued = 0;
   for (const c of candidates) {
