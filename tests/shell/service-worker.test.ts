@@ -47,14 +47,14 @@ async function startWorker(kind: keyof typeof workers, stored: Record<string, Re
     /** The worker's answer, or "browser" when it leaves the request alone. */
     open: async (path: string, destination = "image", mode = destination === "image" ? "no-cors" : "navigate") => {
       let answer: Promise<Response> | undefined;
-      const request = { method: "GET", url: ORIGIN + path, mode, destination, headers: new Headers() };
+      const request = { method: "GET", url: ORIGIN + path, mode, destination, headers: new Headers(), referrer: `${ORIGIN}/`, referrerPolicy: "origin" };
       listeners.fetch!({ request, respondWith: (response: Promise<Response>) => { answer = response; } });
       return answer ? (await answer).text() : "browser";
     },
   };
 }
-const answerWith = (body: string, cacheControl?: string) => async () => {
-  const response = new Response(body, cacheControl ? { headers: { "cache-control": cacheControl } } : {});
+const answerWith = (body: string, cacheControl?: string, etag?: string) => async () => {
+  const response = new Response(body, { headers: { ...(cacheControl && { "cache-control": cacheControl }), ...(etag && { etag }) } });
   Object.defineProperty(response, "type", { value: "basic" });
   return response;
 };
@@ -71,7 +71,7 @@ describe.each(["shell", "platform"] as const)("%s worker and documents", (kind) 
 
   it("serves images, fonts and sounds offline but never a document", async () => {
     const worker = await startWorker(kind);
-    for (const path of ["/icons/a.svg", "/vm/alice/icons/a.svg", "/fonts/a.woff2", "/files/system/wallpapers/a.jpg", "/a.mp3"]) {
+    for (const path of ["/wallpapers/a.svg", "/fonts/a.woff2", "/textures/a.jpg", "/a.mp3"]) {
       worker.network.mockImplementation(answerWith("stored", "public, max-age=60"));
       expect(await worker.open(path)).toBe("stored");
       worker.network.mockRejectedValue(new Error("offline"));
@@ -81,6 +81,47 @@ describe.each(["shell", "platform"] as const)("%s worker and documents", (kind) 
         expect(await worker.open(path, destination, "no-cors"), `${path} ${destination}`).toBe("browser");
       }
       expect(await worker.open(path, "", "navigate")).toBe("browser");
+    }
+  });
+
+  it("loads owner documents past the HTTP cache and never from storage", async () => {
+    const worker = await startWorker(kind);
+    const content = ["/apps/notes/", "/apps/notes", "/files/a.html", "/icons/a.svg", "/system-icons/a.svg", "/modules/a/", "/api/files/blob", "/api/file-previews/a"];
+    const paths = ["", "/vm/alice", "/vm/alice/~runtime/review"].flatMap((prefix) => content.map((path) => prefix + path));
+    for (const path of [...paths, "/%61pps/notes/", "//apps/notes/"]) {
+      for (const [destination, mode] of [["document", "navigate"], ["iframe", "navigate"], ["embed", "no-cors"], ["object", "no-cors"], ["", "navigate"]]) {
+        worker.network.mockClear().mockImplementation(answerWith("fresh", "public, max-age=60"));
+        expect(await worker.open(path, destination, mode), `${path} ${destination}`).toBe("fresh");
+        expect(worker.network).toHaveBeenCalledWith(
+          expect.objectContaining({ url: ORIGIN + path }), { cache: "reload", referrer: `${ORIGIN}/`, referrerPolicy: "origin" });
+        // Nothing was stored, and the browser shows its own error page.
+        worker.network.mockRejectedValue(new Error("offline"));
+        await expect(worker.open(path, destination, mode)).rejects.toThrow("offline");
+      }
+    }
+    for (const path of ["/sign-in", "/application/", "/filesystem", "/api/apps"]) expect(await worker.open(path, "document"), path).toBe("browser");
+  });
+
+  it("keeps version-matched private icons for images only", async () => {
+    const icon = "/icons/a.png?v=abc";
+    const policy = "private, max-age=31536000, immutable";
+    for (const etag of ['"abc"', 'W/"abc"']) {
+      const worker = await startWorker(kind);
+      worker.network.mockImplementation(answerWith("icon", policy, etag));
+      expect(await worker.open(icon)).toBe("icon");
+      worker.network.mockRejectedValue(new Error("offline"));
+      expect(await worker.open(icon), etag).toBe("icon");
+      await expect(worker.open(icon, "document")).rejects.toThrow("offline");
+    }
+    for (const [path, cacheControl, etag, destination] of [
+      ["/icons/a.png?v=old", policy, '"abc"', "image"], ["/icons/a.png", policy, '"abc"', "image"], [icon, policy, undefined, "image"],
+      ["/icons/a.png?v=", policy, '""', "image"], [icon, "private, no-store", '"abc"', "image"], [icon, policy, '"abc"', ""],
+    ] as const) {
+      const worker = await startWorker(kind);
+      worker.network.mockImplementation(answerWith("icon", cacheControl, etag));
+      expect(await worker.open(path, destination, "no-cors")).toBe("icon");
+      worker.network.mockRejectedValue(new Error("offline"));
+      expect(await worker.open(path, destination, "no-cors"), `${path} ${cacheControl} ${etag} ${destination}`).toBe("offline");
     }
   });
 
@@ -113,13 +154,15 @@ describe("shell worker pages", () => {
     expect(await worker.open("/vm/alice", "document")).toBe("shell");
   });
 
-  it.each(["", "/~runtime/review"])("leaves owner content under /vm/<handle>%s to the network", async (slot) => {
+  it.each(["", "/~runtime/review"])("never keeps other content under /vm/<handle>%s as a page", async (slot) => {
     const worker = await startWorker("shell");
-    worker.network.mockImplementation(answerWith("document"));
-    for (const path of [
-      "/apps/notes/", "/apps/notes", "/files/a.html", "/icons/a.svg", "/system-icons/a.svg", "/modules/a/",
-      "/api/files/blob", "/gateway/apps/notes/", "//apps/notes/", "/%61pps/notes/", "/shared/..%2fapps/notes/",
-    ]) expect(await worker.open(`/vm/alice${slot}${path}`, "document"), path).toBe("browser");
+    for (const path of ["/apps/notes/", "//apps/notes/", "/%61pps/notes/", "/shared/..%2fapps/notes/"]) {
+      worker.network.mockImplementation(answerWith("document"));
+      await worker.open(`/vm/alice${slot}${path}`, "document");
+      worker.network.mockRejectedValue(new Error("offline"));
+      await expect(worker.open(`/vm/alice${slot}${path}`, "document"), path).rejects.toThrow("offline");
+    }
+    expect(await worker.open(`/vm/alice${slot}/gateway/apps/notes/`, "document")).toBe("browser");
   });
 });
 

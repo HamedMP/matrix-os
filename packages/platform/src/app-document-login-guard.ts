@@ -18,6 +18,10 @@ function hasOwnerLoginCookie(cookieHeader: string | undefined): boolean {
   });
 }
 
+function opensAppBesideLogin(identity: AppDomainIdentity, cookieHeader: string | undefined): boolean {
+  return identity.source === 'mobile-session' && hasOwnerLoginCookie(cookieHeader);
+}
+
 /**
  * An app page routed by its launch URL or route cookie alone never gets the real
  * origin in a browser that holds an owner login. The gateway cannot see these
@@ -28,6 +32,17 @@ export function isolateAppDocumentBesideLogin(
   identity: AppDomainIdentity,
   cookieHeader: string | undefined,
 ): void {
-  if (identity.source !== 'mobile-session' || !hasOwnerLoginCookie(cookieHeader)) return;
+  if (!opensAppBesideLogin(identity, cookieHeader)) return;
   headers.append('content-security-policy', 'sandbox allow-scripts allow-forms allow-popups allow-downloads');
+}
+
+/** The sandbox must join a full response: on a 304 it would replace the stored policy. */
+export function withholdValidatorsBesideLogin(
+  headers: Headers,
+  identity: AppDomainIdentity,
+  cookieHeader: string | undefined,
+): void {
+  if (!opensAppBesideLogin(identity, cookieHeader)) return;
+  headers.delete('if-none-match');
+  headers.delete('if-modified-since');
 }

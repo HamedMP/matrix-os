@@ -72,7 +72,23 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   // An ingress that signs the owner in, as a self-hosted install does.
   let servesEarlierWorker = true;
   let matrixWorker = EARLIER_MATRIX_WORKER;
+  let servesEarlierSvg = true;
+  let finishStream = () => {};
+  const documentRequests: Array<{ url?: string; cacheControl?: string; referer?: string }> = [];
   const ingress = createServer((req, res) => {
+    if (req.url?.startsWith("/files/probe/")) {
+      documentRequests.push({ url: req.url, cacheControl: req.headers["cache-control"], referer: req.headers.referer });
+      if (req.url.endsWith("/offline")) { req.socket.destroy(); return; }
+      if (req.url.endsWith("/redirect")) { res.writeHead(302, { location: "/files/probe/target", "set-cookie": "probe=kept; Path=/" }).end(); return; }
+      res.writeHead(200, { "content-type": "text/html" });
+      if (req.url.endsWith("/stream")) { res.write(`<p id="first">first</p>${" ".repeat(4096)}`); finishStream = () => res.end(`<p id="last">last</p>`); return; }
+      res.end("<p id=target>target</p>");
+      return;
+    }
+    if (req.url?.endsWith("/icon.svg?stored") && servesEarlierSvg) {
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400, immutable" }).end(SVG);
+      return;
+    }
     if (req.url === "/service-worker.js") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(matrixWorker); return; }
     if (req.headers["service-worker"] && servesEarlierWorker) {
       res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/" }).end("/* earlier worker */");
@@ -151,6 +167,13 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     });
     expect(await openSvg(), "the fixture reproduces a stored page").toBe(origin);
 
+    // The browser's HTTP cache holds one too, under the one-day immutable policy of owner images.
+    const openCachedSvg = async () => { await page.goto(`${origin}/apps/fixture/icon.svg?stored`); return page.getAttribute("svg", "data-origin"); };
+    servesEarlierSvg = true;
+    expect(await openCachedSvg()).toBe(origin);
+    servesEarlierSvg = false;
+    expect(await openCachedSvg(), "the fixture reproduces an HTTP cache entry").toBe(origin);
+
     matrixWorker = script;
     await page.goto(`${origin}/`);
     await page.evaluate(async () => {
@@ -162,6 +185,26 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     });
     await expect.poll(() => page.evaluate(() => caches.keys()), { timeout: 10_000 }).not.toContain("matrix-os-static-v3");
     expect(await openSvg()).toBe("null");
+    expect(await openCachedSvg()).toBe("null");
+
+    // Frames, redirects, streams and failures still work through the worker.
+    await page.goto(`${origin}/`);
+    await page.evaluate(() => { const frame = document.createElement("iframe"); frame.src = "/apps/fixture/icon.svg?stored"; document.body.append(frame); });
+    await expect.poll(() => page.frames()[1]?.getAttribute("svg", "data-origin", { timeout: 1_000 }), { timeout: 10_000 }).toBe("null");
+    documentRequests.length = 0;
+    await page.evaluate(() => { location.href = "/files/probe/redirect"; });
+    await page.waitForSelector("#target");
+    expect(page.url()).toBe(`${origin}/files/probe/target`);
+    expect((await context.cookies()).some((cookie) => cookie.name === "probe")).toBe(true);
+    expect(documentRequests).toEqual(["redirect", "target"].map((name) => expect.objectContaining({ url: `/files/probe/${name}`, cacheControl: "no-cache", referer: `${origin}/` })));
+    await page.goto(`${origin}/files/probe/stream`, { waitUntil: "commit" });
+    await page.waitForSelector("#first");
+    expect(await page.locator("#last").count()).toBe(0);
+    finishStream();
+    await page.waitForSelector("#last");
+    await expect(page.goto(`${origin}/files/probe/offline`)).rejects.toThrow("net::ERR");
+    await page.waitForURL("chrome-error://chromewebdata/");
+
     await page.goto(`${origin}/`);
     await store(current);
     expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe("activated");

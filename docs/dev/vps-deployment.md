@@ -1048,6 +1048,8 @@ The gateway serves icon and image files with ETag headers. Bare icon URLs (`/ico
 
 The platform proxy mirrors the same rule on `app.matrix-os.com`: version-matched icons get `private, max-age=31536000, immutable` and drop `Vary: Cookie`, because Clerk rotates the session cookie roughly every minute and a cookie-varied entry would otherwise be a cache miss on every shell open. Unversioned or stale-version icon responses keep the 24-hour `Vary: Cookie` policy.
 
+The service workers store a `private` response only for an image request whose `?v=` matches the ETag. Documents under owner-controlled paths (apps, files, icons, modules) are never stored or answered from storage: a controlling worker loads them with `cache: "reload"`. The gateway answers `304` only for inert content that still matches, without a `Content-Security-Policy`; content that can be a document is always sent in full. Workers do not reach CDN entries, so a release that changes document headers needs a CDN purge of those paths.
+
 ### Cloudflare Cache Behavior
 
 Cloudflare sits between the browser and the origin (gateway). It has its own cache layer with important quirks:

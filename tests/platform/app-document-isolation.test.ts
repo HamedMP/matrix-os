@@ -69,6 +69,36 @@ it('gives an app page the real origin only for a native app session without an o
     expect(await csp('/apps/notes/', `${appSession}; __session=expired`)).toContain('sandbox allow-scripts');
     expect(await csp('/apps/notes/', `${appSession}; __client_uat_x=1790000000`)).toContain('sandbox allow-scripts');
 
+    // In that browser the platform alone adds the sandbox, so the gateway must never answer 304.
+    const script = '/apps/notes/assets/app.js';
+    const validators = { 'if-none-match': (await open(script, { cookie: appSession })).headers.get('etag')!, 'sec-fetch-dest': 'script' };
+    expect((await open(script, { cookie: appSession, ...validators })).status).toBe(304);
+    expect((await open(script, { cookie: `${appSession}; __session=expired`, ...validators })).status).toBe(200);
+
+    // Retirement reaches browsers that the platform can no longer route, with the gateway's exact answer.
+    const retirement = await gateway.request('https://gateway.invalid/apps/notes/sw.js', { headers: { 'service-worker': 'script' } });
+    const retirementScript = await retirement.text();
+    expect(retirementScript).toContain('registration.unregister()');
+    vi.mocked(fetch).mockClear();
+    for (const prefix of ['', '/vm/alice', '/vm/nobody', '/vm/alice/~runtime/review']) {
+      for (const path of ['/apps/notes/sw.js', '/apps/notes/assets/sw.js?v=1', '/%61pps/notes/sw.js', '/modules/fixture/sw.js']) {
+        for (const cookie of ['', '__session=expired']) {
+          const response = await open(prefix + path, { cookie, 'service-worker': 'script' });
+          expect(response.status, prefix + path).toBe(200);
+          expect(await response.text()).toBe(retirementScript);
+          for (const name of ['content-type', 'cache-control', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'service-worker-allowed', 'x-content-type-options']) {
+            expect(response.headers.get(name), name).toBe(retirement.headers.get(name));
+          }
+        }
+      }
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    const shellWorker = await (await open('/service-worker.js', { 'service-worker': 'script' })).text();
+    expect(shellWorker).toContain('cacheFirst');
+    for (const [path, headers] of [['/apps/notes/sw.js', {}], ['/vm/alice/service-worker.js', { 'service-worker': 'script' }]] as const) {
+      expect(await (await open(path, headers)).text(), path).not.toContain('registration.unregister()');
+    }
+
     // Documents and the retirement script below assets/ stay uncached; real assets keep the immutable policy.
     for (const prefix of ['', '/vm/alice']) {
       const cookie = `${appSession}; __session=valid`;
