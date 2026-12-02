@@ -6,7 +6,7 @@ import { splitSnapshot } from "../../../packages/gateway/src/app-os/snapshot-chu
 
 function reassemble(event: unknown, maxBytes?: number) {
   const chunks = splitSnapshot({ id: "s1", seq: 7, json: JSON.stringify(event) }, maxBytes);
-  const assembler = createAppOsChunkAssembler();
+  const assembler = createAppOsChunkAssembler("s1");
   let result: unknown;
   for (const [index, chunk] of chunks.entries()) {
     const pushed = assembler.push(chunk);
