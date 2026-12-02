@@ -72,7 +72,7 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
   });
   cleanup.push(() => hub.shutdown());
   const grantListeners = new Set<(identity: string) => void>();
-  const authorize = vi.fn(async (app: string, operation: string, input: unknown): Promise<Authorized> =>
+  const authorize = vi.fn(async (app: string, operation: string, input: unknown, _installation: string): Promise<Authorized> =>
     ({ ok: true, app: { identity: app }, scope: requiredAppOsScope(operation as AppOsOperationName, input) }));
 
   const app = new Hono();
@@ -109,9 +109,9 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
   });
   cleanup.push(() => socket.close());
 
-  async function connect(query = "app=my-terminal") {
+  async function connect(query = "app=my-terminal", installation = `&installation=${INSTALLATION}`) {
     upgraded = undefined;
-    const response = await app.request(`/ws/app-os?${query}`);
+    const response = await app.request(`/ws/app-os?${query}${installation}`);
     const events = upgraded as WSEvents | undefined;
     const frames: AppOsServerFrame[] = [];
     const received: Record<string, Array<Record<string, unknown> & { type: string }>> = {};

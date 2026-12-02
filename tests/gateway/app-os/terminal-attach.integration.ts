@@ -132,7 +132,7 @@ function screenOf(messages: unknown[], id: string): string {
 
 it("runs a command for an app, stops it on revoke, and leaves the tab to the built-in Terminal", async () => {
   const gateway = await startGateway();
-  const app = await gateway.connect("/ws/app-os?app=my-terminal");
+  const app = await gateway.connect(`/ws/app-os?app=my-terminal&installation=${"a".repeat(64)}`);
   app.send({ type: "open", id: "t", operation: "terminal.tab.attach", input: { ref: gateway.ref, mode: "control", cols: 80, rows: 24 } });
   await vi.waitFor(() => expect(app.messages).toContainEqual({ type: "opened", id: "t" }), { timeout: 15_000 });
   // The typed command never contains the joined marker, so only real output can match.

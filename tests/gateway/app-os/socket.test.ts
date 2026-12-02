@@ -10,7 +10,7 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { authMiddleware } from "../../../packages/gateway/src/auth.js";
 import { APP_OS_SOCKETS, APP_OS_SOCKETS_PER_APP } from "../../../packages/gateway/src/app-os/socket.js";
-import { ATTACH, OWNERSHIP_KEY, appOsHarness, cleanupHarness, needsApproval, output, settle, snapshot } from "./stream-harness.js";
+import { ATTACH, INSTALLATION, OWNERSHIP_KEY, appOsHarness, cleanupHarness, needsApproval, output, settle, snapshot } from "./stream-harness.js";
 
 type Harness = Awaited<ReturnType<typeof appOsHarness>>;
 const typed = (h: Harness, index = 0) => h.attachments[index]!.sent.filter((frame) => frame.type === "input").map((frame) => frame.data);
@@ -35,6 +35,16 @@ describe("connecting", () => {
     expect(peer.raw.close).toHaveBeenCalledWith(1003, expect.any(String));
   });
 
+  it("needs exactly one valid installation at connect", async () => {
+    const h = await appOsHarness();
+    const one = `&installation=${INSTALLATION}`;
+    for (const query of ["", "&installation=", "&installation=abc", `&installation=${INSTALLATION.toUpperCase()}`, `${one}0`, `${one}${one}`,
+      `${one}&installation=${"b".repeat(64)}`]) {
+      expect((await h.connect("app=my-terminal", query)).response.status, query).toBe(400);
+    }
+    expect((await h.connect("app=my-terminal", one)).frames).toEqual([{ type: "ready" }]);
+  });
+
   it.each([401, 403, 500] as const)("answers %s before the upgrade when the owner check does", async (status) => {
     const h = await appOsHarness({ resolveOwner: () => ({ ok: false, status }) });
     const refused = await h.connect();
@@ -48,7 +58,7 @@ describe("connecting", () => {
       expect((await h.connect(index % 2 ? "app=chess" : "app=games%2Fchess")).frames).toEqual([{ type: "ready" }]);
     }
     for (const query of ["app=chess", "app=games%2Fchess"]) {
-      expect((await h.connect(query)).raw.close).toHaveBeenCalledWith(1013, expect.any(String));
+      expect((await h.connect(query)).response.status).toBe(429);
     }
     expect((await h.connect("app=other")).frames).toEqual([{ type: "ready" }]);
   });
@@ -65,14 +75,28 @@ describe("connecting", () => {
     const first = await connectAll(h, Array.from({ length: APP_OS_SOCKETS_PER_APP }, () => "one"));
     expect(first.map((peer) => peer.frames)).toEqual(first.map(() => [{ type: "ready" }]));
     const refused = await h.connect("app=one");
-    expect(refused.raw.close).toHaveBeenCalledWith(1013, expect.any(String));
+    expect(refused.response.status).toBe(429);
     expect(refused.frames).toEqual([]);
     first[0]!.drop();
     expect((await h.connect("app=one")).frames).toEqual([{ type: "ready" }]);
     for (let index = APP_OS_SOCKETS_PER_APP; index < APP_OS_SOCKETS; index++) {
       expect((await h.connect(`app=app${index}`)).frames).toEqual([{ type: "ready" }]);
     }
-    expect((await h.connect("app=last")).raw.close).toHaveBeenCalledWith(1013, expect.any(String));
+    expect((await h.connect("app=last")).response.status).toBe(429);
+  });
+
+  it("counts an upgrade before it finishes, and gives its place back when it never does", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = await appOsHarness();
+      const upgrade = async (app: string) => (await h.app.request(`/ws/app-os?app=${app}&installation=${INSTALLATION}`)).status;
+      const burst = (count: number, app: (index: number) => string) => Promise.all(Array.from({ length: count }, (_, index) => upgrade(app(index))));
+      const accepted = (statuses: number[]) => statuses.filter((status) => status === 200).length;
+      expect(accepted(await burst(20, () => "one"))).toBe(APP_OS_SOCKETS_PER_APP);
+      expect(accepted(await burst(100, (index) => `app${index}`))).toBe(APP_OS_SOCKETS - APP_OS_SOCKETS_PER_APP);
+      vi.advanceTimersByTime(10_000);
+      expect(await upgrade("one")).toBe(200);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each([
@@ -99,7 +123,7 @@ describe("connecting", () => {
 
 describe("opening", () => {
   it.each([
-    ["undeclared", appOsFailure("undeclared", "terminal.control")], ["denied", appOsFailure("denied", "terminal.control")],
+    ["undeclared", appOsFailure("undeclared", "terminal.control")], ["conflict", appOsFailure("conflict")], ["denied", appOsFailure("denied", "terminal.control")],
     ["approval_required, with what a host must ask about", needsApproval()],
   ])("answers the authorizer's refusal unchanged: %s", async (_name, failure) => {
     const h = await appOsHarness();
@@ -107,7 +131,7 @@ describe("opening", () => {
     const peer = await h.connect();
     peer.open("t");
     await vi.waitFor(() => expect(peer.of("t")).toEqual([{ type: "error", id: "t", error: failure.error }]));
-    expect(h.authorize).toHaveBeenCalledWith("my-terminal", "terminal.tab.attach", ATTACH);
+    expect(h.authorize).toHaveBeenCalledWith("my-terminal", "terminal.tab.attach", ATTACH, INSTALLATION);
     expect(h.attachments).toEqual([]);
   });
 
@@ -307,6 +331,23 @@ describe("staying authorized", () => {
     await vi.waitFor(() => expect(peer.closedWith("t")).toEqual(["denied"]));
   });
 
+  it("checks the socket's own installation at every open and grant change", async () => {
+    const h = await appOsHarness();
+    const other = "b".repeat(64);
+    const peers = [await h.connect(), await h.connect("app=my-terminal", `&installation=${other}`)];
+    for (const peer of peers) await peer.opened("t");
+    h.authorize.mockClear();
+    h.grantsChanged();
+    expect(h.authorize.mock.calls.map((call) => call[3])).toEqual([INSTALLATION, other]);
+    h.authorize.mockImplementation(async (app, _operation, _input, installation) => installation === other
+      ? { ok: true, app: { identity: app }, scope: "terminal.control" } : appOsFailure("conflict"));
+    h.grantsChanged();
+    await vi.waitFor(() => expect(peers[0]!.closedWith("t")).toEqual(["denied"]));
+    peers[0]!.open("again");
+    await vi.waitFor(() => expect(peers[0]!.refusedWith("again")).toEqual(["conflict"]));
+    expect(peers[1]!.closedWith("t")).toEqual([]);
+  });
+
   it("follows grants under the authorizer's identity when the app connected by an alias", async () => {
     const h = await appOsHarness();
     h.authorize.mockResolvedValue({ ok: true, app: { identity: "games/chess" }, scope: "terminal.control" });
@@ -330,6 +371,8 @@ describe("staying authorized", () => {
 
     it.each([
       ["denied", "trust is lost", async () => appOsFailure("denied")],
+      ["denied", "the app is replaced", async (_app: string, _operation: string, _input: unknown, installation: string) =>
+        installation === INSTALLATION ? appOsFailure("conflict") : appOsFailure("unavailable")],
       ["denied", "the declaration is removed", async () => appOsFailure("undeclared", "terminal.control")],
       ["unavailable", "the check itself fails", async () => { throw new Error("EACCES"); }],
       ["unavailable", "grants cannot be read", async () => appOsFailure("unavailable")],
@@ -351,6 +394,20 @@ describe("staying authorized", () => {
       h.authorize.mockReturnValue(new Promise(() => {}));
       await vi.advanceTimersByTimeAsync(2 * APP_OS_REAUTHORIZE_MS);
       expect(peer.closedWith("t")).toEqual(["unavailable"]);
+    });
+
+    it("counts sockets that only send pings, for as long as they do", async () => {
+      const h = await appOsHarness();
+      const idle = await connectAll(h, Array.from({ length: APP_OS_SOCKETS }, (_, index) => `app${index % (APP_OS_SOCKETS / APP_OS_SOCKETS_PER_APP)}`));
+      for (let elapsed = 0; elapsed <= 2 * APP_OS_SOCKET_IDLE_MS; elapsed += 30_000) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        for (const peer of idle) peer.send({ type: "ping" });
+        expect((await h.connect("app=new")).response.status).toBe(429);
+      }
+      expect(idle.every((peer) => peer.raw.close.mock.calls.length === 0)).toBe(true);
+      expect(h.authorize).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(APP_OS_SOCKET_IDLE_MS + 5_000);
+      expect((await h.connect("app=new")).frames).toEqual([{ type: "ready" }]);
     });
 
     it("evicts a socket after 90 s without a frame, and a ping keeps it", async () => {
@@ -486,7 +543,9 @@ describe("shutdown", () => {
 });
 
 describe("over a real WebSocket", () => {
-  it("accepts the query token on exactly this path", async () => {
+  async function serveSocket(test: (tools: {
+    h: Harness; url: string; connect(path: string): WebSocket; refusal(path: string): Promise<number>;
+  }) => Promise<void>) {
     const app = new Hono();
     const ws = createNodeWebSocket({ app });
     app.use("*", authMiddleware("test-token"));
@@ -505,11 +564,36 @@ describe("over a real WebSocket", () => {
       socket.terminate();
       return response.statusCode;
     };
-    try {
-      expect(await refusal("/ws/app-os?app=my-terminal")).toBe(401);
-      expect(await refusal("/ws/app-os?app=my-terminal&token=wrong")).toBe(401);
+    try { await test({ h, url: `http://127.0.0.1:${address.port}`, connect, refusal }); }
+    finally { await new Promise<void>((resolve) => { h.socket.close(); server.close(() => resolve()); }); }
+  }
+  const PATH = `/ws/app-os?app=my-terminal&installation=${INSTALLATION}`;
+
+  it("refuses the upgrade at the socket limit, and counts sockets that subscribe to nothing", () =>
+    serveSocket(async ({ url, connect, refusal }) => {
+      // Not upgrades, so they take no place.
+      for (let index = 0; index <= APP_OS_SOCKETS_PER_APP; index++) {
+        expect((await fetch(`${url}${PATH}`, { headers: { authorization: "Bearer test-token" }, signal: AbortSignal.timeout(5_000) })).status).toBe(404);
+      }
+      const idle = Array.from({ length: APP_OS_SOCKETS_PER_APP }, () => connect(`${PATH}&token=test-token`));
+      await Promise.all(idle.map((socket) => once(socket, "open")));
+      for (const socket of idle) {
+        const pong = new Promise<void>((resolve) => { socket.on("message", (data) => { if (String(data).includes("pong")) resolve(); }); });
+        socket.send(JSON.stringify({ type: "ping" }));
+        await pong;
+      }
+      expect(await refusal(`${PATH}&token=test-token`)).toBe(429);
+      idle[0]!.close();
+      await once(idle[0]!, "close");
+      await once(connect(`${PATH}&token=test-token`), "open");
+    }));
+
+  it("accepts the query token on exactly this path", () =>
+    serveSocket(async ({ h, connect, refusal }) => {
+      expect(await refusal(PATH)).toBe(401);
+      expect(await refusal(`${PATH}&token=wrong`)).toBe(401);
       expect(await refusal("/ws/app-os/extra?token=test-token")).toBe(401);
-      const socket = connect("/ws/app-os?app=my-terminal&token=test-token");
+      const socket = connect(`${PATH}&token=test-token`);
       const frames: Array<{ type: string }> = [];
       socket.on("message", (data) => { frames.push(JSON.parse(String(data))); });
       await once(socket, "open");
@@ -517,6 +601,5 @@ describe("over a real WebSocket", () => {
       await vi.waitFor(() => expect(frames.map((frame) => frame.type)).toEqual(["ready", "opened", "event"]));
       socket.close();
       await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
-    } finally { await new Promise<void>((resolve) => { server.close(() => resolve()); }); }
-  });
+    }));
 });

@@ -16,7 +16,7 @@ async function statuses(gateway: Gateway, headers: Record<string, string>, env?:
   const responses = [
     await gateway.send("POST", "/api/app-os/call", call, headers, env),
     await gateway.send("GET", "/api/app-grants", undefined, headers, env),
-    await gateway.send("GET", "/ws/app-os?app=term", undefined, headers, env),
+    await gateway.send("GET", `/ws/app-os?app=term&installation=${await installationOf(home, "term")}`, undefined, headers, env),
     await gateway.send("POST", "/api/app-grants", { app: "term", scope: "terminal.control", installation: await installationOf(home, "term") }, headers, env),
     await gateway.send("DELETE", "/api/app-grants/term/terminal.control", undefined, headers, env),
   ];
@@ -76,7 +76,7 @@ describe("App OS callers on a managed computer", () => {
 
 describe("the query token of /ws/app-os", () => {
   const connect = async (gateway: Gateway, token: string) =>
-    (await gateway.send("GET", `/ws/app-os?app=term&token=${token}`, undefined, {})).status;
+    (await gateway.send("GET", `/ws/app-os?app=term&installation=${await installationOf(home, "term")}&token=${token}`, undefined, {})).status;
   const jwt = async (userId?: string) => (await jwtHeaders(userId)).authorization!.slice("Bearer ".length);
 
   it("accepts only the owner's session on a managed computer", async () => {
