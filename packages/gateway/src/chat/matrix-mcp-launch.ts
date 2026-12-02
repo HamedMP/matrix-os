@@ -36,6 +36,24 @@ export const MATRIX_COMPANY_DRIVE_TOOLS = [
   "mcp__matrix-integrations__read_company_drive_file",
 ] as const;
 
+/**
+ * The project board tools (spec 2699) a chat run with a board grant may call without a
+ * prompt. The gateway bounds them to the run's own project and attributes writes to the
+ * chat; archive, delete, settings and pull requests are not among them.
+ */
+export const MATRIX_PROJECT_TASK_READ_TOOLS = [
+  "mcp__matrix-integrations__project_task_list",
+  "mcp__matrix-integrations__project_task_get",
+] as const;
+
+export const MATRIX_PROJECT_TASK_WRITE_TOOLS = [
+  "mcp__matrix-integrations__project_task_create",
+  "mcp__matrix-integrations__project_task_update",
+  "mcp__matrix-integrations__project_task_move",
+  "mcp__matrix-integrations__project_task_comment",
+  "mcp__matrix-integrations__project_task_start",
+] as const;
+
 export type MatrixMcpRunScope = "discovery" | "call" | "integration_read" | "chat_call" | "chat_discovery" | "preview_drive_call";
 
 export interface PreviewDriveRunContext {

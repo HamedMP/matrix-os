@@ -222,6 +222,7 @@ export function createClaudeChatProviderAdapter(options: {
         input, homePath: options.homePath, prompt: input.prompt, permissionMode: selectedPermission,
         matrixCustomMcp: capability !== null,
         matrixCustomMcpScope: previewDrive ? "preview_drive_call" : mcpScope,
+        matrixProjectBoard: Boolean(boardGrant && capability && !previewDrive),
       });
       if (browserRun) configureClaudeSharedBrowser(launch, browserRun);
       finishClaudeChatLaunch(launch, resumeState?.canonicalHistoryRequired ? undefined : resumeState?.sessionId);
