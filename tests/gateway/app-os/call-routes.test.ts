@@ -1,9 +1,11 @@
 import { rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
-import { TerminalRuntimeError, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
+import { TerminalRuntimeError, TerminalRuntimeSocketClient, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
 import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import { encodeSocketFrame } from "../../../packages/terminal-runtime/src/socket-framing";
 import { authorizeAppOs } from "../../../packages/gateway/src/app-os/authorize";
 import { createAppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
 import { createGateway, HERDR_WORKSPACE_ID, jwtHeaders, stubManagedEnv, workspace, WORKSPACE_ID } from "./gateway";
@@ -348,6 +350,36 @@ describe("os.describe while the terminal runtime is not reachable", () => {
     mode = "works";
     wake();
     await vi.waitFor(async () => expect(await terminalStates()).toEqual(["available"]));
+  });
+
+  it("gives up on a hung runtime within a second, closes that connection, and asks again at the next describe", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const socketPath = join(home, "runtime.sock");
+    let asked = 0;
+    let open = 0;
+    let answers = false;
+    const server = createServer(socket => {
+      asked++; open++;
+      socket.on("close", () => { open--; }).on("error", () => undefined);
+      socket.on("data", data => {
+        const { requestId } = JSON.parse(data.subarray(4).toString()) as { requestId: string };
+        if (answers) socket.write(encodeSocketFrame({ version: 1, requestId, ok: true, result: [] }));
+      });
+    });
+    await new Promise<void>(resolve => { server.listen(socketPath, resolve); });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const gateway = createGateway(home, { streams: true, terminal: new TerminalRuntimeSocketClient({ socketPath }) });
+      const state = async () => {
+        const answer = await reply(gateway.call("os.describe"));
+        return answer.ok && AppOsDescriptionSchema.parse(answer.result).operations.find(({ name }) => name === "terminal.tabs.list")?.state;
+      };
+      expect(await state()).toBe("unavailable");
+      await vi.waitFor(() => expect([asked, open]).toEqual([1, 0]));
+      answers = true;
+      expect(await state()).toBe("available");
+      expect(asked).toBe(2);
+    } finally { await new Promise(resolve => { server.close(resolve); }); }
   });
 
   it("does not ask the runtime for an app without terminal scopes", async () => {
