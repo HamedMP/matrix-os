@@ -8,7 +8,7 @@ import { fetch as streamingFetch } from "expo/fetch";
 import type { MobileAppBridgeRequest } from "@/lib/app-capability-bridge";
 import type { AppOsLaunch } from "@/lib/app-os-host";
 import { openAppOsSocket } from "@/lib/app-os-socket";
-import { readAppInstallation } from "@/lib/requests/app-installation";
+import { readAppInstallation, readNamedInstallation } from "@/lib/requests/app-installation";
 
 import { getAppIdentity, getAppSlug } from "@/lib/apps";
 import {
@@ -112,10 +112,11 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
       const runtimeSlug = getAppSlug(matches[0]);
       if (installed.filter(app => getAppSlug(app) === runtimeSlug).length !== 1) throw new Error("App session unavailable. Try again.");
       const appIdentity = getAppIdentity(matches[0]);
-      const [session, installation] = await Promise.all([
-        createAppSession(getToken, gatewayUrl, runtimeSlug), readAppInstallation(getToken, gatewayUrl, appIdentity),
+      const [session, named] = await Promise.all([
+        createAppSession(getToken, gatewayUrl, runtimeSlug), readNamedInstallation(getToken, gatewayUrl, appIdentity),
       ]);
-      return { ...session, installation, appIdentity, appName: matches[0].name, runtimeSlug };
+      // Without an installation nothing is ever asked in the app's name.
+      return { ...session, installation: named?.installation, appIdentity, appName: named?.name ?? matches[0].name, runtimeSlug };
     },
   });
 

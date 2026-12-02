@@ -16,7 +16,7 @@ const MAX_GRANT_REPLY_BYTES = 16 * 1024;
 /** The signed-in computer an app was opened from. Its credentials stay here. */
 export interface AppOsConnection {
   computer: string;
-  /** Name from the authenticated app catalog. */
+  /** Name from the authenticated app catalog, read for the launch's installation. */
   name: string;
   request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit): Promise<Response>;
   openSocket(app: string, installation: string, signal: AbortSignal): Promise<WebSocket>;
