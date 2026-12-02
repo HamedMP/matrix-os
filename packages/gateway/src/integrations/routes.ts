@@ -650,8 +650,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       if (!mcpPresetBroker) return c.json({ error: "Not found" }, 404);
       try {
         const managed = (await mcpPresetBroker.listConnections(uid)).find(connection => connection.id === id);
-        if (managed && await mcpPresetBroker.disconnect(uid, id)) {
-          emit({ type: "integration:disconnected", service: managed.service, id });
+        if (await mcpPresetBroker.disconnect(uid, id)) {
+          if (managed) emit({ type: "integration:disconnected", service: managed.service, id });
           return c.json({ ok: true });
         }
       } catch (err: unknown) {

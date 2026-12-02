@@ -8,7 +8,7 @@ Matrix owns sign-in, credential storage, and tool execution for Figma and PostHo
 
 - A user opens Connect Apps and sees one Figma entry and one PostHog entry. On an eligible personal computer, each opens provider consent and shows the direct account after return. A shared preview explains the personal connection restriction.
 - Existing users can identify a legacy Figma or PostHog account and reconnect with the provider. Legacy credentials stay with the old provider until disconnected. New connects and reconnects use Matrix-owned credentials. After the rollout, legacy rows cannot authorize tool calls.
-- PostHog retains its managed scope checks while adding the existing event-query and insight-creation operations. Figma preserves file and node reads and comment reads and writes through the REST API. Writes require the existing Matrix approval path and a provider grant.
+- PostHog retains managed scope checks for event queries and saved insights. Connect Apps and Matrix Core use the same bounded actions and pin analytics requests to the selected project. Core writes require approval for the connection revision and exact arguments. Figma preserves file and node reads and comment reads and writes through the REST API. Writes require the existing Matrix approval path and a provider grant.
 - A user can refresh account status and disconnect. Missing or revoked credentials require explicit reconnection. Both apps use icons hosted by Matrix or the provider.
 
 ## Verification

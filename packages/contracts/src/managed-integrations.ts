@@ -41,8 +41,8 @@ const trendsWitness = {
 };
 export const MANAGED_INTEGRATIONS: Readonly<Record<string, ManagedIntegration>> = {
   posthog_oauth: { id: "posthog_oauth", name: "PostHog", category: "analytics",
-    // Server-side filtering keeps the discovered catalog within the MCP client cap.
-    url: "https://mcp.posthog.com/mcp?tools=projects-get,project-get,insights-list,insight-get,insight-update,query-trends,insight-create",
+    // The provider defaults to a single CLI tool. Force individual, allowlisted tools.
+    url: "https://mcp.posthog.com/mcp?mode=tools&tools=projects-get,project-get,insights-list,insight-get,insight-update,query-trends,insight-create",
     scopes: [...POSTHOG_MCP_READ_SCOPES, "query:read"], writeScopes: ["insight:write"],
     actions: {
       query: {

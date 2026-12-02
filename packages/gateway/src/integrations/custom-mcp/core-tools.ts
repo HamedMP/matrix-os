@@ -238,7 +238,8 @@ export class CoreToolService {
    * broker id is omitted rather than shadowing it.
    */
   private async inventory(userId: string, strictApps: boolean): Promise<CoreTarget[]> {
-    const [servers, apps] = await Promise.all([(this.options.broker.listCoreServers?.(userId) ?? this.options.broker.list(userId)), this.loadApps(userId, strictApps)]);
+    const [servers, apps] = await Promise.all([this.options.broker.listCoreServers?.(userId) ?? this.options.broker.list(userId),
+      this.loadApps(userId, strictApps)]);
     const brokerSlugs = assignCoreServiceSlugs(servers);
     const mergedSlugs = assignCoreServiceSlugs([...servers, ...apps.map(app => ({ id: app.connectionId, name: app.name }))]);
     const taken = new Set(brokerSlugs.values());

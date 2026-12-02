@@ -41,6 +41,9 @@ describe("managed MCP final write grant enforcement", () => {
   it("allows an explicitly authorized current grant", async () => {
     const f = fixture(); await expect(f.broker.callManagedPresetTool(f.input)).resolves.toEqual({ ok: true });
     expect(f.remote).toHaveBeenCalledOnce();
+    const url = new URL(f.remote.mock.calls[0][0].url);
+    expect(url.searchParams.get("mode")).toBe("tools");
+    expect(url.searchParams.get("tools")).toBe(new URL(f.row.url).searchParams.get("tools"));
   });
   it("rechecks scopes after token refresh narrows the current grant without a policy revision change", async () => {
     const f = fixture(); f.resolve.mockImplementationOnce(async () => { f.set({ accessToken: "fresh", managedWriteAccess: true, grantedScopes: ["insight:read"] }); return "Bearer fresh"; });

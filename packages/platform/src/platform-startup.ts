@@ -93,6 +93,7 @@ import {
 } from './granola-preset-broker.js';
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
+import { availableManagedActions, planManagedOAuthAction } from './managed-oauth-presets.js';
 import { createManagedPresetRouter } from './managed-preset-router.js';
 import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
 import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
@@ -195,6 +196,7 @@ interface GatewayCustomMcpModules {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
       getPreset(userId: string, presetId: string): Promise<any>;
+      refreshManagedOAuthPreset(userId: string, serverId: string): Promise<void>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
       callSelectedTool(input: { userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>; approvalGranted: boolean }): Promise<unknown>;
@@ -862,6 +864,7 @@ async function startPlatformServerWithCleanup(
         await orgPresetGate.assertAllowed({ userId: input.userId, serverUrl: FIGMA_REST_PRESET.url, toolName: input.actionId });
         return figmaBroker.callApproved(input, revision);
       } },
+      postHogCore: { availableManagedActions, planManagedOAuthAction },
     });
     // Matrix Core MCP (spec 2691): one tool service over this broker; usage rows go to platform Postgres.
     const coreMcp = await createPlatformCoreMcp({ db: db.kysely as never, coreModule: coreToolsModule, broker,
@@ -887,12 +890,7 @@ async function startPlatformServerWithCleanup(
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
     const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
       start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
-      refresh: async (userId, serverId) => {
-        const row = await customDb.getCustomMcpServerForBroker(serverId, userId);
-        if (!row?.enabled || row.status !== 'ready' || !await oauthManager.resolveAuthorization(userId, row)) {
-          throw new Error('Integration account unavailable');
-        }
-      },
+      refresh: (userId, serverId) => broker.refreshManagedOAuthPreset(userId, serverId),
     } });
     managedMcpPresetBroker = createManagedPresetRouter({
       granola: granolaBroker, posthog_oauth: managedOAuthBroker, loops: managedOAuthBroker, lemlist: managedOAuthBroker,
