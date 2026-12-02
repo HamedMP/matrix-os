@@ -6,6 +6,7 @@ import {
   APP_OS_ERROR_MESSAGES,
   APP_OS_HOST_OPERATIONS,
   APP_OS_HOST_OPERATION_PREFIX,
+  APP_OS_OPENING_EVENTS,
   APP_OS_OPERATION_NAME_MAX_CHARS,
   APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
@@ -34,7 +35,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   function isRecord(value) { return typeof value === "object" && value !== null; }
   function hasOwn(object, key) { return typeof key === "string" && Object.prototype.hasOwnProperty.call(object, key); }
-  function warn(what, error) { console.warn("[app-os] " + what, error && typeof error.name === "string" ? error.name : "UnknownError"); }
+  var errorKinds = ["TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError", "AppOsError"];
+  function warn(what, error) { console.warn("[app-os] " + what, isRecord(error) && errorKinds.indexOf(error.name) >= 0 ? error.name : "Error"); }
 
   function appOsError(code, scope) {
     var error = new Error(messages[code]);
@@ -85,7 +87,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   function attempt(work) { return new Promise(function(resolve) { resolve(work()); }); }
 
   function describe() {
-    return Promise.resolve().then(function() { return transport.describe(); }).then(null, function(error) {
+    return attempt(function() { return transport.describe(); }).then(null, function(error) {
       warn("describe failed", error);
       return null;
     }).then(function(reply) {
@@ -118,37 +120,51 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   function subscribe(name, input, handlers) {
     var closed = false;
-    var opened = false;
-    var endedWhileOpening = "";
+    var ended = null;
+    var held = [];
+    var flooded = false;
     function notify(method, value) {
       var failed = function(error) { warn("app handler failed", error); };
       try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
       catch (error) { failed(error); }
     }
-    function finish(reason, release, later) {
+    function finish(reason, release) {
       if (closed) return;
       closed = true;
-      if (!opened) { endedWhileOpening = reason; return; }
       var tell = function() { notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable"); };
       var released = release && release();
-      if (released) released.then(tell);
-      else if (later) setTimeout(tell, 0);
-      else tell();
+      if (released) released.then(tell); else tell();
     }
+    function deliver(step) { if (held) held.push(step); else step(); }
     return attempt(function() {
       requireName(name);
       var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_SEND_BYTES});
       return attempt(function() {
         return transport.open(name, payload, {
-          onEvent: function(event) { if (!closed) notify("onEvent", event); },
-          onClose: function(reason) { finish(reason, undefined, true); }
+          onEvent: function(event) {
+            if (ended !== null) return;
+            if (held && held.length >= ${APP_OS_OPENING_EVENTS}) { ended = "unavailable"; flooded = true; return; }
+            deliver(function() { if (!closed) notify("onEvent", event); });
+          },
+          onClose: function(reason) {
+            if (ended !== null) return;
+            ended = reason;
+            deliver(function() { finish(reason); });
+          }
         });
       }).then(null, function(error) { throw errorFrom(error); });
     }).then(function(stream) {
       return new Promise(function(resolve) { setTimeout(function() { resolve(stream); }, 0); });
     }).then(function(stream) {
-      if (closed) throw errorFrom({ code: endedWhileOpening });
-      opened = true;
+      if (ended !== null) {
+        if (flooded) closeStream();
+        throw errorFrom({ code: ended });
+      }
+      setTimeout(function() {
+        while (held.length > 0) held.shift()();
+        held = null;
+        if (flooded) finish("overflow", closeStream);
+      }, 0);
       function closeStream() {
         var failed = function(error) { warn("close failed", error); };
         try {
@@ -158,13 +174,13 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       }
       return Object.freeze({
         send: function(frame) {
-          if (closed) throw appOsError("unavailable");
+          if (closed || ended !== null) throw appOsError("unavailable");
           var payload = jsonCopy(frame, ${MAX_APP_OS_SEND_BYTES});
           var failed = function(error) { warn("send failed", error); finish("unavailable", closeStream); };
           try { Promise.resolve(stream.send(payload)).then(null, failed); } catch (error) { failed(error); }
         },
         close: function() {
-          finish("closed", closeStream);
+          finish("closed", ended === null ? closeStream : undefined);
         }
       });
     });

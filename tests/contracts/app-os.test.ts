@@ -6,6 +6,7 @@ import { AppFileRequestSchema } from "@matrix-os/contracts/app-files";
 import { TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import {
   APP_OS_ERROR_MESSAGES,
+  APP_OS_OPENING_EVENTS,
   APP_OS_OPERATIONS,
   APP_OS_RISKY_SCOPE_NAMES,
   APP_OS_SCOPES,
@@ -300,6 +301,13 @@ describe("App OS approvals", () => {
     }
   });
 
+  it("asks only about risky scopes", () => {
+    const error = { code: "approval_required", message: "x", scope: "terminal.list", installation };
+    expect(AppOsCallReplySchema.safeParse({ ok: false, error }).success).toBe(false);
+    expect(AppOsServerFrameSchema.safeParse({ type: "error", id: "s1", error }).success).toBe(false);
+    expect(AppOsGrantRequestSchema.safeParse({ app: "term", scope: "terminal.list", installation }).success).toBe(false);
+  });
+
   it("never carries a producer's own error text", () => {
     const error = { code: "unavailable", message: "connect ECONNREFUSED /run/zellij" };
     const fixed = { code: "unavailable", message: APP_OS_ERROR_MESSAGES.unavailable };
@@ -393,6 +401,8 @@ async function pageScriptFactory(): Promise<typeof createMatrixAppOs> {
   return evaluate;
 }
 
+/** A new stream first delivers what it held while opening. After that, events arrive as the host sends them. */
+const caughtUp = () => new Promise((resolve) => setTimeout(resolve, 5));
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe.each([
@@ -485,6 +495,7 @@ describe.each([
     const onEvent = vi.fn(); const onClose = vi.fn();
     const tab = await matrix.os.subscribe("terminal.tab.attach", attach, { onEvent, onClose });
     expect(plain(vi.mocked(transport.open).mock.calls[0]!.slice(0, 2))).toEqual(["terminal.tab.attach", attach]);
+    await caughtUp();
     state.handlers!.onEvent({ type: "output", seq: 1, data: "ok" });
     expect(onEvent.mock.calls).toEqual([[{ type: "output", seq: 1, data: "ok" }]]);
     tab.send({ type: "input", data: "ls\r" });
@@ -656,6 +667,7 @@ describe.each([
     const { matrix, state } = await setup();
     const onEvent = vi.fn(() => { throw new Error("app bug"); }); const onClose = vi.fn();
     await matrix.terminal.events({}, { onEvent, onClose });
+    await caughtUp();
     expect(() => state.handlers!.onEvent({ type: "missed", seq: 1 })).not.toThrow();
     state.handlers!.onEvent({ type: "missed", seq: 2 });
     state.handlers!.onClose("overflow"); state.handlers!.onClose("unavailable");
@@ -708,6 +720,65 @@ describe.each([
       expect(await failure(() => matrix.terminal.tab.attach(attach, { onClose })), `${turns}`).toEqual(fails("conflict"));
       expect(onClose).not.toHaveBeenCalled();
     }
+  });
+
+  it("holds opening events until the app has its stream, then delivers them in order", async () => {
+    const order: unknown[] = [];
+    let handlers!: Handlers;
+    const { matrix } = await setup({ open: async (_name: string, _input: unknown, given: Handlers) => {
+      handlers = given;
+      given.onEvent({ type: "output", seq: 1, data: "a" });
+      return { send: vi.fn(), close: vi.fn() };
+    } });
+    await matrix.terminal.tab.attach(attach, {
+      onEvent: (frame) => { order.push(frame.type === "output" ? frame.seq : frame.type); }, onClose: (reason) => { order.push(reason); },
+    }).then(() => { order.push("handed"); });
+    handlers.onEvent({ type: "output", seq: 2, data: "b" });
+    handlers.onClose("ended");
+    handlers.onEvent({ type: "output", seq: 3, data: "late" });
+    await vi.waitFor(() => { expect(order).toEqual(["handed", 1, 2, "ended"]); });
+  });
+
+  it("drops opening events of a failed subscription and refuses too many", async () => {
+    const onEvent = vi.fn(); const onClose = vi.fn(); const close = vi.fn();
+    const failed = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+      handlers.onEvent({ type: "output", seq: 1, data: "a" });
+      throw Object.assign(new Error("x"), { code: "denied" });
+    } });
+    expect(await failure(() => failed.matrix.terminal.tab.attach(attach, { onEvent, onClose }))).toEqual(fails("denied"));
+    const flooded = await setup({ open: async (_name: string, _input: unknown, handlers: Handlers) => {
+      for (let seq = 0; seq <= APP_OS_OPENING_EVENTS; seq++) handlers.onEvent({ type: "output", seq, data: "a" });
+      return { send: vi.fn(), close };
+    } });
+    expect(await failure(() => flooded.matrix.terminal.tab.attach(attach, { onEvent, onClose }))).toEqual(fails("unavailable"));
+    expect(close).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("starts discovery in the turn the app asked", async () => {
+    const order: string[] = [];
+    const { matrix } = await setup({
+      describe: async () => { order.push("describe"); return { version: 1, operations: [] }; },
+      call: async () => { order.push("call"); return { ok: true, result: { granted: true } }; },
+    });
+    const described = matrix.os.describe();
+    await matrix.os.call("permissions.request", { scope: "apps.write" });
+    await described;
+    expect(order).toEqual(["describe", "call"]);
+  });
+
+  it("logs no host text, not even an error's name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const secret = Object.assign(new Error("x"), { name: "pg_10_0_0_1_Error" });
+    const { matrix, state } = await setup({ describe: async () => { throw secret; } });
+    state.close.mockImplementation(() => { throw secret; });
+    await matrix.os.describe();
+    (await matrix.terminal.tab.attach(attach, {})).close();
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("pg_");
+    warn.mockRestore();
   });
 
   it("gives the app its stream before any close of it", async () => {

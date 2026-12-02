@@ -14,6 +14,7 @@ import {
   APP_OS_DESCRIBED_OPERATIONS,
   APP_OS_ERROR_MESSAGES,
   type APP_OS_HOST_OPERATIONS,
+  APP_OS_OPENING_EVENTS,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
@@ -101,6 +102,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** Only a standard name: a host's own error name can carry provider details into the app's console. */
+const ERROR_KINDS = ["TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError", "AppOsError"];
+function errorKind(error: unknown): string {
+  return ERROR_KINDS.find((kind) => isRecord(error) && error.name === kind) ?? "Error";
+}
+
 function errorFrom(value: unknown): AppOsError {
   if (!isRecord(value)) return new AppOsError("unavailable");
   const code = APP_OS_ERROR_CODES.find((known) => known === value.code)
@@ -118,7 +125,7 @@ function requireName(name: unknown): void {
 function jsonCopy(value: unknown, maxBytes: number): unknown {
   let text: string | undefined;
   try { text = JSON.stringify(value); }
-  catch (error: unknown) { console.warn("[app-os] payload rejected", error instanceof Error ? error.name : "UnknownError"); }
+  catch (error: unknown) { console.warn("[app-os] payload rejected", errorKind(error)); }
   if (text === undefined) throw new AppOsError("invalid_request");
   if (appOsUtf8Bytes(text) > maxBytes) throw new AppOsError("too_large");
   return JSON.parse(text) as unknown;
@@ -133,7 +140,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
   async function describe(): Promise<AppOsDescription> {
     let reply: unknown;
     try { reply = await transport.describe(); }
-    catch (error: unknown) { console.warn("[app-os] describe failed", error instanceof Error ? error.name : "UnknownError"); }
+    catch (error: unknown) { console.warn("[app-os] describe failed", errorKind(error)); }
     const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations.slice(0, APP_OS_DESCRIBED_OPERATIONS) : [];
     // A newer gateway can serve operations this host was not built with. Their calls pass through it unchanged.
     const names = [...entries.map((entry) => isRecord(entry) ? entry.name : undefined), ...Object.keys(APP_OS_OPERATIONS)];
@@ -160,42 +167,61 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
   async function subscribe(name: string, input: unknown, handlers?: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }> {
     requireName(name);
     const payload = jsonCopy(input === undefined ? {} : input, MAX_APP_OS_SEND_BYTES);
+    /** The app closed the stream, or heard that it closed. */
     let closed = false;
-    let opened = false;
-    let endedWhileOpening = "";
+    /** The host ended the stream: nothing more comes or goes. */
+    let ended: string | null = null;
+    /** What the host said before the app had its stream, in order. Null once the app is caught up. */
+    let held: (() => void)[] | null = [];
     function notify(method: "onEvent" | "onClose", value: unknown): void {
-      const failed = (error: unknown) => console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError");
+      const failed = (error: unknown) => console.warn("[app-os] app handler failed", errorKind(error));
       // Delivery does not wait for an async handler; its rejection is only logged.
       try { Promise.resolve((handlers?.[method] as ((value: unknown) => unknown) | undefined)?.call(handlers, value)).catch(failed); }
       catch (error: unknown) { failed(error); }
     }
     /** Nothing more is sent or delivered at once. The app hears of it after the transport let go. */
-    function finish(reason: string, release?: () => Promise<void> | undefined, later = false): void {
+    function finish(reason: string, release?: () => Promise<void> | undefined): void {
       if (closed) return;
       closed = true;
-      // Before the app has its stream, the rejected subscription says it instead.
-      if (!opened) { endedWhileOpening = reason; return; }
       const tell = () => { notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable"); };
       const released = release?.();
       if (released) void released.then(tell);
-      else if (later) setTimeout(tell, 0);
       else tell();
     }
+    function deliver(step: () => void): void {
+      if (held) held.push(step);
+      else step();
+    }
+    let flooded = false;
     let stream: { send(frame: unknown): void; close(): void };
     try {
       stream = await transport.open(name, payload, {
-        onEvent: (event) => { if (!closed) notify("onEvent", event); },
-        // Told in a later task, so the app always has its stream first.
-        onClose: (reason) => { finish(reason, undefined, true); },
+        onEvent: (event) => {
+          if (ended !== null) return;
+          if (held && held.length >= APP_OS_OPENING_EVENTS) { ended = "unavailable"; flooded = true; return; }
+          deliver(() => { if (!closed) notify("onEvent", event); });
+        },
+        onClose: (reason) => {
+          if (ended !== null) return;
+          ended = reason;
+          deliver(() => { finish(reason); });
+        },
       });
     } catch (error: unknown) { throw errorFrom(error); }
     // One task later, not a number of promise turns: those differ between clients and realms.
     await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-    if (closed) throw errorFrom({ code: endedWhileOpening });
-    opened = true;
+    if (ended !== null) {
+      if (flooded) void closeStream();
+      throw errorFrom({ code: ended });
+    }
+    setTimeout(() => {
+      for (let step = held?.shift(); step; step = held?.shift()) step();
+      held = null;
+      if (flooded) finish("overflow", closeStream);
+    }, 0);
     /** A promise only for an asynchronous close. It never rejects. */
     function closeStream(): Promise<void> | undefined {
-      const failed = (error: unknown) => { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); };
+      const failed = (error: unknown) => { console.warn("[app-os] close failed", errorKind(error)); };
       try {
         const result = stream.close() as unknown;
         return isRecord(result) && typeof result.then === "function" ? Promise.resolve(result).then(() => undefined, failed) : undefined;
@@ -203,11 +229,11 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     }
     return Object.freeze({
       send(frame: unknown) {
-        if (closed) throw new AppOsError("unavailable");
+        if (closed || ended !== null) throw new AppOsError("unavailable");
         const payload = jsonCopy(frame, MAX_APP_OS_SEND_BYTES);
         // A host may send over asynchronous IPC. Any failure, now or later, ends the stream.
         const failed = (error: unknown) => {
-          console.warn("[app-os] send failed", error instanceof Error ? error.name : "UnknownError");
+          console.warn("[app-os] send failed", errorKind(error));
           finish("unavailable", closeStream);
         };
         try { Promise.resolve(stream.send(payload) as unknown).catch(failed); }
@@ -215,7 +241,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       },
       close() {
         // The transport first: an app may open a replacement from `onClose` while at the stream limit.
-        finish("closed", closeStream);
+        finish("closed", ended === null ? closeStream : undefined);
       },
     });
   }
