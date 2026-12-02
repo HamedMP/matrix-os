@@ -100,3 +100,62 @@ async function hasPaidAccess(trx: PlatformDB, clerkUserId: string, nowIso: strin
   `.execute(trx.executor);
   return rows.rows[0]?.paid === true;
 }
+
+/**
+ * For the billing dispatcher: is a `comp_expired` suspension of this machine
+ * still wanted? The owner may have subscribed again (or been given a new
+ * comp) after the suspension was queued; subscription webhooks do not cancel
+ * ordinary suspensions, so the dispatcher asks this before and during the
+ * suspension and cancels it when paid access is back.
+ */
+export async function compExpirySuspensionStillDue(db: PlatformDB, machineId: string, now: Date): Promise<boolean> {
+  const machine = await db.executor.selectFrom('user_machines').select('clerk_user_id')
+    .where('machine_id', '=', machineId).executeTakeFirst();
+  if (!machine) return false;
+  return !(await hasPaidAccess(db, machine.clerk_user_id, now.toISOString()));
+}
+
+/** Marks a running `comp_expired` suspension as cancelled, so finalizing it records `canceled`. */
+export async function requestCompExpiryCancel(db: PlatformDB, actionId: string, now: Date): Promise<void> {
+  await db.executor.updateTable('billing_runtime_actions')
+    .set({ cancel_requested_at: now.toISOString(), updated_at: now.toISOString() })
+    .where('id', '=', actionId).where('reason', '=', 'comp_expired').where('status', '=', 'running')
+    .execute();
+}
+
+const RESUME_SCAN_LIMIT = 100;
+const RESUME_LOOKBACK_MS = 90 * 24 * 60 * 60_000;
+
+/**
+ * Undoes a completed `comp_expired` suspension once the owner has paid
+ * access again: queues a billing resume for a runtime that is still
+ * suspended and has no resume already queued or running. Bounded to recent
+ * suspensions; returns how many resumes were queued.
+ */
+export async function resumeRepaidCompOwners(db: PlatformDB, now: Date): Promise<number> {
+  const nowIso = now.toISOString();
+  const candidates = await db.executor.selectFrom('billing_runtime_actions as a')
+    .innerJoin('user_machines as m', 'm.machine_id', 'a.machine_id')
+    .select(['m.clerk_user_id', 'm.runtime_slot', 'a.stripe_subscription_id', 'a.machine_id'])
+    .where('a.reason', '=', 'comp_expired').where('a.action', '=', 'suspend').where('a.status', '=', 'completed')
+    .where('a.completed_at', '>=', new Date(now.getTime() - RESUME_LOOKBACK_MS).toISOString())
+    .where('m.status', '=', 'suspended').where('m.deleted_at', 'is', null)
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_runtime_actions as r').select(sql<number>`1`.as('one'))
+      .whereRef('r.machine_id', '=', 'a.machine_id').where('r.action', '=', 'resume').where('r.status', 'in', ['queued', 'running']))))
+    .limit(RESUME_SCAN_LIMIT).execute();
+  let queued = 0;
+  for (const c of candidates) {
+    if (!(await hasPaidAccess(db, c.clerk_user_id, nowIso))) continue;
+    const subscription = await db.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+      .where('clerk_user_id', '=', c.clerk_user_id).where('runtime_slot', '=', c.runtime_slot)
+      .where('status', 'in', ['active', 'trialing', 'past_due'])
+      .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+    const action = await enqueueBillingRuntimeAction(db, {
+      clerkUserId: c.clerk_user_id, runtimeSlot: c.runtime_slot,
+      stripeSubscriptionId: subscription?.stripe_subscription_id ?? c.stripe_subscription_id,
+      action: 'resume', reason: 'billing_recovered', executeAfter: nowIso, createdAt: nowIso,
+    });
+    if (action) queued += 1;
+  }
+  return queued;
+}

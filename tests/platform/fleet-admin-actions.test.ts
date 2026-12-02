@@ -7,7 +7,8 @@ import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { monthsPerPeriod, type FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
 import { createStripeActions, startFleetActionWorker, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
 import Stripe from 'stripe';
-import { suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
+import { resumeRepaidCompOwners, suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
+import { dispatchBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-actions.js';
 import { listDispatchableBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-action-store.js';
 import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
 import { expirePreparedActions } from '../../packages/platform/src/fleet-admin/action-store.js';
@@ -660,5 +661,60 @@ describe('review fixes (Greptile, layer 4, round 4)', () => {
       stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
       VALUES ('sub_new', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', 'active', ${NOW.toISOString()}, 'evt_n', ${NOW.toISOString()})`.execute(db.executor);
     expect(await suspendExpiredComps(db, new Date(NOW.getTime() + 31 * 86_400_000))).toEqual({ handled: 1, suspended: 0 });
+  });
+});
+
+describe('review fixes (Greptile, layer 4, round 6)', () => {
+  async function owner(status: 'running' | 'suspended') {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+  const subscribeAgain = () => sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot,
+    plan_slug, stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+    VALUES ('sub_back', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', 'active', ${NOW.toISOString()}, 'evt_b', ${NOW.toISOString()})`.execute(db.executor);
+  const queue = (reason: string, action: 'suspend' | 'resume' = 'suspend', status = 'queued') => db.executor.insertInto('billing_runtime_actions').values({
+    id: `bra-${reason}-${action}`, machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action, reason, status,
+    execute_after: NOW.toISOString(), attempts: 0, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    completed_at: status === 'completed' ? NOW.toISOString() : null,
+  } as never).execute();
+  const vps = () => {
+    const calls: string[] = [];
+    return { calls, service: {
+      suspendForBilling: async (id: string) => { calls.push(`suspend:${id}`); },
+      resumeForBilling: async (id: string) => { calls.push(`resume:${id}`); },
+    } };
+  };
+
+  it('cancels a comp_expired suspension when the owner subscribed again before it ran', async () => {
+    await owner('running');
+    await queue('comp_expired');
+    await subscribeAgain();
+    const { calls, service } = vps();
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => new Date(NOW.getTime() + 1000) });
+    expect(calls).toEqual([]);
+    expect((await db.executor.selectFrom('billing_runtime_actions').select('status').executeTakeFirstOrThrow()).status).toBe('canceled');
+  });
+
+  it('still runs a comp_expired suspension for an owner without paid access, and leaves other suspensions alone', async () => {
+    await owner('running');
+    await queue('comp_expired');
+    const { calls, service } = vps();
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => new Date(NOW.getTime() + 1000) });
+    expect(calls).toEqual(['suspend:mach-1']);
+  });
+
+  it('resumes a computer suspended by comp expiry once the owner pays again', async () => {
+    await owner('suspended');
+    await queue('comp_expired', 'suspend', 'completed');
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(0);
+    await subscribeAgain();
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(0);
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'status', 'stripe_subscription_id']).where('action', '=', 'resume').execute())
+      .toEqual([{ action: 'resume', status: 'queued', stripe_subscription_id: 'sub_back' }]);
   });
 });
