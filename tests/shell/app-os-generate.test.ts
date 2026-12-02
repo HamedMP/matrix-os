@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { MessageChannel } from "node:worker_threads";
 import { createElement, Fragment } from "react";
@@ -293,6 +294,46 @@ describe("an app window and its installation", () => {
     expect(await (await load()).app.terminal.tabs.list()).toEqual({ workspaces: [] });
   });
 
+  it("serves the shown document while later loads fail to arrive, and answers one whose key is gone", async () => {
+    const view = open();
+    const shown = await load();
+    await shown.app.terminal.tabs.list();
+    const reply = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => String(input).includes("/apps/term/") ? new Promise(() => undefined) : reply(input, init));
+    for (let reload = 0; reload < 6; reload++) { act(() => files.changed("matrix-app:term", "change")); await settle(); }
+    const waiting = await load();
+    expect(await waiting.app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    // The same app under another path keeps its document.
+    view.rerender(createElement(AppViewer, { path: "apps/term", sessionId: "session-1" }));
+    expect(await (await load("apps/term")).app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    view.rerender(createElement(AppViewer, { path: "matrix-app:notes", sessionId: "session-1" }));
+    await settle();
+    const late = (payload: unknown) => new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.on("message", (data) => { channel.port1.close(); resolve(data); });
+      waiting.post({ type: "os:app-os", app: "term", documentKey: /key: "([^"]+)"/.exec(shown.frame.srcdoc)?.[1] ?? "gone", documentId: "d", payload },
+        [channel.port2], { source: frameOf("matrix-app:notes").contentWindow! });
+    });
+    expect(await late({ kind: "call", operation: "terminal.tabs.list", input: {} })).toEqual(appOsFailure("unavailable"));
+    expect(await late({ kind: "open", operation: "terminal.events", input: {} })).toEqual({ type: "error", error: appOsFailure("unavailable").error });
+  });
+
+  it("does not reload the next app when the check of the previous one ends late", async () => {
+    const view = open();
+    const first = await load();
+    await first.app.terminal.tabs.list();
+    first.unload();
+    let late!: () => void;
+    gateway.onDescribe = () => new Promise((resolve) => { gateway.onDescribe = null; late = () => resolve(gateway.describe()); });
+    await (await load()).app.terminal.tabs.list();
+    gateway.replace();
+    view.rerender(createElement(AppViewer, { path: "matrix-app:notes", sessionId: "session-1" }));
+    const { frame } = await load("matrix-app:notes");
+    late();
+    await settle();
+    expect(frameOf("matrix-app:notes")).toBe(frame);
+  });
+
   it("keeps the fresh frame when the check of an earlier document ends late", async () => {
     open();
     const first = await load();
@@ -314,6 +355,12 @@ describe("an app window and its installation", () => {
 });
 
 describe("MatrixOS.os in an app window", () => {
+  it("works on a plain HTTP origin, where the browser has no randomUUID", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => webcrypto.getRandomValues(bytes) });
+    open();
+    expect(await (await load()).app.terminal.tabs.list()).toEqual({ workspaces: [] });
+  });
+
   it("never shows the app an installation, in a reply or a stream error", async () => {
     const installation = gateway.installation;
     open();
