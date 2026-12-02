@@ -350,8 +350,11 @@ required scope).
   `lease-revoked` when another client takes over, and takes the lease back by
   attaching again, which apps should do only when the user focuses them. Resize
   is `soft` only. The lease is claimed once the runtime confirmed the attach
-  (`replay-end`), so a failed attach takes nothing. App input waits until then,
-  and `attached` already names the role.
+  (`replay-end`), so a failed attach takes nothing, and a runtime that fails
+  ends the claim at once. App input waits until then. `attached` names the role
+  at that moment: a `control` stream first gets `observer`, and a second
+  `attached` with `writer` once it holds the lease. Without that within 30 s of
+  the attach, the stream fails and the waiting input is dropped.
 - Chat-bound tabs stay refused. Herdr tabs are out of project 1: they are left
   out of lists and events, and attach returns `not_found` **(call)**.
 - Snapshots can carry 5 MiB of ANSI text, and more once JSON-encoded. The gateway
