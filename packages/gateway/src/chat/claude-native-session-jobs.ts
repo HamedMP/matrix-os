@@ -137,6 +137,11 @@ export function createClaudeNativeJobs(
       return rooted(toolId, sessionId) && tool?.name === "Bash" && tool.sessionId === sessionId && tool.command !== undefined && tool.command === nativeRecord(input)?.command
         && parent?.sessionId === sessionId && ["Agent", "Task"].includes(parent.name) && parent.agentId === agentId;
     },
+    /** True until a full assistant frame records this Bash call's command; a stream start alone carries no command. */
+    awaitsBashCommand(toolId: string) {
+      const tool = observed.get(toolId);
+      return !tool || tool.name === "Bash" && tool.command === undefined;
+    },
     matches(prompt: string): ClaudeNativeScheduleJob | undefined {
       const digest = promptDigest(prompt);
       const matches = [...jobs.values()].filter(job => job.promptSha256 === digest);
