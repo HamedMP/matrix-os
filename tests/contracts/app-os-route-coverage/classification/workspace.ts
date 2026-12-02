@@ -19,7 +19,6 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "/api/terminal/workspaces/:p/tabs",
     "/api/terminal/workspaces/:p/tabs/:p",
     "/api/terminal/workspaces/:p/tabs/:p/pane-actions",
-    "/api/terminal/workspaces/:p/tabs/:p/panes",
     "/api/terminal/workspaces/:p/tabs/:p/paste-assets",
     "/api/terminal/workspaces/:p/tabs/:p/read",
     "/api/terminal/workspaces/:p/tabs/:p/ui-state",
@@ -36,7 +35,6 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "/api/apps/:p/session-token",
   ]),
   notForApps("The remote browser has its own session and approvals", [
-    "/api/:p",
     "/api/apps/browser-lab/session",
     "/api/apps/browser-lab/session-token",
     "/api/browser/setup",
@@ -85,6 +83,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
   // Files
   planned(5, [
     "/api/file-previews/content",
+    "/api/file-previews/directory",
     "/api/file-previews/metadata",
     "/api/files/blob",
     "/api/files/copy",

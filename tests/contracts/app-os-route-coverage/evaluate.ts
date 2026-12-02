@@ -1,4 +1,6 @@
 import ts from "typescript";
+import { asFunction, findDefinition, returned, type Exported, type RouteFunction } from "./definitions.js";
+import { NO_MODULES, type Modules } from "./modules.js";
 
 /** Stands for a value that is only known at run time. */
 export const HOLE = "\0";
@@ -6,81 +8,35 @@ export const HOLE = "\0";
 const MAX_ALTERNATIVES = 512;
 const MAX_DEPTH = 12;
 
-/** Exported string constants and path functions by name. `null` marks a name exported twice. */
-export type Exports = Map<string, ts.Expression | ts.FunctionDeclaration | null>;
-
-type PathFunction = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
-type Definition = ts.Expression | ts.FunctionDeclaration | ts.ParameterDeclaration | { imported: string } | "unknown";
-
-/** Where a name is declared, searching outwards from its use. */
-function findDefinition(use: ts.Identifier): Definition {
-  for (let scope: ts.Node | undefined = use.parent; scope; scope = scope.parent) {
-    const parameter = ts.isFunctionLike(scope) ? scope.parameters.find(({ name }) => bindsName(name, use.text)) : undefined;
-    if (parameter) return ts.isParameter(parameter) && ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken ? parameter : "unknown";
-    if (!ts.isBlock(scope) && !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && !ts.isCaseClause(scope)) continue;
-    for (const statement of scope.statements) {
-      const found = definitionIn(statement, use.text);
-      if (found) return found;
-    }
-  }
-  return "unknown";
-}
-
-function bindsName(name: ts.BindingName, text: string): boolean {
-  if (ts.isIdentifier(name)) return name.text === text;
-  return name.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name, text));
-}
-
-function definitionIn(statement: ts.Statement, text: string): Definition | null {
-  if (ts.isVariableStatement(statement)) {
-    for (const declaration of statement.declarationList.declarations) {
-      if (!bindsName(declaration.name, text)) continue;
-      return ts.isIdentifier(declaration.name) && declaration.initializer ? declaration.initializer : "unknown";
-    }
-  }
-  if (ts.isFunctionDeclaration(statement) && statement.name?.text === text) return statement;
-  if (ts.isImportDeclaration(statement)) {
-    const bindings = statement.importClause?.namedBindings;
-    if (bindings && ts.isNamedImports(bindings)) {
-      const specifier = bindings.elements.find((element) => element.name.text === text);
-      if (specifier) return { imported: (specifier.propertyName ?? specifier.name).text };
-    }
-  }
-  return null;
-}
-
-/** The function an expression is, also inside `useCallback`. */
-function asFunction(node: ts.Node | undefined): PathFunction | null {
-  if (!node) return null;
-  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useCallback") return asFunction(node.arguments[0]);
-  return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isMethodDeclaration(node) ? node : null;
-}
-
 /** The method of the enclosing class that `this.name` means. */
-function methodOf(callee: ts.Expression): PathFunction | null {
+function methodOf(callee: ts.Expression): RouteFunction | null {
   if (!ts.isPropertyAccessExpression(callee) || callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return null;
   const owner = ts.findAncestor(callee, ts.isClassLike);
   const member = owner?.members.find(({ name }) => name && ts.isIdentifier(name) && name.text === callee.name.text);
   return asFunction(member && ts.isPropertyDeclaration(member) ? member.initializer : member);
 }
 
-function calledFunction(callee: ts.Expression, exports: Exports): PathFunction | null {
-  if (!ts.isIdentifier(callee)) return methodOf(callee);
-  const definition = findDefinition(callee);
-  if (definition === "unknown") return null;
-  return asFunction("imported" in definition ? exports.get(definition.imported) ?? undefined : definition);
+/** What a name stands for, following an import to the module it names. */
+export function valueOf(use: ts.Identifier, modules: Modules): Exported | undefined {
+  const definition = findDefinition(use);
+  if (definition?.kind === "import") return modules.find(definition.name, definition.from, use.getSourceFile().fileName);
+  return definition?.kind === "value" ? definition.value : undefined;
 }
 
-const callsByFile = new WeakMap<ts.SourceFile, Map<PathFunction, ts.CallExpression[]>>();
+export function calledFunction(callee: ts.Expression, modules: Modules): RouteFunction | null {
+  return ts.isIdentifier(callee) ? asFunction(valueOf(callee, modules)) : methodOf(callee);
+}
+
+const callsByFile = new WeakMap<ts.SourceFile, Map<RouteFunction, ts.CallExpression[]>>();
 
 /** Calls of a function in the file that declares it. */
-function callsInFile(target: PathFunction): readonly ts.CallExpression[] {
+function callsInFile(target: RouteFunction): readonly ts.CallExpression[] {
   const source = target.getSourceFile();
   let calls = callsByFile.get(source);
   if (!calls) {
-    const found = new Map<PathFunction, ts.CallExpression[]>();
+    const found = new Map<RouteFunction, ts.CallExpression[]>();
     const visit = (node: ts.Node): void => {
-      const called = ts.isCallExpression(node) ? calledFunction(node.expression, new Map()) : null;
+      const called = ts.isCallExpression(node) ? calledFunction(node.expression, NO_MODULES) : null;
       if (called) found.set(called, [...(found.get(called) ?? []), node as ts.CallExpression]);
       ts.forEachChild(node, visit);
     };
@@ -88,19 +44,6 @@ function callsInFile(target: PathFunction): readonly ts.CallExpression[] {
     callsByFile.set(source, calls = found);
   }
   return calls.get(target) ?? [];
-}
-
-function returned(node: PathFunction): ts.Expression[] {
-  if (!node.body) return [];
-  if (!ts.isBlock(node.body)) return [node.body];
-  const found: ts.Expression[] = [];
-  const visit = (child: ts.Node): void => {
-    if (ts.isFunctionLike(child)) return;
-    if (ts.isReturnStatement(child) && child.expression) found.push(child.expression);
-    ts.forEachChild(child, visit);
-  };
-  ts.forEachChild(node.body, visit);
-  return found;
 }
 
 function distinct(values: string[]): string[] {
@@ -135,40 +78,40 @@ interface Trail {
 
 const START: Trail = { depth: 0, bound: new Map(), active: new Set() };
 
-function argumentValues(call: ts.CallExpression, parameter: ts.ParameterDeclaration, exports: Exports, trail: Trail): string[] {
+function argumentValues(call: ts.CallExpression, parameter: ts.ParameterDeclaration, modules: Modules, trail: Trail): string[] {
   const index = parameter.parent.parameters.indexOf(parameter);
   if (call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return [HOLE];
   const value = call.arguments[index] ?? parameter.initializer;
-  return value ? evaluate(value, exports, trail) : [""];
+  return value ? evaluate(value, modules, trail) : [""];
 }
 
-function evaluateCall(call: ts.CallExpression, exports: Exports, trail: Trail): string[] {
-  const target = calledFunction(call.expression, exports);
+function evaluateCall(call: ts.CallExpression, modules: Modules, trail: Trail): string[] {
+  const target = calledFunction(call.expression, modules);
   if (!target || trail.active.has(target)) return [HOLE];
   const results = returned(target);
   if (results.length === 0) return [HOLE];
   const bound = new Map(trail.bound);
-  for (const parameter of target.parameters) bound.set(parameter, argumentValues(call, parameter, exports, trail));
+  for (const parameter of target.parameters) bound.set(parameter, argumentValues(call, parameter, modules, trail));
   const inside: Trail = { depth: trail.depth, bound, active: new Set([...trail.active, target]) };
-  return distinct(results.flatMap((result) => evaluate(result, exports, inside)));
+  return distinct(results.flatMap((result) => evaluate(result, modules, inside)));
 }
 
 /** A parameter's value: from the call being followed, or else from every call in the same file. */
-function evaluateParameter(parameter: ts.ParameterDeclaration, exports: Exports, trail: Trail): string[] {
+function evaluateParameter(parameter: ts.ParameterDeclaration, modules: Modules, trail: Trail): string[] {
   const known = trail.bound.get(parameter);
   if (known) return known;
   const target = asFunction(parameter.parent);
   if (!target || trail.active.has(parameter)) return [HOLE];
   const calls = callsInFile(target);
   const outside: Trail = { ...trail, active: new Set([...trail.active, parameter]) };
-  return calls.length > 0 ? distinct(calls.flatMap((call) => argumentValues(call, parameter, exports, outside))) : [HOLE];
+  return calls.length > 0 ? distinct(calls.flatMap((call) => argumentValues(call, parameter, modules, outside))) : [HOLE];
 }
 
 /** Every string an expression can be, with `HOLE` for the parts this cannot follow. */
-export function evaluate(node: ts.Expression, exports: Exports, trail: Trail = START): string[] {
+export function evaluate(node: ts.Expression, modules: Modules, trail: Trail = START): string[] {
   if (trail.depth > MAX_DEPTH) return [HOLE];
   const deeper: Trail = { ...trail, depth: trail.depth + 1 };
-  const next = (child: ts.Expression) => evaluate(child, exports, deeper);
+  const next = (child: ts.Expression) => evaluate(child, modules, deeper);
   if (ts.isStringLiteralLike(node)) return [node.text];
   if (ts.isTemplateExpression(node)) {
     return node.templateSpans.reduce((text, span) => combine(combine(text, next(span.expression)), [span.literal.text]), [node.head.text]);
@@ -182,23 +125,10 @@ export function evaluate(node: ts.Expression, exports: Exports, trail: Trail = S
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)) {
     return next(node.expression);
   }
-  if (ts.isCallExpression(node)) return evaluateCall(node, exports, deeper);
+  if (ts.isCallExpression(node)) return evaluateCall(node, modules, deeper);
   if (!ts.isIdentifier(node)) return [HOLE];
-  let definition: Definition | null | undefined = findDefinition(node);
-  if (definition !== "unknown" && "imported" in definition) definition = exports.get(definition.imported);
-  if (!definition || definition === "unknown" || "imported" in definition || ts.isFunctionDeclaration(definition)) return [HOLE];
-  return ts.isParameter(definition) ? evaluateParameter(definition, exports, deeper) : next(definition);
-}
-
-/** Adds one file's exported constants and functions. */
-export function addExports(source: ts.SourceFile, exports: Exports): void {
-  const add = (name: string, value: ts.Expression | ts.FunctionDeclaration) => exports.set(name, exports.has(name) ? null : value);
-  for (const statement of source.statements) {
-    if (!ts.canHaveModifiers(statement) || !ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) continue;
-    if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name.text, statement);
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const { name, initializer } of statement.declarationList.declarations) {
-      if (ts.isIdentifier(name) && initializer) add(name.text, initializer);
-    }
-  }
+  const definition = findDefinition(node);
+  if (definition?.kind === "parameter") return evaluateParameter(definition.parameter, modules, deeper);
+  const value = valueOf(node, modules);
+  return value && !ts.isFunctionDeclaration(value) ? next(value) : [HOLE];
 }

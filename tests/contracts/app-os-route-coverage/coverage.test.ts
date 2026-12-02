@@ -1,29 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { APP_OS_OPERATIONS } from "@matrix-os/contracts/app-os";
 import { ROUTE_CLASSIFICATION } from "./classification.js";
 import { collectClientRouteFiles, collectClientRoutes, findCoverageProblems } from "./collect.js";
-import {
-  NON_GATEWAY_PATHS, collectGatewayRegistrations, findNonGatewayProblems, isRegistered, onlyGatewayRoutes, type Registrations,
-} from "./non-gateway.js";
-
-const REPOSITORY = resolve(import.meta.dirname, "../../..");
-const temporary: string[] = [];
-
-async function fixture(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "app-os-routes-"));
-  temporary.push(root);
-  for (const [path, source] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), source);
-  }
-  return root;
-}
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+import { REPOSITORY, fixture } from "./fixture.js";
+import { collectGatewayRegistrations, isRegistered, type Registrations } from "./gateway-routes.js";
+import { applyRecords, findImprecisePathProblems, findRecordProblems } from "./recorded.js";
+import { NON_GATEWAY_PATHS, findNonGatewayProblems, onlyGatewayRoutes } from "./non-gateway.js";
 
 describe("client route collection", () => {
   it("normalizes template segments and drops queries", async () => {
@@ -129,6 +111,25 @@ describe("paths built by helpers", () => {
     ]);
   });
 
+  it("follows each import to its own module when names repeat", async () => {
+    const root = await fixture({
+      "packages/contracts/src/paths.ts": `export const ROOT = "/api/shared"; export const path = (id: string) => \`/api/shared/\${id}/x\`;`,
+      "packages/ui/src/paths.ts": `export const ROOT = "/api/ui"; export { go as path } from "#lib/go";`,
+      "packages/ui/src/lib/go.ts": `export const go = (id: string) => \`/api/ui/\${id}/y\`;`,
+      "packages/ui/src/index.ts": `export * from "./paths.js";`,
+      "shell/src/lib/root.ts": `export const ROOT = "/api/shell";`,
+      "shell/src/a.ts": `import { ROOT, path } from "@matrix-os/contracts/paths"; get(\`\${ROOT}/a\`); get(path(id));`,
+      "shell/src/b.ts": `import { ROOT } from "@/lib/root"; get(\`\${ROOT}/b\`);`,
+      "desktop/src/renderer/src/lib/root.ts": `export const ROOT = "/api/desktop";`,
+      "desktop/src/renderer/src/c.ts": `import { ROOT } from "@renderer/lib/root"; get(\`\${ROOT}/c\`);`,
+      "apps/mobile/lib/root.ts": `export const ROOT = "/api/mobile";`,
+      "apps/mobile/app/d.ts": `import { ROOT as BASE } from "@/lib/root"; import { path } from "@matrix-os/ui"; get(\`\${BASE}/d\`); get(path(id));`,
+    });
+    expect(await collectClientRoutes(root)).toEqual(expect.arrayContaining([
+      "/api/shared/a", "/api/shared/:p/x", "/api/shell/b", "/api/desktop/c", "/api/mobile/d", "/api/ui/:p/y",
+    ]));
+  });
+
   it("stops at recursive helpers", async () => {
     const root = await fixture({ "shell/src/a.ts": `
       function loop(path: string): string { return done ? path : loop(\`\${path}/x\`); }
@@ -137,17 +138,66 @@ describe("paths built by helpers", () => {
   });
 
   it("does not follow string methods, object arguments or arguments from another file", async () => {
-    // Known limits. A route built only in these ways has to be found in review.
+    // Known limits. Routes built only in these ways belong in recorded.ts.
     const root = await fixture({
       "packages/ui/src/a.ts": `
         const path = \`/api/apps/\${id}/readiness\`;
-        post(\`\${path.replace(/readiness$/, "share")}/preflight\`);
-        const send = ({ path }: { path: string }) => post(\`/api/speech\${path}\`);
-        send({ path: "/capabilities" });
+        post(path.replace(/readiness$/, "replaced"));
+        const send = ({ path }: { path: string }) => post(\`/api/prefix\${path}\`);
+        send({ path: "/in-object" });
         export function members(base: string) { return get(\`\${base}/members\`); }`,
       "shell/src/a.ts": `import { members } from "@matrix-os/ui"; members("/api/teams");`,
     });
-    expect(await collectClientRoutes(root)).toEqual(["/api/apps/:p/readiness", "/api/speech", "/api/teams"]);
+    expect(await collectClientRoutes(root)).toEqual(["/api/apps/:p/readiness", "/api/prefix", "/api/teams"]);
+  });
+});
+
+describe("recorded routes", () => {
+  const FILE = "packages/ui/src/a.ts";
+  const SOURCE = { [FILE]: `const send = ({ path }) => post(\`/api/speech\${path}\`); send({ path: "/capabilities" });` };
+  const recorded = [{ route: "/api/speech/capabilities", file: FILE, snippet: 'path: "/capabilities"' }];
+  const dropped = [{ path: "/api/speech", file: FILE, covers: ["/api/speech/capabilities"] }];
+  const none: Registrations = { paths: new Set(), unresolvedMounts: new Set() };
+
+  it("join the collected routes, replace imprecise paths of their file, and need a classification", async () => {
+    const root = await fixture(SOURCE);
+    const collected = await collectClientRouteFiles(root);
+    expect(await findRecordProblems(root, collected, recorded)).toEqual([]);
+    expect(findImprecisePathProblems(collected, none, recorded, dropped)).toEqual([]);
+    expect(findCoverageProblems(applyRecords(collected, recorded, dropped), {})).toEqual([`Unclassified route /api/speech/capabilities in ${FILE}`]);
+    const elsewhere = new Map([["/api/speech", [FILE, "shell/src/b.ts"]]]);
+    expect(applyRecords(elsewhere, recorded, dropped).get("/api/speech")).toEqual(["shell/src/b.ts"]);
+  });
+
+  it("fail when the snippet or the file is gone", async () => {
+    const root = await fixture({ [FILE]: `send({ path: "/status" });` });
+    const gone = { route: "/api/gone", file: "packages/ui/src/gone.ts", snippet: "x" };
+    const blank = { route: "/api/blank", file: FILE, snippet: " " };
+    expect(await findRecordProblems(root, new Map(), [...recorded, gone, blank])).toEqual([
+      `Snippet for recorded route /api/speech/capabilities is not in ${FILE}`,
+      "Missing file packages/ui/src/gone.ts for recorded route /api/gone",
+      `Snippet for recorded route /api/blank is not in ${FILE}`,
+    ]);
+  });
+
+  it("fail when the scanner finds the route by itself", async () => {
+    const root = await fixture({ ...SOURCE, "shell/src/b.ts": `fetch("/api/speech/capabilities");` });
+    expect(await findRecordProblems(root, await collectClientRouteFiles(root), recorded))
+      .toEqual(["The scanner finds /api/speech/capabilities by itself: remove the record"]);
+  });
+
+  it("fail imprecise paths that are stale, registered or not replaced by a known route", () => {
+    const registrations: Registrations = { paths: new Set(["/api/items/:id", "/api/words/one", "/api/*"]), unresolvedMounts: new Set() };
+    const collected = new Map(["/api/items/:p", "/api/words/:p"].map((path): [string, string[]] => [path, [FILE]]));
+    expect(findImprecisePathProblems(collected, registrations, [], [
+      { path: "/api/items/:p", file: FILE, covers: [] },
+      { path: "/api/words/:p", file: FILE, covers: ["/api/words/one"] },
+      { path: "/api/stale", file: FILE, covers: ["/api/stale/x"] },
+    ])).toEqual([
+      "The gateway registers /api/items/:p: classify it instead", "No real route replaces /api/items/:p",
+      "/api/words/one replaces /api/words/:p but is not collected or recorded",
+      `Stale imprecise path /api/stale in ${FILE}`, "/api/stale/x replaces /api/stale but is not collected or recorded",
+    ]);
   });
 });
 
@@ -170,15 +220,24 @@ describe("gateway boundary", () => {
     expect(await collectClientRoutes(root)).toEqual(["/api/matrix", "/api/yes"]);
   });
 
+  it("strips computer and runtime slot prefixes", async () => {
+    const root = await fixture({ "shell/src/a.ts": `
+      fetch(\`\${origin}/vm/\${handle}/api/one\`); fetch(\`\${origin}/vm/\${handle}/~runtime/\${slot}/api/two\`);
+      fetch(\`\${origin}/~runtime/\${slot}/api/three/\${id}\`); fetch("https://app.matrix-os.com/vm/alice/~runtime/pr-1/api/four");
+      fetch(\`/vm/\${handle}/~runtime/\${slot}/ws/five\`); fetch("https://example.com/vm/alice/~runtime/pr-1/api/no");` });
+    expect(await collectClientRoutes(root)).toEqual(["/api/four", "/api/one", "/api/three/:p", "/api/two", "/ws/five"]);
+  });
+
   it("finds paths the gateway registers, directly, by constant and under a mount", async () => {
     const root = await fixture({
       "packages/contracts/src/paths.ts": `export const FILES_PATH = "/api/app-files";`,
       "packages/gateway/src/a.ts": `
         import { FILES_PATH } from "@matrix-os/contracts/paths";
+        import { routes } from "./b.js"; import { createMessages } from "./messages.js";
         app.get("/api/chats/:chatId", handler); app.post(FILES_PATH, limit, handler);
         app.route("/api/pairing", routes); app.route("/api/messages", await createMessages({ db })); app.all("/api/proxy/*", handler);
         app.use("/api/guarded", guard); app.get("/:id", handler); cache.get("/api/cached");`,
-      "packages/gateway/src/b.ts": `routes.post("/pair", handler);`,
+      "packages/gateway/src/b.ts": `export const routes = new Hono(); routes.post("/pair", handler);`,
       "packages/gateway/src/messages.ts": `export function createMessages() { return new Hono().get("/accounts/setup", handler); }`,
       "packages/gateway/src/a.test.ts": `app.get("/api/only-in-test", handler);`,
     });
@@ -188,9 +247,51 @@ describe("gateway boundary", () => {
     expect([...registered, ...absent].filter((route) => isRegistered(route, registrations))).toEqual(registered);
   });
 
+  it("reads on() with one path or a list, and not event listeners", async () => {
+    const root = await fixture({ "packages/gateway/src/a.ts": `
+      app.on("HEAD", "/api/head", handler); app.on(["GET", "POST"], ["/api/shares", "/api/shares/:id"], limit, handler);
+      socket.on("data", "/api/no", handler);` });
+    const registrations = await collectGatewayRegistrations(root);
+    expect(["/api/head", "/api/shares", "/api/shares/:p", "/api/no"].filter((route) => isRegistered(route, registrations)))
+      .toEqual(["/api/head", "/api/shares", "/api/shares/:p"]);
+  });
+
+  it("gives each router only its own mount, through properties, options and register functions", async () => {
+    const root = await fixture({
+      "packages/gateway/src/server.ts": `
+        import { createSpeech } from "./speech.js"; import { createShell } from "./shell.js"; import { mountShell } from "./mount.js";
+        const app = new Hono(); const speech = createSpeech({ env });
+        app.route("/api/speech", speech.routes); mountShell({ app, shellRoutes: createShell() });`,
+      "packages/gateway/src/speech.ts": `
+        export function createSpeech() { const routes = new Hono(); routes.get("/capabilities", handler); return { close, routes }; }`,
+      "packages/gateway/src/shell.ts": `
+        import { addPanes } from "./panes.js";
+        export function createShell() { const app = new Hono(); app.get("/sessions", handler); addPanes(app); return app; }`,
+      "packages/gateway/src/panes.ts": `export function addPanes(app: Hono) { app.post("/panes", handler); }`,
+      "packages/gateway/src/mount.ts": `
+        export function mountShell({ app, shellRoutes }: Options) { app.route("/api/terminal", shellRoutes); }`,
+    });
+    const registrations = await collectGatewayRegistrations(root);
+    const registered = ["/api/speech/capabilities", "/api/terminal/sessions", "/api/terminal/panes"];
+    const invented = ["/api/terminal/capabilities", "/api/speech/sessions", "/api/speech/panes"];
+    expect([...registered, ...invented].filter((route) => isRegistered(route, registrations))).toEqual(registered);
+  });
+
+  it("reports a mount it cannot resolve instead of guessing its routes", async () => {
+    const root = await fixture({
+      "packages/gateway/src/a.ts": `app.route("/api/plugin", load(name).routes);`,
+      "packages/gateway/src/b.ts": `const other = new Hono(); other.get("/status", handler);`,
+    });
+    const registrations = await collectGatewayRegistrations(root);
+    expect(isRegistered("/api/plugin/status", registrations)).toBe(false);
+    const routes = new Map([["/api/plugin/status", ["shell/src/a.ts"]], ["/api/plugins", ["shell/src/a.ts"]]]);
+    expect(findNonGatewayProblems(routes, registrations, { "/api/plugin/status": "Platform", "/api/plugins": "Platform" }))
+      .toEqual(["Cannot tell who serves /api/plugin/status: the router mounted at /api/plugin is not resolved"]);
+  });
+
   it("fails non-gateway entries that are unused, registered by the gateway or without a reason", () => {
     const routes = new Map(["/api/ours", "/api/both", "/api/bare"].map((route): [string, string[]] => [route, ["shell/src/a.ts"]]));
-    const registrations = new Set(["/api/both"]);
+    const registrations = { paths: new Set(["/api/both"]), unresolvedMounts: new Set<string>() };
     expect(findNonGatewayProblems(routes, registrations, {
       "/api/ours": "Platform", "/api/both": "Platform", "/api/bare": " ", "/api/gone": "Platform",
     })).toEqual([
@@ -226,17 +327,34 @@ describe("coverage rules", () => {
 });
 
 describe("App OS route coverage", () => {
+  let scanned: Map<string, string[]>;
   let collected: Map<string, string[]>;
   let registrations: Registrations;
   beforeAll(async () => {
-    collected = await collectClientRouteFiles(REPOSITORY);
+    scanned = await collectClientRouteFiles(REPOSITORY);
+    collected = applyRecords(scanned);
     registrations = await collectGatewayRegistrations(REPOSITORY);
   }, 120_000);
 
   it("collects the real routes earlier versions missed", () => {
     expect([...onlyGatewayRoutes(collected).keys()]).toEqual(expect.arrayContaining([
       "/api/chats/:p/imports/assets/:p/content", "/api/files/trash/empty", "/health",
+      // Built in request objects and with replace(): see recorded.ts
+      "/api/speech/capabilities", "/api/speech/transcriptions/:p", "/api/collaboration/apps/:p/share/preflight",
     ]));
+  });
+
+  it("keeps only recorded routes and imprecise paths that still hold", async () => {
+    expect(await findRecordProblems(REPOSITORY, scanned)).toEqual([]);
+    expect(findImprecisePathProblems(scanned, registrations)).toEqual([]);
+  });
+
+  it("joins gateway routes only with the mounts of their own router", () => {
+    const real = ["/api/speech/capabilities", "/api/chats/:p/shares/:p", "/api/terminal/workspaces", "/api/settings/theme"];
+    const invented = ["/api/terminal/capabilities", "/api/speech/workspaces", "/api/settings/capabilities"];
+    expect([...real, ...invented].filter((route) => isRegistered(route, registrations))).toEqual(real);
+    // Office documents pass through an `instanceof` check and the company brain through optional wiring.
+    expect([...registrations.unresolvedMounts].sort()).toEqual(["/api/company-brain", "/api/office"]);
   });
 
   it("leaves out paths the gateway does not serve and keeps paths it shares with the platform", () => {
