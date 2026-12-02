@@ -25,12 +25,15 @@ type AttachInput = z.output<typeof AppOsTerminalAttachInputSchema>;
 /** Well inside the 90 s ownership and 120 s viewer lifetimes. */
 const KEEPALIVE_MS = 20_000;
 
-/** Native error codes an app may tell apart. Every other one is `unavailable`. */
+/**
+ * Native error codes an app may tell apart. Every other one is `unavailable`. A
+ * native `conflict` is a terminal in use, not a replaced app.
+ */
 const ERROR_CODES: ReadonlyMap<string, AppOsRefusalCode> = new Map([
   ["invalid_request", "invalid_request"],
   ["invalid_message", "invalid_request"],
   ["not_found", "not_found"],
-  ["conflict", "conflict"],
+  ["conflict", "busy"],
   ["busy", "busy"],
 ]);
 
@@ -90,7 +93,7 @@ async function openTerminalTab(
           return;
         case "error":
           // An observer may never type. A controller that cannot has lost its lease.
-          if (frame.code === "read_only") fail(input.mode === "control" ? "conflict" : "denied");
+          if (frame.code === "read_only") fail(input.mode === "control" ? "busy" : "denied");
           else fail(ERROR_CODES.get(frame.code) ?? "unavailable");
           return;
         case "safe-error":

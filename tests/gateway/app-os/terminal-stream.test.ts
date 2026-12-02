@@ -34,7 +34,7 @@ describe("terminal.tab.attach", () => {
   it.each([
     [{ type: "error", code: "runtime_unavailable", message: "spawn /opt/matrix/zellij ENOENT" }, "unavailable"],
     [{ type: "error", code: "not_found", message: "no tab at /home/matrix" }, "not_found"],
-    [{ type: "safe-error", error: { code: "conflict", safeMessage: "zellij conflict", retryable: false } }, "conflict"],
+    [{ type: "safe-error", error: { code: "conflict", safeMessage: "zellij conflict", retryable: false } }, "busy"],
     [{ type: "safe-error", error: { code: "toString", safeMessage: "anthropic failed", retryable: false } }, "unavailable"],
   ])("maps the runtime error %j to %s with its fixed message", async (frame, code) => {
     const h = await appOsHarness();
@@ -78,7 +78,7 @@ describe("terminal.tab.attach", () => {
     h.ownership.claim(OWNERSHIP_KEY, "person");
     expect(peer.received.t!.at(-1)).toEqual({ type: "lease-revoked" });
     peer.type("t", "late\r");
-    await vi.waitFor(() => expect(peer.received.t!.at(-1)).toMatchObject({ type: "error", code: "conflict" }));
+    await vi.waitFor(() => expect(peer.received.t!.at(-1)).toMatchObject({ type: "error", code: "busy" }));
     expect(h.attachments[0]!.sent.filter((frame) => frame.type === "input")).toEqual([]);
   });
 
