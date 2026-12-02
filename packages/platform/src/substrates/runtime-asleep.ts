@@ -2,6 +2,7 @@ import { getUserMachine } from '../database/user-machines.js';
 import type { PlatformDB, UserMachineRecord } from '../db.js';
 import type { SubstrateRegistry } from './registry.js';
 import { decideOnDemandWake, type SubstrateWakeDecision, type WakeIdentity } from './substrate-wake.js';
+import type { WakeTrigger } from './types.js';
 import { INGRESS_ERROR_HEADER } from './upstream-transport.js';
 
 /**
@@ -119,6 +120,7 @@ export async function wakeAfterAsleep(input: {
   substrates: SubstrateRegistry;
   machine: UserMachineRecord;
   identity: WakeIdentity;
+  trigger?: WakeTrigger;
 }): Promise<SubstrateWakeDecision> {
   const current = await markRuntimeAsleep(input.db, input.machine);
   if (!current) return { kind: 'unavailable', retryAfter: null };

@@ -101,6 +101,12 @@ export interface MetalSleeperDeps {
    * suspend; scheduled wakes and resuming still run. Absent means sleep is on.
    */
   sleepAllowed?: (clerkUserId: string) => Promise<boolean>;
+  /**
+   * Called after sleep was recorded for a free runtime (ENG-520 telemetry):
+   * an idle suspend, an idle-guard suspend, or a host that already slept it.
+   * Fire-and-forget; a throwing hook is logged and ignored.
+   */
+  onSlept?: (machine: UserMachineRecord, reason: 'idle' | 'idle_guard' | 'host_asleep') => void;
 }
 
 export interface MetalSleeper {
@@ -156,6 +162,14 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
   // Insertion-ordered LRU of runtimes whose lifecycle is unavailable or incomplete, capped.
   const unavailableSince = new Map<string, { since: number; warnedAt: number | null }>();
   let running: Promise<void> | undefined;
+
+  function reportSlept(machine: UserMachineRecord, reason: 'idle' | 'idle_guard' | 'host_asleep'): void {
+    try {
+      deps.onSlept?.(machine, reason);
+    } catch (error: unknown) {
+      log('sleep_hook_failed', { machineId: machine.machineId, code: errorCode(error) });
+    }
+  }
 
   function noteHealthy(machineId: string): void {
     unavailableSince.delete(machineId);
@@ -273,6 +287,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       const { result } = await wakeOnDemandRuntime(db, substrate, machine, {
         now: () => now,
         signal,
+        trigger: 'scheduled',
         log: (message, detail) => log('scheduled_wake_error', { machineId: machine.machineId, message, ...detail }),
       });
       if (result.state === 'running') {
@@ -347,7 +362,10 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
         .where('awake_since', previousAwake === null ? 'is' : '=', previousAwake)
         .returning('machine_id')
         .executeTakeFirst();
-      if (recorded) log('sleep_recorded_host_asleep', { machineId: machine.machineId });
+      if (recorded) {
+        log('sleep_recorded_host_asleep', { machineId: machine.machineId });
+        reportSlept(machine, 'host_asleep');
+      }
       return;
     }
     if (!read.ok) {
@@ -474,7 +492,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     if (completion.kind === 'changed') {
       if (!completion.recovery) return;
       const recovery = completion.recovery;
-      const { result } = await wakeAfterSuspendAttempt(db, substrate, mapUserMachine(recovery), { now: clock, signal,
+      const { result } = await wakeAfterSuspendAttempt(db, substrate, mapUserMachine(recovery), { now: clock, signal, trigger: 'sleep_cancelled',
         log: (message, detail) => log('sleep_cancel_resume_error', { machineId: machine.machineId, message, ...detail }) });
       // If suspension was unconfirmed, keep the delayed verification even when the first resume sees a running VM.
       if (suspended && result.state === 'running') {
@@ -492,7 +510,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
         // An owner request or a scheduled wake beat the suspend. The next
         // resume must go to hostd after this suspend attempt.
         log(due ? 'sleep_cancelled_scheduled_wake' : 'sleep_cancelled_activity', { machineId: machine.machineId });
-        const { result } = await wakeAfterSuspendAttempt(db, substrate, current, { now: clock, signal,
+        const { result } = await wakeAfterSuspendAttempt(db, substrate, current, { now: clock, signal, trigger: 'sleep_cancelled',
           log: (message, detail) => log('sleep_cancel_resume_error', { machineId: machine.machineId, message, ...detail }) });
         if (suspended && result.state === 'running') {
           await release();
@@ -512,6 +530,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       log('sleep_record_lost', { machineId: machine.machineId });
       return;
     }
+    reportSlept(machine, verdict.guard ? 'idle_guard' : 'idle');
     if (verdict.guard) log('idle_guard_suspended', { machineId: machine.machineId, busyReasons: read.status.busyReasons });
   }
 

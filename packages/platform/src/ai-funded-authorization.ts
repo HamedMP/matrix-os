@@ -55,6 +55,11 @@ export interface FundedAuthorizeDependencies {
   policyFreshnessMs: number;
   /** Read once at startup; free runtimes are refused funded work without a daily ceiling. */
   freeFunding?: FreeFundingConfig & { grantCreditInTransaction: FreeAllowanceGrant };
+  /**
+   * Called after a free runtime's admission was refused for its allowance (ENG-520 telemetry):
+   * `insufficient_credit` or `budget_exceeded`, after the transaction rolled back. Must not throw.
+   */
+  onFreeAllowanceRefused?: (input: { ownerId: string; code: "insufficient_credit" | "budget_exceeded"; at: Date }) => void;
   /** Fixed server adapter only; never selected by an HTTP/body flag. Default legacy decoder is unchanged. */
   protocol?: { decode(input: unknown): { request: z.infer<typeof FundedAiAuthorizationRequestSchema>; tokenId: string; routeDigest: string } };
   verifyUpstream?: (input: {
@@ -83,6 +88,19 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       ...(request.upstreamSelection ? { upstreamSelection: request.upstreamSelection } : {}),
     })).digest("hex");
     await deps.db.ready;
+    // Set once admission knows the runtime is free, for the allowance refusal report after rollback.
+    let freeOwnerId: string | undefined;
+    const reportFreeAllowanceRefusal = (error: unknown): never => {
+      if (freeOwnerId && error instanceof AiFundedPolicyError
+        && (error.code === "insufficient_credit" || error.code === "budget_exceeded")) {
+        try {
+          deps.onFreeAllowanceRefused?.({ ownerId: freeOwnerId, code: error.code, at: checked });
+        } catch (hookError: unknown) {
+          console.warn("[funded-ai] free allowance refusal hook failed:", hookError instanceof Error ? hookError.name : typeof hookError);
+        }
+      }
+      throw error;
+    };
     const outcome = await deps.db.transaction(async (trx): Promise<AuthorizeOutcome> => {
       const credential = await trx.executor.selectFrom("ai_runtime_credentials")
         .selectAll().where("token_id", "=", tokenId).executeTakeFirst();
@@ -122,6 +140,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       // A runtime that became free needs the exclusive fence taken above; the caller retries.
       if (free && !freeBeforeLock) throw new AiFundedPolicyError("busy");
       const freeFunding = free ? deps.freeFunding : undefined;
+      if (free) freeOwnerId = credential.owner_id;
       if (free && !freeFunding) throw new AiFundedPolicyError("access_disabled");
       // A monthly allowance can lock the global policy. Take it before locking the runtime.
       const selectedUpstream = request.upstream ?? null;
@@ -405,7 +424,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         throw new AiFundedPolicyError("rate_limited", "slot_busy");
       }
       throw error;
-    });
+    }).catch(reportFreeAllowanceRefusal);
     if (outcome.kind === "rejected") throw new AiFundedPolicyError("rate_limited", outcome.reason);
     return outcome.response;
   }

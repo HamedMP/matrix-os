@@ -241,6 +241,12 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
       return registered;
     });
 
+    // After the commit: lifecycle telemetry (free_runtime_ready) never affects registration.
+    try {
+      deps.onRegistered?.(updated, new Date(lastSeenAt));
+    } catch (err: unknown) {
+      logCustomerVpsError('registration lifecycle hook failed', err);
+    }
     const warnings: string[] = [];
     // vps-meta is the Hetzner server recovery record; metal runtimes have none.
     if (!metal) {

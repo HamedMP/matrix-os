@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getUserMachine, insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { hashRegistrationToken } from '../../packages/platform/src/customer-vps-auth.js';
 import { RegisterRequestSchema } from '../../packages/platform/src/customer-vps-schema.js';
@@ -88,6 +88,34 @@ describe('customer VPS registration for metal runtimes', () => {
 
     await db.executor.updateTable('metal_vm_deletions').set({ completed_at: '2026-04-26T12:00:00.000Z' }).execute();
     await expect(adapters.vps(ctx)).resolves.toBeUndefined();
+  });
+
+  it('reports a successful registration once, with the committed running row (ENG-520)', async () => {
+    const onRegistered = vi.fn();
+    const { service } = createService({ onRegistered } as never);
+    await insertMetalRow(db);
+    const input = { provider: 'metal' as const, machineId: METAL_MACHINE_ID, serverRef: METAL_MACHINE_ID, ...PINNED };
+
+    await expect(service.register('wrong-token', input)).rejects.toMatchObject({ status: 401 });
+    expect(onRegistered).not.toHaveBeenCalled();
+    await service.register('registration-token', input);
+
+    expect(onRegistered).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ machineId: METAL_MACHINE_ID, clerkUserId: 'user_metal', substrate: 'metal', status: 'running',
+        provisionedAt: '2026-04-26T11:59:00.000Z' }),
+      new Date('2026-04-26T12:00:00.000Z'),
+    );
+    expect((await getUserMachine(db, METAL_MACHINE_ID))?.status).toBe('running');
+  });
+
+  it('a throwing registration hook does not fail registration', async () => {
+    const { service } = createService({ onRegistered: () => { throw new Error('hook'); } } as never);
+    await insertMetalRow(db);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(service.register('registration-token', {
+      provider: 'metal', machineId: METAL_MACHINE_ID, serverRef: METAL_MACHINE_ID, ...PINNED,
+    })).resolves.toEqual({ registered: true, status: 'running' });
+    error.mockRestore();
   });
 
   it('registration accepts metal with serverRef and rejects a wrong serverRef', async () => {

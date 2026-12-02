@@ -19,6 +19,29 @@ export async function migrateFreeTier(db: PlatformMigrationExecutor): Promise<vo
 }
 
 /**
+ * ENG-520: refused free plan admissions, one row per owner, reason and UTC
+ * hour with an attempt count (see free-tier/admission-refusals.ts). Bounded per
+ * owner by the hour bucket; account deletion erases an owner's rows.
+ */
+export async function migrateFreeTierAdmissionRefusals(db: PlatformMigrationExecutor): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS free_tier_admission_refusals (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9]{1,128}$'),
+      reason TEXT NOT NULL CHECK (reason ~ '^[a-z_]{1,64}$'),
+      hour_start TIMESTAMPTZ NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 1 CHECK (attempts >= 1),
+      first_at TIMESTAMPTZ NOT NULL,
+      last_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (clerk_user_id, reason, hour_start)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_free_tier_admission_refusals_hour
+    ON free_tier_admission_refusals (hour_start, reason)
+  `.execute(db);
+}
+
+/**
  * ENG-520 launch guard: compensation for a paid Checkout session that a free
  * owner completed anyway, one row per blocked session we recorded as their
  * checkout attempt. Only that session's own payment is refunded; `refund_id`
