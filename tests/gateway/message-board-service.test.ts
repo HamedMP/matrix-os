@@ -1,5 +1,5 @@
-import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Kysely, sql } from "kysely";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardActor, BoardEvent } from "@matrix-os/contracts/message-board";
 import { bootstrapMessageBoardDatabase, type MessageBoardDatabase } from "../../packages/gateway/src/message-board/database.js";
 import { MessageBoardServiceError } from "../../packages/gateway/src/message-board/errors.js";
@@ -54,6 +54,20 @@ describe("MessageBoardService", () => {
     expect(await reason(service.createBoard(OWNER, "ops"))).toBe("duplicate_id");
     expect((await service.listBoards(OWNER)).map((board) => board.name)).toEqual(["General", "Ops"]);
     expect(await reason(service.listChannels(as(owner), "Missing"))).toBe("not_found");
+  });
+
+  // Fault detected: the default board insert silently stores nothing and every board request
+  // answers "unavailable" with no server log, so the operator cannot tell it from a thrown error.
+  it("logs when the default board is still missing after its insert", async () => {
+    await sql`CREATE FUNCTION drop_board_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`.execute(db);
+    await sql`CREATE TRIGGER drop_board_insert BEFORE INSERT ON board_boards FOR EACH ROW EXECUTE FUNCTION drop_board_insert()`.execute(db);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await reason(service.listBoards(OWNER))).toBe("unavailable");
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining("[message-board] default board is missing after its insert"));
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("creates a channel on first post and writes ordered events after commit", async () => {

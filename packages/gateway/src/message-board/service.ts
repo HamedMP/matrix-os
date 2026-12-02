@@ -78,10 +78,15 @@ export class MessageBoardService {
     const existing = await find();
     if (existing) return existing;
     if (wanted.toLowerCase() !== BOARD_DEFAULT_NAME.toLowerCase()) boardFail("not_found");
-    await sql`INSERT INTO board_boards (id, owner_id, name, scope, last_cursor, created_at)
+    const inserted = await sql<BoardRow>`INSERT INTO board_boards (id, owner_id, name, scope, last_cursor, created_at)
       VALUES (${newBoardId("brd")}, ${ownerId}, ${BOARD_DEFAULT_NAME}, 'personal', 0, ${this.now()})
-      ON CONFLICT (owner_id, lower(name)) DO NOTHING`.execute(executor);
-    return (await find()) ?? boardFail("unavailable");
+      ON CONFLICT (owner_id, lower(name)) DO NOTHING
+      RETURNING *`.execute(executor);
+    const board = inserted.rows[0] ?? await find();
+    if (board) return board;
+    // A conflict that no read can see means the row is hidden (grants, policies, triggers) or the owner id differs.
+    console.error(`[message-board] default board is missing after its insert (inserted=${inserted.rows.length}, ownerIdLength=${ownerId.length})`);
+    return boardFail("unavailable");
   }
 
   async listBoards(ownerId: string): Promise<BoardSummary[]> {
