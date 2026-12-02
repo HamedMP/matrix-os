@@ -1,5 +1,5 @@
 import {
-  DEFAULT_NOTIFICATION_PREFERENCES, isNotificationAttended, MAX_NOTIFICATION_FRAME_BYTES, NOTIFICATION_HEARTBEAT_MS,
+  DEFAULT_NOTIFICATION_PREFERENCES, NOTIFICATION_TEST_COPY, isNotificationAttended, MAX_NOTIFICATION_FRAME_BYTES, NOTIFICATION_HEARTBEAT_MS,
   NotificationPreferencesSchema, NotificationServerFrameSchema,
   type NotificationClientFrame, type NotificationPreferences, type NotificationView,
 } from "@matrix-os/contracts";
@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import type { DesktopNotificationSession, DesktopNotificationView } from "../shared/notification-ipc";
 
 type Connection = DesktopNotificationSession & { origin: string; token: string };
+type DesktopBanner = NotificationView | (typeof NOTIFICATION_TEST_COPY & { id: string; target: null; expiresAt?: undefined });
 type Notice = {
   onShow(listener: () => void): void;
   onFailure(listener: () => void): void;
@@ -37,7 +38,7 @@ export function createDesktopNotificationClient(options: {
   systemIdleSeconds(): number;
   isScreenLocked(): boolean;
   supported(): boolean;
-  makeNotification(notification: NotificationView, sound: boolean): Notice;
+  makeNotification(notification: DesktopBanner, sound: boolean): Notice;
   openTarget(target: NotificationView["target"], session: DesktopNotificationSession): void;
   setBadge(count: number): void;
   createSocket?: (url: string, token: string) => Socket;
@@ -121,14 +122,14 @@ export function createDesktopNotificationClient(options: {
     notices.delete(id);
     notice?.close();
   }
-  function show(notification: NotificationView, attempt: Socket, session: Connection) {
+  function show(notification: DesktopBanner, attempt: Socket, session: Connection) {
     const { id, target } = notification;
     const ack = (outcome: "inline" | "displayed" | "unavailable") => {
       if (socket === attempt && current === session) send({ type: "ack", id, outcome });
     };
     if (notification.expiresAt && Date.parse(notification.expiresAt) <= now()) { ack("unavailable"); return; }
     const presence = readPresence();
-    if (target.type === "chat" && presence.attended && presence.focused && presence.viewingChatId === target.chatId) {
+    if (target?.type === "chat" && presence.attended && presence.focused && presence.viewingChatId === target.chatId) {
       ack("inline"); return;
     }
     if (!presence.attended || !options.supported()) { ack("unavailable"); return; }
@@ -147,7 +148,7 @@ export function createDesktopNotificationClient(options: {
         ack("unavailable");
       });
       notice.onClose(() => { if (notices.get(id) === notice) notices.delete(id); });
-      notice.onClick(() => {
+      if (target) notice.onClick(() => {
         if (current !== session || notices.get(id) !== notice) return;
         send({ type: "clicked", id });
         options.openTarget(target, { runtimeSlot: session.runtimeSlot, authGeneration: session.authGeneration });
@@ -238,6 +239,7 @@ export function createDesktopNotificationClient(options: {
       }
       if (!ready) return;
       if (frame.type === "show") show(frame.notification, attempt, session);
+      if (frame.type === "test") show({ ...NOTIFICATION_TEST_COPY, id: frame.id, target: null }, attempt, session);
       if (frame.type === "resolve") frame.ids.forEach(removeNotice);
       if (frame.type === "badge") { routed = true; options.setBadge(frame.count); }
     });

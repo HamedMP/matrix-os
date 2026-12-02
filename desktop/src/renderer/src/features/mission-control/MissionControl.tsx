@@ -144,9 +144,6 @@ export default function MissionControl() {
     workspace.ensureRuntimeScope(runtimeScope);
     void workspace.refresh().then(() => {
       const current = useCodingAgentWorkspace.getState();
-      if (current.notificationPreferencesStatus === "idle") {
-        void current.loadNotificationPreferences();
-      }
     });
   }, [api, runtimeScope, runtimeSlot]);
 

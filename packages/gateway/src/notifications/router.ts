@@ -313,6 +313,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     return reconciling;
   }
   return { onChatEvent, reserveLegacyThreadPush, flush, tick, reconcile,
+    testBanner: (deviceId: string) => computer?.testBanner(deviceId) ?? Promise.resolve({ delivered: false, channel: null } as const),
     onOpened(id: string) { computer?.resolve([id]); },
     start() {
       if (closed || timers.length) return;

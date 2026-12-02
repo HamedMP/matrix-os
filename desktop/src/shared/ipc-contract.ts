@@ -1,3 +1,7 @@
+import {
+  NotificationDeviceIdSchema, NotificationDevicePatchSchema, NotificationDeviceSchema, NotificationPreferencesSchema,
+  NotificationPreferencesWriteResultSchema, NotificationTestResultSchema,
+} from "@matrix-os/contracts/notifications";
 import { DesktopPreviewSummarySchema } from "./preview-pair";
 import { DesktopDevRunSummarySchema } from "./dev-run-label";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
@@ -26,8 +30,6 @@ import {
   ApprovalIdSchema,
   AgentThreadEventSchema,
   AgentThreadSnapshotSchema,
-  CodingAgentNotificationPreferencesSchema,
-  CodingAgentNotificationPreferencesUpdateSchema,
   CreateAgentThreadRequestSchema,
   CreateAgentTurnErrorSchema,
   CreateAgentTurnRequestSchema,
@@ -247,13 +249,25 @@ export const INVOKE_CHANNELS = {
     request: CodingAgentProjectWorkspaceRequestSchema,
     response: ProjectAgentWorkspaceSchema,
   },
-  "runtime:get-notification-preferences": {
-    request: Empty,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:get-preferences": {
+    request: DesktopNotificationSessionSchema,
+    response: NotificationPreferencesSchema,
   },
-  "runtime:update-notification-preferences": {
-    request: CodingAgentNotificationPreferencesUpdateSchema,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:update-preferences": {
+    request: DesktopNotificationSessionSchema.extend({ preferences: NotificationPreferencesSchema }).strict(),
+    response: NotificationPreferencesWriteResultSchema,
+  },
+  "notifications:list-devices": {
+    request: DesktopNotificationSessionSchema,
+    response: z.array(NotificationDeviceSchema).max(32),
+  },
+  "notifications:update-device": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema, patch: NotificationDevicePatchSchema }).strict(),
+    response: NotificationDeviceSchema,
+  },
+  "notifications:send-test": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema }).strict(),
+    response: NotificationTestResultSchema,
   },
   "runtime:get-hermes-configuration": {
     request: Empty,
