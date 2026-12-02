@@ -9,7 +9,6 @@ import {
   NotificationServerFrameSchema,
   type NotificationClientFrame,
   type NotificationView,
-  type NotificationPreferences,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
@@ -106,7 +105,7 @@ export function startWebNotificationClient(options: ClientOptions) {
   let lastPresence = -Infinity;
   let lastInput = isFocusedAndVisible() ? performance.now() : -Infinity;
   let view: NotificationChatView = null;
-  let awayAfterSeconds: NotificationPreferences["phone"]["awayAfterSeconds"] = DEFAULT_NOTIFICATION_PREFERENCES.phone.awayAfterSeconds;
+  let preferences = DEFAULT_NOTIFICATION_PREFERENCES;
   let permission = currentPermission();
   let appVersion = "";
   let scope: BrowserNotificationScope | null = null;
@@ -133,7 +132,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     send({
       type: "presence",
       idleMs, visible, focused, runActiveInView, viewingChatId: view?.chatId ?? null,
-      attended: isNotificationAttended({ idleMs, awayAfterSeconds, visible, focused, runActiveInView }),
+      attended: isNotificationAttended({ idleMs, awayAfterSeconds: preferences.phone.awayAfterSeconds, visible, focused, runActiveInView }),
     });
     lastPresence = now;
   }
@@ -208,6 +207,7 @@ export function startWebNotificationClient(options: ClientOptions) {
             await registration.showNotification(notification.title, {
               body: notification.body,
               tag: id,
+              silent: !preferences.content.sound,
               data: { id, target, ...scope },
             });
             if (!isCurrent()) {
@@ -243,7 +243,7 @@ export function startWebNotificationClient(options: ClientOptions) {
       if (!response.ok) return;
       const parsed = PreferencesResponse.safeParse(await response.json());
       if (!signal.aborted && parsed.success) {
-        awayAfterSeconds = parsed.data.preferences.phone.awayAfterSeconds;
+        preferences = parsed.data.preferences;
         schedulePresence();
       }
     } catch (error) {

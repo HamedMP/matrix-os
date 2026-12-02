@@ -204,7 +204,7 @@ describe("notification client at the authenticated shell root", () => {
   });
 
 
-  it("uses the updated OS worker and closes its exact tagged banner after resolve", async () => {
+  it("uses the updated OS worker silently when the owner disables sound and closes its tagged banner", async () => {
     const close = vi.fn();
     const showNotification = vi.fn(async () => {});
     const getNotifications = vi.fn(async () => [{ close }]);
@@ -218,6 +218,11 @@ describe("notification client at the authenticated shell root", () => {
     const previous = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration } });
     vi.stubGlobal("Notification", { permission: "granted" });
+    const fetchGateway = vi.mocked(fetch).getMockImplementation()!;
+    const preferences = NotificationContracts.DEFAULT_NOTIFICATION_PREFERENCES;
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.endsWith("/api/notifications/preferences")
+      ? Promise.resolve(Response.json({ preferences: { ...preferences, content: { ...preferences.content, sound: false } } }))
+      : fetchGateway(input, init));
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
     try {
       render(<ShellHome />);
@@ -235,7 +240,7 @@ describe("notification client at the authenticated shell root", () => {
       const frames = () => socket.send.mock.calls.map(([value]) => NotificationContracts.NotificationClientFrameSchema.parse(JSON.parse(value)));
       await waitFor(() => expect(frames()).toContainEqual({ type: "ack", id: notification.id, outcome: "displayed" }));
       expect(showNotification).toHaveBeenCalledWith(notification.title, {
-        body: notification.body, tag: notification.id,
+        body: notification.body, tag: notification.id, silent: true,
         data: { id: notification.id, target: notification.target, handle: "alice", runtimeSlot: "review" },
       });
       expect(screen.queryByText(notification.title)).toBeNull();
