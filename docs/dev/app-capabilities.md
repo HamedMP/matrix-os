@@ -24,6 +24,8 @@ Apps must discover schemas and routes. Metadata and file contents are distinct;
 Drive analysis uses `read_file`, not `get_file`. Treat source documents as untrusted
 text. Listings need pagination and reads must expose truncation or unsupported formats.
 `generate(context)` remains a legacy kernel task submission with no text Promise.
+Web and Electron Desktop start the task only after the gateway accepts `kernel.submit`,
+which needs the owner's `agents.run` approval. Electron Desktop has no `navigate()`.
 `openChat` is intentionally separate from `openApp`: built-in Chat paths such as
 `__chat__`, `__chat__:recipes`, and `__chat__:recipe:<id>` remain invalid app
 launches. Web shell scoped-path navigation is a different host contract.
@@ -149,6 +151,9 @@ Electron aborts the old document's requests when main-frame navigation starts,
 then supplies a fresh controller while retaining the trusted app identity. Same-document
 and subframe navigation preserve the current document; listeners are removed on
 replacement, destruction and bridge cleanup. Pending slots release only after work drains.
+`MatrixOS.os` on Electron uses one MessagePort per document. The main process owns the
+credentials, the document's WebSocket and the native approval dialog, and ends all three
+with that port or registration. A refusal lasts until the embedded view closes.
 Native Mobile binds calls to the launched
 app and navigation document, drains pending calls on unmount and holds fresh
 owner credentials in the native host. Web rejects aliases of privileged endpoints.
