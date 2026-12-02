@@ -174,9 +174,11 @@ export function createTerminalTabSession(
         },
       });
     };
-    // An app joins only once project admission has passed and its stream is still
-    // open, so a closed or refused open never takes input from the current writer.
-    if (client !== "app") joinLiveOwnership();
+    // An app joins only once the runtime has confirmed its attach and it is still
+    // admitted and open, so a failed or closed one never takes input from the current writer.
+    const joinsLate = client === "app";
+    const confirmed = Promise.withResolvers<void>();
+    if (!joinsLate) joinLiveOwnership();
     // The peer may have left during authorization, before there was a lease for close() to release.
     if (closed) {
       terminalLiveOwnership.detach(liveKey, ownershipViewerId);
@@ -194,10 +196,7 @@ export function createTerminalTabSession(
       terminalRef.workspaceId,
       "run",
       async () => {
-        if (client === "app") {
-          if (closed) return null;
-          joinLiveOwnership();
-        }
+        if (joinsLate && closed) return null;
         return terminalWorkspaceRuntime.attach({
           ref: terminalRef,
           viewerId: `${client}:${randomUUID()}`,
@@ -208,7 +207,11 @@ export function createTerminalTabSession(
             if (closed) return;
             try {
               const capableFrame = terminalFrameForInputCapabilities(frame, request.binaryInput, request.nativeScroll);
-              if (capableFrame.type === "attached" && ownershipKey) {
+              if (capableFrame.type === "replay-end") confirmed.resolve();
+              if (capableFrame.type === "attached" && joinsLate) {
+                // The role it gets once confirmed. Its input waits until then.
+                sink.send({ ...capableFrame, ownership: request.lease === "exclusive" ? "writer" : "observer" });
+              } else if (capableFrame.type === "attached" && ownershipKey) {
                 const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
                 const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
                 sink.send({
@@ -240,6 +243,13 @@ export function createTerminalTabSession(
       },
     );
     if (closed || !stream) { stream?.close(); stream = null; return; }
+    if (joinsLate) {
+      await confirmed.promise;
+      await terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, terminalRef.workspaceId, "run", async () => {
+        if (!closed) joinLiveOwnership();
+      });
+      if (closed) return;
+    }
     sizeLease.attached();
     inputQueue.resume(async (frame) => {
       if (closed || !stream) return;
