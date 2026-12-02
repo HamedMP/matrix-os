@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 date: 2026-12-02
 ---
 
@@ -180,8 +180,9 @@ get the prompt. The built-in editor uses the owner file routes and is unaffected
 
 **`generate()` and `navigate()`** start agent work, so they require `agents.run`.
 
-- The host sends them through the registry as `kernel.submit`, instead of as a
-  direct kernel message, so the gateway checks trust and the grant.
+- The host calls `kernel.submit` first, so the gateway checks trust, the grant and
+  the rate. Only an accepted reply lets the host send the existing kernel message,
+  which keeps the task's Chat thread and streaming unchanged.
 - Ineligible apps, including imported ones, are refused.
 - Eligible apps count as having declared `agents.run` for these two methods only,
   so existing apps keep working after one approval **(call)**.
