@@ -787,7 +787,7 @@ function WorkTabContent({
     <div
       ref={workRef}
       data-chat-notification-host={!hostedChrome || undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&:not(:has([data-slot=chat-ticket-bar]))_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
       style={{ paddingTop: hostedChrome && agentsOpen ? "3rem" : undefined }}
       data-chat-header-reserved={hostedChrome && (hasInspector || agentsOpen) || undefined}
       data-layout={layout}

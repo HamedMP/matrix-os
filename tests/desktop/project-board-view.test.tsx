@@ -9,6 +9,8 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useProjectView } from "@desktop/renderer/src/stores/project-view";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useBoardDetailsRequest } from "@desktop/renderer/src/lib/project-navigation";
+import { SurfaceChromeContext } from "@desktop/renderer/src/features/desktop-shell/SurfaceChrome";
+import { OS_WINDOW_GESTURE_HEIGHT } from "@desktop/renderer/src/features/desktop-shell/OSWindow";
 
 const actions = vi.hoisted(() => ({ showInFiles: vi.fn(), setDialog: vi.fn(), update: vi.fn(), dialog: null, pending: false, error: null, available: true }));
 vi.mock("@desktop/renderer/src/features/work/work-rail/use-project-actions", () => ({ useProjectActions: () => actions }));
@@ -130,6 +132,23 @@ it("shows an open project chat's ticket and opens its details on the Board", asy
   fireEvent.click(within(header).getByRole("button", { name: /Details/ }));
   expect(useProjectView.getState().viewFor("alpha")).toBe("board");
   expect(useBoardDetailsRequest.getState().request).toEqual({ projectSlug: "alpha", taskId: "task_1" });
+});
+
+it("keeps a hosted Chat's ticket below the window's top bar so its controls are not under the drag layer", async () => {
+  connect();
+  // The Chat surface's top bar overlays the pane (its sidebar owns the safe area), so the ticket bar reserves the bar's height itself.
+  render(<SurfaceChromeContext.Provider value={{ setChrome: () => undefined }}>
+    <ProjectLanding project={project} showMetadata={false} chatId="chat_abc"><textarea aria-label="Project draft" /></ProjectLanding>
+  </SurfaceChromeContext.Provider>);
+  const header = await screen.findByRole("group", { name: "Ticket AL-1" });
+  const bar = header.closest<HTMLElement>("[data-slot=chat-ticket-bar]")!;
+  expect(bar.style.paddingTop).toBe(`${OS_WINDOW_GESTURE_HEIGHT}px`);
+  cleanup();
+
+  // Without a hosting top bar there is nothing to clear.
+  renderLanding(false, "chat_abc");
+  const unhosted = await screen.findByRole("group", { name: "Ticket AL-1" });
+  expect(unhosted.closest<HTMLElement>("[data-slot=chat-ticket-bar]")!.style.paddingTop).toBe("");
 });
 
 it("opens a task's details from the request with Open chat and its terminal in the Terminal app", async () => {
