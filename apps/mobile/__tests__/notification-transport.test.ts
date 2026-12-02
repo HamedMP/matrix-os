@@ -3,9 +3,10 @@ import { openNotificationWebSocket } from "@/lib/notifications/transport";
 
 describe("notification WebSocket authorization", () => {
   it.each([
-    ["https://app.matrix-os.com/vm/exact", "wss://app.matrix-os.com/vm/exact/ws/notifications"],
+    ["https://app.matrix-os.com/vm/exact", "wss://app.matrix-os.com/vm/exact/~runtime/primary/ws/notifications"],
     ["https://app.matrix-os.com/vm/exact?runtime=preview-1", "wss://app.matrix-os.com/vm/exact/~runtime/preview-1/ws/notifications"],
     ["http://127.0.0.1:4046", "ws://127.0.0.1:4046/ws/notifications"],
+    ["https://matrix.example.com/vm/exact?runtime=preview-1", "wss://matrix.example.com/vm/exact/ws/notifications?runtime=preview-1"],
   ])("pins %s and keeps credentials out of the URL", async (base, expectedUrl) => {
     const client = new GatewayClient(base, async () => "fresh-owner-token");
     const socket = await openNotificationWebSocket(client, base, new AbortController().signal);
