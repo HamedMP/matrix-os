@@ -284,8 +284,10 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
               baseRevision: Number(row.revision), lifecycle, ...(reattach ? { projectId } : {}),
             });
           },
-          async remove(ownerScope, chatId, clientRequestId) {
-            await scoped.hardDelete(chatOwner(ownerScope), { chatId, clientRequestId });
+          async detach(ownerScope, chatId) {
+            const row = await current(ownerScope, chatId);
+            if (row.project_id === null) return;
+            await scoped.update(chatOwner(ownerScope), chatId, { baseRevision: Number(row.revision), projectId: null });
           },
         });
       });

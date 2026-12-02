@@ -1,7 +1,7 @@
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
-import { projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
+import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { appendRoutineReceiptWithin, type AppendRoutineReceiptInput } from "./routine-receipt-repository.js";
@@ -454,6 +454,22 @@ export class ChatRepository {
   /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */
   setProjectChatHook(hook: ProjectChatHook | null): void {
     this.projectChatHook = hook;
+  }
+
+  /**
+   * Chat writes made outside this repository (the collaboration lifecycle) report them here, in
+   * their transaction, so the project board sees them as it sees this repository's own writes.
+   */
+  async projectChatUpdated(owner: ChatOwner, before: Selectable<ChatsTable>, after: Selectable<ChatsTable>): Promise<void> {
+    if (!this.projectChatHook) return;
+    const previous = projectChatSnapshot(before);
+    const next = projectChatSnapshot(after);
+    if (projectChatChanged(previous, next)) await this.projectChatHook.updated(this.kysely, owner, previous, next);
+  }
+
+  /** A chat about to be deleted by a write outside this repository (see `projectChatUpdated`). */
+  async projectChatDeleted(owner: ChatOwner, chatId: string): Promise<void> {
+    await this.projectChatHook?.deleted(this.kysely, owner, chatId);
   }
 
   /** Installed by the collaboration runtime before accepting shared requests. */

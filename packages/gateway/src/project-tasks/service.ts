@@ -414,11 +414,13 @@ export class ProjectTaskService {
   async deleteTask(caller: TaskCaller, slug: string, taskId: string): Promise<void> {
     const context = await this.open(caller, slug);
     const current = await this.requireRow(context, taskId);
-    // Deleting a task deletes its chat, as deleting the chat deletes its task.
+    // A task delete is a soft delete: its chat and messages stay, taken out of the project as an
+    // ordinary chat (every project chat is a task). Deleting the chat itself deletes its task.
     const row = await this.withChat(current, async (trx, chat) => {
       if (!trx || !chat) return this.options.repository.deleteTask(context.scope, taskId, caller.actor);
       const deleted = await this.options.repository.deleteTaskInside(trx, context.scope, taskId, caller.actor);
-      await chat.remove(context.ownerScope, current.chat_id!, `req_delete_${taskId.slice(5)}`);
+      // The task is already deleted, so the chat hook finds no live task to archive here.
+      await chat.detach(context.ownerScope, current.chat_id!);
       return deleted;
     });
     await this.signal("task.deleted", context, toProjectTask(row, context.board.task_key));
