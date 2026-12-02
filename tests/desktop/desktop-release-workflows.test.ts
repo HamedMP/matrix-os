@@ -123,9 +123,26 @@ describe("desktop release workflows", () => {
     ) as { scripts: Record<string, string> };
     const brandBuild = "pnpm --dir .. --filter @matrix-os/brand build";
 
-    expect(desktopPackage.scripts.dev).toBe(`${brandBuild} && electron-vite dev`);
+    expect(desktopPackage.scripts.dev).toBe(`${brandBuild} && install-electron --no && electron-vite dev`);
     expect(desktopPackage.scripts.build).toBe(`${brandBuild} && electron-vite build`);
     expect(desktopPackage.scripts.package).toBe("pnpm run build && electron-builder --mac --publish never");
+  });
+
+  // Electron 42+ downloads its binary on first launch, but electron-vite reads
+  // the binary path directly and fails after a clean install without it.
+  it("provisions the Electron binary before every electron-vite launch", () => {
+    const desktopPackage = JSON.parse(
+      readFileSync(join(root, "desktop/package.json"), "utf8"),
+    ) as { scripts: Record<string, string> };
+
+    for (const [name, script] of Object.entries(desktopPackage.scripts)) {
+      const launch = script.search(/electron-vite (dev|preview)/);
+      if (launch === -1) continue;
+      const provision = script.indexOf("install-electron --no &&");
+      expect(provision, `${name} provisions Electron`).toBeGreaterThanOrEqual(0);
+      expect(provision, `${name} provisions Electron first`).toBeLessThan(launch);
+    }
+    expect(desktopPackage.scripts.preview).toBe("install-electron --no && electron-vite preview");
   });
 
   it("lets the mac matrix arch control electron-builder outputs", () => {
