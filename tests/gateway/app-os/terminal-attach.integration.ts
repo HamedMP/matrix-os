@@ -88,7 +88,8 @@ async function startGateway() {
     captureTerminalEvent: () => {}, logUnexpectedJsonParseFailure: () => {},
   });
   const appOs = registerAppOsSocket({
-    app, upgradeWebSocket: ws.upgradeWebSocket, authorize, getPrincipal, isAllowedPrincipal: () => true,
+    app, upgradeWebSocket: ws.upgradeWebSocket, authorize, resolveIdentity: async (name) => name,
+    resolveOwner: () => ({ ok: true, principal: getPrincipal() }),
     onGrantsChanged: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     terminalEvents: events,
     terminal: { ...sessionDeps, telemetry: { attachRequest() {}, inputOverflow() {}, runtimeError() {}, close() {} } },
