@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { z } from "zod/v4";
+import { APP_OS_GATEWAY_TIMEOUT_MS } from "@matrix-os/contracts/app-os";
 import { TerminalFrameQueue, type TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
-import type { TerminalRef, TerminalTabClientFrameSchema } from "@matrix-os/contracts";
+import type { TerminalRef, TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import type { ChatRepository } from "../chat/repository.js";
 import { hasActiveWorkspaceSessionForTerminalRef } from "../agent-session-manager.js";
 import { resolveTerminalAttachmentMode, terminalAttachmentAllowsFrame, type createSessionRuntimeBridge } from "../session-runtime-bridge.js";
@@ -13,6 +14,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalInputActivity } from "../terminal-agent/input-activity.js";
 
 export type TerminalTabClientFrame = z.infer<typeof TerminalTabClientFrameSchema>;
+type TerminalTabServerFrame = z.infer<typeof TerminalTabServerFrameSchema>;
 export type TerminalTabClientKind = "browser" | "canvas" | "desktop" | "electron" | "mobile" | "cli" | "app";
 
 /** Lifecycle metadata only: the session has no way to report terminal input or output. */
@@ -83,6 +85,13 @@ export function createTerminalTabSession(
   let attachmentMode: "owner" | "observe" | null = null;
   let ownershipKey: string | null = null;
   let closed = false;
+  // An app joins only once the runtime has confirmed its attach and it is still
+  // admitted and open, so a failed or closed one never takes input from the current writer.
+  const joinsLate = client === "app";
+  const confirmed = Promise.withResolvers<void>();
+  /** Only for an app: its attach failed or its runtime is gone. Its transport may close later. */
+  let lost = false;
+  const gone = () => closed || lost;
 
   const inputQueue = new TerminalFrameQueue({
     onOverflow: () => {
@@ -103,6 +112,36 @@ export function createTerminalTabSession(
       }
     },
   });
+
+  const leaveOwnership = () => {
+    if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
+    ownershipKey = null;
+  };
+  /** An app neither gets nor keeps the lease from here on, and what it typed is dropped. */
+  const loseApp = () => {
+    if (!joinsLate) return;
+    lost = true;
+    clearTimeout(readyTimer);
+    confirmed.resolve();
+    inputQueue.close();
+    leaveOwnership();
+  };
+  const failAttach = () => {
+    if (gone()) return;
+    try {
+      sink.send({ type: "error", code: "attach_failed", message: "Shell attach failed" });
+    } catch (sendError: unknown) {
+      logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
+    }
+    loseApp();
+    sink.close();
+  };
+  const readyTimer = joinsLate ? setTimeout(() => {
+    logBestEffortFailure("Terminal tab attach timed out", new Error("Terminal attach not confirmed"));
+    failAttach();
+    stream?.close();
+  }, APP_OS_GATEWAY_TIMEOUT_MS) : undefined;
+  readyTimer?.unref();
 
   const authorizeChatBinding = async (
     refAccess: Awaited<ReturnType<typeof terminalRuntimeRefAccess>>,
@@ -174,13 +213,16 @@ export function createTerminalTabSession(
         },
       });
     };
-    // An app joins only once the runtime has confirmed its attach and it is still
-    // admitted and open, so a failed or closed one never takes input from the current writer.
-    const joinsLate = client === "app";
-    const confirmed = Promise.withResolvers<void>();
+    /** What an app's next `attached` frame says about the screen. */
+    let attached: Pick<Extract<TerminalTabServerFrame, { type: "attached" }>, "canonicalSize" | "nextSeq"> | null = null;
+    const sendAttached = (frame: object) => {
+      const role = ownershipKey ? terminalLiveOwnership.role(ownershipKey, ownershipViewerId) : "observer";
+      const leaseEpoch = ownershipKey ? terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId) : null;
+      sink.send({ ...frame, ownership: role, ...(leaseEpoch === null ? {} : { leaseEpoch }) });
+    };
     if (!joinsLate) joinLiveOwnership();
     // The peer may have left during authorization, before there was a lease for close() to release.
-    if (closed) {
+    if (gone()) {
       terminalLiveOwnership.detach(liveKey, ownershipViewerId);
       ownershipKey = null;
       return;
@@ -196,7 +238,7 @@ export function createTerminalTabSession(
       terminalRef.workspaceId,
       "run",
       async () => {
-        if (joinsLate && closed) return null;
+        if (joinsLate && gone()) return null;
         return terminalWorkspaceRuntime.attach({
           ref: terminalRef,
           viewerId: `${client}:${randomUUID()}`,
@@ -204,21 +246,19 @@ export function createTerminalTabSession(
           mode,
           size: { cols: request.cols, rows: request.rows },
           onFrame: (frame) => {
-            if (closed) return;
+            if (gone()) return;
             try {
               const capableFrame = terminalFrameForInputCapabilities(frame, request.binaryInput, request.nativeScroll);
               if (capableFrame.type === "replay-end") confirmed.resolve();
-              if (capableFrame.type === "attached" && joinsLate) {
-                // The role it gets once confirmed. Its input waits until then.
-                sink.send({ ...capableFrame, ownership: request.lease === "exclusive" ? "writer" : "observer" });
-              } else if (capableFrame.type === "attached" && ownershipKey) {
-                const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
-                const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
-                sink.send({
-                  ...capableFrame,
-                  ownership: role,
-                  ...(leaseEpoch === null ? {} : { leaseEpoch }),
-                });
+              if (frame.type === "attached") attached = capableFrame as Omit<typeof frame, "capabilities">;
+              else if (joinsLate && attached) {
+                if ("canonicalSize" in frame) attached = { ...attached, canonicalSize: frame.canonicalSize };
+                if ("nextSeq" in frame) attached = { ...attached, nextSeq: frame.nextSeq };
+                else if ("seq" in frame) attached = { ...attached, nextSeq: Math.max(attached.nextSeq, frame.seq + 1) };
+              }
+              if (capableFrame.type === "attached" && (joinsLate || ownershipKey)) {
+                // An app observes until its lease is claimed, and then hears of it in a second frame.
+                sendAttached(capableFrame);
               } else {
                 sink.send(capableFrame);
               }
@@ -226,8 +266,14 @@ export function createTerminalTabSession(
               logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error);
             }
           },
-          onClose: () => { if (!closed) sink.close(); },
+          onClose: () => {
+            if (gone()) return;
+            loseApp();
+            sink.close();
+          },
           onError: (error) => {
+            if (lost) return;
+            loseApp();
             telemetry.runtimeError({ client });
             logBestEffortFailure("Terminal tab runtime stream failed", error);
             if (!closed) {
@@ -242,13 +288,16 @@ export function createTerminalTabSession(
         });
       },
     );
-    if (closed || !stream) { stream?.close(); stream = null; return; }
+    if (gone() || !stream) { stream?.close(); stream = null; return; }
     if (joinsLate) {
       await confirmed.promise;
       await terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, terminalRef.workspaceId, "run", async () => {
-        if (!closed) joinLiveOwnership();
+        if (gone()) return;
+        joinLiveOwnership();
+        if (attached && request.lease === "exclusive") sendAttached(attached);
       });
-      if (closed) return;
+      if (gone()) return;
+      clearTimeout(readyTimer);
     }
     sizeLease.attached();
     inputQueue.resume(async (frame) => {
@@ -278,14 +327,7 @@ export function createTerminalTabSession(
 
   void attach().catch((error: unknown) => {
     logBestEffortFailure("Terminal tab authorization failed", error);
-    if (!closed) {
-      try {
-        sink.send({ type: "error", code: "attach_failed", message: "Shell attach failed" });
-      } catch (sendError: unknown) {
-        logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
-      }
-      sink.close();
-    }
+    failAttach();
   });
 
   return {
@@ -295,9 +337,10 @@ export function createTerminalTabSession(
     close() {
       if (stream) telemetry.close({ client });
       closed = true;
+      clearTimeout(readyTimer);
+      confirmed.resolve();
       inputQueue.close();
-      if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
-      ownershipKey = null;
+      leaveOwnership();
       stream?.close();
       stream = null;
     },
