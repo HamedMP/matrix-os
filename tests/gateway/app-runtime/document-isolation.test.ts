@@ -85,9 +85,10 @@ beforeEach(async () => {
     childHeaders = req.headers;
     if (req.headers["if-none-match"]) { res.writeHead(304).end(); return; }
     const type = new URL(req.url ?? "/", "http://child").searchParams.get("type");
+    if (type === "304") { res.writeHead(304).end(); return; }
     res.writeHead(200, {
       ...(type === "none" ? {} : { "content-type": type ?? "text/html" }), "service-worker-allowed": "/",
-      "cache-control": "public, max-age=31536000", "content-security-policy": "default-src *", etag: '"child"',
+      "cache-control": "public, max-age=31536000", "last-modified": "Wed, 01 Jul 2026 00:00:00 GMT", "content-security-policy": "default-src *", etag: '"child"',
       "cdn-cache-control": "public, max-age=60", "cloudflare-cdn-cache-control": "public, max-age=60",
     }).end("<p>server</p>");
   });
@@ -163,16 +164,45 @@ describe("app documents loaded with owner authority", () => {
     for (const dest of ["script", "style", "font", "image", "worker", "empty"]) {
       const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, "sec-fetch-dest": dest });
       expect(response.status, dest).toBe(304);
-      // A 304 updates the stored headers, so even an old stored document gets the sandbox.
-      expectIsolated(response);
+      // A 304 updates the stored headers, so it must not replace the script's own policy.
+      expect(response.headers.get("content-security-policy")).toBeNull();
+      expect(response.headers.get("etag")).toBe(etag);
+      expect(await response.text()).toBe("");
     }
     for (const dest of DOCUMENT_DESTINATIONS) {
       const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, ...(dest ? { "sec-fetch-dest": dest } : {}) });
       expect(response.status, dest).toBe(200);
     }
-    const server = await get("/apps/server/?type=text/css", { ...owner, cookie: cookie("server"), "if-none-match": "x", "sec-fetch-dest": "style" });
-    expect(server.status).toBe(304);
-    expectIsolated(server);
+  });
+
+  it("answers 304 only for inert content that still matches, also for app servers", async () => {
+    const revalidate = (type: string, headers: Record<string, string>) =>
+      get(`/apps/server/?type=${type}`, { ...owner, cookie: cookie("server"), "sec-fetch-dest": "style", ...headers });
+    const modified = "Wed, 01 Jul 2026 00:00:00 GMT";
+    for (const headers of [
+      { "if-none-match": '"child"' }, { "if-none-match": '"old", W/"child"' }, { "if-none-match": "*" }, { "if-modified-since": modified },
+    ]) {
+      const inert = await revalidate("text/css", headers);
+      expect(inert.status, JSON.stringify(headers)).toBe(304);
+      expect(inert.headers.get("content-security-policy")).toBeNull();
+      // An SVG that an image loads can be opened as a document later.
+      for (const type of ["image/svg%2Bxml", "text/html", "none"]) {
+        const document = await revalidate(type, headers);
+        expect(document.status, type).toBe(200);
+        expectIsolated(document);
+        expect(document.headers.get("content-security-policy")).toContain("default-src *");
+      }
+    }
+    for (const headers of [
+      { "if-none-match": '"old"' }, { "if-none-match": '"old"', "if-modified-since": modified }, { "if-modified-since": "Tue, 30 Jun 2026 00:00:00 GMT" },
+      { "if-modified-since": "never" }, {},
+    ]) expect((await revalidate("text/css", headers)).status, JSON.stringify(headers)).toBe(200);
+  });
+
+  it("refuses a 304 that the app server chose itself", async () => {
+    const response = await get("/apps/server/?type=304", { ...owner, cookie: cookie("server"), "if-none-match": '"child"', "sec-fetch-dest": "style" });
+    expect(response.status).toBe(502);
+    expect(isInertContentType(response.headers.get("content-type"))).toBe(true);
   });
 
   it("leaves scripts and styles alone", async () => {
@@ -275,12 +305,19 @@ describe("owner files", () => {
         expect(response.headers.get("cache-control")).toContain("public");
         if (path.startsWith("/modules/")) expect(response.headers.get("content-security-policy")).toContain("default-src *");
       }
+      // Content that can become a document is sent in full for other requests too.
       for (const dest of ["image", "empty"]) {
         const response = await get(path, { ...validator, "sec-fetch-dest": dest });
-        expect(response.status, `${path} ${dest}`).toBe(304);
+        expect(response.status, `${path} ${dest}`).toBe(200);
         expectIsolated(response);
       }
     }
+    await write("system/icons/plain.png", "png");
+    const etag = (await get("/icons/plain.png")).headers.get("etag")!;
+    const icon = await get("/icons/plain.png", { "if-none-match": etag, "sec-fetch-dest": "image" });
+    expect(icon.status).toBe(304);
+    expect(icon.headers.get("cache-control")).toContain("public");
+    expect(icon.headers.get("content-security-policy")).toBeNull();
   });
 
   it("serves unknown markup extensions as inert text", async () => {

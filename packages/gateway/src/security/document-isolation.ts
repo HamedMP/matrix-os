@@ -1,4 +1,7 @@
 import type { Context, MiddlewareHandler } from "hono";
+import {
+  SERVICE_WORKER_RETIREMENT_HEADERS, SERVICE_WORKER_RETIREMENT_PATH, SERVICE_WORKER_RETIREMENT_SCRIPT,
+} from "@matrix-os/contracts";
 import { readAppSession } from "../app-runtime/app-session-middleware.js";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal } from "../request-principal.js";
 
@@ -28,12 +31,6 @@ export function isInertContentType(value: string | null | undefined): boolean {
   return INERT_CONTENT_TYPE.test(value.split(";", 1)[0]!.trim().toLowerCase());
 }
 
-// App service workers would outlive the request that this rule decides on and
-// answer later navigations themselves, so any registered one is retired.
-const RETIRE_SERVICE_WORKER = `self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
-`;
-
 /**
  * Browsers put these headers on every request a page causes (Origin on every
  * POST), pages cannot remove them, and the platform forwards them unchanged.
@@ -55,19 +52,50 @@ export function isNativeClientRequest(c: Context): boolean {
 /** Destinations that a browser can show as a document. Browsers omit the header on plain HTTP. */
 const DOCUMENT_DESTINATIONS = new Set(["document", "iframe", "frame", "embed", "object", "fencedframe"]);
 
+interface CacheValidators { etags: string | undefined; modifiedSince: string | undefined }
+
 /**
- * A document is always sent in full, with the sandbox next to its own policy. A
- * 304 would revive a stored one that may predate the sandbox, or replace its policy.
+ * Rule for revalidation: the handler never sees the browser's validators, so it
+ * always produces the full response with its type and policy. Only an inert one
+ * that still matches becomes a 304, and only for a request that is not shown as
+ * a document. That 304 has no policy, which leaves the stored one intact.
  */
-function dropCacheValidators(c: Context): void {
-  if (!DOCUMENT_DESTINATIONS.has(c.req.header("sec-fetch-dest") || "document")) return;
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") return;
-  if (!c.req.header("if-none-match") && !c.req.header("if-modified-since")) return;
+function withholdCacheValidators(c: Context): CacheValidators | null {
+  const validators = { etags: c.req.header("if-none-match"), modifiedSince: c.req.header("if-modified-since") };
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") return null;
+  if (!validators.etags && !validators.modifiedSince) return null;
   const { url, method, signal } = c.req.raw;
   const headers = new Headers(c.req.raw.headers);
   headers.delete("if-none-match");
   headers.delete("if-modified-since");
   c.req.raw = new Request(url, { method, headers, signal });
+  return DOCUMENT_DESTINATIONS.has(c.req.header("sec-fetch-dest") || "document") ? null : validators;
+}
+
+function stillMatches({ etags, modifiedSince }: CacheValidators, headers: Headers): boolean {
+  if (etags) {
+    const current = headers.get("etag")?.replace(/^W\//, "");
+    return etags.trim() === "*" || (!!current && etags.split(",").some((etag) => etag.trim().replace(/^W\//, "") === current));
+  }
+  return Date.parse(headers.get("last-modified") ?? "") <= Date.parse(modifiedSince ?? "");
+}
+
+async function replaceResponse(c: Context, response: Response): Promise<void> {
+  const { body } = c.res;
+  // Hono would otherwise merge the replaced response's headers.
+  c.res = undefined;
+  c.res = response;
+  try {
+    await body?.cancel();
+  } catch (err: unknown) {
+    console.warn("[document-isolation] failed to release a replaced body:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function answerNotModified(c: Context): Promise<void> {
+  const headers = new Headers(c.res.headers);
+  for (const name of ["content-security-policy", "content-type", "content-length", "content-encoding", "transfer-encoding"]) headers.delete(name);
+  await replaceResponse(c, new Response(null, { status: 304, headers }));
 }
 
 /** A CDN reads its own headers before Cache-Control, and an app can set those too. */
@@ -78,27 +106,26 @@ const NEVER_CACHED = {
 function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.header("service-worker")) {
-      return c.body(RETIRE_SERVICE_WORKER, 200, {
-        // Only this body may answer for a wider scope, because an app's older worker can have one.
-        // Sandboxed pages cannot register workers, so this cannot reach the shell's own.
-        ...(/^\/(?:apps|modules)\//.test(new URL(c.req.url).pathname) ? { "Service-Worker-Allowed": "/" } : {}),
-        "Content-Type": "text/javascript; charset=utf-8",
-        ...NEVER_CACHED,
-        "X-Content-Type-Options": "nosniff",
+      return c.body(SERVICE_WORKER_RETIREMENT_SCRIPT, 200, {
+        ...SERVICE_WORKER_RETIREMENT_HEADERS,
+        ...(SERVICE_WORKER_RETIREMENT_PATH.test(c.req.path) ? { "Service-Worker-Allowed": "/" } : {}),
       });
     }
     // Decided before the handler runs, so the app cannot influence it.
     const nativeSession = isNativeSession(c);
-    if (!nativeSession) dropCacheValidators(c);
+    const validators = nativeSession ? null : withholdCacheValidators(c);
     await next();
+    if (!nativeSession && c.res.status === 304) {
+      // An app server answered 304 unasked: there is no full response to send.
+      await replaceResponse(c, new Response("Bad gateway", { status: 502 }));
+    }
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Service-Worker-Allowed", undefined);
-    if (c.res.status === 304) {
-      // It updates the stored headers, whatever was stored under this address.
-      if (!nativeSession) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
+    if (c.res.status === 304) return;
+    if (isInertContentType(c.res.headers.get("content-type"))) {
+      if (validators && c.res.status === 200 && stillMatches(validators, c.res.headers)) await answerNotModified(c);
       return;
     }
-    if (isInertContentType(c.res.headers.get("content-type"))) return;
     // The same URL is served with and without the sandbox; never reuse either.
     if (!keepCachePolicy) for (const [name, value] of Object.entries(NEVER_CACHED)) c.header(name, value);
     // Appended, because policies combine: an app's own policy cannot relax it.
