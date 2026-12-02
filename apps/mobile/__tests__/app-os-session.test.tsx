@@ -2,7 +2,7 @@ import { act, render, renderHook, screen } from "@testing-library/react-native";
 import { Alert } from "react-native";
 import { TextDecoder } from "node:util";
 import { fetch as expoFetch } from "expo/fetch";
-import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_SOCKET_PATH, appOsFailure } from "@matrix-os/contracts/app-os";
+import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_SOCKET_PATH, AppOsCallRequestSchema, appOsFailure } from "@matrix-os/contracts/app-os";
 
 const mockGetToken = jest.fn(async () => "owner-token");
 const mockUseQuery = jest.fn();
@@ -23,14 +23,17 @@ import AppRuntimeFrame from "../components/AppRuntimeFrame";
 import { useComputerAppSession } from "../lib/queries/use-computer-apps";
 
 const url = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
-const challenge = appOsFailure("approval_required", "terminal.control", "d".repeat(64));
+const installation = "d".repeat(64);
+const replacement = "e".repeat(64);
+const challenge = appOsFailure("approval_required", "terminal.control", installation);
 const settle = () => act(async () => { for (let index = 0; index < 12; index++) await new Promise((resolve) => setImmediate(resolve)); });
 const platform = jest.mocked(expoFetch);
 
-function session(gatewayPath = "/vm/fixture") {
+const mockRefetch = jest.fn();
+function session(gatewayPath = "/vm/fixture", named: string | null = installation) {
   mockUseQuery.mockReset();
   mockUseQuery.mockReturnValueOnce({ data: { handle: "fixture", runtimeSlot: "live", gatewayPath } })
-    .mockReturnValueOnce({ data: { launchUrl: "/apps/notes/?session=fixture", appIdentity: "notes", runtimeSlug: "notes", appName: "Verified Notes" } });
+    .mockReturnValueOnce({ refetch: mockRefetch, data: { launchUrl: "/apps/notes/?session=fixture", appIdentity: "notes", runtimeSlug: "notes", appName: "Verified Notes", installation: named ?? undefined } });
   return renderHook(() => useComputerAppSession("notes")).result.current;
 }
 
@@ -58,16 +61,80 @@ describe("the App OS connection of an open app", () => {
   it("opens one socket for the app with a short-lived token and a native credential", async () => {
     jest.spyOn(global, "fetch").mockImplementation(async (input) => String(input).includes("/api/auth/ws-token")
       ? new Response(JSON.stringify({ token: "socket-token" })) : new Response("{}"));
-    const socket = await session("/vm/fixture?runtime=live").appOs!.openSocket("tools/timer", new AbortController().signal) as WebSocket & { options: unknown };
+    const socket = await session("/vm/fixture?runtime=live").appOs!.openSocket("tools/timer", installation, new AbortController().signal) as WebSocket & { options: unknown };
     const target = new URL(socket.url);
     expect(`${target.origin}${target.pathname}`).toBe(`wss://app.matrix-os.com${APP_OS_SOCKET_PATH}`);
-    expect(Object.fromEntries(target.searchParams)).toEqual({ runtime: "live", app: "tools/timer", token: "socket-token" });
+    expect(Object.fromEntries(target.searchParams)).toEqual({ runtime: "live", app: "tools/timer", installation, token: "socket-token" });
     expect(socket.options).toEqual({ headers: { Authorization: "Bearer owner-token" } });
   });
 
   it("opens no socket without a token", async () => {
     jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 401 }));
-    await expect(session().appOs!.openSocket("notes", new AbortController().signal)).rejects.toThrow("App connection unavailable");
+    await expect(session().appOs!.openSocket("notes", installation, new AbortController().signal)).rejects.toThrow("App connection unavailable");
+  });
+});
+
+describe("the installation read when an app is opened", () => {
+  const description = (name?: string) => new Response(JSON.stringify({ ok: true, result: { version: 1, operations: [], ...(name ? { installation: name } : {}) } }));
+
+  /** Runs the launch query against a gateway whose session reply waits for `release`. */
+  async function open(describeApp: () => Promise<Response>) {
+    const described: unknown[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/api/apps")) return new Response(JSON.stringify([{ name: "Notes", slug: "notes", file: "notes/index.html", path: "/files/apps/notes/index.html" }]));
+      if (pathname.endsWith(APP_OS_CALL_PATH)) { described.push(AppOsCallRequestSchema.parse(JSON.parse(init!.body as string))); return describeApp(); }
+      await held;
+      return new Response(JSON.stringify({ launchUrl: "/apps/notes/?session=fixture", expiresAt: 1_800_000_000_000 }));
+    });
+    session();
+    const launched = mockUseQuery.mock.calls[1][0].queryFn() as Promise<{ installation?: string; launchUrl: string }>;
+    await settle();
+    return { described, release, launched };
+  }
+
+  it("is read together with the session, before there is anything to load", async () => {
+    const { described, release, launched } = await open(async () => description(installation));
+    expect(described).toEqual([{ app: "notes", operation: "os.describe", input: {} }]);
+    release();
+    await expect(launched).resolves.toMatchObject({ launchUrl: "/apps/notes/?session=fixture", installation });
+    expect(described).toHaveLength(1);
+  });
+
+  it.each([
+    ["fails", async () => new Response("{}", { status: 500 })],
+    ["is refused", async () => new Response(JSON.stringify(appOsFailure("unavailable")))],
+    ["names none", async () => description()],
+  ])("leaves the app to open without one when the description %s", async (_name, describeApp) => {
+    const { described, release, launched } = await open(describeApp);
+    release();
+    const opened = await launched;
+    expect(opened.launchUrl).toBe("/apps/notes/?session=fixture");
+    expect(opened.installation).toBeUndefined();
+    expect(described).toHaveLength(1);
+  });
+
+  it("holds the app back for at most five seconds", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    // Jest does not fake the platform's own timeout signal.
+    jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    try {
+      const { release, launched } = await open(() => new Promise<Response>(() => {}));
+      const opened = jest.fn();
+      void launched.then(opened);
+      release();
+      await settle();
+      expect(opened).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(5_000);
+      await settle();
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({ installation: undefined }));
+    } finally { jest.useRealTimers(); }
   });
 });
 
@@ -76,7 +143,7 @@ describe("an App OS request in the runtime frame", () => {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
     const request = jest.fn(async (_path: string, _init: RequestInit) => new Response(JSON.stringify(challenge)));
     const view = render(<AppRuntimeFrame url={url} title="Title from a link" app="notes" runtimeSlug="notes" requestAppBridge={jest.fn()}
-      appOs={{ computer: "computer", name: "Verified Notes", request, openSocket: jest.fn() }} />);
+      appOs={{ computer: "computer", name: "Verified Notes", installation, reloaded: jest.fn(), request, openSocket: jest.fn() }} />);
     const webview = () => screen.getByTestId("webview").props;
     const launchId = /launch="([a-z0-9]+)"/.exec(webview().injectedJavaScriptBeforeContentLoaded)![1];
     const post = (message: object) => act(async () => { webview().onMessage({ nativeEvent: { url, data: JSON.stringify({ launchId, documentId: "doc", ...message }) } }); });
@@ -101,5 +168,97 @@ describe("an App OS request in the runtime frame", () => {
     await allow();
     expect(request).toHaveBeenCalledTimes(1);
     view.unmount();
+  });
+});
+
+describe("a reload of an open app", () => {
+  const reply = (name?: string) => new Response(JSON.stringify({ ok: true, result: { version: 1, operations: [], ...(name ? { installation: name } : {}) } }));
+
+  it.each<[string, string | null, () => Response, number]>([
+    ["launches again when the app was replaced", installation, () => reply(replacement), 1],
+    ["launches again when the launch could not read one", null, () => reply(installation), 1],
+    ["keeps the launch when nothing changed", installation, () => reply(installation), 0],
+    ["keeps the launch when there is none now", installation, () => reply(), 0],
+    ["keeps the launch when it cannot be read", installation, () => new Response("{}", { status: 500 }), 0],
+  ])("%s", async (_name, launched, answer, launches) => {
+    const read = jest.spyOn(global, "fetch").mockImplementation(async () => answer());
+    await session("/vm/fixture", launched).appOs!.reloaded("notes", new AbortController().signal);
+    expect(AppOsCallRequestSchema.parse(JSON.parse(read.mock.calls[0][1]!.body as string))).toEqual({ app: "notes", operation: "os.describe", input: {} });
+    expect(mockRefetch).toHaveBeenCalledTimes(launches);
+  });
+
+  it("does nothing once another document started or the app closed", async () => {
+    const closed = new AbortController();
+    jest.spyOn(global, "fetch").mockImplementation(async () => { closed.abort(); return reply(replacement); });
+    await session().appOs!.reloaded("notes", closed.signal);
+    expect(mockRefetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the installation of each document in the runtime frame", () => {
+  function frame() {
+    let installed = installation;
+    const reloaded = jest.fn(async (_app: string, _signal: AbortSignal) => undefined);
+    const request = jest.fn(async (_path: string, init: RequestInit) => new Response(JSON.stringify(
+      AppOsCallRequestSchema.parse(JSON.parse(init.body as string)).installation === installed ? { ok: true, result: null } : appOsFailure("conflict"),
+    )));
+    const element = (named: string, launchUrl = url) => <AppRuntimeFrame url={launchUrl} title="Notes" app="notes" runtimeSlug="notes" requestAppBridge={jest.fn()}
+      appOs={{ computer: "computer", name: "Notes", installation: named, reloaded, request, openSocket: jest.fn() }} />;
+    const view = render(element(installation));
+    const webview = () => screen.getByTestId("webview").props;
+    const launch = () => /launch="([a-z0-9]+)"/.exec(webview().injectedJavaScriptBeforeContentLoaded)![1];
+    const post = (message: object, launchId = launch()) => act(async () => { webview().onMessage({ nativeEvent: { url, data: JSON.stringify({ launchId, documentId: "doc", ...message }) } }); });
+    return {
+      view, reloaded, element, launch, webview, post,
+      replaceApp: () => { installed = replacement; },
+      start: () => act(() => { webview().onLoadStart(); }),
+      /** The installations sent for one call of a document that just announced itself. */
+      call: async (launchId?: string) => {
+        request.mockClear();
+        await post({ type: "matrix:app-ready" }, launchId);
+        await post({ type: "matrix:app-request", id: 1, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }, launchId);
+        await settle();
+        return request.mock.calls.map(([, init]) => JSON.parse(init.body as string).installation as string);
+      },
+    };
+  }
+
+  it("keeps every document of one launch on the installation that was read before it", async () => {
+    const app = frame();
+    app.start();
+    expect(await app.call()).toEqual([installation]);
+    app.replaceApp();
+    expect(await app.call()).toEqual([installation]);
+    expect(mockInject.mock.calls.join("")).toContain("conflict");
+    expect(app.reloaded).not.toHaveBeenCalled();
+    app.start();
+    expect(app.reloaded).toHaveBeenCalledWith("notes", expect.any(AbortSignal));
+    expect(await app.call()).toEqual([installation]);
+    expect(mockInject.mock.calls.join("")).not.toContain(installation);
+    app.view.unmount();
+  });
+
+  it("gives a new installation only to a new launch, which ignores the old one's documents", async () => {
+    const app = frame();
+    app.start();
+    const before = app.launch();
+    app.replaceApp();
+    // Even a launch URL that did not change must not keep the old page.
+    app.view.rerender(app.element(replacement));
+    expect(app.launch()).not.toBe(before);
+    expect(await app.call(before)).toEqual([]);
+    app.start();
+    expect(app.reloaded).not.toHaveBeenCalled();
+    expect(await app.call()).toEqual([replacement]);
+    app.view.unmount();
+  });
+
+  it("drops a reload check that a later document or closing the app overtook", () => {
+    const app = frame();
+    for (let load = 0; load < 3; load++) app.start();
+    const [first, second] = app.reloaded.mock.calls.map(([, signal]) => signal);
+    expect([first.aborted, second.aborted]).toEqual([true, false]);
+    app.view.unmount();
+    expect(second.aborted).toBe(true);
   });
 });

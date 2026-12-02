@@ -1,7 +1,7 @@
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
-  APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_SOCKET_IDLE_MS, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, appOsFailure,
+  APP_GRANTS_PATH, APP_OS_CALL_PATH, AppOsCallRequestSchema, AppOsClientFrameSchema, AppOsGrantRequestSchema, APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_SOCKET_IDLE_MS, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, appOsFailure,
 } from "@matrix-os/contracts/app-os";
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../lib/app-capability-bridge";
 import { createAppOsApprovals } from "../lib/app-os-approvals";
@@ -22,24 +22,27 @@ class FakeSocket {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  send(text: string) { this.sent.push(JSON.parse(text)); }
+  send(text: string) { this.sent.push(AppOsClientFrameSchema.parse(JSON.parse(text))); }
   close() { this.closed = true; this.onclose?.(); }
   receive(frame: unknown) { this.onmessage?.({ data: typeof frame === "string" ? frame : JSON.stringify(frame) }); }
   opens() { return this.sent.filter((frame) => frame.type === "open"); }
 }
 
 let cleanup: Array<() => void> = [];
-function launch(reply: (body: Record<string, unknown>, path: string) => Response | Promise<Response> = () => json({ ok: true, result: list })) {
+type Reply = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
+function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation) {
   const sockets: FakeSocket[] = [];
   const scripts: string[] = [];
   const answers: Array<(allowed: boolean) => void> = [];
   const ask = jest.fn((_request: { name: string; scope: string }) => new Promise<boolean>((resolve) => { answers.push(resolve); }));
   const approvals = createAppOsApprovals({ ask });
   const bridgeRequest = jest.fn(async () => json({}));
-  const request = jest.fn(async (path: string, init: RequestInit) => reply(JSON.parse(init.body as string), path));
+  const request = jest.fn(async (path: string, init: RequestInit) => reply(
+    (path === APP_GRANTS_PATH ? AppOsGrantRequestSchema : AppOsCallRequestSchema).parse(JSON.parse(init.body as string)), path,
+  ));
   const connection = {
     computer: "https://app.matrix-os.com/vm/fixture", name: "Verified Notes", request,
-    openSocket: jest.fn(async () => {
+    openSocket: jest.fn(async (_app: string, _installation: string, _signal: AbortSignal) => {
       const socket = new FakeSocket();
       sockets.push(socket);
       setImmediate(() => socket.receive({ type: "ready" }));
@@ -51,7 +54,7 @@ function launch(reply: (body: Record<string, unknown>, path: string) => Response
   const broker = createMobileAppCapabilityBroker({
     app: "notes", runtimeUrl, launchId: "launch", request: bridgeRequest,
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); },
-    appOs: () => createMobileAppOsHost({ app: "notes", launch: "launch", connection: () => connection, approvals }),
+    appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
   });
   const posted: string[] = [];
   const listeners: Record<string, () => void> = {};
@@ -94,19 +97,20 @@ beforeEach(() => {
 afterEach(() => { for (const step of cleanup) step(); cleanup = []; jest.useRealTimers(); jest.restoreAllMocks(); });
 
 describe("calls", () => {
-  it("sends the call route exactly the app, operation and input, and returns the result", async () => {
+  it("sends the call route exactly the app, operation, input and installation, and returns the result", async () => {
     const app = launch();
     await expect(app.run("MatrixOS.terminal.tabs.list()")).resolves.toEqual(list);
-    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "terminal.tabs.list", input: {} }]);
+    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "terminal.tabs.list", input: {}, installation }]);
     expect(app.connection.openSocket).not.toHaveBeenCalled();
   });
 
   it("describes operations, and reports them unavailable from an older computer", async () => {
     const app = launch((body) => body.operation === "os.describe"
-      ? json({ ok: true, result: { version: 1, operations: [{ name: "terminal.tabs.list", state: "available" }] } }) : json({}, 500));
+      ? json({ ok: true, result: { version: 1, operations: [{ name: "terminal.tabs.list", state: "available" }], installation } }) : json({}, 500));
     const described = await app.run("MatrixOS.os.describe()");
     expect(described.operations).toContainEqual({ name: "terminal.tabs.list", state: "available" });
-    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "os.describe", input: {} }]);
+    expect(app.calls(APP_OS_CALL_PATH)).toEqual([{ app: "notes", operation: "os.describe", input: {}, installation }]);
+    expect(app.scripts.join("")).not.toContain("installation");
     const old = await launch(() => json({}, 404)).run("MatrixOS.os.describe()");
     expect(old.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
   });
@@ -115,8 +119,8 @@ describe("calls", () => {
     await expect(launch(() => json({ error: "private" }, status)).run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code });
   });
 
-  it("refuses a reply that is not an App OS envelope", async () => {
-    await expect(launch(() => json({ result: "raw" })).run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "unavailable" });
+  it.each([{ result: "raw" }, { ok: true }])("refuses %j, which is not an App OS reply", async (reply) => {
+    await expect(launch(() => json(reply)).run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "unavailable" });
   });
 
   it("ends a call after the host deadline", async () => {
@@ -196,6 +200,29 @@ describe("approval", () => {
     expect(app.calls(APP_GRANTS_PATH)).toEqual([]);
   });
 
+  it("asks for the power a permission request names and returns its result", async () => {
+    let granted = false;
+    const app = launch((_body, path) => {
+      if (path === APP_GRANTS_PATH) { granted = true; return json({ ok: true, result: null }); }
+      return granted ? json({ ok: true, result: { granted: true } }) : json(appOsFailure("approval_required", "apps.write", installation));
+    });
+    const pending = app.run('MatrixOS.os.call("permissions.request",{scope:"apps.write"})');
+    await settle();
+    expect(app.ask).toHaveBeenCalledWith(expect.objectContaining({ scope: "apps.write" }));
+    app.answers[0](true);
+    await expect(pending).resolves.toEqual({ granted: true });
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "apps.write", installation }]);
+  });
+
+  it("does not take a grant reply without a result as stored", async () => {
+    const app = launch((_body, path) => json(path === APP_GRANTS_PATH ? { ok: true } : challenge));
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.answers[0](true);
+    await expect(pending).rejects.toMatchObject({ code: "unavailable" });
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(1);
+  });
+
   it.each(["reload", "navigation", "unmount"])("sends no grant and no retry after %s", async (change) => {
     const app = launch(untilGranted());
     void app.run("MatrixOS.terminal.tabs.list()");
@@ -223,6 +250,92 @@ describe("approval", () => {
     socket.receive({ type: "opened", id: socket.opens()[1].id });
     await expect(pending).resolves.toBeDefined();
     expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+  });
+});
+
+describe("the installation a document was loaded from", () => {
+  const replacement = "e".repeat(64);
+  const description = (name: string) => json({ ok: true, result: { version: 1, operations: [{ name: "terminal.tabs.list", state: "available" }], installation: name } });
+
+  /** A gateway that serves one installation and refuses every other. */
+  function gateway() {
+    let installed = installation;
+    const reply: Reply = (body) => {
+      if (body.operation === "os.describe" && body.installation === undefined) return description(installed);
+      if (body.installation !== installed) return json(appOsFailure("conflict"));
+      return body.operation === "os.describe" ? description(installed) : json({ ok: true, result: list });
+    };
+    return { reply, replaceApp: () => { installed = replacement; } };
+  }
+
+  it("answers conflict for good once the app was replaced, without asking for the new installation", async () => {
+    const { reply, replaceApp } = gateway();
+    const app = launch(reply);
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).resolves.toEqual(list);
+    replaceApp();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(app.run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "conflict" });
+    }
+    const described = await app.run("MatrixOS.os.describe()");
+    expect(described.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
+    void app.subscribe().catch(() => undefined);
+    await settle();
+    expect(app.connection.openSocket.mock.calls.map(([, name]) => name)).toEqual([installation]);
+    expect(app.calls(APP_OS_CALL_PATH).map((body) => body.installation)).toEqual(Array(4).fill(installation));
+    expect(app.ask).not.toHaveBeenCalled();
+    expect(app.scripts.join("")).not.toMatch(new RegExp(`installation|${installation}|${replacement}`));
+  });
+
+  it("reports nothing available when a description names another installation", async () => {
+    const described = await launch(() => description(replacement)).run("MatrixOS.os.describe()");
+    expect(described.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
+  });
+
+  it("never prompts for a challenge that names another installation", async () => {
+    const app = launch(() => json(appOsFailure("approval_required", "terminal.control", replacement)));
+    const outcome = app.run("MatrixOS.terminal.tabs.list()").catch((error: unknown) => error);
+    await settle();
+    expect(app.ask).not.toHaveBeenCalled();
+    expect(await outcome).toMatchObject({ code: "conflict" });
+  });
+
+  it("uses nothing when the document was loaded without one", async () => {
+    const app = launch(gateway().reply, null);
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "unavailable" });
+    await expect(app.subscribe()).rejects.toMatchObject({ code: "unavailable" });
+    expect(app.request).not.toHaveBeenCalled();
+    expect(app.connection.openSocket).not.toHaveBeenCalled();
+    const described = await app.run("MatrixOS.os.describe()");
+    expect(described.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
+    expect(app.scripts.join("")).not.toContain("installation");
+  });
+
+  it("still describes what an app without an installation is refused", async () => {
+    const described = await launch(() => json({ ok: true, result: { version: 1, operations: [{ name: "terminal.tabs.list", state: "denied" }] } }), null).run("MatrixOS.os.describe()");
+    expect(described.operations).toContainEqual({ name: "terminal.tabs.list", state: "denied" });
+  });
+
+  it("passes on a refused stream's conflict and never opens it again itself", async () => {
+    const app = launch();
+    const pending = app.subscribe().catch((error: unknown) => error);
+    await settle();
+    const socket = app.sockets[0];
+    socket.receive({ type: "error", id: socket.opens()[0].id, error: { ...appOsFailure("conflict").error, installation: replacement } });
+    expect(await pending).toMatchObject({ code: "conflict" });
+    expect(socket.opens()).toHaveLength(1);
+    expect(app.request).not.toHaveBeenCalled();
+    expect(app.scripts.join("")).not.toMatch(new RegExp(`installation|${replacement}`));
+  });
+
+  it("ends a running stream that conflicts, without naming the installation", async () => {
+    const app = launch();
+    const { socket, id } = await app.open();
+    socket.receive({ type: "error", id, error: { ...appOsFailure("conflict").error, installation: replacement } });
+    await settle();
+    expect(app.events()).toEqual(["closed:unavailable"]);
+    expect(app.sockets).toHaveLength(1);
+    expect(app.request).not.toHaveBeenCalled();
+    expect(app.scripts.join("")).not.toContain("installation");
   });
 });
 
