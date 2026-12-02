@@ -181,7 +181,7 @@ export function createConfiguredMetalRuntime(input: {
   // Spec 2731: fleet admin performance samples, worker role only.
   const fleetMetrics = input.backgroundWorkersEnabled
     ? startFleetMetricsWorker({
-      sampler: createFleetMetricsSampler({ db: input.db, hosts, clientFor }),
+      sampler: createFleetMetricsSampler({ db: input.db, hosts: createMetalHostsRepository, clientFor }),
       singleton: (key, run) => runAsSingleton(input.db, key, run),
     })
     : undefined;
