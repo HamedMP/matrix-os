@@ -181,11 +181,12 @@ describe('VM history under budget-cut passes', () => {
     let minute = 0;
     // One host per pass: the budget only fits one before the pass ends.
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository, log: () => {}, concurrency: 1, passBudgetMs: 40,
+      // The budget also covers the host list and the sample write, so leave them room.
+      db, hosts: createMetalHostsRepository, log: () => {}, concurrency: 1, passBudgetMs: 400,
       now: () => new Date(NOW.getTime() + 60_000 * minute),
       clientFor: (h: MetalHost) => ({
         metrics: async (signal?: AbortSignal) => {
-          await new Promise((resolve) => setTimeout(resolve, 25));
+          await new Promise((resolve) => setTimeout(resolve, 250));
           if (signal?.aborted) throw new HostdError('timeout');
           return metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', `m-${h.id}`, 'running')]);
         },
@@ -326,7 +327,7 @@ describe('sampler database budget (Codex P1)', () => {
       db, log: () => {}, passBudgetMs: 5_000, now: () => NOW,
       hosts: (kysely) => ({
         async listSampleable() {
-          const row = await sql<{ t: string }>`SELECT current_setting('statement_timeout') AS t`.execute(kysely);
+          const row = await sql<{ t: string }>`SELECT setting AS t FROM pg_settings WHERE name = 'statement_timeout'`.execute(kysely);
           seen.push(row.rows[0]!.t);
           return createMetalHostsRepository(kysely).listSampleable();
         },
@@ -335,8 +336,7 @@ describe('sampler database budget (Codex P1)', () => {
     });
     await sampler.tick();
     expect(seen).toHaveLength(1);
-    const ms = Number(seen[0]!.replace(/ms$/, ''));
-    expect(seen[0]).not.toBe('0');
+    const ms = Number(seen[0]);
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThanOrEqual(5_000);
   });
