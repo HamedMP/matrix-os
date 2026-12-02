@@ -9,6 +9,7 @@ import { executeIntegrationAction } from "../../packages/gateway/src/integration
 import { getService } from "../../packages/gateway/src/integrations/registry.js";
 import { GMAIL_SERVICE } from "../../packages/gateway/src/integrations/gmail.js";
 import { createBoundedPipedreamGet } from "../../packages/gateway/src/integrations/pipedream-bounded-get.js";
+import { createOutlookGraph } from "../../packages/gateway/src/integrations/outlook/graph.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 
 import { REFRESH_LIMITS } from "../../packages/gateway/src/integrations/refresh/contracts.js";
@@ -183,6 +184,30 @@ describe("owner database incremental refresh", () => {
     expect((await pages(source.appId, source.sourceId)).map(page => (page as { items: unknown[] }).items.length)).toEqual([expectedSize, 1]);
     expect((await repository.get(owner, source.appId, source.sourceId))!.binding.params).toEqual(source.params);
     expect(proxyGet).toHaveBeenCalledTimes(2);
+  });
+  it("resumes Outlook events through Graph with the original grant and date range", async () => {
+    const source = { ...binding, sourceId: "outlook_events", service: "microsoft_outlook_calendar", action: "list_events",
+      params: { calendarId: "calendar+=", startDateTime: "2026-10-07T08:00:00+02:00", endDateTime: "2026-10-07T10:00:00+02:00", limit: 1 } };
+    const first = { value: [{ id: "first" }], "@odata.nextLink": "https://graph.microsoft.com/v1.0/users/graph-owner/calendars/calendar%2B%3D/calendarView?$skip=1" };
+    const second = { value: [{ id: "second" }] };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json(second));
+    const accessToken = vi.fn(async () => "calendar-token");
+    const execute = createOutlookGraph({ lifecycle: { accessToken }, fetcher });
+    const service = new IntegrationRefreshService({ repository, authorizeApp: async () => true,
+      authorizeConnection: async () => true, clock: () => now,
+      read: ({ ownerId, binding, params, signal }) => execute({ userId: ownerId, connectionId: binding.connectionId,
+        service: binding.service, action: binding.action, params, signal }) });
+
+    expect(await service.refresh(owner, source)).toMatchObject({ status: "pending", pages: 1 });
+    expect(await service.refresh(owner, source)).toMatchObject({ status: "complete", pages: 2 });
+    expect(await pages(source.appId, source.sourceId)).toEqual([first, second]);
+    const requests = fetcher.mock.calls.map(([url]) => new URL(String(url)));
+    expect(requests.map(url => [url.origin, url.pathname, url.searchParams.get("startDateTime"), url.searchParams.get("endDateTime"), url.searchParams.get("$top"), url.searchParams.get("$skip")])).toEqual(
+      [null, "1"].map(skip => ["https://graph.microsoft.com", "/v1.0/me/calendars/calendar%2B%3D/calendarView",
+        source.params.startDateTime, source.params.endDateTime, "1", skip]),
+    );
+    expect(accessToken.mock.calls).toEqual([1, 2].map(() => [owner, source.service, source.connectionId,
+      expect.objectContaining({ forceRefresh: false })]));
   });
   it("persists backoff without leaking upstream errors and never skips its cursor", async () => {
     const clock = vi.fn(() => now);
