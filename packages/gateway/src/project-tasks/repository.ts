@@ -287,6 +287,12 @@ export class ProjectTaskRepository {
     const at = this.now();
     await this.lockBoard(trx, scope);
     await this.assertBelowLimit(trx, scope);
+    if (input.chatId) {
+      // A deleted task keeps its chat id for history, but the unique chat index would refuse this
+      // insert: a chat whose earlier task was deleted while it stayed gets a new task, so release it.
+      await trx.updateTable("project_tasks").set({ chat_id: null })
+        .where("owner_id", "=", scope.ownerId).where("chat_id", "=", input.chatId).where("deleted_at", "is not", null).execute();
+    }
     if (input.parentTaskId) await this.assertParent(trx, scope, input.id, input.parentTaskId);
     const status = input.status ?? "backlog";
     const rank = await this.rankForInsert(trx, scope, status, input.afterTaskId);

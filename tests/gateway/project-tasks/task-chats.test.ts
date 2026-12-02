@@ -493,7 +493,9 @@ describe("task chats over the owner chat store", () => {
     expect(again.tasks.some((task) => task.title === "Waiting for room")).toBe(true);
   });
 
-  it("deletes both sides together", async () => {
+  // Fault detected: deleting a card permanently erased its chat and every message in it, although
+  // a task delete is a soft delete and the conversation is the user's record of the work.
+  it("deletes a chat's task with the chat, and keeps a deleted task's chat as an ordinary chat", async () => {
     install();
     const viaChat = await createChat("req_delete_chat", "proj_demo");
     await chatRepository.hardDelete(CHAT_OWNER, { chatId: viaChat.chat.id, clientRequestId: "req_delete_chat_1" });
@@ -501,7 +503,33 @@ describe("task chats over the owner chat store", () => {
 
     const { task } = await service.createTask(CALLER, "board-demo", { title: "Delete from board", clientRequestId: "req_delete_board" });
     await service.deleteTask(CALLER, "board-demo", task.id);
-    expect(await chatRow(task.chatId!)).toBeUndefined();
+    expect(await chatRow(task.chatId!)).toMatchObject({ title: "Delete from board", project_id: null });
+    expect((await taskFor(task.chatId!))?.deleted_at).not.toBeNull();
+    const board = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: true });
+    expect(board.tasks.some((listed) => listed.chatId === task.chatId)).toBe(false);
+
+    // Brought back into a project, the kept chat becomes a new task there.
+    const chat = await chatRow(task.chatId!);
+    await chatRepository.update(CHAT_OWNER, task.chatId!, { baseRevision: Number(chat!.revision), projectId: "proj_demo" });
+    const again = await tasks.findByChat(tasks.db, OWNER.id, task.chatId!);
+    expect(again).toMatchObject({ project_id: "proj_demo", deleted_at: null });
+    expect(again?.id).not.toBe(task.id);
+  });
+
+  // Fault detected: a card deleted on an earlier build kept its chat in the project and the
+  // chat id on the deleted row, so the backfill's insert hit the unique chat index on every open.
+  it("backfills a project chat whose earlier task was deleted while the chat stayed", async () => {
+    install();
+    const kept = await createChat("req_kept_chat", "proj_demo", "Kept conversation");
+    const earlier = (await taskFor(kept.chat.id))!;
+    await sql`UPDATE project_tasks SET deleted_at = now() WHERE id = ${earlier.id}`.execute(chatRepository.kysely);
+    await sql`UPDATE project_board_settings SET chats_linked_at = NULL`.execute(chatRepository.kysely);
+
+    const { tasks: listed } = await service.listTasks(CALLER, "board-demo", { limit: 50, includeArchived: true });
+    const backfilled = listed.find((listedTask) => listedTask.chatId === kept.chat.id);
+    expect(backfilled).toMatchObject({ title: "Kept conversation" });
+    expect(backfilled?.id).not.toBe(earlier.id);
+    expect((await tasks.getBoard({ ownerId: OWNER.id, projectId: "proj_demo" }))?.chats_linked_at).not.toBeNull();
   });
 
   it("rolls the chat back when its task cannot be written", async () => {

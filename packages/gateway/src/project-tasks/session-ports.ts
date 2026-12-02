@@ -56,7 +56,8 @@ export interface TaskChatTransaction {
    * its project back into it, so the chat hook does not archive the restored task again.
    */
   setArchived(ownerScope: OwnerScope, chatId: string, archived: boolean, projectId?: string): Promise<void>;
-  remove(ownerScope: OwnerScope, chatId: string, clientRequestId: string): Promise<void>;
+  /** Take the chat out of its project; it stays, with its messages, as an ordinary chat. */
+  detach(ownerScope: OwnerScope, chatId: string): Promise<void>;
 }
 
 export interface ChatPort {
