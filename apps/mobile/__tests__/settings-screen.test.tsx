@@ -34,6 +34,7 @@ describe("drawer settings hub", () => {
     ["Account", "/settings-detail/account"],
     ["App settings", "/settings-detail/app-settings"],
     ["Connect Apps", "/settings-detail/connect-apps"],
+    ["App permissions", "/settings-detail/app-permissions"],
     ["Billing", "/settings-detail/billing"],
     ["Help", "/settings-detail/help"],
   ])("opens %s in the settings modal stack", (label, route) => {
@@ -52,6 +53,7 @@ describe("drawer settings hub", () => {
       "Open Account",
       "Open App settings",
       "Open Connect Apps",
+      "Open App permissions",
       "Open Billing",
       "Open Help",
       "Sign out",
