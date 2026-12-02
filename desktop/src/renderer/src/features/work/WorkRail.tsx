@@ -737,9 +737,10 @@ export function WorkRail({
           onClose={() => setDeleteProjectTarget(null)}
         />
       ) : null}
-      <Dialog open={archiveProjectTarget !== null} onClose={() => { if (!bulkArchivePending) setArchiveProjectTarget(null); }} title={`Archive chats in ${archiveProjectTarget?.project.name ?? "project"}?`} width={420}>
-        <div className="desktop-chat-design p-4 text-sm">
-          <p>Archive all idle chats in this project? Running chats will be skipped.</p>
+      <Dialog open={archiveProjectTarget !== null} onClose={() => { if (!bulkArchivePending) setArchiveProjectTarget(null); }} title={`Archive chats in ${archiveProjectTarget?.project.name ?? "project"}?`} role="alertdialog" width={420}>
+        <div className="desktop-chat-design p-6 text-sm">
+          <h2 className="mb-1 text-[15px] font-semibold">Archive chats in {archiveProjectTarget?.project.name ?? "project"}?</h2>
+          <p style={{ color: "var(--text-secondary)" }}>Archive all idle chats in this project? Running chats will be skipped.</p>
           {bulkArchiveError ? <p role="alert" className="mt-2" style={{ color: "var(--danger-text)" }}>{bulkArchiveError}</p> : null}
           <div className="mt-4"><AlertDialogActions tone="default" confirmLabel="Archive chats" busy={bulkArchivePending} onCancel={() => setArchiveProjectTarget(null)} onConfirm={() => { void archiveProject(); }} /></div>
         </div>

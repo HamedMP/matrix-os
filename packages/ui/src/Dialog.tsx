@@ -1,6 +1,7 @@
 import { useGettingStartedBlocker } from "./getting-started-visibility.js";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "./cn.js";
+import { APP_WINDOW_SELECTOR, windowBoundsOf } from "./use-window-bounds.js";
 
 export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
@@ -34,10 +35,18 @@ const contentStyle: React.CSSProperties = {
   boxShadow: "0 20px 60px rgba(0, 0, 0, 0.15)",
 };
 
-export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, boundary, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
+export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, boundary: requestedBoundary, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
   useGettingStartedBlocker(open);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [bounds, setBounds] = useState<CSSProperties | null>(null);
+  const [owner, setOwner] = useState<HTMLElement | null>(null);
+  const isAlert = rest.role === "alertdialog";
+  // Alerts default to the window that asked, when it is large enough to hold one.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    setOwner(open && isAlert && windowBoundsOf(dialog) ? dialog?.closest<HTMLElement>(APP_WINDOW_SELECTOR) ?? null : null);
+  }, [open, isAlert]);
+  const boundary = requestedBoundary ?? owner;
   useLayoutEffect(() => {
     if (!open || !boundary) { setBounds(null); return; }
     const measure = () => {

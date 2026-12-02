@@ -1,6 +1,6 @@
 "use client"
 
-import { GettingStartedBlocker } from "@matrix-os/ui";
+import { GettingStartedBlocker, useWindowBounds } from "@matrix-os/ui";
 import * as React from "react"
 import { XIcon } from "@/lib/hugeicons"
 import { Dialog as DialogPrimitive } from "radix-ui"
@@ -50,6 +50,15 @@ function DialogOverlay({
   )
 }
 
+/** Reports when Radix has the content open, since DialogContent itself stays mounted. */
+function MountSignal({ onChange }: { onChange: (mounted: boolean) => void }) {
+  React.useLayoutEffect(() => {
+    onChange(true)
+    return () => onChange(false)
+  }, [onChange])
+  return null
+}
+
 function DialogContent({
   className,
   children,
@@ -65,9 +74,16 @@ function DialogContent({
 }) {
   const modal = React.useContext(ModalContext)
   const contained = Boolean(portalContainer)
+  const alert = props.role === "alertdialog" && !contained
+  const [anchor, setAnchor] = React.useState<HTMLElement | null>(null)
+  const [mounted, setMounted] = React.useState(false)
+  // Alerts dim and center on the window that asked, not the whole desktop.
+  const bounds = useWindowBounds(anchor, alert && mounted)
   return (
+    <>
+    {alert && <span ref={setAnchor} hidden />}
     <DialogPortal data-slot="dialog-portal" container={portalContainer ?? undefined}>
-      <DialogOverlay className={contained ? "absolute" : undefined} style={overlayStyle} />
+      <DialogOverlay className={cn(contained && "absolute", alert && "backdrop-blur-xs")} style={{ ...overlayStyle, ...(bounds ? { ...bounds, right: "auto", bottom: "auto" } : {}) }} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
@@ -75,10 +91,15 @@ function DialogContent({
           contained ? "absolute max-h-[calc(100%-2rem)] overflow-hidden" : "fixed",
           className
         )}
-        style={{ ...(contained ? { height: "calc(100% - 2rem)" } : {}), ...style }}
+        style={{
+          ...(contained ? { height: "calc(100% - 2rem)" } : {}),
+          ...(bounds ? { left: bounds.left + bounds.width / 2, top: bounds.top + bounds.height / 2, maxHeight: bounds.height - 32, overflowY: "auto" } : {}),
+          ...style,
+        }}
         {...props}
       >
         <GettingStartedBlocker active={modal} />
+        {alert && <MountSignal onChange={setMounted} />}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -91,6 +112,7 @@ function DialogContent({
         )}
       </DialogPrimitive.Content>
     </DialogPortal>
+    </>
   )
 }
 

@@ -519,6 +519,8 @@ export default function TerminalsTab({
           if (!deleteTarget || !isShellBusy(deleteTarget.name)) setDeleteTarget(null);
         }}
         width={360}
+        role="alertdialog"
+        title={`Delete ${deleteTarget ? displayName(deleteTarget) : "shell"}?`}
         placement="center"
       >
         <div className="flex flex-col gap-3 p-4">

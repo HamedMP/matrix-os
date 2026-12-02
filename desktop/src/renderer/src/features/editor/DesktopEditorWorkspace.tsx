@@ -100,7 +100,7 @@ export default function DesktopEditorWorkspace() {
           })}
         </div>
       </section>
-      <Dialog open={discardPath !== null} onClose={() => setDiscardPath(null)} title="Discard unsaved changes?" width={420} placement="center">
+      <Dialog open={discardPath !== null} onClose={() => setDiscardPath(null)} title="Discard unsaved changes?" role="alertdialog" width={420} placement="center">
         <div className="p-5">
           <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>Discard unsaved changes?</h2>
           <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{discardPath ? basename(discardPath) : "This file"} has changes that have not been saved.</p>

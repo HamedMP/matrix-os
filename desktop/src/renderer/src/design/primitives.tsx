@@ -1,10 +1,10 @@
 // UI primitives on the token system, built on Radix for focus management,
 // dismissal, and accessibility.
-import { GettingStartedBlocker } from "@matrix-os/ui";
+import { GettingStartedBlocker, useWindowBounds } from "@matrix-os/ui";
 import * as RadixContextMenu from "@radix-ui/react-context-menu";
 import * as RadixDialog from "@radix-ui/react-dialog";
 import * as RadixTooltip from "@radix-ui/react-tooltip";
-import type { CSSProperties, ReactNode, ButtonHTMLAttributes } from "react";
+import { useState, type CSSProperties, type ReactNode, type ButtonHTMLAttributes } from "react";
 import { DESKTOP_Z_INDEX } from "./layering";
 
 type ButtonVariant = "primary" | "ghost" | "danger" | "subtle";
@@ -106,7 +106,13 @@ export function Dialog({
   centerX?: number;
 }) {
   const contained = Boolean(portalContainer);
+  // An alert belongs to the window that asked: it dims and centers on that window only.
+  const alert = role === "alertdialog" && !contained;
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const bounds = useWindowBounds(anchor, alert && open);
   return (
+    <>
+    {alert ? <span ref={setAnchor} hidden /> : null}
     <RadixDialog.Root modal={modal} open={open} onOpenChange={(next) => { if (onOpenChange) onOpenChange(next); else if (!next) onClose(); }}>
       {trigger ? <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger> : null}
       <RadixDialog.Portal container={portalContainer ?? undefined}>
@@ -118,17 +124,19 @@ export function Dialog({
             style={{ height: "var(--titlebar-height)", pointerEvents: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}
           />
         ) : null}
-        <RadixDialog.Overlay className={`${contained ? "absolute" : "fixed"} inset-0`} style={{
+        <RadixDialog.Overlay data-alert-overlay={alert ? "" : undefined} className={`${contained ? "absolute" : "fixed"} ${bounds ? "" : "inset-0"}`} style={{
           zIndex: DESKTOP_Z_INDEX.dialog,
           background: "var(--overlay-dim)",
           ...(preserveTitlebar ? { top: "var(--titlebar-height)" } : {}),
+          ...(alert ? { backdropFilter: "blur(4px)" } : {}),
+          ...bounds,
         }} />
         <RadixDialog.Content
           onCloseAutoFocus={onCloseAutoFocus}
           role={role}
           aria-describedby={undefined}
-          className={`dialog-fade-in ${contained ? "absolute flex min-h-0 flex-col overflow-hidden" : "fixed"} left-1/2 rounded-xl border focus:outline-none ${
-            placement === "center" ? "" : "-translate-x-1/2"
+          className={`dialog-fade-in ${contained ? "absolute flex min-h-0 flex-col overflow-hidden" : "fixed"} left-1/2 rounded-xl border focus:outline-none ${alert ? "overflow-y-auto" : ""} ${
+            placement === "center" || alert ? "" : "-translate-x-1/2"
           }`}
           style={{
             zIndex: DESKTOP_Z_INDEX.dialog,
@@ -144,6 +152,13 @@ export function Dialog({
               ...(contained ? { height: "calc(100% - 32px)" } : {}),
               maxHeight: contained ? "calc(100% - 32px)" : "calc(100vh - 32px)",
             } : { top }),
+            ...(alert ? {
+              ...(bounds ? { left: bounds.left + bounds.width / 2 } : {}),
+              top: bounds ? bounds.top + bounds.height / 2 : "50%",
+              transform: "translate(-50%, -50%)",
+              maxWidth: bounds ? bounds.width - 32 : "calc(100vw - 32px)",
+              maxHeight: bounds ? bounds.height - 32 : "calc(100vh - 32px)",
+            } : {}),
           }}
         >
           <GettingStartedBlocker active={modal} />
@@ -152,6 +167,7 @@ export function Dialog({
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
+    </>
   );
 }
 

@@ -18,6 +18,7 @@ export type { DialogProps } from "./Dialog.js";
 export { DialogTitle } from "./DialogTitle.js";
 export type { DialogTitleProps } from "./DialogTitle.js";
 export { Kbd, KbdBinding, KbdGroup, KeyGlyph } from "./Kbd.js";
+export { useWindowBounds, type AlertWindowBounds } from "./use-window-bounds.js";
 export { AlertDialogActions } from "./AlertDialogActions.js";
 export type { AlertDialogActionsProps } from "./AlertDialogActions.js";
 export { DialogFooter } from "./DialogFooter.js";

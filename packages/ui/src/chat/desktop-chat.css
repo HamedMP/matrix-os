@@ -122,3 +122,6 @@
 .chat-inspector-root-search input { padding: 6px 10px!important; font-family: inherit!important; background: var(--chat-bg)!important; color: var(--chat-fg)!important; border-color: var(--chat-input)!important; }
 .chat-message-file-link:hover { background: var(--chat-fill)!important; }
 @media (hover: none) { .chat-inspector-root-heading .desktop-chat-icon { opacity: 1; } }
+
+/* The alert surface owns its background and corners. */
+[role="alertdialog"] > .desktop-chat-design { background: transparent; }
