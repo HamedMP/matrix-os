@@ -328,7 +328,20 @@ describe("staying authorized", () => {
     expect(h.authorize).not.toHaveBeenCalled();
     h.authorize.mockResolvedValue({ ok: true, app: { identity: "replacement" }, scope: "terminal.control" });
     h.grantsChanged();
-    await vi.waitFor(() => expect(peer.closedWith("t")).toEqual(["denied"]));
+    await vi.waitFor(() => expect(peer.closedWith("t")).toEqual(["conflict"]));
+  });
+
+  it.each([
+    ["by the authorizer", appOsFailure("conflict")],
+    ["under another identity", { ok: true as const, app: { identity: "replacement" }, scope: "terminal.control" as const }],
+  ])("refuses an open with conflict when the app is replaced before the terminal is taken, %s", async (_name, replaced) => {
+    const h = await appOsHarness();
+    h.authorize.mockResolvedValue(replaced);
+    h.authorize.mockResolvedValueOnce({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
+    const peer = await h.connect();
+    peer.open("t");
+    await vi.waitFor(() => expect(peer.refusedWith("t")).toEqual(["conflict"]));
+    expect(h.attachments).toEqual([]);
   });
 
   it("checks the socket's own installation at every open and grant change", async () => {
@@ -342,7 +355,7 @@ describe("staying authorized", () => {
     h.authorize.mockImplementation(async (app, _operation, _input, installation) => installation === other
       ? { ok: true, app: { identity: app }, scope: "terminal.control" } : appOsFailure("conflict"));
     h.grantsChanged();
-    await vi.waitFor(() => expect(peers[0]!.closedWith("t")).toEqual(["denied"]));
+    await vi.waitFor(() => expect(peers[0]!.closedWith("t")).toEqual(["conflict"]));
     peers[0]!.open("again");
     await vi.waitFor(() => expect(peers[0]!.refusedWith("again")).toEqual(["conflict"]));
     expect(peers[1]!.closedWith("t")).toEqual([]);
@@ -371,7 +384,7 @@ describe("staying authorized", () => {
 
     it.each([
       ["denied", "trust is lost", async () => appOsFailure("denied")],
-      ["denied", "the app is replaced", async (_app: string, _operation: string, _input: unknown, installation: string) =>
+      ["conflict", "the app is replaced", async (_app: string, _operation: string, _input: unknown, installation: string) =>
         installation === INSTALLATION ? appOsFailure("conflict") : appOsFailure("unavailable")],
       ["denied", "the declaration is removed", async () => appOsFailure("undeclared", "terminal.control")],
       ["unavailable", "the check itself fails", async () => { throw new Error("EACCES"); }],
