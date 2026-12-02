@@ -44,12 +44,33 @@ describe("methods of a client route", () => {
     expect(["/api/a", "/api/b", "/api/c"].map((route) => methodsOf(route, registrations))).toEqual([["GET"], ["GET"], ["ANY", "GET"]]);
   });
 
-  it("uses the most exact pattern, so /search does not inherit the methods of /:id", async () => {
+  it("uses the most exact pattern of each method, and still sees what a less exact one serves", async () => {
     const registrations = await gateway(`
-      app.get("/api/chats/search", handler); app.get("/api/chats/:id", handler); app.delete("/api/chats/:id", handler);
+      app.get("/api/reports/latest", handler); app.post("/api/reports/*", handler); app.get("/api/reports/*", handler);
       app.post("/api/words/one", handler); app.put("/api/words/two", handler); app.get("/files/*", handler);`);
-    expect(["/api/chats/search", "/api/chats/:p", "/api/chats/known", "/api/words/:p", "/files/:p"].map((route) => methodsOf(route, registrations)))
-      .toEqual([["GET"], ["DELETE", "GET"], ["DELETE", "GET"], ["POST", "PUT"], ["GET"]]);
+    expect(["/api/reports/latest", "/api/words/:p", "/files/:p"].map((route) => methodsOf(route, registrations)))
+      .toEqual([["GET", "POST"], ["POST", "PUT"], ["GET"]]);
+    const operations = clientOperations(new Map([["/api/reports/latest", [FILE]]]), registrations);
+    expect(findCoverageProblems(operations, { "GET /api/reports/latest": { planned: 5 } })).toEqual([`Unclassified route POST /api/reports/latest in ${FILE}`]);
+  });
+
+  it("inherits a method from the parameter route that serves it, only when a client uses that route too", async () => {
+    const registrations = await gateway(`
+      app.get("/api/chats/search", handler); app.get("/api/chats/:id", handler); app.delete("/api/chats/:id", handler);`);
+    const search: [string, string[]] = ["/api/chats/search", [FILE]];
+    expect([...clientOperations(new Map([search, ["/api/chats/:p", [FILE]]]), registrations).keys()])
+      .toEqual(["GET /api/chats/search", "DELETE /api/chats/:p", "GET /api/chats/:p"]);
+    expect([...clientOperations(new Map([search]), registrations).keys()]).toEqual(["DELETE /api/chats/search", "GET /api/chats/search"]);
+    // A word without a pattern of its own keeps its entries: they can be stricter than those of the parameter.
+    expect([...clientOperations(new Map([["/api/chats/known", [FILE]], ["/api/chats/:p", [FILE]]]), registrations).keys()])
+      .toEqual(["DELETE /api/chats/known", "GET /api/chats/known", "DELETE /api/chats/:p", "GET /api/chats/:p"]);
+  });
+
+  it("reads options(), also on a chained router", async () => {
+    const registrations = await gateway(`
+      app.options("/api/direct", handler); app.route("/api/chained", new Hono().options("/a", handler).get("/b", handler));`);
+    expect(["/api/direct", "/api/chained/a", "/api/chained/b"].map((route) => methodsOf(route, registrations))).toEqual([["OPTIONS"], ["OPTIONS"], ["GET"]]);
+    expect([...registrations.unresolvedMounts]).toEqual([]);
   });
 
   it("fails an ANY marker once the gateway names the methods", async () => {
@@ -70,6 +91,20 @@ describe("methods of a client route", () => {
     expect(methodsOf("/ws/elsewhere", registrations)).toEqual(["WS"]);
     expect(findCoverageProblems(new Map([["ANY /api/a", [FILE]]]), { "ANY /api/a": { exposed: "terminal.tabs.list" } }))
       .toEqual(["Name the exact method that terminal.tabs.list uses for /api/a"]);
+  });
+});
+
+describe("closing slash", () => {
+  it("keeps a path that is requested and drops one that is compared with", async () => {
+    const root = await fixture({ [FILE]: `
+      const NAMED = "/api/named/"; const PREFIX = "/api/no-prefix/"; const helper = (id: string) => \`/api/helper/\${id}/\`;
+      fetch("/api/literal/"); fetch(\`\${gateway}/api/template/\${id}/?x=1\`); fetch(new URL("/api/url/", gateway)); fetch(NAMED);
+      get(helper(id)); get(open ? "/api/branch/" : "/api/other/"); fetch("/api/" ); post({ url: "/api/in-object/" });
+      path.startsWith("/api/no-starts/"); path.startsWith(PREFIX); path.replace("/api/no-replace/", "/"); path.split("/api/no-split/");
+      path.slice("/api/no-slice/".length); path === "/api/no-equal/"; path.indexOf("/api/no-index/"); ["/api/no-list/"].some(matches);` });
+    expect(await collectClientRoutes(root)).toEqual([
+      "/api/branch", "/api/helper/:p", "/api/in-object", "/api/literal", "/api/named", "/api/other", "/api/template/:p", "/api/url",
+    ]);
   });
 });
 

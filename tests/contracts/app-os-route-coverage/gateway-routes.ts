@@ -15,7 +15,7 @@ export interface Registrations {
 const GATEWAY = "packages/gateway/src";
 /** Stands for methods that are not named: `all()`, or a method only known at run time. */
 export const UNNAMED = "ANY";
-const METHODS = new Set(["get", "post", "put", "patch", "delete", "all"]);
+const METHODS = new Set(["get", "post", "put", "patch", "delete", "options", "all"]);
 const HTTP_METHOD = /^[A-Z]+$/;
 
 function texts(node: ts.Expression, modules: Modules): string[] {
@@ -130,16 +130,19 @@ function exactnessOf(pattern: string, route: string): string {
   }).join("");
 }
 
-export function servingPatterns(route: string, { paths }: Registrations): Array<{ methods: ReadonlySet<string>; exactness: string }> {
-  return [...paths].filter(([pattern]) => serves(pattern, route)).map(([pattern, methods]) => ({ methods, exactness: exactnessOf(pattern, route) }));
+/** A pattern as a client route: `:p` for each parameter, and no closing slash. */
+const shapeOf = (pattern: string): string => pattern.replace(/\/$/, "").split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
+
+export function servingPatterns(route: string, { paths }: Registrations): Array<{ shape: string; methods: ReadonlySet<string>; exactness: string }> {
+  return [...paths].filter(([pattern]) => serves(pattern, route))
+    .map(([pattern, methods]) => ({ shape: shapeOf(pattern), methods, exactness: exactnessOf(pattern, route) }));
 }
 
 export const isSocket = (route: string): boolean => /^\/ws(?:\/|$)|\/websockify$/.test(route);
 
 /** Whether a pattern has this exact shape: `:p` only where the pattern has a parameter, and no wildcard. */
 export function isNamedByGateway(route: string, { paths }: Registrations): boolean {
-  const shape = (pattern: string) => pattern.replace(/\/$/, "").split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
-  return [...paths.keys()].some((pattern) => shape(pattern) === route);
+  return [...paths.keys()].some((pattern) => shapeOf(pattern) === route);
 }
 
 /** The unresolved mount that may serve a route, if any. */

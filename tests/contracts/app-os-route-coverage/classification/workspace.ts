@@ -11,7 +11,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "GET PUT /api/terminal/layout",
     "GET PUT /api/terminal/preferences",
     "POST /api/terminal/run",
-    "PATCH DELETE /api/terminal/sessions/:p",
+    "PUT PATCH DELETE /api/terminal/sessions/:p",
     "POST /api/terminal/sessions/:p/pane-actions",
     "POST /api/terminal/sessions/:p/panes",
     "GET PUT /api/terminal/sessions/:p/preferences",
@@ -23,10 +23,10 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "GET /api/terminal/workspaces/:p/tabs/:p/read",
     "PATCH /api/terminal/workspaces/:p/tabs/:p/ui-state",
     "PUT /api/terminal/workspaces/:p/tabs/order",
-    "POST /api/terminal/workspaces/ensure",
+    "POST DELETE /api/terminal/workspaces/ensure",
     "WS /ws/terminal/herdr",
     // The older mount of the terminal session routes. Agent sessions have the other methods: see chats.ts
-    "PATCH /api/sessions/:p",
+    "PUT PATCH /api/sessions/:p",
   ]),
   // Tasks sent by generate() and navigate() travel over the main socket
   exposed("kernel.submit", ["WS /ws"]),

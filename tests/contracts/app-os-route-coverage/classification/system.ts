@@ -91,8 +91,8 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "ANY /api/integrations/read-call",
   ]),
   notForApps("Handles raw credentials or tokens", [
-    "PATCH DELETE ANY /api/integrations/:p",
-    "POST ANY /api/integrations/:p/refresh",
+    "GET POST PATCH DELETE ANY /api/integrations/:p",
+    "GET POST ANY /api/integrations/:p/refresh",
     "GET ANY /api/integrations/:p/status",
     "POST ANY /api/integrations/connect",
     "GET ANY /api/integrations/gmail/connection-options",
