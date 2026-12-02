@@ -210,7 +210,7 @@ Prompts use the main-process native dialog, because embedded app views draw abov
 
 **Files:** create `apps/mobile/lib/app-os-host.ts`; modify `app-capability-bridge.ts`, `AppRuntimeFrame.tsx`, `app-preview/[app].tsx`, settings detail; test `apps/mobile/__tests__/app-os-host.test.ts`.
 
-- [ ] **Step 1: Failing tests:** stale launch or document is refused; unmount closes streams; a chunked snapshot reassembles without `TextEncoder`; the prompt names the verified catalog app. **Step 2: Fail. Step 3: Implement** with `Alert.alert`. **Step 4: Pass** `pnpm --dir apps/mobile exec jest --runInBand` and `tsc --noEmit`. **Step 5: Commit.**
+- [ ] **Step 1: Failing tests:** stale launch or document is refused; unmount closes streams; a chunked snapshot reassembles, and the page script needs no `TextEncoder` (native code already loads the contracts barrel, which does); the prompt names the verified catalog app. **Step 2: Fail. Step 3: Implement** with `Alert.alert`. **Step 4: Pass** `pnpm --dir apps/mobile exec jest --runInBand` and `tsc --noEmit`. **Step 5: Commit.**
 
 ---
 
