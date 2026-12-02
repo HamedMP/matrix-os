@@ -19,6 +19,23 @@ describe("terminal.tab.attach", () => {
     ]));
   });
 
+  it("opens on the attached frame, not on one before it", async () => {
+    const h = await appOsHarness();
+    let emit = (_frame: Record<string, unknown>) => {};
+    h.runtime.attach.mockImplementationOnce(((input: { onFrame(frame: unknown): void }) => {
+      emit = (frame) => input.onFrame({ terminalRef: REF, revision: 1, ...frame });
+      return { send: () => {}, close: () => {} };
+    }) as never);
+    const peer = await h.connect();
+    peer.open("t");
+    await vi.waitFor(() => expect(h.runtime.attach).toHaveBeenCalled());
+    emit(output(1, "early"));
+    expect(peer.of("t")).toEqual([]);
+    emit({ type: "attached", canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0 });
+    expect(peer.of("t").map((frame) => frame.type)).toEqual(["opened", "event"]);
+    expect(peer.received.t!.map((event) => event.type)).toEqual(["attached"]);
+  });
+
   it("projects runtime frames: own fields only, no scroll state or pong", async () => {
     const h = await appOsHarness();
     const peer = await h.connect();

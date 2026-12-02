@@ -84,6 +84,7 @@ async function openTerminalTab(
     binaryInput: true,
     nativeScroll: false,
     confirmLease: () => sink.confirm(),
+    confirmInput: () => sink.confirmCurrent(),
   }, {
     send(raw) {
       const frame = raw as ServerFrame;
@@ -100,8 +101,10 @@ async function openTerminalTab(
           fail(ERROR_CODES.get(frame.error.code) ?? "unavailable");
           return;
         default:
-          attached = true;
           exited ||= frame.type === "exit";
+          // The runtime sends `attached` first. Its `ownership` covers an earlier `lease-revoked`.
+          if (!attached && frame.type !== "attached") return;
+          attached = true;
           sink.opened();
           sink.event(frame);
       }
@@ -131,6 +134,8 @@ async function openTerminalEvents(deps: AppOsTerminalDeps, principal: RequestPri
   if (access !== "allowed") { sink.end("denied", access); return null; }
   const subscription = deps.terminalEvents.subscribe({
     send(frame) {
+      // The hub sends a snapshot first, once it has read the terminals.
+      if (frame.type === "snapshot") sink.opened();
       if (frame.type === "snapshot" || frame.type === "event" || frame.type === "missed") sink.event(frame);
     },
     close: () => { sink.end("unavailable"); },
@@ -138,7 +143,6 @@ async function openTerminalEvents(deps: AppOsTerminalDeps, principal: RequestPri
     backlog: () => sink.backlog(),
     visible: (ref) => !isHerdrTerminalRef(ref),
   });
-  sink.opened();
   return {
     receive() { /* This stream has no `send` schema, so the socket never forwards a frame to it. */ },
     touch: () => { subscription.touch(); },
