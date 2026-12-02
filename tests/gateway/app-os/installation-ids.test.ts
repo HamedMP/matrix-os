@@ -3,16 +3,35 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppOsCallReply } from "@matrix-os/contracts/app-os";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index";
+import { createInstallationIds } from "../../../packages/gateway/src/app-os/installation-ids";
 import { createAppOsGrantStore, type AppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
 import { registerFileRoutes } from "../../../packages/gateway/src/server/file-routes";
 import { createGateway, stubManagedEnv } from "./gateway";
 import { bindingOf, createHome, installApp, removeHome } from "./helpers";
 
+/** Runs after each read of a JSON file, before its content is used. */
+const disk = vi.hoisted(() => ({ read: null as ((path: string) => Promise<void>) | null }));
+vi.mock("../../../packages/gateway/src/bounded-json-file", async (original) => {
+  const actual = await original<typeof import("../../../packages/gateway/src/bounded-json-file")>();
+  return { ...actual, readBoundedJsonFileWithIdentity: async (...args: Parameters<typeof actual.readBoundedJsonFileWithIdentity>) => {
+    const result = await actual.readBoundedJsonFileWithIdentity(...args);
+    await disk.read?.(args[0]);
+    return result;
+  } };
+});
+
+/** The next read keeps what it got until the function this settles with is called. */
+function pauseNextRead(): Promise<() => void> {
+  return new Promise(entered => {
+    disk.read = () => { disk.read = null; return new Promise<void>(resolve => { entered(resolve); }); };
+  });
+}
+
 // Fault detected: a window or an open prompt of a removed app works for the app installed in its directory afterwards.
 let home: string;
 let store: AppOsGrantStore;
 beforeEach(async () => { stubManagedEnv(); home = await createHome(); store = createAppOsGrantStore({ homePath: home }); });
-afterEach(async () => { await store.close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); await removeHome(home); });
+afterEach(async () => { disk.read = null; await store.close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); await removeHome(home); });
 
 const permissions = ["terminal.list", "terminal.control"];
 const idsFile = () => join(home, "system/app-os-installations.json");
@@ -90,6 +109,44 @@ describe("the installation ID of a directory that gets another app", () => {
     expect(await gateway.list(first)).toBe("conflict");
   });
 
+  describe("after a restart while its manifest was missing", () => {
+    /** The app was there before the start and is not found by it. */
+    async function restartedWithout(approve: boolean) {
+      const dir = await installApp(home, "term", { permissions });
+      const before = open();
+      const first = (await before.describe())!;
+      if (approve) expect(await before.approve(first)).toBe("ok");
+      await store.close();
+      await rm(join(dir, "matrix.json"));
+      invalidateAppIndexCache();
+      store = createAppOsGrantStore({ homePath: home });
+      const gateway = open();
+      await store.recheck();
+      return { first, gateway, manifest: join(dir, "matrix.json") };
+    }
+
+    it("changes once the check confirmed that the approved app is gone", async () => {
+      const { first, gateway } = await restartedWithout(true);
+      await installAnother();
+      expect(await gateway.list(first)).toBe("conflict");
+    });
+
+    it("changes when a peer's manifest is published there", async () => {
+      const { first, gateway, manifest } = await restartedWithout(false);
+      await store.creating(manifest, async confirm => { await confirm(); await installAnother(); }, () => true);
+      expect(await gateway.list(first)).toBe("conflict");
+    });
+
+    it("changes when the app in it is moved away before anyone asked for it", async () => {
+      const { first, gateway } = await restartedWithout(false);
+      await installAnother();
+      expect(await gateway.files("/api/files/rename", { from: "apps/term", to: "kept" })).toBe(200);
+      expect(await gateway.files("/api/files/rename", { from: "kept", to: "apps/term" })).toBe(200);
+      invalidateAppIndexCache();
+      expect(await gateway.list(first)).toBe("conflict");
+    });
+  });
+
   it("stays the same for edits, rebuilds, a replaced manifest and one that is back at once", async () => {
     const dir = await installApp(home, "term", { permissions });
     const gateway = open();
@@ -115,6 +172,50 @@ describe("the installation ID of a directory that gets another app", () => {
 });
 
 describe("the record of ended installations", () => {
+  it("never names an ended ID while the record is being written", async () => {
+    const ids = createInstallationIds(home);
+    const app = { identity: "term", binding: "1:1" };
+    const first = await ids.idOf(app);
+    await ids.idOf({ identity: "other", binding: "2:2" });
+    await ids.end(["2:2"]);
+    const resume = pauseNextRead();
+    const named = ids.idOf(app);
+    const release = await resume;
+    await ids.end([app.binding]);
+    release();
+    expect(await named).not.toBe(first);
+    expect(await named).toBe(await ids.idOf(app));
+  });
+
+  it("does not answer about a directory an app began to be put in during the read", async () => {
+    const ids = createInstallationIds(home);
+    await ids.idOf({ identity: "other", binding: "2:2" });
+    await ids.end(["2:2"]);
+    const resume = pauseNextRead();
+    const named = ids.idOf({ identity: "term", binding: "1:1" });
+    const release = await resume;
+    const done = ids.hold(["1:1"]);
+    release();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    void ids.end(["1:1"]);
+    done();
+    expect(await named).toBe(await ids.idOf({ identity: "term", binding: "1:1" }));
+  });
+
+  it("never returns an ended approval while that is being written", async () => {
+    await installApp(home, "term", { permissions });
+    const gateway = open();
+    expect(await gateway.approve((await gateway.describe())!)).toBe("ok");
+    const term = { identity: "term", binding: await bindingOf(home, "term") } as Parameters<typeof store.scopes>[0];
+    const resume = pauseNextRead();
+    const scopes = store.scopes(term);
+    const release = await resume;
+    const manifest = join(home, "apps/term/matrix.json");
+    await store.removing(manifest, () => rm(manifest), () => true);
+    release();
+    expect(await scopes).toEqual([]);
+  });
+
   it("refuses everything that names an installation while it is malformed, and is left as it is", async () => {
     await installApp(home, "term", { permissions });
     const gateway = open();
