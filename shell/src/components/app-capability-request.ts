@@ -41,7 +41,7 @@ export async function readAppBridgeResponse(response: Response, request?: {url:s
   return readBoundedJson(response, replyBytes(request));
 }
 
-async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+export async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
   if (!response.body?.getReader) {
     const text = await response.text();
     if (new TextEncoder().encode(text).length > maxBytes) throw new Error("App response unavailable");
