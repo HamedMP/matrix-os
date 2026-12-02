@@ -215,9 +215,14 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   // Hosted batch 2 exceeded 60s while all assertions seen before the timeout passed.
   // Keep a bounded per-batch cap, and a total that grows with the batch count:
   // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
-  const deadline = now() + Math.ceil(files.length / 4) * 60000;
-  for (let offset = 0; offset < files.length; offset += 4) {
-    const selected = files.slice(offset, offset + 4), report = path.join(output, `batch-${1 + offset / 4}.json`);
+  const batchCount = Math.ceil(files.length / 4);
+  const deadline = now() + batchCount * 60000;
+  // Related suites cluster in this sorted inventory and often share expensive database setup.
+  // Distribute neighbors across children while preserving each suite and the existing budgets.
+  for (let index = 0; index < batchCount; index++) {
+    const selected = [];
+    for (let position = index; position < files.length; position += batchCount) selected.push(files[position]);
+    const report = path.join(output, `batch-${index + 1}.json`);
     if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');
     const args = ['exec', 'vitest', 'run', ...selected, '--maxWorkers=1', '--no-file-parallelism',
       '--reporter=default', '--reporter=json', `--outputFile.json=${report}`];
@@ -237,10 +242,11 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
     let error;
     try { assertions += passedAssertions(root, report, selected); }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Invalid PostgreSQL qualification report'; }
+    if (!error && result.error?.code === 'ETIMEDOUT') error = 'PostgreSQL batch timed out';
     if (now() > deadline) error = 'Total PostgreSQL runner budget exceeded';
     if (result.status !== 0 || error) {
       failed = true;
-      console.error(`Remaining PostgreSQL batch ${1 + offset / 4} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
+      console.error(`Remaining PostgreSQL batch ${index + 1} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
     }
     batches.push({ files: selected, exitCode: result.status ?? null, report: path.basename(report), error });
   }

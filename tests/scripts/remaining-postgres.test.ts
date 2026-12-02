@@ -197,6 +197,39 @@ describe("remaining real PostgreSQL qualification", () => {
       .toMatchObject({ qualified: true, verifiedPassedAssertions: 17 });
   });
 
+  it("separates neighbouring expensive suites without dropping or duplicating assertions", () => {
+    const files = Array.from({ length: 8 }, (_, index) => `tests/gateway/batch-${index}.test.ts`);
+    const { root } = fixture({ [remaining]: "", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });
+    const writeReport = executor(root);
+    const heavy = files.slice(-2);
+    const execute = vi.fn((command: string, args: string[], options: unknown) => {
+      if (!options || typeof options !== "object" || !("timeout" in options) || typeof options.timeout !== "number") {
+        throw new Error("PostgreSQL batches require a numeric deadline");
+      }
+      const elapsed = 10_000 + heavy.filter(file => args.includes(file)).length * 41_000;
+      const result = writeReport(command, args);
+      return elapsed > options.timeout ? { status: null } : result;
+    });
+    expect(runRemainingPostgres(root, env, execute, join(root, "output"), files)).toBe(0);
+    const runs = execute.mock.calls.map(([, args]) => args.filter(arg => arg.endsWith(".test.ts")));
+    expect(runs.map(batch => batch.length)).toEqual([4, 4]);
+    expect(runs.flat().sort()).toEqual(files);
+  });
+
+  it("identifies a child timeout even when Vitest has already written a passing report", () => {
+    const { root } = fixture();
+    const writeReport = executor(root);
+    const execute = (command: string, args: string[]) => {
+      writeReport(command, args);
+      return { status: null, error: Object.assign(new Error("child timeout"), { code: "ETIMEDOUT" }) };
+    };
+    const output = join(root, "output");
+    expect(runRemainingPostgres(root, env, execute, output, [remaining])).toBe(1);
+    const report = JSON.parse(readFileSync(join(output, "inventory.json"), "utf8"));
+    expect(report.batches[0].error).toMatch(/timed out/i);
+    expect(report.verifiedPassedAssertions).toBe(1);
+  });
+
   it("enforces one total deadline and records unexecuted batches as failed", () => {
     const files = Array.from({ length: 5 }, (_, index) => `tests/gateway/budget-${index}.test.ts`);
     const { root } = fixture({ [remaining]: "// no real database needed", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });
