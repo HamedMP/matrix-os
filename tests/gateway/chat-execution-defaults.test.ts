@@ -19,9 +19,9 @@ describe("chat default execution root", () => {
   });
   afterEach(async () => { await repository.kysely.destroy(); });
 
-  function orchestrator(worktrees: "optional" | "none" = "optional", removed: "worktree" | null = null) {
+  function orchestrator(worktrees: "optional" | "none" = "optional", removed: "worktree" | null = null, missing = true) {
     const resolve = vi.fn<ChatExecutionRootResolver["resolve"]>(async (_owner, ref) => {
-      if (ref.kind === removed) throw new ChatExecutionRootError("invalid_root");
+      if (ref.kind === removed) throw new ChatExecutionRootError("invalid_root", missing);
       return {
       ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: ref.kind === "worktree" ? "/safe/worktree" : "/safe/project", projectSlug: "demo",
       };
@@ -118,5 +118,15 @@ describe("chat default execution root", () => {
     } finally {
       await run.close();
     }
+  });
+
+  // Fault detected: an unreadable default worktree sent the agent to the project folder, splitting the task's edits.
+  it("fails the turn when the default worktree exists but cannot be used", async () => {
+    const { chat } = await createCanonicalChatService(repository).create(owner, { clientRequestId: "req_task_locked", title: "BD-5", projectId: "proj_demo" }, { defaultWorktreeId: WORKTREE });
+    const { run, resolve } = orchestrator("optional", "worktree", false);
+    try {
+      await expect(turn(run, chat.id, "req_locked_turn")).rejects.toMatchObject({ status: 503 });
+      expect(resolve.mock.calls.map(([, ref]) => ref.kind)).toEqual(["worktree"]);
+    } finally { await run.close(); }
   });
 });
