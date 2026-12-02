@@ -158,7 +158,10 @@ export class ChatLifecycleRepository {
         .returningAll().executeTakeFirst();
       if (!updatedScope) throw new CollaborationRepositoryError("conflict", "Scope lifecycle changed");
 
+      const chatOwner = { type: scope.owner_type, ownerId: scope.owner_id };
       if (input.type === "delete") {
+        // The project board soft-deletes the Chat's task in this transaction, as for any Chat delete.
+        await canonicalChatRepository?.projectChatDeleted(chatOwner, chat.id);
         const deletion = await trx.insertInto("chat_deletions").values({
           owner_type: scope.owner_type,
           owner_id: scope.owner_id,
@@ -176,8 +179,10 @@ export class ChatLifecycleRepository {
           revision: nextChatRevision,
           updated_at: now,
         }).where("id", "=", chat.id).where("revision", "=", Number(chat.revision))
-          .returning("id").executeTakeFirst();
+          .returningAll().executeTakeFirst();
         if (!updatedChat) throw new CollaborationRepositoryError("conflict", "Chat changed");
+        // The project board archives or restores the Chat's task in this transaction.
+        await canonicalChatRepository?.projectChatUpdated(chatOwner, chat, updatedChat);
       }
 
       if (canonicalChatRepository) {
