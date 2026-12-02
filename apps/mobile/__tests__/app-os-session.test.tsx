@@ -28,6 +28,7 @@ const replacement = "e".repeat(64);
 const challenge = appOsFailure("approval_required", "terminal.control", installation);
 const settle = () => act(async () => { for (let index = 0; index < 12; index++) await new Promise((resolve) => setImmediate(resolve)); });
 const platform = jest.mocked(expoFetch);
+const appOsKey = () => mockInject.mock.calls.map(([script]) => /__matrixAppOsKey.*"key":"([a-f0-9]{32})"/.exec(script)?.[1]).filter(Boolean).at(-1);
 
 const mockRefetch = jest.fn();
 function session(gatewayPath = "/vm/fixture", named: string | null = installation) {
@@ -167,7 +168,7 @@ describe("an App OS request in the runtime frame", () => {
     const launchId = /launch="([a-z0-9]+)"/.exec(webview().injectedJavaScriptBeforeContentLoaded)![1];
     const post = (message: object) => act(async () => { webview().onMessage({ nativeEvent: { url, data: JSON.stringify({ launchId, documentId: "doc", ...message }) } }); });
     await post({ type: "matrix:app-ready" });
-    await post({ type: "matrix:app-request", id: 1, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } });
+    await post({ type: "matrix:app-request", id: 1, key: appOsKey(), kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } });
     await settle();
     return { alert, request, view, webview, allow: async () => { alert.mock.calls[0][2]![1].onPress!(); await settle(); } };
   }
@@ -235,7 +236,7 @@ describe("the installation of each document in the runtime frame", () => {
       call: async (launchId?: string) => {
         request.mockClear();
         await post({ type: "matrix:app-ready" }, launchId);
-        await post({ type: "matrix:app-request", id: 1, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }, launchId);
+        await post({ type: "matrix:app-request", id: 1, key: appOsKey(), kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }, launchId);
         await settle();
         return request.mock.calls.map(([, init]) => JSON.parse(init.body as string).installation as string);
       },

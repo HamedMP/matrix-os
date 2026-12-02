@@ -21,6 +21,8 @@ const MAX_LANES = 64;
  */
 const CONFIRM_CHECK_MS = 10_000;
 const CONFIRM_CHECKS = 3;
+/** How long an App OS request of a new page waits for the key of its document. */
+const KEY_TIMEOUT_MS = 10_000;
 /** The page gives up only after every native deadline has passed. */
 export const APP_OS_PAGE_TIMEOUT_MS = APP_OS_PROMPT_TIMEOUT_MS + 4 * APP_OS_HOST_TIMEOUT_MS;
 
@@ -256,12 +258,25 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
 
 /**
  * Page half, placed inside the bridge function. It uses that function's
- * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs`.
+ * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs` and `osKey`.
  */
 export const APP_OS_PAGE_SOURCE = `
     ${MATRIX_APP_OS_SOURCE}
-    var osStreams={}, osStreamSeq=0, osParts={};
-    function postStream(message){message.type="matrix:app-stream";message.launchId=launch;message.documentId=documentId;window.ReactNativeWebView.postMessage(JSON.stringify(message));}
+    var osStreams={}, osStreamSeq=0, osParts={}, osKey, osKeyWaiting=[];
+    window.__matrixAppOsKey=function(message){
+      if(!message||message.launchId!==launch||message.documentId!==documentId)return;
+      osKey=message.key;osKeyWaiting.splice(0).forEach(function(run){run();});
+    };
+    function callOs(kind,input){
+      if(osKey)return call(kind,input);
+      return new Promise(function(resolve,reject){
+        if(osKeyWaiting.length>=32){reject(new Error("App request unavailable"));return;}
+        function run(){clearTimeout(timer);resolve(call(kind,input));}
+        var timer=setTimeout(function(){osKeyWaiting.splice(osKeyWaiting.indexOf(run),1);reject(new Error("App request unavailable"));},${KEY_TIMEOUT_MS});
+        osKeyWaiting.push(run);
+      });
+    }
+    function postStream(message){message.type="matrix:app-stream";message.launchId=launch;message.documentId=documentId;message.key=osKey;window.ReactNativeWebView.postMessage(JSON.stringify(message));}
     function endOsStream(id,reason){var handlers=osStreams[id];delete osStreams[id];if(handlers)handlers.onClose(reason);}
     window.__matrixAppStream=function(batch){
       if(!batch||batch.launchId!==launch||batch.documentId!==documentId)return;
@@ -285,11 +300,11 @@ export const APP_OS_PAGE_SOURCE = `
     };
     window.addEventListener("pagehide",function(){Object.keys(osStreams).forEach(function(id){endOsStream(id,"unavailable");});osParts={};});
     var appOs=createMatrixAppOs({
-      describe:function(){return call("os.describe",{}).then(function(reply){return reply.ok?reply.result:null;});},
-      call:function(operation,input){return call("os.call",{operation:operation,input:input});},
+      describe:function(){return callOs("os.describe",{}).then(function(reply){return reply.ok?reply.result:null;});},
+      call:function(operation,input){return callOs("os.call",{operation:operation,input:input});},
       open:function(operation,input,handlers){
         var id=++osStreamSeq;osStreams[id]=handlers;
-        return call("os.open",{stream:id,operation:operation,input:input}).then(function(reply){
+        return callOs("os.open",{stream:id,operation:operation,input:input}).then(function(reply){
           if(!reply.ok)throw reply.error;
           return {send:function(frame){postStream({stream:id,frame:frame});},close:function(){delete osStreams[id];delete osParts["s"+id];postStream({stream:id,close:true});}};
         }).then(null,function(error){delete osStreams[id];throw error;});

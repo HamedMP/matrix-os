@@ -34,6 +34,9 @@ function open(os: "android" | "ios") {
   const launchId = /launch="([a-z0-9]+)"/.exec(props().injectedJavaScriptBeforeContentLoaded)![1];
   const event = os === "android" ? android : ios;
   let id = 0;
+  /** The key the WebView was given for a document. */
+  const keyOf = (documentId: string) => mockInject.mock.calls.map(([script]) => script as string)
+    .filter((script) => script.includes("__matrixAppOsKey") && script.includes(`"documentId":"${documentId}"`)).map((script) => /"key":"([a-f0-9]{32})"/.exec(script)![1]).at(-1);
   const post = (url: string, documentId: string, message: object) => act(async () => {
     props().onMessage({ nativeEvent: { ...event(url), data: JSON.stringify({ launchId, documentId, ...message }) } });
   });
@@ -48,7 +51,7 @@ function open(os: "android" | "ios") {
       for (const request of [
         { kind: "capability", input: { kind: "integrations.list" } }, { kind: "ai.routes", input: {} },
         { kind: "db", input: { action: "schema" } }, { kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } },
-      ]) await post(url, documentId, { type: "matrix:app-request", id: ++id, ...request });
+      ]) await post(url, documentId, { type: "matrix:app-request", id: ++id, ...request, ...(request.kind === "os.call" ? { key: keyOf(documentId) } : {}) });
     },
     /** Paths of requests that left the phone and were not given up since. */
     live: () => [...bridge.mock.calls, ...appOs.mock.calls].filter(([, init]) => !init.signal!.aborted).map(([path]) => path.split("?")[0]),
@@ -57,7 +60,7 @@ function open(os: "android" | "ios") {
 }
 const all = ["/api/bridge/capabilities", "/api/bridge/ai/routes", "/api/bridge/query", "/api/app-os/call"];
 
-beforeEach(() => { jest.spyOn(console, "warn").mockImplementation(() => undefined); });
+beforeEach(() => { mockInject.mockClear(); jest.spyOn(console, "warn").mockImplementation(() => undefined); });
 afterEach(() => { jest.restoreAllMocks(); });
 
 describe.each([
@@ -127,9 +130,13 @@ describe("a message that names only the app's origin", () => {
     await app.ready(origin, "one");
     await app.use(origin, "one");
     expect(app.sent()).toBe(0);
+    expect(mockInject).not.toHaveBeenCalled();
     app.start(page);
     await act(async () => undefined);
-    expect(app.live()).toEqual(all);
+    // The bridge holds App OS messages back until its document has a key.
+    expect(app.live()).toEqual(all.slice(0, 3));
+    await app.use(origin, "one");
+    expect(app.live().slice(3)).toEqual(all);
     app.view.unmount();
   });
 
