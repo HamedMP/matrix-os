@@ -57,7 +57,7 @@ export function createGoogleDataOwnerRoutes(options: {
           resolvedRoute: { ...profile.input.binding, model: profile.input.allowedModels[0]! } });
         const { consent } = await options.repository.snapshot({ ownerId, googleAccountId: parsed.data,
           purposeId: profile.input.purposeId, profileId: profile.id });
-        disclosures.push({ ...disclosure, connectionType: profile.input.binding.credentialKind,
+        disclosures.push({ ...disclosure, connectionType: profile.input.binding.credentialKind, harnessId: profile.input.binding.harnessId,
           consentRevision: consent?.revision ?? 0,
           consentActive: consent?.status === 'active' && consent.input.profileRevision === profile.revision
             && consent.input.evidenceRevision === profile.input.evidence.revision

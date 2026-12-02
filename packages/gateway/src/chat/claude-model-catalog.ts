@@ -37,6 +37,9 @@ const ModelInfoSchema = z.object({
 const CLAUDE_VERSIONED_ID = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(?!\d{8}(?:\[1m\])?$)(\d+))?(?:-\d{8})?(\[1m\])?$/;
 const MOVING_ALIASES = new Set(["default", "opus", "sonnet", "haiku", "fable", "best",
   "opus[1m]", "sonnet[1m]", "haiku[1m]", "fable[1m]", "best[1m]"]);
+/** A versioned model id, never a moving alias whose target can change between turns. */
+export const isPinnedClaudeModel = (id: string | undefined): id is string =>
+  typeof id === "string" && !MOVING_ALIASES.has(id) && CLAUDE_VERSIONED_ID.test(id);
 
 function versionedClaudeName(id: string): string | null {
   const match = CLAUDE_VERSIONED_ID.exec(id);

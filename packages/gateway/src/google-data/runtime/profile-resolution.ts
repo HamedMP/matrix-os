@@ -14,17 +14,35 @@ export const GOOGLE_POLICY_HARNESS_ID = {
   'openai-completions': 'scope-runtime:openai-completions',
   'openai-responses': 'scope-runtime:openai-responses',
 } as const;
+/** Harness-owned profiles (Hermes, OpenClaw) have no Matrix credential source id. */
+export const GoogleRouteAccessSourceIdSchema = z.union([BotCredentialAccessSourceIdSchema, z.literal('harness_profile')]);
+export type GoogleRouteAccessSourceId = z.infer<typeof GoogleRouteAccessSourceIdSchema>;
+type GoogleApi = keyof typeof GOOGLE_POLICY_HARNESS_ID;
+const OPENAI_APIS: readonly GoogleApi[] = ['openai-completions', 'openai-responses'];
+/** Closed access-source → credential-kind table. Relay `auth_token` identities never qualify. */
+const GOOGLE_ROUTE_SOURCES: Record<Exclude<GoogleRouteAccessSourceId, 'matrix_included'>, { kind: 'api_key' | 'subscription' | 'harness_profile'; apis: readonly GoogleApi[] }> = {
+  owner_anthropic_key: { kind: 'api_key', apis: ['anthropic-messages'] },
+  owner_openai_key: { kind: 'api_key', apis: OPENAI_APIS },
+  owner_claude_profile: { kind: 'subscription', apis: ['anthropic-messages'] },
+  owner_anthropic_profile: { kind: 'subscription', apis: ['anthropic-messages'] },
+  owner_openai_profile: { kind: 'subscription', apis: OPENAI_APIS },
+  matrix_chatgpt_plan: { kind: 'subscription', apis: OPENAI_APIS },
+  harness_profile: { kind: 'harness_profile', apis: ['anthropic-messages', ...OPENAI_APIS] },
+};
+const PROFILE_CREDENTIAL_KIND = { api_key: 'byo', subscription: 'subscription', harness_profile: 'harness_profile' } as const;
 export const GooglePolicyBindingSchema = z.strictObject({
   runId: z.string().regex(/^run_[A-Za-z0-9_-]{1,128}$/),
   runtimeHandle: z.string().regex(/^runtime_[a-f0-9]{32}$/),
   executionGeneration: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
-  accessSourceId: BotCredentialAccessSourceIdSchema, requestClass: FundedAiRequestClassSchema.optional(),
+  accessSourceId: GoogleRouteAccessSourceIdSchema, requestClass: FundedAiRequestClassSchema.optional(),
 });
 export const GoogleInferenceIdentitySchema = z.strictObject({
   endpoint: GoogleDataProfileInputSchema.shape.binding.shape.endpoint.refine(value => value.startsWith('https://')), api: z.enum(['anthropic-messages', 'openai-completions', 'openai-responses']),
   modelId: GoogleDataModelSchema,
   harnessVersion: z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_.:@-]*$/),
-  credential: z.strictObject({ kind: z.enum(['api_key', 'auth_token']), fingerprint: z.string().regex(/^[a-f0-9]{64}$/), generation: z.uuid().nullable() }),
+  // Reserved broker adapter ids cannot be claimed by an external harness.
+  harnessId: z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_.:@-]*$/).refine(value => !value.startsWith('scope-runtime:')).optional(),
+  credential: z.strictObject({ kind: z.enum(['api_key', 'auth_token', 'subscription', 'harness_profile']), fingerprint: z.string().regex(/^[a-f0-9]{64}$/), generation: z.uuid().nullable() }),
   managed: GoogleQualifiedFundedBindingSchema.optional(),
 }).refine(value => !value.managed || validGoogleManagedIdentity(value), 'Inconsistent managed identity');
 export const GooglePolicyAuthorizeSchema = z.strictObject({
@@ -56,10 +74,12 @@ export function matchesGoogleObservedRoute(route: ResolvedGoogleRoute, identity:
       && route.harnessId === GOOGLE_POLICY_HARNESS_ID[identity.api] && route.harnessRevision === identity.harnessVersion
       && isDeepStrictEqual(route.recipientChain, descriptor.recipientChain);
   }
-  return route.credentialKind === 'byo' && ['anthropic-messages', 'openai-completions', 'openai-responses'].includes(identity.api) && identity.credential.kind === 'api_key'
+  const kind = identity.credential.kind;
+  if (kind === 'auth_token' || !Object.hasOwn(GOOGLE_POLICY_HARNESS_ID, identity.api)) return false;
+  return route.credentialKind === PROFILE_CREDENTIAL_KIND[kind]
     && identity.credential.generation !== null && route.credentialGeneration === identity.credential.generation
     && route.credentialFingerprint === identity.credential.fingerprint && route.endpoint === identity.endpoint
-    && route.model === identity.modelId && route.harnessId === GOOGLE_POLICY_HARNESS_ID[identity.api]
+    && route.model === identity.modelId && route.harnessId === (identity.harnessId ?? GOOGLE_POLICY_HARNESS_ID[identity.api])
     && route.harnessRevision === identity.harnessVersion;
 }
 
@@ -87,15 +107,19 @@ export async function resolveGooglePolicyProfile(repository: GoogleDataRepositor
   if (binding.data.accessSourceId === 'matrix_included') {
     if (!identity.managed || !options.resolveManagedRoute || binding.data.requestClass !== identity.managed.requestClass) throw new GoogleDataAuthorityError();
     recheck = () => revalidateManaged(identity, options.resolveManagedRoute!, signal, now); await recheck();
-  } else if (!((binding.data.accessSourceId === 'owner_anthropic_key' && identity.api === 'anthropic-messages')
-    || (binding.data.accessSourceId === 'owner_openai_key' && ['openai-completions', 'openai-responses'].includes(identity.api))) || identity.managed
-    || identity.credential.kind !== 'api_key' || identity.credential.generation === null) throw new GoogleDataAuthorityError();
+  } else {
+    const source = GOOGLE_ROUTE_SOURCES[binding.data.accessSourceId];
+    if (!source || !source.apis.includes(identity.api) || identity.managed
+      || identity.credential.kind !== source.kind || identity.credential.generation === null) throw new GoogleDataAuthorityError('unapproved');
+  }
   const profiles = await repository.listReviewedProfiles(ownerId);
   const matches = profiles.filter(({ input }) => input.purposeId === purpose.data && input.allowedModels.includes(identity.modelId)
     && matchesGoogleObservedRoute({ ...input.binding, model: identity.modelId }, identity)
     && (!identity.managed || input.evidence.referenceDigest === identity.managed.descriptor.evidence.referenceDigest
       && Date.parse(input.evidence.reviewedAt) >= Date.parse(identity.managed.descriptor.evidence.reviewedAt)
       && Date.parse(input.evidence.expiresAt) <= Date.parse(identity.managed.evidenceExpiresAt)));
+  // No reviewed profile is a policy answer; ambiguity stays a generic failure.
+  if (matches.length === 0) throw new GoogleDataAuthorityError('unapproved');
   if (matches.length !== 1) throw new GoogleDataAuthorityError();
   const selected = matches[0]!;
   const route = ResolvedGoogleRouteSchema.safeParse({ ...selected.input.binding, model: identity.modelId });

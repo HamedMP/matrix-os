@@ -26,7 +26,7 @@ import {
   usageReservationLimit,
 } from "./ai-funded-metering-helpers.js";
 import { createFundedAuthorize } from "./ai-funded-authorization.js";
-import { FREE_MANAGED_MODEL_ID, grantFreeDailyAllowance, isFreeAllowanceEntryId, raiseEarlierFreeBudgetDefault, type FreeFundingConfig } from "./free-tier/funded-policy.js";
+import { FREE_MANAGED_MODEL_ID, grantFreeDailyAllowance, isFreeAllowanceEntryId, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault, type FreeFundingConfig } from "./free-tier/funded-policy.js";
 import { isFreePrepaidHold } from "./free-tier/prepaid-unknown-usage.js";
 import { isFreeMetalRuntime } from "./free-tier/free-runtime.js";
 import {
@@ -197,15 +197,21 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
         .where("owner_id", "=", identity.ownerId)
         .where("runtime_slot", "=", identity.runtimeSlot).execute();
       const balance = await reconcileExpiredPromotionalCredit(trx.executor, identity, checkedAt);
+      // Runtimes registered under a retired free default model hold only that model.
+      const runtimeModels = free
+        ? await replaceRetiredFreeModelDefault(trx.executor, identity.machineId,
+          { allowedModelIds: runtime.allowed_model_ids, revision: runtime.revision,
+            systemDefault: runtime.uses_free_model_default }, checkedAt)
+        : { allowedModelIds: runtime.allowed_model_ids, revision: runtime.revision };
       // Runtimes registered before the daily allowance may still hold an earlier default budget.
       const runtimeBudget = free
         ? await raiseEarlierFreeBudgetDefault(trx.executor, identity.machineId,
-          { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision,
+          { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtimeModels.revision,
             systemDefault: runtime.uses_free_model_default }, checkedAt)
         : { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision };
       const monthlyBudgetMicrousd = runtimeBudget.budgetMicrousd;
       const allowedModelIds = enabled
-        ? intersectModels(parseModels(global.allowed_model_ids), parseModels(runtime.allowed_model_ids))
+        ? intersectModels(parseModels(global.allowed_model_ids), parseModels(runtimeModels.allowedModelIds))
           .filter((model) => !free || model === FREE_MANAGED_MODEL_ID)
         : [];
       const funding = {

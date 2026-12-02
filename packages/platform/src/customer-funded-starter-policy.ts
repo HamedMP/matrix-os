@@ -6,7 +6,7 @@ import { AccountDeletionAdmissionError, withAccountDeletionOwnerLock } from './a
 import { createAiFundedPolicyRepository } from './ai-funded-policy-repository.js';
 import { parseModels } from './ai-funded-metering-helpers.js';
 import { freeRuntimeModelIds, ordinaryCustomerModelIds } from './customer-ordinary-model-policy.js';
-import { FREE_MONTHLY_BUDGET_MICROUSD, raiseEarlierFreeBudgetDefault } from './free-tier/funded-policy.js';
+import { FREE_MONTHLY_BUDGET_MICROUSD, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault } from './free-tier/funded-policy.js';
 import { isFreeMetalRuntime } from './free-tier/free-runtime.js';
 
 const STARTER_MICROUSD = 5_000_000;
@@ -64,11 +64,17 @@ export async function initializeCustomerFundedStarterPolicy(
       ? freeRuntimeModelIds(policy.allowedModelIds)
       : ordinaryCustomerModelIds(policy.allowedModelIds, global.default_upstream);
     if (models.length === 0) return false;
-    const existing = await trx.executor.selectFrom('ai_funded_runtime_policies').selectAll()
+    const stored = await trx.executor.selectFrom('ai_funded_runtime_policies').selectAll()
       .where('machine_id', '=', machineId).forUpdate().executeTakeFirst();
-    if (existing && (existing.owner_id !== machine.clerk_user_id || existing.runtime_slot !== 'primary')) {
+    if (stored && (stored.owner_id !== machine.clerk_user_id || stored.runtime_slot !== 'primary')) {
       throw new Error('Funded starter policy identity mismatch');
     }
+    // A free runtime registered under a retired free default model holds only that model.
+    const repaired = stored && free ? await replaceRetiredFreeModelDefault(trx.executor, machineId,
+      { allowedModelIds: stored.allowed_model_ids, revision: stored.revision, systemDefault: stored.uses_free_model_default }, at)
+      : undefined;
+    const existing = stored && repaired
+      ? { ...stored, allowed_model_ids: repaired.allowedModelIds, revision: repaired.revision } : stored;
     if (existing && (!existing.enabled || (existing.expires_at !== null && !(Date.parse(existing.expires_at) > atMs))
       || !models.some(model => parseModels(existing.allowed_model_ids).includes(model)))) return false;
     // A free runtime registered earlier kept an earlier default budget; raise exactly those defaults.

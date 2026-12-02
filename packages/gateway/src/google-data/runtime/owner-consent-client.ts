@@ -5,7 +5,8 @@ import type { BotIntegrationTransport } from '../../bots/integration-client.js';
 import { GoogleDataConsentInputSchema } from '../profiles.js';
 import { GooglePolicyDisclosureSchema } from './profile-resolution.js';
 
-const OwnerProfile = GooglePolicyDisclosureSchema.extend({ connectionType: z.enum(['managed', 'byo']),
+const OwnerProfile = GooglePolicyDisclosureSchema.extend({ connectionType: z.enum(['managed', 'byo', 'subscription', 'harness_profile']),
+  harnessId: z.string().min(1).max(160).optional(),
   consentRevision: z.number().int().min(0).max(2_147_483_646), consentActive: z.boolean() });
 const Profiles = z.strictObject({ profiles: z.array(OwnerProfile).max(100) });
 const Consent = GoogleDataConsentInputSchema.omit({ ownerId: true, googleAccountId: true }).extend({ connectionId: z.uuid(),

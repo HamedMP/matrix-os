@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
+import { FREE_MANAGED_MODEL_ID, MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAiFundedPolicyRepository } from '../../packages/platform/src/ai-funded-policy-repository.js';
 import { initializeCustomerFundedStarterPolicy } from '../../packages/platform/src/customer-funded-starter-policy.js';
@@ -24,7 +24,7 @@ import { useCustomerVpsFixture } from './customer-vps-service-test-helper.js';
 const NOW = '2026-11-11T12:00:00.000Z';
 const OWNER = 'user_freeowner';
 const MACHINE = 'metal-free-1';
-const GLM_FLASH = '@cf/zai-org/glm-5.3-flash';
+const FREE_MODEL = FREE_MANAGED_MODEL_ID;
 const MODELS = ['anthropic/claude-sonnet-5', ...MANAGED_WORKERS_AI_MODEL_IDS];
 const ENV = {
   MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: 'true', MATRIX_FUNDED_AI_RUNTIME_ENABLED: 'true',
@@ -56,7 +56,7 @@ describe('funded AI for a free metal runtime', () => {
     expect(await initialize(db)).toBe(true);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().executeTakeFirstOrThrow();
     expect(policy).toMatchObject({ machine_id: MACHINE, owner_id: OWNER, runtime_slot: 'primary', enabled: true });
-    expect(JSON.parse(policy.allowed_model_ids)).toEqual([GLM_FLASH]);
+    expect(JSON.parse(policy.allowed_model_ids)).toEqual([FREE_MODEL]);
     expect(Number(policy.monthly_budget_microusd)).toBe(20_000_000);
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toEqual([]);
     expect(await db.executor.selectFrom('ai_funded_runtime_balances').select('credit_balance_microusd').executeTakeFirst())
@@ -68,7 +68,7 @@ describe('funded AI for a free metal runtime', () => {
     await insertFreeMetalRuntime(db, { machineId: MACHINE, clerkUserId: OWNER, handle: 'freeowner', at: new Date(NOW), freeEntitlement: false });
     expect(await initialize(db)).toBe(true);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll().executeTakeFirstOrThrow();
-    expect(JSON.parse(policy.allowed_model_ids)).not.toEqual([GLM_FLASH]);
+    expect(JSON.parse(policy.allowed_model_ids)).not.toEqual([FREE_MODEL]);
     expect(Number(policy.monthly_budget_microusd)).toBe(5_000_000);
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').select(['entry_id', 'amount_microusd']).execute())
       .toEqual([{ entry_id: STARTER_ENTRY, amount_microusd: 5_000_000 }]);
@@ -165,7 +165,7 @@ describe('funded AI for a free metal runtime', () => {
     });
     const models = async (machineId: string) => JSON.parse((await db.executor.selectFrom('ai_funded_runtime_policies')
       .select('allowed_model_ids').where('machine_id', '=', machineId).executeTakeFirstOrThrow()).allowed_model_ids) as string[];
-    expect(await models(MACHINE)).toEqual([GLM_FLASH]);
+    expect(await models(MACHINE)).toEqual([FREE_MODEL]);
     expect(await models('vps-paid')).toEqual([...MODELS, bedrockModel]);
   });
 
@@ -214,7 +214,7 @@ describe('free metal runtime registration', () => {
     expect(await db.executor.selectFrom('ai_funded_credit_ledger').selectAll().execute()).toEqual([]);
     const policy = await db.executor.selectFrom('ai_funded_runtime_policies').selectAll()
       .where('machine_id', '=', METAL_MACHINE_ID).executeTakeFirstOrThrow();
-    expect(JSON.parse(policy.allowed_model_ids)).toEqual([GLM_FLASH]);
+    expect(JSON.parse(policy.allowed_model_ids)).toEqual([FREE_MODEL]);
     expect(Number(policy.monthly_budget_microusd)).toBe(20_000_000);
   });
 });
