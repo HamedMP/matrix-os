@@ -99,6 +99,29 @@ describe("SocialPreviewSection", () => {
     expect((screen.getByLabelText("Preview title") as HTMLInputElement).value).toBe("First");
   });
 
+  it("keeps unsaved edits and offers the new build's images when the app is republished", async () => {
+    const next = "33333333-3333-4333-8333-333333333333";
+    const social = vi.fn(async () => ({ ...defaults, imageOptions: [] as string[] }));
+    const api = client({ social });
+    const { rerender } = render(<SocialPreviewSection appSlug="launch" client={api} site={site} />);
+    open();
+    fireEvent.change(await screen.findByLabelText("Preview title"), { target: { value: "Unsaved title" } });
+    social.mockResolvedValue({ ...defaults, imageOptions: ["og-image.png"] });
+    rerender(<SocialPreviewSection appSlug="launch" client={api} site={{ ...site, activeVersion: next }} />);
+    await waitFor(() => expect(screen.getByLabelText("Preview image").textContent).toContain("og-image.png"));
+    expect((screen.getByLabelText("Preview title") as HTMLInputElement).value).toBe("Unsaved title");
+    expect(screen.getByRole("figure", { name: "Link preview" }).querySelector("img")?.getAttribute("src"))
+      .toBe(`https://matrix.page/${SITE_ID}/assets/${next}/og-image.png`);
+  });
+
+  it("shows the build's own og-image as the default instead of promising no image", async () => {
+    const api = client({ social: vi.fn(async () => ({ ...defaults, imageOptions: ["og-image.jpg", "photo.jpg"] })) });
+    render(<SocialPreviewSection appSlug="launch" client={api} site={site} />);
+    open();
+    expect((await screen.findByLabelText("Preview image")).textContent).toBe("Default (og-image.jpg)");
+    expect(screen.getByRole("figure", { name: "Link preview" }).querySelector("img")?.getAttribute("src")).toContain("/og-image.jpg");
+  });
+
   it("renders nothing for link-gated or unpublished sites", () => {
     const { container, rerender } = render(<SocialPreviewSection appSlug="launch" client={client()} site={{ ...site, accessMode: "private_link" }} />);
     expect(container.innerHTML).toBe("");

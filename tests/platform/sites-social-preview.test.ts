@@ -94,6 +94,7 @@ describe('rendered social preview tags', () => {
     expect(read('og:image')).toBe(`https://matrix.page/${site.id}/assets/${site.activeVersion}/og/card.png`);
     expect(read('og:image:alt')).toBe('Party "tonight"');
     expect(read('twitter:card')).toBe('summary_large_image');
+    expect(read('twitter:image')).toBe(read('og:image'));
   });
 
   it('never renders an image path that is not a raster site asset', () => {
@@ -104,9 +105,8 @@ describe('rendered social preview tags', () => {
     }
   });
 
-  it('omits social tags for link-gated sites and when no preview is supplied', () => {
+  it('omits social tags for link-gated sites', () => {
     expect(meta(sitePage({ ...site, accessMode: 'private_link' }, { title: 'Secret', description: 'Hidden', imagePath: 'og/card.png' })).count).toBe(0);
-    expect(meta(sitePage(site)).count).toBe(0);
   });
 });
 
@@ -204,6 +204,39 @@ describe('public page and management routes', () => {
     expect(meta(await (await visit(siteId)).text()).read('og:image')).toBeNull();
     await db.db.executor.updateTable('public_sites').set({ active_version: versionId }).where('id', '=', siteId).execute();
     expect(meta(await (await visit(siteId)).text()).read('og:image')).toBe(`https://matrix.page/${siteId}/assets/${versionId}/og/card.png`);
+  });
+
+  it('uses a root og-image from the build until the owner picks another image', async () => {
+    const { siteId, versionId } = await publishedSite('public', [...FILES,
+      { path: 'og-image.jpg', contentType: 'image/jpeg', bytes: 10 }, { path: 'og-image.png', contentType: 'image/png', bytes: 10 }]);
+    const asset = (path: string) => `https://matrix.page/${siteId}/assets/${versionId}/${path}`;
+    const image = async () => meta(await (await visit(siteId)).text()).read('og:image');
+    expect(await image()).toBe(asset('og-image.png'));
+    await service().updateSocial(owner, { title: null, description: null, imagePath: 'photo.jpg' });
+    expect(await image()).toBe(asset('photo.jpg'));
+    // The chosen file left the build: fall back to the build's default card again.
+    await db.db.executor.updateTable('public_site_versions').set({ files: [FILES[0]!, { path: 'og-image.jpg', contentType: 'image/jpeg', bytes: 10 }] })
+      .where('id', '=', versionId).execute();
+    expect(await image()).toBe(asset('og-image.jpg'));
+  });
+
+  it('serves the page when the owner republishes between the two reads of one request', async () => {
+    const { siteId } = await publishedSite();
+    const racing = service();
+    const resolve = racing.resolve;
+    let first = true;
+    racing.resolve = async (reference) => {
+      const record = await resolve(reference);
+      if (first) {
+        first = false;
+        await db.db.executor.updateTable('public_sites').set({ revision: 5, title: 'Renamed' }).where('id', '=', siteId).execute();
+      }
+      return record;
+    };
+    const app = createSitePublicRoutes({ service: racing, edgeSecret, submit: async () => ({ accepted: true }) });
+    const response = await app.request('/launch-party', { headers: { 'x-matrix-sites-edge': edgeSecret } });
+    expect(response.status).toBe(200);
+    expect(meta(await response.text()).read('og:title')).toBe('Renamed');
   });
 
   it('keeps the unauthenticated link-gated response free of preview tags', async () => {

@@ -4,6 +4,10 @@
 require("react-native-unistyles/mocks");
 require("./lib/unistyles");
 
+// Native suites run as the production binary unless a target-specific test
+// supplies its own immutable native application identity.
+jest.mock("expo-application", () => ({ applicationId: "com.matrixos.mobile" }));
+
 jest.mock("react-native-reanimated", () => {
   const { FlatList, ScrollView, Text, View } = require("react-native");
   const mockReact = require("react");
@@ -164,7 +168,18 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(() => Promise.resolve()),
 }));
 
+jest.mock("expo-task-manager", () => ({
+  defineTask: jest.fn(),
+  isAvailableAsync: jest.fn(() => Promise.resolve(false)),
+  isTaskRegisteredAsync: jest.fn(() => Promise.resolve(false)),
+}));
+
 jest.mock("expo-notifications", () => ({
+  getPresentedNotificationsAsync: jest.fn(() => Promise.resolve([])),
+  dismissNotificationAsync: jest.fn(() => Promise.resolve()),
+  setBadgeCountAsync: jest.fn(() => Promise.resolve(true)),
+  registerTaskAsync: jest.fn(() => Promise.resolve(null)),
+  unregisterTaskAsync: jest.fn(() => Promise.resolve(null)),
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   getLastNotificationResponse: jest.fn(() => null),

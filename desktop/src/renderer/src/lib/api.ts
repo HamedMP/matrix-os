@@ -19,6 +19,8 @@ export function buildGatewayUrl(baseUrl: string, path: string, runtimeSlot: stri
     && /^\/api\/mcp-servers(?:[/?]|$)/.test(path)) {
     return `${base}/vm/${runtimeSlot}${path}`;
   }
+  // The platform catalog accepts only catalog filters. The selected computer's bearer already carries its runtime.
+  if (/^\/api\/mcp-servers\/catalog(?:\?|$)/.test(path)) return `${base}${path}`;
   if (runtimeSlot === "primary") return `${base}${path}`;
   const sep = path.includes("?") ? "&" : "?";
   return `${base}${path}${sep}runtime=${encodeURIComponent(runtimeSlot)}`;
@@ -170,7 +172,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       return (await response.json()) as T;
     } catch (err: unknown) {
-      throw new AppError("server", { cause: err });
+      // Fetch may succeed at the headers and still fail while the body is read.
+      throw new AppError(classifyTransportError(err), { cause: err });
     }
   }
 

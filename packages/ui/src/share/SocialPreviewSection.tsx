@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { SiteRecord, SiteSocialSettings, SiteSocialUpdate } from "@matrix-os/contracts";
+import { SITE_DEFAULT_SOCIAL_IMAGE_PATHS, type SiteRecord, type SiteSocialSettings, type SiteSocialUpdate } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select";
 import { InlineError, ShareButton, ShareCollapsible, ShareCollapsibleContent, ShareCollapsibleTrigger, ShareInput, ShareTextarea, Spinner } from "./share-controls";
 import { SHARE_DESCRIPTION_MAX, SHARE_TITLE_MAX } from "./share-model";
@@ -30,11 +30,12 @@ export function SocialPreviewSection({ appSlug, client, site }: { appSlug: strin
       <span className="text-xs text-[var(--share-subtle-fg)]">How shared links look</span>
     </ShareCollapsibleTrigger>
     <ShareCollapsibleContent id={contentId}>
-      {open ? <LoadedEditor key={`${site.id}:${site.activeVersion}`} appSlug={appSlug} client={client} site={site} /> : null}
+      {open ? <LoadedEditor key={site.id} appSlug={appSlug} client={client} site={site} /> : null}
     </ShareCollapsibleContent>
   </ShareCollapsible>;
 }
 
+/** A republish refreshes the build images in place, so unsaved edits stay in the mounted editor. */
 function LoadedEditor({ appSlug, client, site }: { appSlug: string; client: ShareSocialClient; site: SiteRecord }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   useEffect(() => {
@@ -44,11 +45,11 @@ function LoadedEditor({ appSlug, client, site }: { appSlug: string; client: Shar
       (error: unknown) => {
         if (isAbortError(error)) return;
         console.warn("[share] link preview load failed", error instanceof Error ? "Error" : "UnknownError");
-        setLoad({ kind: "failed" });
+        setLoad((current) => current.kind === "ready" ? current : { kind: "failed" });
       },
     );
     return () => controller.abort();
-  }, [appSlug, client]);
+  }, [appSlug, client, site.activeVersion]);
   if (load.kind === "loading") return <p role="status" className="m-0 flex items-center gap-1 text-xs text-[var(--share-subtle-fg)]"><Spinner className="size-3" />Loading…</p>;
   if (load.kind === "failed") return <InlineError>Link preview settings aren’t available yet.</InlineError>;
   return <SocialEditor appSlug={appSlug} client={client} site={site} initial={load.settings} />;
@@ -77,10 +78,11 @@ function SocialEditor({ appSlug, client, site, initial }: { appSlug: string; cli
       setResult({ ok: false, message: shareErrorMessage(error, "Couldn’t save the link preview. Try again.") });
     } finally { setSaving(false); }
   }
-  const imageAvailable = update.imagePath !== null && initial.imageOptions.includes(update.imagePath);
+  const defaultImage = SITE_DEFAULT_SOCIAL_IMAGE_PATHS.find((path) => initial.imageOptions.includes(path)) ?? null;
+  const shownImage = update.imagePath !== null && initial.imageOptions.includes(update.imagePath) ? update.imagePath : defaultImage;
   // Disabled while saving so the server response cannot overwrite newer edits.
   return <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0 pl-[22px]">
-    <PreviewCard title={update.title ?? site.title} description={update.description ?? site.description} imageUrl={imageAvailable ? previewImageUrl(site, update.imagePath) : null} />
+    <PreviewCard title={update.title ?? site.title} description={update.description ?? site.description} imageUrl={previewImageUrl(site, shownImage)} />
     <div className="flex flex-col gap-1.5">
       <label htmlFor={titleId} className="text-xs font-medium">Preview title</label>
       <ShareInput id={titleId} value={draft.title} maxLength={SHARE_TITLE_MAX} placeholder={site.title} onChange={(event) => edit({ title: event.target.value })} />
@@ -89,7 +91,7 @@ function SocialEditor({ appSlug, client, site, initial }: { appSlug: string; cli
       <label htmlFor={descriptionId} className="text-xs font-medium">Preview description</label>
       <ShareTextarea id={descriptionId} rows={2} value={draft.description} maxLength={SHARE_DESCRIPTION_MAX} placeholder={site.description || "Uses the app description"} onChange={(event) => edit({ description: event.target.value })} />
     </div>
-    <ImagePicker options={initial.imageOptions} value={draft.imagePath} disabled={saving} onChange={(imagePath) => edit({ imagePath })} />
+    <ImagePicker options={initial.imageOptions} defaultImage={defaultImage} value={draft.imagePath} disabled={saving} onChange={(imagePath) => edit({ imagePath })} />
     <ShareButton variant="primary" size="sm" className="self-start" disabled={saving} onClick={() => void save()}>{saving ? <Spinner /> : null}Save preview</ShareButton>
     <SaveMessage result={result} />
   </fieldset>;
@@ -108,7 +110,7 @@ function SaveMessage({ result }: { result: SaveResult }) {
  * A saved image a redeploy removed stays selectable (labelled), so the owner can
  * keep it for a later build or clear it; saving other fields never fails on it.
  */
-function ImagePicker({ options, value, disabled, onChange }: { options: string[]; value: string | null; disabled: boolean; onChange: (value: string | null) => void }) {
+function ImagePicker({ options, defaultImage, value, disabled, onChange }: { options: string[]; defaultImage: string | null; value: string | null; disabled: boolean; onChange: (value: string | null) => void }) {
   const imageId = useId();
   const stale = value !== null && !options.includes(value) ? value : null;
   return <div className="flex flex-col gap-1.5">
@@ -116,12 +118,12 @@ function ImagePicker({ options, value, disabled, onChange }: { options: string[]
     {options.length || stale ? <Select value={value ?? NO_IMAGE} disabled={disabled} onValueChange={(next) => onChange(next === NO_IMAGE ? null : next)}>
       <SelectTrigger id={imageId} size="sm" className="w-full border-[var(--share-input)] bg-[var(--share-bg)] text-[13px] text-[var(--share-fg)]"><SelectValue /></SelectTrigger>
       <SelectContent position="popper" sideOffset={4} className="matrix-share w-[var(--radix-select-trigger-width)] rounded-lg">
-        <SelectItem value={NO_IMAGE}>No image</SelectItem>
+        <SelectItem value={NO_IMAGE}>{defaultImage ? `Default (${defaultImage})` : "No image"}</SelectItem>
         {stale ? <SelectItem value={stale}>{stale} (not in the current build)</SelectItem> : null}
         {options.map((path) => <SelectItem key={path} value={path}>{path}</SelectItem>)}
       </SelectContent>
     </Select> : null}
-    {stale ? <p className="m-0 text-xs leading-4 text-[var(--share-subtle-fg)]">This image isn’t in the latest build, so links show no image until you restore the file or pick another.</p> : null}
+    {stale ? <p className="m-0 text-xs leading-4 text-[var(--share-subtle-fg)]">This image isn’t in the latest build, so links show {defaultImage ?? "no image"} until you restore the file or pick another.</p> : null}
     {!options.length && !stale ? <p id={imageId} className="m-0 text-xs leading-4 text-[var(--share-subtle-fg)]">To show an image, add a PNG, JPEG or WebP file to the app’s build and publish the latest version.</p> : null}
   </div>;
 }

@@ -104,6 +104,8 @@ describe("Terminal window computers", () => {
 
   const requests = () => fetchMock.mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(url)}`);
   const sidebar = () => screen.getByRole("navigation", { name: "Terminals" });
+  // Each listing also asks that computer's gateway for its Herdr sessions (spec 2701).
+  const tabRequests = () => requests().filter((request) => request.includes("/api/terminal/workspaces"));
 
   it("streams each available computer's terminals into the status sections, with no listing requests", async () => {
     render(<TerminalWindowApp />);
@@ -256,6 +258,19 @@ describe("Terminal window computers", () => {
     await waitFor(() => expect(screen.getByTestId("terminal-view").textContent).toBe(`${WEB_WS}:${TAB_4}`));
     await act(async () => { finish(json({ tab: { id: `tt_${"5".repeat(32)}`, name: "Terminal" } }, 201)); });
     expect(screen.getByTestId("terminal-view").textContent).toBe(`${WEB_WS}:${TAB_4}`);
+  });
+
+  // Spec 2706: the overview previews a Matrix terminal's screen through its gateway.
+  it("previews a computer terminal's screen in the overview", async () => {
+    fetchMock.mockImplementation(async (url: string) => (String(url).includes("/read")
+      ? json({ screen: "deploying…\nstep 3/5 done\n", history: "", lines: 0 })
+      : json(workspace([]))));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "deploy")]);
+    act(() => emit("terminal-window:command", { command: "overview" }));
+    const overview = await screen.findByRole("main", { name: "Overview" });
+    await waitFor(() => expect(within(overview).getByLabelText("deploy preview").textContent).toBe("deploying…\nstep 3/5 done"));
+    expect(requests()).toContain(`GET ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}/read?lines=0`);
   });
 
   it("attaches the chosen tab on its own computer without touching the app-wide selection, and marks it seen", async () => {
@@ -478,6 +493,6 @@ describe("Terminal window computers", () => {
     expect(await screen.findByRole("button", { name: "started on my phone" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "build" })).toBeTruthy();
     expect(screen.queryByText("Loading terminals…")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(tabRequests()).toHaveLength(2);
   });
 });

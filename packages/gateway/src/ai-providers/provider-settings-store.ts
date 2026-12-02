@@ -10,7 +10,7 @@ import { assertClaudeKeyConnectionSelection } from "./claude-key-connection-comp
 import { readVerifiedClaudeNativeSignedOut, type ClaudeNativeSignedOut } from "./claude-native-signed-out.js";
 import type { ClaudeNativeAccountMetadata, ClaudeNativeAccountMetadataReader } from "./claude-native-account-metadata.js";
 import { renewProviderSettingsNativeObservation } from "./provider-settings-native-renewal.js";
-import { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint, verifyNativeAccountMetadata, type NativeAccountCompletionProof } from "./native-account-metadata-binding.js";
+import { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint, sameBoundNativeAccountPrincipal, verifyNativeAccountMetadata, type NativeAccountCompletionProof } from "./native-account-metadata-binding.js";
 import { readCodexConsentAlias, savedCodexConsentMatches, type CodexConsentAlias } from "../coding-agents/codex-consent-alias.mjs";
 import { upgradeCodexConsentAlias } from "./codex-consent-upgrade.js";
 import type { CodexNativeAccountMetadata, CodexNativeAccountMetadataReader, CodexNativeObservationState } from "./codex-native-account-metadata.js";
@@ -22,6 +22,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   AiProviderSnapshotV3Schema,
   FUNDED_AI_READINESS_TIMEOUTS,
+  isEffectiveBedrockModel,
   ProviderConnectionAttemptSchema,
   ProviderSettingsMutationResponseSchema,
   ProviderSettingsMutationSchema,
@@ -73,7 +74,10 @@ import {
   hashProviderSettingsMutation,
   sameProviderDependencyCounts,
 } from "./provider-settings-receipts.js";
-import type { FundedAiFundingSummaryReader } from "../funded-ai-funding-summary-client.js";
+import {
+  FundedAiFundingSummaryClientError,
+  type FundedAiFundingSummaryReader,
+} from "../funded-ai-funding-summary-client.js";
 import { readProviderSettingsEnrichment, type ProviderSettingsEnrichment } from "./provider-settings-enrichment.js";
 
 const CONFIG_PATH = "system/ai-providers/settings.json";
@@ -93,6 +97,10 @@ export interface ProviderSettingsStoreWriter {
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
   getManagedCreditObservation?(options?: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
   mutate(mutation: ProviderSettingsMutation): Promise<ProviderSettingsMutationResponse>;
+  /** Server-only observation. Calling this never changes the native account or saved Settings. */
+  captureExistingCodexLoginProof?(): Promise<NativeAccountCompletionProof | null>;
+  /** Defer passive Codex bookkeeping until the explicit native completion settles. */
+  deferCodexNativeRecovery?(): () => void;
   /** Server-only completion; never accepts a client-supplied source or proof. */
   completeCodexNativeLogin?(input: { harnessInstanceId: string; expectedRevision: number; idempotencyKey: string; verifyNativeAccount?: NativeAccountCompletionProof }): Promise<ProviderSettingsMutationResponse>;
   completeClaudeNativeLogin?(input: { harnessInstanceId: string; expectedRevision: number; idempotencyKey: string }): Promise<ProviderSettingsMutationResponse>;
@@ -143,6 +151,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
   #writeTail: Promise<void> = Promise.resolve();
   #mutationGeneration = 0;
   readonly #homePath: string;
+  #codexNativeRecoveryDeferrals = 0;
   readonly #recoverCodexNativeConnection = createCodexNativeConnectionRecovery(input => this.completeCodexNativeLogin(input),
     input => this.recordCodexConsentAlias(input));
 
@@ -226,7 +235,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
   async #project(canonical: AiProviderSnapshotV3, config: ProviderSettingsConfiguration, refresh = false,
     enrichment?: ProviderSettingsEnrichment, codexNativeAccountMetadata?: CodexNativeAccountMetadata | null, hermesNativeAccountMetadata?: CodexNativeAccountMetadata | null, claudeNativeAccountMetadata?: ClaudeNativeAccountMetadata | null, claudeNativeSignedOut?: ClaudeNativeSignedOut | null) {
     try {
-      const { fundingSummary, fundedPolicy, chatAvailability, genericModelCatalog } = enrichment ?? await readProviderSettingsEnrichment({
+      const resolvedEnrichment = enrichment ?? await readProviderSettingsEnrichment({
         canonical, fundingSummary: this.#fundingSummary,
         genericModelCatalog: this.#genericModelCatalog, refresh,
         catalogFailureHarnesses: [...new Set(config.harnesses.flatMap((harness) =>
@@ -234,6 +243,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
             ? [harness.harness]
             : []))],
       });
+      const { fundingSummary, fundedPolicy, chatAvailability, genericModelCatalog } = resolvedEnrichment;
       return await this.#projectSettings({
         canonical,
         config,
@@ -242,7 +252,8 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
         hermesNativeAccountMetadata,
         now: this.#now(),
         dependencies: this.#dependencies,
-        supportedActions: this.#supportedActions(config, canonical, claudeNativeAccountMetadata, claudeNativeSignedOut, codexNativeAccountMetadata),
+        supportedActions: this.#supportedActions(config, canonical, claudeNativeAccountMetadata, claudeNativeSignedOut,
+          codexNativeAccountMetadata, canonical.upstreamPreference !== undefined),
         fundingSummary,
         chatAvailability,
         fundedPolicy,
@@ -271,6 +282,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     claudeNativeAccountMetadata?: ClaudeNativeAccountMetadata | null,
     claudeNativeSignedOut?: ClaudeNativeSignedOut | null,
     codexNativeAccountMetadata?: CodexNativeAccountMetadata | null,
+    hasUpstreamPreference = false,
   ): ProviderSettingsSupportedAction[] {
     return supportedProviderSettingsActions({
       runtime: this.#runtime,
@@ -283,6 +295,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       claudeNativeAccountMetadata,
       claudeNativeSignedOut,
       codexNativeAccountMetadata,
+      upstreamPreferenceMutable: hasUpstreamPreference && this.#fundingSummary?.setUpstreamPreference !== undefined,
     });
   }
 
@@ -290,10 +303,11 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     type: ProviderSettingsMutation["type"],
     config: ProviderSettingsConfiguration,
     canonical: AiProviderSnapshotV3,
+    hasUpstreamPreference = false,
   ): void {
     assertProviderSettingsAction({
       type,
-      supportedActions: this.#supportedActions(config, canonical),
+      supportedActions: this.#supportedActions(config, canonical, undefined, undefined, undefined, hasUpstreamPreference),
       hasDependencies: this.#dependencies !== undefined,
       hasLifecycle: this.#lifecycle !== undefined,
     });
@@ -437,7 +451,9 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       if (accepted) {
         if (options.recoverNativeConnection && options.includeNativeAccountMetadata) {
           try {
-            const recovered = await this.#recoverCodexNativeConnection(config, metadata, await this.#codexConsentAlias());
+            const alias = await this.#codexConsentAlias();
+            const recovered = this.#codexNativeRecoveryDeferrals === 0
+              ? await this.#recoverCodexNativeConnection(config, metadata, alias) : null;
             if (recovered) {
               // Completion reads identity without quota and projects only its own
               // account. Reverify the requested enrichment before rebuilding the
@@ -682,6 +698,19 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     return validated;
   }
 
+  async captureExistingCodexLoginProof(): Promise<NativeAccountCompletionProof | null> {
+    const account = await verifyNativeAccountMetadata(await this.#nativeAccountMetadata?.({ includeUsage: false }));
+    if (account?.authMethod !== "terminal" || nativeAccountPrincipalFingerprint(account) === null) return null;
+    // Completion freshly observes and verifies the current principal inside
+    // mutation admission and again before the settings commit.
+    return async current => sameBoundNativeAccountPrincipal(account, current);
+  }
+
+  deferCodexNativeRecovery(): () => void {
+    this.#codexNativeRecoveryDeferrals += 1;
+    return () => { this.#codexNativeRecoveryDeferrals -= 1; };
+  }
+
   async completeCodexNativeLogin(input: { harnessInstanceId: string; expectedRevision: number; idempotencyKey: string; verifyNativeAccount?: NativeAccountCompletionProof }): Promise<ProviderSettingsMutationResponse> {
     const { verifyNativeAccount, ...request } = input;
     return this.#mutate({ ...request, type: "select_access_source", accessSourceId: "owner_openai_profile", enableHarness: true }, false, true, verifyNativeAccount);
@@ -782,7 +811,33 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
         releaseRevocation = await this.#prepareNativeCodexRevocation?.();
       };
       try {
-      this.#assertSupported(claudeNativeCompletion || codexNativeCompletion || claudeKeyCompletion ? "set_harness_enabled" : mutation.type, config, canonical);
+      this.#assertSupported(claudeNativeCompletion || codexNativeCompletion || claudeKeyCompletion
+        ? "set_harness_enabled" : mutation.type, config, canonical,
+        canonical.upstreamPreference !== undefined);
+      if (mutation.type === "set_gateway_upstream") {
+        const setPreference = this.#fundingSummary?.setUpstreamPreference;
+        if (!setPreference) throw new ProviderSettingsStoreError("runtime_unavailable", 503);
+        try {
+          const upstreamPreference = await setPreference({
+            idempotencyKey: mutation.idempotencyKey,
+            expectedRevision: mutation.expectedUpstreamRevision,
+            selectedUpstream: mutation.selectedUpstream,
+          });
+          return ProviderSettingsMutationResponseSchema.parse({
+            kind: "snapshot",
+            snapshot: await this.#project(AiProviderSnapshotV3Schema.parse({ ...canonical, upstreamPreference }),
+              config, false, enrichment),
+          });
+        } catch (error) {
+          if (error instanceof ProviderSettingsStoreError) throw error;
+          if (error instanceof FundedAiFundingSummaryClientError && error.code === "revision_conflict") {
+            throw new ProviderSettingsStoreError("revision_conflict", 409);
+          }
+          console.warn("[provider-settings] Matrix upstream preference update failed:",
+            error instanceof Error ? error.name : "UnknownError");
+          throw new ProviderSettingsStoreError("runtime_unavailable", 503);
+        }
+      }
       // Read and revalidate the current native principal inside mutation admission.
       // The earlier UI snapshot is not authority for changing a saved route.
       const nativeClaudeLifecycle = (mutation.type === "logout_account" || mutation.type === "remove_account")
@@ -952,7 +1007,9 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           const affected = config.harnesses.filter((candidate) => candidate.selectedAccountId === mutation.fromAccountId);
           if ((mutation.scope === "harnesses" || mutation.scope === "all_dependencies")
             && affected.some((candidate) => candidate.route.providerId !== targetSource.providerId
-              || !targetSource.eligibleModelIds.includes(candidate.route.modelId))) {
+              || !targetSource.eligibleModelIds.includes(candidate.route.modelId)
+              || ((candidate.harness === "pi" || candidate.harness === "opencode")
+                && isEffectiveBedrockModel(snapshot, targetSource.id, candidate.route.modelId)))) {
             throw new ProviderSettingsStoreError("invalid_route", 400);
           }
           await this.#coordinate(() => this.#dependencies!.reassignDependencies({

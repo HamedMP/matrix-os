@@ -8,7 +8,7 @@ import { createSitesService } from '../../packages/platform/src/sites/service.js
 import { withSiteOwnerAdmission, eraseOwnerSites, eraseOwnerSiteRegistry } from '../../packages/platform/src/sites/account-lifecycle.js';
 import { SiteError } from '../../packages/platform/src/sites/types.js';
 import { markSiteLegacyPrivate, seedLegacyAccessLink } from './site-legacy-access-links.js';
-import { migrateSites } from '../../packages/platform/src/sites/migration.js';
+import { migrateSites, SITES_SCHEMA_REVISION } from '../../packages/platform/src/sites/migration.js';
 import { runPlatformStartupMigrations } from '../../packages/platform/src/database/run-migrations.js';
 import { createSitePublicRoutes } from '../../packages/platform/src/sites/public-routes.js';
 const postgresUrl = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -37,37 +37,27 @@ postgres('public sites independent PostgreSQL sessions', () => {
             await admin.end();
         }
     });
-    it('keeps the serving invitation revision intact across candidate startup and traffic rollback', async () => {
-        // Real previous-revision state: invitation generation 3, no preview columns.
-        await sql`UPDATE platform_schema_revisions SET generation = 3,
-            fingerprint = 'public-app-sites-email-invitations-v3' WHERE scope = 'sites'`.execute(dbA.executor);
+    it('adds the preview columns without moving the sites marker that serving revisions read', async () => {
+        // Real previous-revision state: current sites marker, no preview columns.
         await sql`DELETE FROM platform_schema_revisions WHERE scope = 'sites-social'`.execute(dbA.executor);
-        await sql`DELETE FROM platform_schema_revisions WHERE scope = 'sites-public-data'`.execute(dbA.executor);
-        await sql`ALTER TABLE public_sites DROP COLUMN public_data_enabled_at`.execute(dbA.executor);
         await sql`ALTER TABLE public_sites DROP COLUMN social_title, DROP COLUMN social_description, DROP COLUMN social_image_path`.execute(dbA.executor);
         const before = await sql`SELECT * FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbB.executor);
         await runPlatformStartupMigrations(dbA.kysely);
-        // The still-serving revision and a traffic rollback read this same marker.
+        await runPlatformStartupMigrations(dbB.kysely);
         expect((await sql`SELECT * FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbB.executor)).rows).toEqual(before.rows);
         expect((await sql`SELECT generation, fingerprint FROM platform_schema_revisions WHERE scope = 'sites-social'`.execute(dbB.executor)).rows)
             .toEqual([{ generation: 1, fingerprint: 'public-app-sites-social-previews-v1' }]);
-        await runPlatformStartupMigrations(dbB.kysely);
-        expect((await sql`SELECT * FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbA.executor)).rows).toEqual(before.rows);
         await sql`SELECT social_title, social_description, social_image_path FROM public_sites`.execute(dbB.executor);
-        await sql`SELECT public_data_enabled_at FROM public_sites`.execute(dbB.executor);
     });
-    it.each(['public-app-sites-social-previews-v4', 'public-app-sites-public-data-opt-in-v4'])('preserves recorded generation 4 (%s) without rewriting migration history', async fingerprint => {
+    it.each(['public-app-sites-social-previews-v4', 'public-app-sites-public-data-opt-in-v4'])('starts from a recorded generation 4 (%s) with every sites column', async fingerprint => {
         await sql`UPDATE platform_schema_revisions SET generation = 4,
             fingerprint = ${fingerprint} WHERE scope = 'sites'`.execute(dbA.executor);
         await sql`DELETE FROM platform_schema_revisions WHERE scope = 'sites-social'`.execute(dbA.executor);
-        await sql`DELETE FROM platform_schema_revisions WHERE scope = 'sites-public-data'`.execute(dbA.executor);
         await sql`ALTER TABLE public_sites DROP COLUMN public_data_enabled_at`.execute(dbA.executor);
-        const before = await sql`SELECT * FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbA.executor);
         await runPlatformStartupMigrations(dbB.kysely);
-        expect((await sql`SELECT * FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbA.executor)).rows).toEqual(before.rows);
-        expect((await sql`SELECT generation FROM platform_schema_revisions WHERE scope = 'sites-social'`.execute(dbA.executor)).rows)
-            .toEqual([{ generation: 1 }]);
-        await sql`SELECT public_data_enabled_at FROM public_sites`.execute(dbA.executor);
+        expect((await sql`SELECT generation, fingerprint FROM platform_schema_revisions WHERE scope = 'sites'`.execute(dbA.executor)).rows)
+            .toEqual([{ ...SITES_SCHEMA_REVISION }]);
+        await sql`SELECT public_data_enabled_at, social_title, social_description, social_image_path FROM public_sites`.execute(dbA.executor);
     });
     it.each(['private_email', 'unpublished'] as const)('does not render metadata saved after a public site becomes %s', async transition => {
         const publisher = { ...owner, appSlug: `social-${transition.replaceAll('_', '-')}` };

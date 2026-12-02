@@ -48,7 +48,9 @@ export type ProviderSettingsMutationIntent =
       dependencyGuard: ProviderDependencyCounts;
     }
   | { type: "set_gateway_budget"; monthlyBudgetMicrousd: number | null }
-  | { type: "set_gateway_allowlist"; allowedModelIds: string[] };
+  | { type: "set_gateway_allowlist"; allowedModelIds: string[] }
+  | { type: "set_gateway_upstream"; expectedUpstreamRevision: number;
+      selectedUpstream: import("@matrix-os/contracts").FundedAiUpstreamPreferenceValue };
 
 export interface AgentsProvidersViewProps {
   snapshot: ProviderSettingsSnapshot;
@@ -92,6 +94,7 @@ export type ProviderWorkflowUIOperation = import("@matrix-os/contracts").Provide
 
 /** Separate capability-negotiated transport; secrets never enter mutation receipts. */
 export interface ProviderWorkflowClient {
+  matrixOpenAi?: import("./matrix-openai-connection-client.js").MatrixOpenAiConnectionClient;
   botConnections?: import("../chat-agents/bots/provider-connections-client.js").BotConnectionClient;
   capabilities(signal: AbortSignal): Promise<ProviderWorkflowUICapability[]>;
   start(request: import("@matrix-os/contracts").ProviderWorkflowStart, signal: AbortSignal): Promise<ProviderWorkflowUIOperation>;

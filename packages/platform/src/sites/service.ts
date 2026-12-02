@@ -5,7 +5,7 @@ import {
     SiteAccessLinkSummarySchema, SiteAccessLinksQuerySchema,
     SiteAccessLinksResponseSchema,
     SiteDeploymentSchema, SiteIdSchema, SiteMetadataSchema, SiteRecordSchema, SitePublishingSchema,
-    SITE_SOCIAL_IMAGE_TYPES, SiteSocialImagePathSchema, SiteSocialSettingsSchema, SiteSocialUpdateSchema,
+    SITE_DEFAULT_SOCIAL_IMAGE_PATHS, SITE_SOCIAL_IMAGE_TYPES, SiteSocialImagePathSchema, SiteSocialSettingsSchema, SiteSocialUpdateSchema,
     SiteSlugAvailabilityQuerySchema, SiteSlugAvailabilitySchema, classifySiteSlug, siteSlugSuggestionCandidates,
     type SiteAccessLinkSummary, type SiteRecord, type SiteSlugAvailability, type SiteSocialSettings,
 } from '@matrix-os/contracts';
@@ -325,25 +325,26 @@ export function createSitesService(options: {
             return socialSettings(next, imageOptions);
         }, env));
     }
-    /** Visibility, overrides and active-build image membership share one PostgreSQL snapshot. */
-    async function publicSocial(site: SiteRecord) {
-        const result = await sql<{ social_title: string | null; social_description: string | null; social_image_path: string | null; image_present: boolean }>`
-            SELECT s.social_title, s.social_description, s.social_image_path,
-                EXISTS (SELECT 1 FROM public_site_versions v
+    /**
+     * Visibility, overrides and the active-build image share one PostgreSQL snapshot.
+     * Null means `site` is stale: the caller must not render any of its metadata.
+     */
+    async function publicSocial(site: SiteRecord): Promise<{ title: string | null; description: string | null; imagePath: string | null } | null> {
+        const result = await sql<{ social_title: string | null; social_description: string | null; image_path: string | null }>`
+            SELECT s.social_title, s.social_description,
+                (SELECT entry->>'path' FROM public_site_versions v
                     CROSS JOIN LATERAL jsonb_array_elements(v.files) AS entry
+                    CROSS JOIN LATERAL (SELECT ARRAY[s.social_image_path, ${sql.join([...SITE_DEFAULT_SOCIAL_IMAGE_PATHS])}]::text[] AS paths) AS preferred
                     WHERE v.id = s.active_version AND v.site_id = s.id
-                        AND entry->>'path' = s.social_image_path
-                        AND entry->>'contentType' IN (${sql.join([...SITE_SOCIAL_IMAGE_TYPES])})) AS image_present
+                        AND entry->>'path' = ANY(preferred.paths)
+                        AND entry->>'contentType' IN (${sql.join([...SITE_SOCIAL_IMAGE_TYPES])})
+                    ORDER BY array_position(preferred.paths, entry->>'path') LIMIT 1) AS image_path
             FROM public_sites s WHERE s.id = ${site.id}
                 AND s.status = 'published' AND s.access_mode = 'public'
                 AND s.revision = ${site.revision}
                 AND s.active_version IS NOT DISTINCT FROM ${site.activeVersion}`.execute(db.executor);
         const row = result.rows[0];
-        // Reject the entire stale render, including fallback HTML metadata.
-        if (!row) throw new SiteError('not_found');
-        const imagePath = row.image_present && SiteSocialImagePathSchema.safeParse(row.social_image_path).success
-            ? row.social_image_path : null;
-        return { title: row.social_title, description: row.social_description, imagePath };
+        return row ? { title: row.social_title, description: row.social_description, imagePath: row.image_path } : null;
     }
     async function unpublish(owner: SiteOwner, revision?: number) {
         const result = await mutate(owner, revision, async (trx, row) => {

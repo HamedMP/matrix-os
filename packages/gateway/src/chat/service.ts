@@ -1,3 +1,4 @@
+import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { createChatNavigationService } from "./navigation-service.js";
 import type { ChatNavigationReader } from "./navigation-repository.js";
 import type { OwnerToolOutputProjection } from "./owner-tool-output.js";
@@ -299,10 +300,11 @@ export function createCanonicalChatService(
       ));
     },
 
-    async delete(owner, chatId, clientRequestId) {
+    async delete(owner, chatId, clientRequestId, archivedRevision) {
       return repository.hardDelete(owner, {
         chatId: CanonicalChatIdSchema.parse(chatId),
         clientRequestId: z.string().trim().min(1).max(128).parse(clientRequestId),
+        ...(archivedRevision === undefined ? {} : { archivedRevision: CanonicalDeleteArchivedChatRequestSchema.shape.baseRevision.parse(archivedRevision) }),
       });
     },
 

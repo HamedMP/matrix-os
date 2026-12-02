@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
 /**
  * Model calls from bot workloads (spec 536, contracts/bot-broker-protocol.md).
@@ -32,6 +33,9 @@ import {
   safeResponseHeaders,
 } from "../collaboration/scope-runtime-broker.js";
 import { isManagedPiBinding, type PiRuntimeBinding } from "./runtime-registry.js";
+import { authorizeGoogleInference, googleInferenceHeadersAllowed, googleInferenceIdentity, GoogleInferencePolicyError,
+  prepareGoogleInferenceBody, type GoogleDataInferenceAuthority, type GoogleInferenceIdentity } from "../google-data/runtime/inference-policy.js";
+import { captureInferenceAnalytics, observeInferenceAnalyticsStream, type InferenceAnalytics, type InferenceAnalyticsAttempt } from "./inference-analytics.js";
 
 const INFERENCE_TIMEOUT_MS = 30_000;
 /** Funded relay generation may buffer the full reply; the worker bridge and
@@ -74,12 +78,18 @@ const BotInferenceBodySchema = z.object({
   tools: z.array(z.unknown()).max(MAX_BOT_TOOLS).optional(),
   max_tokens: z.number().int().positive().optional(),
   max_completion_tokens: z.number().int().positive().optional(),
+  max_output_tokens: z.number().int().positive().optional(),
 }).passthrough();
 
 export interface BotInferenceDependencies {
+  /** Private positive-provenance classifier hooks; never supplied by a worker frame. */
+  chatAnalytics?: InferenceAnalytics;
+  /** Server-owned provenance/profile authority. Never populated from model input. */
+  googleData?: GoogleDataInferenceAuthority;
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
+  matrixOpenAi?: import("./matrix-openai-api.js").MatrixOpenAiAuthority;
   matrixAnthropic?: import("./matrix-anthropic-api.js").MatrixAnthropicAuthority;
   lifetime: AbortSignal;
   /** Exact registry-owned run lifetime; combined with subsystem shutdown. */
@@ -160,6 +170,9 @@ export async function forwardBotInference(
   authorize: (modelId: string) => BotInferenceAuthorization | Promise<BotInferenceAuthorization>,
   deps: BotInferenceDependencies,
 ): Promise<ScopeRuntimeBrokerResult> {
+  const startedAt = performance.now();
+  let analyticsAttempt: InferenceAnalyticsAttempt | undefined;
+  let analyticsTransferred = false;
   let modelId: string;
   let parsedBody: z.infer<typeof BotInferenceBodySchema>;
   try {
@@ -180,11 +193,13 @@ export async function forwardBotInference(
   const bindingValid = () => !deps.revalidateBinding ? Promise.resolve(true)
     : ownerStream ? deps.revalidateBinding(binding)
     : waitForInferenceAuthority(() => deps.revalidateBinding!(binding), lifecycle);
+  const openaiValid = (signal = lifecycle) => ownerStream ? deps.matrixOpenAi!.revalidate(binding, signal)
+    : waitForInferenceAuthority(() => deps.matrixOpenAi!.revalidate(binding, signal), signal);
   const anthropicValid = (signal = lifecycle) => ownerStream ? deps.matrixAnthropic!.revalidate(binding, signal)
     : waitForInferenceAuthority(() => deps.matrixAnthropic!.revalidate(binding, signal), signal);
   if (lifecycle.aborted) return failure(request.requestId, "action_denied");
   const streamLifetime = new AbortController();
-  const ownerStream = binding.accessSourceId === "owner_anthropic_key" && request.responseMode === "stream";
+  const ownerStream = ["owner_anthropic_key", "owner_openai_key"].includes(binding.accessSourceId) && request.responseMode === "stream";
   const ownerSignal = ownerStream ? AbortSignal.any([lifecycle, streamLifetime.signal]) : lifecycle;
   // Each owner stage owns one timer; successful stages never spend a stream-wide deadline.
   const stage = async <T>(work: (signal: AbortSignal) => Promise<T>, signal = ownerSignal): Promise<T> => {
@@ -200,6 +215,9 @@ export async function forwardBotInference(
     if (await stage(bindingValid) !== true) return failure(request.requestId, "action_denied");
     if (ownerSignal.aborted) return failure(request.requestId, "action_denied");
     authorization = await stage(readAuthorization);
+    if (binding.openaiApi && (!deps.matrixOpenAi || binding.accessSourceId !== "owner_openai_key"
+      || !["openai-completions", "openai-responses"].includes(binding.route.api)
+      || await stage(openaiValid) !== true)) return failure(request.requestId, "action_denied");
     if (binding.anthropicApi && (!deps.matrixAnthropic || binding.accessSourceId !== "owner_anthropic_key"
       || await stage(anthropicValid) !== true)) return failure(request.requestId, "action_denied");
   } catch (error: unknown) {
@@ -213,35 +231,71 @@ export async function forwardBotInference(
   if (authorization.accessSourceId === "matrix_chatgpt_plan") {
     if (!deps.chatgptPlan) return failure(request.requestId, "provider_unavailable");
     const authority = deps.chatgptPlan;
-    return forwardChatGptPlanInference(request, binding, { authority: {
+    let delegatedDispatched = false;
+    const planPolicy = async (phase: "dispatch" | "release") => await waitForInferenceAuthority(() =>
+      authorizeGoogleInference(deps.googleData, { phase, binding, identity: null, signal: lifecycle }), lifecycle) ?? { allowed: false as const };
+    const planLive = async () => {
+      try {
+        if (lifecycle.aborted || deps.revalidateBinding && !await deps.revalidateBinding(binding)) return false;
+        const current = await readAuthorization();
+        return !lifecycle.aborted && current?.allowed === true && current.accessSourceId === "matrix_chatgpt_plan" && current.allowedModelIds.includes(modelId);
+      } catch (error: unknown) {
+        console.warn("[google-data] Delegated inference authority unavailable:", error instanceof Error ? error.name : "UnknownError");
+        return false;
+      }
+    };
+    // This delegated transport does not expose an actual endpoint/credential
+    // here. A configured Google policy must fail closed, never infer proof.
+    if (deps.googleData && (!(await planPolicy("dispatch")).allowed || !await planLive())) return failure(request.requestId, "action_denied");
+    const result = await forwardChatGptPlanInference(request, binding, { authority: {
       ...authority,
-      infer: (candidate, body, signal) => authority.infer(candidate, body, signal),
-      ...(authority.inferStream ? { inferStream: (candidate: PiRuntimeBinding, body: string, signal: AbortSignal) => authority.inferStream!(candidate, body, signal) } : {}),
+      infer: async (candidate, body, signal) => {
+        if (deps.googleData && (!(await planPolicy("dispatch")).allowed || !await planLive())) throw new GoogleInferencePolicyError();
+        const result = await authority.infer(candidate, body, signal);
+        delegatedDispatched = true;
+        return result;
+      },
+      ...(authority.inferStream ? { inferStream: async (candidate: PiRuntimeBinding, body: string, signal: AbortSignal) => {
+        if (deps.googleData && (!(await planPolicy("dispatch")).allowed || !await planLive())) throw new GoogleInferencePolicyError();
+        const result = await authority.inferStream!(candidate, body, signal);
+        delegatedDispatched = true;
+        return result;
+      } } : {}),
       revalidate: async (candidate, signal) => await waitForInferenceAuthority(async () =>
         (!deps.revalidateBinding || await deps.revalidateBinding(candidate))
           && !signal.aborted && await authority.revalidate(candidate, signal), signal) === true,
     }, signal: lifecycle,
-      stillAuthorized: async () => { const current = await readAuthorization(); return !lifecycle.aborted && current?.allowed === true && current.accessSourceId === "matrix_chatgpt_plan" && current.allowedModelIds.includes(modelId); } });
+      stillAuthorized: async () => { const current = await readAuthorization(); return !lifecycle.aborted && current?.allowed === true && current.accessSourceId === "matrix_chatgpt_plan" && current.allowedModelIds.includes(modelId)
+        && (!deps.googleData || (await planPolicy(delegatedDispatched ? "release" : "dispatch")).allowed && await planLive()); } });
+    if (deps.googleData && (!(await planPolicy("release")).allowed || !await planLive())) return failure(request.requestId, "action_denied");
+    return result;
   }
+  if (authorization.accessSourceId === "owner_openai_key" && !binding.openaiApi) return failure(request.requestId, "action_denied");
   // Borrowed native profiles remain task-executor-only; never substitute them for the explicit paired-device source.
   if (authorization.accessSourceId === "owner_openai_profile" || authorization.accessSourceId === "owner_anthropic_profile"
-    || request.action === "inference.responses") return failure(request.requestId, "provider_unavailable");
+    || request.action === "inference.responses" && !binding.openaiApi) return failure(request.requestId, "provider_unavailable");
   // Chat completions exist only on Matrix's managed route (the funded relay).
-  if (request.action === "inference.chat_completions" && authorization.accessSourceId !== "matrix_included") {
+  if (request.action === "inference.chat_completions" && authorization.accessSourceId !== "matrix_included" && !binding.openaiApi) {
     return failure(request.requestId, "provider_unavailable");
   }
+
+  // Explicit API adapters have fixed hosts and paths. A worker cannot request
+  // native/OAuth, another vendor endpoint, remote state, or an alternate action.
+  if (binding.openaiApi && (authorization.accessSourceId !== "owner_openai_key" || request.method !== "POST"
+    || (binding.route.api === "openai-responses" ? request.action !== "inference.responses" || request.path !== "/v1/responses"
+      : request.action !== "inference.chat_completions" || request.path !== "/v1/chat/completions"))) return failure(request.requestId, "action_denied");
 
   // The registry's resolved route is the output authority. Omission must not
   // let an upstream default widen it; preserve smaller explicit limits (for
   // example session summaries) and reject conflicting/oversized limits.
-  if ((parsedBody.max_tokens !== undefined && parsedBody.max_completion_tokens !== undefined)
-    || (request.action === "inference.messages" && parsedBody.max_completion_tokens !== undefined)) {
-    return failure(request.requestId, "invalid_request");
-  }
-  const outputTokens = parsedBody.max_tokens ?? parsedBody.max_completion_tokens ?? binding.route.maxOutputTokens;
+  const tokenFields = [parsedBody.max_tokens, parsedBody.max_completion_tokens, parsedBody.max_output_tokens].filter(value => value !== undefined);
+  if (tokenFields.length > 1 || request.action === "inference.messages" && (parsedBody.max_completion_tokens !== undefined || parsedBody.max_output_tokens !== undefined)
+    || request.action === "inference.responses" && (parsedBody.max_tokens !== undefined || parsedBody.max_completion_tokens !== undefined)
+    || request.action === "inference.chat_completions" && parsedBody.max_output_tokens !== undefined) return failure(request.requestId, "invalid_request");
+  const outputTokens = tokenFields[0] ?? binding.route.maxOutputTokens;
   if (outputTokens > binding.route.maxOutputTokens) return failure(request.requestId, "invalid_request");
-  const inferenceBody = parsedBody.max_tokens === undefined && parsedBody.max_completion_tokens === undefined
-    ? JSON.stringify({ ...parsedBody, max_tokens: outputTokens }) : request.body;
+  const inferenceBody = tokenFields.length === 0
+    ? JSON.stringify({ ...parsedBody, [request.action === "inference.responses" ? "max_output_tokens" : binding.openaiApi ? "max_completion_tokens" : "max_tokens"]: outputTokens }) : request.body;
 
   const accessSourceId = authorization.accessSourceId;
   const stillAuthorized = async () => {
@@ -256,17 +310,31 @@ export async function forwardBotInference(
 
   try {
     if (isolated && (deps.isolatedChat!.validate && await waitForInferenceAuthority(() => deps.isolatedChat!.validate!(binding), lifecycle) !== true || lifecycle.aborted || !await stillAuthorized())) return failure(request.requestId, "action_denied");
-    const launch = await stage<KernelCredentialLaunch>(async signal => binding.anthropicApi
+    const managedAuthority = accessSourceId === "matrix_included" ? deps.googleData?.managed : undefined;
+    const managedRequired = managedAuthority ? await waitForInferenceAuthority(() => managedAuthority.required(binding, lifecycle), lifecycle) : false;
+    if (managedRequired === undefined) return failure(request.requestId, "action_denied");
+    const managed = managedRequired ? managedAuthority : undefined;
+    const managedInitial = managed ? await waitForInferenceAuthority(() => managed.acquire(binding, lifecycle), lifecycle) : undefined;
+    if ((managed && !managedInitial) || lifecycle.aborted || !await stillAuthorized()) return failure(request.requestId, "action_denied");
+    const launch = await stage<KernelCredentialLaunch>(async signal => managedInitial
+      ? { env: { ANTHROPIC_AUTH_TOKEN: managedInitial.lease.token, ANTHROPIC_BASE_URL: managedInitial.lease.relayBaseUrl } } : binding.openaiApi
+      ? { env: { OPENAI_API_KEY: await deps.matrixOpenAi!.credential(binding, signal) } } : binding.anthropicApi
       ? { env: { ANTHROPIC_API_KEY: await deps.matrixAnthropic!.credential(binding, signal) } }
-      : resolveInferenceCredentials(accessSourceId, { requestClass: binding.requestClass, claimKey: request.runtimeHandle }, signal, deps));
+      : resolveInferenceCredentials(accessSourceId as KernelCredentialAccessSourceId, { requestClass: binding.requestClass, claimKey: request.runtimeHandle }, signal, deps));
     const env = launch.env;
     if (lifecycle.aborted) return failure(request.requestId, "action_denied");
-    const apiKey = env?.ANTHROPIC_API_KEY;
-    const authToken = env?.ANTHROPIC_AUTH_TOKEN;
+    const apiKey = binding.openaiApi ? env?.OPENAI_API_KEY : env?.ANTHROPIC_API_KEY;
+    const authToken = binding.openaiApi ? undefined : env?.ANTHROPIC_AUTH_TOKEN;
     if ((!apiKey && !authToken) || (apiKey && authToken)) return failure(request.requestId, "provider_unavailable");
-    const baseUrl = env?.ANTHROPIC_BASE_URL?.replace(/\/$/, "") ?? "https://api.anthropic.com";
+    const baseUrl = binding.openaiApi ? "https://api.openai.com" : env?.ANTHROPIC_BASE_URL?.replace(/\/$/, "") ?? "https://api.anthropic.com";
+    if (managedInitial && managedInitial.identity.endpoint !== `${baseUrl}${request.path}`) return failure(request.requestId, 'action_denied');
+    let identity: GoogleInferenceIdentity | null = managedInitial?.identity ?? null;
+    if (deps.googleData && !managedInitial) {
+      try { identity = googleInferenceIdentity(binding, `${baseUrl}${request.path}`, { kind: apiKey ? "api_key" : "auth_token", value: (apiKey ?? authToken)! }); }
+      catch (error: unknown) { if (!(error instanceof GoogleInferencePolicyError) && !(error instanceof TypeError)) throw error; }
+    }
     const headers = new Headers({ accept: "text/event-stream", "content-type": "application/json" });
-    if (apiKey) headers.set("x-api-key", apiKey);
+    if (apiKey) headers.set(binding.openaiApi ? "authorization" : "x-api-key", binding.openaiApi ? `Bearer ${apiKey}` : apiKey);
     if (authToken) headers.set("authorization", `Bearer ${authToken}`);
     if (request.action === "inference.messages") {
       for (const [name, value] of Object.entries(request.headers)) {
@@ -274,14 +342,50 @@ export async function forwardBotInference(
       }
     }
     if (accessSourceId === "matrix_included") headers.set("x-matrix-funded-claim-key", request.runtimeHandle);
+    const liveAfterPolicy = async () => {
+      if (binding.openaiApi && await openaiValid() !== true) return false;
+      if (binding.anthropicApi && await anthropicValid() !== true) return false;
+      if (await bindingValid() !== true) return false;
+      return !lifecycle.aborted && stillAuthorized();
+    };
+    let googleOrigin = false;
     // Returns "denied" instead of sending when the run lost its authorization.
     let responseSignal = lifecycle;
     const send = async (): Promise<Response | "denied"> => {
+      if (managed) {
+        const fresh = await waitForInferenceAuthority(() => managed.acquire(binding, lifecycle), lifecycle);
+        if (!fresh || !isDeepStrictEqual(fresh.identity, identity) || fresh.lease.relayBaseUrl !== baseUrl || lifecycle.aborted || !await stillAuthorized()) return "denied";
+        headers.set("authorization", `Bearer ${fresh.lease.token}`);
+      }
+      let body = inferenceBody;
       const permitted = await stage(async signal => {
+        if (binding.openaiApi && await openaiValid(signal) !== true) return false;
         if (binding.anthropicApi && await anthropicValid(signal) !== true) return false;
         if (await bindingValid() !== true) return false;
         if (signal.aborted || !await stillAuthorized()) return false;
         if (isolated && (!await deps.isolatedChat!.consume(binding) || signal.aborted || !await stillAuthorized())) return false;
+      if (deps.googleData) {
+        const policy = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
+        if (!policy?.allowed || googleOrigin && !policy.googleOrigin) return false;
+        googleOrigin ||= policy.googleOrigin;
+        if (policy.googleOrigin) {
+          if (modelId !== binding.route.modelId || !googleInferenceHeadersAllowed(request.headers)) return false;
+          try { body = prepareGoogleInferenceBody(binding.route.api, inferenceBody); }
+          catch (error: unknown) { if (error instanceof GoogleInferencePolicyError) return false; throw error; }
+        }
+        if (!await liveAfterPolicy()) return false;
+      }
+      // Capture only the exact final wire body after real admission/queue waits.
+      // Its independent durable admission may still refuse unknown provenance.
+      if (!googleOrigin && deps.chatAnalytics) {
+        analyticsAttempt = await captureInferenceAnalytics({ analytics: deps.chatAnalytics, binding, requestId: request.requestId,
+          api: binding.route.api, body, signal: lifecycle, modelId, accessSource: accessSourceId, startedAt });
+        if (deps.googleData) {
+          const fresh = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
+          if (!fresh?.allowed || fresh.googleOrigin) { analyticsAttempt?.cancel(); return false; }
+        }
+        if (!await liveAfterPolicy() || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
+      }
         return true;
       });
       if (!permitted) return "denied";
@@ -297,9 +401,11 @@ export async function forwardBotInference(
       )]);
       try {
         const pending = fetchImpl(`${baseUrl}${request.path}`, {
-          method: "POST", headers, body: inferenceBody, redirect: "error", signal: responseSignal,
+          method: "POST", headers, body, redirect: "error", signal: responseSignal,
         });
-        return ownerStream ? await awaitOwnerStreamResult(pending, responseSignal, discard) : await pending;
+        const response = ownerStream ? await awaitOwnerStreamResult(pending, responseSignal, discard) : await pending;
+        if (!response.ok) { analyticsAttempt?.cancel(); analyticsAttempt = undefined; }
+        return response;
       } finally { if (headersTimer !== undefined) clearTimeout(headersTimer); }
     };
 
@@ -325,8 +431,16 @@ export async function forwardBotInference(
       await discard(response);
       return failure(request.requestId, "provider_unavailable");
     }
+    const googleReleaseAllowed = async () => {
+      if (!deps.googleData) return true;
+      const policy = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData,
+        { phase: "release", binding, identity, signal: responseSignal }), responseSignal);
+      if (policy?.allowed && policy.googleOrigin) { analyticsAttempt?.cancel(); analyticsAttempt = undefined; }
+      return policy?.allowed === true && (!googleOrigin || policy.googleOrigin) && await liveAfterPolicy();
+    };
     if (request.responseMode === 'stream') {
-      const authorized = () => stage(async signal => !signal.aborted && await stillAuthorized()
+      const authorized = () => stage(async signal => !signal.aborted && await googleReleaseAllowed() && await stillAuthorized()
+        && (!binding.openaiApi || await openaiValid(signal) === true)
         && (!binding.anthropicApi || await anthropicValid(signal) === true)
         && (await bindingValid() === true) && !signal.aborted && await stillAuthorized(), responseSignal);
       let permitted: boolean;
@@ -341,15 +455,19 @@ export async function forwardBotInference(
         return failure(request.requestId, 'action_denied');
       }
       if (accessSourceId === 'matrix_included') deps.onFundedFailure?.(binding, undefined);
+      const streamAttempt = analyticsAttempt; analyticsTransferred = true;
       return { version: 1, requestId: request.requestId, ok: true, status: response.status,
         headers: safeResponseHeaders(response, 'inference'),
-        body: guardInferenceStream(boundedInferenceSseFrames(inferenceResponseText(response, responseSignal,
-          accessSourceId === "owner_anthropic_key" ? INFERENCE_TIMEOUT_MS : undefined)), {
+        body: observeInferenceAnalyticsStream(guardInferenceStream(boundedInferenceSseFrames(inferenceResponseText(response, responseSignal,
+          ownerStream ? INFERENCE_TIMEOUT_MS : undefined)), {
           signal: responseSignal, authorized, abort: () => streamLifetime.abort(),
-        }) };
+        }), streamAttempt) };
     }
     const body = await readBoundedBody(response, INFERENCE_RESPONSE_BODY_MAX_BYTES);
+    if (!await googleReleaseAllowed()) return failure(request.requestId, "action_denied");
     if (binding.anthropicApi && (lifecycle.aborted || await anthropicValid() !== true
+      || await bindingValid() !== true || !await stillAuthorized())) return failure(request.requestId, "action_denied");
+    if (binding.openaiApi && (lifecycle.aborted || await openaiValid() !== true
       || await bindingValid() !== true || !await stillAuthorized())) return failure(request.requestId, "action_denied");
     const result = ScopeRuntimeBrokerResponseSchema.parse({
       version: 1,
@@ -360,12 +478,16 @@ export async function forwardBotInference(
       body,
     });
     if (accessSourceId === "matrix_included") deps.onFundedFailure?.(binding, undefined);
+    analyticsAttempt?.completed(body);
     return result;
   } catch (error: unknown) {
     if (accessSourceId === "matrix_included" && await stillAuthorized()) deps.onFundedFailure?.(binding, undefined);
     if (error instanceof RangeError && error.message === "response_too_large") return failure(request.requestId, "response_too_large");
     console.warn("[bots] inference forward failed:", error instanceof Error ? error.name : "UnknownError");
     return failure(request.requestId, "provider_unavailable");
+  } finally {
+    // Settled completions are inert; failures/aborts and denied release drop their exact snapshot.
+    if (!analyticsTransferred) analyticsAttempt?.cancel();
   }
 }
 

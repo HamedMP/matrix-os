@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGED_WORKERS_AI_MODEL_IDS } from '@matrix-os/contracts';
 import { createAiFundedPolicyRepository } from '../../packages/platform/src/ai-funded-policy-repository.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
@@ -12,7 +12,7 @@ const ordinary = [sonnet, ...MANAGED_WORKERS_AI_MODEL_IDS];
 describe('ordinary model updates reach existing formal customers', () => {
   let db: PlatformDB;
   beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { vi.unstubAllEnvs(); await destroyTestPlatformDb(db); });
   const repo = () => createAiFundedPolicyRepository({ db, credentialHashSecret: 'h'.repeat(32), now: () => new Date(now) });
 
   async function customer(id: string, models = [sonnet, flash]) {
@@ -51,6 +51,17 @@ describe('ordinary model updates reach existing formal customers', () => {
     expect(after.map(row => row.revision)).toEqual([2, 2]);
     expect(JSON.parse(after[0].allowed_model_ids)).toEqual([flash, sonnet, 'typesafe/jev', 'anthropic/claude-opus-5', ...ordinary.filter(x => x !== flash && x !== sonnet)]);
     expect(JSON.parse(after[1].allowed_model_ids)).toEqual(ordinary);
+  });
+
+  it('aligns existing paid runtimes to the configured Bedrock default without granting other specialized models', async () => {
+    const bedrock = 'bedrock/openai.gpt-oss-120b-1:0';
+    const opus = 'anthropic/claude-opus-5';
+    await customer('alice');
+    const before = await limits();
+    await repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true,
+      allowedModelIds: [sonnet, flash, bedrock, opus], defaultUpstream: 'aws_bedrock' });
+    expect(JSON.parse((await policies())[0]!.allowed_model_ids)).toEqual([sonnet, flash, bedrock]);
+    expect(await limits()).toEqual(before);
   });
 
   it('preserves disabled, expired, zero-budget and suspended customer restrictions', async () => {
@@ -96,11 +107,13 @@ describe('ordinary model updates reach existing formal customers', () => {
     expect(issued.policy.allowedModelIds).toEqual([sonnet]);
   });
 
-  it('rolls back both global and runtime writes when alignment would violate the 64-model bound', async () => {
+  it('rolls back the global provider, its audit and runtime writes when alignment would violate the 64-model bound', async () => {
     await customer('alice', Array.from({ length: 64 }, (_, n) => `custom/model-${n}`));
     const priorGlobal = await global(), before = await policies(), money = await limits();
-    await expect(repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds: ordinary })).rejects.toThrow();
+    await expect(repo().updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds: ordinary,
+      defaultUpstream: 'aws_bedrock' })).rejects.toThrow();
     expect(await global()).toEqual(priorGlobal);
+    expect(await db.executor.selectFrom('ai_funded_global_upstream_audit').selectAll().execute()).toEqual([]);
     expect(await policies()).toEqual(before);
     expect(await limits()).toEqual(money);
   });

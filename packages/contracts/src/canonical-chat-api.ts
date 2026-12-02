@@ -111,6 +111,11 @@ export const CanonicalUpdateChatLifecycleRequestSchema = z.object({
 }).strict();
 export type CanonicalUpdateChatLifecycleRequest = z.infer<typeof CanonicalUpdateChatLifecycleRequestSchema>;
 
+export const CanonicalDeleteArchivedChatRequestSchema = z.object({
+  clientRequestId: CanonicalChatRequestIdSchema,
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).strict();
+
 export const CanonicalSideChatTurnRequestSchema = z.object({
   clientRequestId: CanonicalChatRequestIdSchema,
   text: z.string().trim().min(1).max(8_000),

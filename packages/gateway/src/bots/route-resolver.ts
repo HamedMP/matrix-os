@@ -12,17 +12,26 @@
  * are never selected.
  */
 import type { AiProviderSnapshotV3, BotModelRoute, CanonicalChatModelSelection } from "@matrix-os/contracts";
-import { BotModelRouteSchema, MANAGED_WORKERS_AI_MODEL_IDS } from "@matrix-os/contracts";
+import {
+  BotModelRouteSchema,
+  isFundedThirdPartyPreviewModel,
+  MANAGED_WORKERS_AI_MODEL_IDS,
+  MATRIX_BEDROCK_SOURCE_ID,
+  MATRIX_PI_BEDROCK_CONTEXT_WINDOW,
+  MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS,
+  isEffectiveBedrockModel,
+} from "@matrix-os/contracts";
 import type { BotCredentialAccessSourceId } from "./credentials.js";
-import { MATRIX_DEFAULT_MODEL_ID } from "../ai-providers/model-catalog.js";
+import { FUNDED_PREVIEW_CHAT_ROUTES, MATRIX_DEFAULT_MODEL_ID } from "../ai-providers/model-catalog.js";
 
 /** Provider V3 access sources bots can use, in fallback order, and the credential each launches with. */
 const SOURCES_IN_ORDER: ReadonlyArray<{ id: string; credential: BotCredentialAccessSourceId; anthropicOnly: boolean }> = [
   { id: "matrix_cloudflare", credential: "matrix_included", anthropicOnly: false },
+  ...FUNDED_PREVIEW_CHAT_ROUTES.map(({ sourceId }) => ({ id: sourceId, credential: "matrix_included" as const, anthropicOnly: false })),
   { id: "matrix_included", credential: "matrix_included", anthropicOnly: true },
+  { id: MATRIX_BEDROCK_SOURCE_ID, credential: "matrix_included", anthropicOnly: false },
   { id: "owner_anthropic_key", credential: "owner_anthropic_key", anthropicOnly: true },
 ];
-const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 const ANTHROPIC_CONTEXT_WINDOW = 200_000;
 const OTHER_CONTEXT_WINDOW = 128_000;
 
@@ -31,6 +40,7 @@ export interface ResolvedBotRoute {
   accessSourceId: BotCredentialAccessSourceId;
   subscription?: import("./chatgpt-plan.js").ChatGptPlanBinding;
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
+  openaiApi?: import("@matrix-os/contracts").MatrixOpenAiBinding;
 }
 
 export class BotRouteError extends Error {
@@ -49,20 +59,26 @@ function fresh(staleAfter: string | null, now: number): boolean {
 }
 
 function routeFor(snapshot: AiProviderSnapshotV3, entry: (typeof SOURCES_IN_ORDER)[number], modelId: string | null, now: number): ResolvedBotRoute | undefined {
-  if (modelId === null) return undefined;
+  if (modelId === null || isFundedThirdPartyPreviewModel(modelId)) return undefined;
   const source = snapshot.accessSources.find((candidate) => candidate.id === entry.id);
   if (!source || source.state !== "ready" || !fresh(source.staleAfter, now) || !source.eligibleModelIds.includes(modelId)) return undefined;
   const model = snapshot.models.find((candidate) => candidate.id === modelId);
   if (!model || model.status === "retired" || model.status === "unavailable" || !model.eligibleAccessSourceIds.includes(entry.id)) return undefined;
   if (!model.capabilities.includes("tools")) return undefined;
   const anthropic = model.vendor === "anthropic";
-  if (!anthropic && entry.anthropicOnly) return undefined;
+  const bedrock = isEffectiveBedrockModel(snapshot, entry.id, modelId);
+  if ((!anthropic && entry.anthropicOnly) || (entry.id === MATRIX_BEDROCK_SOURCE_ID && !bedrock)) return undefined;
   const route = BotModelRouteSchema.safeParse({
-    api: anthropic ? "anthropic-messages" : "openai-completions",
+    api: anthropic && !bedrock ? "anthropic-messages" : "openai-completions",
     modelId,
-    input: model.capabilities.includes("vision") ? ["text", "image"] : ["text"],
-    contextWindow: anthropic ? ANTHROPIC_CONTEXT_WINDOW : OTHER_CONTEXT_WINDOW,
-    maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+    // The bounded Bedrock/OpenAI translator currently accepts text only. Do
+    // not inherit the native Anthropic descriptor's vision capability until
+    // that exact request path can translate and enforce image inputs.
+    input: !bedrock && model.capabilities.includes("vision") ? ["text", "image"] : ["text"],
+    contextWindow: bedrock ? MATRIX_PI_BEDROCK_CONTEXT_WINDOW
+      : anthropic ? ANTHROPIC_CONTEXT_WINDOW : OTHER_CONTEXT_WINDOW,
+    maxOutputTokens: FUNDED_PREVIEW_CHAT_ROUTES.find(preview => preview.modelId === modelId)?.maxOutputTokens
+      ?? MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS,
   });
   return route.success ? { route: route.data, accessSourceId: entry.credential } : undefined;
 }
@@ -86,6 +102,14 @@ export function resolveBotRoute(snapshot: AiProviderSnapshotV3, now = Date.now()
     for (const instance of instances) {
       const resolved = routeFor(snapshot, entry, instance.defaultModelId, now);
       if (resolved) return resolved;
+    }
+    if (entry.id === "matrix_included" || entry.id === MATRIX_BEDROCK_SOURCE_ID) {
+      const source = snapshot.accessSources.find(candidate => candidate.id === entry.id);
+      for (const modelId of source?.eligibleModelIds ?? []) {
+        if (!isEffectiveBedrockModel(snapshot, entry.id, modelId)) continue;
+        const resolved = routeFor(snapshot, entry, modelId, now);
+        if (resolved) return resolved;
+      }
     }
   }
   throw new BotRouteError("model_unavailable");

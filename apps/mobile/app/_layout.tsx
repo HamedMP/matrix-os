@@ -41,10 +41,12 @@ import { ROOT_SCREEN_OPTIONS } from "@/lib/root-screens";
 import { forgetJourneyConnectable } from "@/lib/journey-cache";
 import { getSelectedGatewayConnection, isHostedGatewayUrl, type GatewayConnection } from "@/lib/storage";
 import { authenticateBiometric } from "@/lib/auth";
+import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
 import { AppStatusBar } from "@/components/AppStatusBar";
 import { StartupLoading, StartupScreen } from "@/components/StartupScreen";
+import { NativeBuildBoundary } from "@/components/NativeBuildBoundary";
 import { startMobileThemeController } from "@/lib/theme-preference";
 import { createNotificationChannelsAtStartup } from "@/lib/notification-channels";
 import { motion } from "@/lib/theme-v2";
@@ -177,15 +179,17 @@ function RootContent({ fontsLoaded }: { fontsLoaded: boolean }) {
   }
 
   return (
-    <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
-      <QueryClientProvider client={mobileQueryClient}>
-        <AnalyticsProvider>
-          <BiometricGate>
-            <GatewayShell />
-          </BiometricGate>
-        </AnalyticsProvider>
-      </QueryClientProvider>
-    </ClerkProvider>
+    <NativeBuildBoundary>
+      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
+        <QueryClientProvider client={mobileQueryClient}>
+          <AnalyticsProvider>
+            <BiometricGate>
+              <GatewayShell />
+            </BiometricGate>
+          </AnalyticsProvider>
+        </QueryClientProvider>
+      </ClerkProvider>
+    </NativeBuildBoundary>
   );
 }
 
@@ -409,6 +413,7 @@ function GatewayShell() {
             <ToastHost />
             <NotificationRouter connected={gateway !== null} setGateway={setGateway} />
             <PushRegistrationSync />
+            <NativeNotificationSync />
             <OtaUpdatePrompt />
             <AnalyticsScreenTracker />
           </CanonicalChatSessionProvider>

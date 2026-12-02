@@ -136,7 +136,10 @@ const singleMatch = (body, pattern) => {
 export function parseGreptileSummary(comments, repo) {
   const summary = comments.filter(comment => comment.user?.login === GREPTILE_LOGIN && /Confidence Score:/.test(comment.body || '')).at(-1);
   if (!summary) return null;
-  const score = singleMatch(summary.body, /Confidence Score: ([0-5])\/5<\/h[1-6]>/g);
+  // Greptile may place badge links (Retrigger, View in Greptile) between the
+  // score and the heading's close tag. Only complete <a>…</a> elements may sit
+  // there, so prose that merely mentions a score still cannot pass as one.
+  const score = singleMatch(summary.body, /Confidence Score: ([0-5])\/5(?:<a\s[^>]*>(?:(?!<\/?a[\s>]|<\/h[1-6]>).)*<\/a>)*<\/h[1-6]>/g);
   const footer = singleMatch(summary.body, /^<sub>(?:Reviews \((\d+)\) · )?Last reviewed commit: \[.*\]\(https:\/\/github\.com\/([^/\s()]+\/[^/\s()]+)\/commit\/([0-9a-f]{40})\)(?: · \[Reviewed by Greptile\]\([^()\s]*\))?<\/sub>\s*$/gm);
   if (score === null || footer === null || (summary.body.match(/Last reviewed commit:/g) || []).length !== 1) return null;
   const [reviews, linkedRepo, reviewed] = footer.split('\n');

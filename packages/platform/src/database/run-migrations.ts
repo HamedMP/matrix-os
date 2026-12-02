@@ -4,7 +4,6 @@ import { migrateGooglePurchases } from '../billing/google-tracking-migration.js'
 import type { Kysely } from 'kysely';
 import { migrateSites, SITES_SCHEMA_REVISION } from '../sites/migration.js';
 import { migrateSiteSocial } from '../sites/social-migration.js';
-import { migrateSitePublicData, SITE_PUBLIC_DATA_REVISION } from '../sites/public-data-migration.js';
 import type { PlatformDatabase } from '../db.js';
 import { runPlatformMigration } from '../migration-runner.js';
 import { PLATFORM_SCHEMA_REVISION } from './migration-revision.js';
@@ -37,13 +36,10 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   await runPlatformMigration(db, migrateSites, {
     scope: 'sites', revision: SITES_SCHEMA_REVISION, deadlockAttempts: 12,
   });
-  // Keep invitation capability markers stable across mixed-revision rollouts.
-  // The runner preserves any generation 4 already recorded by an earlier preview.
+  // Own scope: adding preview columns never moves the shared `sites` marker, so
+  // concurrently serving revisions and traffic rollbacks keep reading the same one.
   await runPlatformMigration(db, migrateSiteSocial, {
     scope: 'sites-social', revision: { generation: 1, fingerprint: 'public-app-sites-social-previews-v1' }, deadlockAttempts: 12,
-  });
-  await runPlatformMigration(db, migrateSitePublicData, {
-    scope: 'sites-public-data', revision: SITE_PUBLIC_DATA_REVISION, deadlockAttempts: 12,
   });
   await runPlatformMigration(db, migratePreviewPairPublisher, {
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,

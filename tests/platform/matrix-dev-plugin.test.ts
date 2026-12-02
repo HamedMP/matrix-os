@@ -65,11 +65,42 @@ describe("matrix-dev plugin", () => {
     );
   });
 
+  // The plugin can be invoked from any repository, where these skills would
+  // otherwise run git/gh against the wrong repo or miss their scripts.
+  it("release-platform refuses to run outside a Matrix OS checkout", async () => {
+    const skill = await read(".agents/skills/release-platform/SKILL.md");
+    const guard = skill.indexOf(
+      'test "$(gh repo view --json nameWithOwner -q .nameWithOwner)" = "HamedMP/matrix-os"',
+    );
+    expect(guard).toBeGreaterThan(-1);
+    expect(skill).toContain("test -f .github/workflows/platform-cloud-run.yml");
+    expect(guard).toBeLessThan(skill.indexOf("gh workflow run"));
+  });
+
+  it("release-matrix-stable pins GitHub reads and reuses the automatic host artifact", async () => {
+    const skill = await read(".agents/skills/release-matrix-stable/SKILL.md");
+    expect(skill).toContain(
+      'test "$(gh repo view --repo HamedMP/matrix-os --json nameWithOwner -q .nameWithOwner)" = "HamedMP/matrix-os"',
+    );
+    expect(skill).toContain("test -f .github/workflows/host-bundle-release.yml");
+    expect(skill).toContain("channels/dev.json");
+    expect(skill).not.toContain("gh workflow run");
+  });
+
   it("is listed in a dev marketplace that customers do not see", async () => {
     const marketplace = await readJson("dev/.claude-plugin/marketplace.json");
     expect(marketplace.name).toBe("matrix-os-dev");
     expect(marketplace.plugins).toEqual([
-      expect.objectContaining({ name: "matrix-dev", source: "./matrix-dev" }),
+      expect.objectContaining({
+        name: "matrix-dev",
+        // Claude Code resolves a relative source from the repository root, not
+        // from dev/, so "./matrix-dev" pointed at a folder that does not exist.
+        source: {
+          source: "git-subdir",
+          url: "https://github.com/HamedMP/matrix-os.git",
+          path: "dev/matrix-dev",
+        },
+      }),
     ]);
 
     const customerMarketplace = await readJson(".claude-plugin/marketplace.json");
@@ -90,12 +121,12 @@ describe("matrix-dev plugin", () => {
   it("is registered for this repository with auto-update on", async () => {
     const settings = await readJson(".claude/settings.json");
     expect(settings.extraKnownMarketplaces["matrix-os-dev"]).toEqual({
+      // Fetching the one file works where a subdirectory path on a repository
+      // source did not: installs failed and marketplace updates reported the
+      // file missing (Claude Code 2.1.331).
       source: {
-        source: "github",
-        repo: "HamedMP/matrix-os",
-        path: "dev/.claude-plugin/marketplace.json",
-        // Without this, every engineer clones the whole monorepo to read one folder.
-        sparsePaths: ["dev"],
+        source: "url",
+        url: "https://raw.githubusercontent.com/HamedMP/matrix-os/main/dev/.claude-plugin/marketplace.json",
       },
       autoUpdate: true,
     });
