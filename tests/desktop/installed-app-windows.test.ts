@@ -259,14 +259,16 @@ describe("installed app window controller", () => {
   describe("app shims", () => {
     const shim = { id: "shim-a" };
 
-    it("creates the window inside the shim that asked for it, and focuses it there afterwards", async () => {
+    it("creates the window inside the shim that asked, then focuses it there, even for a plain open", async () => {
       const item = record();
-      const { controller, created } = setup({ records: [item] });
+      const { controller, created, windows } = setup({ records: [item] });
       expect(await controller.openOrFocus(item.installId, { appShim: shim })).toBe("opened");
       expect(created[0]!.context.appShim).toBe(shim);
       expect(controller.shimOf(item.installId)).toBe(shim);
       expect(await controller.openOrFocus(item.installId, { appShim: shim })).toBe("focused");
+      expect(await controller.openOrFocus(item.installId)).toBe("focused");
       expect(created).toHaveLength(1);
+      expect(windows[0]!.focus).toHaveBeenCalled();
     });
 
     it("moves a plain window into a shim: its state is saved, it closes, and the shim gets a new one", async () => {
@@ -296,15 +298,6 @@ describe("installed app window controller", () => {
       windows[0]!.emit("resize");
       expect(await controller.openOrFocus(item.installId, { appShim: shim })).toBe("opened");
       expect(created[1]!.bounds).toMatchObject({ x: 300, y: 200, width: 1100, height: 700, minWidth: 480 });
-    });
-
-    it("focuses a shim's window for a plain open instead of taking it out of the shim", async () => {
-      const item = record();
-      const { controller, created, windows } = setup({ records: [item] });
-      await controller.openOrFocus(item.installId, { appShim: shim });
-      expect(await controller.openOrFocus(item.installId)).toBe("focused");
-      expect(created).toHaveLength(1);
-      expect(windows[0]!.focus).toHaveBeenCalled();
     });
 
     it("lets a plain creation in flight finish, then moves it into the shim", async () => {

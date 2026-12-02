@@ -6,17 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMacInstaller } from "@desktop/main/installed-apps/mac-installer";
 import { createInstalledAppStore, MAX_INSTALLED_APPS } from "@desktop/main/installed-apps/record-store";
-
 const CDHASH = "70319dee84e8125748db84fee5a36fceda50e82b";
 // A stand-in for codesign's per-bundle hash: it follows the sealed Info.plist, so it
 // is unique per install and unchanged by the move into place.
 const cdHashOf = (text: string) => createHash("sha1").update(text).digest("hex");
 const bundleHash = async (bundle: string) => cdHashOf(await readFile(join(bundle, "Contents/Info.plist"), "utf8"));
-
 interface SignCall { args: string[]; files: string[]; entitlements: string | null; appsDirEntries: string[] }
 const ICON = new Uint8Array(Buffer.from("icns-bytes"));
 const app = (name = "Notes") => ({ appIdentity: "notes", slug: "notes", runtimeSlot: "primary", accountScope: "b".repeat(64), name });
-
 describe("macOS installed-app installer", () => {
   let root: string;
   let appsDir: string;
@@ -27,13 +24,11 @@ describe("macOS installed-app installer", () => {
   let signCalls: SignCall[];
   let fail: { sign?: boolean; verify?: boolean; noHash?: boolean; otherHash?: boolean };
   let livePids: Set<number>;
-
   const installer = () => createMacInstaller({
     isProcessAlive: (pid) => livePids.has(pid), appsDir, records,
     host: { appPath: "/Applications/Matrix OS.app", bundleId: "com.matrix-os.operator", serverName: "matrix-stable", hostArguments: [], loaderPath },
     makeIcon: async () => ICON, codesign: codesign as never, forgetWindowState,
   });
-
   beforeEach(async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // Canonical, as recorded paths are: macOS's temp folder sits behind /var -> /private/var.
@@ -78,7 +73,6 @@ describe("macOS installed-app installer", () => {
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
   });
-
   it("writes the whole bundle before moving it into place and records its path and cdhash", async () => {
     const record = await installer().install(app());
     const bundle = join(appsDir, "Notes.app");
@@ -93,7 +87,6 @@ describe("macOS installed-app installer", () => {
     expect(await readFile(join(bundle, "Contents/Resources/app.icns"))).toEqual(Buffer.from(ICON));
     expect(await readdir(appsDir)).toEqual(["Notes.app"]);
   });
-
   it("signs the complete private bundle ad hoc with the hardened runtime, verifies it, then reads its hash, all before the move", async () => {
     const record = await installer().install(app());
     expect(signCalls.map((call) => call.args[0])).toEqual(["--force", "--verify", "-dvvv"]);
@@ -113,7 +106,6 @@ describe("macOS installed-app installer", () => {
     expect(codesign).toHaveBeenCalledTimes(3);
     expect(signCalls.some((call) => call.args.includes(record.bundlePath!))).toBe(false);
   });
-
   it("records each bundle's own cdhash", async () => {
     const first = await installer().install(app());
     const second = await installer().install(app());
@@ -121,7 +113,6 @@ describe("macOS installed-app installer", () => {
     expect(second.cdHashes).toHaveLength(1);
     expect(first.cdHashes[0]).not.toBe(second.cdHashes[0]);
   });
-
   it.each([["signing", "sign"], ["verification", "verify"]] as const)(
     "aborts the install and leaves nothing behind when %s fails", async (_label, step) => {
       fail[step] = true;
@@ -129,7 +120,6 @@ describe("macOS installed-app installer", () => {
       expect(await readdir(appsDir)).toEqual([]);
       expect(await records.list()).toEqual([]);
     });
-
   it("never overwrites an existing path: it numbers the next bundle instead", async () => {
     await mkdir(appsDir, { recursive: true });
     await writeFile(join(appsDir, "Notes.app"), "someone else's file");
@@ -139,20 +129,17 @@ describe("macOS installed-app installer", () => {
     expect(second.bundlePath).toBe(join(appsDir, "Notes 3.app"));
     expect(await readFile(join(appsDir, "Notes.app"), "utf8")).toBe("someone else's file");
   });
-
   it("names a look-alike of Matrix or a system app as a Matrix App", async () => {
     const record = await installer().install(app("Mаtrix Settings"));
     expect(record.bundlePath).toBe(join(appsDir, "Mаtrix Settings (Matrix App).app"));
     expect(record.name).toBe("Mаtrix Settings");
   });
-
   it("refuses an install whose shim has no signature to pin, and leaves nothing behind", async () => {
     fail.noHash = true;
     await expect(installer().install(app())).rejects.toThrow();
     expect(await readdir(appsDir)).toEqual([]);
     expect(await records.list()).toEqual([]);
   });
-
   it("removes the bundle and its reservation when the record cannot be written", async () => {
     for (let index = 0; index < MAX_INSTALLED_APPS; index += 1) {
       await records.create({ ...app(), iconSha256: "a".repeat(64), bundlePath: null, cdHashes: [] });
@@ -161,7 +148,6 @@ describe("macOS installed-app installer", () => {
     // Refused before the Matrix Apps folder is even created.
     await expect(readdir(appsDir)).rejects.toMatchObject({ code: "ENOENT" });
   });
-
   it("refuses to install into a Matrix Apps folder that is a symlink", async () => {
     const elsewhere = join(root, "elsewhere");
     await mkdir(elsewhere);
@@ -170,7 +156,6 @@ describe("macOS installed-app installer", () => {
     await expect(installer().install(app())).rejects.toThrow();
     expect(await readdir(elsewhere)).toEqual([]);
   });
-
   it("records the real bundle path, which is what a launched shim reports, behind a symlinked parent", async () => {
     // macOS: /tmp is /private/tmp, and a home folder can live behind a link too.
     const real = join(root, "real");
@@ -182,7 +167,6 @@ describe("macOS installed-app installer", () => {
     expect(await installer().uninstall(record.installId)).toBe(true);
     expect(await readdir(join(real, "Matrix Apps"))).toEqual([]);
   });
-
   it("uninstalls the bundle, the record and the saved window state", async () => {
     const record = await installer().install(app());
     expect(await installer().uninstall(record.installId)).toBe(true);
@@ -191,14 +175,12 @@ describe("macOS installed-app installer", () => {
     expect(forgetWindowState).toHaveBeenCalledWith(record.installId);
     expect(await installer().uninstall(record.installId)).toBe(false);
   });
-
   it("checks the bundle on disk is this install before deleting it", async () => {
     const record = await installer().install(app());
     signCalls = [];
     expect(await installer().uninstall(record.installId)).toBe(true);
     expect(signCalls.map((call) => call.args)).toEqual([["-dvvv", record.bundlePath!]]);
   });
-
   it.each([
     ["another install's bundle identifier", async (bundle: string, installId: string) => {
       const plist = join(bundle, "Contents/Info.plist");
@@ -214,14 +196,12 @@ describe("macOS installed-app installer", () => {
     expect(await records.get(record.installId)).toBeNull();
     expect(forgetWindowState).toHaveBeenCalledWith(record.installId);
   });
-
   it("uninstalls a record whose bundle the owner already deleted", async () => {
     const record = await installer().install(app());
     await rm(record.bundlePath!, { recursive: true });
     expect(await installer().uninstall(record.installId)).toBe(true);
     expect(await records.get(record.installId)).toBeNull();
   });
-
   it.each([
     ["outside the Matrix Apps folder", (dir: string) => join(dir, "..", "Notes.app")],
     ["nested inside another bundle", (dir: string) => join(dir, "Other.app", "Notes.app")],
@@ -234,7 +214,6 @@ describe("macOS installed-app installer", () => {
     expect((await stat(target)).isDirectory()).toBe(true);
     expect(await records.get(record.installId)).not.toBeNull();
   });
-
   it("refuses to follow a bundle path that became a symlink", async () => {
     const record = await installer().install(app());
     const victim = join(root, "victim");
@@ -245,7 +224,6 @@ describe("macOS installed-app installer", () => {
     await expect(installer().uninstall(record.installId)).rejects.toThrow();
     expect(await readFile(join(victim, "keep.txt"), "utf8")).toBe("data");
   });
-
   it("sweeps only temp folders that cannot be another channel's install in progress", async () => {
     await installer().install(app());
     const target = join(root, "target");
@@ -280,11 +258,9 @@ describe("macOS installed-app installer", () => {
     ].sort());
     expect((await stat(target)).isDirectory()).toBe(true);
   });
-
   it("sweeps nothing when the Matrix Apps folder does not exist", async () => {
     await expect(installer().sweep()).resolves.toBeUndefined();
   });
-
   it("prunes a record whose path now holds another install's bundle, keeping that bundle", async () => {
     const moved = await installer().install(app());
     await rename(moved.bundlePath!, join(root, "Moved Notes.app"));
@@ -295,7 +271,6 @@ describe("macOS installed-app installer", () => {
     expect(forgetWindowState).toHaveBeenCalledWith(moved.installId);
     expect((await stat(join(current.bundlePath!, "Contents"))).isDirectory()).toBe(true);
   });
-
   it("prunes records whose bundle was moved or deleted", async () => {
     const kept = await installer().install(app());
     const gone = await installer().install(app("Weather"));
@@ -305,7 +280,6 @@ describe("macOS installed-app installer", () => {
     expect((await records.list()).map((record) => record.installId).sort()).toEqual([kept.installId, shortcutOnly.installId].sort());
     expect(forgetWindowState).toHaveBeenCalledWith(gone.installId);
   });
-
   describe("before opening a recorded shim", () => {
     it("opens the recorded path only after its bundle id and pinned signature check out", async () => {
       const record = await installer().install(app());
@@ -316,7 +290,6 @@ describe("macOS installed-app installer", () => {
       ]);
       expect(await records.get(record.installId)).not.toBeNull();
     });
-
     it("treats another install's bundle at the recorded path as stale, without opening or deleting it", async () => {
       const moved = await installer().install(app());
       await rename(moved.bundlePath!, join(root, "Moved Notes.app"));
@@ -328,7 +301,6 @@ describe("macOS installed-app installer", () => {
       expect((await stat(join(current.bundlePath!, "Contents"))).isDirectory()).toBe(true);
       expect(await installer().launchablePath(current.installId)).toBe(current.bundlePath);
     });
-
     it("treats a bundle that copies this install's id but not its signed code as stale", async () => {
       const record = await installer().install(app());
       const plist = join(record.bundlePath!, "Contents/Info.plist");
@@ -336,20 +308,17 @@ describe("macOS installed-app installer", () => {
       expect(await installer().launchablePath(record.installId)).toBeNull();
       expect(await records.get(record.installId)).toBeNull();
     });
-
     it("treats a missing bundle or a symlink at the recorded path as stale", async () => {
       const gone = await installer().install(app());
       await rm(gone.bundlePath!, { recursive: true });
       expect(await installer().launchablePath(gone.installId)).toBeNull();
       expect(await records.get(gone.installId)).toBeNull();
-
       const linked = await installer().install(app());
       await rename(linked.bundlePath!, join(root, "Elsewhere.app"));
       await symlink(join(root, "Elsewhere.app"), linked.bundlePath!);
       expect(await installer().launchablePath(linked.installId)).toBeNull();
       expect(await records.get(linked.installId)).toBeNull();
     });
-
     it("keeps the record but does not open the shim when the signature check cannot run", async () => {
       const record = await installer().install(app());
       codesign.mockRejectedValueOnce(Object.assign(new Error("timed out"), { name: "AbortError", code: "ABORT_ERR" }));

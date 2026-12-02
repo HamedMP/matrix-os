@@ -65,37 +65,22 @@ describe("macOS installed-app wiring", () => {
     mocks.showMessageBox.mockResolvedValue({ response: 0 });
   });
 
-  describe("the shim menu's Uninstall", () => {
-    async function chooseUninstall() {
-      await started();
-      mocks.buildMenu!(RECORD, {});
-      mocks.menu!.uninstall();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-
-    it("removes the install for the account that owns it, after confirmation", async () => {
-      await chooseUninstall();
-      expect(mocks.showMessageBox).toHaveBeenCalledOnce();
-      expect(mocks.uninstall).toHaveBeenCalledWith(ID);
-    });
-
-    it.each([
-      ["Matrix is signed out", { ...ALICE, signedIn: false }],
-      ["another account is signed in", { ...ALICE, userId: "user_bob" }],
-      ["another Matrix computer is selected", { ...ALICE, runtimeSlot: "work" }],
-    ])("does nothing to the install while %s", async (_label, other) => {
-      status = other;
-      await chooseUninstall();
-      expect(mocks.showMessageBox).not.toHaveBeenCalled();
-      expect(mocks.uninstall).not.toHaveBeenCalled();
-    });
-
-    it("keeps the install when the owner signs out while the confirmation is open", async () => {
-      mocks.showMessageBox.mockImplementation(async () => { status = { ...ALICE, signedIn: false }; return { response: 0 }; });
-      await chooseUninstall();
-      expect(mocks.showMessageBox).toHaveBeenCalledOnce();
-      expect(mocks.uninstall).not.toHaveBeenCalled();
-    });
+  // The shim menu's Uninstall: only the owning account and computer may remove an install, checked again after the dialog.
+  it.each([
+    ["the owner, after confirmation", ALICE, ALICE, true, true],
+    ["nothing while Matrix is signed out", { ...ALICE, signedIn: false }, null, false, false],
+    ["nothing while another account is signed in", { ...ALICE, userId: "user_bob" }, null, false, false],
+    ["nothing while another Matrix computer is selected", { ...ALICE, runtimeSlot: "work" }, null, false, false],
+    ["nothing when the owner signs out while the dialog is open", ALICE, { ...ALICE, signedIn: false }, true, false],
+  ] as const)("uninstalls from the shim menu for %s", async (_label, before, during, asked, removed) => {
+    status = before;
+    if (during) mocks.showMessageBox.mockImplementation(async () => { status = during; return { response: 0 }; });
+    await started();
+    mocks.buildMenu!(RECORD, {});
+    mocks.menu!.uninstall();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.showMessageBox).toHaveBeenCalledTimes(asked ? 1 : 0);
+    expect(mocks.uninstall.mock.calls).toEqual(removed ? [[ID]] : []);
   });
 
   it("opens the verified shim bundle once for repeated links to one install", async () => {
