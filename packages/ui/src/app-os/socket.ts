@@ -41,7 +41,7 @@ function withCheckedFields(value: unknown, checked: unknown): unknown {
 }
 
 /** Of an operation this host does not know. The gateway checked it; the app checks it again. */
-const UnknownEventSchema = z.unknown().refine((event) => event !== undefined);
+const UnknownEventSchema = z.unknown();
 
 function encodeFrame(frame: AppOsClientFrame): string {
   const parsed = AppOsClientFrameSchema.safeParse(frame);

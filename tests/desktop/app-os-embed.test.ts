@@ -188,6 +188,26 @@ describe("an embedded app and its installation", () => {
     expect(app.log.at(-1)).toBe("load 1");
   });
 
+  it("does not load another installation into the old view when its launch URL came late", async () => {
+    const { embedId } = await app.open();
+    let mint!: () => void;
+    app.launch.hold = new Promise((resolve) => { mint = resolve; });
+    const first = app.service.reload(embedId);
+    await vi.waitFor(() => expect(app.log.filter((step) => step === "launch token")).toHaveLength(2));
+    app.gateway.replace("b".repeat(64));
+    const second = app.service.reload(embedId);
+    await settle();
+    mint();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(app.log.filter((step) => step.startsWith("load "))).toEqual(["load 1", "load 2"]);
+  });
+
+  it("reads the installation that the route slug names, whatever directory the app was listed in", async () => {
+    const { embedId } = await app.service.open({ kind: "app", slug: "term", appIdentity: "owner/term", bounds: BOUNDS });
+    await app.service.reload(embedId);
+    expect(app.gateway.requests.map(({ body }) => (body as { app: string }).app)).toEqual(["term", "term"]);
+  });
+
   it("opens an app again at once with a launch URL of its own", async () => {
     app.service.close((await app.open()).embedId);
     await app.open();
