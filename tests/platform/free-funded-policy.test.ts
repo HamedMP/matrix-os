@@ -19,7 +19,7 @@ import { insertFreeMetalRuntime } from './free-funded-test-helper.js';
  * Free Matrix AI on metal (spec 2691, ENG-520 Task P7; ported from PR #3437,
  * container fixtures swapped for metal). A free runtime pays only from a $5
  * allowance each UTC day, capped at $20 of allowance usage per UTC month, with
- * no starter credit, on the managed GLM model only, under a global daily spend ceiling
+ * no starter credit, on the managed default model only, under a global daily spend ceiling
  * answered as busy. Faults detected: a free owner given starter credit or reaching other models, an
  * allowance granted twice, kept past its day, or not reset at the month
  * boundary, allowance usage passing the monthly cap, free spend passing the
