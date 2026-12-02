@@ -4,6 +4,7 @@
 import { app, dialog, Menu, shell, type BrowserWindow } from "electron";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { installedAppAccountScope, type InstalledAppAccount } from "./account-scope";
 import { appShimServerName, MATRIX_APPS_FOLDER } from "./mac-bundle";
 import { detectMacShimHost, runTool } from "./mac-host";
 import { buildShimIcon, fetchGatewayIcon } from "./mac-icon";
@@ -26,7 +27,7 @@ export interface MacInstalledAppsOptions {
     close(installId: string): void;
     saveNow(installId: string): void;
   };
-  auth: { getGatewayOrigin(): string; getToken(): string | null };
+  auth: { getGatewayOrigin(): string; getToken(): string | null; getStatus(): InstalledAppAccount };
   forgetWindowState(installId: string): Promise<void>;
   focusMain(): void;
   openUrl(url: string): void;
@@ -57,14 +58,28 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   // share it. Each settles within its codesign and `open` timeouts, so quit drains it.
   const launching = new Map<string, Promise<boolean>>();
 
+  /** The install, only while the account and computer that installed it are signed in. */
+  async function ownedRecord(installId: string): Promise<InstalledAppRecord | null> {
+    const scope = installedAppAccountScope(options.auth.getStatus());
+    const record = scope ? await options.records.get(installId) : null;
+    return record?.accountScope === scope ? record : null;
+  }
+
+  /** Every uninstall path (shim menu and Install UI) goes through here, so ownership is checked once, at removal. */
   async function uninstall(installId: string): Promise<boolean> {
     if (!installer) throw new Error("Installed apps are unavailable");
+    if (!(await ownedRecord(installId))) return false;
     service.close(installId);
     shims?.quitShim(installId);
     return installer.uninstall(installId);
   }
 
   async function confirmUninstall(record: InstalledAppRecord): Promise<void> {
+    // Signed out or another account: bring Matrix forward instead of offering removal.
+    if (!(await ownedRecord(record.installId))) {
+      options.focusMain();
+      return;
+    }
     const parent = service.window(record.installId);
     const prompt = {
       type: "warning" as const, message: `Uninstall ${record.name}?`,
@@ -72,7 +87,10 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
       buttons: ["Uninstall", "Cancel"], defaultId: 1, cancelId: 1,
     };
     const { response } = parent ? await dialog.showMessageBox(parent, prompt) : await dialog.showMessageBox(prompt);
-    if (response === 0) await uninstall(record.installId);
+    // `uninstall` checks ownership again: the session may have changed while the dialog was open.
+    if (response === 0 && !(await uninstall(record.installId))) {
+      console.warn("[installed-apps] uninstall skipped: the session changed during confirmation");
+    }
   }
 
   function buildMenu(record: InstalledAppRecord, shim: AppShimLike) {
