@@ -1,35 +1,16 @@
 import { notForApps, planned, type ClassificationGroup } from "./types.js";
 
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
-  // Sign-in, accounts and computers
-  notForApps("Account deletion and export", [
-    "/api/account/delete",
-    "/api/account/delete/cancel",
-    "/api/account/delete/export",
-    "/api/account/delete/export/platform",
-  ]),
+  // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
-    "/api/account/apple-token",
-    "/api/auth/app-session",
-    "/api/auth/device/code",
-    "/api/auth/device/token",
-    "/api/auth/ws-token",
     "/api/desktop-pairing",
     "/api/desktop-pairing/:p",
     "/api/desktop-pairing/action-challenge",
     "/api/desktop-pairing/challenge",
     "/api/desktop-pairing/pair",
     "/api/desktop-pairing/verify-action",
-    "/api/preview-pairs/launch/verify",
-    "/api/slack/oauth/callback",
-    "/api/support/identity",
   ]),
   notForApps("Machine lifecycle and updates", [
-    "/api/auth/computers",
-    "/api/auth/provision-runtime",
-    "/api/auth/runtime-selection",
-    "/api/journey",
-    "/api/journey/retry-provision",
     "/api/system/private-network",
     "/api/system/private-network/connect",
     "/api/system/private-network/disconnect",
@@ -40,9 +21,14 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "/api/system/update",
     "/api/system/update/repair",
   ]),
-  notForApps("Signs in to an AI provider, not to the gateway", [
-    "/api/accounts/authorize",
+  notForApps("Links the owner's AI subscription to this computer", [
     "/api/chatgpt-plan/device/:p",
+    "/api/chatgpt-plan/device/challenge",
+    "/api/chatgpt-plan/device/connect",
+    "/api/chatgpt-plan/device/disconnect",
+    "/api/chatgpt-plan/device/poll",
+    "/api/chatgpt-plan/device/rebind-challenge",
+    "/api/chatgpt-plan/device/reply",
   ]),
   // First-run setup
   notForApps("First-run setup, run by Matrix before apps are in use", [
@@ -113,11 +99,6 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "/api/mcp-servers/catalog",
     "/api/mcp-servers/core/external-approvals",
     "/api/mcp-servers/core/external-approvals/:p",
-    "/api/orgs/:p/mcp",
-    "/api/orgs/:p/mcp/connections",
-    "/api/orgs/:p/mcp/members/:p/blocks/:p",
-    "/api/orgs/:p/mcp/servers/:p",
-    "/api/orgs/:p/mcp/usage",
   ]),
   // Notifications, settings and system
   notForApps("Registers a Matrix client for push delivery", [
@@ -147,11 +128,12 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "/api/system/activity",
     "/api/system/activity/actions",
     "/api/system/info",
-    "/api/whatsapp/settings",
+    "/health",
   ]),
   // Voice
   planned(5, [
     "/api/speech",
+    "/api/speech/transcriptions",
     "/ws/vocal",
     "/ws/voice",
   ]),

@@ -1,7 +1,7 @@
 import { notForApps, type ClassificationGroup } from "./types.js";
 
 export const PEOPLE_ROUTES: ClassificationGroup[] = [
-  // Collaboration and organizations
+  // Collaboration. Organizations belong to the platform: see non-gateway.ts
   notForApps("Works with other people's access; the App OS API is owner-only", [
     "/api/collaboration/:p",
     "/api/collaboration/apps/:p/owner-bridge",
@@ -15,7 +15,6 @@ export const PEOPLE_ROUTES: ClassificationGroup[] = [
     "/api/collaboration/direct-sessions/:p/renew",
     "/api/collaboration/inbox",
     "/api/collaboration/invitations/:p",
-    "/api/collaboration/invitations/:p/:p",
     "/api/collaboration/invitations/:p/accept",
     "/api/collaboration/invitations/:p/decline",
     "/api/collaboration/owner-runtime/connections",
@@ -67,15 +66,8 @@ export const PEOPLE_ROUTES: ClassificationGroup[] = [
     "/api/collaboration/shared-apps",
     "/api/collaboration/shared-apps/:p",
     "/api/collaboration/shared-apps/:p/launch",
-    "/api/organizations",
-    "/api/organizations/:p",
-    "/api/organizations/:p/invitations",
-    "/api/organizations/:p/invitations/:p",
-    "/api/organizations/:p/invitations/:p/resend",
-    "/api/organizations/:p/logo",
-    "/api/organizations/:p/members",
-    "/api/organizations/:p/members/:p",
     "/ws/collaboration/direct/scopes/:p/:p",
     "/ws/collaboration/direct/scopes/:p/events",
+    "/ws/collaboration/direct/scopes/:p/terminal",
   ]),
 ];
