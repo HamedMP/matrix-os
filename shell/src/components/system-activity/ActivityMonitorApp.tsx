@@ -133,10 +133,10 @@ function ResourceStrip({ snapshot }: { snapshot: ActivitySnapshot }) {
 
 function Metric(props: { icon: ReactNode; label: string; value: string; detail: string; tone: "blue" | "emerald" | "amber" | "violet"; percent: number }) {
   const tone = {
-    blue: "bg-sky-500",
+    blue: "bg-info",
     emerald: "bg-success",
     amber: "bg-warning",
-    violet: "bg-violet-500",
+    violet: "bg-primary",
   }[props.tone];
   return (
     <div className="grid min-h-[116px] gap-3 rounded-md border border-black/10 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-[#11151d]">

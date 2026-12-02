@@ -17,7 +17,7 @@ const CHANNEL_DEFS = [
   {
     id: "telegram",
     name: "Telegram",
-    icon: <MessageSquareIcon className="size-5 text-blue-500" />,
+    icon: <MessageSquareIcon className="size-5 text-info" />,
     fields: [
       { key: "token", label: "Bot Token", placeholder: "123456:ABC-DEF..." },
       { key: "allowFrom", label: "Allow From (comma-separated user IDs)", placeholder: "123456,789012" },
@@ -26,7 +26,7 @@ const CHANNEL_DEFS = [
   {
     id: "discord",
     name: "Discord",
-    icon: <HashIcon className="size-5 text-indigo-500" />,
+    icon: <HashIcon className="size-5 text-muted-foreground" />,
     fields: [
       { key: "token", label: "Bot Token", placeholder: "MTI3NjU..." },
     ],
@@ -34,7 +34,7 @@ const CHANNEL_DEFS = [
   {
     id: "slack",
     name: "Slack",
-    icon: <SlackIcon className="size-5 text-purple-500" />,
+    icon: <SlackIcon className="size-5 text-muted-foreground" />,
     fields: [
       { key: "botToken", label: "Bot Token", placeholder: "xoxb-..." },
       { key: "appToken", label: "App Token", placeholder: "xapp-..." },

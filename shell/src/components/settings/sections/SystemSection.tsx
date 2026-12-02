@@ -587,12 +587,12 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
             <output
               aria-live="polite"
               aria-label={`${upgradeInstallCopy.title}. ${upgradeInstallCopy.detail}`}
-              className="overflow-hidden rounded-lg border border-blue-500/20 bg-blue-500/10 shadow-sm"
+              className="overflow-hidden rounded-lg border border-info/20 bg-info/10 shadow-sm"
             >
               <div className="flex gap-3 p-4">
-                <div className="relative flex size-11 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white">
+                <div className="relative flex size-11 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
                   <ArrowUpCircleIcon className="size-5 animate-pulse" aria-hidden="true" />
-                  <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-background bg-background text-blue-600">
+                  <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-background bg-background text-info">
                     <CloudIcon className="size-3" aria-hidden="true" />
                   </span>
                 </div>
@@ -607,7 +607,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
                   </div>
                   <div className="space-y-1.5">
                     <div className="h-1.5 overflow-hidden rounded-full bg-background">
-                      <div className="h-full w-1/2 rounded-full bg-blue-600 animate-pulse" />
+                      <div className="h-full w-1/2 rounded-full bg-primary animate-pulse" />
                     </div>
                     <div className="grid grid-cols-3 gap-1 text-[11px] leading-4 text-muted-foreground">
                       <span className="truncate">Download</span>
@@ -616,7 +616,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
                     </div>
                   </div>
                   <div className="flex items-start gap-2 rounded-md border border-border/70 bg-background/70 p-2.5">
-                    <Code2Icon className="mt-0.5 size-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+                    <Code2Icon className="mt-0.5 size-3.5 shrink-0 text-info" aria-hidden="true" />
                     <p className="text-xs leading-5 text-muted-foreground">{upgradeInstallCopy.statusLine}</p>
                   </div>
                 </div>
@@ -629,7 +629,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
                 type="button"
                 onClick={handleUpgrade}
                 disabled={upgrading || systemUpdatesLocked}
-                className="inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
+                className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-[var(--primary-hover)] hover:text-[var(--primary-hover-foreground)] transition-colors disabled:opacity-50"
               >
                 {upgrading
                   ? "Installing... checking status"

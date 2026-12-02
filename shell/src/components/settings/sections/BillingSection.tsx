@@ -26,7 +26,7 @@ function BillingStatusBadge({
   let style: CSSProperties | undefined;
   let label = "Checking";
   if (accessIssue === "auth") {
-    className = "border-sky-500/30 bg-sky-500/10 text-sky-700";
+    className = "border-info/30 bg-info/10 text-info";
     label = "Reconnecting";
   } else if (accessIssue === "status") {
     className = "border-ember/30 bg-ember/10 text-ember";

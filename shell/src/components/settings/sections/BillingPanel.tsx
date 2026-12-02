@@ -72,17 +72,17 @@ const profileDescriptions: Record<string, string> = {
 
 function BillingSessionRefreshingPanel() {
   return (
-    <div className="flex min-h-48 items-center justify-center rounded-xl border border-sky-500/20 bg-sky-500/5 p-4">
+    <div className="flex min-h-48 items-center justify-center rounded-xl border border-info/20 bg-info/5 p-4">
       <div
         aria-busy="true"
         aria-live="polite"
-        className="flex max-w-md flex-col items-center gap-3 text-center text-sm text-sky-900"
+        className="flex max-w-md flex-col items-center gap-3 text-center text-sm text-info"
       >
-        <span className="flex size-10 items-center justify-center rounded-lg border border-sky-500/20 bg-white">
-          <Loader2Icon className="size-4 animate-spin text-sky-700" aria-hidden="true" />
+        <span className="flex size-10 items-center justify-center rounded-lg border border-info/20 bg-white">
+          <Loader2Icon className="size-4 animate-spin text-info" aria-hidden="true" />
         </span>
         <span className="font-semibold">Reconnecting billing session</span>
-        <span className="leading-6 text-sky-900/70">
+        <span className="leading-6 text-info">
           Matrix is refreshing your desktop session before checking billing.
         </span>
       </div>

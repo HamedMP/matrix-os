@@ -11,7 +11,7 @@ import {
 const levelConfig = {
   info: {
     icon: InfoIcon,
-    className: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
+    className: "border-info/30 bg-info/10 text-info",
   },
   success: {
     icon: CheckCircleIcon,
@@ -19,7 +19,7 @@ const levelConfig = {
   },
   warning: {
     icon: AlertTriangleIcon,
-    className: "border-yellow-500/30 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300",
+    className: "border-warning/30 bg-warning/10 text-warning",
   },
   error: {
     icon: XCircleIcon,

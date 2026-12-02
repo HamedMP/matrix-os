@@ -85,7 +85,7 @@ export function SearchResults({ onOpenFile }: SearchResultsProps) {
           }}
         >
           {result.type === "directory" ? (
-            <FolderIcon className="size-4 text-blue-400 shrink-0 mt-0.5" />
+            <FolderIcon className="size-4 text-info shrink-0 mt-0.5" />
           ) : isCode(result.name) ? (
             <FileCodeIcon className="size-4 text-muted-foreground shrink-0 mt-0.5" />
           ) : (
