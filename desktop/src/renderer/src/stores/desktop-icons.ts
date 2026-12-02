@@ -13,6 +13,7 @@ import {
   fitOsViewDesktopIconsToViewport,
   normalizeOsViewDesktopAppPath,
   OsViewStateResponseSchema,
+  restoreTidiedOsViewDesktopIcons,
   tidyOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
@@ -396,12 +397,7 @@ export const useDesktopIcons = create<DesktopIconsState>()((set, get) => ({
   },
   restore: async (previous, tidied, api) => {
     const current = get().icons;
-    const at = (icons: DesktopIconPlacement[], path: string) => icons.find((icon) => icon.path === path);
-    const next = current.map((icon) => {
-      const put = at(tidied, icon.path);
-      const before = at(previous, icon.path);
-      return put && before && put.x === icon.x && put.y === icon.y ? { ...before } : icon;
-    });
+    const next = restoreTidiedOsViewDesktopIcons(current, previous, tidied);
     return await applyOptimisticMutation(api, current, next, set, true);
   },
   remove: async (path, api) => {

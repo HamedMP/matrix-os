@@ -1428,6 +1428,7 @@ export {
   canonicalOsViewCatalogPath,
   clampOsViewContextMenuPoint,
   findOpenOsViewDesktopSlot,
+  restoreTidiedOsViewDesktopIcons,
   snapOsViewDesktopIcon,
   tidyOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,

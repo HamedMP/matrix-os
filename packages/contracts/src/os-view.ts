@@ -349,6 +349,19 @@ export function tidyOsViewDesktopIcons(
   });
 }
 
+/** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
+export function restoreTidiedOsViewDesktopIcons(
+  current: readonly OsViewDesktopIcon[],
+  previous: readonly OsViewDesktopIcon[],
+  tidied: readonly OsViewDesktopIcon[],
+): OsViewDesktopIcon[] {
+  return current.map((icon) => {
+    const put = tidied.find((candidate) => candidate.path === icon.path);
+    const before = previous.find((candidate) => candidate.path === icon.path);
+    return put && before && put.x === icon.x && put.y === icon.y ? { ...before } : { ...icon };
+  });
+}
+
 /** Derive render-only safe positions; callers must keep the canonical coordinates unchanged. */
 export function fitOsViewDesktopIconsToViewport(
   icons: readonly OsViewDesktopIcon[],

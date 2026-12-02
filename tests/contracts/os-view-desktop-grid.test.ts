@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   fitOsViewDesktopIconsToViewport,
+  restoreTidiedOsViewDesktopIcons,
   snapOsViewDesktopIcon,
   tidyOsViewDesktopIcons,
 } from "@matrix-os/contracts";
@@ -71,4 +72,11 @@ describe("tidying desktop icons", () => {
       expect(byPath(tidyOsViewDesktopIcons(once, bounds))).toEqual(byPath(once));
     }
   });
+});
+
+it("undoes a tidy only for icons still where it put them", () => {
+  const previous = [icon("a", 33, 21), icon("b", 9, 150)];
+  const tidied = [icon("a", 20, 20), icon("b", 20, 112)];
+  const now = [icon("a", 640, 320), icon("b", 20, 112), icon("new", 108, 20)];
+  expect(restoreTidiedOsViewDesktopIcons(now, previous, tidied)).toEqual([icon("a", 640, 320), icon("b", 9, 150), icon("new", 108, 20)]);
 });

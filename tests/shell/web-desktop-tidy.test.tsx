@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const client = vi.hoisted(() => ({ patch: vi.fn() }));
+vi.mock("@/lib/os-view-state-client", async (original) => ({
+  ...(await original<typeof import("@/lib/os-view-state-client")>()),
+  patchWebOsViewState: client.patch,
+}));
+
+import { WebDesktopSurface } from "@/components/desktop/WebDesktopSurface";
+import { resetWebDesktopIconsRuntime, useDesktopConfigStore } from "@/stores/desktop-config";
+
+const apps = [{ name: "Chat", path: "__chat__" }, { name: "Files", path: "__file-browser__" }];
+const CHAT = { path: "__chat__", x: 20, y: 20 };
+const FILES = { path: "__file-browser__", x: 20, y: 112 };
+
+function Surface() {
+  const icons = useDesktopConfigStore((state) => state.desktopIcons);
+  const move = useDesktopConfigStore((state) => state.moveDesktopIcon);
+  const remove = useDesktopConfigStore((state) => state.removeDesktopIcon);
+  return <WebDesktopSurface apps={apps} windows={[]} fullscreenWindowId={null} launcherOpen={false} desktopIcons={icons}
+    onMoveDesktopIcon={move} onRemoveDesktopIcon={remove} onOpenApp={vi.fn()} onOpenLauncher={vi.fn()} onOpenSettings={vi.fn()}
+    onActivateWindow={vi.fn()} onCloseWindow={vi.fn()} onShowDesktop={vi.fn()} onToggleFullscreen={vi.fn()} />;
+}
+
+function drag(name: string, dx: number, dy: number) {
+  const icon = screen.getByRole("button", { name });
+  // jsdom has no PointerEvent coordinates; mouse events carry them.
+  const fire = (type: string, x: number, y: number) =>
+    icon.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  act(() => { fire("pointerdown", 100, 100); fire("pointermove", 100 + dx, 100 + dy); fire("pointerup", 100 + dx, 100 + dy); });
+}
+
+async function tidy() {
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(items).toEqual(["Tidy up", "Remove Chat from Desktop"]);
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: "Tidy up" })); });
+}
+
+beforeEach(() => {
+  resetWebDesktopIconsRuntime();
+  client.patch.mockReset();
+  client.patch.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+it("saves a dropped icon once on the nearest free slot, and ignores a tiny movement", async () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  drag("Chat", 1, 1);
+  expect(client.patch).not.toHaveBeenCalled();
+  drag("Chat", 2, 130);
+  await waitFor(() => expect(client.patch).toHaveBeenCalledOnce());
+  // The 38px header offset is drawn, never saved.
+  expect(useDesktopConfigStore.getState().desktopIcons).toEqual([{ ...CHAT, y: 204 }, FILES]);
+});
+
+it("tidies from an icon's menu with one save, and undoes it", async () => {
+  const messy = [{ ...CHAT, x: 33 }, { ...FILES, x: 9, y: 150 }];
+  useDesktopConfigStore.getState().setDesktopIcons(messy);
+  render(<Surface />);
+  await tidy();
+  expect(client.patch).toHaveBeenCalledOnce();
+  expect(useDesktopConfigStore.getState().desktopIcons).toEqual([CHAT, FILES]);
+  expect(screen.getByRole("status").textContent).toContain("Icons tidied");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+  expect(useDesktopConfigStore.getState().desktopIcons).toEqual(messy);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("puts the icons back and says so when tidying cannot be saved", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  client.patch.mockRejectedValue(new Error("offline"));
+  const messy = [{ ...CHAT, x: 33 }];
+  useDesktopConfigStore.getState().setDesktopIcons(messy);
+  render(<Surface />);
+  await tidy();
+  expect(useDesktopConfigStore.getState().desktopIcons).toEqual(messy);
+  expect(screen.getByRole("alert").textContent).toContain("Could not tidy icons. Try again.");
+});

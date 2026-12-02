@@ -4,6 +4,7 @@ import { createCatalogAppPathResolver } from "@/lib/app-catalog-launch";
 
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { AppEntry, AppWindow } from "@/hooks/useWindowManager";
+import { useWebDesktopTidy } from "./use-web-desktop-tidy";
 import { useDesktopConfigStore, type DesktopIconPlacement } from "@/stores/desktop-config";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { buildWebDesktopIconApps, webGalleryLauncherIconUrl } from "@/lib/web-desktop-app-launch";
@@ -11,6 +12,7 @@ import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   createDefaultOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,
+  snapOsViewDesktopIcon,
   normalizeOsViewDesktopAppPath,
   osViewIconUrlForApp,
   osViewFixedAppAppearanceForPath,
@@ -132,6 +134,7 @@ function DesktopDestination({
   placement,
   onMove,
   onRemove,
+  onTidy,
 }: {
   app: AppEntry;
   selected: boolean;
@@ -140,6 +143,7 @@ function DesktopDestination({
   placement: DesktopIconPlacement;
   onMove?: (path: string, x: number, y: number) => void;
   onRemove?: (path: string) => void;
+  onTidy: () => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
@@ -194,6 +198,17 @@ function DesktopDestination({
       </button>
       {menu && onRemove ? (
         <div role="menu" className="pointer-events-auto fixed min-w-48 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg" style={{ left: menu.x, top: menu.y, zIndex: SHELL_Z_INDEX.launchpad }}>
+          <button
+            type="button"
+            role="menuitem"
+            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent"
+            onClick={() => {
+              onTidy();
+              setMenu(null);
+            }}
+          >
+            Tidy up
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -296,6 +311,12 @@ export function WebDesktopSurface({
     () => fitOsViewDesktopIconsToViewport(canonicalPlacements, viewport),
     [canonicalPlacements, viewport],
   );
+  const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport);
+  // A full desktop has no free slot: the icon stays where it was dropped.
+  const dropIcon = (path: string, x: number, y: number) => {
+    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    onMoveDesktopIcon?.(path, slot.x, slot.y);
+  };
   const placedApps = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
     return placements.flatMap((placement) => {
@@ -335,6 +356,7 @@ export function WebDesktopSurface({
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={surfaceStyle}
     >
+      {tidyNotice}
       <WebDesktopHeader
         windows={windows}
         fullscreenWindowId={fullscreenWindowId}
@@ -357,7 +379,8 @@ export function WebDesktopSurface({
             key={app.path}
             app={app}
             placement={placement}
-            onMove={onMoveDesktopIcon}
+            onMove={onMoveDesktopIcon ? dropIcon : undefined}
+            onTidy={() => void tidy()}
             onRemove={onRemoveDesktopIcon}
             selected={selectedPath === app.path}
             onSelect={() => setSelectedPath(app.path)}

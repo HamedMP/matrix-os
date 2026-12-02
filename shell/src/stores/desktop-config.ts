@@ -8,7 +8,10 @@ import {
 import { DEFAULT_PINNED_APPS } from "@/lib/builtin-apps";
 import {
   findOpenOsViewDesktopSlot,
+  fitOsViewDesktopIconsToViewport,
   normalizeOsViewDesktopIcons,
+  restoreTidiedOsViewDesktopIcons,
+  tidyOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -48,6 +51,10 @@ interface DesktopConfigStore {
   setDesktopIcons: (icons: DesktopIconPlacement[] | undefined, expectedHydrationRevision?: number) => void;
   moveDesktopIcon: (path: string, x: number, y: number) => void;
   removeDesktopIcon: (path: string) => void;
+  /** Lines up every icon in one saved change. Returns where they were, or null when it was not saved. */
+  tidyDesktopIcons: (bounds: OsViewDesktopBounds) => Promise<DesktopIconPlacement[] | null>;
+  /** Undoes a tidy for the icons still where it put them. */
+  restoreDesktopIcons: (previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[]) => Promise<boolean>;
   addDesktopIcon: (path: string, bounds?: OsViewDesktopBounds) => Promise<OsViewDesktopAddResult>;
   togglePin: (path: string, aliases?: readonly string[]) => void;
   /** Persist a new section ordering. Accepts a partial update so callers
@@ -271,6 +278,17 @@ export const useDesktopConfigStore = create<DesktopConfigStore>((set, get) => ({
       y: Math.max(0, Math.min(MAX_DESKTOP_COORDINATE, Math.round(y))),
     } : icon);
     applyDesktopIconMutation(current, next, set);
+  },
+  tidyDesktopIcons: async (bounds) => {
+    const current = get().desktopIcons ?? [];
+    const previous = current.map((icon) => ({ ...icon }));
+    // From where they are drawn now, which can differ from saved positions on a smaller screen.
+    const next = tidyOsViewDesktopIcons(fitOsViewDesktopIconsToViewport(current, bounds), bounds);
+    return await applyDesktopIconMutation(current, next, set, true) ? previous : null;
+  },
+  restoreDesktopIcons: async (previous, tidied) => {
+    const current = get().desktopIcons ?? [];
+    return await applyDesktopIconMutation(current, restoreTidiedOsViewDesktopIcons(current, previous, tidied), set, true);
   },
   removeDesktopIcon: (path) => {
     const current = get().desktopIcons ?? [];
