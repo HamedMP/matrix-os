@@ -211,6 +211,7 @@ export function startFleetActionWorker(
   actions: Pick<FleetActionService, 'reconcileOne'>,
   logError: (context: string, err: unknown) => void,
   intervalMs = RECONCILE_INTERVAL_MS,
+  now: () => Date = () => new Date(),
 ) {
   let stopped = false;
   let inFlight: Promise<void> = Promise.resolve();
@@ -219,9 +220,9 @@ export function startFleetActionWorker(
       for (let i = 0; i < RECONCILE_PER_PASS && !stopped; i += 1) {
         if (!(await actions.reconcileOne())) break;
       }
-      await expirePreparedActions(db, new Date());
+      await expirePreparedActions(db, now());
       // Comps that ran out queue a suspension for owners still without paid access.
-      await suspendExpiredComps(db, new Date());
+      await suspendExpiredComps(db, now());
     } catch (err: unknown) {
       logError('[fleet-admin] action reconcile pass failed', err);
     }

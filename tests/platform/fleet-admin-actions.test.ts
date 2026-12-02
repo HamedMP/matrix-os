@@ -627,6 +627,29 @@ describe('review fixes (Greptile, layer 4, round 4)', () => {
       .toEqual([{ action: 'suspend', reason: 'comp_expired' }]);
   });
 
+  it('greptile round 4 issue 3: a canceled subscription gets no billing event, the comp still ends with a suspension', async () => {
+    await lapsedOwnerWithRunningVps('queued');
+    await db.executor.deleteFrom('billing_runtime_actions').execute();
+    // The subscription is canceled and will never send another event.
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
+      stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_canceled', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', 'canceled', ${NOW.toISOString()}, 'evt_c', ${NOW.toISOString()})`.execute(db.executor);
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), comp);
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    // The month ends: the worker's expiry pass queues the suspension on the canceled subscription.
+    clock = new Date(NOW.getTime() + 31 * 86_400_000);
+    const worker = startFleetActionWorker(db, { reconcileOne: async () => false }, () => {}, 20, () => clock);
+    try {
+      for (let i = 0; i < 50 && (await db.executor.selectFrom('billing_runtime_actions').select('id').execute()).length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await worker.drain();
+      }
+    } finally { worker.stop(); await worker.drain(); }
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason', 'stripe_subscription_id', 'status']).execute())
+      .toEqual([{ action: 'suspend', reason: 'comp_expired', stripe_subscription_id: 'sub_canceled', status: 'queued' }]);
+  });
+
   it('does not suspend an owner who subscribed again after the comp', async () => {
     await lapsedOwnerWithRunningVps('queued');
     await db.executor.deleteFrom('billing_runtime_actions').execute();

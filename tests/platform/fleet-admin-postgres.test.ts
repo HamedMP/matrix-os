@@ -43,28 +43,89 @@ describe.skipIf(!freeTierPostgresUrl)('fleet admin build approval across real co
   beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_admin_builds', 2); });
   afterAll(async () => { await scoped?.close(); });
 
-  it('serializes concurrent approvals for one app and leaves exactly one live build', async () => {
+  it('keeps build approval disabled through the API on every instance', async () => {
     const { createFleetActionService } = await import('../../packages/platform/src/fleet-admin/actions.js');
     const pools = scoped.pools as PlatformDB[];
     await bootstrapFleetOwner(pools[0]!, { clerkUserId: 'user_owner1', now: new Date() });
-    const actor = {
-      actorId: 'user_owner1', provenance: 'clerk-browser' as const, factorAgeMinutes: 1, role: 'owner' as const,
-      permissions: [], appContext: { kind: 'platform_page' as const }, features: { panel: true, money: false },
-    };
     const services = pools.map((db) => createFleetActionService({
       db, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1, log: () => {},
     }));
-    const prepared = await Promise.all(['b', 'c', 'd', 'e'].map((x, i) => services[i % 2]!.prepare(actor, {
-      action: { type: 'app.approve_build', ownerClerkUserId: 'user_owner1', appId: 'matrix-fleet-admin', buildId: x.repeat(64) },
-      reasonCode: 'other', reason: 'release',
-    })));
-    const results = await Promise.allSettled(prepared.map((p, i) => services[i % 2]!.execute(actor, p.actionId, {
-      idempotencyKey: `8888888${i}-8888-4888-8888-888888888888`,
-    })));
-    // No internal failure: each approval either wins in turn or reports a stable code.
-    for (const r of results) if (r.status === 'rejected') expect((r.reason as { code?: string }).code).not.toBe('internal');
+    for (const appContext of [{ kind: 'platform_page' as const }, { kind: 'owner' as const, appId: 'matrix-fleet-admin', buildId: 'a'.repeat(64) }]) {
+      const actor = {
+        actorId: 'user_owner1', provenance: 'clerk-browser' as const, factorAgeMinutes: 1, role: 'owner' as const,
+        permissions: [], appContext, features: { panel: true, money: false },
+      };
+      const results = await Promise.allSettled(services.map((svc) => svc.prepare(actor, {
+        action: { type: 'app.approve_build', ownerClerkUserId: 'user_owner1', appId: 'matrix-fleet-admin', buildId: 'b'.repeat(64) },
+        reasonCode: 'other', reason: 'release',
+      })));
+      for (const r of results) expect(r.status === 'rejected' && (r.reason as { code?: string }).code).toBe('forbidden');
+    }
+  });
+
+  it('serializes the underlying approval write so one live build remains', async () => {
+    // The write the approval page will use, run concurrently across instances.
+    const { FLEET_ACTION_HANDLERS } = await import('../../packages/platform/src/fleet-admin/action-handlers.js');
+    const pools = scoped.pools as PlatformDB[];
+    const deps = { db: pools[0]!, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1 };
+    const results = await Promise.allSettled(['c', 'd', 'e', 'f'].map((x, i) => {
+      const action = { type: 'app.approve_build' as const, ownerClerkUserId: 'user_owner2', appId: 'matrix-fleet-admin', buildId: x.repeat(64) };
+      const plan = FLEET_ACTION_HANDLERS['app.approve_build'].execute(action, deps);
+      if (plan.kind !== 'db') throw new Error('expected a database plan');
+      return pools[i % 2]!.transaction((trx) => plan.run(trx, { actorClerkUserId: 'user_owner2' } as never));
+    }));
+    for (const r of results) expect(r.status).toBe('fulfilled');
     const live = await pools[0]!.executor.selectFrom('fleet_admin_app_builds').select('build_id')
-      .where('owner_clerk_user_id', '=', 'user_owner1').where('app_id', '=', 'matrix-fleet-admin').where('revoked_at', 'is', null).execute();
+      .where('owner_clerk_user_id', '=', 'user_owner2').where('app_id', '=', 'matrix-fleet-admin').where('revoked_at', 'is', null).execute();
     expect(live).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!freeTierPostgresUrl)('fleet comp expiry racing a comp extension across real connections', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_comp_race', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('never leaves a suspension queued when an extension lands while expiry is deciding', async () => {
+    const { createFleetActionService } = await import('../../packages/platform/src/fleet-admin/actions.js');
+    const { suspendExpiredComps } = await import('../../packages/platform/src/fleet-admin/comp-expiry.js');
+    const [expiryDb, staffDb] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_lapsed1';
+    const t0 = new Date();
+    await expiryDb.executor.insertInto('billing_entitlements').values({
+      clerk_user_id: owner, source: 'stripe', plan_slug: 'builder', status: 'canceled', max_runtime_slots: 1, included_runtime_slots: 1,
+      addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]', effective_from: t0.toISOString(), updated_at: t0.toISOString(),
+    } as never).execute();
+    await expiryDb.executor.insertInto('user_machines').values({
+      machine_id: 'mach-race', clerk_user_id: owner, handle: 'racer', provisioned_at: t0.toISOString(), status: 'running', substrate: 'vps',
+    } as never).execute();
+    await expiryDb.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'fleet-comp-race1', clerk_user_id: owner, plan_slug: 'builder', status: 'active', max_runtime_slots: 1, included_runtime_slots: 1,
+      addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]', reason: 'comp', created_by: 'user_staff1',
+      expires_at: new Date(t0.getTime() - 1000).toISOString(), revoked_at: null, created_at: t0.toISOString(),
+    } as never).execute();
+    const staff = createFleetActionService({
+      db: staffDb, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1, log: () => {},
+    });
+    const actor = {
+      actorId: 'user_staff1', provenance: 'clerk-browser' as const, factorAgeMinutes: 1, role: 'billing' as const, permissions: [],
+      appContext: { kind: 'owner' as const, appId: 'matrix-fleet-admin', buildId: 'a'.repeat(64) }, features: { panel: true, money: true },
+    };
+    const prepared = await staff.prepare(actor, {
+      action: { type: 'billing.add_month', clerkUserId: owner, mode: 'comp_override' }, reasonCode: 'billing_error', reason: 'extend',
+    });
+    let extension: Promise<unknown> | undefined;
+    // Expiry has just decided "no paid access"; the extension now runs on another connection.
+    await suspendExpiredComps(expiryDb, new Date(), {
+      afterAccessCheck: async () => {
+        extension = staff.execute(actor, prepared.actionId, { idempotencyKey: '45454545-4545-4545-8545-454545454545' });
+        // Give the extension every chance to finish before expiry queues its suspension.
+        await Promise.race([extension, new Promise((resolve) => setTimeout(resolve, 1_500))]);
+      },
+    });
+    await extension;
+    const open = await expiryDb.executor.selectFrom('billing_runtime_actions').select(['action', 'status'])
+      .where('machine_id', '=', 'mach-race').where('action', '=', 'suspend').where('status', 'in', ['queued', 'running']).execute();
+    expect(open).toEqual([]);
   });
 });
