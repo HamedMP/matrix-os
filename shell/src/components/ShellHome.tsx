@@ -222,7 +222,7 @@ function ShellHomeBody({
     <ChatProvider value={chat}>
     <NotificationChatPresenceContext value={notificationPresence}>
       <ShellOwnerNotifications
-        key={fileAuthority} userId={userId} collaborationView={initialCollaborationView}
+        key={fileAuthority} authority={fileAuthority} userId={userId} collaborationView={initialCollaborationView}
         nativeActorId={nativeCollaborationActorId} gatewayUrl={chatGatewayUrl} isMobile={isMobile}
       />
       <div className="flex h-screen w-screen flex-col overflow-hidden md:flex-row">

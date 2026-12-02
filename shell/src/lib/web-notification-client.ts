@@ -12,6 +12,7 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
+import { claimWebNotificationScope, closeScopeBanners, closeWebNotificationTag, shellBannerData, WEB_NOTIFICATION_SIGN_OUT } from "./web-notification-alerts";
 
 export type NotificationChatView = { chatId: string; runActive: boolean } | null;
 export type BrowserNotificationScope = { handle: string | null; runtimeSlot: string | null };
@@ -35,10 +36,14 @@ function currentPermission(): NotificationPermission {
   return typeof Notification === "undefined" ? "default" : Notification.permission;
 }
 
-function readDeviceId(replaced = false): string {
-  const fresh = typeof crypto.randomUUID === "function"
+function newBrowserId(): string {
+  return typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function readDeviceId(replaced = false): string {
+  const fresh = newBrowserId();
   try {
     const saved = sessionStorage.getItem(DEVICE_STORAGE);
     if (!replaced && saved && /^[A-Za-z0-9_-]{16,64}$/.test(saved)) return saved;
@@ -47,15 +52,6 @@ function readDeviceId(replaced = false): string {
     console.warn("[notifications] browser device storage unavailable:", (error as Error).name);
   }
   return fresh;
-}
-
-async function safeClose(registration: ServiceWorkerRegistration, id: string): Promise<void> {
-  try {
-    const notifications = await registration.getNotifications({ tag: id });
-    for (const notification of notifications) notification.close();
-  } catch (error) {
-    console.warn("[notifications] browser banner cleanup failed:", (error as Error).name);
-  }
 }
 
 async function supportsNotificationClicks(worker: ServiceWorker): Promise<boolean> {
@@ -83,6 +79,7 @@ function isFocusedAndVisible(): boolean {
 type Display = { registration?: ServiceWorkerRegistration; outcome?: "inline" | "displayed" | "unavailable"; deadline?: number };
 type ClientOptions = {
   gatewayUrl: string;
+  authority: string;
   showCard: (notification: NotificationView, askPermission: boolean) => void;
   removeCard: (id: string) => void;
   updateBadge: (count: number) => void;
@@ -109,6 +106,7 @@ export function startWebNotificationClient(options: ClientOptions) {
   let permission = currentPermission();
   let appVersion = "";
   let scope: BrowserNotificationScope | null = null;
+  let bannerScope: string | null = null;
 
   function send(frame: NotificationClientFrame): void {
     if (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
@@ -120,7 +118,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     if (!ready) return;
     if (currentPermission() !== permission) {
       permission = currentPermission();
-      disconnect(false);
+      disconnect();
       void connect();
       return;
     }
@@ -157,12 +155,12 @@ export function startWebNotificationClient(options: ClientOptions) {
     schedulePresence();
   }
 
-  function removeDisplay(id: string): void {
+  function removeDisplay(id: string, resolved = false): void {
     const display = displays.get(id);
     displays.delete(id);
     window.clearTimeout(display?.deadline);
     options.removeCard(id);
-    if (display?.registration) void safeClose(display.registration, id);
+    if (bannerScope && (display?.registration || resolved)) void closeWebNotificationTag(id, bannerScope, display?.registration);
   }
 
   async function show(notification: NotificationView, connection: WebSocket): Promise<void> {
@@ -190,7 +188,8 @@ export function startWebNotificationClient(options: ClientOptions) {
       ack("inline");
       return;
     }
-    if (!scope) {
+    const displayScope = bannerScope;
+    if (!scope || !displayScope) {
       ack("unavailable");
       return;
     }
@@ -208,10 +207,10 @@ export function startWebNotificationClient(options: ClientOptions) {
               body: notification.body,
               tag: id,
               silent: !preferences.content.sound,
-              data: { id, target, ...scope },
+              data: shellBannerData({ id, target, ...scope }, displayScope),
             });
             if (!isCurrent()) {
-              await safeClose(registration, id);
+              await closeWebNotificationTag(id, displayScope, registration);
               return;
             }
             display.registration = registration;
@@ -251,26 +250,27 @@ export function startWebNotificationClient(options: ClientOptions) {
     }
   }
 
-  async function loadRuntime(): Promise<void> {
+  async function loadRuntime(isCurrent: () => boolean): Promise<void> {
     try {
       const response = await fetch(options.gatewayUrl + "/api/system/info", {
         signal: AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]),
       });
       if (!response.ok) return;
       const parsed = SystemInfoSchema.safeParse(await response.json());
-      if (!parsed.success || signal.aborted) return;
+      if (!parsed.success || !isCurrent()) return;
       const { handle, runtimeSlot } = parsed.data.runtime;
       const hosted = new URL(options.gatewayUrl).pathname.startsWith("/vm/")
         || location.hostname === "app.matrix-os.com" || location.hostname === "app.localhost";
       if (hosted && !handle) return;
       appVersion = parsed.data.version;
+      bannerScope = claimWebNotificationScope(JSON.stringify([options.authority, handle, runtimeSlot]), newBrowserId());
       scope = hosted ? { handle, runtimeSlot } : { handle: null, runtimeSlot: null };
     } catch (error) {
       if (!signal.aborted) console.warn("[notifications] could not verify the browser runtime:", (error as Error).name);
     }
   }
 
-  function disconnect(clearDisplayed = true) {
+  function disconnect(clearDisplayed = false) {
     connectionGeneration++;
     const current = socket;
     socket = null;
@@ -298,7 +298,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     const generation = ++connectionGeneration;
     const isCurrent = () => !signal.aborted && !paused && connectionGeneration === generation;
     try {
-      if (!scope) await loadRuntime();
+      if (!scope) await loadRuntime(isCurrent);
       if (!isCurrent()) return;
       const url = await buildAuthenticatedWebSocketUrl("/ws/notifications", undefined, {
         requireToken: true, gatewayUrl: options.gatewayUrl, signal,
@@ -343,7 +343,7 @@ export function startWebNotificationClient(options: ClientOptions) {
         }
         if (!ready) return;
         if (frame.type === "show") void show(frame.notification, connection);
-        if (frame.type === "resolve") for (const id of frame.ids) removeDisplay(id);
+        if (frame.type === "resolve") for (const id of frame.ids) removeDisplay(id, true);
         if (frame.type === "badge") options.updateBadge(frame.count);
       });
     } catch (error) {
@@ -354,6 +354,16 @@ export function startWebNotificationClient(options: ClientOptions) {
     }
   }
 
+  function stop() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    window.clearTimeout(reconnectTimer);
+    window.clearInterval(heartbeat);
+    window.clearInterval(preferenceTimer);
+    disconnect(true);
+  }
+
+  window.addEventListener(WEB_NOTIFICATION_SIGN_OUT, stop, { signal });
   document.addEventListener("visibilitychange", schedulePresence, { signal });
   window.addEventListener("pagehide", () => {
     paused = true;
@@ -387,13 +397,7 @@ export function startWebNotificationClient(options: ClientOptions) {
       view = next;
       schedulePresence();
     },
-    stop() {
-      lifetime.abort();
-      window.clearTimeout(reconnectTimer);
-      window.clearInterval(heartbeat);
-      window.clearInterval(preferenceTimer);
-      disconnect();
-
-    },
+    stop,
+    closeOwnedBanners: () => { if (bannerScope) void closeScopeBanners(bannerScope); },
   };
 }

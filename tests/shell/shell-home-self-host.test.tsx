@@ -143,6 +143,7 @@ describe("notification client at the authenticated shell root", () => {
 
   beforeEach(() => {
     BrowserSocket.instances = [];
+    sessionStorage.removeItem("matrix:notifications-os-scope");
     clerk.useAuth.mockImplementation(() => ({ userId: "user_1", sessionId: "sess_1" }));
     window.history.replaceState({}, "", "/vm/alice?runtime=review");
     vi.stubGlobal("WebSocket", BrowserSocket);
@@ -204,10 +205,13 @@ describe("notification client at the authenticated shell root", () => {
   });
 
 
-  it("uses the updated OS worker silently when the owner disables sound and closes its tagged banner", async () => {
+  it.each(["socket loss", "page restore"])("preserves an acknowledged OS banner through %s until resolve or sign-out", async (interruption) => {
     const close = vi.fn();
-    const showNotification = vi.fn(async () => {});
-    const getNotifications = vi.fn(async () => [{ close }]);
+    const showNotification = vi.fn(async (_title: string, _options: NotificationOptions) => {});
+    const getNotifications = vi.fn(async (filter?: GetNotificationOptions) => filter?.tag
+      ? showNotification.mock.calls.filter(([, options]) => options.tag === filter.tag)
+        .map(([, options]) => ({ data: options.data, close }))
+      : []);
     const getRegistration = vi.fn(async () => ({
       active: { postMessage: (check: string, [port]: MessagePort[]) => {
         port.postMessage(check === "matrix:notification-click-v1");
@@ -225,7 +229,7 @@ describe("notification client at the authenticated shell root", () => {
       : fetchGateway(input, init));
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
     try {
-      render(<ShellHome />);
+      const shell = render(<ShellHome />);
       await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
       const socket = BrowserSocket.instances[0]!;
       const notification = {
@@ -241,12 +245,91 @@ describe("notification client at the authenticated shell root", () => {
       await waitFor(() => expect(frames()).toContainEqual({ type: "ack", id: notification.id, outcome: "displayed" }));
       expect(showNotification).toHaveBeenCalledWith(notification.title, {
         body: notification.body, tag: notification.id, silent: true,
-        data: { id: notification.id, target: notification.target, handle: "alice", runtimeSlot: "review" },
+        data: { id: notification.id, target: notification.target, handle: "alice", runtimeSlot: "review", bannerKind: "matrix-shell-banner", bannerScope: expect.any(String) },
       });
       expect(screen.queryByText(notification.title)).toBeNull();
-      act(() => socket.receive({ type: "resolve", ids: [notification.id] }));
+      await act(async () => {
+        if (interruption === "socket loss") socket.dispatchEvent(new CloseEvent("close", { code: 1006 }));
+        else {
+          window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+          window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        }
+      });
+      expect(socket.close).toHaveBeenCalledOnce();
+      expect(close).not.toHaveBeenCalled();
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(2), { timeout: 2_500 });
+      const replacement = BrowserSocket.instances[1]!;
+      act(() => {
+        replacement.dispatchEvent(new Event("open"));
+        replacement.receive({ type: "ready" });
+        replacement.receive({ type: "resolve", ids: [notification.id] });
+      });
       await waitFor(() => expect(close).toHaveBeenCalledOnce());
       expect(getNotifications).toHaveBeenCalledWith({ tag: notification.id });
+
+      const next = { ...notification, id: "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f" };
+      act(() => replacement.receive({ type: "show", notification: next }));
+      await waitFor(() => expect(showNotification).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(replacement.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "ack", id: next.id, outcome: "displayed" }),
+      ));
+      const late = { ...notification, id: "6f4f2e93-af30-4c08-9b1d-3e58dc5a413f" };
+      let completeShow!: () => void;
+      showNotification.mockImplementationOnce(() => new Promise(resolve => { completeShow = resolve; }));
+      act(() => replacement.receive({ type: "show", notification: late }));
+      await waitFor(() => expect(showNotification).toHaveBeenCalledTimes(3));
+      clerk.useAuth.mockImplementation(() => ({ userId: null, sessionId: null }));
+      shell.rerender(<ShellHome />);
+      await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+      expect(getNotifications).toHaveBeenCalledWith({ tag: next.id });
+      await act(async () => completeShow());
+      await waitFor(() => expect(close).toHaveBeenCalledTimes(3));
+      expect(getNotifications).toHaveBeenCalledWith({ tag: late.id });
+      expect(replacement.send).not.toHaveBeenCalledWith(
+        JSON.stringify({ type: "ack", id: late.id, outcome: "displayed" }),
+      );
+    } finally {
+      if (previous) Object.defineProperty(navigator, "serviceWorker", previous);
+      else Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+
+  it("uses the same authority binding after a full reload and retires it at an owner switch", async () => {
+    const binding = "scope_previous_page_123";
+    const authority = JSON.stringify([`user_1\0sess_1\0${location.origin}/vm/alice/~runtime/review`, "alice", "review"]);
+    sessionStorage.setItem("matrix:notifications-os-scope", JSON.stringify({ authority, binding }));
+    const first = "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const next = "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const closed = { resolved: vi.fn(), signOut: vi.fn(), otherScope: vi.fn() };
+    const scopeData = { bannerKind: "matrix-shell-banner", bannerScope: binding };
+    const activeNotices = [
+      { tag: first, data: scopeData, close: closed.resolved },
+      { tag: next, data: scopeData, close: closed.signOut },
+      { tag: first, data: { ...scopeData, bannerScope: "other_owner_scope" }, close: closed.otherScope },
+    ];
+    const previous = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
+      getRegistration: async () => ({
+        getNotifications: async (filter?: GetNotificationOptions) => activeNotices.filter(notice => !filter?.tag || filter.tag === notice.tag),
+      }),
+    } });
+    try {
+      const shell = render(<ShellHome />);
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      act(() => {
+        const socket = BrowserSocket.instances[0]!;
+        socket.dispatchEvent(new Event("open"));
+        socket.receive({ type: "ready" });
+        socket.receive({ type: "resolve", ids: [first] });
+      });
+      await waitFor(() => expect(closed.resolved).toHaveBeenCalledOnce());
+      expect(closed.signOut).not.toHaveBeenCalled();
+      expect(closed.otherScope).not.toHaveBeenCalled();
+      clerk.useAuth.mockImplementation(() => ({ userId: "user_2", sessionId: "sess_2" }));
+      shell.rerender(<ShellHome />);
+      await waitFor(() => expect(closed.signOut).toHaveBeenCalled());
+      expect(closed.otherScope).not.toHaveBeenCalled();
     } finally {
       if (previous) Object.defineProperty(navigator, "serviceWorker", previous);
       else Reflect.deleteProperty(navigator, "serviceWorker");
