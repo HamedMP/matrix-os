@@ -579,6 +579,11 @@ describe('review fixes (Greptile, layer 4, round 4)', () => {
     await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
     const action = await db.executor.selectFrom('billing_runtime_actions').select(['status', 'cancel_requested_at']).where('id', '=', 'bra-1').executeTakeFirstOrThrow();
     expect(action.cancel_requested_at).not.toBeNull();
+    // If the power-off lands anyway, a resume is already queued to run after it settles.
+    const resume = await db.executor.selectFrom('billing_runtime_actions').select(['action', 'status', 'execute_after'])
+      .where('machine_id', '=', 'mach-run').where('action', '=', 'resume').executeTakeFirstOrThrow();
+    expect(resume).toMatchObject({ status: 'queued' });
+    expect(Date.parse(resume.execute_after)).toBeGreaterThan(NOW.getTime());
   });
 
   it('suspends a lapsed owner when the comp expires, but not one whose comp was extended', async () => {
