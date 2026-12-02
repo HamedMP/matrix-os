@@ -148,6 +148,7 @@ export function createMobileAppCapabilityBroker(options: {
       endDocument();
       reported = false;
       const currentDocument = documentId = frame.documentId;
+      if (!options.appOs) return;
       appOsKey = issueAppOsKey((key) => {
         options.reply(`window.__matrixAppOsKey&&window.__matrixAppOsKey(${scriptJson({ launchId: options.launchId, documentId: currentDocument, key })});true;`);
       });
