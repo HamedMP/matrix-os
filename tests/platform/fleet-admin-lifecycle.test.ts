@@ -40,7 +40,45 @@ function metal(overrides: Partial<OnDemandRuntimeSubstrate> = {}): OnDemandRunti
   } as OnDemandRuntimeSubstrate;
 }
 
+async function freeOwner() {
+  await db.executor.insertInto('billing_entitlements').values({
+    clerk_user_id: 'user_a1', source: 'free', plan_slug: 'free', status: 'active', max_runtime_slots: 1, included_runtime_slots: 1,
+    addon_runtime_slots: 0, default_server_type: '', allowed_server_types: '[]', effective_from: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-01T00:00:00.000Z',
+  } as never).execute();
+}
+
 describe('fleet lifecycle', () => {
+  beforeEach(async () => { await freeOwner(); });
+
+  it('refuses to sleep a runtime whose owner is no longer on the free plan', async () => {
+    await db.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'o1', clerk_user_id: 'user_a1', plan_slug: 'builder', status: 'active', max_runtime_slots: 1, included_runtime_slots: 1,
+      addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]', reason: 'paid', created_by: 'x',
+      expires_at: null, revoked_at: null, created_at: '2026-12-01T00:00:00.000Z',
+    } as never).execute();
+    const stop = vi.fn(async () => ({ state: 'stopping' as const }));
+    const lifecycle = createFleetLifecycle({ db, substrates: createSubstrateRegistry([metal({ stop })]), confirmPollMs: 1 });
+    await expect(lifecycle.sleep('mach-1')).rejects.toMatchObject({ code: 'conflict' });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('resumes instead of recording sleep when the owner becomes paid mid-suspend', async () => {
+    const ensureRunning = vi.fn(async () => ({ state: 'running' as const }));
+    const lifecycle = createFleetLifecycle({
+      db, confirmPollMs: 1,
+      substrates: createSubstrateRegistry([metal({
+        ensureRunning,
+        isSuspended: async () => {
+          await db.executor.updateTable('billing_entitlements').set({ source: 'stripe' }).where('clerk_user_id', '=', 'user_a1').execute();
+          return true;
+        },
+      })]),
+    });
+    await expect(lifecycle.sleep('mach-1')).rejects.toMatchObject({ code: 'conflict' });
+    expect(ensureRunning).toHaveBeenCalledOnce();
+    expect((await db.executor.selectFrom('user_machines').select('status').where('machine_id', '=', 'mach-1').executeTakeFirstOrThrow()).status).toBe('running');
+  });
+
   it('records a confirmed sleep with a compare-and-set on the suspended generation', async () => {
     const stop = vi.fn(async () => ({ state: 'stopping' as const }));
     const lifecycle = createFleetLifecycle({ db, substrates: createSubstrateRegistry([metal({ stop })]), confirmPollMs: 1 });

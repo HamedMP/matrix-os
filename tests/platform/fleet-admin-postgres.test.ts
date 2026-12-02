@@ -37,3 +37,34 @@ describe.skipIf(!freeTierPostgresUrl)('fleet admin bootstrap across real connect
     expect(outcomes.filter((o) => o === 'created')).toHaveLength(1);
   });
 });
+
+describe.skipIf(!freeTierPostgresUrl)('fleet admin build approval across real connections', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_admin_builds', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('serializes concurrent approvals for one app and leaves exactly one live build', async () => {
+    const { createFleetActionService } = await import('../../packages/platform/src/fleet-admin/actions.js');
+    const pools = scoped.pools as PlatformDB[];
+    await bootstrapFleetOwner(pools[0]!, { clerkUserId: 'user_owner1', now: new Date() });
+    const actor = {
+      actorId: 'user_owner1', provenance: 'clerk-browser' as const, factorAgeMinutes: 1, role: 'owner' as const,
+      permissions: [], appContext: { kind: 'platform_page' as const }, features: { panel: true, money: false },
+    };
+    const services = pools.map((db) => createFleetActionService({
+      db, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1, log: () => {},
+    }));
+    const prepared = await Promise.all(['b', 'c', 'd', 'e'].map((x, i) => services[i % 2]!.prepare(actor, {
+      action: { type: 'app.approve_build', ownerClerkUserId: 'user_owner1', appId: 'matrix-fleet-admin', buildId: x.repeat(64) },
+      reasonCode: 'other', reason: 'release',
+    })));
+    const results = await Promise.allSettled(prepared.map((p, i) => services[i % 2]!.execute(actor, p.actionId, {
+      idempotencyKey: `8888888${i}-8888-4888-8888-888888888888`,
+    })));
+    // No internal failure: each approval either wins in turn or reports a stable code.
+    for (const r of results) if (r.status === 'rejected') expect((r.reason as { code?: string }).code).not.toBe('internal');
+    const live = await pools[0]!.executor.selectFrom('fleet_admin_app_builds').select('build_id')
+      .where('owner_clerk_user_id', '=', 'user_owner1').where('app_id', '=', 'matrix-fleet-admin').where('revoked_at', 'is', null).execute();
+    expect(live).toHaveLength(1);
+  });
+});
