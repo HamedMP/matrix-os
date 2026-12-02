@@ -38,6 +38,8 @@ export type MoveResult = "moved" | "failed" | "agent_working";
 export type UpdateResult = { task: ProjectTask; conflict?: undefined } | { task?: undefined; conflict: ProjectTask } | { task?: undefined; conflict?: undefined };
 
 const NO_MEMBERS: readonly BoardMember[] = [];
+/** Tasks that may have a move in flight at once; a move for another task past this is refused, queued ones still run. */
+export const MAX_QUEUED_MOVE_TASKS = 100;
 
 /** Shown text is always one of these or a client `ProjectBoardRequestError` message, never a raw error. */
 function safeMessage(error: unknown, fallback: string): string {
@@ -120,10 +122,14 @@ export function useProjectBoard(client: ProjectBoardClient, options: { includeAr
   const columns = useMemo(() => groupTasksByStatus(tasks), [tasks]);
 
   const moveTask = useCallback(async (taskId: string, status: TaskStatus, targetIndex: number, column?: readonly ProjectTask[], options: { force?: boolean } = {}): Promise<MoveResult> => {
+    const queue = moveQueue.current;
+    if (!queue.has(taskId) && queue.size >= MAX_QUEUED_MOVE_TASKS) {
+      setNotice("Too many moves are still saving. Try again in a moment.");
+      return "failed";
+    }
     const plan = planMove(column ?? columns[status], taskId, targetIndex);
     setPending((current) => ({ ...current, [taskId]: { status, rank: plan.rank } }));
     // One move per task on the wire at a time: the next starts once the previous settles, so replies cannot cross.
-    const queue = moveQueue.current;
     const previous = queue.get(taskId);
     const seq = (moveSeq.current += 1);
     const send = () => client.moveTask(taskId, {
