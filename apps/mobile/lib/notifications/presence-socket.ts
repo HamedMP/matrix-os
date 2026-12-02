@@ -89,11 +89,11 @@ export class NotificationPresenceSocket {
     this.viewingTerminal = session;
   }
 
-  acknowledgeDisplayed(id: string): void {
+  acknowledgeBanner(id: string, outcome: "displayed" | "unavailable"): void {
     const connection = this.connection;
     if (!connection?.ready || connection.pendingDisplay !== id) return;
     connection.pendingDisplay = undefined;
-    this.send(connection, { type: "ack", id, outcome: "displayed" });
+    this.send(connection, { type: "ack", id, outcome });
   }
 
   clicked(id: string): void {

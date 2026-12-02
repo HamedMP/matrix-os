@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Platform, Pressable, Text, View } from "react-native";
 import { nativeApplicationVersion } from "expo-application";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,8 +28,9 @@ type OpenBanner = (
 type VisibleBanner = { notification: NotificationView; destination: NativeNotificationDestination };
 type VisibleTerminal = { ownerId: string; gatewayUrl: string; session: string };
 
-export function NativeNotificationPresence({ open, visibleTerminal }: {
+export function NativeNotificationPresence({ open, visibleTerminal, chatGatewayUrl }: {
   open: OpenBanner;
+  chatGatewayUrl: string | null;
   visibleTerminal?: VisibleTerminal | null;
 }) {
   const { client, url, nativeOwnerId, key } = useNotificationComputer();
@@ -37,33 +38,50 @@ export function NativeNotificationPresence({ open, visibleTerminal }: {
   const terminal = visibleTerminal?.ownerId === nativeOwnerId && visibleTerminal.gatewayUrl === url
     ? visibleTerminal.session : null;
   return <ForegroundNotificationPresence
-    key={key} client={client} gatewayUrl={url} ownerId={nativeOwnerId} open={open} visibleTerminal={terminal}
+    key={key} client={client} gatewayUrl={url} ownerId={nativeOwnerId} open={open}
+    visibleTerminal={terminal} canOpenChats={chatGatewayUrl === url}
   />;
 }
 
-function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, visibleTerminal }: {
+function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, visibleTerminal, canOpenChats }: {
   client: GatewayClient;
   gatewayUrl: string;
   ownerId: string;
   open: OpenBanner;
   visibleTerminal: string | null;
+  canOpenChats: boolean;
 }) {
   const view = useVisibleNotificationChat();
   const socketRef = useRef<NotificationPresenceSocket | null>(null);
   const viewRef = useRef<typeof view>(null);
   const terminalRef = useRef<string | null>(null);
+  const canOpenChatsRef = useRef(canOpenChats);
   const bannerRef = useRef<VisibleBanner | null>(null);
   const opening = useRef(0);
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [banner, setBanner] = useState<VisibleBanner | null>(null);
 
+  const dismiss = useCallback((id: string) => {
+    if (bannerRef.current?.notification.id !== id) return;
+    clearTimeout(expiry.current);
+    bannerRef.current = null;
+    setBanner(null);
+  }, []);
+
   useLayoutEffect(() => {
-    const currentView = view?.ownerId === ownerId && view.gatewayUrl === gatewayUrl ? view : null;
+    const currentView = canOpenChats && view?.ownerId === ownerId && view.gatewayUrl === gatewayUrl ? view : null;
     viewRef.current = currentView;
     terminalRef.current = visibleTerminal;
-    socketRef.current?.setViewing(currentView);
-    socketRef.current?.setViewingTerminal(visibleTerminal);
-  }, [gatewayUrl, ownerId, view, visibleTerminal]);
+    canOpenChatsRef.current = canOpenChats;
+    const socket = socketRef.current;
+    socket?.setViewing(currentView);
+    socket?.setViewingTerminal(visibleTerminal);
+    const current = bannerRef.current;
+    if (!canOpenChats && current?.destination.type === "chat") {
+      socket?.acknowledgeBanner(current.notification.id, "unavailable");
+      dismiss(current.notification.id);
+    }
+  }, [canOpenChats, dismiss, gatewayUrl, ownerId, view, visibleTerminal]);
 
   useLayoutEffect(() => {
     let disposed = false;
@@ -83,6 +101,9 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, vis
     const canUseNative = () => isCurrent() && active;
     const display = (notification: NotificationView, destination: NativeNotificationDestination) => {
       if (!canUseNative() || bannerRef.current) return false;
+      // Chat reads from the account's active computer even when this socket
+      // is pinned to a different explicitly selected computer.
+      if (destination.type === "chat" && !canOpenChatsRef.current) return false;
       const untilExpiry = notification.expiresAt ? Date.parse(notification.expiresAt) - Date.now() : BANNER_DURATION_MS;
       if (untilExpiry <= 0) return false;
       const banner = { notification, destination };
@@ -148,13 +169,6 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, vis
     };
   }, [client, gatewayUrl, ownerId]);
 
-  function dismiss(id: string): void {
-    if (bannerRef.current?.notification.id !== id) return;
-    clearTimeout(expiry.current);
-    bannerRef.current = null;
-    setBanner(null);
-  }
-
   async function press({ notification, destination }: VisibleBanner): Promise<void> {
     if (bannerRef.current?.notification.id !== notification.id || AppState.currentState !== "active"
         || isNotificationSignOutInProgress(ownerId)) return;
@@ -177,7 +191,7 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, vis
     notification={banner.notification}
     onShown={() => {
       if (bannerRef.current !== banner) return;
-      socketRef.current?.acknowledgeDisplayed(banner.notification.id);
+      socketRef.current?.acknowledgeBanner(banner.notification.id, "displayed");
       AccessibilityInfo.announceForAccessibility([banner.notification.title, banner.notification.body].filter(Boolean).join(". "));
     }}
     onOpen={() => { void press(banner); }}
