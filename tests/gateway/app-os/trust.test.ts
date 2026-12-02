@@ -1,6 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { rename } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveEligibleApp } from "../../../packages/gateway/src/app-os/trust";
 import { createHome, installApp, removeHome } from "./helpers";
+
+// Runs a step right before or after one real manifest read, where another process could act.
+const around = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null, after: null as (() => Promise<void>) | null }));
+vi.mock("../../../packages/gateway/src/bounded-json-file", async (original) => {
+  const real = await original<typeof import("../../../packages/gateway/src/bounded-json-file")>();
+  return { ...real, readBoundedJsonFileWithIdentity: async (path: string, maxBytes: number) => {
+    const { before, after } = around;
+    around.before = around.after = null;
+    await before?.();
+    const document = await real.readBoundedJsonFileWithIdentity(path, maxBytes);
+    await after?.();
+    return document;
+  } };
+});
 
 let home: string;
 beforeEach(async () => { home = await createHome(); });
@@ -45,5 +61,17 @@ describe("resolveEligibleApp", () => {
     await installApp(home, "term");
     await installApp(home, "term", { dir: "copy" });
     expect(await resolveEligibleApp(home, "term")).toBeNull();
+  });
+
+  it.each(["before", "after"] as const)("refuses an app whose directory is replaced right %s its manifest is read", async (moment) => {
+    const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
+    const next = await installApp(home, "term", { dir: "../next", permissions: ["terminal.list"] });
+    const original = await resolveEligibleApp(home, "term");
+    around[moment] = async () => { await rename(dir, join(home, "old")); await rename(next, dir); };
+    // Never one app's manifest with the other's binding.
+    expect(await resolveEligibleApp(home, "term")).toBeNull();
+    const replacement = await resolveEligibleApp(home, "term");
+    expect(replacement).toMatchObject({ declared: ["terminal.list"] });
+    expect(replacement?.binding).not.toBe(original?.binding);
   });
 });

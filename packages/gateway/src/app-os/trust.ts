@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import { AppOsScopeSchema, type AppOsScope } from "@matrix-os/contracts/app-os";
@@ -13,7 +15,28 @@ function hasImportedProvenance(value: unknown): boolean {
     && (Object.hasOwn(value, "installed_from") || Object.hasOwn(value, "forked_from"));
 }
 
-export interface ResolvedApp { manifest: AppManifest; relativePath: string; appDir: string; imported: boolean }
+export interface ResolvedApp {
+  manifest: AppManifest;
+  relativePath: string;
+  appDir: string;
+  imported: boolean;
+  /** Names the directory this manifest was read from; null when it changed during the read. */
+  binding: string | null;
+}
+
+/** Null when nothing, or something other than a directory, is there. */
+async function directoryBinding(appDir: string): Promise<string | null> {
+  let info: BigIntStats;
+  try { info = await lstat(appDir, { bigint: true }); }
+  catch (error: unknown) {
+    if (error instanceof Error && ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
+  if (!info.isDirectory()) return null;
+  // Without a creation time, an inode number alone could be reused. Asking
+  // again after a change is acceptable; inheriting a grant is not.
+  return `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
+}
 
 /** The single installed app the identity names, re-read from its manifest; null when absent or ambiguous. */
 export async function resolveInstalledApp(homePath: string, app: string): Promise<ResolvedApp | null> {
@@ -24,6 +47,7 @@ export async function resolveInstalledApp(homePath: string, app: string): Promis
     // The index is bounded and briefly cached for discovery. Authorization
     // always re-reads the exact manifest so a trust downgrade takes effect
     // before a provider action, even while the discovery cache is warm.
+    const binding = await directoryBinding(candidate.appDir);
     const document = await readBoundedJsonFileWithIdentity(candidate.manifestPath, MAX_APP_MANIFEST_BYTES);
     if (!document) continue;
     const parsed = AppManifestSchema.safeParse(document.value);
@@ -33,6 +57,7 @@ export async function resolveInstalledApp(homePath: string, app: string): Promis
       relativePath: candidate.relativePath,
       appDir: candidate.appDir,
       imported: hasImportedProvenance(document.value),
+      binding: await directoryBinding(candidate.appDir) === binding ? binding : null,
     });
   }
   return matches.length === 1 ? matches[0]! : null;
@@ -54,21 +79,16 @@ export interface AppOsApp {
   binding: string;
 }
 
-async function directoryBinding(appDir: string): Promise<string | null> {
-  const info = await lstat(appDir, { bigint: true });
-  if (!info.isDirectory()) return null;
-  // Without a creation time, an inode number alone could be reused. Asking
-  // again after a change is acceptable; inheriting a grant is not.
-  return `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
+/** The opaque name of this installation that an approval request carries and the approval returns. */
+export function appInstallation(app: Pick<AppOsApp, "identity" | "binding">): string {
+  return createHash("sha256").update(`${app.identity}\0${app.binding}`).digest("hex");
 }
 
 /** An installed app as the App OS API sees it, whether or not it may use the API. */
 export async function describeInstalledApp(homePath: string, app: string): Promise<{ app: AppOsApp; eligible: boolean } | null> {
   const resolved = await resolveInstalledApp(homePath, app);
-  if (!resolved) return null;
-  const binding = await directoryBinding(resolved.appDir);
-  if (!binding) return null;
-  const { manifest, relativePath } = resolved;
+  if (!resolved?.binding) return null;
+  const { manifest, relativePath, binding } = resolved;
   return {
     app: {
       identity: AppIdentitySchema.safeParse(relativePath).success ? relativePath : manifest.slug,
