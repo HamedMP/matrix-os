@@ -7,7 +7,7 @@ import { createOwnedMachineRoutes } from './machine-routes.js';
 import { createOwnedOwnerRoutes } from './owner-routes.js';
 import type { OwnedRevocationHook } from './repository.js';
 import { createOwnedEnrollmentSwitch } from './switches.js';
-import { startOwnedTunnelWorker, type OwnedTunnelWorker } from './tunnel-worker.js';
+import { runOwnedTunnelWorkPass, startOwnedTunnelWorker, type OwnedTunnelWorker } from './tunnel-worker.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 export interface OwnedMachinesRuntime {
@@ -43,7 +43,13 @@ export function createOwnedMachinesRuntime(deps: {
   const cloudflare = config ? createOwnedCloudflareClient(config.cloudflare) : null;
   const routes = new Hono();
   const enrollmentOpen = createOwnedEnrollmentSwitch(deps.featureFlags);
+  const tunnelWork = config && cloudflare ? {
+    db: deps.db, cloudflare, hostSuffix: config.hostSuffix, hostPrefix: config.hostPrefix, ingressService: config.ingressService,
+    log: (message: string, err?: unknown) => deps.log(message, err),
+  } : null;
   routes.route('/', createOwnedMachineRoutes({
+    runTunnelWork: tunnelWork && !deps.backgroundWorkersEnabled
+      ? () => runOwnedTunnelWorkPass({ ...tunnelWork, maxItems: 1 }) : undefined,
     db: deps.db, config, cloudflare, edgeSecret: deps.env.EDGE_ROUTER_SECRET, enrollmentOpen,
     revocationHooks: deps.revocationHooks, log: deps.log,
   }));
@@ -53,12 +59,7 @@ export function createOwnedMachinesRuntime(deps: {
     resolveHandle: deps.resolveHandle, revocationHooks: deps.revocationHooks, log: deps.log,
   }));
   let worker: OwnedTunnelWorker | undefined;
-  if (config && cloudflare && deps.backgroundWorkersEnabled) {
-    worker = startOwnedTunnelWorker({
-      db: deps.db, cloudflare, hostSuffix: config.hostSuffix, hostPrefix: config.hostPrefix, ingressService: config.ingressService,
-      log: (message, err) => deps.log(message, err),
-    });
-  }
+  if (tunnelWork && deps.backgroundWorkersEnabled) worker = startOwnedTunnelWorker(tunnelWork);
   return {
     routes,
     config,

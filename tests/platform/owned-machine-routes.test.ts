@@ -66,10 +66,11 @@ function buildApp(
   cloudflare: OwnedCloudflareClient,
   config: OwnedMachinesConfig | null = CONFIG,
   enrollmentOpen?: (distinctId: string) => Promise<boolean>,
+  runTunnelWork?: () => Promise<unknown>,
 ) {
   const app = new Hono();
   const log = () => undefined;
-  app.route('/', createOwnedMachineRoutes({ db, config, cloudflare, log, now, enrollmentOpen }));
+  app.route('/', createOwnedMachineRoutes({ db, config, cloudflare, log, now, enrollmentOpen, runTunnelWork }));
   app.route('/', createOwnedOwnerRoutes({
     db, config, platformJwtSecret: 'jwt', publishableKey: null, log, now, enrollmentOpen,
     resolveHandle: async () => 'alice',
@@ -242,6 +243,32 @@ describe('owned machine enrollment and machine routes', () => {
     tick();
     const poll = await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json() as { status: string };
     expect(poll.status).toBe('ready');
+  });
+
+  it('provisions the tunnel from the waiting computer\'s polls when the process runs no worker', async () => {
+    const cf = fakeCloudflare();
+    const runTunnelWork = () => runOwnedTunnelWorkPass({
+      db, cloudflare: cf.client, hostSuffix: CONFIG.hostSuffix, ingressService: CONFIG.ingressService, now, maxItems: 1,
+    });
+    const app = buildApp(db, cf.client, CONFIG, undefined, runTunnelWork);
+    const { deviceCode } = await enrollAndApprove(app);
+    expect(cf.tunnels.size).toBe(0);
+    expect(await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json()).toEqual({ status: 'pending' });
+    expect(cf.tunnels.size).toBe(1);
+    tick();
+    expect(await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json()).toMatchObject({ status: 'ready' });
+    expect(cf.tunnels.size).toBe(1);
+  });
+
+  it('keeps polls pending when tunnel work fails, and does none before approval', async () => {
+    let runs = 0;
+    const app = buildApp(db, fakeCloudflare().client, CONFIG, undefined, async () => { runs += 1; throw new Error('provider down'); });
+    const start = await (await app.request('/api/machines/enroll/start', json(REPORT))).json() as { deviceCode: string };
+    expect(await (await app.request('/api/machines/enroll/poll', json({ deviceCode: start.deviceCode }))).json()).toEqual({ status: 'pending' });
+    expect(runs).toBe(0);
+    const { deviceCode } = await enrollAndApprove(app);
+    expect(await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json()).toEqual({ status: 'pending' });
+    expect(runs).toBe(1);
   });
 
   it('answers 503, not 404, when the feature is misconfigured', async () => {
