@@ -10,7 +10,7 @@ describe("terminal.tab.attach", () => {
     const peer = await h.connect();
     await peer.opened("t", { ...ATTACH, fromSeq: 12 });
     expect(h.attachments[0]!.input).toMatchObject({ mode: "soft", fromSeq: 12, viewerId: expect.stringMatching(/^app:/) });
-    expect(peer.received.t).toEqual([{ type: "attached", canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0, ownership: "writer" }]);
+    expect(peer.received.t).toEqual([{ type: "attached", canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0, ownership: "observer" }]);
     peer.type("t", "ls\r");
     peer.send({ type: "data", id: "t", frame: { type: "resize", size: { cols: 90, rows: 30 } } });
     await vi.waitFor(() => expect(h.attachments[0]!.sent).toEqual([
