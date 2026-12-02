@@ -3,8 +3,12 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_FILES_BRIDGE_PATH } from "../../../packages/contracts/src/app-files";
+import type { AppOsScope } from "../../../packages/contracts/src/app-os";
+import { appsWriteAllowed } from "../../../packages/gateway/src/app-os/authorize";
+import { appInstallation } from "../../../packages/gateway/src/app-os/trust";
 import { registerAppOs } from "../../../packages/gateway/src/server/app-os-routes";
 import { registerBridgeFileRoutes } from "../../../packages/gateway/src/server/bridge-file-routes";
+import { bindingOf, installationOf } from "../app-os/helpers";
 import { createHarness, errorCode, installApp, type AppFileHarness } from "./helpers";
 
 // Fault detected: an app that may edit the owner's documents changes the code of another app, which runs with that app's approvals.
@@ -32,7 +36,11 @@ afterEach(async () => { vi.unstubAllEnvs(); await harness.cleanup(); });
 const send = (method: string, path: string, body?: unknown) => app.request(path, {
   method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
-const files = (input: unknown, name = "editor") => send("POST", APP_FILES_BRIDGE_PATH, { app: name, input });
+/** Sends exactly what it is given. Without an installation it is a host from before the field. */
+const sendFiles = (input: unknown, name: string, installation?: string) =>
+  send("POST", APP_FILES_BRIDGE_PATH, { app: name, input, ...(installation === undefined ? {} : { installation }) });
+/** As a window of the app that is installed now. */
+const files = async (input: unknown, name = "editor") => sendFiles(input, name, await installationOf(harness.home, name));
 const write = (path: string, extra: object = {}) => files({ kind: "files.write", path, contentBase64: text("new"), ifVersion: null, ...extra });
 async function outcome(response: Promise<Response>): Promise<string> {
   const settled = await response;
@@ -119,6 +127,70 @@ describe("app file writes under apps/", () => {
   it("is refused by a file route that has no approval check", async () => {
     expect(await outcome(harness.post({ kind: "files.mkdir", path: "apps/fresh" }, "editor"))).toBe("403 forbidden");
     expect(await outcome(harness.post({ kind: "files.mkdir", path: "docs" }, "editor"))).toBe("ok");
+  });
+});
+
+describe("the installation of an app file request", () => {
+  // Fault detected: a window of a replaced app changes files with its successor's approval.
+  const mutations = (dir: string) => [
+    { kind: "files.write", path: `${dir}/new.html`, contentBase64: text("new"), ifVersion: null },
+    { kind: "files.mkdir", path: `${dir}/fresh` },
+  ];
+  const outcomes = (dir: string, installation?: string) =>
+    Promise.all(mutations(dir).map((input) => outcome(sendFiles(input, "editor", installation))));
+  const refused = ["403 forbidden", "403 forbidden"];
+  const missing = async (dir: string) => {
+    for (const name of ["new.html", "fresh"]) {
+      await expect(lstat(join(harness.home, dir, name))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  };
+
+  it("is needed under apps/ even with the approval, and is the editor's own", async () => {
+    await approve();
+    expect(await outcomes("apps/victim")).toEqual(refused);
+    expect(await outcomes("apps/victim", await installationOf(harness.home, "victim"))).toEqual(refused);
+    await missing("apps/victim");
+    expect(await outcomes("apps/victim", await installationOf(harness.home, "editor"))).toEqual(["ok", "ok"]);
+  });
+
+  it("stops every change from a replaced app's window, but not reads", async () => {
+    const old = await installationOf(harness.home, "editor");
+    await mkdir(join(harness.home, "docs"));
+    expect(await outcomes("docs", old)).toEqual(["ok", "ok"]);
+    await rename(join(harness.home, "apps/editor"), join(harness.home, "old-editor"));
+    await installApp(harness.home, { slug: "editor", permissions: ["files", "apps.write"] });
+    await approve();
+    for (const dir of ["apps/victim", "other"]) {
+      await mkdir(join(harness.home, dir), { recursive: true });
+      expect(await outcomes(dir, old)).toEqual(refused);
+      await missing(dir);
+    }
+    expect(await outcome(sendFiles({ kind: "files.read", path: "docs/new.html" }, "editor", old))).toBe("ok");
+    expect(await outcomes("apps/victim", await installationOf(harness.home, "editor"))).toEqual(["ok", "ok"]);
+  });
+
+  it("may be missing outside apps/ and from reads", async () => {
+    expect(await outcome(sendFiles({ kind: "files.read", path: "apps/victim/matrix.json" }, "editor"))).toBe("ok");
+    await mkdir(join(harness.home, "docs"));
+    expect(await outcomes("docs")).toEqual(["ok", "ok"]);
+  });
+
+  it("is compared with the app whose approval is read, even if the app is replaced in between", async () => {
+    const editor = join(harness.home, "apps/editor");
+    await installApp(harness.home, { slug: "next", permissions: ["files", "apps.write"] });
+    const next = { identity: "editor", binding: await bindingOf(harness.home, "next") };
+    const asked: string[] = [];
+    const grants = { scopes: async (app: { binding: string }): Promise<AppOsScope[]> => {
+      asked.push(app.binding);
+      await rename(editor, join(harness.home, `old-${asked.length}`));
+      await rename(join(harness.home, "apps/next"), editor);
+      return ["apps.write"];
+    } };
+    const allowed = (installation: string) => appsWriteAllowed({ homePath: harness.home, grants }, "editor", installation);
+    const before = await bindingOf(harness.home, "editor");
+    expect(await allowed(appInstallation(next))).toBe(false);
+    expect(await allowed(appInstallation({ identity: "editor", binding: before }))).toBe(true);
+    expect(asked).toEqual([before]);
   });
 });
 

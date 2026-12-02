@@ -26,8 +26,8 @@ export interface AppOsHandle {
   authorize(app: string, operation: string, input: unknown, installation: string): Promise<AppOsAuthorization | AppOsFailure>;
   grants: AppOsGrantStore;
   resolveOwner: AppOsOwnerResolver;
-  /** For the app file route: whether the app may change files under `apps/`. */
-  appsWriteAllowed(app: string): Promise<boolean>;
+  /** For the app file route: whether a window of this installation may change files under `apps/`. */
+  appsWriteAllowed(app: string, installation: string | undefined): Promise<boolean>;
   /** Refuses new calls and settles pending approval writes. Call it before the terminal runtime closes. */
   close(): Promise<void>;
 }
@@ -55,7 +55,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
 
   return {
     authorize, grants, resolveOwner,
-    appsWriteAllowed: appName => appsWriteAllowed(checks, appName),
+    appsWriteAllowed: (appName, installation) => appsWriteAllowed(checks, appName, installation),
     async close() {
       closed = true;
       await grants.close();

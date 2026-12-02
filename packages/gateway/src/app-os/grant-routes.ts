@@ -4,13 +4,12 @@ import {
   APP_OS_SCOPES, AppOsGrantRequestSchema, AppOsScopeSchema, appOsFailure, appOsScopeSatisfied,
   type AppOsCallReply, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
-import { timingSafeStringEquals } from "../security/timing-safe.js";
 import type { AppFileAdmission } from "../app-files/admission.js";
 import { APP_OS_IMPLIED_SCOPES } from "./authorize.js";
 import { GrantRefusedError, GrantsFullError, GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
 import type { AppOsOwnerResolver } from "./owner.js";
 import { appOsBodyLimit, readAppOsBody, requireAppOsOwner } from "./routes.js";
-import { appInstallation, describeInstalledApp } from "./trust.js";
+import { describeInstalledApp, isAppInstallation } from "./trust.js";
 
 const MAX_GRANT_BODY_BYTES = 4 * 1024;
 
@@ -64,7 +63,7 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
     await grants.grant(async () => {
       const installed = await describeInstalledApp(homePath, app);
       if (!installed) throw new GrantRefusedError(appOsFailure("denied"));
-      if (!timingSafeStringEquals(installation, appInstallation(installed.app))) throw new GrantRefusedError(appOsFailure("conflict"));
+      if (!isAppInstallation(installed.app, installation)) throw new GrantRefusedError(appOsFailure("conflict"));
       if (!installed.eligible) throw new GrantRefusedError(appOsFailure("denied"));
       const implied: AppOsScope[] = Object.values(APP_OS_IMPLIED_SCOPES);
       if (!implied.includes(scope) && !appOsScopeSatisfied(installed.app.declared, scope)) {

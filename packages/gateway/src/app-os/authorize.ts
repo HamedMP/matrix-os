@@ -2,9 +2,8 @@ import {
   APP_OS_OPERATIONS, APP_OS_SCOPES, APP_OS_VERSION, appOsFailure, appOsScopeSatisfied, isAppOsOperationName, requiredAppOsScope,
   type AppOsDescription, type AppOsFailure, type AppOsOperationName, type AppOsOperationState, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
-import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
-import { appInstallation, resolveEligibleApp, type AppOsApp } from "./trust.js";
+import { appInstallation, isAppInstallation, resolveEligibleApp, type AppOsApp } from "./trust.js";
 
 export interface AppOsAuthorizeDeps {
   homePath: string;
@@ -45,7 +44,7 @@ export async function authorizeAppOs(
   try {
     const resolved = await resolveEligibleApp(deps.homePath, app);
     if (!resolved) return appOsFailure("denied");
-    if (!timingSafeStringEquals(installation, appInstallation(resolved))) return appOsFailure("conflict");
+    if (!isAppInstallation(resolved, installation)) return appOsFailure("conflict");
     if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
     if (!await approved(deps, resolved, scope)) {
       return appOsFailure("approval_required", scope, appInstallation(resolved));
@@ -60,13 +59,15 @@ export async function authorizeAppOs(
 }
 
 /**
- * Whether the owner approved `apps.write` for an app that declares it. The app
- * file route asks this in addition to its own `files` check. Throws
+ * Whether the owner approved `apps.write` for an app that declares it, and the
+ * request comes from a window of that same installation. The app file route
+ * asks this in addition to its own `files` check. Throws
  * `GrantsUnavailableError` when the approvals cannot be read.
  */
-export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string): Promise<boolean> {
+export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string, installation: string | undefined): Promise<boolean> {
   const resolved = await resolveEligibleApp(deps.homePath, app);
-  return resolved !== null && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
+  return resolved !== null && isAppInstallation(resolved, installation)
+    && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
 }
 
 /** Every operation's state for one app, and the installation of an eligible one. `served` says whether this gateway can run an operation at all. */

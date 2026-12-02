@@ -7,6 +7,7 @@ import { AppOsScopeSchema, appOsDisplayName, type AppOsScope } from "@matrix-os/
 import { APP_INDEX_SKIP_DIRS, listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { timingSafeStringEquals } from "../security/timing-safe.js";
 
 function hasImportedProvenance(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -96,6 +97,11 @@ export interface AppOsApp {
 /** The opaque name of this installation that an approval request carries and the approval returns. */
 export function appInstallation(app: Pick<AppOsApp, "identity" | "binding">): string {
   return createHash("sha256").update(`${app.identity}\0${app.binding}`).digest("hex");
+}
+
+/** Whether a host's `installation` names exactly this resolved app. A missing one never does. */
+export function isAppInstallation(app: Pick<AppOsApp, "identity" | "binding">, installation: string | undefined): boolean {
+  return timingSafeStringEquals(installation, appInstallation(app));
 }
 
 /** An installed app as the App OS API sees it, whether or not it may use the API. */
