@@ -1096,7 +1096,6 @@ export async function createGateway(config: GatewayConfig) {
   const notificationPresence = createNotificationPresenceRuntime({
     db: ownerDatabaseServices?.kyselyInstance ?? null, env: process.env, warn: logBestEffortFailure,
   });
-  notificationPresence.registerRoutes(app, upgradeWebSocket);
   if (ownerDatabaseServices) ownerDatabaseServices.notificationPresence = notificationPresence.registry;
   const configPath = join(homePath, "system/config.json");
   const { channelManager, pushAdapter, closeChannels, ready: channelsReady } = initializeGatewayChannels({
@@ -1216,6 +1215,7 @@ export async function createGateway(config: GatewayConfig) {
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
     },
   });
+  notificationPresence.registerRoutes(app, upgradeWebSocket);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
