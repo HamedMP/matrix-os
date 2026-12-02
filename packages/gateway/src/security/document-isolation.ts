@@ -52,8 +52,12 @@ export function isNativeClientRequest(c: Context): boolean {
     && isInteractiveOwnerPrincipal(c, getOptionalRequestPrincipal(c));
 }
 
+/** Set by browsers only, and never for something a browser shows as a document. */
+const SUBRESOURCE_DESTINATIONS = new Set(["script", "style", "font", "image", "audio", "video", "track", "manifest"]);
+
 /** A 304 would revive a stored document that may predate the sandbox decision. */
 function dropCacheValidators(c: Context): void {
+  if (SUBRESOURCE_DESTINATIONS.has(c.req.header("sec-fetch-dest") ?? "")) return;
   if (c.req.method !== "GET" && c.req.method !== "HEAD") return;
   if (!c.req.header("if-none-match") && !c.req.header("if-modified-since")) return;
   const { url, method, signal } = c.req.raw;
@@ -69,7 +73,7 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
       return c.body(RETIRE_SERVICE_WORKER, 200, {
         // Only this body may answer for a wider scope, because an app's older worker can have one.
         // Sandboxed pages cannot register workers, so this cannot reach the shell's own.
-        ...(new URL(c.req.url).pathname.startsWith("/apps/") ? { "Service-Worker-Allowed": "/" } : {}),
+        ...(/^\/(?:apps|modules)\//.test(new URL(c.req.url).pathname) ? { "Service-Worker-Allowed": "/" } : {}),
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
@@ -81,6 +85,11 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Service-Worker-Allowed", undefined);
+    if (c.res.status === 304) {
+      // It updates the stored headers, whatever was stored under this address.
+      if (!nativeSession) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
+      return;
+    }
     if (isInertContentType(c.res.headers.get("content-type"))) return;
     // The same URL is served with and without the sandbox; never reuse either.
     if (!keepCachePolicy) c.header("Cache-Control", "private, no-store");

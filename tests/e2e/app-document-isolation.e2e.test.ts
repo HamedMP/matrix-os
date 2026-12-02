@@ -55,7 +55,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   });
   cleanups.push(() => manager.shutdownAll());
   const gateway = createAdaptorServer({ fetch: app.fetch });
-  await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => { gateway.once("error", reject).listen(0, "127.0.0.1", resolve); });
   cleanups.push(() => gateway.close());
   const gatewayPort = (gateway.address() as AddressInfo).port;
 
@@ -72,7 +72,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
       headers: { ...req.headers, authorization: `Bearer ${TOKEN}`, "x-real-ip": "127.0.0.1" },
     }, (upstream) => { res.writeHead(upstream.statusCode ?? 502, upstream.headers); upstream.pipe(res); }));
   });
-  await new Promise<void>((resolve) => ingress.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => { ingress.once("error", reject).listen(0, "127.0.0.1", resolve); });
   cleanups.push(() => ingress.close());
   const origin = `http://localhost:${(ingress.address() as AddressInfo).port}`;
 

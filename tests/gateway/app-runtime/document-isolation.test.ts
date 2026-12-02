@@ -21,7 +21,7 @@ const owner = { authorization: `Bearer ${TOKEN}` };
 const JWT_SECRET = "synthetic-jwt-secret-for-isolation-tests";
 let home: string;
 let app: Hono;
-let manager: ProcessManager;
+let manager: ProcessManager | undefined;
 let child: Server;
 let childHeaders: Record<string, unknown>;
 
@@ -82,7 +82,7 @@ beforeEach(async () => {
       "cache-control": "public, max-age=31536000", "content-security-policy": "default-src *",
     }).end("<p>server</p>");
   });
-  await new Promise<void>((resolve) => child.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => { child.once("error", reject).listen(0, "127.0.0.1", resolve); });
   vi.spyOn(ProcessManager.prototype, "ensureRunning").mockResolvedValue({ port: (child.address() as AddressInfo).port } as never);
 
   app = new Hono();
@@ -97,8 +97,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await manager.shutdownAll();
-  await new Promise((resolve) => child.close(resolve));
+  // Setup may have failed before either existed.
+  await manager?.shutdownAll();
+  if (child?.listening) await new Promise((resolve) => child.close(resolve));
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await rm(home, { recursive: true, force: true });
@@ -146,6 +147,23 @@ describe("app documents loaded with owner authority", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(response.headers.get("service-worker-allowed")).toBeNull();
     });
+
+  it("lets the browser revalidate subresources, and never revives them as documents", async () => {
+    const etag = (await get("/apps/notes/assets/app.js", owner)).headers.get("etag")!;
+    for (const dest of ["script", "style", "font", "image"]) {
+      const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, "sec-fetch-dest": dest });
+      expect(response.status, dest).toBe(304);
+      // A 304 updates the stored headers, so even an old stored document gets the sandbox.
+      expectIsolated(response);
+    }
+    for (const dest of ["document", "iframe", "frame", "embed", "object", "empty", undefined]) {
+      const response = await get("/apps/notes/assets/app.js", { ...owner, "if-none-match": etag, ...(dest ? { "sec-fetch-dest": dest } : {}) });
+      expect(response.status, dest).toBe(200);
+    }
+    const server = await get("/apps/server/?type=text/css", { ...owner, cookie: cookie("server"), "if-none-match": "x", "sec-fetch-dest": "style" });
+    expect(server.status).toBe(304);
+    expectIsolated(server);
+  });
 
   it("leaves scripts and styles alone", async () => {
     for (const path of ["app.js", "style.css", "assets/app.js"]) {
@@ -211,6 +229,8 @@ describe("app service workers", () => {
     const response = await get("/files/apps/notes/app.js", { ...owner, "service-worker": "script" });
     expect(await response.text()).toContain("registration.unregister()");
     expect(response.headers.get("service-worker-allowed")).toBeNull();
+    // Server-backed modules could register wider workers before, like apps.
+    expect((await get("/modules/fixture/sw.js", { ...owner, "service-worker": "script" })).headers.get("service-worker-allowed")).toBe("/");
   });
 });
 
