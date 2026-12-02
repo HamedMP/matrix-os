@@ -4,6 +4,7 @@ import type { FleetAction, FleetActionType } from '@matrix-os/contracts/fleet-ad
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
 import { ResizeMachineRequestSchema } from '../customer-vps-schema.js';
+import { enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
 import type { FleetActionRecord } from './action-store.js';
 
 /**
@@ -356,7 +357,11 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
             revoked_at: null,
             created_at: now.toISOString(),
           }).execute();
-          return { resultCode: 'comp_granted', externalRef: id };
+          // Access restored on paper must also restore the computer: queue the
+          // owner's billing-suspended paid runtimes for resume through the
+          // existing billing lifecycle, in the same transaction as the comp.
+          const resumes = await queueCompResumes(trx, a.clerkUserId, entitlement.stripe_subscription_id, now);
+          return { resultCode: resumes > 0 ? 'comp_granted_resume_queued' : 'comp_granted', externalRef: id };
         },
       };
     },
@@ -555,6 +560,32 @@ async function newerBanDecision(db: PlatformDB, clerkUserId: string, record: Fle
     .where('status', 'in', ['executing', 'succeeded']).where('action_id', '!=', record.actionId)
     .where('created_at', '>', record.createdAt).executeTakeFirst();
   return Boolean(newer);
+}
+
+/**
+ * Queues a billing `resume` for each of the owner's suspended paid runtimes.
+ * Free metal runtimes are never touched (they sleep and wake on their own).
+ * Returns how many were queued.
+ */
+async function queueCompResumes(trx: PlatformDB, clerkUserId: string, fallbackSubscriptionId: string | null, now: Date): Promise<number> {
+  const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot', 'substrate'])
+    .where('clerk_user_id', '=', clerkUserId).where('provisioning_class', '=', 'customer')
+    .where('status', 'in', ['suspended', 'suspending']).where('deleted_at', 'is', null)
+    .where('substrate', '!=', 'metal').execute();
+  let queued = 0;
+  for (const machine of machines) {
+    const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+      .where('clerk_user_id', '=', clerkUserId).where('runtime_slot', '=', machine.runtime_slot)
+      .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+    const subscriptionId = subscription?.stripe_subscription_id ?? fallbackSubscriptionId;
+    if (!subscriptionId) continue;
+    const action = await enqueueBillingRuntimeAction(trx, {
+      clerkUserId, runtimeSlot: machine.runtime_slot, stripeSubscriptionId: subscriptionId,
+      action: 'resume', reason: 'billing_recovered', executeAfter: now.toISOString(), createdAt: now.toISOString(),
+    });
+    if (action) queued += 1;
+  }
+  return queued;
 }
 
 const OWNER_CHANGE_LOCK = 623_003;

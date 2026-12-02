@@ -206,6 +206,14 @@ export function createFleetActionService(deps: FleetActionDeps & {
         await deps.db.transaction((trx) => finishAction(trx, claimed, { status: 'failed', resultCode: err.code, now: deps.now() }));
         throw err;
       }
+      // A provider that refused outright (4xx other than 409 and 429, e.g. a
+      // charge already fully refunded) gave a final answer: end the action so
+      // it neither lingers nor holds the refund cap. Anything else may have
+      // landed and stays for the reconciler.
+      if (isDefiniteRefusal(err)) {
+        await deps.db.transaction((trx) => finishAction(trx, claimed, { status: 'failed', resultCode: 'provider_refused', now: deps.now() }));
+        throw new FleetAdminError('conflict', { cause: err });
+      }
       log('fleet_action_external_failed', { actionId, type: action.type, error: err instanceof Error ? err.name : 'unknown' });
       // An outcome that can be read back stays executing for the reconciler;
       // anything else is failed as unknown for a person to check.
@@ -256,3 +264,9 @@ export function createFleetActionService(deps: FleetActionDeps & {
 }
 
 export type FleetActionService = ReturnType<typeof createFleetActionService>;
+
+/** A definite provider refusal: an HTTP 4xx answer other than 409 (idempotency in flight) and 429 (rate limit). */
+export function isDefiniteRefusal(err: unknown): boolean {
+  const status = (err as { statusCode?: unknown } | null)?.statusCode;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 409 && status !== 429;
+}
