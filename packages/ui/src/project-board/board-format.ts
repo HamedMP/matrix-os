@@ -30,6 +30,8 @@ export function actorName(members: readonly BoardMember[], actor: ActorRef): str
   if (member) return member.name;
   if (actor.startsWith("agent:")) return "Agent";
   if (actor === "system:automation") return "Automation";
+  // The factory's card moves are registered automation; their summaries read "Automation · …".
+  if (actor.startsWith("factory:")) return "Factory";
   if (actor === "system:linear") return "Linear";
   return "Someone";
 }
