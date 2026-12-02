@@ -1,6 +1,7 @@
 import { isOutlookService } from "../outlook/oauth.js";
 import type { OutlookGraph } from "../outlook/graph.js";
 import { selectedOutlookCall } from "../outlook/selected-call.js";
+import { isNativeOutlookConnection } from "../outlook/store.js";
 /**
  * Connect Apps adapter for Matrix Core MCP (spec 2691, "Connect Apps adapter").
  *
@@ -139,6 +140,7 @@ export function createCoreConnectedApps(options: {
       for (const row of rows) {
         const def = row.status === "active" && row.user_id === userId ? pipedreamService(row.service) : undefined;
         if (!def) continue;
+        if (isOutlookService(def.id) && (isNativeOutlookConnection(row) ? !options.outlookGraph : options.outlookLegacyRetired)) continue;
         if (apps.length >= CORE_MAX_CONNECTED_APPS) {
           console.warn("[core-mcp] connected app inventory above cap; extra connections omitted");
           break;
