@@ -2,14 +2,13 @@ import { APP_OS_HELPER_NAMESPACES } from "#app-os/client";
 import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
   APP_OS_CLOSE_REASONS,
-  APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_MESSAGES,
   APP_OS_OPERATION_NAME_MAX_CHARS,
   APP_OS_OPERATION_NAME_PATTERN,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
-  MAX_APP_OS_CALL_REQUEST_BYTES,
-  MAX_APP_OS_CLIENT_FRAME_BYTES,
+  MAX_APP_OS_CALL_INPUT_BYTES,
+  MAX_APP_OS_SEND_BYTES,
 } from "#app-os/protocol";
 import { APP_OS_SCOPE_NAMES } from "#app-os/scopes";
 
@@ -70,7 +69,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     var text;
     try { text = JSON.stringify(value); } catch (error) { warn("payload rejected", error); }
     if (text === undefined) throw appOsError("invalid_request");
-    if (utf8Bytes(text) > maxBytes - ${APP_OS_ENVELOPE_BYTES}) throw appOsError("too_large");
+    if (utf8Bytes(text) > maxBytes) throw appOsError("too_large");
     return JSON.parse(text);
   }
 
@@ -96,8 +95,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   function call(name, input) {
     return attempt(function() {
       requireName(name);
-      var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_CALL_REQUEST_BYTES});
-      return Promise.resolve().then(function() { return transport.call(name, payload); })
+      var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_CALL_INPUT_BYTES});
+      return attempt(function() { return transport.call(name, payload); })
         .then(null, function(error) { throw errorFrom(error); });
     }).then(function(reply) {
       if (isRecord(reply) && reply.ok === true) return reply.result;
@@ -120,8 +119,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     }
     return attempt(function() {
       requireName(name);
-      var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
-      return Promise.resolve().then(function() {
+      var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_SEND_BYTES});
+      return attempt(function() {
         return transport.open(name, payload, {
           onEvent: function(event) { if (!closed) notify("onEvent", event); },
           onClose: function(reason) { finish(reason); }
@@ -131,7 +130,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       return Object.freeze({
         send: function(frame) {
           if (closed) throw appOsError("unavailable");
-          var payload = jsonCopy(frame, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
+          var payload = jsonCopy(frame, ${MAX_APP_OS_SEND_BYTES});
           try { stream.send(payload); } catch (error) { throw errorFrom(error); }
         },
         close: function() {

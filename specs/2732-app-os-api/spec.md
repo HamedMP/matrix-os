@@ -170,6 +170,10 @@ Undeclared scopes are refused without a prompt.
 | `settings.write`, `agents.run` | Risky | Change settings; start agents or routines |
 | `apps.write` | Risky **(call)** | Let the existing file API write under `apps/` |
 
+**Open for project 2:** `chats.read` stays ordinary, as Hamed decided on
+2026-12-02. Full Chat content can contain secrets, so project 2 must confirm
+that tier, or split metadata from content, before any Chat operation ships.
+
 Project 5 assigns scopes for its domains in its own specs, using the same test:
 a scope is risky if it can run code, reveal secrets, approve on the owner's
 behalf, or destroy data.
@@ -300,7 +304,7 @@ required scope).
 | Call deadline | 30 s gateway, 35 s host |
 | Calls | 600 per minute and 16 in flight per app; 64 in flight overall |
 | Streams | 8 per app document; 32 overall |
-| Client stream frame | 64 KiB |
+| Client stream frame | 64 KiB, of which an app may use 63 KiB (255 KiB of a call) |
 | Snapshot chunk | 64 KiB; one snapshot in flight per stream |
 | Outbound buffer | 1 MiB per stream, excluding the snapshot in flight, then close that stream (not the socket) with `overflow` |
 | Idle socket | Evicted after 90 s without a ping |
