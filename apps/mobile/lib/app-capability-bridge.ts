@@ -118,10 +118,12 @@ export function createMobileAppCapabilityBroker(options: {
   /** The WebView reported a top-level navigation to this URL. */
   function navigated(url: string): void {
     // Android reports a page once it is current, and every history change of a
-    // page as well. The app's own pages therefore end only with the next
-    // document. iOS reports a page before it loads.
+    // page as well, in the same event. The app's own page is therefore asked
+    // whether it is still there. iOS reports a page before it loads, and
+    // history changes through another event.
     if (options.platform !== "android" || appRuntimeNavigation(options.runtimeUrl, url) !== "internal") { resetDocument(); return; }
     reported = true;
+    appOsPage?.checkPresence();
     for (const data of dropHeld()) void accept(data, true);
   }
   async function receive(data: string, sourceUrl: string): Promise<void> {
