@@ -9,11 +9,9 @@ import {
 import { randomUUID } from "node:crypto";
 import type { BaseWindow, IpcMain, IpcMainEvent, MessageBoxOptions, MessagePortMain } from "electron";
 import type { NativeAppOpenRequest, NativeAppOpenTarget } from "../../shared/native-app-open";
-import { NATIVE_APP_OS_CHANNEL, NativeAppOsRequestSchema, type NativeAppOsMessage, type NativeAppOsRequest } from "../../shared/native-app-os";
+import { NATIVE_APP_OS_CHANNEL, NATIVE_APP_OS_MAX_PENDING, NativeAppOsRequestSchema, type NativeAppOsMessage, type NativeAppOsRequest } from "../../shared/native-app-os";
 import { NativeAppHttpError, requestNativeAppJson, type CapabilitySender, type NativeAppRequesterOptions } from "./native-app-capabilities";
 
-/** Calls and streams one document may have waiting, counting those that wait for the owner. */
-const MAX_PENDING = 32;
 const MAX_GRANT_REPLY_BYTES = 256 * 1024;
 const GRANT_TIMEOUT_MS = 10_000;
 
@@ -214,7 +212,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
           if (streams.has(id)) { end(); return; }
           // A page can skip the client, which checks the name too.
           const refused = request.kind !== "describe" && !isAppOsAppOperationName(request.operation) ? "invalid_request"
-            : pending >= MAX_PENDING ? "busy" : null;
+            : pending >= NATIVE_APP_OS_MAX_PENDING ? "busy" : null;
           if (refused) {
             const error = appFacingAppOsError(new AppOsError(refused));
             send(request.kind === "open" ? { id, type: "error", error } : { id, type: "reply", reply: { ok: false, error } });
