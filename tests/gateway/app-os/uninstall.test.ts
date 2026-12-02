@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -142,7 +142,7 @@ describe("a removal whose approval cannot be ended on disk", () => {
     const content = await readFile(grants, "utf8");
     await writeFile(grants, "{ broken");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    await store.manifestGone(join(dir, "matrix.json"));
+    await store.removing(join(dir, "matrix.json"), async () => true, done => done);
     warn.mockRestore();
     await writeFile(grants, content);
     expect(await store.scopes(term)).toEqual([]);
@@ -162,7 +162,7 @@ describe("home mirror", () => {
   });
 
   /** A gateway home and a peer, joined by the real mirror and broadcast code over in-memory storage. */
-  async function synced() {
+  async function synced(appManifests: Pick<AppOsGrantStore, "removing" | "creating"> = store) {
     const r2 = createFakeR2();
     const manifestDb = createFakeManifestDb();
     const peerRegistry = createPeerRegistry();
@@ -174,7 +174,7 @@ describe("home mirror", () => {
       await mirror.start();
       return mirror;
     };
-    const gateway = await make(home, "gateway", { peerRegistry, onAppManifestGone: store.manifestGone });
+    const gateway = await make(home, "gateway", { peerRegistry, appManifests });
     const peer = await make(peerHome, "peer", {});
     const send = async (path: string, content: string, action: "update" | "delete") => {
       if (action === "update") await writeFile(join(peerHome, path), content);
@@ -222,5 +222,119 @@ describe("home mirror", () => {
     await send(manifest, content, "update");
     expect(await readFile(join(dir, "matrix.json"), "utf8")).toBe(content);
     expect(await scopes("term")).toEqual([]);
+  });
+
+  it("ends nothing when the peer's manifest was not published, because the app was back first", async () => {
+    const dir = await approved("term");
+    const path = join(dir, "matrix.json");
+    const content = await readFile(path, "utf8");
+    const id = await store.installation((await resolveEligibleApp(home, "term"))!);
+    await rm(path);
+    let before: Promise<string[]> | undefined;
+    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async () => {
+      before = stored();
+      await before;
+      // Another writer restores the app after the mirror saw it missing.
+      await writeFile(path, content);
+      return publish();
+    }, published) });
+    await mkdir(join(peerHome, "apps/term"), { recursive: true });
+    await send(manifest, content.replace("term", "peer"), "update");
+    expect(await before).toEqual(["term"]);
+    expect(await readFile(path, "utf8")).toBe(content);
+    expect(await scopes("term")).toEqual(["terminal.control"]);
+    expect(await store.installation((await resolveEligibleApp(home, "term"))!)).toBe(id);
+  });
+
+  it("gives the created app neither the old ID nor the old approvals from its first moment", async () => {
+    const dir = await approved("term");
+    const path = join(dir, "matrix.json");
+    const content = await readFile(path, "utf8");
+    const term = (await resolveEligibleApp(home, "term"))!;
+    const id = await store.installation(term);
+    await rm(path);
+    let seen: unknown;
+    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async () => {
+      const result = await publish();
+      seen = { scopes: await store.scopes(term), sameId: await store.installation(term) === id };
+      return result;
+    }, published) });
+    await mkdir(join(peerHome, "apps/term"), { recursive: true });
+    await send(manifest, content, "update");
+    expect(seen).toEqual({ scopes: [], sameId: false });
+    expect(await store.installation(term)).not.toBe(id);
+  });
+});
+
+describe("a file that only looks like the manifest", () => {
+  const other = "apps/term/MATRIX.JSON";
+
+  it("ends nothing when it is created or removed on a disk that keeps case", async () => {
+    const dir = await approved("term");
+    const id = await store.installation((await resolveEligibleApp(home, "term"))!);
+    await store.creating(join(home, other), () => writeFile(join(home, other), "{}"), () => true);
+    expect(await readFile(join(dir, "matrix.json"), "utf8")).not.toBe("{}");
+    await store.removing(join(home, other), () => rm(join(home, other)), () => true);
+    expect(await scopes("term")).toEqual(["terminal.control"]);
+    expect(await store.installation((await resolveEligibleApp(home, "term"))!)).toBe(id);
+    // Nor when it arrives while the manifest is missing for a moment.
+    const manifest = join(dir, "matrix.json");
+    await rename(manifest, join(dir, "aside"));
+    await store.creating(join(home, other), () => writeFile(join(home, other), "{}"), () => true);
+    await rename(join(dir, "aside"), manifest);
+    expect(await scopes("term")).toEqual(["terminal.control"]);
+  });
+
+  it("counts as the manifest while both names are one file", async () => {
+    const dir = await approved("term");
+    // Stands in for a disk that ignores case.
+    await link(join(dir, "matrix.json"), join(home, other));
+    await store.removing(join(home, other), async () => { await rm(join(home, other)); await rm(join(dir, "matrix.json")); }, () => true);
+    expect(await stored()).toEqual([]);
+  });
+});
+
+describe("the activity log", () => {
+  const lines = async () => (await readFile(join(home, "system/activity.log"), "utf8")).trim().split("\n")
+    .map(line => line.replace(/^\[[\d:.TZ-]+\] /, ""));
+
+  it("records what was committed, with who or what caused it, and nothing that was refused", async () => {
+    const decided = (slug: string, scope: "terminal.control" | "agents.run") =>
+      store.grant(async () => (await resolveEligibleApp(home, slug))!, scope, "user_1");
+    for (const slug of ["term", "gone", "synced"]) await installApp(home, slug);
+    await decided("term", "terminal.control");
+    await decided("term", "terminal.control");
+    await decided("term", "agents.run");
+    await expect(store.grant(async () => { throw new Error("refused"); }, "agents.run", "user_1")).rejects.toThrow();
+    await store.revoke("term", "agents.run", "user_1\n[forged] line");
+    await store.revoke("term", "agents.run", "user_1");
+    await decided("gone", "agents.run");
+    await decided("synced", "agents.run");
+    await store.removing(join(home, "apps/term"), () => rm(join(home, "apps/term"), { recursive: true }), () => true);
+    await store.removing(join(home, "apps/synced/matrix.json"), () => rm(join(home, "apps/synced/matrix.json")), () => true, "synced");
+    await rm(join(home, "apps/gone"), { recursive: true });
+    await store.recheck();
+    const entry = (action: string, app: string, scope: string, source: string) =>
+      `[security] App approval ${action}: app=${app} scope=${scope} source=${source}`;
+    expect(await lines()).toEqual([
+      entry("granted", "term", "terminal.control", "owner:user_1"),
+      entry("granted", "term", "agents.run", "owner:user_1"),
+      entry("revoked", "term", "agents.run", "owner:user_1__forged__line"),
+      entry("granted", "gone", "agents.run", "owner:user_1"),
+      entry("granted", "synced", "agents.run", "owner:user_1"),
+      entry("ended", "term", "terminal.control", "removed"),
+      entry("ended", "synced", "agents.run", "synced"),
+      entry("ended", "gone", "agents.run", "missing"),
+    ]);
+  });
+
+  it("does not undo a committed change when it cannot be written", async () => {
+    await installApp(home, "term");
+    await mkdir(join(home, "system/activity.log"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await store.grant(async () => (await resolveEligibleApp(home, "term"))!, "agents.run", "user_1");
+    expect(warn).toHaveBeenCalledWith("[app-os] approval change not in the activity log", expect.anything());
+    warn.mockRestore();
+    expect(await scopes("term")).toEqual(["agents.run"]);
   });
 });

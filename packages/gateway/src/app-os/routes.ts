@@ -39,6 +39,11 @@ export function requireAppOsOwner(resolveOwner: AppOsOwnerResolver): MiddlewareH
   };
 }
 
+/** The owner that `requireAppOsOwner` admitted. */
+export function appOsPrincipal(context: Context): RequestPrincipal {
+  return context.get(PRINCIPAL_KEY as never) as RequestPrincipal;
+}
+
 /** Takes an overall in-flight slot, before any body is read, and returns it after the reply or the work held with it. */
 export function requireAppOsSlot(admission: AppFileAdmission): MiddlewareHandler {
   return async (context, next) => {
@@ -72,8 +77,8 @@ export interface AppOsCallRouteOptions {
   deps: AppOsAuthorizeDeps;
   authorize(app: string, operation: string, input: unknown, installation: string): Promise<AppOsAuthorization | AppOsFailure>;
   dispatch: ReturnType<typeof createAppOsDispatch>;
-  /** Whether this gateway can run the operation at all. */
-  served(operation: AppOsOperationName): boolean;
+  /** Whether this gateway can run the operation now. */
+  served(operation: AppOsOperationName): Promise<boolean>;
   resolveOwner: AppOsOwnerResolver;
   /** The identity of the installed app a name belongs to. */
   identify(app: string): Promise<string | null>;
@@ -134,7 +139,7 @@ export function createAppOsCallRoutes(options: AppOsCallRouteOptions): Hono {
     if (options.isClosed()) return context.json(appOsFailure("unavailable"));
     const body = await readAppOsBody<AppOsCallRequest>(context, AppOsCallRequestSchema);
     if ("response" in body) return body.response;
-    const work = admitted(context.get(PRINCIPAL_KEY as never) as RequestPrincipal, body.data);
+    const work = admitted(appOsPrincipal(context), body.data);
     // Work that outlives the deadline keeps its slots until it really ends.
     (context.get(HOLD_SLOT_KEY as never) as (work: Promise<unknown>) => void)(work);
     const text = JSON.stringify(await withDeadline(work, options.timeoutMs ?? APP_OS_GATEWAY_TIMEOUT_MS));

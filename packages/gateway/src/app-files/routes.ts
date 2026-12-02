@@ -5,9 +5,9 @@ import {
   appFileBase64ByteLength, appFileErrorBody, type AppFileErrorCode, type AppFileInput,
 } from "@matrix-os/contracts/app-files";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
-import { appFilesAllowed, appFilesInstallation } from "./access.js";
+import { appFilesAllowed } from "./access.js";
 import { APP_FILE_ADMISSION_DEFAULTS, createAppFileAdmission } from "./admission.js";
-import { createAppsWriteGuard, type AppFileTargetGuard, type AppsWriteCheck } from "./apps-write.js";
+import { createAppsWriteGuard, type AppFileApprovals, type AppFileTargetGuard } from "./apps-write.js";
 import { AppFileError, appFileErrorCodeFor, logAppFileFailure } from "./errors.js";
 import { createProjectWriteGuard, unguardedProjectWrite, type ProjectWriteGuard } from "./project-write-fence.js";
 import { listAppFiles, readAppFile, statAppFile } from "./read-ops.js";
@@ -26,8 +26,8 @@ export interface AppFileRouteOptions {
    * (no collaboration database) every write is admitted.
    */
   projectPathAdmission?: LegacyProjectPathAdmission;
-  /** Without it, no app changes files under `apps/`. */
-  appsWriteAllowed?: AppsWriteCheck;
+  /** Without them, no app changes files under `apps/`, and no request may name an installation. */
+  approvals?: AppFileApprovals;
 }
 
 /** Per app identity, the same budget as the app capability route; a global ceiling bounds all apps. */
@@ -116,8 +116,8 @@ export function createAppFileRoutes(options: AppFileRouteOptions): Hono {
       try {
         if (!await appFilesAllowed(homePath, app)) throw new AppFileError("forbidden");
         const admitTarget = createAppsWriteGuard({
-          allowed: async () => await options.appsWriteAllowed?.(app, installation) ?? false,
-          current: async () => installation === undefined || appFilesInstallation(homePath, app, installation),
+          allowed: async () => await options.approvals?.appsWrite(app, installation) ?? false,
+          current: async () => installation === undefined || await options.approvals?.current(app, installation) === true,
         });
         return context.json(await runOperation(homePath, input, writeGuard, admitTarget), 200);
       } catch (error: unknown) {

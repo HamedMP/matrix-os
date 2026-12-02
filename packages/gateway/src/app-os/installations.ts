@@ -15,9 +15,28 @@ export interface InstallationRef { app: string; binding: string }
 export type InstallationLocation =
   | { state: "installed" | "no_manifest"; appDir: string } | { state: "gone" | "unknown" };
 
-/** Ignores case, as a disk can. */
+const MANIFEST = "matrix.json";
+
+/** Whether the path could be an app's manifest. Ignores case, as a disk can; `isInstalledManifest` decides. */
 export function isAppManifestPath(path: string): boolean {
-  return basename(path).toLowerCase() === "matrix.json";
+  return basename(path).toLowerCase() === MANIFEST;
+}
+
+/**
+ * Whether the path is the manifest an app is installed by. Another spelling
+ * is, only while it names the same file, as on a disk that ignores case. An
+ * unrelated `MATRIX.JSON` on any other disk is not.
+ */
+export async function isInstalledManifest(path: string): Promise<boolean> {
+  if (basename(path) === MANIFEST) return true;
+  if (!isAppManifestPath(path)) return false;
+  try {
+    const [named, installed] = await Promise.all([lstat(path, { bigint: true }), lstat(join(dirname(path), MANIFEST), { bigint: true })]);
+    return named.dev === installed.dev && named.ino === installed.ino;
+  } catch (error: unknown) {
+    if (!isMissing(error)) console.warn("[app-os] manifest unreadable", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
 }
 
 function isMissing(error: unknown): boolean {
@@ -56,7 +75,7 @@ export function createInstallationLocator(homePath: string, maxEntries = MAX_SCA
   let scanned: ReturnType<typeof scan> | undefined;
 
   async function withManifest(appDir: string): Promise<InstallationLocation> {
-    try { await lstat(join(appDir, "matrix.json")); }
+    try { await lstat(join(appDir, MANIFEST)); }
     catch (error: unknown) {
       if (isMissing(error)) return { state: "no_manifest", appDir };
       throw error;
@@ -84,7 +103,7 @@ export function createInstallationLocator(homePath: string, maxEntries = MAX_SCA
 /** The bindings that stop being installed when `path`, a manifest or a directory, is removed. */
 export async function bindingsRemovedWith(homePath: string, path: string, entries: () => Promise<InstallationRef[]>): Promise<string[]> {
   if (!resolveWithinHome(homePath, path)) return [];
-  if (isAppManifestPath(path)) {
+  if (await isInstalledManifest(path)) {
     const binding = await directoryBinding(await realpath(dirname(path)));
     return binding ? [binding] : [];
   }
@@ -97,4 +116,17 @@ export async function bindingsRemovedWith(homePath: string, path: string, entrie
     if ("appDir" in location && (location.appDir === target || location.appDir.startsWith(`${target}${sep}`))) bindings.push(entry.binding);
   }
   return bindings;
+}
+
+/** The binding of the directory in which `path` may create the manifest. None while there is one. */
+export async function bindingCreatedWith(homePath: string, path: string): Promise<string[]> {
+  if (!resolveWithinHome(homePath, path) || !isAppManifestPath(path)) return [];
+  const directory = await realpath(dirname(path));
+  try { await lstat(join(directory, MANIFEST)); }
+  catch (error: unknown) {
+    if (!isMissing(error)) throw error;
+    const binding = await directoryBinding(directory);
+    return binding ? [binding] : [];
+  }
+  return [];
 }
