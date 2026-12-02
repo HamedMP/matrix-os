@@ -386,6 +386,13 @@ export class ProjectTaskRepository {
       .where("owner_id", "=", scope.ownerId).where("project_id", "=", scope.projectId).execute();
   }
 
+  /** The chat's latest run status, null before its first run. Callers hold the chat row, which turn admission locks too. */
+  async latestRunStatusInside(trx: ProjectTaskTrx, chatId: string): Promise<string | null> {
+    const run = await sql<{ status: string }>`
+      SELECT status FROM chat_runs WHERE chat_id = ${chatId} ORDER BY created_at DESC, id DESC LIMIT 1`.execute(trx);
+    return run.rows[0]?.status ?? null;
+  }
+
   /** Backfilled chat: Done, or In progress while its agent runs or waits (see `backfillStatus`); title and archived state copied. */
   async insertBackfilledInside(trx: ProjectTaskTrx, scope: TaskScope, chat: BackfillChat): Promise<TaskRow | undefined> {
     // Reread the chat under a lock: one deleted or moved since it was listed gets no task here.
@@ -398,9 +405,7 @@ export class ProjectTaskRepository {
     if (!live) return undefined;
     const existing = await this.findByChat(trx, scope.ownerId, chat.id, true);
     if (existing) return undefined;
-    const run = await sql<{ status: string }>`
-      SELECT status FROM chat_runs WHERE chat_id = ${chat.id} ORDER BY created_at DESC, id DESC LIMIT 1`.execute(trx);
-    chat = { ...chat, title: live.title, lifecycle: live.lifecycle, runStatus: run.rows[0]?.status ?? null };
+    chat = { ...chat, title: live.title, lifecycle: live.lifecycle, runStatus: await this.latestRunStatusInside(trx, chat.id) };
     return this.insertTaskInside(trx, scope, {
       id: `task_${randomUUID()}`, chatId: chat.id, title: clip(chat.title.trim() || "Untitled chat", TASK_LIMITS.title),
       status: backfillStatus(chat.runStatus), archived: chat.lifecycle === "archived",

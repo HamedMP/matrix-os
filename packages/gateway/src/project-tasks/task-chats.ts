@@ -19,7 +19,7 @@ import type { ProjectConfig } from "../project-manager.js";
 import type { OwnerScope } from "../state-ops.js";
 import type { ProjectTaskTrx } from "./database.js";
 import { ProjectTaskError } from "./errors.js";
-import type { ProjectTaskRepository, TaskRow, TaskScope } from "./repository.js";
+import { backfillStatus, type ProjectTaskRepository, type TaskRow, type TaskScope } from "./repository.js";
 import { defaultTaskKey } from "./service.js";
 
 /** What a board create (or the backfill) hands the chat create; plain chats pass none. */
@@ -162,7 +162,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       await insert(board(trx), owner.ownerId, chat, config, seed);
     },
 
-    async updated(trx, owner, _before, after) {
+    async updated(trx, owner, before, after) {
       if (owner.type !== "personal") return;
       const db = board(trx);
       if (after.projectId === null) {
@@ -182,7 +182,10 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       if (!config) return;
       const row = await lockedTask(db, owner.ownerId, after.id, config);
       if (!row) {
-        await insert(db, owner.ownerId, after, config, {});
+        // An existing chat gets the backfill's status; only one with no runs, new to this project, starts in To do.
+        const runStatus = await repository.latestRunStatusInside(db, after.id);
+        const fresh = runStatus === null && before.projectId !== after.projectId;
+        await insert(db, owner.ownerId, after, config, { status: fresh ? DIRECT_CHAT_STATUS : backfillStatus(runStatus) });
         return;
       }
       if (row.project_id !== config.id) options.moved?.(owner.ownerId, after.id, row.project_id);
