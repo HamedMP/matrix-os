@@ -45,6 +45,30 @@ describe('owned machine Cloudflare client', () => {
     expect((err as Error).message).not.toContain(CF.apiToken);
   });
 
+  it('stops reading an oversized provider response at the byte limit instead of buffering it', async () => {
+    const chunk = new Uint8Array(256 * 1024).fill(0x20);
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(chunk); },
+      cancel() { cancelled = true; },
+    });
+    const { impl } = fakeFetch(() => new Response(endless, { status: 200 }));
+    const err = await createOwnedCloudflareClient(CF, impl).createTunnel('x').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OwnedCloudflareError);
+    expect((err as OwnedCloudflareError).retryable).toBe(true);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(6);
+  });
+
+  it('refuses a declared oversized response without reading its body', async () => {
+    let read = false;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) { read = true; controller.close(); } }, { highWaterMark: 0 });
+    const { impl } = fakeFetch(() => new Response(body, { status: 200, headers: { 'content-length': '5000000' } }));
+    await expect(createOwnedCloudflareClient(CF, impl).createTunnel('x')).rejects.toBeInstanceOf(OwnedCloudflareError);
+    expect(read).toBe(false);
+  });
+
   it('rejects malformed provider results and tunnel ids', async () => {
     const bad = fakeFetch(() => ok({ id: 'not-a-uuid', name: 'x' }));
     await expect(createOwnedCloudflareClient(CF, bad.impl).createTunnel('x')).rejects.toBeInstanceOf(OwnedCloudflareError);

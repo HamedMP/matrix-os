@@ -1,6 +1,37 @@
 import { z } from 'zod/v4';
 import type { OwnedMachinesConfig } from './config.js';
 
+/** Largest Cloudflare API response read; tunnel pages and tokens are far smaller. */
+const MAX_RESPONSE_BYTES = 1_000_000;
+
+/** Reads a response body as UTF-8, cancelling it once it passes `maxBytes`. Null when too large. */
+async function readBoundedText(response: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, size).toString('utf8');
+}
+
 const API_TIMEOUT_MS = 10_000;
 const TUNNEL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -73,8 +104,8 @@ export function createOwnedCloudflareClient(
       await response.body?.cancel();
       throw new OwnedCloudflareError(operation, response.status, response.status === 429 || response.status >= 500);
     }
-    const text = await response.text();
-    if (text.length > 1_000_000) throw new OwnedCloudflareError(operation, 502, true);
+    const text = await readBoundedText(response, MAX_RESPONSE_BYTES);
+    if (text === null) throw new OwnedCloudflareError(operation, 502, true);
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(text);
