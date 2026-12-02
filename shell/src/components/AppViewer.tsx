@@ -334,7 +334,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   // A reload ends the document's App OS work. Another app or closing the window also clears what the owner refused.
   useEffect(() => () => appOs.dispose(), [appOs, refreshKey]);
-  useEffect(() => () => appOs.close(), [appOs, appName, path]);
+  // The same app under another path keeps its document, so `path` is not what counts.
+  useEffect(() => () => appOs.close(), [appOs, appName, slug]);
 
   // Handle bridge messages from iframe
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this effect only registers a window "message" listener; the fetch fires from the iframe bridge handler when a postMessage arrives (event-driven, not on mount/render) and already carries AbortSignal.timeout.
@@ -503,6 +504,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
+          appOs.showLoad(documentKey);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
             documentKey,

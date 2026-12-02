@@ -1,5 +1,6 @@
 import { AppGenerateContextSchema } from "@matrix-os/contracts";
 import { APP_OS_ERROR_MESSAGES, APP_OS_OPERATIONS, AppOsError, appOsFailure, isAppOsAppOperationName, type AppOsCallReply, type AppOsErrorCode, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { z } from "zod/v4";
 import type { AppOsBinding, AppOsHost, AppOsHostOptions } from "./app-os-host";
 
@@ -8,7 +9,7 @@ const MAX_PENDING = 32;
 /** A sandboxed app frame has an opaque origin. Legacy file apps may share the shell's. */
 const OPAQUE_ORIGIN = "null";
 
-/** Loads of one viewer whose documents may still send something: the shown one, and those a reload prepares. */
+/** Loads of one viewer whose documents may still send something: the shown one always, and the latest others. */
 const MAX_LOADS = 4;
 
 const DocumentIdSchema = z.string().min(1).max(64);
@@ -55,11 +56,14 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   onReplaced(): void;
   forgetViewer(id: string): void;
 }) {
-  const viewerId = crypto.randomUUID();
+  const viewerId = randomUUID();
   /** By the key injected into the document. A page the frame navigates to cannot know it, nor can the previous app. */
   const loads = new Map<string, AppLoad>();
   let ahead: { app: string; binding: Promise<AppOsBinding> } | null = null;
   let current: AppDocument | null = null;
+  /** The key in the document the viewer shows. */
+  let shown: string | null = null;
+  let closes = 0;
 
   const loadOf = (key: unknown): AppLoad | undefined => typeof key === "string" ? loads.get(key) : undefined;
   /** Starts the read that the next `beginLoad` of the app uses, so it can run beside other work. */
@@ -72,12 +76,16 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
     const prepared = ahead?.app === app ? ahead.binding : null;
     ahead = null;
     for (const load of loads.values()) load.superseded = true;
+    const key = randomUUID();
+    const generation = closes;
     const binding = await (prepared ?? readBinding(app));
-    const key = crypto.randomUUID();
+    if (generation !== closes) return key;
     loads.set(key, { app, binding, documentId: null, checking: false, superseded: false });
-    if (loads.size > MAX_LOADS) loads.delete(loads.keys().next().value!);
+    for (const old of [...loads.keys()]) if (loads.size > MAX_LOADS && old !== shown) loads.delete(old);
     return key;
   }
+  /** The viewer now shows the document with this key. It is served until another one takes its place. */
+  function showLoad(key: string): void { if (loads.has(key)) shown = key; }
   /** A page can reload itself at any time. It keeps its installation, and gets a new frame when there is another one. */
   async function checkReload(load: AppLoad): Promise<void> {
     if (load.checking || load.superseded) return;
@@ -103,7 +111,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
       dispose();
       if (load.documentId !== null) void checkReload(load);
       load.documentId = id.data;
-      current = { app, id: id.data, host: createHost({ app, viewerId, documentId: crypto.randomUUID(), binding: load.binding }), pending: 0, disposed: false };
+      current = { app, id: id.data, host: createHost({ app, viewerId, documentId: randomUUID(), binding: load.binding }), pending: 0, disposed: false };
     }
     return current;
   }
@@ -157,6 +165,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   return {
     prepareLoad,
     beginLoad,
+    showLoad,
     /** For a file request of the document with this key. */
     installationOf: (key: unknown): string | undefined => loadOf(key)?.binding?.installation,
     /** The document went away. What the owner refused this viewer stays refused. */
@@ -164,7 +173,11 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
     /** The viewer closed or shows another app, so a later document may ask again. */
     close(): void {
       dispose();
+      closes++;
+      // A reload check still under way must not reload what the viewer shows next.
+      for (const load of loads.values()) load.superseded = true;
       loads.clear();
+      shown = null;
       ahead = null;
       forgetViewer(viewerId);
     },
@@ -185,9 +198,10 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
       const document = documentOf(message, app);
       if (task) return document === null;
       const port = event.ports[0];
-      if (!document || !port) { port?.close(); return true; }
-      if (document.pending >= MAX_PENDING) {
-        const failure = appOsFailure("busy");
+      if (!port) return true;
+      if (!document || document.pending >= MAX_PENDING) {
+        // The page waits for an answer, also one whose document is no longer served.
+        const failure = appOsFailure(document ? "busy" : "unavailable");
         port.postMessage(isOpen(message.payload) ? { type: "error", error: failure.error } : failure);
         port.close();
         return true;
