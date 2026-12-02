@@ -1,4 +1,6 @@
 import { z } from "zod/v4";
+import { AgentThreadIdSchema } from "#agent-thread-contracts";
+import { CanonicalChatIdSchema } from "#canonical-chat";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 
 export const NotificationBadgeSchema = z.number().int().nonnegative();
@@ -77,3 +79,88 @@ export type CodingAgentNotificationPreferences =
   z.infer<typeof CodingAgentNotificationPreferencesSchema>;
 export type CodingAgentNotificationPreferencesUpdate =
   z.infer<typeof CodingAgentNotificationPreferencesUpdateSchema>;
+
+export const NOTIFICATION_HEARTBEAT_MS = 25_000;
+export const NOTIFICATION_PRESENCE_TTL_MS = 60_000;
+export const MAX_NOTIFICATION_FRAME_BYTES = 4096;
+
+export const NotificationDeviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
+export const NotificationSurfaceSchema = z.enum(["electron", "web", "mobile"]);
+export const NotificationDevicePermissionSchema = z.enum(["granted", "denied", "default"]);
+const NotificationIdSchema = z.uuid();
+const DeviceLabelSchema = z.string().trim().min(1).max(60).regex(/^[^\x00-\x1f\x7f]+$/u);
+const AppVersionSchema = z.string().max(40).regex(/^[^\x00-\x1f\x7f]*$/u);
+
+export const NotificationDeviceSchema = z.object({
+  deviceId: NotificationDeviceIdSchema,
+  surface: NotificationSurfaceSchema,
+  label: DeviceLabelSchema,
+  enabled: z.boolean(),
+  permission: NotificationDevicePermissionSchema,
+  appVersion: AppVersionSchema.nullable(),
+  lastSeenAt: z.iso.datetime(),
+}).strict();
+
+export const NotificationDevicePatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  label: DeviceLabelSchema.optional(),
+}).strict().refine(patch => patch.enabled !== undefined || patch.label !== undefined, "At least one device setting is required");
+
+export const NotificationPresenceFrameSchema = z.object({
+  type: z.literal("presence"),
+  attended: z.boolean(),
+  idleMs: z.number().int().min(0).max(86_400_000),
+  visible: z.boolean(),
+  focused: z.boolean(),
+  locked: z.boolean().optional(),
+  viewingChatId: CanonicalChatIdSchema.nullable(),
+  runActiveInView: z.boolean(),
+}).strict();
+
+export const NotificationClientFrameSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("hello"), surface: NotificationSurfaceSchema, deviceId: NotificationDeviceIdSchema,
+    appVersion: AppVersionSchema, permission: NotificationDevicePermissionSchema }).strict(),
+  NotificationPresenceFrameSchema,
+  z.object({ type: z.literal("ack"), id: NotificationIdSchema,
+    outcome: z.enum(["displayed", "inline", "unavailable"]) }).strict(),
+  z.object({ type: z.literal("clicked"), id: NotificationIdSchema }).strict(),
+  z.object({ type: z.literal("ping") }).strict(),
+]);
+
+export const NotificationViewSchema = z.object({
+  id: NotificationIdSchema,
+  kind: z.enum(["reply_finished", "run_failed", "approval", "question"]),
+  title: z.string().max(80),
+  body: z.string().max(180).optional(),
+  target: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
+    z.object({ type: z.literal("thread"), threadId: AgentThreadIdSchema }).strict(),
+  ]),
+  urgency: z.enum(["normal", "high"]),
+  expiresAt: z.iso.datetime().optional(),
+}).strict();
+
+export const NotificationServerFrameSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ready") }).strict(),
+  z.object({ type: z.literal("show"), notification: NotificationViewSchema }).strict(),
+  z.object({ type: z.literal("resolve"), ids: z.array(NotificationIdSchema).max(50) }).strict(),
+  z.object({ type: z.literal("badge"), count: NotificationBadgeSchema.max(9_999) }).strict(),
+  z.object({ type: z.literal("pong") }).strict(),
+  z.object({ type: z.literal("closing") }).strict(),
+]);
+
+export type NotificationDevice = z.infer<typeof NotificationDeviceSchema>;
+export type NotificationDevicePatch = z.infer<typeof NotificationDevicePatchSchema>;
+export type NotificationSurface = z.infer<typeof NotificationSurfaceSchema>;
+export type NotificationDevicePermission = z.infer<typeof NotificationDevicePermissionSchema>;
+export type NotificationPresenceFrame = z.infer<typeof NotificationPresenceFrameSchema>;
+export type NotificationClientFrame = z.infer<typeof NotificationClientFrameSchema>;
+export type NotificationServerFrame = z.infer<typeof NotificationServerFrameSchema>;
+export type NotificationView = z.infer<typeof NotificationViewSchema>;
+
+export function isNotificationAttended(input: Pick<NotificationPresenceFrame, "idleMs" | "visible" | "focused" | "runActiveInView" | "locked">
+  & { awayAfterSeconds: NotificationPreferences["phone"]["awayAfterSeconds"] }): boolean {
+  if (input.locked) return false;
+  const watchingRun = input.visible && input.focused && input.runActiveInView;
+  return input.idleMs < (watchingRun ? 900 : input.awayAfterSeconds) * 1000;
+}

@@ -86,6 +86,7 @@ import { createCodexEventBridge, type CodexEventBridge } from "./coding-agents/c
 import { createCodingAgentFileStore } from "./coding-agents/file-read.js";
 import { createCodingHarnessCredentialResolver } from "./coding-agents/harness-credentials.js";
 import { createNotificationPreferenceRuntime } from "./notifications/runtime.js";
+import { createNotificationPresenceRuntime } from "./notifications/presence-runtime.js";
 import { createCodingAgentPreviewSummaryStore } from "./coding-agents/preview-summary.js";
 import { createOwnerCodingAgentProjectSummaryStore } from "./coding-agents/project-summary.js";
 import { createOwnerCodingAgentProjectWorkspaceStore } from "./coding-agents/project-workspace.js";
@@ -1092,6 +1093,11 @@ export async function createGateway(config: GatewayConfig) {
     },
   });
 
+  const notificationPresence = createNotificationPresenceRuntime({
+    db: ownerDatabaseServices?.kyselyInstance ?? null, env: process.env, warn: logBestEffortFailure,
+  });
+  notificationPresence.registerRoutes(app, upgradeWebSocket);
+  if (ownerDatabaseServices) ownerDatabaseServices.notificationPresence = notificationPresence.registry;
   const configPath = join(homePath, "system/config.json");
   const { channelManager, pushAdapter, closeChannels, ready: channelsReady } = initializeGatewayChannels({
     homePath, configPath, dispatcher, conversations, codingAgentThreadStore,
@@ -1928,6 +1934,7 @@ export async function createGateway(config: GatewayConfig) {
       await codexEventBridge?.shutdown();
       codingAgentThreadStream?.shutdown();
       await closeChannels();
+      await notificationPresence.close();
       codingAgentSessionStopReconciler.dispose();
       drainReconnectableAbortEntries(reconnectableAbortControllers);
       if (canvasCleanupTimer) clearInterval(canvasCleanupTimer);
