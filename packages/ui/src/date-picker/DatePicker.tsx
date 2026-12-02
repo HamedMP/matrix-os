@@ -62,7 +62,8 @@ export function DatePicker({ value, onChange, label, placeholder = "No date", tr
     className="rounded-xl border p-2 shadow-lg"
     style={{ zIndex: POPOVER_LAYER, borderColor: "var(--border-default, var(--border))", background: "var(--bg-overlay, var(--popover, var(--card)))" }}>
     <Calendar mode="single" selected={selected} defaultMonth={selected} autoFocus
-      onSelect={(date) => { onChange(date ? toDateKey(date) : null); setOpen(false); }} />
+      // Activating the selected day again reports undefined; treat it as confirming, not clearing (Clear date clears).
+      onSelect={(date) => { if (date) onChange(toDateKey(date)); setOpen(false); }} />
     {selected ? <div className="flex justify-end border-t pt-2" style={{ borderColor: "var(--border-subtle, var(--border))" }}>
       <button type="button" onClick={() => { onChange(null); setOpen(false); }}
         className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[12.5px] text-[var(--text-secondary,var(--muted-foreground))] hover:bg-[var(--bg-hover)] ${focusRing}`}>
