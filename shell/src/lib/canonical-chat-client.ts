@@ -1,3 +1,4 @@
+import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
@@ -82,7 +83,7 @@ export interface CanonicalShellChatClient {
   createSideChat(chatId: string): Promise<CanonicalSideChatSnapshot>;
   askSideChat(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
   /** Permanently deletes the Chat; retrying with the same request id is idempotent. */
-  delete(chatId: string, clientRequestId: string): Promise<CanonicalShellChatDeletion>;
+  delete(chatId: string, clientRequestId: string, archivedRevision?: number): Promise<CanonicalShellChatDeletion>;
   admitTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatClientAdmission>;
   queueTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatQueueAdmissionResponse>;
   cancelQueuedTurn(chatId: string, queuedTurnId: string, input: CanonicalCancelQueuedChatTurnRequest): Promise<CanonicalChatQueueCancellationResponse>;
@@ -303,10 +304,12 @@ export function createCanonicalShellChatClient(options: {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       }));
     },
-    async delete(chatId, clientRequestId) {
+    async delete(chatId, clientRequestId, archivedRevision) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const query = new URLSearchParams({ clientRequestId: CanonicalChatRequestIdSchema.parse(clientRequestId) });
-      const deletion = CanonicalShellChatDeletionSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}?${query}`, {
+      if (archivedRevision !== undefined) query.set("baseRevision", String(CanonicalDeleteArchivedChatRequestSchema.parse({ clientRequestId, baseRevision: archivedRevision }).baseRevision));
+      const path = `/api/chats/${encodeURIComponent(id)}${archivedRevision === undefined ? "" : "/archived"}`;
+      const deletion = CanonicalShellChatDeletionSchema.parse(await request(`${path}?${query}`, {
         method: "DELETE",
       }));
       if (deletion.chatId !== id) throw new Error("UnexpectedChatDeletion");

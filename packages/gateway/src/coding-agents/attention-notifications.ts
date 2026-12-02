@@ -27,6 +27,8 @@ export interface CodingAgentAttentionNotificationPreferences {
 export interface CodingAgentAttentionNotificationsOptions {
   /** A6 owns canonical approval/input pushes; terminal notifications stay on this bridge. */
   isCanonicalThread?: (ownerId: string, threadId: string) => Promise<boolean>;
+  enabled?: () => boolean;
+  reserve?: (ownerId: string, event: AgentThreadEvent) => Promise<boolean>;
   threads: CodingAgentThreadStore;
   send: (reply: ChannelReply) => Promise<void>;
   preferences?: CodingAgentAttentionNotificationPreferences;
@@ -111,7 +113,7 @@ export function registerCodingAgentAttentionNotifications(options: CodingAgentAt
   }
 
   const subscription = options.threads.registerEventSink(({ ownerId, threadId, events }) => {
-    if (disposed || !notificationKindFor(events)) return;
+    if (disposed || options.enabled?.() === false || !notificationKindFor(events)) return;
     function notify(eligibleEvents: AgentThreadEvent[]): void {
       const kind = notificationKindFor(eligibleEvents);
       if (!kind) return;
@@ -120,19 +122,19 @@ export function registerCodingAgentAttentionNotifications(options: CodingAgentAt
       const safeNotification = notification;
       const dedupeKey = `${ownerId}:${threadId}:${kind}`;
 
-      function sendIfEligible(): void {
-        if (disposed) return;
+      async function sendIfEligible(): Promise<void> {
+        if (disposed || options.enabled?.() === false) return;
         if (!remember(dedupeKey, now())) return;
-        void options.send(safeNotification).catch((err: unknown) => {
-          logCodingAgentWarning("attention notification failed", err);
-        });
+        const event = eligibleEvents.find(event => notificationKindFor([event]) === kind);
+        if (event && options.reserve && !await options.reserve(ownerId, event)) return;
+        if (!disposed) await options.send(safeNotification);
       }
 
       if (options.preferences) {
         void Promise.resolve(options.preferences.isAttentionPushEnabled({ ownerId, threadId, kind }))
           .then((enabled) => {
             if (!enabled) return;
-            sendIfEligible();
+            return sendIfEligible();
           })
           .catch((err: unknown) => {
             logCodingAgentWarning("attention notification preference check failed", err);
@@ -140,13 +142,14 @@ export function registerCodingAgentAttentionNotifications(options: CodingAgentAt
         return;
       }
 
-      sendIfEligible();
+      void sendIfEligible().catch((err: unknown) => logCodingAgentWarning("attention notification failed", err));
     }
 
     if (options.isCanonicalThread) {
       void options.isCanonicalThread(ownerId, threadId).then(canonical => {
         // Select the legacy kind only after removing events owned by the router.
-        notify(canonical ? events.filter(event => event.type !== "approval.requested" && event.type !== "user_input.requested") : events);
+        notify(canonical ? events.filter(
+          event => event.type !== "approval.requested" && event.type !== "user_input.requested") : events);
       }).catch((err: unknown) => logCodingAgentWarning("canonical notification ownership check failed", err));
       return;
     }

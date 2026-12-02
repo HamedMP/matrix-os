@@ -30,6 +30,7 @@ const SCRIPT_COPY = {
   setupRetry: FREE_PLAN_COPY.setupRetry,
   setupLabel: FREE_PLAN_COPY.setupLabel,
   settingUpLabel: FREE_PLAN_COPY.settingUpLabel,
+  retryLabel: FREE_PLAN_COPY.retryLabel,
 };
 
 /** JSON safe to place inside an inline script element. */

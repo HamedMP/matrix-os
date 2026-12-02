@@ -1,4 +1,4 @@
-import { acceptsBotSlackReviewPolicy, ChatBotCreationWireVersionSchema, projectChatBotCreationResponse } from "@matrix-os/contracts";
+import { acceptsBotSlackReviewPolicy, CanonicalDeleteArchivedChatRequestSchema, ChatBotCreationWireVersionSchema, projectChatBotCreationResponse } from "@matrix-os/contracts";
 import { ownerHttpInputProvenance } from "./owner-http-input.js";
 import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
@@ -163,7 +163,7 @@ export interface CanonicalChatRouteService {
     chatId: string,
     runId: string,
   ): Promise<CanonicalChatRecord>;
-  delete(owner: ChatOwner, chatId: string, clientRequestId: string): Promise<{ chatId: string; deletedAt: string }>;
+  delete(owner: ChatOwner, chatId: string, clientRequestId: string, archivedRevision?: number): Promise<{ chatId: string; deletedAt: string }>;
   list(owner: ChatOwner, input: {
     unreadOnly?: boolean;
     limit: number;
@@ -377,6 +377,21 @@ export function createCanonicalChatRoutes(options: {
   const acknowledgementBodyLimit = bodyLimit({
     maxSize: CHAT_ACKNOWLEDGEMENT_BODY_LIMIT,
     onError: bodyTooLarge,
+  });
+
+  routes.delete("/api/chats/:chatId/archived", cancelBodyLimit, async (context) => {
+    try {
+      const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const input = CanonicalDeleteArchivedChatRequestSchema.parse({
+        clientRequestId: context.req.query("clientRequestId"),
+        baseRevision: z.string().regex(/^\d+$/).transform(Number).parse(context.req.query("baseRevision")),
+      });
+      return chatJson(context, await options.service.delete(
+        ownerFromPrincipal(options.getPrincipal(context)), chatId, input.clientRequestId, input.baseRevision,
+      ));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
   });
 
   routes.delete("/api/chats/:chatId", cancelBodyLimit, async (context) => {

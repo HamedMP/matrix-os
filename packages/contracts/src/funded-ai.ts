@@ -229,12 +229,14 @@ export const FundedAiGlobalPolicySchema = z.object({
   revision: RevisionSchema,
   allowedModelIds: UniqueModelIdsSchema,
   updatedAt: IsoTimestampSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyUpdateRequestSchema = z.object({
   expectedRevision: RevisionSchema.max(Number.MAX_SAFE_INTEGER - 1),
   enabled: z.boolean(),
   allowedModelIds: UniqueModelIdsSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyResponseSchema = z.object({
@@ -498,6 +500,8 @@ export const FUNDED_AI_READINESS_CATALOG = {
   maxModels: 11,
   bedrockHeader: "x-matrix-funded-bedrock-catalog-version",
   bedrockVersion: "1",
+  bedrockRoutingHeader: "x-matrix-funded-bedrock-routing-receipt",
+  bedrockRoutingVersion: "1",
   maxBedrockModels: 8,
 } as const;
 export const FUNDED_AI_LEGACY_READINESS_MODEL_IDS = [
@@ -513,7 +517,13 @@ export const FundedAiRouteReadinessReceiptSchema = z.object({
   readyModelIds: z.array(ProviderModelReferenceSchema)
     .max(FUNDED_AI_READINESS_CATALOG.maxModels + FUNDED_AI_READINESS_CATALOG.maxBedrockModels)
     .refine((models) => new Set(models).size === models.length, "Model IDs must be unique"),
+  bedrockReadyModelIds: z.array(ProviderModelReferenceSchema)
+    .max(FUNDED_AI_READINESS_CATALOG.maxBedrockModels)
+    .refine((models) => new Set(models).size === models.length, "Model IDs must be unique").optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.bedrockReadyModelIds?.some(id => !value.readyModelIds.includes(id))) {
+    ctx.addIssue({ code: "custom", path: ["bedrockReadyModelIds"], message: "Bedrock routing requires current model readiness" });
+  }
   const checked = Date.parse(value.checkedAt);
   const stale = Date.parse(value.staleAfter);
   if (stale <= checked || stale - checked > 30_000) {

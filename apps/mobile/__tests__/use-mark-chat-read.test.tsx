@@ -95,6 +95,14 @@ describe("chatReadAcknowledgement", () => {
     expect(chatReadAcknowledgement(detail(unread, messages), unread.version)?.throughSeq).toBe(2);
   });
 
+  it.each(["failed", "aborted", undefined])("acknowledges failed output only with its matching failed run on screen (%s)", status => {
+    const messages = [message(1, "user"), message(2, "assistant"), message(3, "user"),
+      { ...message(4, "assistant", "failed"), runId: "run_interrupted" }];
+    const shown = detail(unread, messages);
+    if (status) shown.runs = [{ id: "run_interrupted", status }] as typeof shown.runs;
+    expect(chatReadAcknowledgement(shown, unread.version)?.throughSeq).toBe(status === "failed" ? 4 : 2);
+  });
+
   it("asks for nothing when the chat is read or the server sent no read state", () => {
     expect(chatReadAcknowledgement(detail(read), read.version)).toBeNull();
     expect(chatReadAcknowledgement(detail(undefined), 0)).toBeNull();

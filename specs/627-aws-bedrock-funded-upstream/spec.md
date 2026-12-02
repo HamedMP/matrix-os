@@ -33,10 +33,26 @@ request and ordinary output budget inside its reviewed 128K provider window.
   ledger. AWS budgets and quotas are defense-in-depth controls only.
 - A bounded, owner-scoped `cloudflare | aws_bedrock` preference is available
   only to the four immutable owner IDs in the operator-managed developer
-  cohort. The expiring cohort configuration, exact Bedrock model list, current
-  price review, and authenticated readiness result are all required before the
-  platform can resolve Bedrock. Missing, invalid, stale, unauthorized, or
-  unhealthy state resolves to Cloudflare.
+  cohort. Its expiring configuration gates developer overrides. Missing,
+  invalid, stale, unauthorized, or unhealthy Bedrock route state resolves to
+  Cloudflare before dispatch.
+- The global funded policy in PostgreSQL stores the default upstream and
+  allowed models. Existing installations migrate with `cloudflare` as the
+  default. Operators change the provider and allowed models together with an
+  expected revision, and provider changes are audited in that transaction.
+  The `funded-ai-bedrock-upstream` PostHog flag gates rollout by owner.
+  Platform still requires exact model authorization, current reviewed pricing,
+  and authenticated route readiness. Signed inherited Bedrock selections are
+  bound to the global policy revision used at route selection.
+  The developer cohort can override the default through its existing selector.
+  Other customers receive the effective model catalog without preference data.
+  A runtime must negotiate Bedrock routing evidence before advertising those
+  models under the customer default. If no qualifying Bedrock route is ready,
+  current Cloudflare policy and readiness determine availability. When
+  operators publish the global model policy, its allowed `bedrock/` models
+  are added to ordinary paid customer runtime policies. New paid runtimes
+  inherit the same list. Explicitly restricted models and the separate free
+  tier model rule stay under their existing model policies.
 - Preference writes use optimistic revision checks and a bounded idempotency
   key, and persist the preference plus its content-free replay/audit event in
   one transaction. Renderers receive only the platform projection; they never
@@ -102,9 +118,11 @@ never authority.
    relays receive the original strict response and legacy platforms are retried
    with the original strict request. Either mixed-version path remains
    Cloudflare-only and omits new authorization fields.
-   For entitled current clients, the platform projection carries the exact
-   healthy Bedrock model IDs into Provider V3. Shared Chat and Settings
-   projections consume that field rather than inferring eligibility. Bedrock
+   Current runtimes negotiate a readiness receipt that identifies exact healthy
+   Bedrock model IDs inside the ready set. Gateway publishes those models through
+   the dedicated Bedrock source in Provider V3. Developer preference remains a
+   separately negotiated projection. Shared Chat and Settings consume the
+   available model sources and require no local eligibility rules. Bedrock
    models are exposed through Matrix Pi's OpenAI-compatible route. The bundled
    descriptors for Nova Pro, Nemotron 3 Super 120B, and Qwen3 Next 80B appear only
    for their exact qualified model IDs in Platform policy and readiness.

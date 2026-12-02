@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
+import { createClaudeTranscriptDeletionHandler } from '../google-data/provenance/harness-transcript-copies.js';
 import { z } from 'zod/v4';
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 import type { ChatDatabase } from '../chat/database.js';
@@ -32,6 +34,7 @@ const ACTIVE_RUN_STATUSES = ['accepted', 'running', 'waiting_for_input', 'waitin
 // Resolve only registered entity formats. The caller restricts c to the exact owner.
 const copyChats = sql`
     SELECT substring(c.entity_ref FROM 5) AS chat_id WHERE c.kind='session' AND left(c.entity_ref,9)='mpi_chat_'
+    UNION ALL SELECT substring(c.entity_ref FROM 5) AS chat_id WHERE c.kind='session' AND left(c.entity_ref,4)='ccs_'
     UNION ALL SELECT m.chat_id FROM chat_messages m
       WHERE c.kind='derived' AND left(c.entity_ref,3)='cm_' AND m.id=substring(c.entity_ref FROM 4)
     UNION ALL SELECT e.chat_id FROM chat_run_events e
@@ -57,11 +60,15 @@ export async function createGooglePilotCopyLifecycle(options: {
     fence: ExecutionAdmissionFence;
     pendingCount(): number;
     intervalMs?: number;
+    /** Owner home whose harness transcripts registered as Gmail copies are erased on purge. */
+    homePath?: string;
 }) {
     commandSchema.shape.ownerId.parse(options.ownerId);
     const db = options.database;
     const stops = createGoogleStoppedRunReceipts(db, options.ownerId);
     await stops.migrate();
+    const transcriptSessions = createHarnessTranscriptSessions(db);
+    await transcriptSessions.migrate();
     await boundedProvenanceTransaction(db, async (tx) => {
         await sql `CREATE TABLE IF NOT EXISTS google_pilot_purge_commands(owner_id TEXT NOT NULL,command_id UUID NOT NULL,
       revision INTEGER NOT NULL CHECK(revision>0),account_id UUID NOT NULL,input_digest TEXT NOT NULL,
@@ -291,7 +298,8 @@ export async function createGooglePilotCopyLifecycle(options: {
         }
         const handlerWork = new Set<Promise<unknown>>();
         function track(handler: NonNullable<PurgeHandlers['derived']>): NonNullable<PurgeHandlers['derived']> { return input => { admitted(); const work = handler({ ...input, signal: AbortSignal.any([input.signal, operationSignal!]) }); handlerWork.add(work); void work.then(() => { handlerWork.delete(work); }, (error: unknown) => { handlerWork.delete(work); console.warn('[google-data] Copy handler failed', { errorClass: error instanceof Error ? 'Error' : 'UnknownError' }); }); return work; }; }
-        const handlers: PurgeHandlers = { session: track(sessions), derived: track(input => input.entityRef.startsWith('cm_') ? canonical(input) : input.entityRef.startsWith('gae_') ? options.storage.activity.delete(input) : /^(grc_|gqc_)/.test(input.entityRef) ? options.storage.context.delete(input) : Promise.resolve({ status: 'unavailable' })) };
+        const transcripts = options.homePath ? createClaudeTranscriptDeletionHandler({ homePath: options.homePath, database: db, sessions: transcriptSessions }) : undefined;
+        const handlers: PurgeHandlers = { session: track(input => input.entityRef.startsWith('ccs_') ? (transcripts ? transcripts(input) : Promise.resolve({ status: 'unavailable' as const })) : sessions(input)), derived: track(input => input.entityRef.startsWith('cm_') ? canonical(input) : input.entityRef.startsWith('gae_') ? options.storage.activity.delete(input) : /^(grc_|gqc_)/.test(input.entityRef) ? options.storage.context.delete(input) : Promise.resolve({ status: 'unavailable' })) };
         try {
             // Commit each erasure or proof backoff before the next stop wait so
             // cancelling a later wait cannot undo work or monopolize the next pass.

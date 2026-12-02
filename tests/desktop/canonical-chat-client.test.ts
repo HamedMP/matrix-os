@@ -393,6 +393,15 @@ describe("canonical Chat client", () => {
     );
   });
 
+  it("uses the guarded archive endpoint with the confirmed revision", async () => {
+    const remove = vi.fn(async () => ({ chatId: record.chat.id, deletedAt: "2026-08-26T12:00:00.000Z" }));
+    const client = createCanonicalChatClient(api({ delete: remove }));
+    await client.delete(record.chat.id, "req_client_archive_delete", 3);
+    expect(remove).toHaveBeenCalledWith("/api/chats/chat_client_test/archived?clientRequestId=req_client_archive_delete&baseRevision=3&readStateVersion=1&importSourceVersion=1");
+    await expect(client.delete(record.chat.id, "req_invalid", -1)).rejects.toThrow();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it("loads a bounded message page and rejects malformed Gateway projections", async () => {
     const get = vi.fn(async () => ({
       record,

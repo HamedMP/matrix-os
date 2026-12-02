@@ -1,4 +1,4 @@
-import { claimedRoutineChatOrigin, initialRoutineChatOrigin, projectRoutineOriginInteraction, routineChatOriginForInteraction } from "./routine-chat-origin-map.js";
+import { claimedRoutineChatOrigin, initialRoutineChatOrigin, projectRoutineOriginInteraction, routineChatOriginForInteraction, type RoutineChatOrigin } from "./routine-chat-origin-map.js";
 import { hasLiveDirectRoutineOrigin, isCurrentDirectRoutineOrigin, isDirectRoutineTarget } from "./routine-direct-chat-lifecycle.js";
 import { RoutineAuthorizationSchema, routineApprovalDigest, routineSelection, hasLiveRoutineChat, type RoutineAuthorization } from "./routine-authorization.js";
 import { z } from "zod/v4";
@@ -6,7 +6,7 @@ import { BOT_ROUTINE_APPROVAL_PREVIEW_LIMIT, BotRoutineProposalSchema, BotRoutin
 import type { OwnerBotDatabase } from "./database.js";
 import { sql, type Kysely } from "kysely";
 import { projectBotInteraction } from "./interactions.js";
-import type { BotStateTransaction, BotStateTransactions } from "./events.js";
+import { publishBotInteractionResolved, publishRoutineOriginApprovalChange, type BotStateTransaction, type BotStateTransactions } from "./events.js";
 import type { BotRuntimeBinding } from "./runtime-registry.js";
 import type { ChatGptPlanAuthority } from "./chatgpt-plan.js";
 import type { BotInteractionRecord } from "./repositories/interactions.js";
@@ -58,7 +58,7 @@ export function createBotRoutineApprovals(deps: {
       definitionRevision: await definitionRevision(binding.ownerId, binding.botId)
     });
     const direct = isDirectRoutineTarget(binding);
-    const origin = direct ? await claimedRoutineChatOrigin(tx.db, binding, source.computerId) : undefined;
+    const origin = await claimedRoutineChatOrigin(tx.db, binding, source.computerId);
     if (direct && (!origin || !await isCurrentDirectRoutineOrigin(tx.db, origin))) throw new BotStateError("not_found");
     if (!(await sourceMatches(binding.ownerId, proposal, source))) throw new BotStateError("invalid_input");
     const preview = JSON.stringify({
@@ -77,7 +77,7 @@ export function createBotRoutineApprovals(deps: {
       const argsHash = routineApprovalDigest(proposal, source),
         policyRevision = source.grantRevision;
       const {
-        interaction
+        interaction, expired
       } = await createBotInteractionsRepository(tx.db).create({
         ownerId: binding.ownerId,
         botId: binding.botId,
@@ -112,6 +112,7 @@ export function createBotRoutineApprovals(deps: {
         expiresAt,
         now: at
       }, tx.db);
+      for (const overdue of expired) await publishBotInteractionResolved(tx, overdue);
       await tx.publish(binding.chatId, "interaction.requested", {
         interactionId: interaction.interactionId,
         chatId: binding.chatId,
@@ -121,9 +122,10 @@ export function createBotRoutineApprovals(deps: {
         expiresAt,
         revision: interaction.revision
       });
+      await publishRoutineOriginApprovalChange(tx, origin, "interaction.requested");
       if (await definitionRevision(binding.ownerId, binding.botId) !== source.definitionRevision
         || !await sourceMatches(binding.ownerId, proposal, source)
-        || origin && !await isCurrentDirectRoutineOrigin(tx.db, origin)) throw new BotStateError("invalid_input");
+        || direct && origin && !await isCurrentDirectRoutineOrigin(tx.db, origin)) throw new BotStateError("invalid_input");
       return { interactionId: interaction.interactionId, status: "pending" as const };
   }
   async function authorize(routine: BotRoutine, executor: BotExecutor = deps.db): Promise<boolean> {
@@ -161,10 +163,10 @@ export function createBotRoutineApprovals(deps: {
           .where("owner_id", "=", ownerId).where("status", "=", "pending").where("expires_at", ">", at)
           .where(sql<boolean>`payload->>'tool' = 'routine.activate'`).limit(32).execute();
         const interactions = createBotInteractionsRepository(tx.db), approvals = createBotApprovalsRepository(tx.db);
-        const projectEdit = async (record: BotInteractionRecord) => {
+        const projectEdit = async (record: BotInteractionRecord, mapped?: RoutineChatOrigin) => {
           const view = projectBotInteraction(record, ownerId);
           if (!isDirectRoutineTarget(existing)) return view;
-          const origin = await routineChatOriginForInteraction(tx.db, record);
+          const origin = mapped ?? await routineChatOriginForInteraction(tx.db, record);
           if (!origin?.directChat || !await isCurrentDirectRoutineOrigin(tx.db, origin)) throw new BotStateError("not_found");
           return projectRoutineOriginInteraction(view, origin);
         };
@@ -182,15 +184,18 @@ export function createBotRoutineApprovals(deps: {
         const previousApproval = await approvals.get({ ownerId, approvalId: existing.approvalId! });
         if (!previousApproval) throw new BotStateError("not_found");
         const expiresAt = new Date(Date.parse(at) + 86400000).toISOString();
-        const { interaction } = await interactions.create({ ownerId, botId: existing.botId, chatId: existing.chatId,
+        const { interaction, expired } = await interactions.create({ ownerId, botId: existing.botId, chatId: existing.chatId,
           taskId: previousApproval.taskId, kind: "approval", responderActorId: ownerId, blocking: false, expiresAt, now: at,
           payload: { kind: "approval", tool: "routine.activate", preview, argsDigest: argsHash, audience: "direct", policyRevision: source.grantRevision } });
         await approvals.create({ ownerId, botId: existing.botId, approvalId: interaction.interactionId,
           taskId: previousApproval.taskId, runId: previousApproval.runId, tool: "routine.activate", argsHash, account: source.accountId,
           audience: "direct", policyRevision: source.grantRevision, expiresAt, now: at });
+        for (const overdue of expired) await publishBotInteractionResolved(tx, overdue);
         await tx.publish(existing.chatId, "interaction.requested", { interactionId: interaction.interactionId, chatId: existing.chatId,
           agentId: existing.botId, kind: "approval", blocking: false, expiresAt, revision: interaction.revision });
-        return { interaction: await projectEdit(interaction) };
+        const origin = await routineChatOriginForInteraction(tx.db, interaction);
+        await publishRoutineOriginApprovalChange(tx, origin, "interaction.requested");
+        return { interaction: await projectEdit(interaction, origin) };
       });
     },
     async propose(binding: BotRuntimeBinding, raw: unknown) {

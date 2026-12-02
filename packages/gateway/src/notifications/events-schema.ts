@@ -2,20 +2,52 @@ import { sql, type ColumnType, type Transaction } from "kysely";
 import type { NotificationDatabase } from "./schema.js";
 
 type Timestamp = ColumnType<Date, Date, Date>;
+export type NotificationEventKind = "approval" | "question" | "reply_finished" | "run_failed";
 export interface NotificationEventsTable {
   id: string; owner_id: string; dedupe_key: string;
-  kind: "approval" | "question";
-  source: "canonical_chat" | "bot";
-  source_ref: string; chat_id: string; run_id: string | null;
-  title: string; preview: string | null; urgency: "high";
+  kind: NotificationEventKind;
+  source: "canonical_chat" | "bot" | "coding_agent";
+  source_ref: string; chat_id: string | null; run_id: string | null; message_seq: number | null; thread_id: string | null;
+  title: string; preview: string | null; urgency: "high" | "normal";
   state: "open" | "sending" | "pushed" | "resolved" | "expired" | "suppressed" | "failed";
   phone_send_after: Timestamp; evaluated_at: Timestamp | null; claimed_at: Timestamp | null;
   claim_token: string | null; push_attempts: number;
   expires_at: Timestamp; created_at: Timestamp; resolved_at: Timestamp | null;
 }
+
+export async function addCanonicalRunNotifications(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    ADD COLUMN message_seq bigint CHECK (message_seq > 0),
+    DROP CONSTRAINT notification_events_kind_check,
+    ADD CONSTRAINT notification_events_kind_check CHECK (kind IN ('approval','question','reply_finished','run_failed')),
+    DROP CONSTRAINT notification_events_urgency_check,
+    ADD CONSTRAINT notification_events_urgency_check CHECK (urgency IN ('high','normal'))`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_chat ON notification_events(owner_id,chat_id)
+    WHERE state IN ('open','sending','pushed')`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_expiry ON notification_events(owner_id,expires_at)
+    WHERE state IN ('open','sending','pushed')`.execute(trx);
+}
+
+export async function addCodingAgentNotifications(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    ADD COLUMN thread_id text CHECK (char_length(thread_id) <= 160),
+    ALTER COLUMN chat_id DROP NOT NULL,
+    DROP CONSTRAINT notification_events_source_check,
+    ADD CONSTRAINT notification_events_source_check CHECK (source IN ('canonical_chat','bot','coding_agent')),
+    ADD CONSTRAINT notification_events_target_check CHECK (
+      (source='coding_agent' AND thread_id IS NOT NULL AND chat_id IS NULL)
+      OR (source!='coding_agent' AND thread_id IS NULL AND chat_id IS NOT NULL)
+    )`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_thread ON notification_events(owner_id,thread_id)
+    WHERE state IN ('open','sending','pushed') AND source='coding_agent'`.execute(trx);
+}
 export interface NotificationAttemptsTable {
   id: string; event_id: string; channel: "expo_push"; device_id: string | null;
   outcome: "sent" | "failed"; created_at: Timestamp;
+  dismiss_after: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  dismiss_claim_token: ColumnType<string | null, string | null | undefined, string | null>;
+  dismiss_attempts: ColumnType<number, number | undefined, number>;
+  dismissed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export async function createAttentionTables(trx: Transaction<NotificationDatabase>): Promise<void> {

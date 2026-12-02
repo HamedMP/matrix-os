@@ -38,6 +38,25 @@ beforeEach(() => {
 });
 
 describe("canonical shell Chat state", () => {
+  it("keeps a changed archive intact through the state and client deletion wrappers", async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        if (url.includes("/archived?") && new URL(url).searchParams.get("baseRevision") === "3") {
+          return Response.json({ error: "Chat changed" }, { status: 409 });
+        }
+        return Response.json({ chatId: "chat_a", deletedAt: "2026-08-31T00:00:01.000Z" });
+      }
+      if (url.includes("/api/chats?")) return Response.json({ items: [record("chat_a", "Restored chat", 4)] });
+      if (url.includes("/api/chats/chat_a?")) return Response.json(detail("chat_a", "Restored chat", 4));
+      throw new Error("Unexpected archive deletion fixture request");
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    await act(async () => { await expect(result.current.archiveClient.delete("chat_a", "req_guarded_delete", 3)).rejects.toThrow(); });
+    expect(result.current.conversations.map(chat => chat.id)).toContain("chat_a");
+    expect(fetchFn.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+  });
   it.each(["running", "completed"] as const)("projects the %s canonical run's worktree into Web file scope", async stage => {
     const { snapshot } = createCanonicalChatFixture(stage);
     const { project: _project, providerBinding: _binding, activeRun, ...chat } = snapshot.chat;

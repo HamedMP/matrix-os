@@ -1,3 +1,4 @@
+import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import type { OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
@@ -1694,10 +1695,12 @@ export class ChatRepository {
   async hardDelete(ownerInput: ChatOwner, input: {
     chatId: string;
     clientRequestId: string;
+    archivedRevision?: number;
   }): Promise<{ chatId: string; deletedAt: string }> {
     const owner = validateOwner(ownerInput);
     CanonicalChatIdSchema.parse(input.chatId);
     CanonicalChatRequestIdSchema.parse(input.clientRequestId);
+    if (input.archivedRevision !== undefined) CanonicalDeleteArchivedChatRequestSchema.shape.baseRevision.parse(input.archivedRevision);
     return this.transact(async (trx) => {
       const priorRequest = await trx.selectFrom("chat_deletions").selectAll()
         .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
@@ -1725,6 +1728,9 @@ export class ChatRepository {
           };
         }
         throw new ChatNotFoundError(input.chatId);
+      }
+      if (input.archivedRevision !== undefined && (chat.lifecycle !== "archived" || Number(chat.revision) !== input.archivedRevision)) {
+        throw new ChatConflictError(input.chatId, Number(chat.revision));
       }
       if (await activeRunQuery(trx, input.chatId)) throw new ChatBusyError(input.chatId);
       const deletion = await trx.insertInto("chat_deletions").values({

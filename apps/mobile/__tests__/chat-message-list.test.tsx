@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import { AccessibilityInfo, FlatList, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
+import { AccessibilityInfo, FlatList, ScrollView, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
 
@@ -28,6 +28,7 @@ const reply = message({
   id: "msg_reply", role: "assistant", text: "Done. It has a daily checklist.", elapsedSeconds: 12,
   activities: [{ id: "step_1", kind: "tool", state: "completed", label: "Created the app" }],
 });
+const textLayout = { nativeEvent: { layout: { x: 0, y: 0, width: 350, height: 100 } } };
 
 describe("MessageList", () => {
   beforeEach(() => jest.useFakeTimers());
@@ -48,6 +49,94 @@ describe("MessageList", () => {
     expect(content).toMatchObject({ paddingHorizontal: 20, paddingVertical: 20, gap: 14 });
     // A short chat rests on the composer, as drawn, rather than under the top bar.
     expect(content.justifyContent).toBeUndefined();
+  });
+
+  it("anchors the transcript above a growing reply through its final update", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const view = render(<MessageList messages={[question]} chatId="chat_1" />);
+    const anchor = () => screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition;
+    expect(anchor()).toBeUndefined();
+
+    view.rerender(<MessageList messages={[{ ...working, text: "" }, question]} chatId="chat_1" />);
+    expect(anchor()).toBeUndefined();
+
+    view.rerender(<MessageList messages={[working, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+
+    view.rerender(<MessageList messages={[{ ...working, text: "The opening line. More detail." }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+
+    const final = { ...working, text: `${working.text}\n\n${"More detail. ".repeat(120)}`, isRunning: false };
+    view.rerender(<MessageList messages={[final, question]} chatId="chat_1" />);
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+    expect(scrollToOffset).not.toHaveBeenCalled();
+
+    const nextQuestion = { ...question, id: "msg_next", delivery: "sending" as const };
+    view.rerender(<MessageList messages={[nextQuestion, final, question]} chatId="chat_1" />);
+    expect(anchor()).toBeUndefined();
+    expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+  });
+
+  it("uses the preceding prompt as the native anchor across reply sections and a footer", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const later = { ...working, id: "msg_later", text: "More details." };
+    const view = render(
+      <MessageList messages={[working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    view.rerender(
+      <MessageList messages={[later, working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 3 });
+
+    view.rerender(<MessageList messages={[reply, question]} chatId="chat_2" />);
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toBeUndefined();
+  });
+
+  it("keeps a reader's place when they start a drag before the reply has text", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const working = { ...reply, text: "", isRunning: true };
+    const view = render(<MessageList messages={[working, question]} chatId="chat_1" />);
+    fireEvent(screen.UNSAFE_getByType(ScrollView), "scrollBeginDrag", { nativeEvent: { contentOffset: { x: 0, y: 120 } } });
+
+    view.rerender(<MessageList messages={[{ ...working, text: "The opening line." }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it("positions the opening when a completed reply replaces a working placeholder", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, text: "The complete opening. ".repeat(120) }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it("anchors a streaming reply to the successful prompt below a retained failed send", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const failed = message({ id: "msg_failed", role: "user", text: "An earlier send", delivery: "failed" });
+    const view = render(<MessageList messages={[failed, question]} chatId="chat_1" />);
+    const working = { ...reply, text: "The next opening line.", isRunning: true };
+    view.rerender(<MessageList messages={[failed, working, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(screen.getByText("An earlier send")).toBeTruthy();
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 1, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 2 });
   });
 
   it("draws a footer after the newest message, which an inverted list takes as its header", () => {

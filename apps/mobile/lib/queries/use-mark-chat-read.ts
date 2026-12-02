@@ -1,4 +1,4 @@
-import type { CanonicalChatDetailResponse, CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
+import { canonicalChatDisplayedIncomingSeq, type CanonicalChatDetailResponse, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
 import { useDrawerStatus } from "expo-router/drawer";
@@ -42,10 +42,7 @@ export function chatReadAcknowledgement(
   const state = detail.record.readState;
   if (!state?.unread) return null;
   if (state.markedUnread && state.version > initialVersion) return null;
-  let throughSeq = 0;
-  for (const message of detail.messages) {
-    if (message.role === "assistant" && message.state === "committed") throughSeq = Math.max(throughSeq, message.seq);
-  }
+  const throughSeq = canonicalChatDisplayedIncomingSeq(detail.messages, detail.runs, { includeRoutineReceipts: false });
   if (!state.markedUnread && throughSeq <= state.readThroughSeq) return null;
   return { type: "mark_read", throughSeq, baseVersion: state.version };
 }
@@ -60,7 +57,7 @@ function useAppActive(): boolean {
 }
 
 /**
- * Coalesces reads for two seconds, through only the committed replies delivered
+ * Coalesces reads for two seconds, through only the finished replies delivered
  * to this view. One request runs at a time; navigation, account/computer changes
  * and backgrounding cancel unsent work. A manual reminder survives this visit.
  */

@@ -12,7 +12,6 @@ import { createPushAdapter, type PushAdapter } from "../channels/push.js";
 import type { PushTokenStore } from "../notifications/push-tokens.js";
 import type { OwnerDatabaseServices } from "./owner-database.js";
 import { initializeCanonicalNotifications } from "./notifications.js";
-import { isCanonicalNotificationThread } from "../notifications/canonical-thread.js";
 import { createPushDeliveryReceipts } from "../notifications/delivery-receipts.js";
 import { createSessionStore } from "../session-store.js";
 import { createTelegramAdapter, type TelegramAdapter } from "../channels/telegram.js";
@@ -67,6 +66,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
     attentionReceipts: options.notificationServices?.kyselyInstance ? createPushDeliveryReceipts(options.notificationServices.kyselyInstance) : undefined,
     tokens: pushTokens,
     handle: process.env.MATRIX_HANDLE,
+    runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     ownerId: process.env.MATRIX_USER_ID || process.env.MATRIX_CLERK_USER_ID,
   });
 
@@ -200,22 +200,21 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
         });
     },
   });
+  const notificationServices = options.notificationServices;
+  const notificationRouter = notificationServices && initializeCanonicalNotifications({
+    db: notificationServices.kyselyInstance, push: pushAdapter, preferences: codingAgentNotificationPreferenceStore.preferences,
+    threads: codingAgentThreadStore,
+  });
+  if (notificationServices) notificationServices.notificationRouter = notificationRouter ?? undefined;
   const codingAgentAttentionNotifications = codingAgentThreadStore
     ? registerCodingAgentAttentionNotifications({
       threads: codingAgentThreadStore,
       send: (reply) => channelManager.send(reply),
       preferences: codingAgentNotificationPreferenceStore,
-      isCanonicalThread: async (ownerId, threadId) => {
-        const services = options.notificationServices;
-        return !!(services?.notificationRouter && process.env.MATRIX_NOTIFICATIONS_ROUTER !== "off"
-          && services.chatRepository && await isCanonicalNotificationThread(services.chatRepository.kysely, codingAgentThreadStore, ownerId, threadId));
-      },
+      enabled: () => !notificationRouter || process.env.MATRIX_NOTIFICATIONS_ROUTER === "off",
+      reserve: notificationRouter?.reserveLegacyThreadPush,
     })
     : undefined;
-  if (options.notificationServices) options.notificationServices.notificationRouter = initializeCanonicalNotifications({
-    db: options.notificationServices.kyselyInstance, push: pushAdapter, preferences: codingAgentNotificationPreferenceStore.preferences,
-  });
-
   const started = channelManager.start();
   const ready = started.then(() => undefined, (err: unknown) => {
     logBestEffortFailure("Channel startup failed", err);

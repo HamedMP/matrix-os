@@ -163,6 +163,7 @@ interface SettingsProps {
     loading: boolean;
     error: string | null;
     collectAcquisitionSource?: boolean;
+    onAcquisitionSourceAnswered?: () => void;
     freePlan?: boolean;
   };
   onOpenAgentTerminal?: (action: TerminalLaunchAction) => void;
