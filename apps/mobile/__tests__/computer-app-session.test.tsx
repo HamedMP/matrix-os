@@ -36,6 +36,9 @@ import { createAppSession, fetchInstalledApps } from "../lib/requests/apps";
 describe("installed app identity and runtime sessions", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // A computer without the App OS API: the session is what it was.
+    jest.spyOn(global, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
     mockFetchInstalledApps.mockResolvedValue([{ name: "Chess", slug: "chess", file: "games/chess/index.html", path: "/files/apps/games/chess/index.html" }]);
     mockUseQuery.mockReturnValueOnce({ data: { handle: "fixture", runtimeSlot: "live", gatewayPath: "/vm/fixture" } })
       .mockReturnValueOnce({ data: { launchUrl: "/apps/chess/?session=fixture" } });

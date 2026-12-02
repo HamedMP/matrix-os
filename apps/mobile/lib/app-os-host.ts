@@ -19,7 +19,14 @@ export interface AppOsConnection {
   /** Name from the authenticated app catalog. */
   name: string;
   request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit): Promise<Response>;
-  openSocket(app: string, signal: AbortSignal): Promise<WebSocket>;
+  openSocket(app: string, installation: string, signal: AbortSignal): Promise<WebSocket>;
+}
+/** The connection of one launch URL. */
+export interface AppOsLaunch extends AppOsConnection {
+  /** Read before this launch URL loads, and never given to a page. */
+  installation: string | undefined;
+  /** Launches the app again when it was replaced since. */
+  reloaded(app: string, signal: AbortSignal): Promise<void>;
 }
 export type MobileAppOsHost = AppOsTransport & { dispose(): void };
 
@@ -48,9 +55,13 @@ function pageFailure({ error: { code, scope } }: AppOsFailure): AppOsFailure {
   return { ok: false, error: { code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}) } };
 }
 
-/** App OS API for one app document. `dispose` ends its calls, prompts, streams and socket. */
-export function createMobileAppOsHost({ app, launch, connection, approvals }: {
-  app: string; launch: string; connection(): AppOsConnection | undefined; approvals: AppOsApprovals;
+/**
+ * App OS API for one app document. `dispose` ends its calls, prompts, streams
+ * and socket. `installation` was read before the document loaded and never
+ * changes: after a `conflict` only a new document can use the API again.
+ */
+export function createMobileAppOsHost({ app, installation, launch, connection, approvals }: {
+  app: string; installation: string | undefined; launch: string; connection(): AppOsConnection | undefined; approvals: AppOsApprovals;
 }): MobileAppOsHost {
   const lifetime = new AbortController();
   const streams = new Map<string, Stream>();
@@ -86,8 +97,9 @@ export function createMobileAppOsHost({ app, launch, connection, approvals }: {
     const target = connected();
     const first = await attempt();
     if (first.ok) return first;
-    const { code, scope, installation } = first.error;
+    const { code, scope } = first.error;
     if (code !== "approval_required" || !scope || !installation) return pageFailure(first);
+    if (first.error.installation !== installation) return appOsFailure("conflict");
     const outcome = await approvals.request({
       launch, computer: target.computer, app, name: target.name, scope, installation, signal: lifetime.signal,
       async grant() {
@@ -173,13 +185,13 @@ export function createMobileAppOsHost({ app, launch, connection, approvals }: {
     }
   }
 
-  function ensureLink(): Link {
+  function ensureLink(loaded: string): Link {
     if (link) return link;
     let settle!: Link["settle"];
     const ready = new Promise<WebSocket>((resolve, reject) => { settle = { resolve, reject }; });
     const created: Link = { ws: null, isReady: false, ready, settle, ping: undefined, awaitingPong: false };
     link = created;
-    connected().openSocket(app, lifetime.signal).then((ws) => {
+    connected().openSocket(app, loaded, lifetime.signal).then((ws) => {
       if (link !== created) { ws.close(); return; }
       created.ws = ws;
       ws.onmessage = (event) => receive(created, event.data);
@@ -191,12 +203,13 @@ export function createMobileAppOsHost({ app, launch, connection, approvals }: {
 
   async function openOnce(operation: string, input: unknown, handlers: Handlers): Promise<{ ok: true; id: string } | AppOsFailure> {
     connected();
+    if (!installation) return appOsFailure("unavailable");
     if (streams.size >= APP_OS_STREAMS_PER_DOCUMENT) return appOsFailure("busy");
     const id = `s${++streamSeq}`;
     const frame: AppOsClientFrame = { type: "open", id, operation, input };
     if (appOsUtf8Bytes(JSON.stringify(frame)) > MAX_APP_OS_CLIENT_FRAME_BYTES) return appOsFailure("too_large");
     const reply = await new Promise<{ ok: true } | AppOsFailure>((resolve) => {
-      const target = ensureLink();
+      const target = ensureLink(installation);
       const timer = setTimeout(() => {
         if (!target.isReady) { drop(target); return; }
         transmit({ type: "close", id });
@@ -216,12 +229,16 @@ export function createMobileAppOsHost({ app, launch, connection, approvals }: {
 
   return {
     async describe() {
-      const reply = await post(connected(), APP_OS_CALL_PATH, JSON.stringify({ app, operation: APP_OS_DESCRIBE_OPERATION, input: {} }), MAX_APP_OS_CALL_REPLY_BYTES);
+      const reply = await post(connected(), APP_OS_CALL_PATH, JSON.stringify({ app, operation: APP_OS_DESCRIBE_OPERATION, input: {}, installation }), MAX_APP_OS_CALL_REPLY_BYTES);
       if (!reply.ok) throw new AppOsError(reply.error.code);
-      return AppOsDescriptionSchema.parse(reply.result);
+      const { version, operations, installation: described } = AppOsDescriptionSchema.parse(reply.result);
+      // Another installation's powers are not this document's.
+      if (described !== installation) throw new AppOsError("unavailable");
+      return { version, operations };
     },
     async call(operation, input) {
-      const request = AppOsCallRequestSchema.safeParse({ app, operation, input: input ?? {} });
+      if (!installation) return appOsFailure("unavailable");
+      const request = AppOsCallRequestSchema.safeParse({ app, operation, input: input ?? {}, installation });
       if (!request.success) return appOsFailure("invalid_request");
       const body = JSON.stringify(request.data);
       if (appOsUtf8Bytes(body) > MAX_APP_OS_CALL_REQUEST_BYTES) return appOsFailure("too_large");
