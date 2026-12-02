@@ -199,11 +199,31 @@ describe('fleet viewer resolver', () => {
   it('accepts a Clerk browser session from the cookie', async () => {
     const clerkAuth = {
       extractToken: vi.fn(() => 'clerk-token'),
-      verify: vi.fn(async () => ({ authenticated: true, userId: STAFF, sessionId: 'sess_1' })),
+      verify: vi.fn(async () => ({ authenticated: true, userId: STAFF, sessionId: 'sess_1', tokenExpiresAt: Math.floor(Date.now() / 1000) + 60 })),
     };
     const resolver = createFleetViewerResolver({ clerkAuth });
     expect(await resolve(resolver, { cookie: '__session=clerk-token' }))
       .toEqual({ actorId: STAFF, provenance: 'clerk-browser', sessionId: 'sess_1' });
+  });
+
+  it('refuses a valid Clerk token that is not a live browser session (no sid or no expiry)', async () => {
+    for (const result of [
+      { authenticated: true, userId: STAFF },
+      { authenticated: true, userId: STAFF, sessionId: 'sess_1' },
+      { authenticated: true, userId: STAFF, sessionId: 'sess_1', tokenExpiresAt: Math.floor(Date.now() / 1000) - 5 },
+    ]) {
+      const clerkAuth = { extractToken: vi.fn(() => 'clerk-token'), verify: vi.fn(async () => result) };
+      expect(await resolve(createFleetViewerResolver({ clerkAuth }), { authorization: 'Bearer clerk-token' })).toBeNull();
+    }
+  });
+
+  it('accepts a browser-labelled sync JWT only with verified human-browser evidence', async () => {
+    const resolver = createFleetViewerResolver({ platformJwtSecret: JWT_SECRET });
+    const base = { secret: JWT_SECRET, clerkUserId: STAFF, handle: 'staff', gatewayUrl: 'https://x', sessionProvenance: 'clerk-browser' as const };
+    const unverified = (await issueSyncJwt(base)).token;
+    expect(await resolve(resolver, { authorization: `Bearer ${unverified}` })).toBeNull();
+    const verified = (await issueSyncJwt({ ...base, verifiedHumanBrowser: true })).token;
+    expect(await resolve(resolver, { authorization: `Bearer ${verified}` })).toEqual({ actorId: STAFF, provenance: 'clerk-browser' });
   });
 
   it('returns null for an invalid Clerk session', async () => {
