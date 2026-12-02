@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   APP_OS_REAUTHORIZE_MS, APP_OS_SOCKET_IDLE_MS, APP_OS_STREAMS, APP_OS_STREAMS_PER_DOCUMENT,
-  MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsFailure,
 } from "@matrix-os/contracts/app-os";
 import { authMiddleware } from "../../../packages/gateway/src/auth.js";
 import { APP_OS_SOCKETS, APP_OS_SOCKETS_PER_APP } from "../../../packages/gateway/src/app-os/socket.js";
-import { ATTACH, OWNERSHIP_KEY, appOsHarness, cleanupHarness, output, settle, snapshot } from "./stream-harness.js";
+import { ATTACH, OWNERSHIP_KEY, appOsHarness, cleanupHarness, needsApproval, output, settle, snapshot } from "./stream-harness.js";
 
 type Harness = Awaited<ReturnType<typeof appOsHarness>>;
 const typed = (h: Harness, index = 0) => h.attachments[index]!.sent.filter((frame) => frame.type === "input").map((frame) => frame.data);
@@ -84,12 +84,15 @@ describe("connecting", () => {
 });
 
 describe("opening", () => {
-  it.each(["undeclared", "approval_required", "denied"] as const)("answers %s with the authorizer's code and scope", async (code) => {
+  it.each([
+    ["undeclared", appOsFailure("undeclared", "terminal.control")], ["denied", appOsFailure("denied", "terminal.control")],
+    ["approval_required, with what a host must ask about", needsApproval()],
+  ])("answers the authorizer's refusal unchanged: %s", async (_name, failure) => {
     const h = await appOsHarness();
-    h.authorize.mockResolvedValue(appOsFailure(code, "terminal.control"));
+    h.authorize.mockResolvedValue(failure);
     const peer = await h.connect();
     peer.open("t");
-    await vi.waitFor(() => expect(peer.of("t")).toEqual([{ type: "error", id: "t", error: appOsFailure(code, "terminal.control").error }]));
+    await vi.waitFor(() => expect(peer.of("t")).toEqual([{ type: "error", id: "t", error: failure.error }]));
     expect(h.authorize).toHaveBeenCalledWith("my-terminal", "terminal.tab.attach", ATTACH);
     expect(h.attachments).toEqual([]);
   });
@@ -168,7 +171,7 @@ describe("opening", () => {
   it("checks again when grants change before the first check answers", async () => {
     const h = await appOsHarness();
     const stale = Promise.withResolvers<{ ok: true; app: { identity: string }; scope: "terminal.control" }>();
-    const current = Promise.withResolvers<ReturnType<typeof appOsFailure>>();
+    const current = Promise.withResolvers<AppOsFailure>();
     h.authorize.mockReturnValueOnce(stale.promise).mockReturnValue(current.promise);
     const peer = await h.connect();
     peer.open("t");
@@ -176,7 +179,7 @@ describe("opening", () => {
     stale.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
     await settle();
     expect(h.attachments).toEqual([]);
-    current.resolve(appOsFailure("approval_required", "terminal.control"));
+    current.resolve(needsApproval());
     await vi.waitFor(() => expect(peer.refusedWith("t")).toEqual(["approval_required"]));
     expect(h.attachments).toEqual([]);
   });
@@ -187,13 +190,13 @@ describe("staying authorized", () => {
     const h = await appOsHarness();
     const peer = await h.connect();
     await peer.opened("t");
-    const pending = Promise.withResolvers<ReturnType<typeof appOsFailure>>();
+    const pending = Promise.withResolvers<AppOsFailure>();
     h.authorize.mockReturnValue(pending.promise);
     h.grantsChanged();
     peer.type("t", "after-revoke\r");
     await settle();
     expect(typed(h)).toEqual([]);
-    pending.resolve(appOsFailure("approval_required", "terminal.control"));
+    pending.resolve(needsApproval());
     await vi.waitFor(() => expect(peer.closedWith("t")).toEqual(["denied"]));
     expect(typed(h)).toEqual([]);
     expect(h.attachments[0]!.closed).toBe(true);

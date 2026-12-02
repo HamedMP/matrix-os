@@ -11,13 +11,12 @@ import {
   appOsFailure,
   isAppOsOperationName,
   type AppOsClientFrame,
-  type AppOsErrorCode,
   type AppOsSubscribeName,
 } from "@matrix-os/contracts/app-os";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import { createAppOsOutbox, type AppOsOutbox, type AppOsPeer } from "./outbox.js";
-import { openAppOsStream, type AppOsAuthorize, type AppOsStream } from "./stream.js";
+import { openAppOsStream, type AppOsAuthorize, type AppOsRefusalCode, type AppOsStream } from "./stream.js";
 import { openAppOsSource, parseAppOsStreamInput, type AppOsTerminalDeps, type AppOsViewer } from "./terminal-stream.js";
 
 /** Each app document has one socket. Twice the stream limit, so idle documents do not block busy ones. */
@@ -131,7 +130,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): voi
 
   function openStream(connection: Connection, frame: Extract<AppOsClientFrame, { type: "open" }>): void {
     const { id, operation, input } = frame;
-    const refuse = (code: AppOsErrorCode) => { connection.outbox.reply({ type: "error", id, error: appOsFailure(code).error }); };
+    const refuse = (code: AppOsRefusalCode) => { connection.outbox.reply({ type: "error", id, error: appOsFailure(code).error }); };
     if (!isSubscribeOperation(operation)) { refuse("invalid_request"); return; }
     const parsed = parseAppOsStreamInput(operation, input);
     if (!parsed.ok) { refuse(parsed.code); return; }
