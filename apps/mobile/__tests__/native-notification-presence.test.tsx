@@ -5,6 +5,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { NotificationClientFrameSchema, NotificationServerFrameSchema, type NotificationServerFrame } from "@matrix-os/contracts/notifications";
 
 import { NativeNotificationPresence } from "@/components/NativeNotificationPresence";
+import * as notificationTransport from "@/lib/notifications/transport";
 import { GatewayClient } from "@/lib/gateway-client";
 
 jest.mock("@/lib/use-notification-computer", () => ({ useNotificationComputer: () => mockComputer }));
@@ -59,7 +60,7 @@ it("shows an actionable banner, clears on resolve and closes on background befor
     appStateChange = callback as typeof appStateChange;
     return { remove: jest.fn() };
   });
-  const connect = jest.spyOn(mockComputer.client, "openNotificationWebSocket");
+  const connect = jest.spyOn(notificationTransport, "openNotificationWebSocket");
   const open = jest.fn(() => true);
   const component = () => (
     <SafeAreaProvider initialMetrics={initialMetrics}><NativeNotificationPresence open={open} /></SafeAreaProvider>
@@ -97,11 +98,10 @@ it("shows an actionable banner, clears on resolve and closes on background befor
   await act(async () => ready(resumedSocket));
 
   const newComputer = computer("https://app.matrix-os.com/vm/new-computer?runtime=preview-1");
-  const switchConnect = jest.spyOn(newComputer.client, "openNotificationWebSocket");
   mockComputer = newComputer;
   const lateMessage = resumedSocket.onmessage!;
   view.rerender(component());
-  await waitFor(() => expect(switchConnect).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(connect).toHaveBeenLastCalledWith(newComputer.client, newComputer.url, expect.any(AbortSignal)));
   act(() => lateMessage.call(resumedSocket, { data: JSON.stringify(alertFrame) } as MessageEvent));
   expect(resumedSocket.readyState).toBe(WebSocket.CLOSED);
   expect(screen.queryByText("Your agent finished a reply")).toBeNull();

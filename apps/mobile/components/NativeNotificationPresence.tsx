@@ -13,6 +13,7 @@ import { getNotificationDeviceId } from "@/lib/notifications/device-id";
 import { applyBackgroundDismiss, applyLiveNotificationBadge } from "@/lib/notifications/native-state";
 import { NotificationPresenceSocket } from "@/lib/notifications/presence-socket";
 import { isNotificationSignOutInProgress, subscribeNotificationSignOut } from "@/lib/notifications/sign-out";
+import { openNotificationWebSocket } from "@/lib/notifications/transport";
 import { useVisibleNotificationChat } from "@/lib/notifications/visible-chat";
 import { parseHostedGatewayUrl } from "@/lib/storage";
 import { useNotificationComputer } from "@/lib/use-notification-computer";
@@ -89,7 +90,7 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
         if (!canUseNative()) return;
         const socket = new NotificationPresenceSocket({
           deviceId, appVersion: nativeApplicationVersion?.slice(0, 40) ?? "",
-          connect: (signal) => client.openNotificationWebSocket(signal),
+          connect: (signal) => openNotificationWebSocket(client, gatewayUrl, signal),
           current: isCurrent, display, clear: reset,
           badge: (count) => { void applyLiveNotificationBadge(count, canUseNative); },
           resolve: (ids) => {
