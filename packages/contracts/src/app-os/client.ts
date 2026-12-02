@@ -82,14 +82,20 @@ type Helpers<Namespace extends string> = Merge<{
 export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
+    dynamic: AppOsDynamic;
     call<A extends CallArgs>(...args: A): Promise<AppOsOutput<A[0]>>;
     subscribe<N extends AppOsSubscribeName>(name: N & OneName<N>, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
   };
   terminal: Helpers<"terminal">;
 }
+/** For operations `describe()` names but this build does not type. Check every result and event before use. */
+export interface AppOsDynamic {
+  call(name: string, input?: unknown): Promise<unknown>;
+  subscribe(name: string, input: unknown, handlers: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }>;
+}
 export const APP_OS_HELPER_NAMESPACES = ["terminal"] as const;
 
-type UntypedHandlers = { onEvent?(event: unknown): void; onClose?(reason: string): void };
+export type UntypedHandlers = { onEvent?(event: unknown): void; onClose?(reason: string): void };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -130,7 +136,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     catch (error: unknown) { console.warn("[app-os] describe failed", error instanceof Error ? error.name : "UnknownError"); }
     const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
     // A newer gateway can serve operations this host was not built with. Their calls pass through it unchanged.
-    const names = [...Object.keys(APP_OS_OPERATIONS), ...entries.map((entry) => isRecord(entry) ? entry.name : undefined)];
+    const names = [...entries.map((entry) => isRecord(entry) ? entry.name : undefined), ...Object.keys(APP_OS_OPERATIONS)];
     return {
       version: APP_OS_VERSION,
       operations: [...new Set(names.filter(isAppOsAppOperationName))].slice(0, APP_OS_DESCRIBED_OPERATIONS).map((name) => {
@@ -220,5 +226,5 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       ? (input?: unknown) => call(name, input)
       : (input: unknown, handlers: UntypedHandlers) => subscribe(name, input, handlers);
   }
-  return { ...helpers, os: Object.freeze({ describe, call, subscribe }) } as unknown as MatrixAppOs;
+  return { ...helpers, os: Object.freeze({ describe, call, subscribe, dynamic: Object.freeze({ call, subscribe }) }) } as unknown as MatrixAppOs;
 }
