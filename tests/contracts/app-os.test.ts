@@ -21,6 +21,7 @@ import {
   MAX_APP_OS_CLIENT_FRAME_BYTES,
   MAX_APP_OS_SEND_BYTES,
   MAX_APP_OS_SNAPSHOT_CHUNK_BYTES,
+  appOsDisplayName,
   appOsFailure,
   appOsScopeSatisfied,
   appOsUtf8Bytes,
@@ -127,6 +128,20 @@ describe("App OS operations", () => {
     expect(input.safeParse({ ...attach, fromSeq: -1 }).success).toBe(false);
   });
 
+  it("neither exposes nor rejects fields added inside nested native objects", () => {
+    const { event } = APP_OS_OPERATIONS["terminal.tab.attach"];
+    expect(event.parse({ type: "canonical-size", canonicalSize: { cols: 80, rows: 24, pixels: 9 } }))
+      .toEqual({ type: "canonical-size", canonicalSize: { cols: 80, rows: 24 } });
+    const removed = { type: "event", seq: 1, event: { kind: "removed", ref: { ...ref, host: "/run/x" } } };
+    expect(APP_OS_OPERATIONS["terminal.events"].event.parse(removed)).toEqual({ type: "event", seq: 1, event: { kind: "removed", ref } });
+  });
+
+  it("has no status time, because status changes carry none", () => {
+    const tab = { ref, name: "build", state: "live", agentStatus: "working", statusAt: "2026-12-02T10:00:00.000Z" };
+    expect(APP_OS_OPERATIONS["terminal.events"].event.parse({ type: "snapshot", seq: 1, tabs: [tab] }))
+      .toEqual({ type: "snapshot", seq: 1, tabs: [{ ref, name: "build", state: "live", agentStatus: "working" }] });
+  });
+
   it("projects the tab list to names and status", () => {
     const tab = { ref, name: "build", status: "running", cwd: "projects/x", nativeHost: { path: "/run" } };
     const reply = { workspaces: [{ id: ref.workspaceId, scope: "main", status: "running", revision: 4, tabs: [tab] }], cursor: 1 };
@@ -198,11 +213,17 @@ describe("App OS operations", () => {
 
 describe("App OS protocol", () => {
   it("bounds calls, replies and grants", () => {
-    expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation: "terminal.tabs.list", input: {} }).success).toBe(true);
+    const installation = "a".repeat(64);
+    expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation: "terminal.tabs.list", input: {}, installation }).success).toBe(true);
+    // Only `os.describe` runs before a host knows the installation it loaded.
+    expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation: "os.describe", input: {} }).success).toBe(true);
+    expect(AppOsDescriptionSchema.parse({ version: 1, operations: [], installation })).toEqual({ version: 1, operations: [], installation });
     for (const request of [
-      { app: "../x", operation: "terminal.tabs.list", input: {} },
-      { app: "my-app", operation: "Terminal/../x", input: {} },
-      { app: "my-app", operation: "terminal.tabs.list", input: {}, scope: "terminal.control" },
+      { app: "my-app", operation: "terminal.tabs.list", input: {} },
+      { app: "my-app", operation: "terminal.tabs.list", input: {}, installation: "1:2" },
+      { app: "../x", operation: "terminal.tabs.list", input: {}, installation },
+      { app: "my-app", operation: "Terminal/../x", input: {}, installation },
+      { app: "my-app", operation: "terminal.tabs.list", input: {}, installation, scope: "terminal.control" },
     ]) expect(AppOsCallRequestSchema.safeParse(request).success).toBe(false);
     expect(AppOsCallReplySchema.parse(appOsFailure("undeclared", "terminal.control"))).toEqual({
       ok: false, error: { code: "undeclared", message: APP_OS_ERROR_MESSAGES.undeclared, scope: "terminal.control" },
@@ -259,6 +280,17 @@ describe("App OS approvals", () => {
       const { [missing]: _dropped, ...rest } = error;
       expect(AppOsCallReplySchema.safeParse({ ok: false, error: rest }).success, missing).toBe(false);
       expect(AppOsServerFrameSchema.safeParse({ type: "error", id: "s1", error: rest }).success, missing).toBe(false);
+    }
+  });
+
+  it("gives every valid manifest name a listable display name", () => {
+    expect(appOsDisplayName("My App", "my-app")).toBe("My App");
+    expect(appOsDisplayName("  \n ", "my-app")).toBe("my-app");
+    expect(appOsDisplayName("Pay\u202eroll\u0000\nBot", "x")).toBe("Pay roll Bot");
+    const long = appOsDisplayName("😀".repeat(400), "my-app");
+    expect(long).toBe("😀".repeat(128));
+    for (const name of [long, "My App"]) {
+      expect(AppOsGrantListSchema.safeParse({ apps: [{ app: "my-app", name, scopes: [] }] }).success).toBe(true);
     }
   });
 
@@ -406,6 +438,7 @@ describe.each([
       [async () => appOsFailure("approval_required", "terminal.control", "a".repeat(64)), { ...fails("approval_required"), scope: "terminal.control" }],
       [async () => ({ ok: false, error: { code: "toString", message: "x" } }), fails("unavailable")],
       [async () => ({ ok: false }), fails("unavailable")],
+      [async () => ({ ok: true }), fails("unavailable")],
       [async () => ({ ok: 1, result: 1 }), fails("unavailable")],
       [async () => undefined, fails("unavailable")],
       [async () => { throw new Error("connect ECONNREFUSED 127.0.0.1"); }, fails("unavailable")],
