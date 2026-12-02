@@ -103,6 +103,7 @@ const KEY_SCHEMAS = {
   providerPreferences: ProviderPreferencesSchema,
   desktopUpdateRelease: DesktopUpdateReleaseSchema,
   keyboardShortcuts: ShortcutOverridesSchema,
+  notificationDeviceId: z.uuid(),
 } as const;
 
 export type LocalStoreKey = keyof typeof KEY_SCHEMAS;

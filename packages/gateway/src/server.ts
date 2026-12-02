@@ -1259,6 +1259,7 @@ export async function createGateway(config: GatewayConfig) {
     sourceControl: codingAgentSourceControlStore,
     notificationPreferences: codingAgentNotificationPreferenceStore,
     notificationDatabase: kyselyInstance,
+    onNotificationOpened: id => ownerDatabaseServices?.notificationRouter?.onOpened(id),
     projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
   });
   app.route("/api/integrations", createIntegrationCapabilityRoutes({

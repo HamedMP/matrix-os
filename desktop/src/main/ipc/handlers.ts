@@ -30,7 +30,7 @@ export interface HandlerContext {
   embeds: EmbedService;
   openExternal: (url: string) => Promise<void>;
   setBadgeCount: (count: number) => void;
-  notify: (input: { threadId: string; title: string; body: string; kind: string }) => void;
+  notify: (input: InvokeRequest<"notify">) => void;
   onRuntimeChanged: (slot: string) => void;
   checkUpdate: () => Promise<DesktopUpdateSnapshot>;
   getUpdateSnapshot: () => DesktopUpdateSnapshot;
