@@ -3,6 +3,7 @@ import { Kysely, sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
 import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { hasVerifiedRuntimeBearer, requireRequestPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { NotificationPresenceRegistry } from "../../packages/gateway/src/notifications/presence-registry.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
 import { issueSyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
@@ -67,5 +68,39 @@ it("retains a device while it is seen and trims the least recent device at the c
     expect(swept.evicted).toHaveLength(31);
   } finally {
     await db.destroy();
+  }
+});
+
+it("delivers to healthy peers before evicting a failed broadcast subscriber", () => {
+  const ownerId = "user_notification_owner";
+  const warn = vi.fn();
+  const registry = new NotificationPresenceRegistry(ownerId, Date.now, warn);
+  const order: string[] = [];
+  const failed = { send: vi.fn<(text: string) => void>(), close: vi.fn(() => { order.push("cleanup"); }) };
+  const healthy = { send: vi.fn<(text: string) => void>(), close: vi.fn() };
+  const connect = (deviceId: string, socket: Parameters<typeof registry.accept>[0]) => {
+    const id = registry.accept(socket);
+    expect(id).toBeDefined();
+    expect(registry.beginHello(id!, deviceId)).toBe(true);
+    expect(registry.activate(id!, { deviceId, surface: "web", permission: "granted", enabled: true,
+      label: "Web browser", appVersion: null, lastSeenAt: new Date().toISOString() })).toBe(true);
+    return id!;
+  };
+  try {
+    const failedId = connect("web-failed-device", failed);
+    connect("web-healthy-device", healthy);
+    const error = new Error("Synthetic socket send failure");
+    failed.send.mockImplementationOnce(() => { throw error; });
+    healthy.send.mockImplementationOnce(() => { order.push("delivery"); });
+
+    registry.broadcast(ownerId, { type: "badge", count: 2 });
+
+    expect(order).toEqual(["delivery", "cleanup"]);
+    expect(healthy.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "badge", count: 2 }));
+    expect(failed.close).toHaveBeenCalledWith(1011, "Connection unavailable");
+    expect(warn).toHaveBeenCalledWith("Notification socket send failed", error);
+    expect(registry.send(ownerId, failedId, { type: "pong" })).toBe(false);
+  } finally {
+    registry.close();
   }
 });
