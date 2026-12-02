@@ -4,7 +4,7 @@ import type { FleetAction, FleetActionType } from '@matrix-os/contracts/fleet-ad
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
 import { ResizeMachineRequestSchema } from '../customer-vps-schema.js';
-import { FLEET_COMP_ID_PREFIX } from './comp-expiry.js';
+import { FLEET_COMP_ID_PREFIX, lockAddMonthScope } from './comp-expiry.js';
 import { cancelOutstandingBillingRuntimeActions, enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
 import type { FleetActionRecord } from './action-store.js';
 
@@ -329,7 +329,7 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
     async guardClaim(a, trx, record, deps) {
       // Two credits prepared together must not both be sent: the cooldown is
       // re-checked under a per-owner lock as the action is claimed.
-      await lockClaimScope(trx, `fleet-add-month:${a.clerkUserId}`);
+      await lockAddMonthScope(trx, a.clerkUserId);
       if (a.mode === 'comp_override') return (await compBlocked(trx, a.clerkUserId)) ? 'conflict' : null;
       const since = new Date(deps.now().getTime() - STRIPE_CREDIT_COOLDOWN_DAYS * DAY_MS);
       return (await recentCredit(trx, a.clerkUserId, since, record.actionId)) ? 'limit' : null;

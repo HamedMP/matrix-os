@@ -14,9 +14,32 @@ import type { PlatformDB } from '../db.js';
  */
 
 export const FLEET_COMP_ID_PREFIX = 'fleet-comp-';
+
+/**
+ * The per-owner lock shared by granting a comp (add a month, at claim) and by
+ * the expiry pass. Holding it across "check paid access, then queue a
+ * suspension" means an extension either commits first (expiry then sees the
+ * new override) or runs after (and cancels the suspension expiry queued).
+ */
+export function addMonthLockScope(clerkUserId: string): string {
+  return `fleet-add-month:${clerkUserId}`;
+}
+
+export async function lockAddMonthScope(trx: PlatformDB, clerkUserId: string): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${addMonthLockScope(clerkUserId)}, 0))`.execute(trx.executor);
+}
 const EXPIRY_BATCH = 100;
 
-export async function suspendExpiredComps(db: PlatformDB, now: Date): Promise<{ handled: number; suspended: number }> {
+export interface CompExpiryOptions {
+  /** Test seam: runs after the paid-access check, before anything is queued. */
+  afterAccessCheck?: (clerkUserId: string) => Promise<void>;
+}
+
+export async function suspendExpiredComps(
+  db: PlatformDB,
+  now: Date,
+  options: CompExpiryOptions = {},
+): Promise<{ handled: number; suspended: number }> {
   const nowIso = now.toISOString();
   const expired = await db.executor.selectFrom('billing_entitlement_overrides').select(['id', 'clerk_user_id'])
     .where('id', 'like', `${FLEET_COMP_ID_PREFIX}%`).where('revoked_at', 'is', null)
@@ -31,7 +54,9 @@ export async function suspendExpiredComps(db: PlatformDB, now: Date): Promise<{ 
         .set({ revoked_at: nowIso }).where('id', '=', comp.id).where('revoked_at', 'is', null)
         .returning('id').executeTakeFirst();
       if (!claimed) return null;
+      await lockAddMonthScope(trx, comp.clerk_user_id);
       if (await hasPaidAccess(trx, comp.clerk_user_id, nowIso)) return 0;
+      await options.afterAccessCheck?.(comp.clerk_user_id);
       const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot'])
         .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
         .where('substrate', '!=', 'metal').where('status', 'in', ['running', 'resuming']).where('deleted_at', 'is', null)
