@@ -66,6 +66,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
     attentionReceipts: options.notificationServices?.kyselyInstance ? createPushDeliveryReceipts(options.notificationServices.kyselyInstance) : undefined,
     tokens: pushTokens,
     handle: process.env.MATRIX_HANDLE,
+    runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     ownerId: process.env.MATRIX_USER_ID || process.env.MATRIX_CLERK_USER_ID,
   });
 

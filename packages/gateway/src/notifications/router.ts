@@ -10,6 +10,8 @@ import { attentionPush, NotificationDeferredError, type NotificationTransport } 
 import { resolveChatNotifications } from "./chat-resolution.js";
 import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } from "./run-source.js";
 import { createThreadNotificationSource } from "./thread-source.js";
+import { createNotificationDismissalWorker } from "./dismissal-worker.js";
+import { createNotificationEventStatus } from "./event-status.js";
 
 export interface NotificationRouterOptions {
   db: Kysely<NotificationDatabase>; ownerId: string;
@@ -21,6 +23,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   const source = createAttentionRequestSource(options.db, options.ownerId);
   const runSource = createCanonicalRunSource(options.db, options.ownerId);
   const repository = createNotificationRepository(options.db, options.ownerId);
+  const eventStatus = createNotificationEventStatus(options.db, options.ownerId);
   const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
   const now = options.now ?? Date.now;
   const enabled = () => !closed && (options.enabled?.() ?? true);
@@ -32,8 +35,12 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   let worker: Promise<void> | undefined, ticking: Promise<void> | undefined, reconciling: Promise<void> | undefined;
   let overflow = false;
   let droppedTerminalEvents = 0, nextDropReportAt = 0;
+  let deliveredCursor: string | undefined;
   const timers: ReturnType<typeof setInterval>[] = []; // Exactly three, cleared on close.
   const warn = (error: unknown) => (options.logger ?? console).warn(`[notifications] Delivery unavailable: ${error instanceof Error ? error.name : "UnknownError"}`);
+  const dismiss = options.transport.dismiss && createNotificationDismissalWorker({
+    db: options.db, ownerId: options.ownerId, now, send: options.transport.dismiss, warn,
+  });
 
   function reportTerminalDrops() {
     if (!droppedTerminalEvents || now() < nextDropReportAt) return;
@@ -155,6 +162,32 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     // Reserve the same request identity that the router will recover after re-enable.
     return !!request && await repository.insert(request, undefined, "suppressed");
   }
+  async function pendingNotification(event: NotificationEvent, showPreview: boolean) {
+    if (event.source === "coding_agent") return threadSource?.pending(event, now(), showPreview);
+    if (isTerminalNotification(event.kind) && event.chat_id && event.run_id) {
+      return runSource(event.chat_id, event.run_id, event.kind, showPreview);
+    }
+    return source.pending(event, now());
+  }
+
+  async function recoverDelivered() {
+    // The durable source can settle while no committed-event listener is running.
+    // Scan a bounded page and rotate the keyset once per reconciliation pass.
+    const page = await eventStatus.listDelivered(now(), deliveredCursor);
+    deliveredCursor = page.nextId;
+    for (let offset = 0; offset < page.rows.length && enabled(); offset += 4) {
+      await Promise.all(page.rows.slice(offset, offset + 4).map(async event => {
+        if (event.source === "coding_agent" && !threadSource) return;
+        try {
+          const pending = await pendingNotification(event, false);
+          if (enabled() && (!pending || ("read" in pending && pending.read))) await eventStatus.opened(event.id, now());
+        } catch (error: unknown) {
+          warn(error);
+        }
+      }));
+    }
+  }
+
   async function deliver(event: NotificationEvent) {
     if (!enabled()) return;
     try {
@@ -170,11 +203,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         await repository.finish(event, "suppressed", now()); return;
       }
       const terminal = isTerminalNotification(kind);
-      const pending = event.source === "coding_agent"
-        ? await threadSource?.pending(event, now(), preferences.content.showPreview)
-        : terminal && event.chat_id && event.run_id
-          ? await runSource(event.chat_id, event.run_id, kind, preferences.content.showPreview)
-          : await source.pending(event, now());
+      const pending = await pendingNotification(event, preferences.content.showPreview);
       if (!pending) { await repository.finish(event, "resolved", now()); return; }
       if (terminal) {
         if ("read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
@@ -190,8 +219,11 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       // A submitted answer may still fail delivery and reopen this same request.
       if ("answerInFlight" in pending && pending.answerInFlight) { await repository.defer(event, now() + 2000); return; }
       if (!enabled() || !await repository.stillClaimed(event)) return;
-      await options.transport.send(attentionPush(event, pending, preferences));
-      if (storageOpen) await repository.finish(event, "pushed", now());
+      const canSend = async () => enabled() && await repository.stillClaimed(event);
+      const dispatched = await options.transport.send(attentionPush(event, pending, preferences), canSend);
+      if (!storageOpen) return;
+      if (dispatched === false) await repository.defer(event, now() + 2000);
+      else await repository.finish(event, "pushed", now());
     } catch (error: unknown) {
       if (storageOpen && error instanceof NotificationDeferredError) { await repository.defer(event, error.retryAt); return; }
       warn(error);
@@ -205,13 +237,17 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     ticking = (async () => {
       const due = await repository.claim(now());
       for (let offset = 0; offset < due.length && !closed; offset += 4) await Promise.all(due.slice(offset, offset + 4).map(deliver));
+      if (!closed && dismiss) await dismiss();
     })().finally(() => { ticking = undefined; });
     return ticking;
   }
   function reconcile(): Promise<void> {
     if (reconciling) return reconciling;
     if (!enabled()) return Promise.resolve();
-    reconciling = ingest().finally(() => { reconciling = undefined; });
+    reconciling = (async () => {
+      await ingest();
+      if (enabled()) await recoverDelivered();
+    })().finally(() => { reconciling = undefined; });
     return reconciling;
   }
   return { onChatEvent, reserveLegacyThreadPush, flush, tick, reconcile,

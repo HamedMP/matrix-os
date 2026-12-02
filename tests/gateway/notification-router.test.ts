@@ -111,7 +111,7 @@ describe("canonical attention delivery", () => {
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       kind: "reply_finished", title: "Matrix OS", body: "Your agent finished a reply",
       target: { type: "chat", chatId: ids.chatId }, timeSensitive: false,
-    }));
+    }), expect.any(Function));
     expect(JSON.stringify(send.mock.calls)).not.toContain("Private");
   });
 
@@ -195,7 +195,7 @@ describe("canonical attention delivery", () => {
     await router.tick();
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       body: "Private reply text", sound: false, timeSensitive: false,
-    }));
+    }), expect.any(Function));
   });
 
   it.each(["failed", "aborted"] as const)("resolves request alerts when a run %s and sends only an eligible failure", async outcome => {
@@ -420,11 +420,13 @@ describe("canonical attention delivery", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("routes canonical Codex approval and reply pushes through the real channel without duplicate thread alerts", async () => {
+  it.each(["primary", "staging"])("routes canonical Codex approval and reply pushes on %s without duplicate thread alerts", async runtimeSlot => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-a6-runtime-"));
     vi.stubEnv("MATRIX_USER_ID", owner.ownerId); vi.stubEnv("MATRIX_HANDLE", "attention-test"); vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "on");
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", runtimeSlot);
     vi.spyOn(Date, "now").mockImplementation(() => now);
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ data: [{ status: "ok" }] })));
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ data: [{ status: "ok" }] }));
     const runtime = createNotificationPreferenceRuntime({ homePath, env: process.env, reviewStore: createReviewStore({ homePath }) });
     const threads = createCodingAgentThreadStore({ homePath, providers: [{ providerId: "codex", startThread({ thread, nextEventId }) {
       return [AgentThreadEventSchema.parse({ type: "approval.requested", eventId: nextEventId(), threadId: thread.id,
@@ -454,8 +456,9 @@ describe("canonical attention delivery", () => {
       await router.flush(); now += 15_000; await router.tick();
       expect(legacySend).not.toHaveBeenCalled();
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0]).toMatchObject({ channelId: "attention",
-        data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } }, interruptionLevel: "active" });
+      const approval = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0];
+      expect(approval).toMatchObject({ channelId: "attention", badge: 0,
+        data: { v: 1, handle: "attention-test", runtimeSlot, target: { type: "chat", chatId: ids.chatId } }, interruptionLevel: "active" });
       const principal = { userId: owner.ownerId, source: "configured-container" as const };
       await threads.ingestProviderEvents(principal, created.snapshot.thread.id, { events: [AgentThreadEventSchema.parse({
         type: "thread.completed", threadId: created.snapshot.thread.id, eventId: "evt_canonical_finished",
@@ -468,10 +471,20 @@ describe("canonical attention delivery", () => {
       });
       await router.flush(); now += 60_000; await router.tick();
       expect(legacySend).not.toHaveBeenCalled();
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
-      expect(JSON.parse(fetchSpy.mock.calls[1][1]?.body as string)[0]).toMatchObject({ channelId: "replies",
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      const messages = fetchSpy.mock.calls.slice(1).map(([, init]) => JSON.parse(init?.body as string)[0]);
+      const reply = messages.find(message => message.channelId === "replies");
+      expect(reply).toMatchObject({ channelId: "replies", badge: 1,
         collapseId: ids.chatId, body: "Your agent finished a reply", interruptionLevel: "active",
-        data: { v: 1, handle: "attention-test", target: { type: "chat", chatId: ids.chatId } } });
+        data: { v: 1, handle: "attention-test", runtimeSlot, target: { type: "chat", chatId: ids.chatId } } });
+      expect(messages.find(message => message.data.type === "dismiss")).toMatchObject({ contentAvailable: true,
+        data: { v: 1, type: "dismiss", handle: "attention-test", runtimeSlot, notificationIds: [approval.data.notificationId], badge: 1 } });
+      await repository.updateReadState(owner, ids.chatId, { type: "mark_read", throughSeq: 2, baseVersion: 0 });
+      await router.flush();
+      await router.tick();
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+      expect(JSON.parse(fetchSpy.mock.calls[3][1]?.body as string)[0]).toMatchObject({ contentAvailable: true,
+        data: { type: "dismiss", notificationIds: [reply.data.notificationId], badge: 0 } });
       vi.stubEnv("MATRIX_NOTIFICATIONS_ROUTER", "off");
       await threads.createThread({ userId: owner.ownerId, source: "configured-container" }, { providerId: "codex", prompt: "Review",
         clientRequestId: "req_standalone" });
@@ -538,6 +551,6 @@ describe("canonical attention delivery", () => {
     // Isolate the overflow request's delivery after proving every source row was retained.
     await db.updateTable("notification_events").set({ state: "suppressed" }).where("id", "!=", last.id).execute();
     now += 15_000; await router.tick(); await router.tick();
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: last.id }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: last.id }), expect.any(Function));
   }, 60_000);
 });

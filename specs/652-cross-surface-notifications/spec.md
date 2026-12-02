@@ -294,7 +294,14 @@ A9 implementation notes (ENG-453):
 - The worker reads bounded journal identities before checking the thread. A concurrent recovery can insert a newer request without an older snapshot resolving it.
 - The legacy bridge only delivers on the configured runtime when the router is off. Before sending, it reserves the same key recovery uses. A canonical Chat run reserves its run and approval or question ID, including when the thread commits before its Chat binding is stored. A standalone thread reserves its thread event. A failed fallback can leave that reserved request without a phone alert.
 
-**A10 · Resolve and dismiss events** (gateway): on resolution, send a silent `dismiss` push with the resolved ids, and include a `badge` count in every push. Delete the legacy coding-agent bridge and its kill-switch branch. Evidence: N/A.
+**A10 · Resolve and dismiss events** (gateway). Evidence: N/A (gateway API and transport only).
+
+- `GET /api/notifications?state=open` returns `{handle, runtimeSlot?, notifications: [{id}], nextCursor, badge}` for the authenticated owner's runtime. Clients follow opaque cursors until `nextCursor` is null. `badge` counts active, unread canonical Chat conversations on this runtime, independent of pagination. Open pages, routed alerts and dismissals use the same validated identity from boot configuration. One handle can name both primary and staging. When the runtime slot is missing or invalid, the gateway omits it and clients cannot use the open feed to remove a notification by absence.
+- `POST /api/notifications/:id/opened` durably resolves one owned event. A valid authenticated request succeeds with 204 when the event was already resolved or is absent. Dismissal follows Expo acceptance per device, including receipts that arrive after the event resolves. Unknown provider outcomes and OS delivery limits leave foreground reconciliation as the backstop.
+- Owner schema v7 uses leases on device receipts to recover dismissal after a gateway restart. With mixed Expo tickets, accepted and permanently rejected devices settle and only retryable devices back off. The 30-second source reconciler revisits accepted alerts in bounded pages to catch up on resolutions committed while the listener was offline.
+- Alerts carry Expo's top-level `badge` and add the optional `runtimeSlot` to existing v1 data. A silent message uses normal priority and `data: {v: 1, type: "dismiss", handle, runtimeSlot?, notificationIds, badge}` with up to 20 IDs. Both Expo wake flags are true. Expo gives `contentAvailable` precedence over its compatibility alias, `_contentAvailable`. Carrying the badge in data keeps the APNs background notification free of alert, sound and badge fields. [Expo Push Service format](https://docs.expo.dev/push-notifications/sending-notifications/) · [Apple background notifications](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+- Sign-out uses `DELETE /api/push/register` with `mode: "unregister"` to remove the signed-out phone's delivery while retaining its existing per-computer consent. The older request without `mode` remains an explicit opt-out.
+- The legacy bridge and router kill switch stay available until the router has run on the host-bundle stable channel for a full release. Their deletion requires separate confirmation of that rollout.
 
 **A11 · Clear and badge on the phone** (`apps/mobile/lib/notifications/`): a background task (`Notifications.registerTaskAsync`) handles `dismiss` with `dismissNotificationAsync`. On every foreground, reconcile `getPresentedNotificationsAsync()` against `GET /api/notifications?state=open` and call `setBadgeCountAsync`. Evidence: Native Mobile.
 
@@ -504,7 +511,7 @@ export const NotificationViewSchema = z.object({
 | Field | Value | From |
 | --- | --- | --- |
 | `title`, `body` | Same safe copy as `show` | A6 |
-| `data` | `{ v: 1, notificationId, handle, target }` only, under 1 KiB | A6 (A1 also accepts the old shape) |
+| `data` | `{ v: 1, notificationId, handle, target, runtimeSlot? }` only, under 1 KiB | A6, with runtime slot from A10 (A1 also accepts the old shape) |
 | `channelId` (Android) | `replies` or `attention` | A6, needs A3 |
 | `interruptionLevel` (iOS) | `time-sensitive` for approvals and questions when `content.timeSensitive` is on; `active` otherwise | A6, needs A3 |
 | `collapseId` | The chat or thread id for replies; the event id for approvals and questions | A6 |
@@ -642,9 +649,10 @@ There are no inbound webhooks. Expo receipts are polled.
 | `POST/DELETE /api/push/register` | existing; persisted in A2; removed in C5 | Native Mobile | Owner principal | Existing Zod schema; `bodyLimit` 4 KiB (add it to DELETE if missing) |
 | `POST /api/push/status` | A5 review correction | Native Mobile settings/foreground | Verified owner principal | Read-only POST; strict retained-identity body (1–512 chars), 4 KiB limit; enabled true/false/null and registered boolean only, generic errors |
 | `POST /api/push/register` with `mode=refresh` | A5 consent correction | Native Mobile foreground | Verified runtime owner; server consent must already be on | Strict bounded identity/token/platform fields, 4 KiB limit; conditional transaction cannot grant consent |
+| `DELETE /api/push/register` with `mode=unregister` | A10 | Native Mobile sign-out | Verified runtime owner | 4 KiB limit; strict private identity and optional delivery token; consent survives |
 | `PATCH /api/chats/:chatId/read-state` | existing; used by mobile from A7 | Native Mobile | Owner principal | Existing |
-| `GET /api/notifications` | A10 | Owner clients | Owner principal | Zod query: `state` ∈ {open}, `limit` 1–100, opaque cursor ≤ 200 chars |
-| `POST /api/notifications/:id/opened` | A10 | Native Mobile cold start | Owner principal | `bodyLimit` 1 KiB, uuid param, owner-scoped update |
+| `GET /api/notifications` | A10 | Owner clients | Verified runtime owner | Strict query with `state=open`, `limit` 1–100, opaque cursor ≤ 200 chars |
+| `POST /api/notifications/:id/opened` | A10 | Native Mobile cold start | Verified runtime owner | `bodyLimit` 1 KiB, UUID param, empty body, owner-scoped update |
 | `GET/PUT /api/notifications/preferences` | A4 | Owner clients | Owner principal | `bodyLimit` 16 KiB, strict full-replace schema with base `revision`, 409 on mismatch |
 | `GET/PUT/PATCH /api/coding-agents/notification-preferences` | existing; projection from A4; removed in B4 | Electron | Owner principal, including shared-preview actor checks | 4 KiB; strict partial PATCH; full PUT requires revision `If-Match`, 409 when absent/stale |
 | Generic file routes targeting notification config or its migration directory | A4 hardening | File clients | Reserved for every caller; owners use notification API | Deny content, search/archive disclosure and direct/recursive mutation, including resolved aliases |

@@ -26,6 +26,8 @@ export interface PushTokenStore {
   refresh(input: Registration): Promise<boolean>;
   /** Explicit opt-out: retain off consent, remove this owner's linked delivery tokens. */
   remove(input: { token: string; deliveryToken?: string; ownerId: string; seenAt?: Date }): Promise<void>;
+  /** Sign-out removes this phone's delivery without changing durable consent. */
+  unregister(input: { identity: string; deliveryToken?: string; ownerId: string }): Promise<void>;
   status(input: { identity: string; ownerId: string; seenSince: Date }): Promise<PushRegistrationStatus>;
   /** Removes tokens Expo reported as no longer registered, whoever owns them. */
   removeDeviceTokens(tokens: readonly string[]): Promise<void>;
@@ -136,6 +138,21 @@ export function createPushTokenStore(db: Kysely<NotificationDatabase>): PushToke
         await trx.deleteFrom("notification_push_tokens").where("owner_id", "=", ownerId)
           .where((eb) => eb.or([eb("identity", "in", [...identities]), eb("token", "in", aliases)])).execute();
         await trimPushConsents(trx, ownerId);
+      });
+    },
+
+    async unregister({ identity, deliveryToken, ownerId }) {
+      await withOwner(ownerId, async (trx) => {
+        const legacyToken = deliveryToken ?? identity;
+        // An older gateway could have written a row without a retained identity.
+        // An exact cached delivery token cannot revoke a different stable identity.
+        await trx.deleteFrom("notification_push_tokens").where("owner_id", "=", ownerId)
+          .where(eb => eb.or([
+            eb("identity", "=", identity),
+            eb.and([eb("token", "=", legacyToken), eb.or([
+              eb("identity", "=", legacyToken), eb("identity", "is", null),
+            ])]),
+          ])).execute();
       });
     },
 

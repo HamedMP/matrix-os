@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
-import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema, type NotificationPreferences } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, NotificationRuntimeIdentitySchema, ThreadIdSchema, type NotificationPreferences } from "@matrix-os/contracts";
 import type { NotificationEvent, NotificationWork } from "./repository.js";
+import type { NotificationDismissal } from "./dismissal-worker.js";
 
 export const AttentionPushSchema = z.object({
   id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question", "reply_finished", "run_failed"]),
@@ -12,9 +13,15 @@ export const AttentionPushSchema = z.object({
   sound: z.boolean(), timeSensitive: z.boolean(), expiresAt: z.iso.datetime(),
 }).strict();
 export type AttentionPush = z.infer<typeof AttentionPushSchema>;
-export const AttentionPhoneDataSchema = z.object({ v: z.literal(1), notificationId: z.uuid(),
-  handle: MatrixComputerHandleSchema, target: AttentionPushSchema.shape.target }).strict();
-export interface NotificationTransport { send(notification: AttentionPush): Promise<void> }
+export const AttentionPhoneDataSchema = NotificationRuntimeIdentitySchema.extend({
+  v: z.literal(1), notificationId: z.uuid(), target: AttentionPushSchema.shape.target,
+}).strict();
+export interface NotificationTransport {
+  /** false signals a claim or expiry fence prevented the provider call. */
+  send(notification: AttentionPush, canSend: () => Promise<boolean>): Promise<void | false>;
+  /** Return only device hashes that need retry after a definitive ticket response. */
+  dismiss?(deliveries: readonly NotificationDismissal[]): Promise<readonly string[]>;
+}
 /** Local capacity deferral is not a failed provider attempt. */
 export class NotificationDeferredError extends Error {
   constructor(readonly retryAt: number) { super("Notification delivery deferred"); this.name = "NotificationDeferredError"; }

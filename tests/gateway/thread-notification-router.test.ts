@@ -214,18 +214,24 @@ describe("standalone thread notification delivery", () => {
     }
   });
 
-  it("resolves a matching approval during the grace period and leaves Expo untouched", async () => {
+  it.each([false, true])("resolves a matching approval with prior Expo delivery %s", async delivered => {
     const router = await start();
     const created = await createThread("codex", "req_answered");
     await router.flush();
+    if (delivered) { now += 15_000; await router.tick(); }
     await threadStore.submitApproval(principal, created.snapshot.thread.id, "appr_fixture", {
       decision: "approve", clientRequestId: "req_answer",
     });
     await router.flush();
     now += 15_000;
     await router.tick();
-    expect(fetchSpy).not.toHaveBeenCalled();
     expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+    expect(fetchSpy).toHaveBeenCalledTimes(delivered ? 2 : 0);
+    if (delivered) {
+      const approval = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)[0];
+      expect(JSON.parse(fetchSpy.mock.calls[1][1]?.body as string)[0]).toMatchObject({ contentAvailable: true,
+        data: { v: 1, type: "dismiss", handle: "thread-fixture", notificationIds: [approval.data.notificationId], badge: 0 } });
+    }
   });
 
   it("resolves the old request without cancelling a new request concurrently journaled by recovery", async () => {
