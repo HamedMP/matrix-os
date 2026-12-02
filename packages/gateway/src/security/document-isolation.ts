@@ -1,16 +1,15 @@
-import { createHmac } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
-import { timingSafeStringEquals } from "./timing-safe.js";
+import { readAppSession } from "../app-runtime/app-session-middleware.js";
+import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal } from "../request-principal.js";
 
 /**
- * Rule: a document whose content an app or an owner file controls never runs
- * with the owner's origin while the request that loaded it has owner authority.
- * Such documents get the same opaque-origin sandbox as the web shell's app frame.
+ * Rule: a document whose content an app or an owner file controls runs with an
+ * opaque origin, in the same sandbox as the web shell's app frame. The only
+ * exception is an app page opened with an app session that a native client
+ * created (Electron app partitions, Native Mobile WebViews). That is recorded in
+ * the signed session, so it cannot change while the page is open.
  */
 export const OWNER_DOCUMENT_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
-
-/** Platform proof that a request was routed by an app session and no owner login. */
-export const APP_SESSION_ONLY_HEADER = "x-matrix-app-session-only";
 
 /** Owner-controlled content that is only ever reachable with owner authority, or publicly on its origin. */
 const OWNER_CONTENT_PATHS = [
@@ -35,34 +34,38 @@ const RETIRE_SERVICE_WORKER = `self.addEventListener("install", () => self.skipW
 self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
 `;
 
-function appSessionProofKeys(): string[] {
-  const keys = [process.env.MATRIX_AUTH_TOKEN];
-  if (process.env.MATRIX_PREVIEW_RUNTIME === "true") keys.push(process.env.MATRIX_PREVIEW_PLATFORM_AUTH_TOKEN);
-  return keys.filter((key): key is string => Boolean(key));
-}
-
 const PROXY_EVIDENCE_HEADERS = [
   "forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "x-platform-user-id",
 ];
 
 /**
- * True only when the browser that loads this app page has no owner authority on
- * this origin. Headers can only make the answer stricter, except the proof,
- * which is keyed with the runtime credential and bound to one app.
+ * Browsers put these headers on every request a page causes (Origin on every
+ * POST), pages cannot remove them, and the platform forwards them unchanged.
  */
-export function isAppSessionOnlyRequest(c: Context, slug: string): boolean {
-  const keys = appSessionProofKeys();
-  // Without a runtime credential every caller already has owner authority.
-  if (keys.length === 0) return false;
-  const proof = c.req.header(APP_SESSION_ONLY_HEADER);
-  if (proof) {
-    return keys.some((key) => timingSafeStringEquals(
-      proof, createHmac("sha256", key).update(`app-session-only:${slug}`).digest("hex"),
-    ));
-  }
-  // A direct connection: this gateway accepts no ambient owner credential, and
-  // no ingress is in front of it that could add one to the page's API requests.
-  return !c.req.header("authorization") && PROXY_EVIDENCE_HEADERS.every((name) => !c.req.header(name));
+export function isPageInitiatedRequest(c: Context): boolean {
+  return c.req.header("origin") !== undefined || (c.req.header("sec-fetch-site") ?? "none") !== "none";
+}
+
+/**
+ * True only when a client outside any web page authenticated this request: a
+ * platform-verified user, a platform-issued JWT, or the runtime credential on a
+ * direct connection. An ingress may add the runtime credential to a browser's
+ * request, so behind one that credential says nothing about the client.
+ */
+export function isNativeClientRequest(c: Context): boolean {
+  if (isPageInitiatedRequest(c) || !hasVerifiedRuntimeBearer(c)) return false;
+  return isInteractiveOwnerPrincipal(c, getOptionalRequestPrincipal(c))
+    || PROXY_EVIDENCE_HEADERS.every((name) => c.req.header(name) === undefined);
+}
+
+/**
+ * Lets our own retirement script, and nothing else, replace a worker registered
+ * for the app's whole path. Never wider: other scopes may belong to the shell.
+ * Relative to the script, so it also holds below an explicit computer route.
+ */
+function retirementScope(c: Context): string | null {
+  const script = /^\/apps\/[^/]+\/(.*)$/.exec(new URL(c.req.url).pathname)?.[1];
+  return script === undefined ? null : "../".repeat(script.split("/").length - 1) || "./";
 }
 
 /** A 304 would revive a stored document that may predate the sandbox decision. */
@@ -76,18 +79,20 @@ function dropCacheValidators(c: Context): void {
   c.req.raw = new Request(url, { method, headers, signal });
 }
 
-function documentIsolation(isAppOnly: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
+function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.header("service-worker")) {
+      const scope = retirementScope(c);
       return c.body(RETIRE_SERVICE_WORKER, 200, {
+        ...(scope ? { "Service-Worker-Allowed": scope } : {}),
         "Content-Type": "text/javascript; charset=utf-8",
-        "Cache-Control": "no-store",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       });
     }
     // Decided before the handler runs, so the app cannot influence it.
-    const appOnly = isAppOnly(c);
-    if (!appOnly && !keepCachePolicy) dropCacheValidators(c);
+    const nativeSession = isNativeSession(c);
+    if (!nativeSession && !keepCachePolicy) dropCacheValidators(c);
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Service-Worker-Allowed", undefined);
@@ -95,13 +100,18 @@ function documentIsolation(isAppOnly: (c: Context) => boolean, keepCachePolicy: 
     // The same URL is served with and without the sandbox; never reuse either.
     if (!keepCachePolicy) c.header("Cache-Control", "private, no-store");
     // Appended, because policies combine: an app's own policy cannot relax it.
-    if (!appOnly) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
+    if (!nativeSession) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
   };
 }
 
 /** For `/apps/:slug/*`. First-party surfaces on that prefix register before it. */
-export function appDocumentIsolation(): MiddlewareHandler {
-  return documentIsolation((c) => isAppSessionOnlyRequest(c, c.req.param("slug") ?? ""), false);
+export function appDocumentIsolation(deriveKey: (slug: string) => Buffer): MiddlewareHandler {
+  return documentIsolation((c) => {
+    const slug = c.req.param("slug");
+    // The platform sends this header when the caller also has an owner login.
+    if (!slug || c.req.header("x-platform-verified") !== undefined) return false;
+    return readAppSession(c, slug, deriveKey)?.native === true;
+  }, false);
 }
 
 /** Every route that returns owner-controlled bytes; their sandbox is unconditional. */

@@ -59,7 +59,12 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   const gatewayPort = (gateway.address() as AddressInfo).port;
 
   // An ingress that signs the owner in, as a self-hosted install does.
+  let servesEarlierWorker = true;
   const ingress = createServer((req, res) => {
+    if (req.headers["service-worker"] && servesEarlierWorker) {
+      res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/apps/fixture/" }).end("/* earlier worker */");
+      return;
+    }
     if (req.url === "/") { res.writeHead(200, { "content-type": "text/html" }).end("<body></body>"); return; }
     req.pipe(httpRequest({
       host: "127.0.0.1", port: gatewayPort, path: req.url, method: req.method,
@@ -102,10 +107,35 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     expect(await readReport(), `${path} reloaded`).toMatchObject(isolated);
   }
 
-  // An app session on a direct connection has no owner authority and keeps its origin.
-  const minted = await app.request("/api/apps/fixture/session-token", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
+  // A worker registered for the app's path from a deeper script retires on its next update.
+  await page.goto(`${origin}/`);
+  const registerWorker = (scope: string) => page.evaluate(async (scope) => {
+    try { await navigator.serviceWorker.register("/apps/fixture/assets/worker.js", { scope }); return "registered"; } catch (error) { return (error as Error).name; }
+  }, scope);
+  expect(await registerWorker("/apps/fixture/")).toBe("registered");
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations())[0]?.active?.state), { timeout: 10_000 }).toBe("activated");
+  servesEarlierWorker = false;
+  await page.evaluate(async () => { for (const worker of await navigator.serviceWorker.getRegistrations()) await worker.update(); });
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), { timeout: 10_000 }).toBe(0);
+  expect(await registerWorker("/")).toBe("SecurityError");
+
+  // A session that a page creates, or a native launch URL that a page opens, never gives the real origin.
   const direct = `http://localhost:${gatewayPort}`;
-  await page.goto(`${direct}${((await minted.json()) as { launchUrl: string }).launchUrl}`);
+  const inlinePage = (launchUrl: string) => `${direct}${launchUrl.replace("/fixture/?", "/fixture/inline.html?")}`;
+  const mint = async () => {
+    const minted = await app.request("/api/apps/fixture/session-token", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
+    return ((await minted.json()) as { launchUrl: string }).launchUrl;
+  };
+  const pageCreated = await page.evaluate(async () => (await (await fetch("/api/apps/fixture/session-token", { method: "POST", referrerPolicy: "no-referrer" })).json()).launchUrl as string);
+  await page.goto(inlinePage(pageCreated));
+  expect(await readReport()).toMatchObject(isolated);
+  await page.goto(`${origin}/`);
+  await page.evaluate((url) => { location.href = url; }, inlinePage(await mint()));
+  await page.waitForURL(`${direct}/apps/fixture/inline.html`);
+  expect(await readReport()).toMatchObject(isolated);
+
+  // A native client's app session keeps the real origin, which has no owner authority.
+  await page.goto(`${direct}${await mint()}`);
   expect(await readReport()).toMatchObject({ origin: direct, api: 401, storage: "available" });
-  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), { timeout: 10_000 }).toBe(0);
 }, 60_000);

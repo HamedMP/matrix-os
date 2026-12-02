@@ -9,12 +9,13 @@ import { insertUserMachine } from '../../packages/platform/src/db.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { registerGatewayAccessMiddleware } from '../../packages/gateway/src/server/access-middleware.js';
 import { registerAppRuntimeRoutes } from '../../packages/gateway/src/server/app-runtime-routes.js';
+import { issueSyncJwt } from '../../packages/platform/src/sync-jwt.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 import { JWT_SECRET, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-it('gives an app page the real origin only for a browser without an owner login', async () => {
+it('gives an app page the real origin only for a native app session without an owner login', async () => {
   const home = await mkdtemp(join(tmpdir(), 'document-isolation-'));
   const { db } = await createTestPlatformDb();
   const platformSecret = 'fictional-isolation-platform-secret';
@@ -22,9 +23,11 @@ it('gives an app page the real origin only for a browser without an owner login'
   for (const [name, value] of Object.entries({
     PLATFORM_JWT_SECRET: JWT_SECRET, PLATFORM_SECRET: platformSecret, MATRIX_HANDLE: 'alice', MATRIX_USER_ID: 'user_alice', MATRIX_AUTH_TOKEN: token,
   })) vi.stubEnv(name, value);
-  await mkdir(join(home, 'apps', 'notes'), { recursive: true });
+  await mkdir(join(home, 'apps', 'notes', 'assets'), { recursive: true });
   await writeFile(join(home, 'apps', 'notes', 'matrix.json'), JSON.stringify({ name: 'Notes', slug: 'notes', runtime: 'static', version: '1.0.0', runtimeVersion: '1.0.0', scope: 'personal', listingTrust: 'first_party' }));
-  await writeFile(join(home, 'apps', 'notes', 'index.html'), '<p>Notes</p>');
+  for (const [path, body] of [['index.html', '<p>Notes</p>'], ['assets/page.html', '<p>Asset</p>'], ['assets/app.js', '1']] as const) {
+    await writeFile(join(home, 'apps', 'notes', path), body);
+  }
   const gateway = new Hono();
   registerGatewayAccessMiddleware(gateway, { resolveAllowedOrigin: () => undefined, devAppAuthBypass: false, authToken: token, auth: {} });
   const manager = registerAppRuntimeRoutes(gateway, { homePath: home, appSessionMasterSecret: token, devAppAuthBypass: false, publicHost: 'app.matrix-os.com', onAppError: vi.fn() });
@@ -42,10 +45,19 @@ it('gives an app page the real origin only for a browser without an owner login'
       expect(response.status).toBe(200);
       return response.headers.get('content-security-policy');
     };
-    const minted = await platform.request('/vm/alice/api/apps/notes/session-token', { method: 'POST', headers: { host: 'app.matrix-os.com', authorization: 'Bearer valid', 'content-type': 'application/json' }, body: '{}' });
-    const launch = await open((await minted.json() as { launchUrl: string }).launchUrl);
-    expect(launch.status).toBe(302);
-    const appSession = launch.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+    const startSession = async (headers: Record<string, string>) => {
+      const minted = await platform.request('/vm/alice/api/apps/notes/session-token', { method: 'POST', headers: { host: 'app.matrix-os.com', 'content-type': 'application/json', ...headers }, body: '{}' });
+      const launch = await open((await minted.json() as { launchUrl: string }).launchUrl);
+      expect(launch.status).toBe(302);
+      return launch.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+    };
+    const appSession = await startSession({ authorization: 'Bearer valid' });
+    const { token: syncToken } = await issueSyncJwt({ secret: JWT_SECRET, clerkUserId: 'user_alice', handle: 'alice', gatewayUrl: 'https://app.matrix-os.com' });
+    expect(await csp('/apps/notes/', await startSession({ authorization: `Bearer ${syncToken}` }))).not.toContain('sandbox');
+    // A web page's own request carries its Origin through the platform, whatever else it sends.
+    for (const credential of [{ cookie: '__session=valid' }, { authorization: 'Bearer valid' }]) {
+      expect(await csp('/apps/notes/', await startSession({ ...credential, origin: 'https://app.matrix-os.com' }))).toContain('sandbox allow-scripts');
+    }
 
     // Electron app partition and Native Mobile WebView.
     expect(await csp('/apps/notes/', appSession)).not.toContain('sandbox');
@@ -53,10 +65,26 @@ it('gives an app page the real origin only for a browser without an owner login'
     // Signed-in browser tab, on both hosted routes.
     expect(await csp('/apps/notes/', `${appSession}; __session=valid`)).toContain('sandbox allow-scripts');
     expect(await csp('/vm/alice/apps/notes/', `${appSession}; __session=valid`)).toContain('sandbox allow-scripts');
-    // A login that can be renewed, and a caller that supplies the proof header itself.
+    // A login that can be renewed.
     expect(await csp('/apps/notes/', `${appSession}; __session=expired`)).toContain('sandbox allow-scripts');
     expect(await csp('/apps/notes/', `${appSession}; __client_uat_x=1790000000`)).toContain('sandbox allow-scripts');
-    expect(await csp('/apps/notes/', `${appSession}; __session=valid`, { 'x-matrix-app-session-only': 'a'.repeat(64) })).toContain('sandbox allow-scripts');
+
+    // Documents and the retirement script below assets/ stay uncached; real assets keep the immutable policy.
+    for (const prefix of ['', '/vm/alice']) {
+      const cookie = `${appSession}; __session=valid`;
+      const document = await open(`${prefix}/apps/notes/assets/page.html`, { cookie });
+      const worker = await open(`${prefix}/apps/notes/assets/app.js`, { cookie, 'service-worker': 'script' });
+      for (const response of [document, worker]) {
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        expect(response.headers.get('cdn-cache-control')).toBe('no-store');
+      }
+      expect(document.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+      expect(await worker.text()).toContain('registration.unregister()');
+      expect(worker.headers.get('service-worker-allowed')).toBe('../');
+      const asset = await open(`${prefix}/apps/notes/assets/app.js`, { cookie });
+      expect(asset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    }
   } finally {
     await manager.shutdownAll(); await destroyTestPlatformDb(db); await rm(home, { recursive: true, force: true });
   }

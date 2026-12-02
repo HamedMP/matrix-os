@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveAppSessionKey, signAppSession } from "../../../packages/gateway/src/app-runtime/app-session.js";
 import { invalidateManifestCache } from "../../../packages/gateway/src/app-runtime/manifest-loader.js";
@@ -17,21 +18,29 @@ import { registerIconRoutes } from "../../../packages/gateway/src/icon-routes.js
 
 const TOKEN = "synthetic-runtime-token-for-isolation";
 const owner = { authorization: `Bearer ${TOKEN}` };
+const JWT_SECRET = "synthetic-jwt-secret-for-isolation-tests";
 let home: string;
 let app: Hono;
 let manager: ProcessManager;
 let child: Server;
 let childHeaders: Record<string, unknown>;
 
-const cookie = (slug: string) => {
+const cookie = (slug: string, payload: { native?: true } = {}) => {
   const now = Math.floor(Date.now() / 1000);
   return `matrix_app_session__${slug}=${signAppSession(deriveAppSessionKey(TOKEN, slug), {
-    v: 1, slug, principal: "gateway-owner", scope: "personal", iat: now, exp: now + 600,
+    v: 1, slug, principal: "gateway-owner", scope: "personal", iat: now, exp: now + 600, ...payload,
   })}`;
 };
-const proof = (slug: string, key = TOKEN) => ({
-  "x-matrix-app-session-only": createHmac("sha256", key).update(`app-session-only:${slug}`).digest("hex"),
-});
+const nativeSession = (slug = "notes") => ({ cookie: cookie(slug, { native: true }) });
+const platformUser = { "x-platform-user-id": "owner", "x-platform-verified": createHmac("sha256", TOKEN).update("owner").digest("hex") };
+/** Creates and redeems an app session the way a client does; returns its document. */
+async function launch(create: Record<string, string>, redeem: Record<string, string> = {}) {
+  const minted = await app.request("http://gateway.test/api/apps/notes/session-token", { method: "POST", headers: create });
+  expect(minted.status).toBe(200);
+  const redeemed = await app.request(`http://gateway.test${(await minted.json() as { launchUrl: string }).launchUrl}`, { headers: redeem });
+  expect(redeemed.status).toBe(302);
+  return get("/apps/notes/", { cookie: redeemed.headers.get("set-cookie")!.split(";")[0]! });
+}
 const get = (path: string, headers: Record<string, string> = {}, method = "GET") =>
   app.request(`http://gateway.test${path}`, { method, headers: { cookie: cookie("notes"), ...headers } });
 
@@ -55,7 +64,7 @@ beforeEach(async () => {
   vi.stubEnv("MATRIX_PREVIEW_RUNTIME", undefined);
   invalidateManifestCache();
   const manifest = { version: "1.0.0", runtimeVersion: "^1.0.0" };
-  await write("apps/notes/matrix.json", JSON.stringify({ ...manifest, name: "notes", slug: "notes", runtime: "static" }));
+  await write("apps/notes/matrix.json", JSON.stringify({ ...manifest, name: "notes", slug: "notes", runtime: "static", listingTrust: "first_party" }));
   for (const [name, body] of Object.entries({
     "index.html": "<p>notes</p>", "icon.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>", "feed.xml": "<x/>",
     "page.xhtml": "<html/>", "app.js": "1", "style.css": "a{}", "assets/page.html": "<p>asset</p>", "assets/app.js": "1",
@@ -103,17 +112,21 @@ describe("app documents loaded with owner authority", () => {
     for (const method of ["GET", "HEAD"]) expectIsolated(await get(path, owner, method));
   });
 
-  it("isolates the page when a proxy names the owner, and when no runtime credential protects the API", async () => {
-    const platformProof = createHmac("sha256", TOKEN).update("owner").digest("hex");
-    expectIsolated(await get("/apps/notes/", { ...owner, "x-platform-user-id": "owner", "x-platform-verified": platformProof }));
-    expectIsolated(await get("/apps/notes/", { "x-forwarded-for": "127.0.0.1" }));
-    vi.stubEnv("MATRIX_AUTH_TOKEN", "");
+  it("isolates the page for a browser-created or older app session, and for a signed-in caller", async () => {
+    const created = await app.request("http://gateway.test/api/apps/notes/session", { method: "POST", headers: owner });
+    expectIsolated(await get("/apps/notes/", { cookie: created.headers.get("set-cookie")!.split(";")[0]! }));
     expectIsolated(await get("/apps/notes/"));
+    expectIsolated(await get("/apps/notes/", { ...nativeSession(), ...owner, ...platformUser }));
   });
 
-  it("ignores a proof that is forged or belongs to another app", async () => {
-    expectIsolated(await get("/apps/notes/", { ...owner, ...proof("notes", "other-key") }));
-    expectIsolated(await get("/apps/notes/", { ...owner, ...proof("server") }));
+  it("ignores a native app session that belongs to another app or is not signed", async () => {
+    const [name, token] = cookie("server", { native: true }).split("=");
+    expect(name).toBe("matrix_app_session__server");
+    for (const value of [token, `${token}x`]) {
+      const response = await get("/apps/notes/", { cookie: `matrix_app_session__notes=${value}`, accept: "text/html" });
+      expect(response.status).toBe(401);
+      expectIsolated(response);
+    }
   });
 
   it("isolates error pages and never revives a stored document", async () => {
@@ -143,21 +156,66 @@ describe("app documents loaded with owner authority", () => {
   });
 });
 
-describe("app documents loaded with only an app session", () => {
-  it("keeps the real origin for a direct connection and a proven app session", async () => {
-    expectRealOrigin(await get("/apps/notes/"));
-    expectRealOrigin(await get("/apps/notes/", { ...owner, "x-forwarded-host": "app.test", ...proof("notes") }));
-    const server = await get("/apps/server/", { ...owner, ...proof("server"), cookie: cookie("server") });
+describe("app documents of a native app session", () => {
+  it("keeps the real origin and withholds credentials from the app server", async () => {
+    expectRealOrigin(await get("/apps/notes/", { ...nativeSession(), ...owner, "x-forwarded-host": "app.test" }));
+    const server = await get("/apps/server/", nativeSession("server"));
     expectRealOrigin(server);
     expect(server.headers.get("cache-control")).toBe("private, no-store");
-    expect(childHeaders).not.toHaveProperty("x-matrix-app-session-only");
+    expect(childHeaders).not.toHaveProperty("authorization");
   });
 
-  it("retires service workers in every mode", async () => {
-    for (const headers of [{}, owner]) {
-      const response = await get("/apps/notes/app.js", { ...headers, "service-worker": "script" });
+  it("records a native creator only for a client that presents its own credential", async () => {
+    const proxied = { "x-forwarded-for": "203.0.113.9" };
+    const jwt = await new SignJWT({ handle: "owner", gateway_url: "https://gateway.test" }).setProtectedHeader({ alg: "HS256" })
+      .setSubject("owner").setIssuer("matrix-os-platform").setAudience("matrix-os-sync").setIssuedAt().setExpirationTime("5m")
+      .sign(new TextEncoder().encode(JWT_SECRET));
+    vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
+    vi.stubEnv("PLATFORM_JWT_PUBLIC_KEY", undefined);
+    vi.stubEnv("MATRIX_HANDLE", undefined);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", undefined);
+    // Electron's network stack marks its own requests with "none".
+    expectRealOrigin(await launch({ ...owner, "sec-fetch-site": "none" }, { "sec-fetch-site": "none" }));
+    expectRealOrigin(await launch({ ...owner, ...platformUser, ...proxied }));
+    expectRealOrigin(await launch({ authorization: `Bearer ${jwt}`, ...proxied }));
+    // An ingress may add the runtime credential to any caller's request.
+    expectIsolated(await launch({ ...owner, ...proxied }));
+    for (const create of [owner, { ...owner, ...platformUser, ...proxied }, { authorization: `Bearer ${jwt}` }]) {
+      expectIsolated(await launch({ ...create, origin: "http://gateway.test" }));
+      expectIsolated(await launch({ ...create, origin: "null" }));
+      expectIsolated(await launch({ ...create, "sec-fetch-site": "same-origin" }));
+    }
+  });
+
+  it("drops the native marker when a web page opens the launch URL", async () => {
+    for (const site of ["same-origin", "same-site", "cross-site"]) {
+      expectIsolated(await launch(owner, { "sec-fetch-site": site }));
+    }
+  });
+});
+
+describe("app service workers", () => {
+  it.each([
+    ["/apps/notes/sw.js", "/apps/notes/"], ["/apps/notes/assets/js/sw.js?v=1", "/apps/notes/"], ["/apps/notes//sw.js", "/apps/notes/"],
+  ])("retires %s for the app's whole path in every mode", async (path, scope) => {
+    for (const headers of [owner, nativeSession()]) {
+      const response = await get(path, { ...headers, "service-worker": "script" });
       expect(response.headers.get("content-type")).toContain("text/javascript");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.text()).toContain("registration.unregister()");
+      // Relative, so that it also holds below an explicit computer route.
+      for (const prefix of ["", "/vm/owner"]) {
+        expect(new URL(response.headers.get("service-worker-allowed")!, `http://shell.test${prefix}${path}`).pathname).toBe(`${prefix}${scope}`);
+      }
+    }
+  });
+
+  it("never widens the scope for app scripts, owner files or the bare app path", async () => {
+    expect((await get("/apps/server/sw.js", { cookie: cookie("server") })).headers.get("service-worker-allowed")).toBeNull();
+    for (const path of ["/files/apps/notes/app.js", "/apps/notes"]) {
+      const response = await get(path, { ...owner, "service-worker": "script" });
+      expect(await response.text()).toContain("registration.unregister()");
+      expect(response.headers.get("service-worker-allowed")).toBeNull();
     }
   });
 });
@@ -168,7 +226,7 @@ describe("owner files", () => {
     "/api/files/blob?path=apps/notes/index.html", "/api/files/media?path=apps/notes/icon.svg",
   ])("always isolates %s", async (path) => {
     expectIsolated(await get(path, owner));
-    expectIsolated(await get(path, { ...owner, ...proof("notes") }));
+    expectIsolated(await get(path, { ...owner, ...nativeSession() }));
   });
 
   it("isolates icons served without a login and range responses", async () => {

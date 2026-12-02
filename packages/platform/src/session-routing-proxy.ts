@@ -2,7 +2,6 @@ import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
 import {
-  APP_SESSION_ONLY_PROXY_HEADER,
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
 } from './session-cookies.js';
@@ -23,7 +22,6 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
   'x-matrix-code-proxy-token',
-  APP_SESSION_ONLY_PROXY_HEADER,
   'x-matrix-custom-mcp-approval-proof',
   'x-matrix-browser-approval-proof',
   'x-matrix-routine-action-proof',
@@ -48,6 +46,7 @@ export function applyAppDomainRuntimeAssetCacheHeaders(
   path: string,
   rawUrl: string,
   status: number,
+  upstreamCacheControl: string | null = null,
 ): void {
   const policy = getAppDomainRuntimeAssetCachePolicy(headers, path, rawUrl);
   if (policy === null) return;
@@ -56,6 +55,12 @@ export function applyAppDomainRuntimeAssetCacheHeaders(
   // every reload and turns one transient miss into a permanent ChunkLoadError.
   // A 304 revalidates bytes the browser already holds, so it keeps the policy.
   if (status !== 304 && (status < 200 || status >= 300)) {
+    applyCookieRoutedShellAssetCacheHeaders(headers);
+    return;
+  }
+  // The gateway marks app documents and retired service workers below assets/
+  // as no-store: their security headers depend on the request.
+  if (isViteAppAssetPath(path) && /(?:^|[,\s])no-store(?:$|[,\s])/i.test(upstreamCacheControl ?? '')) {
     applyCookieRoutedShellAssetCacheHeaders(headers);
     return;
   }

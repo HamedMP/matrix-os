@@ -126,7 +126,7 @@ import {
   resolveContainerEndpoint,
 } from './container-endpoint.js';
 import { scopeExplicitVmAppSessionCookie } from './session-routing-cookie-rewrite.js';
-import { applyAppSessionOnlyProof } from './app-session-only-proof.js';
+import { isolateAppDocumentBesideLogin } from './app-document-login-guard.js';
 import { logAppDomainUpstreamFailure } from './app-domain-upstream-log.js';
 import { isFailedRuntimeBuild } from './substrates/metal-registration-window.js';
 
@@ -903,7 +903,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         stripUpstreamCredentials(responseHeaders, resolution.upstream);
         scopeExplicitVmAppSessionCookie(responseHeaders, explicitVmRoute);
         applySandboxedAppAssetCorsHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.header('origin'));
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.url, upstream.status, upstream.headers.get('cache-control'));
         responseHeaders.append('set-cookie', buildShellRouteCookie(machine.handle));
         responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie(machine.runtimeSlot));
         return await buildAppDomainProxyResponse({
@@ -1074,7 +1074,6 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           }
         }
       }
-      if (isAppDomain) applyAppSessionOnlyProof(headers, { identity, path, cookieHeader, handle: runningMachine.handle, platformSecret });
       if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
         headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
       }
@@ -1112,7 +1111,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         if ((identity.source === 'static-route' || isCookieRoutedShellAsset) && isAppDomainStaticAssetPath(path)) {
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
+        isolateAppDocumentBesideLogin(responseHeaders, identity, cookieHeader);
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(runningMachine.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);
@@ -1314,7 +1314,6 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         }
       }
     }
-    if (isAppDomain) applyAppSessionOnlyProof(headers, { identity, path, cookieHeader, handle: record.handle, platformSecret });
     if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
       headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
     }
@@ -1349,7 +1348,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         if ((identity.source === 'static-route' || isCookieRoutedShellAsset) && isAppDomainStaticAssetPath(path)) {
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
+        isolateAppDocumentBesideLogin(responseHeaders, identity, cookieHeader);
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(record.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);

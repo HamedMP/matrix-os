@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
-import { appDocumentIsolation } from "../security/document-isolation.js";
+import { appDocumentIsolation, isNativeClientRequest, isPageInitiatedRequest } from "../security/document-isolation.js";
 import { registerBrowserLabRoutes, type BrowserLabOptions } from "../browser-lab/routes.js";
 import {
   createAppDispatcher,
@@ -223,6 +223,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     const routingHandle = process.env.MATRIX_HANDLE;
     const { token, expiresAt } = mobileSessionTokens.mint(slug, Date.now(), {
       routingKey: routingHandle && HANDLE_PATTERN.test(routingHandle) ? routingHandle : undefined,
+      native: isNativeClientRequest(c),
     });
     return c.json({
       token,
@@ -242,7 +243,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       await next();
       return;
     }
-    if (!mobileSessionTokens.consume(slug, token)) {
+    const launch = mobileSessionTokens.consume(slug, token);
+    if (!launch) {
       return c.html("<!doctype html><title>Session expired</title><p>Session expired.</p>", 401, {
         "Cache-Control": "no-store",
         "Content-Type": "text/html; charset=utf-8",
@@ -259,6 +261,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       scope: "personal" as const,
       iat: nowSec,
       exp: nowSec + maxAge,
+      // A native client opens the URL itself; a link or frame in a page does not count.
+      ...(launch.native && !isPageInitiatedRequest(c) ? { native: true as const } : {}),
     };
     const cookie = buildSetCookie(slug, signAppSession(key, payload), {
       maxAge,
@@ -290,7 +294,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
   deps.browserLab?.onRegistered?.(browserLab);
 
   // Below this point every /apps/ response is app content, not an OS surface.
-  app.use("/apps/:slug/*", appDocumentIsolation());
+  app.use("/apps/:slug/*", appDocumentIsolation((slug) => deriveAppSessionKey(appSessionMasterSecret, slug)));
 
   if (!devAppAuthBypass) {
     app.use(
