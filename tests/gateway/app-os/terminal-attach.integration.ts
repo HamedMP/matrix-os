@@ -113,7 +113,7 @@ async function startGateway() {
 
 /** Terminal text of one stream, through the host's own frame schema and assembler. */
 function screenOf(messages: unknown[], id: string): string {
-  const assembler = createAppOsChunkAssembler();
+  const assembler = createAppOsChunkAssembler(id);
   let text = "";
   for (const message of messages) {
     const frame: AppOsServerFrame = AppOsServerFrameSchema.parse(message);
@@ -138,7 +138,7 @@ it("runs a command for an app, stops it on revoke, and leaves the tab to the bui
   app.send({ type: "data", id: "t", frame: { type: "input", data: "printf 'app-os-%s\\n' ok\r" } });
   await vi.waitFor(() => expect(screenOf(app.messages, "t")).toContain("app-os-ok"), { timeout: 20_000, interval: 100 });
 
-  gateway.authorize.mockResolvedValue(appOsFailure("approval_required", "terminal.control") as never);
+  gateway.authorize.mockResolvedValue(appOsFailure("approval_required", "terminal.control", "a".repeat(64)) as never);
   gateway.revoke("my-terminal");
   app.send({ type: "data", id: "t", frame: { type: "input", data: "printf 'after-%s\\n' revoke\r" } });
   await vi.waitFor(() => expect(app.messages).toContainEqual({ type: "closed", id: "t", reason: "denied" }));
