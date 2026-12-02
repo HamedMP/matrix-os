@@ -223,7 +223,21 @@ plain words.
 Grants live in `system/app-os-grants.json`, written atomically and serialized by
 the gateway. They do **not** go in `system/app-capabilities.json`: an entry there
 also restricts the app's integrations, so a terminal grant could silently revoke
-them. The app file API already refuses `system/`.
+them. The app file API refuses `system/`, `agents/` and the denied data
+directories, compared by filesystem identity: another spelling or a second name
+for the directory is refused too, and so is a hard link to an approval file.
+
+The approval files (`system/app-os-grants.json` and
+`system/app-os-installations.json`) belong to one computer. Home sync never
+publishes them and never applies a peer's change or deletion of them, in any
+spelling, and `.syncignore` cannot change that. Copies that were synced before
+stay in the synced manifest and on peers, where nothing reads them. Owners can
+delete them there.
+
+Committed grants, revocations and endings are written to `system/activity.log`
+with the other `[security]` events: action, app, scope, and the owner or what
+ended the app (`removed`, `synced` or `missing`). A failed log write does not
+undo the change.
 
 The prompt, the owner's answer and the grant all name one installation. If the
 app is replaced while the prompt is open, the grant is refused and nothing is
@@ -240,10 +254,20 @@ must not inherit it. Asking again after a restore is acceptable; inheriting is
 not. The mechanism is left to the builder. Editing or rebuilding the same app
 keeps its grant, because the decision was once per app.
 
+An installation ID is a hash of the app's identity, its directory and the
+directory's generation. The generation goes up when the app there is confirmed
+removed, so the next app in a kept directory has another ID and an open window
+or prompt of the old one gets `conflict`. Generations live in
+`system/app-os-installations.json`, at most 256 of them. An older one that has
+to go raises the floor for every directory without an entry. That renews the
+IDs of those apps, which keep their grants, and never revives an ID.
+
 An installation is an app directory with its manifest. A grant ends when that
 directory or manifest is deleted, trashed, renamed or moved through Matrix, when
 a synced device deletes the manifest, or when the gateway finds it missing for
-two seconds. Replacing the manifest in place keeps the grant: editors, agents,
+two seconds. A manifest that a peer creates where there is none ends it once
+the file is published, and not if publishing fails. Only `matrix.json` counts,
+or another spelling that names the same file. Replacing the manifest in place keeps the grant: editors, agents,
 git and sync updates do that. The gateway cannot tell it from a new app put into
 the same kept directory while the gateway is down, within the two seconds (or
 between two file-watcher polls), or by a device that syncs both as one update.
@@ -335,6 +359,8 @@ required scope).
 | Outbound buffer | 1 MiB per stream, excluding the snapshot in flight, then close that stream (not the socket) with `overflow` |
 | Idle socket | Evicted after 90 s without a ping |
 | Grants file | 64 KiB, 256 apps |
+| Ended installations file | 64 KiB, 256 directories |
+| Terminal readiness check in `os.describe` | 1 s, one at a time |
 
 These are starting values **(call)**. Per-app maps are capped and evicted.
 
@@ -352,11 +378,12 @@ then closes the terminal runtime. No `globalThis`.
 | --- | --- |
 | Grants file missing | No grants |
 | Grants file malformed | Risky scopes refused with `unavailable`; the file is never overwritten automatically |
+| Ended installations file malformed | Everything that names an installation is refused with `unavailable`; never overwritten automatically |
 | Two grant writes at once | Serialized; both are kept |
 | Trust or declaration lost mid-stream | Checked at least every 5 s; the stream closes with `denied` |
 | App frame reloads or closes | Host aborts calls and closes that document's streams |
 | Gateway restarts | Streams close with `unavailable`; terminal tabs survive as today |
-| Terminal runtime missing | `unavailable`, never an empty list |
+| Terminal runtime missing or not answering | `unavailable`, never an empty list, and `os.describe` says so |
 | Old host, new app | `MatrixOS.os` is absent and the app shows its own fallback |
 | Old gateway, new host | `describe()` reports every operation `unavailable` |
 
