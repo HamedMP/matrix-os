@@ -6,6 +6,8 @@ import type { TerminalRef } from "@matrix-os/contracts";
 import {
   IDLE_NUDGE_AFTER_MS, NUDGE_TEXT, readStageResult, startStageMonitor,
 } from "../../../../packages/gateway/src/factory/runner/completion.js";
+import { findingsResult } from "../../../../packages/gateway/src/factory/review-executor/executor.js";
+import type { ParsedFinding } from "../../../../packages/gateway/src/findings-parser.js";
 import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
 const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
 function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: string }) {
@@ -27,6 +29,14 @@ function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: stri
 }
 const base = { ref: REF, maxTurns: 2, stallMinutes: 15, maxStageMinutes: 120, pollMs: 1_000 };
 describe("stage monitor", () => {
+  // Fault detected: a runner restart near the deadline granted the reattached stage a fresh time budget.
+  it("keeps a reattached stage's original deadline", async () => {
+    const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 5, startedAt: -5 * 60_000, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "budget_exceeded", retryable: false });
+    expect(tab.time()).toBe(0);
+  });
+
   it("completes only when done is called", async () => {
     const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
     const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
@@ -61,6 +71,19 @@ describe("stage monitor", () => {
     monitor.setWaiting(true);
     expect(await monitor.outcome).toMatchObject({ code: "budget_exceeded" });
     expect(tab.sent).toEqual([]);
+  });
+  it("fails budget_exceeded at the deadline even while the terminal keeps failing", async () => {
+    let t = 0;
+    let interrupts = 0;
+    const terminal = {
+      async status(): Promise<FactoryTabStatus> { throw new Error("terminal busy"); },
+      async screen(): Promise<string> { throw new Error("terminal busy"); },
+      async send() {},
+      async interrupt() { interrupts += 1; throw new Error("terminal busy"); },
+    };
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 1, terminal, now: () => t, sleep: async (ms: number) => { t += ms; }, log: () => undefined });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "budget_exceeded", retryable: false });
+    expect(interrupts).toBe(1);
   });
   it("fails invalid_output when the tab ends without done", async () => {
     const tab = fakeTab((t) => ({ status: t > 3_000 ? "exited" : "working", screen: `x${t}` }));
@@ -99,3 +122,34 @@ describe("stage result", () => {
     expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json must be a regular file"] });
   });
 });
+
+describe("review findings result", () => {
+  // Fault detected: forty findings with long non-ASCII paths stayed over 32 KiB, so the final event was dropped.
+  it("drops findings until the result fits the 32 KiB limit", () => {
+    const findings = Array.from({ length: 100 }, (_, index) => ({
+      severity: "high" as const, summary: "é".repeat(200), file: `${"é".repeat(299)}${index}`, line: index + 1, details: "d",
+    }));
+    const result = findingsResult(1, "summary", findings as never);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(32 * 1024 - 512);
+    expect(result.findings.length).toBeGreaterThan(0);
+  });
+
+  // Fault detected: the 100-item cap and the size trim dropped blocking findings that came after nits.
+  it("keeps blocking findings that come after 100 lower-priority ones", () => {
+    const findings = [...Array.from({ length: 120 }, (_, i) => trimFinding(i, "low")), trimFinding(999, "high")];
+    const result = findingsResult(1, "summary", findings);
+    expect(result.findings.some((f) => f.severity === "blocking")).toBe(true);
+    expect(result.findings[0]?.severity).toBe("blocking");
+  });
+
+  it("drops nits before blocking findings when long paths force the size trim", () => {
+    const findings = [...Array.from({ length: 60 }, (_, i) => trimFinding(i, "low")), ...Array.from({ length: 5 }, (_, i) => trimFinding(200 + i, "high"))];
+    const result = findingsResult(1, "summary", findings);
+    expect(result.findings.length).toBeLessThan(65);
+    expect(result.findings.filter((f) => f.severity === "blocking")).toHaveLength(5);
+  });
+});
+
+function trimFinding(i: number, severity: ParsedFinding["severity"]): ParsedFinding {
+  return { id: `f${i}`, severity, file: `src/${"d/".repeat(140)}file-${i}.ts`, line: i, summary: `finding ${i} ${"x".repeat(180)}` };
+}

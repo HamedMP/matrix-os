@@ -8,6 +8,7 @@ import {
   buildPreviewTerminalAccess,
   PREVIEW_TERMINAL_ACCESS_HEADER,
 } from "./preview-terminal-access.js";
+import { upstreamBearerForMachine } from './factory/isolation.js';
 import { randomBytes } from 'node:crypto';
 import { authenticatedApprovalProxyProofs } from './owner-approval-proofs.js';
 import { setGmailHostedConsentProof } from './gmail-hosted-revocation-proof.js';
@@ -120,6 +121,7 @@ import {
 } from './session-routing-identity.js';
 import {
   buildPlatformUserProof,
+  buildPlatformUserProofForToken,
   getTrustedSessionRouteHost,
 } from './session-routing-websocket.js';
 import {
@@ -558,7 +560,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       headers.set('accept-encoding', 'identity');
       headers.set('connection', 'close');
       if (platformSecret) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${upstreamBearerForMachine(runningMachine, platformSecret)}`);
       }
       applyUpstreamCredentials(headers, webhookUpstream);
 
@@ -868,10 +870,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       // runtime credential. The gateway authorizes this exact stream path by
       // validating its opaque token against the live native-app session.
       if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(machine.handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${upstreamBearerForMachine(machine, platformSecret)}`);
         if (identity.userId) {
           headers.set('x-platform-user-id', identity.userId);
-          headers.set('x-platform-verified', buildPlatformUserProof(machine.handle, identity.userId, platformSecret));
+          headers.set('x-platform-verified', buildPlatformUserProofForToken(upstreamBearerForMachine(machine, platformSecret), identity.userId));
           const previewTerminalAccess = buildPreviewTerminalAccess({ machine, actorId: identity.userId,
             path: explicitVmRoute.upstreamPath, platformSecret });
           if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
@@ -1038,7 +1040,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         ? buildCodeDomainProxyHeaders(
             c.req.header(),
             host,
-            platformSecret ? buildPlatformVerificationToken(runningMachine.handle, platformSecret) : undefined,
+            platformSecret ? upstreamBearerForMachine(runningMachine, platformSecret) : undefined,
           )
         : buildForwardedProxyHeaders(c.req.header());
       if (!isCodeDomain) {
@@ -1060,13 +1062,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         // No `connection: close`: the customer VPS pool reuses warm TLS connections.
       }
       if (platformSecret && !pilotAppCapability) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(runningMachine.handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${upstreamBearerForMachine(runningMachine, platformSecret)}`);
         const platformUserId =
           identity.source === 'static-route' ? runningMachine.clerkUserId : identity.userId;
         if (platformUserId) {
           headers.set('x-platform-user-id', platformUserId);
           if (identity.source !== 'mobile-session' && identity.source !== 'static-route') {
-            headers.set('x-platform-verified', buildPlatformUserProof(runningMachine.handle, platformUserId, platformSecret));
+            headers.set('x-platform-verified', buildPlatformUserProofForToken(upstreamBearerForMachine(runningMachine, platformSecret), platformUserId));
             const previewTerminalAccess = buildPreviewTerminalAccess({ machine: runningMachine,
               actorId: platformUserId, path, platformSecret });
             if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);

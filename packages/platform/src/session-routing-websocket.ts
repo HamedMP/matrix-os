@@ -50,9 +50,13 @@ export function getTrustedSessionRoutedWebSocketHost(
   return getSessionRoutedWebSocketHost(trustedHost, undefined, path);
 }
 
+/** The user proof keyed by the bearer the target gateway holds as MATRIX_AUTH_TOKEN. */
+export function buildPlatformUserProofForToken(upstreamToken: string, userId: string): string {
+  return createHmac('sha256', upstreamToken).update(userId).digest('hex');
+}
+
 export function buildPlatformUserProof(handle: string, userId: string, platformSecret: string): string {
-  const handleToken = buildPlatformVerificationToken(handle, platformSecret);
-  return createHmac('sha256', handleToken).update(userId).digest('hex');
+  return buildPlatformUserProofForToken(buildPlatformVerificationToken(handle, platformSecret), userId);
 }
 
 export function classifyWebSocketPath(path: string): string {
@@ -83,7 +87,10 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
   includePlatformProof: boolean;
   isCodeDomain: boolean;
   previewTerminalAccess?: string;
+  /** The target machine's own bearer (`upstreamBearerForMachine`); defaults to the handle token. */
+  upstreamToken?: string;
 }): string {
+  const upstreamToken = opts.upstreamToken ?? (opts.platformSecret ? buildPlatformVerificationToken(opts.handle, opts.platformSecret) : '');
   return Object.entries(opts.incomingHeaders)
     .filter(([k]) => (
       k.toLowerCase() !== 'x-platform-user-id' &&
@@ -108,8 +115,8 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
     .concat(
       opts.platformSecret && opts.includePlatformProof
         ? [
-            `authorization: Bearer ${buildPlatformVerificationToken(opts.handle, opts.platformSecret)}`,
-            `x-platform-verified: ${buildPlatformUserProof(opts.handle, opts.userId, opts.platformSecret)}`,
+            `authorization: Bearer ${upstreamToken}`,
+            `x-platform-verified: ${buildPlatformUserProofForToken(upstreamToken, opts.userId)}`,
             `x-platform-user-id: ${opts.userId}`,
           ]
         : [],
@@ -118,7 +125,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
       ? [`${PREVIEW_TERMINAL_ACCESS_HEADER}: ${opts.previewTerminalAccess}`] : [])
     .concat(
       opts.platformSecret && opts.isCodeDomain
-        ? [`x-matrix-code-proxy-token: ${buildPlatformVerificationToken(opts.handle, opts.platformSecret)}`]
+        ? [`x-matrix-code-proxy-token: ${upstreamToken}`]
         : [],
     )
     .join('\r\n');

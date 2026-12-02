@@ -42,6 +42,7 @@ import {
 import type { CustomerVpsContext } from './customer-vps-context.js';
 import { AccountDeletionAdmissionError, getAccountDeletionAdmission, withAccountDeletionAdmission, withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { remapRecoveredSites } from './sites/recovery.js';
+import { factoryHostConfigInput } from './factory/database.js';
 
 /** Recovers a customer VPS onto a replacement server and reconciles pending recovery creates. */
 export function createCustomerVpsRecovery(context: CustomerVpsContext) {
@@ -312,6 +313,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             runtimeSlot: row.runtimeSlot,
             developerTools: row.developerTools,
             provisioningClass: row.provisioningClass,
+            ...(await factoryHostConfigInput(deps.db, row)),
           },
           row.machineId,
           payload.registrationToken,
@@ -623,6 +625,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
           runtimeSlot: existing.runtimeSlot,
           developerTools: existing.developerTools,
           provisioningClass: existing.provisioningClass,
+          ...(await factoryHostConfigInput(deps.db, existing)),
         },
         existing.machineId,
         registration.token,

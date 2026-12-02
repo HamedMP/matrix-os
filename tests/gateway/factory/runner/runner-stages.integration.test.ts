@@ -162,6 +162,35 @@ describe("factory runner: messages, cancel and restart", () => {
     expect(fx.events("stg_implement001").at(-1)).toEqual({ kind: "failed", code: "cancelled", retryable: false });
     expect(fx.liveTabs.size).toBe(0);
   });
+  // Fault detected: cancel only closed the inbox row; the checks command kept running and the employee stayed busy.
+  it("cancels a running checks command and stops its process", async () => {
+    await pushBranch(fx.remote.remote);
+    const message = dispatchMessage({
+      stageRunId: "stg_checks00002", stageId: "checks", stageKind: "checks", branch: BRANCH, prNumber: 7, role: null, harness: null, model: null,
+      options: { command: "sleep 60" },
+    });
+    await fx.dispatch(message);
+    await waitFor(() => fx.events(message.stageRunId).some((event) => event.kind === "started"));
+    expect((await fx.dispatch({ type: "stage.cancel", stageRunId: message.stageRunId, runId: "run_abcdef123456", reason: "cancelled" })).status).toBe(202);
+    const started = Date.now();
+    await fx.runner.idle();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(fx.events(message.stageRunId).at(-1)).toEqual({ kind: "failed", code: "cancelled", retryable: false });
+  });
+  // Fault detected: a stage that failed on its budget left its full-auto agent running while the runner took new work.
+  it("ends the agent tab when the stage fails", async () => {
+    let t = Date.now();
+    const failing = await createRunnerFixture({ monitorOptions: { pollMs: 10, now: () => (t += 60_000) } });
+    try {
+      failing.setAgent(async () => { await new Promise(() => undefined); });
+      await failing.dispatch(dispatchMessage());
+      await failing.runner.idle();
+      expect(failing.events("stg_implement001").at(-1)).toEqual({ kind: "failed", code: "budget_exceeded", retryable: false });
+      expect(failing.liveTabs.size).toBe(0);
+    } finally {
+      await failing.destroy();
+    }
+  });
   it("reattaches a live stage tab after a restart and finishes the stage", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });

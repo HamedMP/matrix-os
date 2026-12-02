@@ -57,6 +57,7 @@ import {
 } from './customer-vps-support.js';
 import type { CustomerVpsContext } from './customer-vps-context.js';
 import type { HetznerClient } from './customer-vps-hetzner.js';
+import { factoryHostConfigInput } from './factory/database.js';
 
 /** Claims durable provisioning jobs and creates their provider servers. */
 export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsContext,
@@ -269,6 +270,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
           runtimeSlot: row.runtimeSlot,
           developerTools: row.developerTools,
           provisioningClass: row.provisioningClass,
+          ...(await factoryHostConfigInput(deps.db, row)),
         },
         row.machineId,
         payload.registrationToken,
