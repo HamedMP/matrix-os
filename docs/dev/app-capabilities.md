@@ -154,6 +154,12 @@ replacement, destruction and bridge cleanup. Pending slots release only after wo
 `MatrixOS.os` on Electron uses one MessagePort per document. The main process owns the
 credentials, the document's WebSocket and the native approval dialog, and ends all three
 with that port or registration. A refusal lasts until the embedded view closes.
+
+Every host asks `os.describe` which installation is there before it loads an app's
+document, waits at most 5 s, and uses only that one for calls, streams and file
+requests. Without an answer the app still loads, and its App OS calls are refused.
+A `conflict` means the app was replaced: only loading it again helps. When a page
+reloads itself, the host asks again and makes a new frame or view if the answer differs.
 Native Mobile binds calls to the launched
 app and navigation document, drains pending calls on unmount and holds fresh
 owner credentials in the native host. Web rejects aliases of privileged endpoints.
