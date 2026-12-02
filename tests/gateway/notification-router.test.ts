@@ -9,6 +9,8 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, NotificationClientFrameSchema, Notifi
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
+import { createPushDeliveryReceipts } from "../../packages/gateway/src/notifications/delivery-receipts.js";
+import { createNotificationEventStatus } from "../../packages/gateway/src/notifications/event-status.js";
 import { createNotificationRepository } from "../../packages/gateway/src/notifications/repository.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,7 +27,7 @@ import { bootstrapBotDatabase, type OwnerBotDatabase } from "../../packages/gate
 import { createBotTasksRepository } from "../../packages/gateway/src/bots/repositories/tasks.js";
 import { createBotInteractionsRepository } from "../../packages/gateway/src/bots/repositories/interactions.js";
 import { toOutbox } from "../../packages/gateway/src/chat/records.js";
-import { NotificationDeferredError } from "../../packages/gateway/src/notifications/copy.js";
+import { NotificationDeferredError, type NotificationTransport } from "../../packages/gateway/src/notifications/copy.js";
 
 describe("canonical attention delivery", () => {
   let repository: ChatRepository;
@@ -115,10 +117,9 @@ describe("canonical attention delivery", () => {
     }
     return { presence, report, connect };
   }
-  async function withPresence(presence: NotificationPresenceRegistry) {
+  async function withPresence(presence: NotificationPresenceRegistry, transport: NotificationTransport = { send }) {
     await router.close();
-    router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences, transport: { send }, now: () => now,
-      presence });
+    router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences, transport, now: () => now, presence });
     stream.shutdown();
     stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: router.onChatEvent });
   }
@@ -175,6 +176,71 @@ describe("canonical attention delivery", () => {
       expect(send).toHaveBeenCalledTimes(action === "ignores" ? 1 : 0);
       expect(frames.filter(type => type === "show")).toHaveLength(1);
     } finally { presence.close(); }
+  });
+
+  it("dismisses a phone approval already delivered when the owner opens its chat on the computer", async () => {
+    const resolved = vi.fn();
+    const dismiss = vi.fn().mockResolvedValue([]);
+    const receipts = createPushDeliveryReceipts(db);
+    const tokenHash = "a".repeat(64);
+    const { presence, connect, report } = attachElectron(frame => {
+      if (frame.type === "resolve") resolved(frame.ids);
+    });
+    try {
+      await withPresence(presence, { dismiss, async send(notification, canSend) {
+        if (!await canSend()) return false;
+        await receipts.remember(notification.id, owner.ownerId, [tokenHash]);
+      } });
+      const { chatId } = await request();
+      await router.flush();
+      now += 15_000;
+      await router.tick();
+      const event = await db.selectFrom("notification_events").select(["id", "state"]).executeTakeFirstOrThrow();
+      expect(event.state).toBe("pushed");
+      expect(await receipts.delivered(event.id, owner.ownerId)).toEqual([tokenHash]);
+      expect(dismiss).not.toHaveBeenCalled();
+
+      const client = connect("notification_desktop_test");
+      report(client, { focused: true, viewingChatId: chatId });
+      await vi.waitFor(() => expect(resolved).toHaveBeenCalledExactlyOnceWith([event.id]));
+      expect(await db.selectFrom("notification_events").select(["state", "resolved_at", "phone_send_after"]).where("id", "=", event.id).executeTakeFirstOrThrow())
+        .toEqual({ state: "resolved", resolved_at: new Date(now), phone_send_after: null });
+      expect((await createNotificationEventStatus(db, owner.ownerId).listOpen(now, 10)).notifications).toEqual([]);
+      await router.tick();
+      await router.tick();
+      expect(dismiss).toHaveBeenCalledExactlyOnceWith([{ tokenHash, notificationId: event.id }]);
+    } finally { presence.close(); }
+  });
+
+  it("resolves a shown approval when the owner opens its chat during the scheduled recheck", async () => {
+    const { promise: reading, resolve: startRead } = Promise.withResolvers<void>();
+    const { promise: release, resolve: releaseRead } = Promise.withResolvers<void>();
+    const { presence, connect, report } = attachElectron((frame, sendFrame) => {
+      if (frame.type === "show") sendFrame({ type: "ack", id: frame.notification.id, outcome: "displayed" });
+    });
+    try {
+      await withPresence(presence);
+      const client = connect("notification_desktop_test");
+      const { chatId } = await request();
+      await router.flush();
+      await router.tick();
+      expect((await db.selectFrom("notification_events").select("state").executeTakeFirstOrThrow()).state).toBe("delivered");
+
+      now += 120_000;
+      preferences.mockImplementationOnce(async () => {
+        startRead();
+        await release;
+        return DEFAULT_NOTIFICATION_PREFERENCES;
+      });
+      const checking = router.tick();
+      await reading;
+      report(client, { focused: true, viewingChatId: chatId });
+      releaseRead();
+      await checking;
+      expect(await db.selectFrom("notification_events").select(["state", "resolved_at", "phone_send_after"]).executeTakeFirstOrThrow())
+        .toEqual({ state: "resolved", resolved_at: new Date(now), phone_send_after: null });
+      expect(send).not.toHaveBeenCalled();
+    } finally { releaseRead(); presence.close(); }
   });
 
   it("routes a watched chat inline and skips the grace only when fresh presence says away", async () => {

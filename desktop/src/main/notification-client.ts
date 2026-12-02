@@ -163,6 +163,10 @@ export function createDesktopNotificationClient(options: {
     const previous = socket;
     socket = null;
     ready = false;
+    if (routed) {
+      routed = false;
+      options.setBadge(0);
+    }
     lastFrame = null;
     lastPresence = -Infinity;
     clearTimeout(handshake);
@@ -252,8 +256,6 @@ export function createDesktopNotificationClient(options: {
     refreshAfter = 0;
     retryMs = 2_000;
     view = null;
-    if (routed) options.setBadge(0);
-    routed = false;
     current = next;
     connect();
   }

@@ -115,6 +115,26 @@ describe("Electron notification client", () => {
     client.dispose();
   });
 
+  it("relinquishes the badge and legacy routing after socket loss until the replacement confirms the router", async () => {
+    const { client, socket, sockets, setBadge } = fixture();
+    try {
+      socket.receive({ type: "badge", count: 7 });
+      expect(client.ownsRouting()).toBe(true);
+      socket.close();
+      expect(client.ownsRouting()).toBe(false);
+      expect(setBadge.mock.calls).toEqual([[7], [0]]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      const replacement = sockets[1]!;
+      replacement.ready();
+      expect(client.ownsRouting()).toBe(false);
+      socket.receive({ type: "badge", count: 3 });
+      expect(setBadge.mock.calls).toEqual([[7], [0]]);
+      replacement.receive({ type: "badge", count: 2 });
+      expect(client.ownsRouting()).toBe(true);
+      expect(setBadge.mock.calls).toEqual([[7], [0], [2]]);
+    } finally { client.dispose(); }
+  });
+
   it("clears old-generation timers and dismisses notifications before connecting to another runtime", async () => {
     const { client, socket, sockets, notice, handlers, state, makeNotification, openTarget, setBadge } = fixture();
     socket.receive(NOTIFICATION);
