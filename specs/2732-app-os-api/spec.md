@@ -185,6 +185,8 @@ file API itself only answers `forbidden`. The built-in editor uses the owner fil
 
 **`generate()` and `navigate()`** start agent work, so they require `agents.run`.
 
+- `kernel.submit` is the host's own operation. App code cannot call it, so only
+  these two methods count as declaring `agents.run`.
 - The host calls `kernel.submit` first, so the gateway checks trust, the grant and
   the rate. Only an accepted reply lets the host send the existing kernel message,
   which keeps the task's Chat thread and streaming unchanged.

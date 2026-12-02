@@ -12,6 +12,7 @@ import {
   APP_OS_ERROR_CODES,
   APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
+  type APP_OS_HOST_OPERATIONS,
   APP_OS_OPERATION_STATES,
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
@@ -61,7 +62,8 @@ export interface AppOsStream<N extends AppOsSubscribeName> {
 /** The input can be left out only when `{}` is valid. */
 type CallInput<N extends AppOsCallName> = Record<string, never> extends AppOsInput<N> ? [input?: AppOsInput<N>] : [input: AppOsInput<N>];
 /** Each name with its own input, so a name that could be several operations needs an input valid for all. */
-type CallArgs = { [N in AppOsCallName]: [name: N, ...input: CallInput<N>] }[AppOsCallName];
+type AppCallName = Exclude<AppOsCallName, (typeof APP_OS_HOST_OPERATIONS)[number]>;
+type CallArgs = { [N in AppCallName]: [name: N, ...input: CallInput<N>] }[AppCallName];
 /** `never` for a name that could be several operations: narrow it before subscribing. Keeps handler parameters inferred. */
 type OneName<N extends string, All extends string = N> = N extends unknown ? ([All] extends [N] ? N : never) : never;
 type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
@@ -75,7 +77,7 @@ type Helpers<Namespace extends string> = Merge<{
   [N in AppOsOperationName]: N extends `${Namespace}.${infer Rest}` ? Nest<Rest, Helper<N>> : never
 }[AppOsOperationName]>;
 
-/** Hosts put these on `window.MatrixOS`. `kernel.submit` has no helper: `generate()` uses it. */
+/** Hosts put these on `window.MatrixOS`. They cannot call the host's own operations. */
 export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
@@ -128,7 +130,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
     return {
       version: APP_OS_VERSION,
-      operations: Object.keys(APP_OS_OPERATIONS).map((name) => {
+      operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsAppOperationName).map((name) => {
         const entry = entries.find((candidate) => isRecord(candidate) && candidate.name === name);
         const state: AppOsOperationState = APP_OS_OPERATION_STATES.find((known) => isRecord(entry) && entry.state === known) ?? "unavailable";
         return { name, state };
@@ -156,11 +158,14 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       try { Promise.resolve((handlers?.[method] as ((value: unknown) => unknown) | undefined)?.call(handlers, value)).catch(failed); }
       catch (error: unknown) { failed(error); }
     }
-    function finish(reason: string, beforeNotify?: () => void): void {
+    /** Nothing more is sent or delivered at once. The app hears of it after the transport let go. */
+    function finish(reason: string, release?: () => Promise<void> | undefined): void {
       if (closed) return;
       closed = true;
-      beforeNotify?.();
-      notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable");
+      const tell = () => { notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable"); };
+      const released = release?.();
+      if (released) void released.then(tell);
+      else tell();
     }
     let stream: { send(frame: unknown): void; close(): void };
     try {
@@ -169,10 +174,13 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         onClose: (reason) => { finish(reason); },
       });
     } catch (error: unknown) { throw errorFrom(error); }
-    function closeStream(): void {
+    /** A promise only for an asynchronous close. It never rejects. */
+    function closeStream(): Promise<void> | undefined {
       const failed = (error: unknown) => { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); };
-      try { Promise.resolve(stream.close() as unknown).catch(failed); }
-      catch (error: unknown) { failed(error); }
+      try {
+        const result = stream.close() as unknown;
+        return isRecord(result) && typeof result.then === "function" ? Promise.resolve(result).then(() => undefined, failed) : undefined;
+      } catch (error: unknown) { failed(error); return undefined; }
     }
     function closeTransport(what: string, error: unknown): void {
       console.warn(`[app-os] ${what}`, error instanceof Error ? error.name : "UnknownError");

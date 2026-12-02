@@ -409,7 +409,7 @@ describe.each([
   const fails = (code: keyof typeof APP_OS_ERROR_MESSAGES) => ({ name: "AppOsError", code, message: APP_OS_ERROR_MESSAGES[code] });
 
   it("reports every known operation, defaulting to unavailable", async () => {
-    const all = Object.keys(APP_OS_OPERATIONS).sort();
+    const all = Object.keys(APP_OS_OPERATIONS).filter((name) => name !== "kernel.submit").sort();
     const states = async (describeReply: () => Promise<unknown>) => {
       const { matrix } = await setup({ describe: describeReply as AppOsTransport["describe"] });
       const description = AppOsDescriptionSchema.parse(plain(await matrix.os.describe()));
@@ -455,8 +455,8 @@ describe.each([
     const { matrix, transport, state } = await setup();
     const call = matrix.os.call as (name: string, input: unknown) => Promise<unknown>;
     const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic;
-    expect(await failure(() => call("kernel.submit", { context: "é".repeat(MAX_APP_OS_CALL_REQUEST_BYTES / 2) }))).toEqual(fails("too_large"));
-    expect(await failure(() => call("kernel.submit", cyclic))).toEqual(fails("invalid_request"));
+    expect(await failure(() => call("future.call", { context: "é".repeat(MAX_APP_OS_CALL_REQUEST_BYTES / 2) }))).toEqual(fails("too_large"));
+    expect(await failure(() => call("future.call", cyclic))).toEqual(fails("invalid_request"));
     expect(await failure(() => call("", {}))).toEqual(fails("invalid_request"));
     expect(transport.call).not.toHaveBeenCalled();
     const tab = await matrix.terminal.tab.attach(attach, {});
@@ -488,8 +488,8 @@ describe.each([
   it("refuses names the wire would refuse before using the transport", async () => {
     const { matrix, transport } = await setup();
     const os = matrix.os as unknown as { call(name: string): Promise<unknown>; subscribe(name: string, input: object): Promise<unknown> };
-    // `os.describe` is the host's own call: its reply names the installation.
-    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n", "os.describe", "os.anything"]) {
+    // The host's own calls: `os.describe` names the installation, and `kernel.submit` only admits generate() and navigate().
+    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n", "os.describe", "os.anything", "kernel.submit"]) {
       expect(await failure(() => os.call(name)), name.slice(0, 20)).toEqual(fails("invalid_request"));
       expect(await failure(() => os.subscribe(name, {})), name.slice(0, 20)).toEqual(fails("invalid_request"));
     }
@@ -530,15 +530,15 @@ describe.each([
 
   it("sends the input as it was when the app called", async () => {
     const { matrix, transport } = await setup();
-    const request = { context: "first" };
-    const pending = matrix.os.call("kernel.submit", request);
-    request.context = "second";
+    const request: { scope: "apps.write" | "agents.run" } = { scope: "apps.write" };
+    const pending = matrix.os.call("permissions.request", request);
+    request.scope = "agents.run";
     await pending;
     const target = { ...attach, cols: 80 };
     const opening = matrix.terminal.tab.attach(target, {});
     Object.assign(target, { cols: 200 });
     await opening;
-    expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["kernel.submit", { context: "first" }]]);
+    expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["permissions.request", { scope: "apps.write" }]]);
     expect(plain(vi.mocked(transport.open).mock.calls[0]![1])).toMatchObject({ cols: 80 });
   });
 
@@ -572,6 +572,22 @@ describe.each([
     const tab = await matrix.terminal.tab.attach(attach, { onClose: () => { order.push("app"); tab.close(); } });
     tab.close();
     expect(order).toEqual(["transport", "app"]);
+  });
+
+  it("waits for an asynchronous close before it tells the app", async () => {
+    const { matrix, state } = await setup();
+    const onClose = vi.fn(); const onEvent = vi.fn();
+    let released = () => {};
+    state.close.mockImplementation(() => new Promise<void>((resolve) => { released = resolve; }));
+    const tab = await matrix.terminal.tab.attach(attach, { onClose, onEvent });
+    tab.close();
+    state.handlers!.onEvent({ type: "exit", exitCode: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
+    released();
+    await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([["closed"]]); });
+    expect(onEvent).not.toHaveBeenCalled();
   });
 
   it("handles a transport whose send or close rejects later", async () => {

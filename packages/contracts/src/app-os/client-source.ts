@@ -3,6 +3,7 @@ import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
   APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
+  APP_OS_HOST_OPERATIONS,
   APP_OS_HOST_OPERATION_PREFIX,
   APP_OS_OPERATION_NAME_MAX_CHARS,
   APP_OS_OPERATION_NAME_PATTERN,
@@ -10,10 +11,12 @@ import {
   APP_OS_VERSION,
   MAX_APP_OS_CALL_INPUT_BYTES,
   MAX_APP_OS_SEND_BYTES,
+  isAppOsAppOperationName,
 } from "#app-os/protocol";
 import { APP_OS_SCOPE_NAMES } from "#app-os/scopes";
 
-const kinds = Object.fromEntries(Object.entries(APP_OS_OPERATIONS).map(([name, { kind }]) => [name, kind]));
+const kinds = Object.fromEntries(Object.entries(APP_OS_OPERATIONS)
+  .filter(([name]) => isAppOsAppOperationName(name)).map(([name, { kind }]) => [name, kind]));
 
 /**
  * `createMatrixAppOs` as a page script for a sandboxed iframe, an Electron app
@@ -49,10 +52,11 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     return appOsError(code === undefined ? "unavailable" : code, scopes.indexOf(value.scope) >= 0 ? value.scope : undefined);
   }
 
+  var hostOnly = ${JSON.stringify(APP_OS_HOST_OPERATIONS)};
   var namePattern = new RegExp(${JSON.stringify(APP_OS_OPERATION_NAME_PATTERN.source)});
   function requireName(name) {
     if (typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)
-      || name.indexOf(${JSON.stringify(APP_OS_HOST_OPERATION_PREFIX)}) === 0) throw appOsError("invalid_request");
+      || name.indexOf(${JSON.stringify(APP_OS_HOST_OPERATION_PREFIX)}) === 0 || hostOnly.indexOf(name) >= 0) throw appOsError("invalid_request");
   }
 
   function utf8Bytes(text) {
@@ -113,11 +117,12 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
       catch (error) { failed(error); }
     }
-    function finish(reason, beforeNotify) {
+    function finish(reason, release) {
       if (closed) return;
       closed = true;
-      if (beforeNotify) beforeNotify();
-      notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable");
+      var tell = function() { notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable"); };
+      var released = release && release();
+      if (released) released.then(tell); else tell();
     }
     return attempt(function() {
       requireName(name);
@@ -131,7 +136,10 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     }).then(function(stream) {
       function closeStream() {
         var failed = function(error) { warn("close failed", error); };
-        try { Promise.resolve(stream.close()).then(null, failed); } catch (error) { failed(error); }
+        try {
+          var result = stream.close();
+          if (isRecord(result) && typeof result.then === "function") return Promise.resolve(result).then(function() {}, failed);
+        } catch (error) { failed(error); }
       }
       return Object.freeze({
         send: function(frame) {
