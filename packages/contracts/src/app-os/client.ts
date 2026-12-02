@@ -11,6 +11,7 @@ import {
 import {
   APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_CODES,
+  APP_OS_CLOSE_REASONS,
   APP_OS_ERROR_MESSAGES,
   APP_OS_OPERATION_NAME_MAX_CHARS,
   APP_OS_OPERATION_NAME_PATTERN,
@@ -160,7 +161,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     function finish(reason: string): boolean {
       if (closed) return false;
       closed = true;
-      notify("onClose", reason);
+      notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable");
       return true;
     }
     let stream: { send(frame: unknown): void; close(): void };
