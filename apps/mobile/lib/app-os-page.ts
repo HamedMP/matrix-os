@@ -21,6 +21,8 @@ const MAX_LANES = 64;
  */
 const CONFIRM_CHECK_MS = 10_000;
 const CONFIRM_CHECKS = 3;
+/** The same, when the document may have been replaced. */
+const PRESENCE_CHECK_MS = 1_000;
 /** How long an App OS request of a new page waits for the key of its document. */
 const KEY_TIMEOUT_MS = 10_000;
 /** The page gives up only after every native deadline has passed. */
@@ -67,10 +69,14 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
   let check: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let unconfirmed = 0;
+  /** The document must still answer a script sent after the last navigation report. */
+  let presenceDue = false;
+  let presenceDeadline = false;
 
   function stall(): void {
     console.warn("[app-os] the page stopped taking messages");
     clearTimeout(check);
+    presenceDue = presenceDeadline = false;
     lanes.clear();
     queuedBytes = 0;
     stalled = true;
@@ -79,8 +85,8 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     inject({ seq, ended: true });
   }
 
-  function expectConfirmation(checks: number): void {
-    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1); }, CONFIRM_CHECK_MS);
+  function expectConfirmation(checks: number, ms: number): void {
+    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1, ms); }, ms);
   }
 
   /** Queues one item, or stalls when the page has too much waiting. */
@@ -93,9 +99,22 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     flush();
   }
 
+  function send(batch: object, checkMs: number): void {
+    unconfirmed = ++seq;
+    expectConfirmation(CONFIRM_CHECKS, checkMs);
+    inject({ seq, ...batch });
+  }
+
   function flush(): void {
+    if (unconfirmed) return;
+    if (presenceDue) {
+      presenceDue = false;
+      presenceDeadline = true;
+      send({ items: [] }, PRESENCE_CHECK_MS);
+      return;
+    }
     const next = lanes.entries().next();
-    if (unconfirmed || next.done) return;
+    if (next.done) return;
     const [key, lane] = next.value;
     const items: object[] = [];
     for (let room = MAX_BATCH_CHARS, item = lane.items[0]; item && room > 0 && items.length < MAX_BATCH_ITEMS; item = lane.items[0]) {
@@ -115,9 +134,7 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     }
     lanes.delete(key);
     if (lane.items.length > 0) lanes.set(key, lane);
-    unconfirmed = ++seq;
-    expectConfirmation(CONFIRM_CHECKS);
-    inject({ seq, ...lane.target, items });
+    send({ ...lane.target, items }, CONFIRM_CHECK_MS);
   }
 
   function laneFor(target: Lane["target"]): Lane {
@@ -158,7 +175,18 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
       if (!unconfirmed || confirmed !== unconfirmed) return;
       clearTimeout(check);
       unconfirmed = 0;
+      presenceDeadline = false;
       if (stalled) { stalled = false; onResumed(); }
+      flush();
+    },
+    checkPresence() {
+      if (stalled) return;
+      presenceDue = true;
+      if (unconfirmed && !presenceDeadline) {
+        clearTimeout(check);
+        presenceDeadline = true;
+        expectConfirmation(CONFIRM_CHECKS, PRESENCE_CHECK_MS);
+      }
       flush();
     },
     dispose() { clearTimeout(check); lanes.clear(); },
@@ -176,6 +204,8 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
   let active = true;
   let stalled = false;
   let stalls = 0;
+  /** A host nobody used holds nothing that must end. */
+  let used = false;
   let running = 0;
   function endHost(): void {
     streams.clear();
@@ -223,6 +253,7 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
     async request(id: number, frame: unknown): Promise<void> {
       // The `ended` script rejects this one in the page.
       if (!active || stalled) return;
+      used = true;
       const before = stalls;
       let body: unknown;
       if (running >= APP_OS_CALLS_IN_FLIGHT_PER_APP) body = appOsFailure("busy");
@@ -252,6 +283,11 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
         finish(stream, "unavailable");
       }
     },
+    /**
+     * The document may have been replaced. Unless it answers, its host ends as
+     * for a stalled page: one that was only busy gets a new host.
+     */
+    checkPresence(): void { if (used) queue.checkPresence(); },
     dispose(): void { active = false; queue.dispose(); endHost(); },
   };
 }
