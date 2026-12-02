@@ -16,13 +16,16 @@ import type { AppOsLane, AppOsOutbox } from "./outbox.js";
 export type AppOsAuthorize = (app: string, operation: string, input: unknown) =>
   Promise<{ ok: true; app: { identity: string }; scope: AppOsScope } | AppOsFailure>;
 
+/** Only the authorizer asks for approval: it alone knows the installation to name. */
+export type AppOsRefusalCode = Exclude<AppOsErrorCode, "approval_required">;
+
 /** What a source writes to. `end` before `opened` refuses the open with `code`. */
 export interface AppOsStreamSink {
   /** False once the stream has closed; a source must then attach nothing. */
   isOpen(): boolean;
   opened(): void;
   event(event: { type: string }): void;
-  end(reason: AppOsCloseReason, code?: AppOsErrorCode): void;
+  end(reason: AppOsCloseReason, code?: AppOsRefusalCode): void;
   backlog(): number;
 }
 
@@ -111,7 +114,7 @@ export function openAppOsStream(options: {
   }
 
   /** The source finished or failed. What it already sent still goes out, unless the stream overflowed. */
-  function end(reason: AppOsCloseReason, code: AppOsErrorCode = "unavailable"): void {
+  function end(reason: AppOsCloseReason, code: AppOsRefusalCode = "unavailable"): void {
     if (!opened) { refuse(appOsFailure(code).error); return; }
     if (reason === "overflow") { close(reason); return; }
     if (!detach()) return;

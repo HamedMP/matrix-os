@@ -4,7 +4,6 @@ import {
   APP_OS_OPERATIONS,
   AppOsTerminalAttachInputSchema,
   AppOsTerminalSendSchema,
-  type AppOsErrorCode,
   type AppOsSubscribeName,
 } from "@matrix-os/contracts/app-os";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
@@ -13,7 +12,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { terminalRuntimeOwnerAccess, terminalRuntimeRefAccess } from "../shell/index.js";
 import { createTerminalTabSession, type TerminalTabSessionDeps } from "../terminal/tab-session.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
-import type { AppOsStreamHandle, AppOsStreamSink } from "./stream.js";
+import type { AppOsRefusalCode, AppOsStreamHandle, AppOsStreamSink } from "./stream.js";
 
 export interface AppOsTerminalDeps {
   terminal: TerminalTabSessionDeps;
@@ -32,7 +31,7 @@ type AttachInput = z.output<typeof AppOsTerminalAttachInputSchema>;
 const KEEPALIVE_MS = 20_000;
 
 /** Native error codes an app may tell apart. Every other one is `unavailable`. */
-const ERROR_CODES: ReadonlyMap<string, AppOsErrorCode> = new Map([
+const ERROR_CODES: ReadonlyMap<string, AppOsRefusalCode> = new Map([
   ["invalid_request", "invalid_request"],
   ["invalid_message", "invalid_request"],
   ["not_found", "not_found"],
@@ -44,7 +43,7 @@ const ERROR_CODES: ReadonlyMap<string, AppOsErrorCode> = new Map([
 export function parseAppOsStreamInput(
   operation: AppOsSubscribeName,
   input: unknown,
-): { ok: true; input: unknown } | { ok: false; code: AppOsErrorCode } {
+): { ok: true; input: unknown } | { ok: false; code: AppOsRefusalCode } {
   const ref = typeof input === "object" && input !== null && "ref" in input ? input.ref : undefined;
   if (typeof ref === "object" && ref !== null && "workspaceId" in ref && typeof ref.workspaceId === "string"
     && isHerdrTerminalRef({ workspaceId: ref.workspaceId })) return { ok: false, code: "not_found" };
@@ -73,7 +72,7 @@ async function openTerminalTab(
   let attached = false;
   let exited = false;
   let lastKeepalive = Date.now();
-  const fail = (code: AppOsErrorCode) => {
+  const fail = (code: AppOsRefusalCode) => {
     if (attached) sink.event({ type: "error", code, message: APP_OS_ERROR_MESSAGES[code] } as { type: string });
   };
   const session = createTerminalTabSession(deps, {

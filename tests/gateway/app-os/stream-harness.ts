@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import type { UpgradeWebSocket, WSContext, WSEvents } from "hono/ws";
 import { vi } from "vitest";
 import {
-  AppOsServerFrameSchema, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, createAppOsChunkAssembler, requiredAppOsScope,
+  AppOsServerFrameSchema, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, appOsFailure, createAppOsChunkAssembler, requiredAppOsScope,
   type AppOsFailure, type AppOsOperationName, type AppOsScope, type AppOsServerFrame,
 } from "@matrix-os/contracts/app-os";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
@@ -18,6 +18,9 @@ export const REF = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repe
 export const CHAT_REF = { workspaceId: REF.workspaceId, tabId: `tt_${"c".repeat(32)}` };
 export const HERDR_REF = { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: `tt_${"d".repeat(32)}` };
 export const OWNERSHIP_KEY = `${OWNER}:${REF.workspaceId}:${REF.tabId}`;
+/** Any app installation. The authorizer sends one with every approval request. */
+export const INSTALLATION = "a".repeat(64);
+export const needsApproval = () => appOsFailure("approval_required", "terminal.control", INSTALLATION);
 export const ATTACH = { ref: REF, mode: "control", cols: 80, rows: 24 };
 const SIZE = { cols: 80, rows: 24 };
 
@@ -123,7 +126,7 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}) {
         if (frame.type === "event") (received[frame.id] ??= []).push(frame.event as never);
         if (frame.type === "chunk") {
           if (Buffer.byteLength(frame.data) > MAX_APP_OS_SNAPSHOT_CHUNK_BYTES) throw new Error("oversized chunk");
-          const assembler = assemblers.get(frame.id) ?? createAppOsChunkAssembler();
+          const assembler = assemblers.get(frame.id) ?? createAppOsChunkAssembler(frame.id);
           assemblers.set(frame.id, assembler);
           const result = assembler.push(frame);
           if (result.done) (received[frame.id] ??= []).push(result.event as never);

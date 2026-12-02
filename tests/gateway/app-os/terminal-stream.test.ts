@@ -148,6 +148,14 @@ describe("terminal.tab.attach", () => {
     expect(peer.received.t!.at(-1)).toEqual(snapshot(ansi));
   });
 
+  it("numbers each large event of a stream, so a host accepts every one", async () => {
+    const h = await appOsHarness();
+    const peer = await h.connect();
+    await peer.opened("t");
+    for (const letter of ["a", "b"]) h.attachments[0]!.emit(snapshot(letter.repeat(200_000)));
+    expect(peer.received.t!.slice(1)).toEqual([snapshot("a".repeat(200_000)), snapshot("b".repeat(200_000))]);
+  });
+
   it("keeps the viewer alive while its socket is, without the app sending anything", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
