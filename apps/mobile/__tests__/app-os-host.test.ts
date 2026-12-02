@@ -485,6 +485,18 @@ describe("page boundary", () => {
   });
 });
 
+it("gives a late reply of one document to no request of the next", async () => {
+  const app = launch();
+  await app.run('MatrixOS.db.schema()');
+  const late = app.scripts.at(-1)!;
+  expect(late).toContain("__matrixAppReply");
+  app.load();
+  app.bridgeRequest.mockImplementation(async () => json({ fresh: true }));
+  const pending = app.run("MatrixOS.db.schema()");
+  app.run(`eval(${JSON.stringify(late)})`);
+  await expect(pending).resolves.toEqual({ fresh: true });
+});
+
 describe("payload limits", () => {
   /** JSON text of exactly this many bytes. */
   const payload = (bytes: number) => ({ text: "x".repeat(bytes - '{"text":""}'.length) });
