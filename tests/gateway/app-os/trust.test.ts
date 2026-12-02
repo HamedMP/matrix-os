@@ -30,6 +30,13 @@ describe("resolveEligibleApp", () => {
     });
   });
 
+  it("cleans a name that could rearrange the text of a prompt, and never returns an empty one", async () => {
+    await installApp(home, "term", { name: "Pay\u202eroll\nBot" });
+    expect((await resolveEligibleApp(home, "term"))?.name).toBe("Pay roll Bot");
+    await installApp(home, "lite", { dir: "tools/lite", name: "\u200b \u202e" });
+    expect((await resolveEligibleApp(home, "lite"))?.name).toBe("tools/lite");
+  });
+
   it("resolves the directory path and the slug to one identity", async () => {
     await installApp(home, "lite", { dir: "tools/terminal-lite" });
     const byPath = await resolveEligibleApp(home, "tools/terminal-lite");

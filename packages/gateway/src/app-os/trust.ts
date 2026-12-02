@@ -3,12 +3,10 @@ import { lstat, readdir } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { AppIdentitySchema } from "@matrix-os/contracts";
-import { AppOsScopeSchema, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { AppOsScopeSchema, appOsDisplayName, type AppOsScope } from "@matrix-os/contracts/app-os";
 import { APP_INDEX_SKIP_DIRS, listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-
-const MAX_APP_NAME_CHARS = 256;
 
 function hasImportedProvenance(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -87,7 +85,7 @@ export function isTrustedFirstParty(resolved: ResolvedApp): boolean {
 export interface AppOsApp {
   /** One name per installed app, whichever alias was used to find it. */
   identity: string;
-  /** The manifest's display name. */
+  /** The manifest's name, made safe to show. */
   name: string;
   /** The App OS scopes the manifest lists. Other permissions are ignored. */
   declared: AppOsScope[];
@@ -105,10 +103,11 @@ export async function describeInstalledApp(homePath: string, app: string): Promi
   const resolved = await resolveInstalledApp(homePath, app);
   if (!resolved?.binding) return null;
   const { manifest, relativePath, binding } = resolved;
+  const identity = AppIdentitySchema.safeParse(relativePath).success ? relativePath : manifest.slug;
   return {
     app: {
-      identity: AppIdentitySchema.safeParse(relativePath).success ? relativePath : manifest.slug,
-      name: manifest.name.slice(0, MAX_APP_NAME_CHARS),
+      identity,
+      name: appOsDisplayName(manifest.name, identity),
       declared: [...new Set(manifest.permissions.flatMap(permission => {
         const scope = AppOsScopeSchema.safeParse(permission);
         return scope.success ? [scope.data] : [];
