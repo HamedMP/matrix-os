@@ -189,6 +189,17 @@ describe("terminal.events", () => {
     expect(peer.closedWith("e")).toEqual([]);
   });
 
+  it("keeps an agent's status and drops when it was reported", async () => {
+    const listed = { ref: REF, name: "Main", state: "live", agentStatus: "working" };
+    const h = await appOsHarness({ terminalEvents: { subscribe: ({ send }: { send(frame: unknown): void }) => {
+      queueMicrotask(() => send({ type: "snapshot", seq: 1, tabs: [{ ...listed, statusAt: "2026-12-02T10:00:00.000Z" }] }));
+      return { touch() {}, close() {} };
+    } } });
+    const peer = await h.connect();
+    await peer.opened("e", {}, "terminal.events");
+    await vi.waitFor(() => expect(peer.received.e).toEqual([{ type: "snapshot", seq: 1, tabs: [listed] }]));
+  });
+
   it("closes as unavailable when terminal events shut down", async () => {
     const h = await appOsHarness();
     const peer = await h.connect();
