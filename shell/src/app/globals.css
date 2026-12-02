@@ -11,6 +11,7 @@
 @source "../../../packages/ui/src/collaboration";
 @source "../../../packages/ui/src/share";
 @source "../../../packages/ui/src/project-board";
+@source "../../../packages/ui/src/control-tower";
 @source "../../../packages/ui/src/date-picker";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";

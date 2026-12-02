@@ -14,6 +14,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ActivityMonitorApp } from "@/components/system-activity/ActivityMonitorApp";
+import { ShellControlTower } from "@/components/control-tower/ShellControlTower";
+import { startControlTowerChat } from "@/components/control-tower/shell-control-tower-client";
 import { AppViewer } from "@/components/AppViewer";
 import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
@@ -284,6 +286,10 @@ export function DesktopWindow({
           </div>
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
+        ) : win.path === "__control-tower__" ? (
+          <ShellControlTower active={focusedWindowId === win.id && !win.minimized}
+            onOpenCardChat={(chatId) => { chat?.switchConversation(chatId); onOpenWindow("Chat", "__chat__"); }}
+            onOpenChat={(prompt) => { void startControlTowerChat(chat, prompt, () => onOpenWindow("Chat", "__chat__")); }} />
         ) : (
           <AppViewer path={win.path} active={focusedWindowId === win.id && !win.minimized}
             sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={!isHidden && !isMinimizing} />

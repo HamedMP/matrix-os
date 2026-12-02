@@ -14,6 +14,7 @@ export const FIXED_APP_ANALYTICS_KINDS: Record<DesktopAppId, DesktopAppKind> = {
   "cloud-desktop": "installed_app",
   notes: "notes",
   whiteboard: "whiteboard",
+  "control-tower": "control_tower",
 };
 
 const TAB_ANALYTICS_KINDS: Partial<Record<TabKind, DesktopAppKind>> = {
@@ -30,6 +31,7 @@ const TAB_ANALYTICS_KINDS: Partial<Record<TabKind, DesktopAppKind>> = {
   projects: "chat",
   project: "chat",
   shared: "chat",
+  "control-tower": "control_tower",
 };
 
 export function analyticsKindForTab(

@@ -31,6 +31,7 @@ const APP_RASTER_ICON_SLUGS = new Set([
 ]);
 
 const SHIPPED_SVG_ICON_SLUGS = new Set([
+  "control-tower",
   "dumbbell",
   "wallet",
   "utensils",

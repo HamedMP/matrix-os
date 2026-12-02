@@ -551,6 +551,24 @@ describe("native desktop shell", () => {
     }
   });
 
+  it("opens Control Tower from the launcher as its own window with its analytics kind", () => {
+    const events: unknown[] = [];
+    const capture = (event: Event) => events.push((event as CustomEvent).detail);
+    window.addEventListener(DESKTOP_ANALYTICS_EVENT, capture);
+    try {
+      render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
+      fireEvent.click(screen.getAllByRole("button", { name: "Open App Launcher" }).at(-1)!);
+      fireEvent.click(within(screen.getByRole("dialog", { name: "App launcher" })).getByRole("button", { name: "Control Tower" }));
+      const tab = useTabs.getState().tabs.find((candidate) => candidate.kind === "control-tower");
+      expect(tab).toMatchObject({ title: "Control Tower" });
+      expect(screen.getByRole("dialog", { name: "Control Tower window" })).toBeTruthy();
+      expect(useDesktopSurfaces.getState().surfaces[tab!.id]?.mode).toBe("window");
+      expect(events).toContainEqual({ name: "desktop_app_opened", appKind: "control_tower" });
+    } finally {
+      window.removeEventListener(DESKTOP_ANALYTICS_EVENT, capture);
+    }
+  });
+
   it("tracks Create app and user-installed app launches without app identity", () => {
     const events: unknown[] = [];
     const capture = (event: Event) => events.push((event as CustomEvent).detail);

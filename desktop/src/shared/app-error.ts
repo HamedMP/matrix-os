@@ -20,6 +20,9 @@ const CATEGORY_MESSAGES: Record<AppErrorCategory, string> = {
   fatalSession: "This session has ended.",
 };
 
+/** Mirrors `FactoryChatSendOutcome` in @matrix-os/ui control-tower; shared/ does not import the UI package. */
+export type AppErrorFactoryOutcome = "sent" | "rate_limited" | "text_only" | "not_delivered";
+
 export class AppError extends Error {
   readonly category: AppErrorCategory;
   // An optional safe, app-level reason CODE from the gateway (e.g.
@@ -28,8 +31,13 @@ export class AppError extends Error {
   readonly detail?: string;
   readonly httpStatus?: number;
   readonly reason?: "prompt_too_large" | "unsupported_skill";
+  // Card chat factory mode (spec 2730): the send reached the factory ("sent"), or
+  // it did not and says why. Derived from an allowlisted gateway answer only.
+  readonly factory?: AppErrorFactoryOutcome;
 
-  constructor(category: AppErrorCategory, options?: { cause?: unknown; detail?: string; httpStatus?: number; reason?: "prompt_too_large" | "unsupported_skill" }) {
+  constructor(category: AppErrorCategory, options?: {
+    cause?: unknown; detail?: string; httpStatus?: number; reason?: "prompt_too_large" | "unsupported_skill"; factory?: AppErrorFactoryOutcome;
+  }) {
     // The message is always the generic copy — the cause stays internal.
     super(CATEGORY_MESSAGES[category], options);
     this.name = "AppError";
@@ -37,6 +45,7 @@ export class AppError extends Error {
     if (options?.detail) this.detail = options.detail;
     if (options?.httpStatus !== undefined) this.httpStatus = options.httpStatus;
     if (options?.reason !== undefined) this.reason = options.reason;
+    if (options?.factory !== undefined) this.factory = options.factory;
   }
 }
 

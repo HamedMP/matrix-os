@@ -72,6 +72,12 @@ describe("ShellHome self-host mode", () => {
     expect(clerk.useAuth).not.toHaveBeenCalled();
   });
 
+  it("opens Control Tower from a ?launch= link", () => {
+    window.history.replaceState({}, "", "/?launch=__control-tower__");
+    render(<ShellHome />);
+    expect(screen.getByTestId("desktop").getAttribute("data-launch")).toBe("__control-tower__");
+  });
+
   it("still reads the Clerk session in managed mode", () => {
     delete process.env.MATRIX_SELF_HOSTED;
     clerk.useAuth.mockImplementation(() => ({ userId: "user_1", sessionId: "sess_1" }));

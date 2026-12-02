@@ -45,6 +45,7 @@ import {
   CanonicalShellChatRequestError,
   createCanonicalShellChatClient,
   canonicalShellChatFailureMessage,
+  isCanonicalShellFactorySend, FACTORY_CHAT_SENT_NOTICE,
   isDefinitiveCanonicalChatRejection,
 } from "@/lib/canonical-chat-client";
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
@@ -691,6 +692,10 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           await removeUploads();
         }
         if (!isCurrent()) return false;
+        if (sourceChatId && isCanonicalShellFactorySend(error)) { // Card chat factory mode: the factory mirrors the thread here.
+          // Only while still selected: loadDetail's generation bump would discard another chat's load.
+          if (activeChatIdRef.current === sourceChatId) { setSafeError(FACTORY_CHAT_SENT_NOTICE); await loadDetail(sourceChatId); } return true;
+        }
         console.warn("[canonical-chat] Shell Turn admission failed:", error instanceof Error ? error.name : "UnknownError");
         if (!turnAdmitted && !definitelyUnadmitted) options.onAdmissionUnconfirmed?.();
         if (sourceIsSelected()) setSafeError(error instanceof ChatAdmissionUnconfirmed

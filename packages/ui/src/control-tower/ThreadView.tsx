@@ -1,14 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import type { FactoryEmployee, FactoryQuestion, FactoryThreadMessage } from "@matrix-os/contracts/factory/client";
+import { FACTORY_LIMITS, utf8Bytes, type FactoryEmployee, type FactoryQuestion, type FactoryThreadMessage } from "@matrix-os/contracts/factory/client";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { CHANNEL_LABEL, authorLabel } from "./model.js";
 import { fieldClass, focusRing, panelStyle, secondaryButtonClass, tone } from "./style.js";
-
-/** Messages are capped by the contract at 8 KiB; the box refuses more before sending. */
-const MAX_MESSAGE_CHARS = 8000;
 
 export function ThreadMessages({ messages, employees, empty }: {
   messages: readonly FactoryThreadMessage[]; employees: readonly FactoryEmployee[]; empty: string;
@@ -37,7 +34,8 @@ export function MessageBox({ label, sending, error, onSend, commands, onCommand 
 }) {
   const [draft, setDraft] = useState("");
   const trimmed = draft.trim();
-  const tooLong = draft.length > MAX_MESSAGE_CHARS;
+  // The contract caps the trimmed body in UTF-8 bytes; the box refuses more before sending.
+  const tooLong = utf8Bytes(trimmed) > FACTORY_LIMITS.messageBytes;
   const submit = async () => {
     if (!trimmed || tooLong || sending) return;
     if (await onSend(trimmed)) setDraft((current) => (current.trim() === trimmed ? "" : current));
