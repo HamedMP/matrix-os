@@ -64,6 +64,7 @@ export interface AppOsStream<N extends AppOsSubscribeName> {
 type CallInput<N extends AppOsCallName> = Record<string, never> extends AppOsInput<N> ? [input?: AppOsInput<N>] : [input: AppOsInput<N>];
 /** Each name with its own input, so a name that could be several operations needs an input valid for all. */
 type CallArgs = { [N in AppOsCallName]: [name: N, ...input: CallInput<N>] }[AppOsCallName];
+type SubscribeArgs = { [N in AppOsSubscribeName]: [name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>] }[AppOsSubscribeName];
 type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
   ? (input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>) => Promise<AppOsStream<N>>
   : N extends AppOsCallName ? (...input: CallInput<N>) => Promise<AppOsOutput<N>> : never;
@@ -80,7 +81,7 @@ export interface MatrixAppOs {
   os: {
     describe(): Promise<AppOsDescription>;
     call<A extends CallArgs>(...args: A): Promise<AppOsOutput<A[0]>>;
-    subscribe<N extends AppOsSubscribeName>(name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
+    subscribe<A extends SubscribeArgs>(...args: A): Promise<AppOsStream<A[0]>>;
   };
   terminal: Helpers<"terminal">;
 }
@@ -158,11 +159,11 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       try { Promise.resolve((handlers?.[method] as ((value: unknown) => unknown) | undefined)?.call(handlers, value)).catch(failed); }
       catch (error: unknown) { failed(error); }
     }
-    function finish(reason: string): boolean {
-      if (closed) return false;
+    function finish(reason: string, beforeNotify?: () => void): void {
+      if (closed) return;
       closed = true;
+      beforeNotify?.();
       notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable");
-      return true;
     }
     let stream: { send(frame: unknown): void; close(): void };
     try {
@@ -179,9 +180,11 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         catch (error: unknown) { throw errorFrom(error); }
       },
       close() {
-        if (!finish("closed")) return;
-        try { stream.close(); }
-        catch (error: unknown) { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); }
+        // The transport first: an app may open a replacement from `onClose` while at the stream limit.
+        finish("closed", () => {
+          try { stream.close(); }
+          catch (error: unknown) { console.warn("[app-os] close failed", error instanceof Error ? error.name : "UnknownError"); }
+        });
       },
     });
   }

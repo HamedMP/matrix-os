@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
-import type { AppOsScope } from "#app-os/scopes";
+import { APP_OS_SCOPES, AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
 import {
   IsoTimestampSchema,
   ProjectIdSchema,
@@ -25,8 +25,11 @@ interface AppOsOperationBase {
   /** `host` is for things only the shell knows, such as open windows. */
   target: "gateway" | "host";
   surfaces: "all";
-  /** The weakest scope that makes the operation usable. `requiredAppOsScope` decides each request. */
-  scope: AppOsScope;
+  /**
+   * The weakest scope that makes the operation usable, or null when only the
+   * input names one. `requiredAppOsScope` decides each request.
+   */
+  scope: AppOsScope | null;
   input: z.ZodType;
 }
 export type AppOsOperation =
@@ -143,7 +146,21 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
     .overwrite((frame) => ({ ...frame, message: APP_OS_ERROR_MESSAGES[frame.code] })),
 ]);
 
+const PermissionRequestSchema = z.strictObject({
+  scope: AppOsScopeSchema.refine((scope) => APP_OS_SCOPES[scope].tier === "risky"),
+});
+
 const operations = {
+  /**
+   * Asks for one risky power the app declares, for powers no other operation
+   * uses, such as `apps.write`. Needs that power itself, so the usual approval
+   * answers it.
+   */
+  "permissions.request": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: null,
+    input: PermissionRequestSchema,
+    output: z.object({ granted: z.literal(true) }),
+  },
   /** Admission for `generate()` and `navigate()`. The host starts the task after it is accepted. */
   "kernel.submit": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.run",
@@ -169,7 +186,7 @@ const operations = {
 } as const satisfies Record<string, AppOsOperation>;
 
 type Operations = typeof operations;
-export type AppOsOperationName = "kernel.submit" | "terminal.tabs.list" | "terminal.events" | "terminal.tab.attach";
+export type AppOsOperationName = "permissions.request" | "kernel.submit" | "terminal.tabs.list" | "terminal.events" | "terminal.tab.attach";
 export const APP_OS_OPERATIONS: Operations & Record<AppOsOperationName, AppOsOperation> = operations;
 
 export type AppOsCallName = { [N in AppOsOperationName]: Operations[N]["kind"] extends "call" ? N : never }[AppOsOperationName];
@@ -183,8 +200,9 @@ export function isAppOsOperationName(name: string): name is AppOsOperationName {
   return Object.hasOwn(operations, name);
 }
 
-/** The scope one request needs. An attach is `terminal.control` unless it asks for exactly `observe`. */
+/** The scope one valid request needs. An attach is `terminal.control` unless it asks for exactly `observe`. */
 export function requiredAppOsScope(name: AppOsOperationName, input: unknown): AppOsScope {
+  if (name === "permissions.request") return PermissionRequestSchema.parse(input).scope;
   if (name !== "terminal.tab.attach") return operations[name].scope;
   const mode = typeof input === "object" && input !== null && "mode" in input ? input.mode : undefined;
   return mode === "observe" ? "terminal.observe" : "terminal.control";

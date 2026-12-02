@@ -63,7 +63,7 @@ export const AppOsScopeSchema: z.ZodType<AppOsScope>;
 export function appOsScopeSatisfied(held: readonly AppOsScope[], required: AppOsScope): boolean; // honours includes
 
 // operations.ts
-export type AppOsOperationName = "kernel.submit" | "terminal.tabs.list" | "terminal.events" | "terminal.tab.attach";
+export type AppOsOperationName = "permissions.request" | "kernel.submit" | "terminal.tabs.list" | "terminal.events" | "terminal.tab.attach";
 export const APP_OS_OPERATIONS: Record<AppOsOperationName, AppOsOperation>; // since, kind, target, input, output | event, send?
 export function requiredAppOsScope(name: AppOsOperationName, input: unknown): AppOsScope; // attach: mode picks the scope
 

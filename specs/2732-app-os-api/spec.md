@@ -176,7 +176,8 @@ behalf, or destroy data.
 
 **App code is protected.** The app file API refuses `write` and `mkdir` under
 `apps/` without `apps.write`. Owner-built app editors that use `MatrixOS.files`
-get the prompt. The built-in editor uses the owner file routes and is unaffected.
+get the prompt by calling `permissions.request` with `apps.write`, because the
+file API itself only answers `forbidden`. The built-in editor uses the owner file routes and is unaffected.
 
 **`generate()` and `navigate()`** start agent work, so they require `agents.run`.
 
@@ -241,7 +242,7 @@ Public docs ship as a separate PR in `FinnaAI/matrix-os-site`.
 
 ### Operations
 
-`kernel.submit` (call), `terminal.tabs.list` (call), `terminal.events` (subscribe, metadata only) and
+`permissions.request` (call), `kernel.submit` (call), `terminal.tabs.list` (call), `terminal.events` (subscribe, metadata only) and
 `terminal.tab.attach` (subscribe; `mode: "observe" | "control"` selects the
 required scope).
 
