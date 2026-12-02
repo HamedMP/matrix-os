@@ -407,6 +407,20 @@ describe("project task start work, sessions and pull requests", () => {
     expect(fake.state.opened).toEqual([{ branch: "feature/legacy", title: "BD-1: Imported" }]);
   });
 
+  // Fault detected: an imported task whose saved worktree was deleted kept the dead link and a null branch, so its PR could never open.
+  it("replaces an imported task's deleted worktree link with the new one", async () => {
+    const task = await create("Imported gone", { status: "in_progress" });
+    await db.updateTable("project_tasks").set({ worktree_id: "wt_deleted", branch: null }).where("id", "=", task.id).execute();
+    const body = StartTaskResponseSchema.parse((await start(task, { kind: "terminal", clientRequestId: "req_imported_gone" })).body);
+    const branch = taskBranchName("BD-1", "Imported gone");
+    const replacement = [...fake.state.worktrees.values()].find((worktree) => worktree.branch === branch)!;
+    expect(body.task).toMatchObject({ worktreeId: replacement.id, branch });
+    expect((await call("POST", `/tasks/${task.id}/pull-request`, {})).status).toBe(200);
+    expect(fake.state.opened).toEqual([{ branch, title: "BD-1: Imported gone" }]); // A concurrent start that already replaced the dead link keeps its live worktree.
+    expect(await sessions.recordWorktree({ ownerId: OWNER.id, projectId: PROJECT.id }, task.id, "wt_loser", "task/loser", "wt_deleted"))
+      .toMatchObject({ worktree_id: replacement.id, branch });
+  });
+
   // Fault detected: after its worktree was removed, the task showed the project folder's edits as its own.
   it("does not show the project folder's changes as a task's once its worktree is gone", async () => {
     const task = await create("Gone worktree", { status: "in_progress" });

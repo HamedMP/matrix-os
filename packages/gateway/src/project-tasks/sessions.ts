@@ -134,12 +134,12 @@ export class ProjectTaskSessionRepository {
     });
   }
 
-  /** Record the task's worktree and branch once; a task that already has one keeps it. */
-  async recordWorktree(scope: TaskScope, taskId: string, worktreeId: string, branch: string): Promise<TaskRow> {
+  /** Record the task's worktree and branch once; a task that already has one keeps it, unless it is `replacing` (confirmed deleted). */
+  async recordWorktree(scope: TaskScope, taskId: string, worktreeId: string, branch: string, replacing?: string | null): Promise<TaskRow> {
     return this.db.transaction().execute(async (trx) => {
       const current = await this.lockTask(trx, scope, taskId);
-      // A saved worktree wins; only its missing branch (an imported task) is filled in.
-      if (current.worktree_id !== null && (current.worktree_id !== worktreeId || current.branch !== null)) return current;
+      // A saved worktree wins (a concurrent start's live one too); only its missing branch (an imported task) is filled in.
+      if (current.worktree_id !== null && current.worktree_id !== replacing && (current.worktree_id !== worktreeId || current.branch !== null)) return current;
       return trx.updateTable("project_tasks")
         .set({ worktree_id: worktreeId, branch, updated_at: this.now(), revision: sql<number>`revision + 1` })
         .where("owner_id", "=", scope.ownerId).where("id", "=", taskId).where("deleted_at", "is", null)

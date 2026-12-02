@@ -109,7 +109,7 @@ export class ProjectTaskWork {
         const branch = row.branch ?? taskBranchName(view.key, view.title);
         const baseRef = await this.defaultBranch(context, root.path);
         const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: slug, ownerScope: caller.ownerScope, branch, baseRef }));
-        row = await sessions.recordWorktree(context.scope, taskId, ensured.id, ensured.branch);
+        row = await sessions.recordWorktree(context.scope, taskId, ensured.id, ensured.branch, row.worktree_id);
         worktree = row.worktree_id === ensured.id ? ensured : await this.port(() => this.options.ports.worktrees.get({
           projectSlug: slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
         })) ?? ensured;
