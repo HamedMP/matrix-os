@@ -29,12 +29,12 @@ const SEVERITY_STYLES: Record<string, { badge: string; icon: React.ReactNode }> 
     icon: <AlertTriangleIcon className="size-4 text-destructive" />,
   },
   warning: {
-    badge: "bg-yellow-500/10 text-yellow-600 border-yellow-500/20",
-    icon: <AlertTriangleIcon className="size-4 text-yellow-500" />,
+    badge: "bg-warning/10 text-warning border-warning/20",
+    icon: <AlertTriangleIcon className="size-4 text-warning" />,
   },
   info: {
-    badge: "bg-blue-500/10 text-blue-600 border-blue-500/20",
-    icon: <InfoIcon className="size-4 text-blue-500" />,
+    badge: "bg-info/10 text-info border-info/20",
+    icon: <InfoIcon className="size-4 text-info" />,
   },
 };
 

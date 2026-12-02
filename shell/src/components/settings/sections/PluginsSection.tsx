@@ -16,9 +16,9 @@ import { PuzzleIcon, PlusIcon } from "@/lib/hugeicons";
 import { pluginsQueryOptions } from "@/api/plugins";
 
 const ORIGIN_STYLES: Record<string, string> = {
-  bundled: "bg-blue-500/10 text-blue-600",
+  bundled: "bg-info/10 text-info",
   workspace: "bg-success/10 text-success",
-  config: "bg-yellow-500/10 text-yellow-600",
+  config: "bg-warning/10 text-warning",
 };
 
 const CONFIG_EXAMPLE = `{

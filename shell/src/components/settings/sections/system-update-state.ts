@@ -89,8 +89,8 @@ export function releaseActionLabel(input: {
 export function severityBadgeStyle(severity?: string): string {
   switch (severity) {
     case "security": return "bg-destructive/10 text-destructive";
-    case "critical": return "bg-orange-500/10 text-orange-600";
-    default: return "bg-blue-500/10 text-blue-600";
+    case "critical": return "bg-warning/10 text-warning";
+    default: return "bg-info/10 text-info";
   }
 }
 

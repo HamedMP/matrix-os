@@ -131,7 +131,7 @@ export function ListView({ renamingPath, onStartRename, onCancelRename, onOpenFi
                     className={cn(
                       "size-4 shrink-0",
                       entry.type === "directory"
-                        ? "text-blue-400"
+                        ? "text-info"
                         : "text-muted-foreground",
                     )}
                   />

@@ -20,7 +20,7 @@ interface ChannelCardProps {
 
 const STATUS_STYLES: Record<string, string> = {
   connected: "bg-success/10 text-success border-success/20",
-  configured: "bg-yellow-500/10 text-yellow-600 border-yellow-500/20",
+  configured: "bg-warning/10 text-warning border-warning/20",
   error: "bg-destructive/10 text-destructive border-destructive/20",
   disabled: "bg-muted text-muted-foreground",
   stopped: "bg-muted text-muted-foreground",

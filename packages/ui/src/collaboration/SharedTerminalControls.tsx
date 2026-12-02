@@ -187,7 +187,7 @@ export function SharedTerminalControls({ api, scope, actorId, layers }: {
   return <section className="relative flex min-h-0 flex-1 flex-col bg-[#101218] text-[#e4e4e7]">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
       <div>
-        <p className="text-xs uppercase tracking-[0.16em] text-zinc-400">Shared terminal</p>
+        <p className="text-xs uppercase tracking-[0.16em] text-[#a8a4a4]">Shared terminal</p>
         <p className="mt-0.5 text-sm font-medium">{controlLabel}</p>
       </div>
       <div className="flex flex-wrap gap-2">

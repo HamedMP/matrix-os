@@ -116,7 +116,7 @@ export function ColumnView({ onOpenFile }: ColumnViewProps) {
                 }}
               >
                 {entry.type === "directory" ? (
-                  <FolderIcon className="size-4 text-blue-400 shrink-0" />
+                  <FolderIcon className="size-4 text-info shrink-0" />
                 ) : (
                   <FileTextIcon className="size-4 text-muted-foreground shrink-0" />
                 )}

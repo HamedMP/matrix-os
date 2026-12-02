@@ -5,9 +5,9 @@ import type { IntegrationCatalogItem } from "@matrix-os/contracts/integration-ma
 import { integrationConnectionMethodLabel } from "@matrix-os/contracts";
 
 const CATEGORY_COLORS: Record<string, string> = {
-  google: "bg-blue-500",
-  developer: "bg-gray-700",
-  communication: "bg-indigo-500",
+  google: "bg-info",
+  developer: "bg-muted-foreground",
+  communication: "bg-primary",
 };
 
 function ServiceLogo({ name, category, logoUrl }: { name: string; category: string; logoUrl?: string }) {
@@ -40,7 +40,7 @@ function StatusDot({ status }: { status: string }) {
     status === "active"
       ? "bg-success"
       : status === "expired"
-        ? "bg-yellow-500"
+        ? "bg-warning"
         : "bg-destructive";
   return <span className={`inline-block size-2 rounded-full ${color}`} />;
 }

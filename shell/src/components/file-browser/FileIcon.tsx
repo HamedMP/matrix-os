@@ -79,7 +79,7 @@ export function FileIcon({
       <Icon
         className={cn(
           "size-10 shrink-0",
-          type === "directory" ? "text-blue-400" : "text-muted-foreground",
+          type === "directory" ? "text-info" : "text-muted-foreground",
         )}
       />
       {renaming ?? (

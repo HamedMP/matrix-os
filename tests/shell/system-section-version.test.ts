@@ -130,9 +130,9 @@ describe("SystemSection version helpers", () => {
 
   it("returns severity badge styles", () => {
     expect(severityBadgeStyle("security")).toContain("destructive");
-    expect(severityBadgeStyle("critical")).toContain("orange");
-    expect(severityBadgeStyle("normal")).toContain("blue");
-    expect(severityBadgeStyle(undefined)).toContain("blue");
+    expect(severityBadgeStyle("critical")).toContain("warning");
+    expect(severityBadgeStyle("normal")).toContain("info");
+    expect(severityBadgeStyle(undefined)).toContain("info");
   });
 
   it("formats release build IDs without exposing full commit hashes by default", () => {
