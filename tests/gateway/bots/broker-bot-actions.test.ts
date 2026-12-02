@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { runBotTurn } from "../../../packages/bot-runtime/src/loop.js";
+import { BotBrokerError } from "../../../packages/bot-runtime/src/broker-client.js";
+import { createSlackOwnerClient } from "../../../packages/gateway/src/startup/slack-owner-client.js";
 import type { Kysely } from "kysely";
 import { ROUTED_REVIEW_INSTRUCTION, type BotRunSpec, type BotToolRequest } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
@@ -665,4 +669,54 @@ it("keeps summary sessions ephemeral without replacing the ordinary bot session"
  expect(await actions.handleFrame(frame({action:"bot.session.save",session:{baseRevision:0,messages:[]}}))).toMatchObject({ok:true,result:{revision:1}});
  expect(await stored.load({ownerId:OWNER,botId:BOT,chatId:binding.chatId})).toEqual(before);
  expect(await actions.handleFrame(tool())).toMatchObject({ok:false,code:"denied"});
+});
+
+it.each([
+  { words: 1, release: "allowed" },
+  { words: 60, release: "allowed" },
+  { words: 60, release: "revoked" },
+  { words: 60, release: "unavailable" },
+])("checks Slack once when publishing the private review ($words words, $release)", async ({ words, release }) => {
+  binding = { ...binding, capabilities: [], readonlySummary: true, readonlyReviewDigest: "b".repeat(64),
+    route: { ...binding.route, maxOutputTokens: 2048 } };
+  let atDelivery = false;
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+    expect(new URL(String(url)).pathname).toBe("/internal/slack/thread-context/access");
+    if (atDelivery && release === "unavailable") return Response.json({ error: "Unavailable" }, { status: 503 });
+    return Response.json({ allowed: !atDelivery || release === "allowed" });
+  });
+  const slack = createSlackOwnerClient({ platformUrl: "https://slack.test", handle: "owner-dev", token: "a".repeat(64), fetchImpl });
+  const { actions, events } = setup({ revalidateBinding: async () => (await slack.readThreadContextAccess({
+    ownerId: OWNER, botId: BOT, chatId: binding.chatId, runtimeId: RUNTIME, grantId: "c".repeat(64),
+  }, new AbortController().signal)).allowed });
+  const text = "src/index.ts changes the default. " + "evidence ".repeat(words);
+  const provider = fauxProvider({ models: [{ id: binding.route.modelId }], tokenSize: { min: 8, max: 8 } });
+  provider.setResponses([fauxAssistantMessage(text)]);
+  const approvedText: string[] = [];
+  // Model each token arriving after the ordinary live preview flush interval.
+  let time = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => time);
+  const result = await runBotTurn({
+    command: { ...spec, route: binding.route, capabilities: [], limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      kind: "bot.run", version: 1, runId: binding.runId, slackReviewReference: "src/index.ts\n+const value = 1;",
+      turn: { kind: "prompt", text: ROUTED_REVIEW_INSTRUCTION } },
+    route: { provider: provider.provider, model: provider.getModel() }, bridgeOrigin: "http://127.0.0.1:41000",
+    onAgent: agent => { agent.subscribe(event => {
+      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") time += 300;
+      if (event.type === "message_end" && event.message.role === "assistant") atDelivery = true;
+    }); },
+    broker: {
+      loadSession: async () => ({ revision: 0, messages: [], needsRecompaction: false }),
+      saveSession: async () => ({ revision: 1 }), tool: async () => { throw new Error("Unexpected tool"); },
+      event: async event => {
+        const reply = await actions.handleFrame(frame({ action: "bot.event", event }));
+        if (!reply?.ok) throw new BotBrokerError("not_granted");
+        if (event.event.type === "assistant_delta") approvedText.push(event.event.text);
+      },
+    },
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(events.publish).toHaveBeenCalledTimes(release === "allowed" ? 1 : 0);
+  expect(result.status).toBe(release === "allowed" ? "completed" : "failed");
+  expect(approvedText.join("")).toBe(release === "allowed" ? text : "");
 });
