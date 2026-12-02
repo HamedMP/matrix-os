@@ -280,8 +280,10 @@ describe("the installation a document was loaded from", () => {
     }
     const described = await app.run("MatrixOS.os.describe()");
     expect(described.operations.every((entry: { state: string }) => entry.state === "unavailable")).toBe(true);
-    void app.subscribe().catch(() => undefined);
+    const refused = expect(app.subscribe()).rejects.toMatchObject({ code: "unavailable" });
     await settle();
+    app.sockets[0].close();
+    await refused;
     expect(app.connection.openSocket.mock.calls.map(([, name]) => name)).toEqual([installation]);
     expect(app.calls(APP_OS_CALL_PATH).map((body) => body.installation)).toEqual(Array(4).fill(installation));
     expect(app.ask).not.toHaveBeenCalled();
