@@ -1,6 +1,7 @@
 # 2720 · Herdr tabs and panes from ssh machines, synced both ways
 
-Status: draft, waiting for Hamed's approval. Linear: none yet (see Open).
+Status: approved by Hamed, 2026-12-02. Linear: [ENG-650](https://linear.app/matrix-os/issue/ENG-650).
+Plan: [plan.md](plan.md).
 Builds on: [2706 Terminal window like Herdr](../2706-terminal-window-herdr/spec.md).
 Needs: the herdr-core 0.1.23 upgrade (ENG-580) first.
 
@@ -26,7 +27,8 @@ Proposed here, to correct in review:
 5. Sync lives in Electron's main process. The window gets validated layouts and
    sends typed intents; it never sees the document or the core.
 6. Focus, zoom and which tabs are on Matrix's top bar stay local to Matrix.
-7. Version polling is the baseline. Events are an optional speed-up.
+7. Changed after check 0: remote `doc` events trigger a read, and a 60 s version
+   check is the safety net. The approved draft polled every 3 s.
 8. Matrix adds tabs (new terminal, first split) and removes a tab when its last
    pane goes. Creating, deleting and renaming spaces, and renaming and reordering
    tabs, stay in Herdr.
@@ -53,11 +55,22 @@ Proposed here, to correct in review:
   it read, and by its schema fails with `conflict` if that changed. Values are at most 1 MiB.
 - On the two machines read: 8 spaces, 39 tabs, at most 4 panes in a tab, and only
   `terminal` content and `weight` sizes.
-- **Not proven:** that `doc` events arrive for another machine.
-  `events.subscribe` has no `on` parameter, and a passive test saw no events.
-- **Not proven:** a live `doc.set` on another machine, including its `conflict`.
-- **Not checked:** whether older cores on ssh machines support `doc.*` (the core
-  has a `needs_update` error for that), and how Herdr reacts to an outside edit.
+- `doc.get` also works on the two other machines, whose cores are 0.1.20 and 0.1.22.
+
+### Check 0 (2026-12-02, Herdr on the Mac, a throwaway 0.1.22 core session over ssh)
+
+- Outside `doc.set { on }` worked. A stale version gave `conflict`.
+- Herdr showed the outside pane, then split and renamed on top of it: both edits kept.
+- A subscription without `docs` gets `doc` events from added machines:
+  `{ type: "doc", machine, data: { name, version } }`. `docs: ["herdr-app"]` does too;
+  `docs: ["machine/herdr-app"]` got none.
+- Herdr keeps unknown fields on a tab but dropped one at the top of the document.
+- Same-axis split: a sibling is added and the pane's weight is halved (0.5 to
+  0.25 + 0.25). Other axis: a new container takes the pane's `size`, its children have none.
+- `pane.close` ended the terminal. Its column collapsed, and the remaining pane took
+  the column's `size`.
+- **Not checked:** what `pane.resize` writes (it needs the pane on screen), closing a
+  tab's last pane, and two edits landing in the same instant.
 
 ## Behaviour
 
@@ -79,7 +92,7 @@ Proposed here, to correct in review:
 - **First split** of a terminal in no Herdr tab: creates its tab in the active Herdr
   space of that machine, else in its first space. With no space, it is refused with
   a short notice.
-- **Change from Herdr:** appears within 3 seconds while the window is visible.
+- **Change from Herdr:** appears as its event arrives, usually within a second.
   Focus stays on its terminal, or moves to a neighbour if that pane went away.
 - **No document, or a core without `doc.*`:** the machine works as it does today,
   with layouts saved in the window. A machine with a document ignores those saved
@@ -97,10 +110,11 @@ Proposed here, to correct in review:
 
 **Source of truth:** the machine's `herdr-app` document. Matrix keeps no second copy.
 
-**Reading.** Main calls `doc.get` per connected ssh machine every 3 s while the
-Terminal window is visible, one call in flight per machine, backing off to 30 s on
-failure. It announces only when the version changes. A focused check, using a
-throwaway document, decides whether an event can trigger an earlier read.
+**Reading.** The existing events connection already receives `doc` events. One for
+`herdr-app` with a `machine` triggers `doc.get` there. Main also reads when the window
+starts watching, when a machine connects, after `missed` or a reconnect, and every 60 s.
+One read per machine is in flight; a change during it causes one more. Nothing runs when
+the window is not watching. Main announces only when the version or state changes.
 
 **Writing.** An intent names the machine, the tab and stable node ids. Main:
 
@@ -187,10 +201,7 @@ Written first, failing before the change:
 7. By hand on a disposable ssh machine with Herdr open: a four-pane tab matches,
    and split, resize, move and close show up in both directions.
 
-Check 0, before any sync code: in a throwaway core session with Herdr showing it,
-write an edit from outside with `doc.set { on }`, then change the layout in Herdr.
-Both changes must survive, a stale version must give `conflict`, and the check records
-whether a remote `doc` event arrives. Adding that machine to Hamed's Herdr needs his OK.
+Check 0 passed; its results are above.
 
 Never test writes on a real `herdr-app` document before 1 to 6 pass.
 
@@ -202,7 +213,7 @@ Never test writes on a real `herdr-app` document before 1 to 6 pass.
 ## Delivery
 
 1. herdr-core 0.1.23 (ENG-580, its own PR).
-2. Check 0. If Herdr overwrites outside edits, only the read-only mirror ships and we decide again.
+2. Check 0: done.
 3. Read-only mirror: reading, conversion, sidebar and tabs.
 4. Two-way edits.
 
@@ -211,13 +222,7 @@ Never test writes on a real `herdr-app` document before 1 to 6 pass.
 ## Risks
 
 - **Herdr's format can change:** strict parsing plus read-only fallback.
-- **Herdr may cache its layout and overwrite an outside edit:** check 0 answers
-  it before sync code is written, and check 7 repeats it on the finished feature.
+- **Herdr may overwrite an outside edit:** it did not in check 0; check 7 repeats it
+  on the finished feature.
 - **Overlap:** #3635 (open, conflicting) and draft #3748 touch the same window
   files. Rebase onto whichever lands first.
-
-## Open
-
-- The Linear ticket: ENG-521 (the Herdr-style window) is Done, and searches for
-  "panes", "herdr", "herdr layout" and "terminal window" showed no open ticket for
-  this work. Proposed: one new ENG ticket assigned to Hamed.
