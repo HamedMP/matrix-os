@@ -2,6 +2,7 @@ import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, Collabo
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
 import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
+import { appTaskText } from "../../shared/app-task-text";
 import { registerNativeAppOsIpc, type NativeAppOs, type NativeAppOsDocument } from "./native-app-os";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
@@ -465,11 +466,17 @@ export class NativeAppBridge {
     const document = this.appOsDocument(sender);
     if (!this.options.appOs) throw new Error("App task admission is unavailable");
     const context = AppGenerateContextSchema.parse(rawContext);
+    const text = AppGenerateContextSchema.parse(appTaskText(document.identity.appIdentity, context));
     const now = Date.now();
     if (now - this.generateWindow >= 60_000) { this.generateWindow = now; this.generateCount = 0; }
     if (this.generateCount >= 10) throw new Error("App task rate limit exceeded");
+    // A task that still waits holds a place. A refused one gives it back, unless its minute is over.
+    const window = this.generateWindow;
     this.generateCount++;
-    if (!await this.options.appOs.submitTask(document, context) || !document.isCurrent()) throw new Error("App task refused");
+    let started = false;
+    try { started = await this.options.appOs.submitTask(document, text) && document.isCurrent(); }
+    finally { if (!started && window === this.generateWindow) this.generateCount--; }
+    if (!started) throw new Error("App task refused");
     this.options.generate(document.identity.appIdentity, context);
   }
 
