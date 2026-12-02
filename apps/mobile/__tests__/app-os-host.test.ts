@@ -54,9 +54,10 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   };
   let context: Context;
   let delivering = true;
+  let undelivered: string[] = [];
   const broker = createMobileAppCapabilityBroker({
     app: "notes", runtimeUrl, launchId: "launch", request: bridgeRequest,
-    reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); },
+    reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
     appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
   });
   const posted: string[] = [];
@@ -94,6 +95,7 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     answers, ask, bridgeRequest, broker, calls, connection, listeners, load, open, posted, request, run, scripts, sockets, subscribe,
     events: () => JSON.parse(JSON.stringify((context as unknown as { events: unknown[] }).events)) as unknown[],
     stall: () => { delivering = false; },
+    resume: () => { delivering = true; for (const script of undelivered.splice(0)) runInContext(script, context); },
   };
 }
 
@@ -678,5 +680,93 @@ describe("streams", () => {
     await settle();
     expect(socket.closed).toBe(true);
     expect(app.events()).toEqual(["closed:unavailable"]);
+  });
+});
+
+describe("a page that stops confirming", () => {
+  const stalledFor = 30_000;
+  const waiting = (app: ReturnType<typeof launch>) => app.run('MatrixOS.os.call("terminal.tabs.list")').catch((error: unknown) => error);
+
+  it("loses its socket and streams after the deadline, with one last script, and starts again once it runs", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    const { socket, id } = await app.open();
+    await settle();
+    app.stall();
+    const before = app.scripts.length;
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
+    const call = waiting(app);
+    await settle();
+    jest.advanceTimersByTime(stalledFor - 1);
+    expect(socket.closed).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(socket.closed).toBe(true);
+    jest.advanceTimersByTime(stalledFor);
+    const late = waiting(app);
+    await settle();
+    expect(app.scripts.length - before).toBe(2);
+    expect(app.request).toHaveBeenCalledTimes(1);
+    app.resume();
+    expect(await call).toMatchObject({ code: "unavailable" });
+    expect(await late).toMatchObject({ code: "unavailable" });
+    expect(app.events()).toEqual([{ type: "output", seq: 1, data: "x" }, "closed:unavailable"]);
+    await expect(app.run("MatrixOS.terminal.tabs.list()")).resolves.toEqual(list);
+    const again = await app.open();
+    expect(again.socket).not.toBe(socket);
+  });
+
+  it("serves what the app asks for as soon as it hears that its stream ended", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    const opening = app.run(`MatrixOS.terminal.tab.attach(${JSON.stringify(attach)},{onClose:function(){MatrixOS.terminal.tabs.list().then(function(r){events.push(r)},function(e){events.push(e.code)})}})`);
+    await settle();
+    const socket = app.sockets[0];
+    const id = socket.opens()[0].id;
+    socket.receive({ type: "opened", id });
+    await opening;
+    await settle();
+    app.stall();
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
+    jest.advanceTimersByTime(stalledFor);
+    app.resume();
+    await settle();
+    expect(app.events()).toEqual([list]);
+  });
+
+  it("keeps its streams when it confirms in time", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    const { socket, id } = await app.open();
+    await settle();
+    app.stall();
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
+    jest.advanceTimersByTime(stalledFor - 1);
+    app.resume();
+    await settle();
+    // Only the ping deadline is left, and the socket answers it.
+    socket.receive({ type: "pong" });
+    jest.advanceTimersByTime(stalledFor - 1);
+    expect(socket.closed).toBe(false);
+  });
+
+  it.each([
+    ["replies larger than the queue together", 6, "x".repeat(7 * 1024 * 1024)],
+    ["more small replies than lanes", 70, "x"],
+  ])("loses its socket over %s", async (_name, replies, text) => {
+    const app = launch(() => json({ ok: true, result: text }));
+    const { socket } = await app.open();
+    await settle();
+    const { documentId } = JSON.parse(app.posted[0]);
+    app.stall();
+    for (let index = 0; index < replies; index++) {
+      expect(socket.closed).toBe(false);
+      // A page that skips the client can have any number of requests answered.
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 100 + index, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+      if (socket.closed) break;
+    }
+    expect(socket.closed).toBe(true);
+    const sent = app.request.mock.calls.length;
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 999, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+    expect(app.request).toHaveBeenCalledTimes(sent);
   });
 });
