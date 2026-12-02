@@ -7,7 +7,8 @@ import { createFleetClerkAdapter, createFleetPostHogAdapter } from '../../packag
 import { createFleetAdminAuth } from '../../packages/platform/src/fleet-admin/auth.js';
 import { createFleetPanels, FLEET_PANEL_CACHE_MAX } from '../../packages/platform/src/fleet-admin/panels.js';
 import { createFleetRateLimiter } from '../../packages/platform/src/fleet-admin/rate-limit.js';
-import { fleetStateSql } from '../../packages/platform/src/fleet-admin/read-model.js';
+import { fleetStateSql, readUsage } from '../../packages/platform/src/fleet-admin/read-model.js';
+import { readBoundedJson } from '../../packages/platform/src/fleet-admin/adapters.js';
 import { createFleetAdminRoutes } from '../../packages/platform/src/fleet-admin/routes.js';
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
@@ -262,5 +263,32 @@ describe('Hetzner CPU metrics', () => {
     const end = new Date('2026-12-01T10:00:00.000Z');
     expect(await client.getServerCpuMetrics!(42, { start: new Date(end.getTime() - 3_600_000), end, stepSeconds: 300 }))
       .toEqual([{ at: '2025-12-01T10:00:00.000Z', cpuPercent: 12.5 }]);
+  });
+});
+
+describe('usage and bounded reads', () => {
+  it('reads monthly counters only for the current UTC month', async () => {
+    await machine('m1');
+    const balance = (period: string) => sql`INSERT INTO ai_funded_runtime_balances (machine_id, owner_id, runtime_slot, month_period_start,
+      month_spent_microusd, month_reserved_microusd, updated_at)
+      VALUES ('m1', 'user_m1', 'primary', ${period}, 700, 50, ${NOW.toISOString()})
+      ON CONFLICT (machine_id) DO UPDATE SET month_period_start = EXCLUDED.month_period_start`.execute(db.executor);
+    await balance('2026-11-01T00:00:00.000Z');
+    expect(await readUsage(db, 'm1', 'user_m1', NOW)).toMatchObject({ monthSpentMicrousd: 0, monthReservedMicrousd: 0 });
+    await balance('2026-12-01T00:00:00.000Z');
+    expect(await readUsage(db, 'm1', 'user_m1', NOW)).toMatchObject({ monthSpentMicrousd: 700, monthReservedMicrousd: 50 });
+  });
+
+  it('stops reading a response body as soon as it passes the byte limit', async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(1024)); },
+      cancel() { cancelled = true; },
+    });
+    await expect(readBoundedJson(new Response(body), 4096)).rejects.toThrow('response_too_large');
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    expect(await readBoundedJson(new Response('{"ok":true}'))).toEqual({ ok: true });
   });
 });
