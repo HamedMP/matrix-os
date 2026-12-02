@@ -1,6 +1,7 @@
 import { ChevronRight, GitBranch } from "@renderer/lib/hugeicons";
 import type { RuntimeSummary } from "@matrix-os/contracts";
 import { StatusDot } from "../../design/primitives";
+import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
 import { AgentWorkspaceSection as Section } from "./AgentWorkspaceSection";
 
 const STATUS_COLOR: Record<string, string> = {
