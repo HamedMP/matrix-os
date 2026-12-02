@@ -1,8 +1,8 @@
 import { AppGenerateContextSchema } from "@matrix-os/contracts";
-import { APP_OS_ERROR_MESSAGES, APP_OS_OPERATIONS, AppOsError, appOsFailure, isAppOsAppOperationName, type AppOsCallReply, type AppOsErrorCode, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { APP_OS_OPERATIONS, AppOsError, appOsFailure, isAppOsAppOperationName } from "@matrix-os/contracts/app-os";
+import { appFacingAppOsError, appFacingAppOsReply, type AppOsBinding, type AppOsHost, type AppOsHostOptions } from "@matrix-os/ui/app-os-host";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { z } from "zod/v4";
-import type { AppOsBinding, AppOsHost, AppOsHostOptions } from "./app-os-host";
 
 /** Calls, streams and tasks one document may have open here, counting those that wait for the owner. */
 const MAX_PENDING = 32;
@@ -24,14 +24,6 @@ const StreamMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("data"), frame: z.unknown() }),
   z.strictObject({ type: z.literal("close") }),
 ]);
-
-/** What an app may see of an error. The installation stays with the host. */
-export function appFacingAppOsError(error: { code: AppOsErrorCode; scope?: AppOsScope }) {
-  return { code: error.code, message: APP_OS_ERROR_MESSAGES[error.code], ...(error.scope ? { scope: error.scope } : {}) };
-}
-function appFacingReply(reply: AppOsCallReply) {
-  return reply.ok ? { ok: true, result: reply.result } : { ok: false, error: appFacingAppOsError(reply.error) };
-}
 
 /** One HTML the viewer injected, with the installation that was there before it was fetched. */
 interface AppLoad {
@@ -123,7 +115,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
     try {
       if (request.success) {
         reply = request.data.kind === "describe" ? await document.host.describe()
-          : appFacingReply(await document.host.call(request.data.operation, request.data.input));
+          : appFacingAppOsReply(await document.host.call(request.data.operation, request.data.input));
       }
     } catch (error: unknown) {
       console.warn("[app-os] request unavailable", error instanceof Error ? error.name : "UnknownError");
