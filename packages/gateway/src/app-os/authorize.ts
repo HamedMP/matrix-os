@@ -1,0 +1,85 @@
+import {
+  APP_OS_OPERATIONS, APP_OS_SCOPES, APP_OS_VERSION, appOsFailure, appOsScopeSatisfied, isAppOsOperationName, requiredAppOsScope,
+  type AppOsDescription, type AppOsFailure, type AppOsOperationName, type AppOsOperationState, type AppOsScope,
+} from "@matrix-os/contracts/app-os";
+import { GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
+import { resolveEligibleApp, type AppOsApp } from "./trust.js";
+
+export interface AppOsAuthorizeDeps {
+  homePath: string;
+  grants: Pick<AppOsGrantStore, "scopes">;
+}
+/** `input` is the validated request input. */
+export type AppOsAuthorization = { ok: true; app: AppOsApp; scope: AppOsScope; input: unknown };
+
+/** `generate()` and `navigate()` predate scopes, so an eligible app counts as having declared theirs. */
+export const APP_OS_IMPLIED_SCOPES: Readonly<Partial<Record<AppOsOperationName, AppOsScope>>> = Object.freeze({ "kernel.submit": "agents.run" });
+
+function declares(app: AppOsApp, scope: AppOsScope): boolean {
+  return appOsScopeSatisfied(app.declared, scope);
+}
+
+/** Whether the app may use a declared scope now. Ordinary scopes need no approval. */
+async function approved(deps: AppOsAuthorizeDeps, app: AppOsApp, scope: AppOsScope): Promise<boolean> {
+  return APP_OS_SCOPES[scope].tier === "ordinary" || appOsScopeSatisfied(await deps.grants.scopes(app), scope);
+}
+
+/**
+ * Decides one request from current disk state: input, eligibility, declaration,
+ * then approval. A stream calls it again while it is open.
+ */
+export async function authorizeAppOs(
+  deps: AppOsAuthorizeDeps, app: string, operation: string, input: unknown,
+): Promise<AppOsAuthorization | AppOsFailure> {
+  if (!isAppOsOperationName(operation)) return appOsFailure("not_found");
+  const parsed = APP_OS_OPERATIONS[operation].input.safeParse(input);
+  if (!parsed.success) return appOsFailure("invalid_request");
+  const scope = requiredAppOsScope(operation, parsed.data);
+  try {
+    const resolved = await resolveEligibleApp(deps.homePath, app);
+    if (!resolved) return appOsFailure("denied");
+    if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
+    if (!await approved(deps, resolved, scope)) return appOsFailure("approval_required", scope);
+    return { ok: true, app: resolved, scope, input: parsed.data };
+  } catch (error: unknown) {
+    if (!(error instanceof GrantsUnavailableError)) {
+      console.warn("[app-os] authorization failed", error instanceof Error ? error.name : "UnknownError");
+    }
+    return appOsFailure("unavailable");
+  }
+}
+
+/**
+ * Whether the owner approved `apps.write` for an app that declares it. The app
+ * file route asks this in addition to its own `files` check. Throws
+ * `GrantsUnavailableError` when the approvals cannot be read.
+ */
+export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string): Promise<boolean> {
+  const resolved = await resolveEligibleApp(deps.homePath, app);
+  return resolved !== null && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
+}
+
+/** Every operation's state for one app. `served` says whether this gateway can run an operation at all. */
+export async function describeAppOs(
+  deps: AppOsAuthorizeDeps, app: string, served: (operation: AppOsOperationName) => boolean,
+): Promise<AppOsDescription> {
+  const resolved = await resolveEligibleApp(deps.homePath, app);
+  let held: AppOsScope[] | null = null;
+  if (resolved) {
+    try { held = await deps.grants.scopes(resolved); }
+    catch (error: unknown) { if (!(error instanceof GrantsUnavailableError)) throw error; }
+  }
+  const state = (name: AppOsOperationName): AppOsOperationState => {
+    if (!resolved) return "denied";
+    const { scope } = APP_OS_OPERATIONS[name];
+    if (APP_OS_IMPLIED_SCOPES[name] !== scope && !declares(resolved, scope)) return "undeclared";
+    if (!served(name)) return "unavailable";
+    if (APP_OS_SCOPES[scope].tier === "ordinary") return "available";
+    if (!held) return "unavailable";
+    return appOsScopeSatisfied(held, scope) ? "available" : "needs_approval";
+  };
+  return {
+    version: APP_OS_VERSION,
+    operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsOperationName).map(name => ({ name, state: state(name) })),
+  };
+}

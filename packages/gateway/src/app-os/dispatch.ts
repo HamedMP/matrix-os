@@ -1,0 +1,54 @@
+import type { TerminalWorkspace } from "@matrix-os/contracts";
+import {
+  APP_OS_KERNEL_SUBMITS_PER_MINUTE, APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply,
+} from "@matrix-os/contracts/app-os";
+import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
+import { createAppFileAdmission } from "../app-files/admission.js";
+import type { RequestPrincipal } from "../request-principal.js";
+import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
+import type { AppOsAuthorization } from "./authorize.js";
+
+export interface AppOsTerminal { listWorkspaces(): Promise<TerminalWorkspace[]> }
+export interface AppOsDispatchDeps {
+  /** Null when this gateway has no terminal runtime. */
+  terminal: AppOsTerminal | null;
+  /** The owner set of the native terminal routes. */
+  terminalOwnerIds: readonly string[];
+}
+type Handler = (principal: RequestPrincipal, authorization: AppOsAuthorization) => Promise<AppOsCallReply>;
+
+/** Runs authorized calls in process. Each result is reduced to the operation's public fields. */
+export function createAppOsDispatch(deps: AppOsDispatchDeps) {
+  const submits = createAppFileAdmission({
+    perAppRatePerMinute: APP_OS_KERNEL_SUBMITS_PER_MINUTE, globalRatePerMinute: Number.POSITIVE_INFINITY, now: () => Date.now(),
+  });
+
+  const handlers: Record<AppOsCallName, Handler> = {
+    async "kernel.submit"(_principal, { app }) {
+      const release = submits.admitApp(app.identity);
+      if (!release) return appOsFailure("busy");
+      release();
+      return { ok: true, result: { accepted: true } };
+    },
+    async "terminal.tabs.list"(principal) {
+      if (!deps.terminal) return appOsFailure("unavailable");
+      const access = terminalRuntimeOwnerAccess(principal, deps.terminalOwnerIds);
+      if (access !== "allowed") return appOsFailure(access);
+      const workspaces = await deps.terminal.listWorkspaces();
+      // One Herdr ref would fail the whole reply's schema, so they go first.
+      return { ok: true, result: { workspaces: workspaces.filter(workspace => !isHerdrTerminalRef({ workspaceId: workspace.id })).map(workspace => ({
+        ...workspace,
+        tabs: workspace.tabs.map(tab => ({ ...tab, ref: { workspaceId: workspace.id, tabId: tab.id } })),
+      })) } };
+    },
+  };
+
+  return async (operation: AppOsCallName, principal: RequestPrincipal, authorization: AppOsAuthorization): Promise<AppOsCallReply> => {
+    const reply = await handlers[operation](principal, authorization);
+    if (!reply.ok) return reply;
+    const projected = APP_OS_OPERATIONS[operation].output.safeParse(reply.result);
+    if (projected.success) return { ok: true, result: projected.data };
+    console.warn("[app-os] result does not match its contract", { operation });
+    return appOsFailure("unavailable");
+  };
+}
