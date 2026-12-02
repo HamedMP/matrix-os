@@ -223,6 +223,22 @@ export async function finishAction(trx: PlatformDB, action: FleetActionRecord, o
   return true;
 }
 
+/**
+ * Extends the lease of an execution this worker still owns. `attempts` is
+ * bumped by every claim and every reconciler lease, so a worker whose lease
+ * was taken over cannot extend the new owner's. Returns false once it lost it.
+ */
+export async function renewActionLease(db: PlatformDB, action: FleetActionRecord, now: Date): Promise<boolean> {
+  const row = await db.executor.updateTable('fleet_admin_actions')
+    .set({ lease_until: new Date(now.getTime() + FLEET_ACTION_LEASE_MS), updated_at: now })
+    .where('action_id', '=', action.actionId)
+    .where('status', '=', 'executing')
+    .where('attempts', '=', action.attempts)
+    .returning('action_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /** Leases one interrupted execution for the reconciler; SKIP LOCKED keeps instances apart. */
 export async function leaseStaleExecution(db: PlatformDB, now: Date): Promise<FleetActionRecord | null> {
   return db.transaction(async (trx) => {
