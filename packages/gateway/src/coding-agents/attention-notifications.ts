@@ -27,6 +27,7 @@ export interface CodingAgentAttentionNotificationPreferences {
 export interface CodingAgentAttentionNotificationsOptions {
   /** A6 owns canonical approval/input pushes; terminal notifications stay on this bridge. */
   isCanonicalThread?: (ownerId: string, threadId: string) => Promise<boolean>;
+  ownsCanonicalTerminal?: boolean;
   threads: CodingAgentThreadStore;
   send: (reply: ChannelReply) => Promise<void>;
   preferences?: CodingAgentAttentionNotificationPreferences;
@@ -146,7 +147,8 @@ export function registerCodingAgentAttentionNotifications(options: CodingAgentAt
     if (options.isCanonicalThread) {
       void options.isCanonicalThread(ownerId, threadId).then(canonical => {
         // Select the legacy kind only after removing events owned by the router.
-        notify(canonical ? events.filter(event => event.type !== "approval.requested" && event.type !== "user_input.requested") : events);
+        notify(canonical ? options.ownsCanonicalTerminal ? [] : events.filter(
+          event => event.type !== "approval.requested" && event.type !== "user_input.requested") : events);
       }).catch((err: unknown) => logCodingAgentWarning("canonical notification ownership check failed", err));
       return;
     }

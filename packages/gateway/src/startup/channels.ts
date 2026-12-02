@@ -205,6 +205,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
       threads: codingAgentThreadStore,
       send: (reply) => channelManager.send(reply),
       preferences: codingAgentNotificationPreferenceStore,
+      ownsCanonicalTerminal: true,
       isCanonicalThread: async (ownerId, threadId) => {
         const services = options.notificationServices;
         return !!(services?.notificationRouter && process.env.MATRIX_NOTIFICATIONS_ROUTER !== "off"

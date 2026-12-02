@@ -2,16 +2,30 @@ import { sql, type ColumnType, type Transaction } from "kysely";
 import type { NotificationDatabase } from "./schema.js";
 
 type Timestamp = ColumnType<Date, Date, Date>;
+export type NotificationEventKind = "approval" | "question" | "reply_finished" | "run_failed";
 export interface NotificationEventsTable {
   id: string; owner_id: string; dedupe_key: string;
-  kind: "approval" | "question";
+  kind: NotificationEventKind;
   source: "canonical_chat" | "bot";
-  source_ref: string; chat_id: string; run_id: string | null;
-  title: string; preview: string | null; urgency: "high";
+  source_ref: string; chat_id: string; run_id: string | null; message_seq: number | null;
+  title: string; preview: string | null; urgency: "high" | "normal";
   state: "open" | "sending" | "pushed" | "resolved" | "expired" | "suppressed" | "failed";
   phone_send_after: Timestamp; evaluated_at: Timestamp | null; claimed_at: Timestamp | null;
   claim_token: string | null; push_attempts: number;
   expires_at: Timestamp; created_at: Timestamp; resolved_at: Timestamp | null;
+}
+
+export async function addCanonicalRunNotifications(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    ADD COLUMN message_seq bigint CHECK (message_seq > 0),
+    DROP CONSTRAINT notification_events_kind_check,
+    ADD CONSTRAINT notification_events_kind_check CHECK (kind IN ('approval','question','reply_finished','run_failed')),
+    DROP CONSTRAINT notification_events_urgency_check,
+    ADD CONSTRAINT notification_events_urgency_check CHECK (urgency IN ('high','normal'))`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_chat ON notification_events(owner_id,chat_id)
+    WHERE state IN ('open','sending','pushed')`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_expiry ON notification_events(owner_id,expires_at)
+    WHERE state IN ('open','sending','pushed')`.execute(trx);
 }
 export interface NotificationAttemptsTable {
   id: string; event_id: string; channel: "expo_push"; device_id: string | null;
