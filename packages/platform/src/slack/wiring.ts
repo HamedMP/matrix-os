@@ -21,18 +21,19 @@ export function loadSlackAppConfig(env: Record<string, string | undefined>): Sla
 }
 
 /** The caller owns the shared database. close() drains this component only, never destroys the pool. */
-export async function createSlackApp(options: SlackAuthorityDependencies & SlackThreadContextOptions & Pick<SlackAppRouteOptions, "dispatchWorkspace" | "workspaceRuntimeCurrent"> & {
+export async function createSlackApp(options: SlackAuthorityDependencies & SlackThreadContextOptions & Pick<SlackAppRouteOptions,
+  "readOnlyDev" | "devBrowserOAuth" | "agentChannels" | "dispatchRouted" | "dispatchWorkspace" | "workspaceRuntimeCurrent"> & {
   db: Kysely<SlackDatabase>; config: SlackAppConfig; api?: SlackApi; fetchImpl?: typeof fetch; now?: () => Date; startCleanup?: boolean; linkTransaction?: SlackLinkTransaction;
 }) {
   await bootstrapSlackDatabase(options.db);
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
-  const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret, fetchImpl: options.fetchImpl });
+  const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret, fetchImpl: options.fetchImpl, readOnlyDev: options.readOnlyDev, metadataChannels: options.agentChannels?.channels.map(c => c.channelId) });
   const routes = createSlackAppRoutes({ ...options, repository, api });
   let closed = false;
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (closed || sweeping) return;
-    sweeping = repository.cleanup().catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    sweeping = repository.cleanup(options.readOnlyDev ? options.config.appId : undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
   };
   cleanup();
