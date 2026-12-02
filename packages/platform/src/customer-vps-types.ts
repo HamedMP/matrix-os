@@ -1,5 +1,5 @@
 /** Public customer VPS service contracts, split from customer-vps.ts. */
-import type { PlatformDB, UserMachineProvisioningClass } from './db.js';
+import type { PlatformDB, UserMachineProvisioningClass, UserMachineRecord } from './db.js';
 import type { CustomerVpsConfig } from './customer-vps-config.js';
 import { type RegistrationToken } from './customer-vps-auth.js';
 import type { HetznerClient } from './customer-vps-hetzner.js';
@@ -16,6 +16,7 @@ import { type CustomerVpsSpeechActivationTarget } from './customer-vps-speech-ac
 import { type SpeechFleetActivationPageResult } from './speech/fleet-activation.js';
 import { type BillingEntitlement } from './billing.js';
 import { type NewProvisioningJob } from './customer-vps-provisioning-jobs.js';
+import type { SubstrateRegistry } from './substrates/registry.js';
 import type { PreviewRuntimeAccessActivator } from './preview-runtime-activation.js';
 
 export interface ProvisionResponse {
@@ -137,6 +138,7 @@ export interface CustomerVpsServiceDeps {
   db: PlatformDB;
   config: CustomerVpsConfig;
   hetzner: HetznerClient;
+  substrates?: Pick<SubstrateRegistry, 'get'>;
   systemStore: CustomerVpsSystemStore;
   cloudInitTemplate?: string;
   machineIdFactory?: () => string;
@@ -154,4 +156,6 @@ export interface CustomerVpsServiceDeps {
   ) => Promise<BillingEntitlement | null | undefined>;
   /** Activates exact-machine bounded AI and speech for owner-only Private Previews after registration. */
   activatePreviewRuntimeAccess?: PreviewRuntimeAccessActivator;
+  /** Called after a registration commits (ENG-520 free runtime telemetry). Fire-and-forget; must not throw. */
+  onRegistered?: (machine: UserMachineRecord, at: Date) => void;
 }

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { CanonicalChatDetailResponseSchema, CanonicalChatRecordSchema, CanonicalChatStreamEventSchema, CanonicalChatStreamServerFrameSchema } from "#canonical-chat-api";
 import { CanonicalChatMessageSchema } from "#canonical-chat";
-import type { CanonicalChatMessage, CanonicalChatSafeError } from "#canonical-chat";
+import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatSafeError } from "#canonical-chat";
 export { canonicalChatApprovals, canonicalChatApprovalOutcome, canonicalChatApprovalTitle, type CanonicalChatApprovalView } from "#canonical-chat-approvals";
 export { supervisedToolApproval, supervisedToolApprovalCopy, supervisedToolRetryDraft, supervisedToolRetryPrompt, SUPERVISED_TOOL_APPROVAL_TTL_MS, type SupervisedToolApproval, type SupervisedToolApprovalSource } from "#supervised-tool-approval";
 
@@ -55,15 +55,21 @@ export type CanonicalChatContentFrame = z.infer<typeof CanonicalChatContentFrame
 export const CanonicalChatTransportFrameSchema = z.union([CanonicalChatStreamServerFrameSchema, CanonicalChatContentFrameSchema]);
 export type CanonicalChatTransportFrame = z.infer<typeof CanonicalChatTransportFrameSchema>;
 
-/** Acknowledge only committed incoming messages from the displayed Chat window. */
-export function canonicalChatDisplayedIncomingSeq(messages: readonly CanonicalChatMessage[]): number {
+/** Acknowledge only terminal incoming messages from the displayed Chat window. */
+export function canonicalChatDisplayedIncomingSeq(
+  messages: readonly CanonicalChatMessage[],
+  runs: readonly Pick<CanonicalChatRun, "id" | "status">[] = [],
+  { includeRoutineReceipts = true } = {},
+): number {
+  // The detail contract bounds runs. Require the exact failed run, since Stop can also finalize a draft as failed.
+  const failedRuns = new Set(runs.filter(run => run.status === "failed").map(run => run.id));
   let throughSeq = 0;
   for (const message of messages) {
-    if (message.state !== "committed") continue;
-    if (message.role === "assistant" || (message.role === "system"
-      && message.parts.some(part => part.type === "routine_receipt" && part.engine === "matrix"))) {
-      throughSeq = Math.max(throughSeq, message.seq);
-    }
+    const assistant = message.role === "assistant" && (message.state === "committed"
+      || (message.state === "failed" && message.runId && failedRuns.has(message.runId)));
+    const receipt = includeRoutineReceipts && message.role === "system" && message.state === "committed"
+      && message.parts.some(part => part.type === "routine_receipt" && part.engine === "matrix");
+    if (assistant || receipt) throughSeq = Math.max(throughSeq, message.seq);
   }
   return throughSeq;
 }

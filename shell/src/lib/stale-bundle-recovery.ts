@@ -18,7 +18,47 @@ interface RecoveryClaim {
 interface RecoveryDependencies {
   now?: () => number;
   reload?: () => void;
+  /** Replaces the browser's HTTP-cache entry for the failed asset before reloading. */
+  refreshAsset?: (url: string) => Promise<unknown>;
+  origin?: string;
   storage?: Storage;
+}
+
+const ASSET_REFRESH_TIMEOUT_MS = 5_000;
+// Webpack: "Loading chunk 8974 failed.\n(error: https://host/_next/static/chunks/app/page-x.js)"
+const FAILED_ASSET_URL_PATTERN = /\((?:error|timeout|missing):\s*([^\s)]+)\)/i;
+
+/**
+ * The same-origin Next static URL a chunk error names, or null. Only that URL
+ * may be refetched: the message is page-controlled data, not a trusted target.
+ */
+export function failedNextAssetUrl(error: unknown, origin: string): string | null {
+  if (!(error instanceof Error)) return null;
+  const candidate = error.message.match(FAILED_ASSET_URL_PATTERN)?.[1];
+  if (!candidate) return null;
+  try {
+    const url = new URL(candidate, origin);
+    if (url.origin !== origin || !NEXT_STATIC_ASSET_PATTERN.test(url.pathname)) return null;
+    return url.href;
+  } catch (err: unknown) {
+    if (!(err instanceof TypeError)) {
+      console.warn("[stale-bundle-recovery] Unexpected asset URL parse failure:", err instanceof Error ? err.name : typeof err);
+    }
+    return null;
+  }
+}
+
+async function refreshAssetInHttpCache(url: string): Promise<void> {
+  // `cache: "reload"` skips the stored entry and overwrites it, so a failure
+  // response an older platform cached as `immutable` cannot outlive the reload.
+  const response = await fetch(url, {
+    cache: "reload",
+    credentials: "same-origin",
+    signal: AbortSignal.timeout(ASSET_REFRESH_TIMEOUT_MS),
+  });
+  // `fetch` settles on headers. Reading the body to the end lets the cache
+  // entry finish writing before the reload cancels in-flight requests.
+  await response.arrayBuffer();
 }
 
 export function classifyStaleBundleError(error: unknown): StaleBundleFailure | null {
@@ -62,7 +102,21 @@ export function recoverFromStaleBundleError(
       version: 1,
     };
     storage.setItem(STALE_BUNDLE_RECOVERY_STORAGE_KEY, JSON.stringify(claim));
-    reload();
+    const origin = dependencies.origin ?? browserWindow?.location.origin;
+    const assetUrl = origin ? failedNextAssetUrl(error, origin) : null;
+    if (!assetUrl) {
+      reload();
+      return true;
+    }
+    const refreshAsset = dependencies.refreshAsset ?? refreshAssetInHttpCache;
+    // Reload whatever the refresh does: the claim above already bounds this to
+    // one attempt per runtime generation, so a failed refresh cannot loop.
+    void Promise.resolve()
+      .then(() => refreshAsset(assetUrl))
+      .catch((err: unknown) => {
+        console.warn("[stale-bundle-recovery] Asset refresh failed before reload:", err instanceof Error ? err.name : typeof err);
+      })
+      .finally(reload);
     return true;
   } catch (err: unknown) {
     console.warn(

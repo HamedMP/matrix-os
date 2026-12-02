@@ -155,6 +155,39 @@ describe("PostHog error tracking", () => {
     expect(flush).toHaveBeenCalledOnce();
   });
 
+  it("sets PostHog person properties through $set and $set_once without letting them override event properties", async () => {
+    // Fault: person properties dropped by property sanitizing (objects are not primitives), so owners never show a plan.
+    const capture = vi.fn();
+    const tracker = createPostHogErrorTracker({
+      env: { POSTHOG_TOKEN: "phc_test" },
+      service: "matrix-platform",
+      clientFactory: () => ({
+        capture,
+        captureException: vi.fn(),
+        flush: vi.fn().mockResolvedValue(undefined),
+        shutdown: vi.fn().mockResolvedValue(undefined),
+      }),
+    });
+
+    await expect(tracker.captureEvent("free_plan_admitted", {
+      distinctId: "user_1",
+      properties: { request_source: "explicit", $set: "ignored", $set_once: "ignored" },
+      set: { matrix_plan: "matrix_free", matrix_substrate: "metal", empty: "" },
+      setOnce: { free_admitted_at: "2026-11-30T00:00:00.000Z" },
+    })).resolves.toBe(true);
+
+    expect(capture).toHaveBeenCalledWith({
+      distinctId: "user_1",
+      event: "free_plan_admitted",
+      properties: {
+        service: "matrix-platform",
+        request_source: "explicit",
+        $set: { matrix_plan: "matrix_free", matrix_substrate: "metal" },
+        $set_once: { free_admitted_at: "2026-11-30T00:00:00.000Z" },
+      },
+    });
+  });
+
   it("captures Hono errors with sanitized request properties", async () => {
     const captureException = vi.fn();
     const flush = vi.fn().mockResolvedValue(undefined);
@@ -900,7 +933,7 @@ describe("PostHog error tracking", () => {
     expect(gatewayServer).toContain("await socialRoutes?.shutdownPostHog()");
     expect(platformSocialApi).toContain("shutdownPostHog");
     expect(platformStartup).toContain("import { shutdownPlatformApp } from './shutdown-platform-app.js'");
-    expect(platformStartup).toContain("await shutdownPlatformApp(app)");
+    expect(platformStartup).toContain("await shutdownPlatformApp(app, googleQualifiedRuntime)");
     expect(platformShutdown).toContain("await app.shutdownPostHog()");
     expect(platformMain).toContain("await Promise.allSettled(posthogShutdowns.map((shutdownPostHog) => shutdownPostHog()))");
     expect(platformMain).not.toContain("for (let i = posthogShutdowns.length - 1");

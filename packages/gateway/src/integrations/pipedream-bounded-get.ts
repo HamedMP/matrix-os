@@ -1,3 +1,4 @@
+import { admitGmailSend, type BeforeGmailSend } from "./gmail-send-admission.js";
 import { z } from "zod/v4";
 import { JevInboxGmailIdSchema } from "@matrix-os/contracts";
 
@@ -6,14 +7,15 @@ const Identity = {
   accountId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/),
 };
 const Id = JevInboxGmailIdSchema;
-const Input = z.discriminatedUnion("kind", [
+export const BoundedGmailReadSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...Identity, kind: z.literal("profile") }),
   z.strictObject({ ...Identity, kind: z.literal("threads"), pageToken: z.string().min(1).max(4096).optional() }),
   z.strictObject({ ...Identity, kind: z.literal("thread-ids"), id: Id }),
   z.strictObject({ ...Identity, kind: z.literal("message"), id: Id }),
+  z.strictObject({ ...Identity, kind: z.literal("message-text"), id: Id }),
   z.strictObject({ ...Identity, kind: z.literal("attachment"), id: Id, attachmentId: z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/) }),
 ]);
-export type BoundedGmailRead = z.infer<typeof Input>;
+export type BoundedGmailRead = z.infer<typeof BoundedGmailReadSchema>;
 
 export class BoundedPipedreamReadError extends Error {
   constructor() { super("Integration read unavailable"); this.name = "BoundedPipedreamReadError"; }
@@ -50,11 +52,13 @@ export function createBoundedPipedreamGet(options: {
   environment: "development" | "production";
   getAccessToken: () => Promise<string>;
   fetcher?: (url: string, init: RequestInit) => Promise<Response>;
-}): (input: unknown, callerSignal?: AbortSignal) => Promise<unknown> {
+}): (input: unknown, callerSignal?: AbortSignal, beforeSend?: BeforeGmailSend) => Promise<unknown> {
   const projectId = z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/).parse(options.projectId);
   const environment = z.enum(["development", "production"]).parse(options.environment);
-  return async (rawInput, callerSignal) => {
-    const input = Input.parse(rawInput);
+  return async (rawInput, callerSignal, beforeSend) => {
+    const input = BoundedGmailReadSchema.parse(rawInput);
+    // This two-request MIME preflight is qualified on the native transport only.
+    if (input.kind === 'message-text') throw new BoundedPipedreamReadError();
     callerSignal?.throwIfAborted();
     const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(10_000)])
       : AbortSignal.timeout(10_000);
@@ -87,7 +91,7 @@ export function createBoundedPipedreamGet(options: {
     let response: Response;
     try {
       const token = await withinDeadline(() => options.getAccessToken(), signal);
-      signal.throwIfAborted();
+      await withinDeadline(() => admitGmailSend(signal, beforeSend), signal);
       response = await withinDeadline(() => (options.fetcher ?? fetch)(url.href, {
         method: "GET", redirect: "error", signal,
         headers: { Authorization: `Bearer ${token}`, "x-pd-environment": environment, Accept: "application/json" },

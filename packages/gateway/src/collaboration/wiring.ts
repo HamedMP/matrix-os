@@ -25,6 +25,10 @@ import { CollaborationChatAdapter } from "./chat-adapter.js";
 import { CollaborationChatScopeService } from "./chat-scope.js";
 import { bootstrapCollaborationDatabase, type OwnerCollaborationDatabase } from "./database.js";
 import { CollaborationDirectoryOutbox } from "./directory-outbox.js";
+import {
+  createCollaborativeAppPresentationResolver,
+  type CollaborativeAppPresentation,
+} from "./collaborative-app-presentation.js";
 import { CollaborationDiscussionAdapter } from "./discussion-adapter.js";
 import { registerCollaborationEventWebSocketRoute } from "./event-websocket-route.js";
 import { CollaborationControlClient, isMembershipEvidenceEvictor } from "./control-client.js";
@@ -129,7 +133,22 @@ export {
   type OrganizationPrecondition,
 } from "./organization-precondition.js";
 
-export async function createGatewayCollaboration(options: {
+type GatewayCollaborationOptions = Parameters<typeof createPreparedGatewayCollaboration>[0];
+
+export async function createGatewayCollaboration(options: GatewayCollaborationOptions) {
+  const create = await prepareGatewayCollaborationDatabase(options.db);
+  return create(options);
+}
+
+/** Await schema readiness before handing the owner a constructor capability.
+ * The factory closes over this exact database; callers cannot replace it with
+ * an unprepared pool. The unprepared constructor remains module-private. */
+export async function prepareGatewayCollaborationDatabase(db: Kysely<OwnerCollaborationDatabase>) {
+  await bootstrapCollaborationDatabase(db);
+  return (options: GatewayCollaborationOptions) => createPreparedGatewayCollaboration({ ...options, db });
+}
+
+async function createPreparedGatewayCollaboration(options: {
   db: Kysely<OwnerCollaborationDatabase>;
   chatRepository: ChatRepository;
   config: GatewayCollaborationConfig;
@@ -158,7 +177,6 @@ export async function createGatewayCollaboration(options: {
   /** S08: organization `collaboration.aiSubmission` projection; absent reads as owner-only. */
   organizationAiSubmission?: OrganizationAiSubmissionSource;
 }) {
-  await bootstrapCollaborationDatabase(options.db);
   await cleanupExpiredArtifacts(options.db, new Date());
   const repository = new CollaborationRepository(options.db, { chatRepository: options.chatRepository });
   const cutoverGuard = new GatewayCollaborationCutover(options.db);
@@ -311,6 +329,9 @@ export async function createGatewayCollaboration(options: {
     preflightSecret: confirmationSecret,
     source: options.projectSource,
   }) : undefined;
+  // ENG-490: installed once collaborative apps initialize with the owner home; until then app
+  // events carry routing metadata only.
+  let resolveAppPresentation: ((appId: string) => Promise<CollaborativeAppPresentation | null>) | undefined;
   const outbox = new CollaborationDirectoryOutbox({
     db: options.db,
     platformBaseUrl: options.config.platformBaseUrl,
@@ -318,6 +339,7 @@ export async function createGatewayCollaboration(options: {
     serviceToken: options.config.serviceToken,
     ...(options.outboxFetch ? { fetchImpl: options.outboxFetch } : {}),
     startTimer: options.startTimers,
+    resolveAppPresentation: async (appId) => resolveAppPresentation ? resolveAppPresentation(appId) : null,
   });
   const eventRegistry = new CollaborationEventRegistry({
     db: options.db,
@@ -553,6 +575,7 @@ export async function createGatewayCollaboration(options: {
         store: input.builds,
       });
       resourceServices.builds = input.builds;
+      resolveAppPresentation = createCollaborativeAppPresentationResolver({ homePath: input.homePath });
       collaborativeAppReadiness = {
         ownerId: input.ownerId,
         repository: input.repository,

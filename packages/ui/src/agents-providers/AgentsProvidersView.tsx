@@ -15,7 +15,7 @@ import { AddHarnessDialog } from "./AddHarnessDialog.js";
 import { GatewayPanel } from "./GatewayPanel.js";
 import { CheckedAt } from "./CheckedAt.js";
 import { YourSubscriptions } from "./YourSubscriptions.js";
-import { isCodexNativeLoginOption, managedConnectionCapability } from "./managed-connection-capability.js";
+import { isCodexExistingAccountOption, isCodexNativeLoginOption, managedConnectionCapability } from "./managed-connection-capability.js";
 import { UsageHistoryDialog } from "./UsageHistoryDialog.js";
 import { useHarnessEnablement } from "./use-harness-enablement.js";
 import { ConnectedAccountCard } from "./ConnectedAccountCard.js";
@@ -97,10 +97,11 @@ export function AgentsProvidersView({
     }).catch(caught => {
       if (controller.signal.aborted) return;
       console.warn("[provider-settings] Workflow capabilities unavailable:", caught instanceof Error ? caught.name : typeof caught);
+      // A transient read failure leaves this computer's last confirmed capabilities intact.
+      // Removing them would unmount the panel and abort its foreground sign-in.
+      if (caught instanceof ProviderWorkflowClientError && caught.reason === "unavailable") return;
       setWorkflowCapabilities([]);
       setWorkflowPermission(caught instanceof ProviderWorkflowClientError && caught.reason === "forbidden" ? "forbidden" : "unknown");
-      // An owner denial is not evidence that the Matrix login expired.
-      if (caught instanceof ProviderWorkflowClientError && caught.reason === "forbidden") return;
     });
     return () => controller.abort();
   }, [workflowClient, capabilityRefreshKey]);
@@ -206,6 +207,7 @@ export function AgentsProvidersView({
           onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
           disabled={mutationsDisabled} canSetBudget={supports("set_gateway_budget")}
           canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
+          canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
           onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
           selectedAgentName={harness?.displayName ?? null}
           selectedAgentEnabled={harness?.enabled ?? false}
@@ -293,12 +295,17 @@ export function AgentsProvidersView({
             };
             const connected = nativeSource && (hasConfiguredConnection(harness, source) || hasStaleHermesConnection(harness, source));
             const savedNativeAccount = nativeSource && harness.harness === "codex" && selectedAccount?.authState === "authenticated" && !connected;
+            const canUseExistingCodexAccount = nativeCodexReconnect && capability?.connectionOptions?.some(isCodexExistingAccountOption);
             const catalog = snapshot.harnessCatalog?.find(item => item.harness === harness.harness);
-            const connectionCard = (action?: ReactNode) => <ConnectedAccountCard harness={harness} account={legacyNative?.account ?? selectedAccount} source={legacyNative?.source ?? source} action={action} disabled={mutationsDisabled} onRefresh={refreshSettings} />;
+            // Codex account actions own "Check again" in their single action row.
+            const codexActionsOwnRefresh = guided && harness.harness === "codex" && nativeSource && selectedAccount?.authState === "authenticated";
+            const connectionCard = (action?: ReactNode) => <ConnectedAccountCard harness={harness} account={legacyNative?.account ?? selectedAccount} source={legacyNative?.source ?? source} action={action} showRefresh={!codexActionsOwnRefresh} disabled={mutationsDisabled} onRefresh={refreshSettings} />;
             return (
               <>
                 {workflowClient?.botConnections && harness.harness === "claude" ? <BotUseAuthorizationPanel key={`${harness.id}:bot-use`} client={workflowClient.botConnections} refreshKey={String(capabilityRefreshKey)} harness={harness.harness} disabled={mutationsDisabled || workflowPermission === "forbidden"} /> : null}
-                {savedNativeAccount ? <ConnectedAccountCard harness={harness} account={selectedAccount} source={source} saved disabled={mutationsDisabled} onRefresh={refreshSettings} /> : null}
+                {savedNativeAccount ? <ConnectedAccountCard harness={harness} account={selectedAccount} source={source} saved
+                  savedReason={canUseExistingCodexAccount ? "existing_codex"
+                    : harness.authState === "expired" || (source && ["auth_required", "expired"].includes(source.readiness.state)) ? "sign_in" : "off"} showRefresh={!codexActionsOwnRefresh} disabled={mutationsDisabled} onRefresh={refreshSettings} /> : null}
                 {!guided ? <ConnectionChoices
                   snapshot={snapshot}
                   harness={harness}
@@ -336,6 +343,7 @@ export function AgentsProvidersView({
                   <AccountsPanel harness={harness} accounts={snapshot.accounts.filter(item => harness.accountIds.includes(item.id))}
                     nativeObservationTime={nativeObservationTime}
                     sources={snapshot.accessSources} allHarnesses={snapshot.harnesses} gatewayPolicy={snapshot.gatewayPolicy}
+                    upstreamPreference={snapshot.upstreamPreference}
                     attempt={connectionAttempt?.harnessInstanceId === harness.id ? connectionAttempt : null}
                     disabled={mutationsDisabled} canLogin={workflowPermission !== "forbidden" && supports("start_login")} canLogout={supports("logout_account")} canRemove={supports("remove_account")} canReassign={supports("reassign_account")}
                     onMutate={onMutate} onOpenTerminal={onOpenTerminal} onOpenBrowser={onOpenBrowser} onSetupHarness={onSetupHarness} onRefresh={refreshSettings} />

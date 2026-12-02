@@ -5,6 +5,7 @@ import { z } from "zod/v4";
 import type { PlatformDB, PlatformDatabase } from "../db.js";
 import { iterateRunningUserMachinePages } from "../db.js";
 import { reconcileExpiredPromotionalCredit } from "../ai-funded-reservation-sources.js";
+import { isFreeMetalRuntime } from "../free-tier/free-runtime.js";
 
 const IdentitySchema = z.object({
   ownerId: z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/),
@@ -66,8 +67,14 @@ export async function ensureSpeechMonthlyAllowance(
     || machine.deleted_at !== null || machine.provisioning_class !== "customer") {
     throw new SpeechAllowanceError();
   }
+  // Free metal runtimes keep the `customer` class but are funded only through the prepaid GLM
+  // lane (spec 2691 D2, ENG-520 P7): no Matrix-paid speech allowance.
+  if (await isFreeMetalRuntime(trx, identity.machineId)) throw new SpeechAllowanceError();
 
-  await trx.insertInto("speech_runtime_allowances").values({
+  // Stored month starts are canonical UTC ISO strings. Keep the committed
+  // allowance when a reconciliation or request arrives with an older clock.
+  const keepCurrentPeriod = sql<boolean>`speech_runtime_allowances.period_start COLLATE "C" >= excluded.period_start`;
+  const allowance = await trx.insertInto("speech_runtime_allowances").values({
     machine_id: identity.machineId,
     owner_id: identity.ownerId,
     runtime_slot: identity.runtimeSlot,
@@ -84,26 +91,24 @@ export async function ensureSpeechMonthlyAllowance(
     runtime_slot: identity.runtimeSlot,
     enabled: true,
     monthly_budget_microusd: sql<number>`CASE
-      WHEN speech_runtime_allowances.period_start = ${periodStart}
-      THEN speech_runtime_allowances.monthly_budget_microusd ELSE ${config.monthlyBudgetMicrousd} END`,
+      WHEN ${keepCurrentPeriod}
+      THEN speech_runtime_allowances.monthly_budget_microusd ELSE excluded.monthly_budget_microusd END`,
     monthly_promotional_credit_microusd: sql<number>`CASE
-      WHEN speech_runtime_allowances.period_start = ${periodStart}
+      WHEN ${keepCurrentPeriod}
       THEN speech_runtime_allowances.monthly_promotional_credit_microusd
-      ELSE ${config.monthlyPromotionalCreditMicrousd} END`,
+      ELSE excluded.monthly_promotional_credit_microusd END`,
     period_start: sql<string>`CASE
-      WHEN speech_runtime_allowances.period_start = ${periodStart}
-      THEN speech_runtime_allowances.period_start ELSE ${periodStart} END`,
+      WHEN ${keepCurrentPeriod}
+      THEN speech_runtime_allowances.period_start ELSE excluded.period_start END`,
     period_spent_microusd: sql<number>`CASE
-      WHEN speech_runtime_allowances.period_start = ${periodStart}
+      WHEN ${keepCurrentPeriod}
       THEN speech_runtime_allowances.period_spent_microusd ELSE 0 END`,
     period_reserved_microusd: sql<number>`CASE
-      WHEN speech_runtime_allowances.period_start = ${periodStart}
+      WHEN ${keepCurrentPeriod}
       THEN speech_runtime_allowances.period_reserved_microusd ELSE 0 END`,
     updated_at: checkedAt,
-  })).execute();
+  })).returningAll().executeTakeFirstOrThrow();
 
-  const allowance = await trx.selectFrom("speech_runtime_allowances").selectAll()
-    .where("machine_id", "=", identity.machineId).forUpdate().executeTakeFirstOrThrow();
   if (allowance.owner_id !== identity.ownerId || allowance.runtime_slot !== identity.runtimeSlot
     || allowance.enabled !== true) {
     throw new SpeechAllowanceError();
@@ -135,7 +140,7 @@ export async function ensureSpeechMonthlyAllowance(
   }
   await reconcileExpiredPromotionalCredit(trx, identity, checkedAt);
 
-  if (monthlyPromotionalCreditMicrousd > 0) {
+  if (monthlyPromotionalCreditMicrousd > 0 && allowance.period_start === periodStart) {
     const entryId = grantEntryId(identity.machineId, periodKey);
     const sourceReference = `platform-speech-monthly:${periodKey}`;
     const inserted = await trx.insertInto("ai_funded_credit_ledger").values({
@@ -205,6 +210,11 @@ export async function reconcileSpeechMonthlyAllowances(options: {
     eligible += machines.length;
     for (const machine of machines) {
       try {
+        // Free metal runtimes get no speech allowance; skip them instead of logging a failure each pass.
+        if (await isFreeMetalRuntime(options.db.executor, machine.machineId)) {
+          eligible -= 1;
+          continue;
+        }
         await options.db.transaction((trx) => ensureSpeechMonthlyAllowance(
           trx.executor as Transaction<PlatformDatabase>, {
             ownerId: machine.clerkUserId,

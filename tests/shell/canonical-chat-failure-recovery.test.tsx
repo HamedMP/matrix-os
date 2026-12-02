@@ -124,6 +124,24 @@ describe("Web Chat failure recovery", () => {
     expect(JSON.stringify(result.current)).not.toContain("could not be retried");
   });
 
+  it("clears the retry error once a later retry is admitted", async () => {
+    const detail = failedDetail({ code: "service_unavailable", safeMessage: "Service is busy. Try again shortly.", retryable: true, recoveryActions: ["retry"] });
+    const { completedAt: _completedAt, outcome: _outcome, ...failedRun } = detail.runs[0]!;
+    const retries = [
+      Response.json({ error: { code: "chat_conflict" } }, { status: 409 }),
+      Response.json({ record: detail.record, turn: { ...detail.turns[0]!, status: "accepted" },
+        run: { ...failedRun, id: "run_retry", attempt: 2, status: "accepted" }, admission: "accepted" }),
+    ];
+    stubLegacyChatFetch(vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST" ? retries.shift()!
+      : Response.json(url.includes("/api/chats?") ? { items: [detail.record] } : detail)));
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.messages.some((message) => message.role === "system")).toBe(true));
+    await act(async () => { await result.current.retryTurn!(detail.turns[0]!.id); });
+    expect(JSON.stringify(result.current)).toContain("could not be retried");
+    await act(async () => { await result.current.retryTurn!(detail.turns[0]!.id); });
+    expect(JSON.stringify(result.current)).not.toContain("could not be retried");
+  });
+
   it("posts the retry for the failed turn against the current Chat revision", async () => {
     const detail = failedDetail({ code: "service_unavailable", safeMessage: "Service is busy. Try again shortly.", retryable: true, recoveryActions: ["retry"] });
     const transport = vi.fn(async (url: string, init?: RequestInit) => {

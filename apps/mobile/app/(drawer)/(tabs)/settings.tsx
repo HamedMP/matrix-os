@@ -12,6 +12,7 @@ import { Page } from "@/components/shell/Page";
 import { TabScreen } from "@/components/shell/TabScreen";
 import { SettingsCardStack, SettingsRow } from "@/components/settings/SettingsSurface";
 import { ConnectAppsIcon } from "@/components/ui";
+import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 
@@ -25,7 +26,7 @@ export default function SettingsTab() {
 
 function SettingsScreen() {
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { signOut, getToken, userId } = useAuth();
 
   function confirmSignOut() {
     Alert.alert("Sign out?", "You’ll return to the sign-in screen.", [
@@ -36,7 +37,7 @@ function SettingsScreen() {
         onPress: () => {
           clearAllScrollback();
           resetAnalytics();
-          void signOut()
+          void signOutWithNotifications({ ownerId: userId, getToken, signOut })
             .then(() => router.replace("/sign-in" as never))
             .catch((error: unknown) => {
               console.warn("[mobile] sign-out failed", error instanceof Error ? error.name : "unknown");

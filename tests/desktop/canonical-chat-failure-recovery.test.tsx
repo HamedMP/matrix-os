@@ -4,6 +4,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { CanonicalChatSafeError } from "@matrix-os/contracts";
 import { CanonicalChatWorkspace } from "@desktop/renderer/src/features/chat/CanonicalChatWorkspace";
+import { useBoard } from "@desktop/renderer/src/stores/board";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
@@ -21,7 +22,7 @@ class NoopResizeObserver implements ResizeObserver {
   takeRecords() { return []; }
 }
 
-function renderFailedChat(error: CanonicalChatSafeError) {
+function renderFailedChat(error: CanonicalChatSafeError, projectId: string | null = "matrix-os") {
   const failed = createCanonicalChatFixture("failed").snapshot;
   const record = { ...canonicalChatRecord, chat: { ...canonicalChatRecord.chat, id: failed.chat.id, revision: failed.chat.revision } };
   const client = createCanonicalChatWorkspaceClient();
@@ -31,7 +32,7 @@ function renderFailedChat(error: CanonicalChatSafeError) {
     activities: [{ id: "act_failure", chatId: failed.chat.id, runId: failed.runs[0]!.id, sequence: 1,
       occurredAt: failed.runs[0]!.updatedAt, type: "run.error", error }],
   });
-  render(<CanonicalChatWorkspace client={client} projectId="matrix-os" projectLabel="Matrix OS"
+  render(<CanonicalChatWorkspace client={client} projectId={projectId} projectLabel={projectId ? "Matrix OS" : undefined}
     initialChatId={failed.chat.id} initialView="conversation" active catalog={providerCatalog} />);
   return client;
 }
@@ -70,5 +71,14 @@ describe("Electron Desktop Chat failure recovery", () => {
       retryable: false, recoveryActions: ["start_new_chat"] });
     fireEvent.click(await screen.findByRole("button", { name: "New chat Codex fixture could not finish" }));
     expect(await screen.findByRole("textbox", { name: "Start a chat" })).toBeTruthy();
+  });
+
+  it("keeps the failed Chat's project when it was opened from global Chat", async () => {
+    useBoard.setState({ projects: [{ id: "project_1", slug: "matrix-os", name: "Matrix OS", kind: "folder" }] });
+    renderFailedChat({ code: "run_not_resumable", safeMessage: "Conversation is too long. Start a new chat.",
+      retryable: false, recoveryActions: ["start_new_chat"] }, null);
+    fireEvent.click(await screen.findByRole("button", { name: "New chat Codex fixture could not finish" }));
+    expect(await screen.findByRole("textbox", { name: "Start a chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Project Matrix OS" })).toBeTruthy();
   });
 });
