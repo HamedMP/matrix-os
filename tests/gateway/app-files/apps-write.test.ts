@@ -38,8 +38,16 @@ async function outcome(response: Promise<Response>): Promise<string> {
   const settled = await response;
   return settled.status === 200 ? "ok" : `${settled.status} ${await errorCode(settled)}`;
 }
+const request = async () => await (await send("POST", "/api/app-os/call", {
+  app: "editor", operation: "permissions.request", input: { scope: "apps.write" },
+})).json() as object;
 async function approve(): Promise<void> {
-  expect(await (await send("POST", "/api/app-grants", { app: "editor", scope: "apps.write" })).json()).toEqual({ ok: true, result: null });
+  // As a host does: ask, then approve the installation that was asked about.
+  const asked = await request();
+  expect(asked).toMatchObject({ ok: false, error: { code: "approval_required", scope: "apps.write" } });
+  const { installation } = (asked as { error: { installation: string } }).error;
+  expect(await (await send("POST", "/api/app-grants", { app: "editor", scope: "apps.write", installation })).json()).toEqual({ ok: true, result: null });
+  expect(await request()).toEqual({ ok: true, result: { granted: true } });
 }
 
 describe("app file writes under apps/", () => {
