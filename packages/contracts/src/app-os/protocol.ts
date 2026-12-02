@@ -1,0 +1,190 @@
+import { z } from "zod/v4";
+import { AppIdentitySchema } from "#app-capabilities";
+import { AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
+
+export const APP_OS_VERSION = 1;
+export const APP_OS_CALL_PATH = "/api/app-os/call";
+export const APP_OS_SOCKET_PATH = "/ws/app-os";
+export const APP_GRANTS_PATH = "/api/app-grants";
+/**
+ * Reserved name for `POST /api/app-os/call`. It returns an `AppOsDescription`,
+ * needs no scope, and is not in the registry, so it is never listed or granted.
+ */
+export const APP_OS_DESCRIBE_OPERATION = "os.describe";
+
+export const MAX_APP_OS_CALL_REQUEST_BYTES = 256 * 1024;
+export const MAX_APP_OS_CALL_REPLY_BYTES = 8 * 1024 * 1024;
+export const APP_OS_GATEWAY_TIMEOUT_MS = 30_000;
+export const APP_OS_HOST_TIMEOUT_MS = 35_000;
+export const APP_OS_CALLS_PER_MINUTE = 600;
+export const APP_OS_CALLS_IN_FLIGHT_PER_APP = 16;
+export const APP_OS_CALLS_IN_FLIGHT = 64;
+export const APP_OS_KERNEL_SUBMITS_PER_MINUTE = 10;
+export const APP_OS_STREAMS_PER_DOCUMENT = 8;
+export const APP_OS_STREAMS = 32;
+export const MAX_APP_OS_CLIENT_FRAME_BYTES = 64 * 1024;
+/** Room for `type`, `id`, `app` and the operation name around an app's own payload. */
+export const APP_OS_ENVELOPE_BYTES = 1024;
+export const MAX_APP_OS_STREAM_BUFFER_BYTES = 1024 * 1024;
+export const APP_OS_SOCKET_IDLE_MS = 90_000;
+export const APP_OS_REAUTHORIZE_MS = 5_000;
+export const APP_OS_PROMPT_TIMEOUT_MS = 5 * 60_000;
+export const MAX_APP_GRANTS_FILE_BYTES = 64 * 1024;
+export const MAX_APP_GRANTS_APPS = 256;
+
+/** UTF-8 bytes of the `data` of one chunk. */
+export const MAX_APP_OS_SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+/**
+ * Chunks in one snapshot: 32 MiB. The terminal limit is 5 Mi characters, and
+ * JSON can spend six bytes on one character (ESC becomes `\u001b`).
+ */
+export const APP_OS_SNAPSHOT_MAX_CHUNKS = 512;
+
+/** UTF-8 length without TextEncoder. An unpaired surrogate counts as U+FFFD, three bytes. */
+export function appOsUtf8Bytes(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code < 0xdc00 && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      index++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+export const APP_OS_ERROR_CODES = [
+  "invalid_request", "undeclared", "approval_required", "denied", "not_found", "conflict", "busy", "too_large", "unavailable",
+] as const;
+export const AppOsErrorCodeSchema = z.enum(APP_OS_ERROR_CODES);
+export type AppOsErrorCode = z.infer<typeof AppOsErrorCodeSchema>;
+/** The only messages an app sees. Each is unique, so a boundary that keeps only an error's message keeps its code. */
+export const APP_OS_ERROR_MESSAGES: Readonly<Record<AppOsErrorCode, string>> = Object.freeze({
+  invalid_request: "Invalid request",
+  undeclared: "This app does not declare the permission it needs",
+  approval_required: "This app needs the owner's approval",
+  denied: "Access is not allowed",
+  not_found: "Not found",
+  conflict: "This changed or is in use elsewhere",
+  busy: "Too many requests, try again soon",
+  too_large: "Too much data",
+  unavailable: "This is unavailable right now",
+});
+export const AppOsErrorSchema = z.strictObject({
+  code: AppOsErrorCodeSchema,
+  message: z.string().min(1).max(200),
+  scope: AppOsScopeSchema.optional(),
+});
+export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope };
+export type AppOsFailure = { ok: false; error: AppOsErrorBody };
+/** A failure reply with the fixed message of its code. */
+export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope): AppOsFailure {
+  return { ok: false, error: { code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}) } };
+}
+
+const OperationName = z.string().min(1).max(128).regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/);
+
+/** The host supplies `app`; an app never does. The operation's own schema validates `input`. */
+export const AppOsCallRequestSchema = z.strictObject({ app: AppIdentitySchema, operation: OperationName, input: z.unknown() });
+export type AppOsCallRequest = { app: string; operation: string; input: unknown };
+export const AppOsCallReplySchema = z.discriminatedUnion("ok", [
+  z.strictObject({ ok: z.literal(true), result: z.unknown() }),
+  z.strictObject({ ok: z.literal(false), error: AppOsErrorSchema }),
+]);
+export type AppOsCallReply = { ok: true; result: unknown } | AppOsFailure;
+
+export const APP_OS_OPERATION_STATES = ["available", "needs_approval", "undeclared", "denied", "unavailable"] as const;
+export const AppOsOperationStateSchema = z.enum(APP_OS_OPERATION_STATES);
+export type AppOsOperationState = z.infer<typeof AppOsOperationStateSchema>;
+export const AppOsDescriptionSchema = z.strictObject({
+  version: z.number().int().min(1),
+  operations: z.array(z.strictObject({ name: OperationName, state: AppOsOperationStateSchema })).max(256),
+});
+export type AppOsDescription = z.infer<typeof AppOsDescriptionSchema>;
+
+export const AppOsGrantRequestSchema = z.strictObject({ app: AppIdentitySchema, scope: AppOsScopeSchema });
+export type AppOsGrantRequest = z.infer<typeof AppOsGrantRequestSchema>;
+export const AppOsGrantListSchema = z.strictObject({
+  apps: z.array(z.strictObject({
+    app: AppIdentitySchema,
+    name: z.string().min(1).max(256),
+    scopes: z.array(AppOsScopeSchema).max(AppOsScopeSchema.options.length),
+  })).max(MAX_APP_GRANTS_APPS),
+});
+export type AppOsGrantList = z.infer<typeof AppOsGrantListSchema>;
+
+/** Chosen by the host, unique among one socket's open streams. */
+export const AppOsStreamIdSchema = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+/** `closed`: the app or host closed it. `ended`: its source finished. */
+export const APP_OS_CLOSE_REASONS = ["closed", "ended", "overflow", "denied", "unavailable"] as const;
+export const AppOsCloseReasonSchema = z.enum(APP_OS_CLOSE_REASONS);
+export type AppOsCloseReason = z.infer<typeof AppOsCloseReasonSchema>;
+
+/** App identity is fixed when the socket opens, so no frame carries it. */
+export const AppOsClientFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("open"), id: AppOsStreamIdSchema, operation: OperationName, input: z.unknown() }),
+  z.strictObject({ type: z.literal("data"), id: AppOsStreamIdSchema, frame: z.unknown() }),
+  z.strictObject({ type: z.literal("close"), id: AppOsStreamIdSchema }),
+  z.strictObject({ type: z.literal("ping") }),
+]);
+export type AppOsClientFrame = z.infer<typeof AppOsClientFrameSchema>;
+
+/**
+ * One piece of an event too large for one frame. The `data` of chunks
+ * `0..total-1`, joined, is the JSON text of the event. All chunks of one event
+ * share one `seq`, and the next chunked event of the stream uses another.
+ */
+export const AppOsChunkSchema = z.strictObject({
+  type: z.literal("chunk"),
+  id: AppOsStreamIdSchema,
+  seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  index: z.number().int().min(0).max(APP_OS_SNAPSHOT_MAX_CHUNKS - 1),
+  total: z.number().int().min(1).max(APP_OS_SNAPSHOT_MAX_CHUNKS),
+  data: z.string().min(1).max(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES)
+    .refine((data) => appOsUtf8Bytes(data) <= MAX_APP_OS_SNAPSHOT_CHUNK_BYTES),
+});
+export type AppOsChunk = z.infer<typeof AppOsChunkSchema>;
+
+/** The operation's `event` schema validates `event`. `error` answers a refused `open`. */
+export const AppOsServerFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({ type: z.literal("opened"), id: AppOsStreamIdSchema }),
+  z.strictObject({ type: z.literal("event"), id: AppOsStreamIdSchema, event: z.unknown() }),
+  AppOsChunkSchema,
+  z.strictObject({ type: z.literal("closed"), id: AppOsStreamIdSchema, reason: AppOsCloseReasonSchema }),
+  z.strictObject({ type: z.literal("error"), id: AppOsStreamIdSchema, error: AppOsErrorSchema }),
+  z.strictObject({ type: z.literal("pong") }),
+]);
+export type AppOsServerFrame = z.infer<typeof AppOsServerFrameSchema>;
+
+/**
+ * Rebuilds chunked events for one stream. Any gap, repeat, mix or oversize
+ * throws and drops what was collected; the host then closes the stream.
+ */
+export function createAppOsChunkAssembler() {
+  let pending: { seq: number; total: number; parts: string[] } | null = null;
+  function invalid(): never {
+    pending = null;
+    throw new Error("Invalid snapshot chunk");
+  }
+  return Object.freeze({
+    push(input: AppOsChunk): { done: false } | { done: true; event: unknown } {
+      const parsed = AppOsChunkSchema.safeParse(input);
+      if (!parsed.success) return invalid();
+      const chunk = parsed.data;
+      const current = pending ?? { seq: chunk.seq, total: chunk.total, parts: [] };
+      if (chunk.seq !== current.seq || chunk.total !== current.total || chunk.index !== current.parts.length) return invalid();
+      current.parts.push(chunk.data);
+      pending = current;
+      if (current.parts.length < current.total) return { done: false };
+      pending = null;
+      try { return { done: true, event: JSON.parse(current.parts.join("")) as unknown }; }
+      catch (error: unknown) {
+        console.warn("[app-os] snapshot rejected", error instanceof Error ? error.name : "UnknownError");
+        return invalid();
+      }
+    },
+  });
+}
