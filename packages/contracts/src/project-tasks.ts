@@ -336,6 +336,8 @@ export const ProjectTaskSessionResponseSchema = z.object({ session: ProjectTaskS
  * actor only from a credential it signed.
  */
 export const TASK_SESSION_TOKEN_ENV = "MATRIX_TASK_SESSION_TOKEN";
+/** The gateway's own port on this machine, set beside the credential: a project workspace does not inherit the gateway's PORT. */
+export const TASK_SESSION_PORT_ENV = "MATRIX_TASK_GATEWAY_PORT";
 export const TASK_SESSION_TOKEN_HEADER = "x-matrix-task-session-token";
 /**
  * Path of an owner-only file holding a project chat's current run token. A retained

@@ -55,6 +55,7 @@ export function registerProjectTaskRoutes(options: {
   terminalRuntime: TaskSessionPortOptions["terminalRuntime"];
   /** Session records of the previous task list, for their terminals. */
   legacySessions: Parameters<typeof createLegacySessionResolver>[0];
+  gatewayPort?: number;
   /** Receives the kernel chat runs' board binding once the board exists (spec 2699 section 5). */
   agentAccess?: { bind(bindings: ReturnType<typeof createProjectTaskKernelBindings>): void };
 }): ProjectTaskService | null {
@@ -75,6 +76,7 @@ export function registerProjectTaskRoutes(options: {
       ...(options.chatCatalog ? { catalog: options.chatCatalog } : {}),
     } : null,
     terminalRuntime: options.terminalRuntime,
+    gatewayPort: options.gatewayPort,
   });
   const sessions = options.repository ? new ProjectTaskSessionRepository(options.repository.db) : null;
   const service = options.repository ? new ProjectTaskService({

@@ -11,7 +11,7 @@ import { sql } from "kysely";
 import { z } from "zod/v4";
 import { canonicalChatTurnModes, SafeDisplayStringSchema, type CanonicalOwnerScope, type TerminalWorkspace } from "@matrix-os/contracts";
 import {
-  ProjectIdSchema, TASK_SESSION_TOKEN_ENV, TaskIdSchema, type TaskAgentStatus, type TaskPullRequest,
+  ProjectIdSchema, TASK_SESSION_PORT_ENV, TASK_SESSION_TOKEN_ENV, TaskIdSchema, type TaskAgentStatus, type TaskPullRequest,
 } from "@matrix-os/contracts/project-tasks";
 import { clearChatExecutionDefault, writeChatExecutionDefault } from "../chat/execution-defaults.js";
 import type { ChatRepository } from "../chat/repository.js";
@@ -144,6 +144,8 @@ export interface TaskSessionPortOptions {
   terminalRuntime: TerminalRuntime;
   /** Signs each task tab's credential; the board binds local-token callers only from it. */
   sessionCredentials: Pick<TaskSessionCredentials, "issue">;
+  /** This gateway's listening port, which task tabs call. */
+  gatewayPort?: number;
   runCommand?: TaskCommandRunner;
 }
 
@@ -391,6 +393,8 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
       const projectId = ProjectIdSchema.parse(input.env.MATRIX_PROJECT_ID);
       const credential = await options.sessionCredentials.issue({ workspaceId: input.workspaceId, tabId: input.tabId, projectId, taskId });
       const assignments = [`MATRIX_TASK_ID=${taskId}`, `MATRIX_PROJECT_ID=${projectId}`, `${TASK_SESSION_TOKEN_ENV}=${credential}`];
+      const port = options.gatewayPort;
+      if (port !== undefined && Number.isInteger(port) && port > 0 && port < 65_536) assignments.push(`${TASK_SESSION_PORT_ENV}=${port}`);
       const harness = input.harness ? HARNESS_COMMANDS[input.harness] : undefined;
       if (input.harness && !harness) throw new TaskPortUnavailableError("terminals", "unsupported_harness");
       const command = harness

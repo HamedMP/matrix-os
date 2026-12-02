@@ -12,13 +12,14 @@ const credentials: TaskSessionCredentials = {
   verify: async () => null,
 };
 
-function ports(runCommand: TaskCommandRunner, runtime: Partial<Parameters<typeof createTaskSessionPorts>[0]["terminalRuntime"]> = {}) {
+function ports(runCommand: TaskCommandRunner, runtime: Partial<Parameters<typeof createTaskSessionPorts>[0]["terminalRuntime"]> = {}, gatewayPort?: number) {
   return createTaskSessionPorts({
     homePath: HOME,
     projectManager: { resolveProjectWorkingDirectory: async () => null, getCodeMetadata: async () => ({ ok: false, status: 404, error: { code: "x", message: "x" } }) } as never,
     worktreeManager: {} as never,
     chats: null,
     sessionCredentials: credentials,
+    gatewayPort,
     terminalRuntime: {
       ensureWorkspace: async () => ({ id: WS }) as never,
       createTab: async (_workspace, input) => ({ id: input.tabId ?? TAB }),
@@ -150,6 +151,16 @@ describe("board session ports over the terminal runtime", () => {
     });
     await terminals.createTab({ workspaceId: WS, tabId: TAB, name: "Shell", cwd: `${HOME}/p`, env: { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" } });
     expect(createTab.mock.calls[1]?.[1]).toMatchObject({ command: ["env", "MATRIX_TASK_ID=task_1", "MATRIX_PROJECT_ID=proj_demo", token, "sh", "-lc", 'exec "${SHELL:-/bin/sh}" -l'] });
+  });
+
+  it("puts the gateway's own port in the tab, and nothing for a port that is not one", async () => {
+    const createTab = vi.fn(async (_workspace: string, input: { tabId?: string }) => ({ id: input.tabId! }));
+    const input = { workspaceId: WS, tabId: TAB, name: "x", cwd: `${HOME}/p`, env: { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" } };
+    await ports(vi.fn(), { createTab }, 4100).terminals.createTab(input);
+    await ports(vi.fn(), { createTab }, 0).terminals.createTab(input);
+    const commands = createTab.mock.calls.map((call) => (call[1] as { command: string[] }).command);
+    expect(commands[0]).toContain("MATRIX_TASK_GATEWAY_PORT=4100");
+    expect(commands[1]!.some((part) => part.startsWith("MATRIX_TASK_GATEWAY_PORT"))).toBe(false);
   });
 
   it("refuses a runtime tab whose id differs from the one its credential signs", async () => {
