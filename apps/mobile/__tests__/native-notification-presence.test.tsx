@@ -27,6 +27,7 @@ const alertFrame = NotificationServerFrameSchema.parse({
 
 
 const THREAD_ID = "thread_mobile_attention";
+const TERMINAL_GATEWAY = `${GATEWAY}/~runtime/primary`;
 const TERMINAL_REF = {
   workspaceId: "tws_00000000000000000000000000000001",
   tabId: "tt_00000000000000000000000000000001",
@@ -130,15 +131,16 @@ it.each([
 ])("%s", async (_scenario, listed, visibleGateway, inline) => {
   mockComputer = computer(GATEWAY);
   setState("active");
-  const fetch = installGatewayFetchMock({
-    [`${GATEWAY}/api/coding-agents/threads/${THREAD_ID}`]: { thread: { terminalRef: TERMINAL_REF } },
-    [`${GATEWAY}/api/terminal/workspaces`]: {
+  const routes = (base: string) => ({
+    [`${base}/api/coding-agents/threads/${THREAD_ID}`]: { thread: { terminalRef: TERMINAL_REF } },
+    [`${base}/api/terminal/workspaces`]: {
       workspaces: listed ? [{
         id: TERMINAL_REF.workspaceId,
         tabs: [{ id: TERMINAL_REF.tabId, name: "Agent thread", status: "running", revision: 1 }],
       }] : [],
     },
   });
+  const fetch = installGatewayFetchMock({ ...routes(GATEWAY), ...routes(TERMINAL_GATEWAY) });
   const connect = jest.spyOn(notificationTransport, "openNotificationWebSocket");
   const open = jest.fn(() => true);
   render(
@@ -159,8 +161,8 @@ it.each([
   await act(async () => feed(socket, threadAlert));
 
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    `${GATEWAY}/api/coding-agents/threads/${THREAD_ID}`,
-    `${GATEWAY}/api/terminal/workspaces`,
+    `${TERMINAL_GATEWAY}/api/coding-agents/threads/${THREAD_ID}`,
+    `${TERMINAL_GATEWAY}/api/terminal/workspaces`,
   ]);
   if (!listed) {
     expect(screen.queryByText("Your agent finished a reply")).toBeNull();

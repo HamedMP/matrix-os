@@ -14,7 +14,7 @@ import { applyBackgroundDismiss, applyLiveNotificationBadge } from "@/lib/notifi
 import { NotificationPresenceSocket, type NativeNotificationDestination } from "@/lib/notifications/presence-socket";
 import { isNotificationSignOutInProgress, subscribeNotificationSignOut } from "@/lib/notifications/sign-out";
 import { findNotificationTerminal } from "@/lib/notifications/thread-terminal";
-import { openNotificationWebSocket } from "@/lib/notifications/transport";
+import { openNotificationWebSocket, pinNotificationGatewayUrl } from "@/lib/notifications/transport";
 import { useVisibleNotificationChat } from "@/lib/notifications/visible-chat";
 import { parseHostedGatewayUrl } from "@/lib/storage";
 import { useNotificationComputer } from "@/lib/use-notification-computer";
@@ -114,7 +114,7 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, vis
               const credential = await client.getAuthToken();
               return canRead() ? credential ?? null : null;
             };
-            return findNotificationTerminal(token, gatewayUrl, threadId, canRead, signal);
+            return findNotificationTerminal(token, pinNotificationGatewayUrl(gatewayUrl), threadId, canRead, signal);
           },
           current: isCurrent, display, clear: reset,
           badge: (count) => { void applyLiveNotificationBadge(count, canUseNative); },
