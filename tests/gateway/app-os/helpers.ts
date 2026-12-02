@@ -36,9 +36,19 @@ export async function installApp(home: string, slug: string, options: AppFixture
   return appDir;
 }
 
-/** The installation the gateway names in `approval_required`, worked out on its own from the documented rule. */
+/** What the grants file stores for the app directory, worked out on its own from the documented rule. */
+export async function bindingOf(home: string, dir: string): Promise<string> {
+  const info = await lstat(join(home, "apps", dir), { bigint: true });
+  return `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
+}
+export const NO_INSTALLATION = "0".repeat(64);
+/** The installation the gateway names for an app. An app that is not there has none. */
 export async function installationOf(home: string, identity: string): Promise<string> {
-  const info = await lstat(join(home, "apps", identity), { bigint: true });
-  const binding = `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
+  let binding: string;
+  try { binding = await bindingOf(home, identity); }
+  catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return NO_INSTALLATION;
+    throw error;
+  }
   return createHash("sha256").update(`${identity}\0${binding}`).digest("hex");
 }

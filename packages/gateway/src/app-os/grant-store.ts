@@ -1,4 +1,4 @@
-import { access, constants, lstat } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { AppIdentitySchema } from "@matrix-os/contracts";
@@ -7,7 +7,7 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { atomicWriteJson } from "../state-ops.js";
-import { resolveInstalledApp, type AppOsApp } from "./trust.js";
+import { appDirectoryBindings, directoryBinding, type AppOsApp } from "./trust.js";
 
 export const APP_OS_GRANTS_FILE = "system/app-os-grants.json";
 const MAX_LISTENERS = 256;
@@ -39,7 +39,7 @@ export interface AppOsGrantStore {
   scopes(app: AppOsApp): Promise<AppOsScope[]>;
   /**
    * `admit` runs inside the serialized write and returns the app to store, or
-   * throws. At a limit, entries whose app is no longer installed make room.
+   * throws. At a limit, entries whose app directory is gone or replaced make room.
    */
   grant(admit: () => Promise<AppOsApp>, scope: AppOsScope): Promise<void>;
   /** Works without the app: it may be uninstalled. */
@@ -87,11 +87,19 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       && Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) <= MAX_APP_GRANTS_FILE_BYTES;
   }
 
+  /**
+   * Asks for the directory, not for the app: an app with a broken manifest or a
+   * duplicate slug does not resolve, and is still installed.
+   */
   async function withoutUninstalled(apps: GrantEntry[], keep: string): Promise<GrantEntry[]> {
-    // An apps directory that cannot be read resolves nothing, which is not an uninstall.
-    await access(join(options.homePath, "apps"), constants.R_OK | constants.X_OK);
+    const directory = join(options.homePath, "apps");
     const kept: GrantEntry[] = [];
-    for (const entry of apps) if (entry.app === keep || await resolveInstalledApp(options.homePath, entry.app)) kept.push(entry);
+    // Read only when needed: an identity that is a slug names no directory.
+    let installed: Set<string> | null = null;
+    for (const entry of apps) {
+      if (entry.app === keep || await directoryBinding(join(directory, entry.app)) === entry.binding
+        || (installed ??= await appDirectoryBindings(directory)).has(entry.binding)) kept.push(entry);
+    }
     return kept;
   }
 
