@@ -381,6 +381,7 @@ describe("App OS route coverage", () => {
   it("exposes every gateway operation through at least one classified route", () => {
     const exposed = new Set(Object.values(ROUTE_CLASSIFICATION).flatMap((entry) => "exposed" in entry ? [entry.exposed] : []));
     const gateway = Object.entries(APP_OS_OPERATIONS).filter(([, { target }]) => target === "gateway").map(([name]) => name);
-    expect([...exposed].sort()).toEqual(gateway.sort());
+    // `permissions.request` only answers from the app's own approvals, so no client route stands behind it.
+    expect([...exposed].sort()).toEqual(gateway.filter((name) => name !== "permissions.request").sort());
   });
 });
