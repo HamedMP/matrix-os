@@ -10,6 +10,8 @@ import { createAppOsAdmission, createAppOsCallRoutes } from "../app-os/routes.js
 
 export interface AppOsDeps extends AppOsDispatchDeps {
   homePath: string;
+  /** Shared with whatever removes apps. Created here when absent; closed here either way. */
+  grants?: AppOsGrantStore;
   /** Defaults to `process.env`; read once at registration. */
   env?: NodeJS.ProcessEnv;
   /** True once the stream socket is registered. Until then `os.describe` reports streams as `unavailable`. */
@@ -35,11 +37,13 @@ export interface AppOsHandle {
 export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
   if (!deps.homePath) throw new Error("The App OS API needs the owner's home path");
   const { homePath } = deps;
-  const grants = createAppOsGrantStore({ homePath });
+  const grants = deps.grants ?? createAppOsGrantStore({ homePath });
   const checks = { homePath, grants };
   const resolveOwner = createAppOsOwnerResolver(deps.env);
   const admission = createAppOsAdmission();
   let closed = false;
+  // For apps removed while the gateway was not running.
+  void grants.recheck();
   const authorize: AppOsHandle["authorize"] = async (appName, operation, input, installation) =>
     closed ? appOsFailure("unavailable") : authorizeAppOs(checks, appName, operation, input, installation);
 
