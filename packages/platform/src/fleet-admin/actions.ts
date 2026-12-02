@@ -292,8 +292,20 @@ export function createFleetActionService(deps: FleetActionDeps & {
     const now = deps.now();
     const record = await leaseStaleExecution(deps.db, now);
     if (!record) return false;
+    let action: FleetAction;
     try {
-      const action = storedAction(record);
+      action = storedAction(record);
+    } catch (err: unknown) {
+      // The stored params no longer match what was confirmed: the owner's
+      // account was deleted and the action redacted, or the row was altered.
+      // Nothing can be read back or retried safely without them, so end the
+      // action as unknown for a person to check. That also releases the
+      // refund cap, instead of the lease failing on every pass forever.
+      log('fleet_action_unrecoverable', { actionId: record.actionId, type: record.type, error: err instanceof Error ? err.name : 'unknown' });
+      await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'outcome_unknown', now: deps.now() }));
+      return true;
+    }
+    try {
       const handler = fleetActionHandler(action.type);
       const recovered = handler.recover ? await handler.recover(action, record, deps) : null;
       if (recovered) {
