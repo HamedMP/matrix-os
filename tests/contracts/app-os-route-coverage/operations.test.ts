@@ -11,6 +11,17 @@ const gateway = async (source: string, files: Record<string, string> = {}): Prom
 const FILE = "shell/src/a.ts";
 
 describe("methods of a client route", () => {
+  it("reads a closing rest parameter as every further segment", async () => {
+    const { Hono } = await import("hono");
+    const real = new Hono().delete("/api/grants/:target{.+}", (c) => c.text("ok"));
+    for (const path of ["/api/grants/a", "/api/grants/a/b", "/api/grants/a/b/c"]) expect((await real.request(path, { method: "DELETE" })).status, path).toBe(200);
+    const registrations = await gateway(`app.delete("/api/grants/:target{.+}", handler);`);
+    expect(methodsOf("/api/grants/:p/:p", registrations)).toEqual(["DELETE"]);
+    expect(methodsOf("/api/grants/:p", registrations)).toEqual(["DELETE"]);
+    expect((await real.request("/api/grants", { method: "DELETE" })).status).toBe(404);
+    expect(methodsOf("/api/grants", registrations)).toEqual(["ANY"]);
+  });
+
   it("fails a method the gateway adds to a route that is already classified", async () => {
     const routes = new Map([["/api/chats/:p", [FILE]]]);
     const classified = { "GET /api/chats/:p": { planned: 2 as const } };
