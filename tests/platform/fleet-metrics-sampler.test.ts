@@ -1,4 +1,5 @@
 import { MockAgent } from 'undici';
+import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostdMetricsResponse } from '../../packages/contracts/src/hostd-api.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
@@ -63,7 +64,7 @@ describe('fleet metrics sampler', () => {
     await host('host-c', 'down');
     const called: string[] = [];
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      db, hosts: createMetalHostsRepository, now: () => NOW, log: () => {},
       clientFor: (h: MetalHost) => ({
         metrics: async () => { called.push(h.id); return metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', `m-${h.id}`, 'running'), vm('vm_bbbbbbbbbbbbbbbbbbbbbbbb', `s-${h.id}`, 'suspended')]); },
         capacity: async () => { throw new Error('unused'); },
@@ -82,7 +83,7 @@ describe('fleet metrics sampler', () => {
     await host('host-a', 'active');
     let minute = 0;
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), log: () => {},
+      db, hosts: createMetalHostsRepository, log: () => {},
       now: () => new Date(NOW.getTime() + 60_000 * minute++),
       clientFor: () => ({ metrics: async () => metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', 'm1', 'running')]), capacity: async () => { throw new Error('unused'); } }),
     });
@@ -96,7 +97,7 @@ describe('fleet metrics sampler', () => {
     await host('host-b', 'active');
     const log = vi.fn();
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log,
+      db, hosts: createMetalHostsRepository, now: () => NOW, log,
       clientFor: (h: MetalHost) => ({
         metrics: async () => { if (h.id === 'host-a') throw new HostdError('timeout'); return metrics(); },
         capacity: async () => { throw new Error('unused'); },
@@ -109,7 +110,7 @@ describe('fleet metrics sampler', () => {
   it('falls back to a capacity-only sample on hosts without the metrics endpoint', async () => {
     await host('host-a', 'active');
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      db, hosts: createMetalHostsRepository, now: () => NOW, log: () => {},
       clientFor: () => ({
         metrics: async () => { throw new HostdError('not_found'); },
         capacity: async () => ({ memoryAvailableMiB: 1000, poolFreeBytes: 5, thinPool: null, runningVms: 3, suspendedVms: 2 }),
@@ -125,7 +126,7 @@ describe('fleet metrics sampler edge cases', () => {
   it('uses host-wide counts when the VM list is truncated', async () => {
     await host('host-a', 'active');
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      db, hosts: createMetalHostsRepository, now: () => NOW, log: () => {},
       clientFor: () => ({ metrics: async () => metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', 'm1', 'running')], { runningVms: 600, suspendedVms: 40 }), capacity: async () => { throw new Error('unused'); } }),
     });
     await sampler.tick();
@@ -137,7 +138,7 @@ describe('fleet metrics sampler edge cases', () => {
     await host('host-a', 'active');
     const stale = { ...vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', 'm-stale', 'running'), sampledAt: new Date(NOW.getTime() - 10 * 60_000).toISOString() };
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), now: () => NOW, log: () => {},
+      db, hosts: createMetalHostsRepository, now: () => NOW, log: () => {},
       clientFor: () => ({ metrics: async () => metrics([stale, vm('vm_bbbbbbbbbbbbbbbbbbbbbbbb', 'm-fresh', 'running')]), capacity: async () => { throw new Error('unused'); } }),
     });
     await sampler.tick();
@@ -154,7 +155,7 @@ describe('fleet metrics sampler edge cases', () => {
     let current: string[] = [];
     let minute = 0;
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), log: () => {}, concurrency: 1, passBudgetMs: 60,
+      db, hosts: createMetalHostsRepository, log: () => {}, concurrency: 1, passBudgetMs: 60,
       now: () => new Date(NOW.getTime() + 60_000 * minute),
       clientFor: (h: MetalHost) => ({
         metrics: async (signal?: AbortSignal) => {
@@ -180,7 +181,7 @@ describe('VM history under budget-cut passes', () => {
     let minute = 0;
     // One host per pass: the budget only fits one before the pass ends.
     const sampler = createFleetMetricsSampler({
-      db, hosts: createMetalHostsRepository(db.kysely), log: () => {}, concurrency: 1, passBudgetMs: 40,
+      db, hosts: createMetalHostsRepository, log: () => {}, concurrency: 1, passBudgetMs: 40,
       now: () => new Date(NOW.getTime() + 60_000 * minute),
       clientFor: (h: MetalHost) => ({
         metrics: async (signal?: AbortSignal) => {
@@ -303,5 +304,40 @@ describe('fleet metrics worker', () => {
     await worker.drain();
     worker.stop();
     expect(log).toHaveBeenCalledWith('fleet_metrics_pass_failed', { error: 'Error' });
+  });
+});
+
+describe('sampler database budget (Codex P1)', () => {
+  it('settles within the pass budget when the database never hands out a connection', async () => {
+    const stuck = { transaction: () => new Promise<never>(() => {}) } as unknown as PlatformDB;
+    const sampler = createFleetMetricsSampler({
+      db: stuck, hosts: createMetalHostsRepository, log: () => {}, passBudgetMs: 100,
+      clientFor: () => ({ metrics: async () => metrics(), capacity: async () => { throw new Error('unused'); } }),
+    });
+    const started = Date.now();
+    await expect(sampler.tick()).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('bounds every sampler statement by the remaining pass budget', async () => {
+    await host('host-a', 'active');
+    const seen: string[] = [];
+    const sampler = createFleetMetricsSampler({
+      db, log: () => {}, passBudgetMs: 5_000, now: () => NOW,
+      hosts: (kysely) => ({
+        async listSampleable() {
+          const row = await sql<{ t: string }>`SELECT current_setting('statement_timeout') AS t`.execute(kysely);
+          seen.push(row.rows[0]!.t);
+          return createMetalHostsRepository(kysely).listSampleable();
+        },
+      }),
+      clientFor: () => ({ metrics: async () => metrics(), capacity: async () => { throw new Error('unused'); } }),
+    });
+    await sampler.tick();
+    expect(seen).toHaveLength(1);
+    const ms = Number(seen[0]!.replace(/ms$/, ''));
+    expect(seen[0]).not.toBe('0');
+    expect(ms).toBeGreaterThan(0);
+    expect(ms).toBeLessThanOrEqual(5_000);
   });
 });

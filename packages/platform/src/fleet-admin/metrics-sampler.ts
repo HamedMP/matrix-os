@@ -1,6 +1,6 @@
-import { sql } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { HostdMetricsResponse } from '@matrix-os/contracts';
-import type { PlatformDB } from '../db.js';
+import type { PlatformDatabase, PlatformDB } from '../db.js';
 import { HostdError, type HostdClient } from '../substrates/hostd-client.js';
 import type { MetalHost, MetalHostsRepository } from '../substrates/metal-hosts-repository.js';
 
@@ -31,7 +31,8 @@ type Log = (event: string, fields: Record<string, unknown>) => void;
 
 export interface FleetMetricsSamplerDeps {
   db: PlatformDB;
-  hosts: Pick<MetalHostsRepository, 'listSampleable'>;
+  /** Builds the host reader on the given executor, so its query runs inside a budgeted transaction. */
+  hosts: (executor: Kysely<PlatformDatabase>) => Pick<MetalHostsRepository, 'listSampleable'>;
   clientFor: (host: MetalHost) => Pick<HostdClient, 'metrics' | 'capacity'>;
   now?: () => Date;
   log?: Log;
@@ -44,6 +45,14 @@ export interface FleetSamplePassResult {
   sampled: number;
   failed: number;
   vmRows: number;
+}
+
+/** The pass ran out of its time budget before the database answered. */
+export class FleetSampleBudgetError extends Error {
+  constructor() {
+    super('fleet sample pass budget exhausted');
+    this.name = 'FleetSampleBudgetError';
+  }
 }
 
 function minuteFloor(date: Date): Date {
@@ -88,7 +97,7 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
     }
   }
 
-  async function sampleHost(host: MetalHost, sampledAt: Date, withVms: boolean, signal: AbortSignal): Promise<number> {
+  async function sampleHost(host: MetalHost, sampledAt: Date, withVms: boolean, signal: AbortSignal, deadline: number): Promise<number> {
     const metrics = await readHost(host, signal);
     // Host-wide counts come from hostd, so a truncated VM list never undercounts.
     const running = metrics.host.runningVms;
@@ -112,7 +121,7 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
         };
       })
       : [];
-    await deps.db.transaction(async (trx) => {
+    await withinBudget(deadline, async (trx) => {
       await trx.executor.insertInto('fleet_host_samples').values({
         metal_host_id: host.id,
         sampled_at: sampledAt,
@@ -135,11 +144,45 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
     return vmRows.length;
   }
 
+  /**
+   * Runs database work inside the remaining pass budget (Codex review): the
+   * wait for a connection is bounded by a timer, and every statement and lock
+   * wait inside is bounded by Postgres `statement_timeout`/`lock_timeout` set
+   * for this transaction only. Work that gets a connection after the deadline
+   * does nothing and rolls back. So a stuck statement can never keep the pass,
+   * and the cluster singleton lock it runs under, past its budget.
+   */
+  async function withinBudget<T>(deadline: number, work: (trx: PlatformDB) => Promise<T>): Promise<T> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new FleetSampleBudgetError();
+    const run = deps.db.transaction(async (trx) => {
+      const left = Math.ceil(deadline - Date.now());
+      if (left <= 0) throw new FleetSampleBudgetError();
+      await sql`SELECT set_config('statement_timeout', ${`${left}ms`}, true), set_config('lock_timeout', ${`${left}ms`}, true)`
+        .execute(trx.executor);
+      return work(trx);
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new FleetSampleBudgetError()), remaining);
+    });
+    try {
+      return await Promise.race([run, late]);
+    } finally {
+      clearTimeout(timer);
+      // A transaction that settles after the race was lost is already bounded; record, never throw.
+      run.catch((err: unknown) => {
+        if (!(err instanceof FleetSampleBudgetError)) log('fleet_sampler_db_failed', { error: err instanceof Error ? err.name : 'unknown' });
+      });
+    }
+  }
+
   return {
     async tick(signal?: AbortSignal): Promise<FleetSamplePassResult> {
+      const deadline = Date.now() + passBudgetMs;
       const passSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(passBudgetMs)]) : AbortSignal.timeout(passBudgetMs);
       const sampledAt = minuteFloor(now());
-      const listed = await deps.hosts.listSampleable();
+      const listed = await withinBudget(deadline, (trx) => deps.hosts(trx.kysely).listSampleable());
       const listedIds = new Set(listed.map((h) => h.id));
       for (const id of lastVmRowsAt.keys()) if (!listedIds.has(id)) lastVmRowsAt.delete(id);
       const vmDue = (hostId: string) => {
@@ -158,7 +201,7 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
           try {
             // Await first: `x += await y` reads x before the await and loses concurrent adds.
             const withVms = vmDue(host.id);
-            const rows = await sampleHost(host, sampledAt, withVms, passSignal);
+            const rows = await sampleHost(host, sampledAt, withVms, passSignal, deadline);
             if (withVms) lastVmRowsAt.set(host.id, sampledAt.getTime());
             result.vmRows += rows;
             result.sampled += 1;
