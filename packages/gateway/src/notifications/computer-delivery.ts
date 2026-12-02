@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 import { NotificationViewSchema, type NotificationServerFrame, type NotificationView } from "@matrix-os/contracts";
 import type { NotificationPresenceRecord, NotificationPresenceRegistry } from "./presence-registry.js";
 import type { NotificationEvent } from "./repository.js";
@@ -101,6 +101,11 @@ export function createComputerDelivery(options: {
       if (!registry.send(ownerId, presence.connectionId, { type: "show", notification })) settle("unavailable");
     });
   }
+  function lockBannerClaim(trx: Transaction<NotificationDatabase>, event: NotificationEvent) {
+    return trx.selectFrom("notification_events").select("id").where("id", "=", event.id)
+      .where("owner_id", "=", ownerId).where("state", "=", "sending").where("claim_token", "=", event.claim_token)
+      .where("expires_at", ">", new Date(now())).forUpdate().executeTakeFirst();
+  }
   async function banner(event: NotificationEvent & { previouslyPushed: boolean }, copy: AttentionPush): Promise<{ outcome: "inline" | "displayed"; deviceId: string; at: number } | null> {
     const history = await db.selectFrom("notification_attempts").select(["device_id", "outcome", "created_at"])
       .where("event_id", "=", event.id).where("channel", "in", channels).limit(MAX_BANNERS).execute();
@@ -120,10 +125,7 @@ export function createComputerDelivery(options: {
       if (watched(event)) return { outcome: "inline", deviceId: candidate.deviceId, at: now() };
       const attemptId = randomUUID();
       const reserved = await db.transaction().execute(async trx => {
-        const claim = await trx.selectFrom("notification_events").select("id").where("id", "=", event.id)
-          .where("owner_id", "=", ownerId).where("state", "=", "sending").where("claim_token", "=", event.claim_token)
-          .where("expires_at", ">", new Date(now())).forUpdate().executeTakeFirst();
-        if (!claim || closed || !enabled()) return false;
+        if (!await lockBannerClaim(trx, event) || closed || !enabled()) return false;
         await trx.insertInto("notification_attempts").values({ id: attemptId, event_id: event.id,
           channel: candidate.surface === "mobile" ? "mobile_live" : candidate.surface, device_id: candidate.deviceId,
           // A crash between this commit and the ACK spends the attempt without re-showing that device.
@@ -132,7 +134,16 @@ export function createComputerDelivery(options: {
       });
       if (!reserved) return null;
       attempted++;
-      const outcome = await sendBanner(candidate, notification);
+      const delivery = await db.transaction().execute(async trx => {
+        // Resolution writes take the same row lock. Queue the frame before releasing it,
+        // and await the device acknowledgement only after the transaction ends.
+        if (!await lockBannerClaim(trx, event) || closed || !enabled() || new Date(event.expires_at).getTime() <= now()) return null;
+        if (watched(event)) return { outcome: "inline" as const };
+        const current = latest().find(record => record.connectionId === candidate.connectionId);
+        return { outcome: current && canBanner(current) ? sendBanner(current, notification) : "unavailable" as const };
+      });
+      if (!delivery) return null;
+      const outcome = await delivery.outcome;
       if (closed) return null;
       const at = now();
       if (outcome !== "timeout") await db.updateTable("notification_attempts").set({ outcome, created_at: new Date(at) })

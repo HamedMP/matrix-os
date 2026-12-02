@@ -178,6 +178,60 @@ describe("canonical attention delivery", () => {
     } finally { presence.close(); }
   });
 
+  it("does not show an approval resolved while the durable banner reservation is pending", async () => {
+    const { promise: reserved, resolve: recordReservation } = Promise.withResolvers<void>();
+    const { promise: proceed, resolve: resumeDelivery } = Promise.withResolvers<void>();
+    const frames: Array<"show" | "resolve"> = [];
+    const { presence, connect } = attachElectron((frame, sendFrame) => {
+      if (frame.type === "resolve") frames.push("resolve");
+      if (frame.type === "show") {
+        frames.push("show");
+        sendFrame({ type: "ack", id: frame.notification.id, outcome: "displayed" });
+      }
+    });
+    let ticking: Promise<void> | undefined;
+    try {
+      await withPresence(presence);
+      connect("notification_desktop_test");
+      const ids = await request();
+      await router.flush();
+
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, "transaction").mockImplementation(() => {
+        const builder = transaction();
+        const execute = builder.execute.bind(builder);
+        vi.spyOn(builder, "execute").mockImplementation(async work => {
+          const result = await execute(work);
+          // The banner reservation returns true after its attempt is committed.
+          // Pause the caller, leaving the connection free to commit the answer.
+          if (result === true) {
+            recordReservation();
+            await proceed;
+          }
+          return result;
+        });
+        return builder;
+      });
+      ticking = router.tick();
+      await reserved;
+      expect(await db.selectFrom("notification_attempts").select("channel").execute()).toEqual([{ channel: "electron" }]);
+      await repository.appendRunActivities(owner, ids.chatId, ids.runId, [{ ...ids, id: "activity_answered_while_reserving",
+        type: "approval.resolved", approvalId: "approval_attention", decision: "approve", occurredAt: new Date(now).toISOString() }]);
+      await router.flush();
+      expect(frames).toEqual(["resolve"]);
+
+      resumeDelivery();
+      await ticking;
+      expect(frames).toEqual(["resolve"]);
+      expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      resumeDelivery();
+      presence.close();
+      await ticking;
+    }
+  });
+
   it("dismisses a phone approval already delivered when the owner opens its chat on the computer", async () => {
     const resolved = vi.fn();
     const dismiss = vi.fn().mockResolvedValue([]);
