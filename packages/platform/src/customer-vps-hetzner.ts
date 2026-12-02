@@ -5,6 +5,7 @@ import {
   logCustomerVpsError,
 } from './customer-vps-errors.js';
 import { z } from 'zod/v4';
+import { readBoundedJsonBody } from './bounded-json.js';
 
 const HETZNER_USER_DATA_LIMIT_BYTES = 32 * 1024;
 
@@ -22,6 +23,8 @@ async function logProviderRejection(context: string, res: Response): Promise<voi
 
 const HETZNER_API_BASE = 'https://api.hetzner.cloud/v1';
 const HETZNER_TIMEOUT_MS = 10_000;
+/** 500 points of about 40 bytes each, with ample room; larger bodies are cut off unread. */
+const HETZNER_METRICS_MAX_BYTES = 128 * 1024;
 /** Hetzner `GET /servers/{id}/metrics?type=cpu`: at most 500 points are read. */
 const HetznerCpuMetricsSchema = z.object({
   metrics: z.object({
@@ -351,7 +354,14 @@ export function createHetznerClient(
         await logProviderRejection('getServerCpuMetrics', res);
         throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
       }
-      const parsed = HetznerCpuMetricsSchema.safeParse(await parseJson(res));
+      let body: unknown;
+      try {
+        body = await readBoundedJsonBody(res, HETZNER_METRICS_MAX_BYTES);
+      } catch (err: unknown) {
+        logCustomerVpsError('hetzner getServerCpuMetrics body', err);
+        throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
+      }
+      const parsed = HetznerCpuMetricsSchema.safeParse(body);
       if (!parsed.success) throw new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
       return parsed.data.metrics.time_series.cpu.values.flatMap(([at, value]) => {
         const cpuPercent = Number(value);

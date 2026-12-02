@@ -292,3 +292,22 @@ describe('usage and bounded reads', () => {
     expect(await readBoundedJson(new Response('{"ok":true}'))).toEqual({ ok: true });
   });
 });
+
+describe('Hetzner metrics body limit', () => {
+  it('cancels an oversized metrics body instead of buffering it', async () => {
+    const { createHetznerClient } = await import('../../packages/platform/src/customer-vps-hetzner.js');
+    const { loadCustomerVpsConfig } = await import('../../packages/platform/src/customer-vps-config.js');
+    let pulled = 0;
+    let cancelled = false;
+    const fetchImpl = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(64 * 1024)); },
+      cancel() { cancelled = true; },
+    })));
+    const client = createHetznerClient({ ...loadCustomerVpsConfig({}), hetznerApiToken: 'tok' }, fetchImpl as typeof fetch);
+    const end = new Date('2026-12-01T10:00:00.000Z');
+    await expect(client.getServerCpuMetrics!(42, { start: new Date(end.getTime() - 3_600_000), end, stepSeconds: 300 }))
+      .rejects.toMatchObject({ code: 'provider_unavailable' });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+  }, 10_000);
+});

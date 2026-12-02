@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { readBoundedJsonBody } from '../bounded-json.js';
 
 /**
  * Spec 2731 §7 (ENG-623): bounded, schema-parsed reads from Clerk and
@@ -12,23 +13,9 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 
 type FetchLike = typeof fetch;
 
-/** Reads at most MAX_RESPONSE_BYTES, cancelling the body as soon as it would pass the limit. */
-export async function readBoundedJson(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
-  if (!res.body) return JSON.parse('');
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error('response_too_large');
-    }
-    chunks.push(value);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+/** Reads at most MAX_RESPONSE_BYTES of a JSON body (shared with other bounded provider reads). */
+export function readBoundedJson(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
+  return readBoundedJsonBody(res, maxBytes);
 }
 
 const epochMs = z.number().int().nonnegative().nullable().optional();
