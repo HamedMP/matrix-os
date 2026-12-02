@@ -1,6 +1,7 @@
 import { APP_OS_HELPER_NAMESPACES } from "#app-os/client";
 import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
+  APP_OS_CLOSE_REASONS,
   APP_OS_ENVELOPE_BYTES,
   APP_OS_ERROR_MESSAGES,
   APP_OS_OPERATION_NAME_MAX_CHARS,
@@ -22,6 +23,7 @@ const kinds = Object.fromEntries(Object.entries(APP_OS_OPERATIONS).map(([name, {
 export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   var kinds = ${JSON.stringify(kinds)};
   var messages = ${JSON.stringify(APP_OS_ERROR_MESSAGES)};
+  var reasons = ${JSON.stringify(APP_OS_CLOSE_REASONS)};
   var states = ${JSON.stringify(APP_OS_OPERATION_STATES)};
   var scopes = ${JSON.stringify(APP_OS_SCOPE_NAMES)};
   var namespaces = ${JSON.stringify(APP_OS_HELPER_NAMESPACES)};
@@ -110,7 +112,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     function finish(reason) {
       if (closed) return false;
       closed = true;
-      notify("onClose", reason);
+      notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable");
       return true;
     }
     return Promise.resolve().then(function() {
