@@ -4,6 +4,7 @@ import { EmbedService } from "@desktop/main/embeds/embed-service";
 import { NativeAppBridge } from "@desktop/main/embeds/native-app-bridge";
 import { createNativeAppOs } from "@desktop/main/embeds/native-app-os";
 import * as viewAdapter from "@desktop/main/embeds/web-contents-view";
+import { MobileAppSessionTokenStore } from "../../packages/gateway/src/app-runtime/mobile-session-token-store";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 vi.mock("electron", () => ({ net: { request: vi.fn() }, session: { fromPartition: vi.fn() } }));
@@ -12,9 +13,14 @@ const ORIGIN = "https://gateway.test";
 const BOUNDS = { x: 0, y: 0, width: 800, height: 600 };
 type ViewOptions = Parameters<EmbedManagerOptions["createView"]>[0];
 
-/** The real service, manager, bridge and App OS host. Only the Electron view and the gateway are stand-ins. */
+/**
+ * The real service, manager, bridge and App OS host, and the gateway's own
+ * single-use launch tokens. Only the Electron view and the rest of the gateway are stand-ins.
+ */
 function desktop() {
   const gateway = createFakeAppOsGateway();
+  const tokens = new MobileAppSessionTokenStore({ ttlMs: 60_000, maxEntries: 256 });
+  const launch = { offline: false };
   const log: string[] = [];
   const states: string[] = [];
   const views: { id: number; installation: string | undefined; onState: ViewOptions["onState"]; replace(binding: ReturnType<typeof bindingOf>): void }[] = [];
@@ -34,17 +40,21 @@ function desktop() {
     const step = (name: string) => () => { log.push(`${name} ${id}`); };
     return {
       setBounds: (bounds) => { log.push(`bounds ${id} ${bounds.width}`); }, setScale: (factor) => { log.push(`scale ${id} ${factor}`); },
-      loadUrl: async () => { log.push(`load ${id}`); }, attach: step("attach"), detach: step("detach"), destroy: step("destroy"),
+      
+      loadUrl: async (url) => { log.push(`${tokens.consume("term", new URL(url).searchParams.get("session") ?? "") ? "load" : "expired"} ${id}`); }, attach: step("attach"), detach: step("detach"), destroy: step("destroy"),
     };
   });
   const service = new EmbedService({ ...auth, getWindow: () => ({}) as never, emitState: (_id, state) => { states.push(state); }, appBridge: bridge, appPreloadPath: "/preload.cjs" });
   vi.spyOn(service as unknown as { gatewayRequest(): Promise<unknown> }, "gatewayRequest").mockImplementation(async () => {
     log.push("launch token");
-    return { status: 200, setCookieHeaders: [], body: JSON.stringify({ launchUrl: "/apps/term/", expiresAt: Date.now() + 600_000 }) };
+    if (launch.offline) throw new Error("offline");
+    const { token, expiresAt } = tokens.mint("term");
+    return { status: 200, setCookieHeaders: [], body: JSON.stringify({ launchUrl: `/apps/term/?session=${token}`, expiresAt }) };
   });
-  return { gateway, log, states, views, bindingOf, service, open: () => service.open({ kind: "app", slug: "term", bounds: BOUNDS }) };
+  return { gateway, launch, log, states, views, bindingOf, service, open: () => service.open({ kind: "app", slug: "term", bounds: BOUNDS }) };
 }
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 let app: ReturnType<typeof desktop>;
 beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -80,32 +90,95 @@ describe("an embedded app and its installation", () => {
     expect(app.log).toContain("load 1");
   });
 
-  it("reads it again before a reload, and makes a new view only for another installation", async () => {
+  it("reads it again before a reload, and keeps the old view until the one of another installation is ready", async () => {
     const { embedId } = await app.open();
     app.log.length = 0;
     expect(await app.service.reload(embedId)).toBe(true);
-    expect(app.log).toEqual(["describe", "load 1"]);
+    expect(app.log).toEqual(["describe", "launch token", "load 1"]);
     app.gateway.replace();
-    app.service.setBounds(embedId, { ...BOUNDS, width: 500 });
-    app.service.setScale(embedId, 1.5);
     app.log.length = 0;
     expect(await app.service.reload(embedId)).toBe(true);
-    expect(app.log).toEqual(["describe", "detach 1", "attach 2", "destroy 1", "bounds 2 500", "scale 2 1.5", "load 2"]);
+    expect(app.log).toEqual(["describe", "launch token", "bounds 2 800", "load 2"]);
     expect(app.views[1]!.installation).toBe("b".repeat(64));
+    app.service.setBounds(embedId, { ...BOUNDS, width: 500 });
+    app.service.setScale(embedId, 1.5);
+    app.states.length = 0;
+    app.log.length = 0;
+    app.views[1]!.onState("loading");
+    expect(app.log).toEqual([]);
+    app.views[1]!.onState("ready");
+    expect(app.log).toEqual(["bounds 2 500", "scale 2 1.5", "attach 2", "detach 1", "destroy 1"]);
+    expect(app.states).toEqual(["ready"]);
+    // Another reload finds the same installation.
+    expect(await app.service.reload(embedId)).toBe(true);
+    expect(app.log.slice(5)).toEqual(["describe", "launch token", "load 2"]);
   });
 
-  it("replaces the view of a page that reloaded itself, keeps a hidden one hidden and ignores the old view", async () => {
+  it("opens an app again at once with a launch URL of its own", async () => {
+    app.service.close((await app.open()).embedId);
+    await app.open();
+    expect(app.log.filter((step) => /^(load|expired)/.test(step))).toEqual(["load 1", "load 2"]);
+  });
+
+  it("replaces the view of a page that reloaded itself once, keeps a hidden one hidden and ignores the old view", async () => {
     const { embedId } = await app.open();
     app.service.setActive(embedId, false);
     app.log.length = 0;
+    // A page may reload itself again before its replacement is there.
+    for (let reload = 0; reload < 3; reload++) app.views[0]!.replace(app.bindingOf("b".repeat(64)));
+    await settle();
     app.views[0]!.replace(app.bindingOf("b".repeat(64)));
-    expect(app.log).toEqual(["destroy 1", "bounds 2 800", "load 2"]);
+    await settle();
+    expect(app.log).toEqual(["launch token", "bounds 2 800", "load 2"]);
+    app.views[1]!.onState("ready");
+    expect(app.log.slice(3)).toEqual(["bounds 2 800", "destroy 1"]);
     app.states.length = 0;
     app.views[0]!.onState("failed");
     app.views[1]!.onState("ready");
     expect(app.states).toEqual(["ready"]);
     app.service.close(embedId);
     app.views[1]!.replace(app.bindingOf("c".repeat(64)));
+    await settle();
     expect(app.views).toHaveLength(2);
+  });
+
+  it("shows the new view when it failed, and after 30 s without an answer", async () => {
+    vi.useFakeTimers();
+    const { embedId } = await app.open();
+    app.views[0]!.replace(app.bindingOf("b".repeat(64)));
+    await vi.advanceTimersByTimeAsync(0);
+    app.states.length = 0;
+    app.views[1]!.onState("failed");
+    expect(app.log.slice(-4)).toEqual(["attach 2", "detach 1", "destroy 1", "detach 2"]);
+    expect(app.states).toEqual(["failed"]);
+    // Nothing is worth keeping of a view that failed itself.
+    app.views[1]!.replace(app.bindingOf("c".repeat(64)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.log.slice(-3)).toEqual(["bounds 3 800", "destroy 2", "load 3"]);
+    app.service.setActive(embedId, true);
+    app.views[2]!.onState("ready");
+    app.views[2]!.replace(app.bindingOf("d".repeat(64)));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(app.log).not.toContain("destroy 3");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(app.log.slice(-3)).toEqual(["attach 4", "detach 3", "destroy 3"]);
+  });
+
+  it("keeps the old view without a fresh launch URL, and leaves no view when the app closes first", async () => {
+    const { embedId } = await app.open();
+    app.gateway.replace();
+    app.launch.offline = true;
+    expect(await app.service.reload(embedId)).toBe(false);
+    expect(app.views).toHaveLength(1);
+    expect(app.log).not.toContain("destroy 1");
+    app.launch.offline = false;
+    expect(await app.service.reload(embedId)).toBe(true);
+    app.service.close(embedId);
+    expect(app.log.slice(-3).sort()).toEqual(["destroy 1", "destroy 2", "detach 1"]);
+    const second = await app.open();
+    app.views[2]!.replace(app.bindingOf("c".repeat(64)));
+    app.service.close(second.embedId);
+    await settle();
+    expect(app.views).toHaveLength(3);
   });
 });

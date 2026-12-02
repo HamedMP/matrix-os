@@ -64,13 +64,20 @@ export function appEmbedPartition(slug: string | null): string {
   return `persist:app-${slug}`;
 }
 const ERR_ABORTED = -3;
+/** How long an app's old view stays while its replacement neither finishes loading nor fails. */
+const REPLACEMENT_TIMEOUT_MS = 30_000;
+
+interface EmbedApp { identity: string; routeSlug: string; binding: AppOsBinding; createView(binding: AppOsBinding): EmbedViewLike }
+/** A view that loads an app again, behind the one it will replace. */
+interface Replacement { view: EmbedViewLike; url: string; binding: AppOsBinding; timer: ReturnType<typeof setTimeout> | undefined }
 
 interface EmbedRecord {
   id: string;
   url: string;
   view: EmbedViewLike;
   /** Only for an app: its identity, what was read before its view was made, and how to make another one. */
-  app: { identity: string; binding: AppOsBinding; createView(binding: AppOsBinding): EmbedViewLike } | null;
+  app: EmbedApp | null;
+  replacement: Replacement | null;
   bounds: Bounds;
   scale: number | null;
   live: boolean;
@@ -132,6 +139,8 @@ export class EmbedManager {
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       appOsBinding?: AppOsBinding;
+      /** The app was replaced by the installation in `next`, so its view has to be. */
+      onAppReplaced?: (next: AppOsBinding) => void;
       retainOnFailure?: boolean;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
@@ -182,9 +191,12 @@ export class EmbedManager {
         allowPublicNavigation: options?.allowPublicNavigation,
         sharedAppTarget: options?.sharedAppTarget,
         ownerAppParticipant: options?.ownerAppParticipant,
-        ...(kind === "app" ? { appOs: { binding, onReplaced: (next: AppOsBinding) => { this.replaceView(id, next); } } } : {}),
+        ...(kind === "app" ? { appOs: { binding, onReplaced: (next: AppOsBinding) => { options?.onAppReplaced?.(next); } } } : {}),
         // A replaced view may still report its end.
-        onState: (state) => { if (!record || record.view === created) emitState(state); },
+        onState: (state) => {
+          if (!record || record.view === created) emitState(state);
+          else if (created && record.replacement?.view === created && state !== "loading") this.finishReplacement(record, state);
+        },
       });
       return created;
     };
@@ -194,7 +206,8 @@ export class EmbedManager {
       id,
       url,
       view,
-      app: kind === "app" && slug ? { identity: slug, binding, createView } : null,
+      app: kind === "app" && slug ? { identity: slug, routeSlug: options?.routeSlug ?? slug, binding, createView } : null,
+      replacement: null,
       bounds,
       scale: null,
       live: active,
@@ -320,9 +333,11 @@ export class EmbedManager {
     return true;
   }
 
-  reload(embedId: string): boolean {
+  /** `url` takes the place of the one it was opened with, which may have worked only once. */
+  reload(embedId: string, url?: string): boolean {
     const record = this.records.get(embedId);
     if (!record) return false;
+    record.url = url ?? record.url;
     record.lastUsed = ++this.tick;
     if (!record.live) {
       record.view.attach();
@@ -335,30 +350,67 @@ export class EmbedManager {
     return true;
   }
 
-  appOf(embedId: string): { identity: string; binding: AppOsBinding } | null {
+  /** The same object for as long as the app keeps its view. */
+  appOf(embedId: string): Pick<EmbedApp, "identity" | "routeSlug" | "binding"> | null {
     return this.records.get(embedId)?.app ?? null;
   }
 
-  /** Loads an app again in a new view, because `binding` names another installation than the old one's. */
-  replaceView(embedId: string, binding: AppOsBinding): boolean {
+  isReplacing(embedId: string, installation: string): boolean {
+    return this.records.get(embedId)?.replacement?.binding?.installation === installation;
+  }
+
+  /**
+   * Loads an app again from `url` in a new view, because `binding` names another
+   * installation than the old one's. The old view stays until the new one is
+   * ready or failed, unless it failed itself.
+   */
+  replaceView(embedId: string, binding: AppOsBinding, url: string): boolean {
     const record = this.records.get(embedId);
     if (!record?.app) return false;
+    this.dropReplacement(record);
     const view = record.app.createView(binding);
-    const previous = record.view;
-    record.view = view;
-    record.app.binding = binding;
-    record.retainedSnapshotDataUrl = null;
-    if (record.live) {
-      previous.detach();
-      view.attach();
+    const replacement: Replacement = { view, url, binding, timer: undefined };
+    record.replacement = replacement;
+    if (record.loadFailed) {
+      this.finishReplacement(record, "loading");
+      this.loadInto(record);
+      return true;
     }
-    previous.destroy();
+    replacement.timer = setTimeout(() => this.finishReplacement(record, "loading"), REPLACEMENT_TIMEOUT_MS);
+    view.setBounds(record.bounds);
+    void view.loadUrl(url).catch((err: unknown) => {
+      if (isAbortedLoadError(err)) return;
+      console.warn("[embed-manager] app view replacement failed:", err instanceof Error ? err.name : "UnknownError");
+      if (record.replacement === replacement) this.finishReplacement(record, "failed");
+      else if (record.view === view) record.onState("failed");
+    });
+    return true;
+  }
+
+  private finishReplacement(record: EmbedRecord, state: "loading" | "ready" | "failed"): void {
+    const { replacement, app, view: previous } = record;
+    if (!replacement || !app) return;
+    clearTimeout(replacement.timer);
+    const { view, url, binding } = replacement;
+    Object.assign(record, { replacement: null, view, url, app: { ...app, binding }, loadFailed: false, retainedSnapshotDataUrl: null });
+    // A late answer about the previous view's own load no longer counts.
+    record.loadGeneration += 1;
     view.setBounds(record.bounds);
     if (record.scale !== null) view.setScale(record.scale);
-    record.loadFailed = false;
-    record.onState("loading");
-    this.loadInto(record);
-    return true;
+    if (record.live) {
+      view.attach();
+      previous.detach();
+    }
+    previous.destroy();
+    record.onState(state);
+  }
+
+  private dropReplacement(record: EmbedRecord): void {
+    const { replacement } = record;
+    if (!replacement) return;
+    record.replacement = null;
+    clearTimeout(replacement.timer);
+    replacement.view.destroy();
   }
 
   close(embedId: string): boolean {
@@ -428,6 +480,7 @@ export class EmbedManager {
   }
 
   private destroyRecord(record: EmbedRecord): void {
+    this.dropReplacement(record);
     if (record.live) {
       record.view.detach();
       record.live = false;
