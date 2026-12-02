@@ -137,9 +137,10 @@ export type AppOsCallReply = { ok: true; result: unknown } | AppOsFailure;
 export const APP_OS_OPERATION_STATES = ["available", "needs_approval", "undeclared", "denied", "unavailable"] as const;
 export const AppOsOperationStateSchema = z.enum(APP_OS_OPERATION_STATES);
 export type AppOsOperationState = z.infer<typeof AppOsOperationStateSchema>;
+export const APP_OS_DESCRIBED_OPERATIONS = 256;
 export const AppOsDescriptionSchema = z.strictObject({
   version: z.number().int().min(1),
-  operations: z.array(z.strictObject({ name: OperationName, state: AppOsOperationStateSchema })).max(256),
+  operations: z.array(z.strictObject({ name: OperationName, state: AppOsOperationStateSchema })).max(APP_OS_DESCRIBED_OPERATIONS),
   /** For the host only; the app-facing client drops it. Absent for an app that cannot use the API. */
   installation: AppOsInstallationSchema.optional(),
 });

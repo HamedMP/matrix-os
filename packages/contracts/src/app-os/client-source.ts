@@ -2,6 +2,7 @@ import { APP_OS_HELPER_NAMESPACES } from "#app-os/client";
 import { APP_OS_OPERATIONS } from "#app-os/operations";
 import {
   APP_OS_CLOSE_REASONS,
+  APP_OS_DESCRIBED_OPERATIONS,
   APP_OS_ERROR_MESSAGES,
   APP_OS_HOST_OPERATIONS,
   APP_OS_HOST_OPERATION_PREFIX,
@@ -54,10 +55,11 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   var hostOnly = ${JSON.stringify(APP_OS_HOST_OPERATIONS)};
   var namePattern = new RegExp(${JSON.stringify(APP_OS_OPERATION_NAME_PATTERN.source)});
-  function requireName(name) {
-    if (typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)
-      || name.indexOf(${JSON.stringify(APP_OS_HOST_OPERATION_PREFIX)}) === 0 || hostOnly.indexOf(name) >= 0) throw appOsError("invalid_request");
+  function isAppName(name) {
+    return !(typeof name !== "string" || name.length > ${APP_OS_OPERATION_NAME_MAX_CHARS} || !namePattern.test(name)
+      || name.indexOf(${JSON.stringify(APP_OS_HOST_OPERATION_PREFIX)}) === 0 || hostOnly.indexOf(name) >= 0);
   }
+  function requireName(name) { if (!isAppName(name)) throw appOsError("invalid_request"); }
 
   function utf8Bytes(text) {
     var bytes = 0;
@@ -88,9 +90,13 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       return null;
     }).then(function(reply) {
       var entries = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+      var names = Object.keys(kinds);
+      entries.forEach(function(entry) {
+        if (isRecord(entry) && isAppName(entry.name) && names.indexOf(entry.name) < 0) names.push(entry.name);
+      });
       return {
         version: ${APP_OS_VERSION},
-        operations: Object.keys(kinds).map(function(name) {
+        operations: names.slice(0, ${APP_OS_DESCRIBED_OPERATIONS}).map(function(name) {
           var entry = entries.filter(function(candidate) { return isRecord(candidate) && candidate.name === name; })[0];
           return { name: name, state: entry && states.indexOf(entry.state) >= 0 ? entry.state : "unavailable" };
         })
@@ -112,6 +118,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
 
   function subscribe(name, input, handlers) {
     var closed = false;
+    var opened = false;
+    var endedWhileOpening = "";
     function notify(method, value) {
       var failed = function(error) { warn("app handler failed", error); };
       try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
@@ -120,6 +128,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     function finish(reason, release) {
       if (closed) return;
       closed = true;
+      if (!opened) { endedWhileOpening = reason; return; }
       var tell = function() { notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable"); };
       var released = release && release();
       if (released) released.then(tell); else tell();
@@ -134,6 +143,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
         });
       }).then(null, function(error) { throw errorFrom(error); });
     }).then(function(stream) {
+      if (closed) throw errorFrom({ code: endedWhileOpening });
+      opened = true;
       function closeStream() {
         var failed = function(error) { warn("close failed", error); };
         try {
