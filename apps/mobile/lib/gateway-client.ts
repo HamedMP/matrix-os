@@ -1,6 +1,5 @@
 import { notificationPreferencesRequest } from "@/lib/notification-preferences-client";
 import { formatAuthorizationHeader } from "@/lib/authorization";
-import { parseHostedGatewayUrl } from "@/lib/storage";
 import type { NotificationPreferences } from "@matrix-os/contracts/notifications";
 import { encodeAppSlugPath } from "@/lib/app-slugs";
 import { HOSTED_GATEWAY_URL, isMatrixHostedHostname } from "@/lib/hosted-origin";
@@ -707,22 +706,6 @@ export class GatewayClient {
     return {
       Authorization: authorization,
     };
-  }
-
-  async openNotificationWebSocket(signal: AbortSignal): Promise<WebSocket | null> {
-    if (signal.aborted) return null;
-    const authorization = await this.getAuthorizationHeader();
-    if (signal.aborted || !authorization) return null;
-    assertSecureTokenTransport(this.baseUrl);
-    const route = parseHostedGatewayUrl(this.withBaseQuery(this.httpUrl));
-    const socketBase = this.baseUrl.replace(/^http/, "ws");
-    // Match the exact computer even if the user's active slot changes
-    // elsewhere. The platform's explicit WS route takes a slot path segment.
-    const path = route?.handle && route.runtimeSlot !== "primary"
-      ? `${socketBase}/~runtime/${route.runtimeSlot}/ws/notifications`
-      : this.withBaseQuery(`${socketBase}/ws/notifications`);
-    const WebSocketWithOptions = WebSocket as unknown as ReactNativeWebSocketConstructor;
-    return new WebSocketWithOptions(path, [], { headers: { Authorization: authorization } });
   }
 
   openTerminalWebSocket(
