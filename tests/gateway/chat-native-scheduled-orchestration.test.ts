@@ -98,6 +98,43 @@ describe("native scheduled phase orchestration", () => {
     await expect(host.prepare(claimed, signal)).resolves.toBeNull();
     expect(spawnProtected).toHaveBeenCalledOnce();
   });
+  // Fault detected: recovery never received the chat's project, so a project chat's rebuilt launch
+  // lacked its board tools and never matched the live source fingerprint.
+  it("passes the chat's resolved project to the provider's recovery launch", async () => {
+    const chatId = "chat_native_project";
+    const projectRef = { kind: "project" as const, projectId: "proj_alpha" };
+    const rootFingerprint = "c".repeat(64);
+    await repository.create(owner, { id: chatId, clientRequestId: "req_create_project", title: "Project", projectId: projectRef.projectId });
+    const message = { id: "msg_project", chatId, seq: 1, role: "user" as const, purpose: "ai_request" as const,
+      state: "committed" as const, turnId: "cturn_project", parts: [{ type: "text" as const, text: "Schedule it." }], createdAt: timestamp };
+    const turn = { id: "cturn_project", chatId, clientRequestId: "req_project", baseMessageSeq: 0,
+      inputMessageId: message.id, status: "accepted" as const, createdAt: timestamp, updatedAt: timestamp };
+    const run: CanonicalChatRun = { id: "run_project", chatId, turnId: turn.id, attempt: 1,
+      driverKind: "claude_code", instanceId: selection.instanceId, selection, interactionMode: "default", permissionMode: "supervised",
+      status: "accepted", historyBoundarySeq: 0, capabilitySnapshot: { revision: "catalog_native", ...supports },
+      executionRoot: projectRef, executionRootFingerprint: rootFingerprint, createdAt: timestamp, updatedAt: timestamp };
+    await repository.admitTurn(owner, { chatId, baseRevision: 0, message, turn, run });
+    await repository.updateAdapterState(owner, { chatId, runId: run.id, driverKind: "claude_code",
+      instanceId: selection.instanceId, schemaVersion: 1, state: { sessionId } });
+    await repository.finishRun(owner, { chatId, runId: run.id, outcome: "completed", completedAt: timestamp });
+    const prepareNativeRecovery = vi.fn(async () => null);
+    const executionRoots = { revalidate: vi.fn(async () => ({ ref: projectRef, fingerprint: rootFingerprint,
+      primaryWorkspaceRoot: "/owner/projects/alpha", projectSlug: "alpha" })) };
+    const host = createClaudeNativeRecoveryHost({
+      ownerId: owner.ownerId, repository, adapter: { prepareNativeRecovery, stateSchemaVersion: 1 },
+      catalog: { getCatalog: vi.fn(async () => catalog()) },
+      executionRoots: executionRoots as unknown as NonNullable<NativeScheduledAdmissionOptions["executionRoots"]>,
+      spawnProtected: vi.fn(),
+    });
+    await host.revalidate({ ownerId: owner.ownerId, chatId, sourceRunId: run.id, sessionId, sourceFingerprint: "a".repeat(64),
+      deadlineAt: new Date(Date.now() + 120_000).toISOString(), jobs: [{ id: "abcdef03", cron: "* * * * *", recurring: false,
+        promptSha256: createHash("sha256").update("One-shot").digest("hex"),
+        assistantUuid: "09f23651-fd98-4642-8b79-6dc2e5688c90", receiptUuid: "40c465b2-37e0-4eb4-b51d-d8bef1c69a1d" }] },
+    new AbortController().signal);
+    expect(prepareNativeRecovery).toHaveBeenCalledWith(expect.objectContaining({
+      executionRoot: "/owner/projects/alpha", projectSlug: "alpha",
+    }));
+  });
   function provider(resume: CanonicalChatProviderAdapter<{ sessionId: string }>["resume"]) {
     return { driverKind: "claude_code" as const, stateSchemaVersion: 1,
       parseState: (value: unknown) => value as { sessionId: string }, serializeState: (value: unknown) => value,
