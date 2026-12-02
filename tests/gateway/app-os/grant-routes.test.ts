@@ -65,6 +65,33 @@ describe("/api/app-grants", () => {
     expect(await list(gateway)).toHaveLength(1);
   });
 
+  it("lists and revokes the stored installation when its name is also another app's slug", async () => {
+    const gateway = createGateway(home);
+    await installApp(home, "termx", { dir: "term", name: "Mine", permissions: ["terminal.control"] });
+    await grant(gateway, "termx", "terminal.control", "term");
+    await installApp(home, "term", { dir: "other", name: "Other", permissions: ["terminal.control"] });
+    await grant(gateway, "other", "terminal.control");
+    const other = { app: "other", name: "Other", scopes: ["terminal.control"] };
+    expect(await list(gateway)).toEqual([{ app: "term", name: "Mine", scopes: ["terminal.control"] }, other]);
+    expect(await reply(gateway.send("DELETE", "/api/app-grants/term/terminal.control"))).toEqual({ ok: true, result: null });
+    expect(await list(gateway)).toEqual([other]);
+    // A broken manifest has no name to show, and hides nothing either.
+    await writeFile(join(home, "apps/other/matrix.json"), "{ half written");
+    expect(await list(gateway)).toEqual([{ ...other, name: "other" }]);
+  });
+
+  it("revokes only the stored name when a second app holds it as its slug", async () => {
+    const gateway = createGateway(home);
+    const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
+    await grant(gateway, "term", "terminal.control");
+    await rename(dir, join(home, "old"));
+    await installApp(home, "term", { dir: "other", permissions: ["terminal.control"] });
+    await grant(gateway, "other", "terminal.control");
+    expect(await reply(gateway.send("DELETE", "/api/app-grants/term/terminal.control"))).toEqual({ ok: true, result: null });
+    expect(await list(gateway)).toMatchObject([{ app: "other" }]);
+    expect(JSON.parse(await grantsFile()).apps).toHaveLength(1);
+  });
+
   it("revokes by slug, by nested identity, encoded or not, and after the app is gone", async () => {
     const gateway = createGateway(home);
     const dir = await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.control"] });

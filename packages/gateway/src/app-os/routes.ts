@@ -15,6 +15,9 @@ import type { createAppOsDispatch } from "./dispatch.js";
 import type { AppOsOwnerResolver } from "./owner.js";
 
 const PRINCIPAL_KEY = "appOsOwner";
+const HOLD_SLOT_KEY = "appOsHoldSlot";
+/** Every name that is no installed app shares one budget. No identity contains a space. */
+const UNKNOWN_APPS = "unknown apps";
 const DescribeInput = z.strictObject({}).optional();
 
 /** One budget for the call and grant routes, so grant requests cannot add to the overall in-flight limit. */
@@ -33,6 +36,18 @@ export function requireAppOsOwner(resolveOwner: AppOsOwnerResolver): MiddlewareH
     if (!owner.ok) return context.json(appOsFailure(owner.status === 500 ? "unavailable" : "denied"), owner.status);
     context.set(PRINCIPAL_KEY, owner.principal);
     await next();
+  };
+}
+
+/** Takes an overall in-flight slot, before any body is read, and returns it after the reply or the work held with it. */
+export function requireAppOsSlot(admission: AppFileAdmission): MiddlewareHandler {
+  return async (context, next) => {
+    const leave = admission.enter();
+    if (!leave) return context.json(appOsFailure("busy"));
+    let held: Promise<unknown> = Promise.resolve();
+    context.set(HOLD_SLOT_KEY, (work: Promise<unknown>) => { held = work; });
+    try { await next(); }
+    finally { void held.then(leave, leave); }
   };
 }
 
@@ -60,6 +75,8 @@ export interface AppOsCallRouteOptions {
   /** Whether this gateway can run the operation at all. */
   served(operation: AppOsOperationName): boolean;
   resolveOwner: AppOsOwnerResolver;
+  /** The identity of the installed app a name belongs to. */
+  identify(app: string): Promise<string | null>;
   admission: AppFileAdmission;
   isClosed(): boolean;
   timeoutMs?: number;
@@ -73,7 +90,7 @@ async function withDeadline(work: Promise<AppOsCallReply>, timeoutMs: number): P
   finally { clearTimeout(timer); }
 }
 
-/** `POST /` at `APP_OS_CALL_PATH`. Order: owner, body limit, admission, schema, authorization, dispatch. */
+/** `POST /` at `APP_OS_CALL_PATH`. Order: owner, overall slot, body limit, schema, the app's own limits, authorization, dispatch. */
 export function createAppOsCallRoutes(options: AppOsCallRouteOptions): Hono {
   const routes = new Hono();
 
@@ -100,24 +117,29 @@ export function createAppOsCallRoutes(options: AppOsCallRouteOptions): Hono {
     }
   }
 
-  routes.post("/", requireAppOsOwner(options.resolveOwner), appOsBodyLimit(MAX_APP_OS_CALL_REQUEST_BYTES), async context => {
-    if (options.isClosed()) return context.json(appOsFailure("unavailable"));
-    const leave = options.admission.enter();
-    if (!leave) return context.json(appOsFailure("busy"));
-    let work: Promise<AppOsCallReply> | undefined;
-    try {
-      const body = await readAppOsBody<AppOsCallRequest>(context, AppOsCallRequestSchema);
-      if ("response" in body) return body.response;
-      const release = options.admission.admitApp(body.data.app);
-      if (!release) return context.json(appOsFailure("busy"));
-      work = run(context.get(PRINCIPAL_KEY as never) as RequestPrincipal, body.data).finally(() => { release(); leave(); });
-      const text = JSON.stringify(await withDeadline(work, options.timeoutMs ?? APP_OS_GATEWAY_TIMEOUT_MS));
-      if (Buffer.byteLength(text) > MAX_APP_OS_CALL_REPLY_BYTES) return context.json(appOsFailure("too_large"));
-      return context.body(text, 200, { "content-type": "application/json" });
-    } finally {
-      // Started work gives the slot back itself, when it really ends.
-      if (!work) leave();
+  /** Charges the app itself, so a second name for it is no second budget. */
+  async function admitted(principal: RequestPrincipal, request: AppOsCallRequest): Promise<AppOsCallReply> {
+    let release: ReturnType<AppFileAdmission["admitApp"]>;
+    try { release = options.admission.admitApp(await options.identify(request.app) ?? UNKNOWN_APPS); }
+    catch (error: unknown) {
+      console.warn("[app-os] app unreadable", error instanceof Error ? error.name : "UnknownError");
+      return appOsFailure("unavailable");
     }
+    if (!release) return appOsFailure("busy");
+    try { return await run(principal, request); }
+    finally { release(); }
+  }
+
+  routes.post("/", requireAppOsOwner(options.resolveOwner), requireAppOsSlot(options.admission), appOsBodyLimit(MAX_APP_OS_CALL_REQUEST_BYTES), async context => {
+    if (options.isClosed()) return context.json(appOsFailure("unavailable"));
+    const body = await readAppOsBody<AppOsCallRequest>(context, AppOsCallRequestSchema);
+    if ("response" in body) return body.response;
+    const work = admitted(context.get(PRINCIPAL_KEY as never) as RequestPrincipal, body.data);
+    // Work that outlives the deadline keeps its slots until it really ends.
+    (context.get(HOLD_SLOT_KEY as never) as (work: Promise<unknown>) => void)(work);
+    const text = JSON.stringify(await withDeadline(work, options.timeoutMs ?? APP_OS_GATEWAY_TIMEOUT_MS));
+    if (Buffer.byteLength(text) > MAX_APP_OS_CALL_REPLY_BYTES) return context.json(appOsFailure("too_large"));
+    return context.body(text, 200, { "content-type": "application/json" });
   });
   return routes;
 }

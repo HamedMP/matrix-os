@@ -7,6 +7,7 @@ import { createAppOsGrantRoutes } from "../app-os/grant-routes.js";
 import { createAppOsGrantStore, type AppOsGrantStore } from "../app-os/grant-store.js";
 import { createAppOsOwnerResolver, type AppOsOwnerResolver } from "../app-os/owner.js";
 import { createAppOsAdmission, createAppOsCallRoutes } from "../app-os/routes.js";
+import { describeInstalledApp } from "../app-os/trust.js";
 
 export interface AppOsDeps extends AppOsDispatchDeps {
   homePath: string;
@@ -48,6 +49,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
     closed ? appOsFailure("unavailable") : authorizeAppOs(checks, appName, operation, input, installation);
 
   app.route(APP_OS_CALL_PATH, createAppOsCallRoutes({
+    identify: async name => (await describeInstalledApp(homePath, name))?.app.identity ?? null,
     deps: checks, authorize, resolveOwner, admission,
     dispatch: createAppOsDispatch(deps),
     served: operation => (deps.terminal !== null || !operation.startsWith("terminal."))

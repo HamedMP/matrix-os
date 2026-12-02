@@ -108,6 +108,18 @@ export async function describeInstalledApp(homePath: string, app: string): Promi
   };
 }
 
+/** The name to show for the app in a directory: its manifest's, or the identity while that cannot be read. */
+export async function installedAppName(appDir: string, identity: string): Promise<string> {
+  try {
+    const document = await readBoundedJsonFileWithIdentity(join(appDir, "matrix.json"), MAX_APP_MANIFEST_BYTES);
+    const parsed = AppManifestSchema.safeParse(document?.value);
+    if (parsed.success) return appOsDisplayName(parsed.data.name, identity);
+  } catch (error: unknown) {
+    console.warn("[app-os] manifest unreadable", error instanceof Error ? error.name : "UnknownError");
+  }
+  return identity;
+}
+
 /** The app, only while it is visible, owner-built and personal. Read from disk on every call. */
 export async function resolveEligibleApp(homePath: string, app: string): Promise<AppOsApp | null> {
   const described = await describeInstalledApp(homePath, app);
