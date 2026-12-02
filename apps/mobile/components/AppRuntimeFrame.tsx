@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, Text, View } from "react-native";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker, type MobileAppBridgeRequest } from "@/lib/app-capability-bridge";
@@ -49,39 +49,37 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
     requestRef.current = requestAppBridge;
     appOsRef.current = appOs;
   }, [requestAppBridge, appOs]);
+  const documentsRef = useRef(0);
+  const reloadRef = useRef<AbortController | null>(null);
   const hasBridge = Boolean(requestAppBridge);
   const bootstrap = app && hasBridge ? buildMobileAppBridgeScript(app, launchId) : undefined;
   useEffect(() => {
     if (!app || !hasBridge) return;
     try {
       const broker = createMobileAppCapabilityBroker({
-        app, runtimeSlug, runtimeUrl: url, launchId,
+        app, runtimeSlug, runtimeUrl: url, launchId, platform: Platform.OS,
         request: async (path, init) => {
           const request = requestRef.current;
           if (!request) throw new Error("App request unavailable");
           return request(path, init);
         },
         reply: (script) => webViewRef.current?.injectJavaScript(script),
-        appOs: () => createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals }),
+        appOs: () => {
+          // The launch has just read the installation for the first document.
+          if (documentsRef.current++ > 0) {
+            reloadRef.current?.abort();
+            reloadRef.current = new AbortController();
+            void appOsRef.current?.reloaded(app, reloadRef.current.signal);
+          }
+          return createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals });
+        },
       });
       brokerRef.current = broker;
-      return () => { broker.dispose(); appOsApprovals.closeLaunch(launchId); brokerRef.current = null; };
+      return () => { broker.dispose(); reloadRef.current?.abort(); appOsApprovals.closeLaunch(launchId); brokerRef.current = null; };
     } catch (error) {
       console.warn("[mobile] app bridge unavailable", error instanceof Error ? error.name : "UnknownError");
     }
   }, [app, runtimeSlug, hasBridge, url, launchId, installation]);
-
-  const loadsRef = useRef(0);
-  const reloadRef = useRef<AbortController | null>(null);
-  useEffect(() => () => reloadRef.current?.abort(), []);
-  function documentStarted() {
-    brokerRef.current?.resetDocument();
-    reloadRef.current?.abort();
-    // The launch has just read the installation for the first document.
-    if (loadsRef.current++ === 0 || !app || !hasBridge) return;
-    const { signal } = reloadRef.current = new AbortController();
-    void appOsRef.current?.reloaded(app, signal);
-  }
 
   const shouldStartLoad = useCallback(
     (request: { url?: string; isTopFrame?: boolean }) => {
@@ -113,7 +111,7 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
         ref={webViewRef}
         injectedJavaScriptBeforeContentLoaded={bootstrap}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
-        onLoadStart={documentStarted}
+        onLoadStart={(event) => brokerRef.current?.navigated(event.nativeEvent.url)}
         onContentProcessDidTerminate={() => brokerRef.current?.resetDocument()}
         onRenderProcessGone={() => brokerRef.current?.resetDocument()}
         onMessage={(event: WebViewMessageEvent) => {

@@ -164,7 +164,7 @@ describe("an App OS request in the runtime frame", () => {
 
   it.each(["unmount", "onLoadStart", "onContentProcessDidTerminate", "onRenderProcessGone"])("drops an answer given after %s", async (change) => {
     const { request, allow, view, webview } = await ask();
-    if (change === "unmount") view.unmount(); else act(() => webview()[change]());
+    if (change === "unmount") view.unmount(); else act(() => webview()[change]({ nativeEvent: { url } }));
     await allow();
     expect(request).toHaveBeenCalledTimes(1);
     view.unmount();
@@ -211,7 +211,7 @@ describe("the installation of each document in the runtime frame", () => {
     return {
       view, reloaded, element, launch, webview, post,
       replaceApp: () => { installed = replacement; },
-      start: () => act(() => { webview().onLoadStart(); }),
+      start: () => act(() => { webview().onLoadStart({ nativeEvent: { url } }); }),
       /** The installations sent for one call of a document that just announced itself. */
       call: async (launchId?: string) => {
         request.mockClear();
@@ -227,13 +227,13 @@ describe("the installation of each document in the runtime frame", () => {
     const app = frame();
     app.start();
     expect(await app.call()).toEqual([installation]);
+    expect(app.reloaded).not.toHaveBeenCalled();
     app.replaceApp();
+    app.start();
     expect(await app.call()).toEqual([installation]);
     expect(mockInject.mock.calls.join("")).toContain("conflict");
-    expect(app.reloaded).not.toHaveBeenCalled();
-    app.start();
+    expect(app.reloaded).toHaveBeenCalledTimes(1);
     expect(app.reloaded).toHaveBeenCalledWith("notes", expect.any(AbortSignal));
-    expect(await app.call()).toEqual([installation]);
     expect(mockInject.mock.calls.join("")).not.toContain(installation);
     app.view.unmount();
   });
@@ -248,14 +248,14 @@ describe("the installation of each document in the runtime frame", () => {
     expect(app.launch()).not.toBe(before);
     expect(await app.call(before)).toEqual([]);
     app.start();
-    expect(app.reloaded).not.toHaveBeenCalled();
     expect(await app.call()).toEqual([replacement]);
+    expect(app.reloaded).not.toHaveBeenCalled();
     app.view.unmount();
   });
 
-  it("drops a reload check that a later document or closing the app overtook", () => {
+  it("drops a reload check that a later document or closing the app overtook", async () => {
     const app = frame();
-    for (let load = 0; load < 3; load++) app.start();
+    for (let load = 0; load < 3; load++) { app.start(); await app.post({ type: "matrix:app-ready" }); }
     const [first, second] = app.reloaded.mock.calls.map(([, signal]) => signal);
     expect([first.aborted, second.aborted]).toEqual([true, false]);
     app.view.unmount();
