@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useProjectBoard } from "../../packages/ui/src/project-board/use-project-board";
+import { MAX_QUEUED_MOVE_TASKS, useProjectBoard } from "../../packages/ui/src/project-board/use-project-board";
 import type { ProjectTask } from "../../packages/ui/src/project-board/types";
 import { boardTask, deferred, fakeBoardClient } from "./project-board-fake-client";
 
@@ -85,4 +85,15 @@ describe("useProjectBoard list refreshes", () => {
     await act(async () => { slowList.resolve([stale]); await slowList.promise; });
     expect(task("t1")).toMatchObject({ status: "done", revision: 2 });
   });
+});
+
+it("caps the tasks with moves in flight and refuses a new one past the cap", async () => {
+  const ids = Array.from({ length: MAX_QUEUED_MOVE_TASKS + 1 }, (_, index) => `t${index + 1}`);
+  const { client, hook } = await loadedBoard(() => ids.map((id) => boardTask(id)));
+  client.moveTask.mockReturnValue(deferred<ProjectTask>().promise);
+  for (const id of ids.slice(0, -1)) act(() => { void hook.result.current.moveTask(id, "done", 0); });
+  let refused: unknown;
+  await act(async () => { refused = await hook.result.current.moveTask(ids.at(-1)!, "done", 0); });
+  expect(refused).toBe("failed");
+  expect(client.moveTask).toHaveBeenCalledTimes(MAX_QUEUED_MOVE_TASKS);
 });
