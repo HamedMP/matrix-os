@@ -1,0 +1,72 @@
+/* Matrix injects --matrix-* tokens. The fallbacks are the palette in DESIGN.md. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--matrix-bg, #fffefc);
+  --fg: var(--matrix-fg, #242323);
+  --surface: var(--matrix-card, #faf9f7);
+  --muted-fg: var(--matrix-muted-fg, #635f5f);
+  --border: var(--matrix-border, #e1e0e0);
+  --primary: var(--matrix-primary, #171717);
+  --primary-fg: var(--matrix-primary-fg, #fafafa);
+  --danger: var(--matrix-destructive, #ba5236);
+  --ring: var(--matrix-ring, #171717);
+  font: 400 14px/20px var(--matrix-font-sans, "Geist", system-ui, sans-serif);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--matrix-bg, #0d0c0c);
+    --fg: var(--matrix-fg, #f3f2f2);
+    --surface: var(--matrix-card, #242323);
+    --muted-fg: var(--matrix-muted-fg, #a8a4a4);
+    --border: var(--matrix-border, #413e3e);
+    --primary: var(--matrix-primary, #fafafa);
+    --primary-fg: var(--matrix-primary-fg, #171717);
+    --danger: var(--matrix-destructive, #da9481);
+    --ring: var(--matrix-ring, #fafafa);
+  }
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1 { font-size: 18px; line-height: 25px; font-weight: 600; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100dvh; }
+.list { display: flex; flex-direction: column; gap: 16px; padding: 16px 12px; overflow-y: auto; border-right: 1px solid var(--border); }
+.list h1 { padding: 0 8px; }
+.list h2 { padding: 0 8px 4px; font-size: 12px; line-height: 17px; font-weight: 500; color: var(--muted-fg); overflow-wrap: anywhere; }
+.list-note { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.note { padding: 0 8px; color: var(--muted-fg); }
+.row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; border: 0; border-radius: 10px; background: none; text-align: left; }
+.row:hover, .row[aria-current="true"] { background: var(--surface); }
+.row[aria-current="true"] { font-weight: 500; }
+.name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.state { font-size: 12px; color: var(--muted-fg); }
+
+.button { min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: transparent; font-weight: 500; white-space: nowrap; }
+.button.primary { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pane.idle { align-items: center; justify-content: center; padding: 24px; color: var(--muted-fg); text-align: center; }
+.pane-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+.pane-head h2 { flex: 1; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.hint { font-size: 12px; color: var(--muted-fg); }
+.status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 4px 12px 8px; color: var(--muted-fg); border-bottom: 1px solid var(--border); }
+.status[data-problem] { color: var(--danger); }
+/* The grid can be larger than this pane while another window holds the size. */
+.screen { flex: 1; min-height: 0; overflow: auto; background: var(--bg); color: var(--fg); font-family: var(--matrix-font-mono, "Geist Mono", ui-monospace, monospace); }
+/* Here, not on the parent: the fit addon subtracts only this padding. */
+.screen .xterm { padding: 8px 12px; }
+.screen .xterm-viewport { background-color: transparent; }
+
+.blocked { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100dvh; padding: 24px; text-align: center; }
+.blocked p { max-width: 44ch; }
+
+@media (max-width: 640px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .list { border-right: 0; }
+  .app[data-open="true"] .list, .app[data-open="false"] .pane, .hint { display: none; }
+}
