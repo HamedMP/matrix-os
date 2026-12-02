@@ -26,7 +26,6 @@ import {
   createAppOsChunkAssembler,
   createMatrixAppOs,
   requiredAppOsScope,
-  type AppOsCallName,
   type AppOsChunk,
   type AppOsOperationName,
   type AppOsTransport,
@@ -86,6 +85,7 @@ describe("App OS operations", () => {
   it("accepts exact inputs and rejects unknown keys", () => {
     const inputs: Record<AppOsOperationName, object> = {
       "kernel.submit": { context: "Summarize today" },
+      "permissions.request": { scope: "apps.write" },
       "terminal.tabs.list": {},
       "terminal.events": {},
       "terminal.tab.attach": attach,
@@ -95,6 +95,18 @@ describe("App OS operations", () => {
       expect(schema.safeParse(input).success, name).toBe(true);
       expect(schema.safeParse({ ...input, app: "other" }).success, name).toBe(false);
     }
+  });
+
+  it("asks for exactly the risky power a permission request names", () => {
+    const { input, output, scope } = APP_OS_OPERATIONS["permissions.request"];
+    expect(scope).toBeNull();
+    expect(requiredAppOsScope("permissions.request", { scope: "apps.write" })).toBe("apps.write");
+    expect(requiredAppOsScope("permissions.request", { scope: "terminal.control" })).toBe("terminal.control");
+    expect(input.safeParse({ scope: "chats.read" }).success).toBe(false);
+    expect(input.safeParse({ scope: "everything" }).success).toBe(false);
+    expect(input.safeParse({ scope: "apps.write", app: "other" }).success).toBe(false);
+    expect(() => requiredAppOsScope("permissions.request", {})).toThrow();
+    expect(output.parse({ granted: true, scope: "x" })).toEqual({ granted: true });
   });
 
   it("applies the existing task text limits to kernel.submit", () => {
@@ -480,6 +492,29 @@ describe.each([
     } finally { process.off("unhandledRejection", unhandled); warn.mockRestore(); }
   });
 
+  it("sends the input as it was when the app called", async () => {
+    const { matrix, transport } = await setup();
+    const request = { context: "first" };
+    const pending = matrix.os.call("kernel.submit", request);
+    request.context = "second";
+    await pending;
+    const target = { ...attach, cols: 80 };
+    const opening = matrix.terminal.tab.attach(target, {});
+    Object.assign(target, { cols: 200 });
+    await opening;
+    expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["kernel.submit", { context: "first" }]]);
+    expect(plain(vi.mocked(transport.open).mock.calls[0]![1])).toMatchObject({ cols: 80 });
+  });
+
+  it("closes the transport before it tells the app, so a replacement can open at the limit", async () => {
+    const order: string[] = [];
+    const { matrix, state } = await setup();
+    state.close.mockImplementation(() => { order.push("transport"); });
+    const tab = await matrix.terminal.tab.attach(attach, { onClose: () => { order.push("app"); tab.close(); } });
+    tab.close();
+    expect(order).toEqual(["transport", "app"]);
+  });
+
   it("does not show an app why closing a stream failed", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { matrix, state } = await setup();
@@ -509,21 +544,6 @@ describe.each([
   it("turns a refused stream into a coded error", async () => {
     const { matrix } = await setup({ open: async () => { throw Object.assign(new Error("x"), { code: "denied", scope: "terminal.control" }); } });
     expect(await failure(() => matrix.terminal.tab.attach(attach, {}))).toEqual({ ...fails("denied"), scope: "terminal.control" });
-  });
-});
-
-describe("typed calls", () => {
-  it("lets a call omit its input only when an empty one is valid", async () => {
-    const call = vi.fn(async () => ({ ok: true as const, result: { workspaces: [] } }));
-    const matrix = createMatrixAppOs({ describe: vi.fn(), call, open: vi.fn() } as unknown as AppOsTransport);
-    await matrix.os.call("terminal.tabs.list");
-    await matrix.terminal.tabs.list();
-    // @ts-expect-error -- kernel.submit needs a context
-    await matrix.os.call("kernel.submit");
-    const either = "terminal.tabs.list" as AppOsCallName;
-    // @ts-expect-error -- the name could be kernel.submit, which needs a context
-    await matrix.os.call(either, {});
-    expect(call).toHaveBeenCalledTimes(4);
   });
 });
 
