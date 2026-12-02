@@ -379,7 +379,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (pending.size >= 32) { port.postMessage({ ok: false, error: "App request unavailable" }); port.close(); return; }
         const controller = new AbortController();
         pending.set(port, controller);
-        void handleBridgeFetch(appName, data.payload, port, controller.signal, appOs.installationOf(data.documentKey, appName)).finally(() => pending.delete(port));
+        void handleBridgeFetch(appName, data.payload, port, controller.signal, appOs.installationOf(data.documentKey)).finally(() => pending.delete(port));
         return;
       }
       if (
