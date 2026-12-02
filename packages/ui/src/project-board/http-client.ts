@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import {
   AttachableSessionsResponseSchema, BoardMembersResponseSchema, BoardSettingsResponseSchema, CommentResponseSchema,
   ListActivityResponseSchema, ListCommentsResponseSchema, ListTasksResponseSchema, ProjectTaskErrorSchema, StartTaskResponseSchema,
-  TASK_LIMITS, TaskGitResponseSchema, TaskIdSchema, TaskResponseSchema, TaskSessionRefSchema, projectBoardPath, projectTasksPath,
+  TASK_LIMITS, TaskGitResponseSchema, TaskIdSchema, TaskPullRequestResponseSchema, TaskResponseSchema, TaskSessionRefSchema, projectBoardPath, projectTasksPath,
   type ProjectTaskErrorCode,
 } from "@matrix-os/contracts/project-tasks";
 import {
@@ -25,6 +25,10 @@ export function isProjectBoardSlug(slug: string): boolean {
   return PROJECT_SLUG.test(slug);
 }
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Start work can create a worktree and a terminal tab before it answers. */
+const START_TIMEOUT_MS = 60_000;
+/** Failed starts remembered for retry; the oldest is forgotten past this. */
+const MAX_PENDING_STARTS = 100;
 /** 500 tasks with full descriptions stay under this; anything larger is refused. */
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const LIST_PAGE_SIZE = TASK_LIMITS.listMax;
@@ -90,6 +94,13 @@ interface RequestOptions<T> {
   query?: Record<string, string | undefined>;
   body?: unknown;
   schema: z.ZodType<T>;
+  timeoutMs?: number;
+}
+
+/** `req_<id>`, as the contract's `clientRequestId` requires. */
+function newRequestId(): string {
+  const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `req_${id.replace(/[^A-Za-z0-9_-]/g, "")}`;
 }
 
 /**
@@ -107,7 +118,11 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
   const tasks = projectTasksPath(slug);
   const board = projectBoardPath(slug);
 
-  async function request<T>(path: string, { method = "GET", query, body, schema }: RequestOptions<T>): Promise<T> {
+  // A start that failed (often a timeout after the gateway already made the tab) keeps its
+  // request id, so the user's retry of the same start resumes it instead of making another.
+  const pendingStarts = new Map<string, string>();
+
+  async function request<T>(path: string, { method = "GET", query, body, schema, timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions<T>): Promise<T> {
     const url = new URL(`${gateway}${path}`);
     for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, value);
     const headers: Record<string, string> = { accept: "application/json" };
@@ -116,7 +131,7 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     try {
       response = await fetcher(url.toString(), {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error: unknown) {
       console.warn("[project-board] request failed", method, errorName(error));
@@ -321,7 +336,15 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     },
 
     async startWork(taskId, input) {
-      return request(taskPath(tasks, taskId, "/start"), { method: "POST", body: input, schema: StartTaskResponseSchema });
+      const path = taskPath(tasks, taskId, "/start");
+      const key = JSON.stringify([taskId, input.kind, input.harness ?? null, input.worktree ?? null, input.message ?? null]);
+      const clientRequestId = pendingStarts.get(key) ?? newRequestId();
+      pendingStarts.delete(key);
+      if (pendingStarts.size >= MAX_PENDING_STARTS) pendingStarts.delete(pendingStarts.keys().next().value!);
+      pendingStarts.set(key, clientRequestId);
+      const started = await request(path, { method: "POST", body: { ...input, clientRequestId }, schema: StartTaskResponseSchema, timeoutMs: START_TIMEOUT_MS });
+      if (pendingStarts.get(key) === clientRequestId) pendingStarts.delete(key);
+      return started;
     },
 
     async listAttachableSessions() {
@@ -346,7 +369,10 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     },
 
     async createPullRequest(taskId) {
-      return (await request(taskPath(tasks, taskId, "/pull-request"), { method: "POST", body: {}, schema: TaskResponseSchema })).task;
+      const { task, git } = await request(taskPath(tasks, taskId, "/pull-request"), { method: "POST", body: {}, schema: TaskPullRequestResponseSchema });
+      // A rejected push or an unavailable `gh` still answers 200, with no pull request: that is a failure to the person.
+      if (!git.pullRequest) throw new ProjectBoardRequestError();
+      return task;
     },
 
     async listMembers() {
