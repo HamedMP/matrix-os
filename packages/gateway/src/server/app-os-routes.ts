@@ -19,8 +19,11 @@ export interface AppOsDeps extends AppOsDispatchDeps {
 }
 
 export interface AppOsHandle {
-  /** Fresh trust, declaration and approval check, for opening a stream and while it stays open. */
-  authorize(app: string, operation: string, input: unknown): Promise<AppOsAuthorization | AppOsFailure>;
+  /**
+   * Fresh trust, installation, declaration and approval check, for opening a
+   * stream and while it stays open. See `authorizeAppOs`.
+   */
+  authorize(app: string, operation: string, input: unknown, installation: string): Promise<AppOsAuthorization | AppOsFailure>;
   grants: AppOsGrantStore;
   resolveOwner: AppOsOwnerResolver;
   /** For the app file route: whether the app may change files under `apps/`. */
@@ -37,8 +40,8 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
   const resolveOwner = createAppOsOwnerResolver(deps.env);
   const admission = createAppOsAdmission();
   let closed = false;
-  const authorize: AppOsHandle["authorize"] = async (appName, operation, input) =>
-    closed ? appOsFailure("unavailable") : authorizeAppOs(checks, appName, operation, input);
+  const authorize: AppOsHandle["authorize"] = async (appName, operation, input, installation) =>
+    closed ? appOsFailure("unavailable") : authorizeAppOs(checks, appName, operation, input, installation);
 
   app.route(APP_OS_CALL_PATH, createAppOsCallRoutes({
     deps: checks, authorize, resolveOwner, admission,
