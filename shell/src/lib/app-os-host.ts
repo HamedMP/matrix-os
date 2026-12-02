@@ -89,7 +89,7 @@ export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding
   }
 
   /** Null when the owner allowed it, so the caller may try once more. Any other error is the answer. */
-  async function refusal(error: AppOsErrorBody): Promise<AppOsFailure | null> {
+  async function refusal(error: AppOsErrorBody, since: number): Promise<AppOsFailure | null> {
     const { scope } = error;
     if (error.code !== "approval_required" || !scope || !installation) return { ok: false, error };
     if (error.installation !== installation) return appOsFailure("conflict");
@@ -97,7 +97,7 @@ export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding
       name ??= appName();
       const shown = appOsDisplayName(await name, app);
       if (disposal.signal.aborted) return appOsFailure("unavailable");
-      const outcome = await approvals.request({ viewerId, documentId, app, name: shown, scope, installation });
+      const outcome = await approvals.request({ viewerId, documentId, app, name: shown, scope, installation, since });
       if (disposal.signal.aborted) return appOsFailure("unavailable");
       return outcome === "granted" ? null : appOsFailure("denied", scope);
     } catch (error: unknown) {
@@ -115,15 +115,17 @@ export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding
       return { version, operations };
     },
     async call(operation, input) {
+      const since = approvals.mark();
       const reply = await send(operation, input);
-      return reply.ok ? reply : await refusal(reply.error) ?? send(operation, input);
+      return reply.ok ? reply : await refusal(reply.error, since) ?? send(operation, input);
     },
     async open(operation, input, handlers) {
       if (!installation) throw new AppOsError(unbound);
+      const since = approvals.mark();
       try { return await socket.open(operation, input, handlers); }
       catch (error: unknown) {
         if (!(error instanceof AppOsOpenError)) throw error;
-        const refused = await refusal(error.body);
+        const refused = await refusal(error.body, since);
         if (refused) throw new AppOsOpenError(refused.error);
         return socket.open(operation, input, handlers);
       }

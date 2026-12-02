@@ -25,12 +25,28 @@ export function boundedAppOsInput(value: unknown, maxBytes: number): unknown {
   return JSON.parse(text) as unknown;
 }
 
+/**
+ * The event as it came, with the values its schema fixes, such as error text.
+ * A field this host does not know stays, so a newer gateway can add one.
+ */
+function withCheckedFields(value: unknown, checked: unknown): unknown {
+  if (Array.isArray(value) && Array.isArray(checked)) return value.map((item, index) => withCheckedFields(item, checked[index]));
+  if (typeof value !== "object" || value === null || typeof checked !== "object" || checked === null) return checked;
+  const known = new Map(Object.entries(checked));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, known.has(key) ? withCheckedFields(item, known.get(key)) : item]));
+}
+
+/** Sent frames closer together than this are counted as one. */
+const SEND_GROUP_BYTES = 16 * 1024;
+
 interface Stream {
   id: string;
   handlers: Handlers;
   event: z.ZodType;
   assembler: ReturnType<typeof createAppOsChunkAssembler>;
   timer: ReturnType<typeof setTimeout>;
+  /** Its sent frames the connection may not have taken yet, each with where it ends in `sentBytes`. */
+  unsent: { end: number; bytes: number }[];
   /** Present until the gateway answers the open. */
   opening: { resolve(stream: AppOsHostStream): void; reject(error: AppOsError): void } | null;
 }
@@ -53,12 +69,21 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
   let disconnect: (() => void) | null = null;
   let disposed = false;
   let nextId = 0;
+  /** Everything ever given to a connection. `bufferedAmount` says how much of its end is still waiting. */
+  let sentBytes = 0;
 
   function transmit(socket: WebSocket, frame: AppOsClientFrame): void {
     const parsed = AppOsClientFrameSchema.safeParse(frame);
     if (!parsed.success) throw new AppOsError("invalid_request");
     if (socket.readyState !== WebSocket.OPEN) throw new AppOsError("unavailable");
-    socket.send(JSON.stringify(parsed.data));
+    const text = JSON.stringify(parsed.data);
+    socket.send(text);
+    sentBytes += appOsUtf8Bytes(text);
+  }
+  function waitingBytes(socket: WebSocket, stream: Stream): number {
+    const taken = sentBytes - socket.bufferedAmount;
+    while (stream.unsent[0] && stream.unsent[0].end <= taken) stream.unsent.shift();
+    return stream.unsent.reduce((total, { bytes }) => total + bytes, 0);
   }
   function tellClosed(socket: WebSocket, id: string): void {
     if (socket.readyState === WebSocket.OPEN) transmit(socket, { type: "close", id });
@@ -82,7 +107,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
   function deliver(socket: WebSocket, stream: Stream, value: unknown): void {
     const event = stream.event.safeParse(value);
     if (stream.opening || !event.success) fail(socket, stream);
-    else stream.handlers.onEvent(event.data);
+    else stream.handlers.onEvent(withCheckedFields(value, event.data));
   }
 
   /** The frame's type, or null when a bad frame cannot be tied to one stream, so the whole socket is unusable. */
@@ -135,12 +160,17 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
     return {
       send(frame) {
         if (!streams.has(stream.id)) throw new AppOsError("unavailable");
-        if (socket.bufferedAmount > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+        if (waitingBytes(socket, stream) > MAX_APP_OS_STREAM_BUFFER_BYTES) {
           tellClosed(socket, stream.id);
           finish(stream, "overflow");
           return;
         }
+        const before = sentBytes;
         transmit(socket, { type: "data", id: stream.id, frame: boundedAppOsInput(frame, MAX_APP_OS_SEND_BYTES) });
+        const bytes = sentBytes - before;
+        const last = stream.unsent.at(-1);
+        if (last && last.bytes + bytes <= SEND_GROUP_BYTES) { last.bytes += bytes; last.end = sentBytes; }
+        else stream.unsent.push({ end: sentBytes, bytes });
       },
       close() {
         if (!streams.has(stream.id)) return;
@@ -207,7 +237,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
       const id = `s${++nextId}`;
       return new Promise((resolve, reject) => {
         const stream: Stream = {
-          id, handlers, event: definition.event, assembler: createAppOsChunkAssembler(id), opening: { resolve, reject },
+          id, handlers, event: definition.event, assembler: createAppOsChunkAssembler(id), unsent: [], opening: { resolve, reject },
           timer: setTimeout(() => {
             if (live) tellClosed(live, id);
             finish(stream, "unavailable");
