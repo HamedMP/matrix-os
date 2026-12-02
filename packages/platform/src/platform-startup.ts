@@ -1352,6 +1352,7 @@ async function startPlatformServerWithCleanup(
       fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
     },
     backgroundWorkersEnabled,
+    featureFlags: serverFlags,
     resolveHandle: async (clerkUserId) =>
       (await selectProvisionIdentityForClerkUser(db, clerkUserId, process.env))?.handle ?? null,
     log: logPlatformRouteError,
