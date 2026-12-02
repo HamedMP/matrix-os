@@ -3,12 +3,13 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { MessagePort as NodePort } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsChunk, type MatrixAppOs } from "@matrix-os/contracts/app-os";
+import { APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, MATRIX_APP_OS_SOURCE, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, createMatrixAppOs, type AppOsChunk, type MatrixAppOs } from "@matrix-os/contracts/app-os";
 import { NativeAppBridge } from "../../desktop/src/main/embeds/native-app-bridge";
 import { createNativeAppOpenResolver } from "../../desktop/src/main/embeds/native-app-open";
 import { createNativeAppFilesRequester } from "../../desktop/src/main/embeds/native-app-files";
 import { createNativeAppOs, createNativeAppPermissionDialog, type NativeAppOsLoad } from "../../desktop/src/main/embeds/native-app-os";
-import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge } from "../../desktop/src/shared/native-app-os";
+import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge, createNativeAppOsTransport, type NativeAppOsMessage, type NativeAppOsRequest } from "../../desktop/src/shared/native-app-os";
+import { buildBridgeScript } from "../../shell/src/lib/os-bridge";
 import { NativeAppGatewayRequestSchema, isAllowedNativeAppGatewayRequest } from "../../desktop/src/shared/native-app-gateway";
 import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
@@ -345,6 +346,85 @@ describe("MatrixOS.os on Electron Desktop", () => {
 });
 
 // Only the installation read before the view was made counts, so a replaced app cannot use its successor's approvals.
+// An app written for one surface finds the same API on every other one.
+describe("the App OS API of every surface", () => {
+  /** Each member that can be called, by its path. */
+  const members = (value: unknown, path = ""): string[] => typeof value === "function" ? [path]
+    : Object.entries(value as object).flatMap(([name, member]) => members(member, path ? `${path}.${name}` : name)).sort();
+  const pick = ({ os, terminal }: MatrixAppOs) => members({ os, terminal });
+  const unused = () => { throw new Error("not used"); };
+  const typed = pick(createMatrixAppOs({ describe: unused, call: unused, open: unused }));
+
+  it("has what MatrixAppOs declares in Electron, on the web and in the page source Native Mobile embeds", async () => {
+    const run = (script: string) => {
+      const window = { parent: { postMessage: () => undefined }, addEventListener: () => undefined, MatrixOS: undefined as unknown as MatrixAppOs };
+      runInNewContext(script, { window, MessageChannel, setTimeout, clearTimeout, console, document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild: () => undefined } } });
+      return window.MatrixOS;
+    };
+    const declared: (keyof MatrixAppOs["os"])[] = ["describe", "call", "subscribe", "dynamic"];
+    expect(new Set(typed.filter((path) => path.startsWith("os.")).map((path) => path.split(".")[1]))).toEqual(new Set(declared));
+    expect(pick(await app.view().load())).toEqual(typed);
+    expect(pick(run(buildBridgeScript("term")))).toEqual(typed);
+    expect(pick(run(`${MATRIX_APP_OS_SOURCE}; window.MatrixOS = createMatrixAppOs({});`))).toEqual(typed);
+  });
+
+  it("takes operations this build does not type in Electron, with their input unchanged", async () => {
+    app.gateway.onCall = (operation, input) => operation === "notes.list" ? { ok: true, result: { input, added: 1 } } : undefined;
+    const { os } = await app.view().load();
+    expect(await os.dynamic.call("notes.list", { limit: 1 })).toEqual({ input: { limit: 1 }, added: 1 });
+    expect(await fieldsOf(os.dynamic.call("kernel.submit", {}))).toMatchObject({ code: "invalid_request" });
+    const tab = recorder();
+    const stream = await os.dynamic.subscribe("terminal.events", {}, tab);
+    const event = { type: "missed", seq: 1, added: [{ by: "a newer gateway" }] };
+    app.gateway.sockets[0]!.push({ type: "event", id: app.gateway.sockets[0]!.open[0]!, event });
+    await settle();
+    expect(tab.events).toEqual([event]);
+    stream.close();
+    expect(tab.closed).toEqual(["closed"]);
+  });
+});
+
+// The preload stops an app that asks without end, before anything leaves its process.
+describe("outstanding requests", () => {
+  const opening = { onEvent: () => undefined, onClose: () => undefined };
+  const settled = (work: Promise<unknown>) => work.then((value) => value, (error: { code?: string }) => error.code);
+  function transport() {
+    const posted: NativeAppOsRequest[] = [];
+    const state = { fails: false, cannotConnect: false };
+    const port = { onmessage: null as null | ((event: { data: NativeAppOsMessage }) => void), addEventListener: () => undefined,
+      postMessage: (message: NativeAppOsRequest) => { if (state.fails) throw new DOMException("no", "DataCloneError"); posted.push(message); } };
+    const client = createNativeAppOsTransport(() => { if (state.cannotConnect) throw new Error("gone"); return port as unknown as MessagePort; });
+    return { client, posted, state, answer: (data: NativeAppOsMessage) => port.onmessage!({ data }) };
+  }
+
+  it("posts 32 at a time, calls and opens together, and the next one after an answer", async () => {
+    const { client, posted, answer } = transport();
+    for (let index = 0; index < 16; index++) { void client.call("a.b", {}); void settled(client.open("a.b", {}, opening)); }
+    expect(await client.call("a.b", {})).toEqual(appOsFailure("busy"));
+    expect(await settled(client.open("a.b", {}, opening))).toBe("busy");
+    expect(await settled(client.describe())).toBe("busy");
+    expect(posted).toHaveLength(32);
+    answer({ id: 1, type: "reply", reply: { ok: true, result: 1 } });
+    answer({ id: 2, type: "opened" });
+    answer({ id: 2, type: "closed", reason: "ended" });
+    answer({ id: 4, type: "error", error: appOsFailure("denied").error });
+    for (let index = 0; index < 4; index++) void client.call("a.b", {});
+    expect(posted.filter(({ kind }) => kind !== "ack")).toHaveLength(35);
+  });
+
+  it.each(["fails", "cannotConnect"] as const)("gives the place back when posting %s", async (fault) => {
+    const { client, posted, state } = transport();
+    state[fault] = true;
+    for (let index = 0; index < 40; index++) {
+      expect(await client.call("a.b", {})).toEqual(appOsFailure("unavailable"));
+      expect(await settled(client.open("a.b", {}, opening))).toBe("unavailable");
+    }
+    state[fault] = false;
+    for (let index = 0; index < 33; index++) void client.call("a.b", {});
+    expect(posted).toHaveLength(32);
+  });
+});
+
 describe("installation", () => {
   const code = (work: Promise<unknown>) => work.then(() => "ok", (error: { code?: string }) => error.code);
   const powers = ["apps.write", "agents.run", "terminal.control"] as const;

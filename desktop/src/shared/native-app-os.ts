@@ -10,6 +10,8 @@ import { z } from "zod/v4";
  * started on it can outlive it or reach the next one.
  */
 export const NATIVE_APP_OS_CHANNEL = "native-app:os";
+/** Calls and streams one document may have waiting for an answer, counting those that wait for the owner. Both ends apply it. */
+export const NATIVE_APP_OS_MAX_PENDING = 32;
 
 const Id = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const Operation = z.string().max(128);
@@ -37,6 +39,7 @@ export function createNativeAppOsTransport(connect: () => MessagePort): AppOsTra
   const waiting = new Map<number, (message: NativeAppOsMessage | null) => void>();
   let port: MessagePort | null = null;
   let nextId = 0;
+  let pending = 0;
 
   function connected(): MessagePort {
     if (port) return port;
@@ -49,14 +52,29 @@ export function createNativeAppOsTransport(connect: () => MessagePort): AppOsTra
     });
     return opened;
   }
+  /** Takes one of the places and returns how to give it back, which counts once. */
+  function takePlace(): (() => void) | null {
+    if (pending >= NATIVE_APP_OS_MAX_PENDING) return null;
+    pending++;
+    let taken = true;
+    return () => { if (taken) pending--; taken = false; };
+  }
   function request(message: { kind: "describe" } | { kind: "call"; operation: string; input: unknown }): Promise<AppOsCallReply> {
+    const leave = takePlace();
+    if (!leave) return Promise.resolve(appOsFailure("busy"));
     return new Promise((resolve) => {
       const id = ++nextId;
-      waiting.set(id, (answer) => {
+      const receive = (answer: NativeAppOsMessage | null) => {
         waiting.delete(id);
+        leave();
         resolve(answer?.type === "reply" ? answer.reply as AppOsCallReply : appOsFailure("unavailable"));
-      });
-      connected().postMessage({ id, ...message } satisfies NativeAppOsRequest);
+      };
+      waiting.set(id, receive);
+      try { connected().postMessage({ id, ...message } satisfies NativeAppOsRequest); }
+      catch (error: unknown) {
+        console.warn("[app-os] request not sent", error instanceof Error ? error.name : "UnknownError");
+        receive(null);
+      }
     });
   }
 
@@ -68,11 +86,14 @@ export function createNativeAppOsTransport(connect: () => MessagePort): AppOsTra
     },
     call: (operation, input) => request({ kind: "call", operation, input }),
     open: (operation, input, handlers) => new Promise((resolve, reject) => {
+      const leave = takePlace();
+      if (!leave) { reject(new AppOsError("busy")); return; }
       const id = ++nextId;
-      const to = connected();
-      const post = (message: NativeAppOsRequest) => to.postMessage(message);
+      let to: MessagePort | null = null;
+      const post = (message: NativeAppOsRequest) => to?.postMessage(message);
       let open = false;
-      waiting.set(id, (message) => {
+      const receive = (message: NativeAppOsMessage | null) => {
+        if (message?.type !== "event") leave();
         if (message?.type === "event") {
           handlers.onEvent(JSON.parse(message.text));
           post({ id, kind: "ack" });
@@ -87,8 +108,15 @@ export function createNativeAppOsTransport(connect: () => MessagePort): AppOsTra
           if (open) handlers.onClose(message?.type === "closed" ? message.reason : "closed");
           else reject(message?.type === "error" ? new AppOsError(message.error.code, message.error.scope) : new AppOsError("unavailable"));
         }
-      });
-      post({ id, kind: "open", operation, input });
+      };
+      waiting.set(id, receive);
+      try {
+        to = connected();
+        post({ id, kind: "open", operation, input });
+      } catch (error: unknown) {
+        console.warn("[app-os] request not sent", error instanceof Error ? error.name : "UnknownError");
+        receive(null);
+      }
     }),
   };
 }
@@ -192,7 +220,7 @@ export function defineNativeAppOsPage(): void {
     });
   };
   const api: Record<string, unknown> = {
-    os: Object.freeze({ describe: async () => settle(await native.describe()), call, subscribe }),
+    os: Object.freeze({ describe: async () => settle(await native.describe()), call, subscribe, dynamic: Object.freeze({ call, subscribe }) }),
   };
   for (const { name, kind } of native.helpers) {
     const path = name.split(".");
