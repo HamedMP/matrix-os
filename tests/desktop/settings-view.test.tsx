@@ -119,6 +119,10 @@ describe("SettingsView", () => {
     expect(second.get).toHaveBeenCalledWith("/api/app-grants");
     expect(second.delete).toHaveBeenCalledWith("/api/app-grants/tools%2Fterm/terminal.control");
     expect(first.delete).not.toHaveBeenCalled();
+    // The main process saves what the owner allows, and tells this window.
+    const granted = vi.mocked(window.operator.on).mock.calls.filter(([channel]) => channel === "app:permission-granted").at(-1);
+    act(() => granted![1]({}));
+    expect(await screen.findByRole("button", { name: "Revoke Control your terminals for Work Terminal" })).not.toBeNull();
   });
 
   it("keeps the selected navigation highlight in sync with the visible section", () => {

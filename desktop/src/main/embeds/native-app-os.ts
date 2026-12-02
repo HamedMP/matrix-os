@@ -19,6 +19,8 @@ export interface NativeAppOsOptions extends NativeAppRequesterOptions {
   /** The installed app's entry in the catalog. Its name is shown to the owner. */
   resolveApp(request: NativeAppOpenRequest): Promise<NativeAppOpenTarget>;
   ask(request: AppPermissionAsk): Promise<boolean>;
+  /** After each approval is saved, so an open permissions list can load again. */
+  onGranted?(): void;
   createSocket?(url: string, headers: Record<string, string>): AppOsWebSocket;
 }
 /** The registration of one loaded document. Its controller aborts on navigation, destruction and every auth or computer change. */
@@ -77,6 +79,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
     request: (method, path, body) => requestNativeAppJson(options, path,
       { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, MAX_GRANT_REPLY_BYTES, undefined, GRANT_TIMEOUT_MS),
   });
+  if (options.onGranted) grants.onGranted(options.onGranted);
   const approvals = createApprovalQueue({ ask: options.ask, grant: (request) => grants.grant(request), timeoutMs: APP_OS_PROMPT_TIMEOUT_MS });
   /** How to end the connected page of a registration. */
   const connections = new WeakMap<AbortController, () => void>();

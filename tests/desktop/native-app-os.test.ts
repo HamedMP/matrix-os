@@ -60,6 +60,7 @@ function desktop() {
   const state = { generation: 1, origin: ORIGIN, token: TOKEN as string | null };
   const dialogs: Dialog[] = [];
   const tasks: [string, string][] = [];
+  const onGranted = vi.fn();
   const window = { isDestroyed: () => false } as Electron.BaseWindow;
   const requester = { getGatewayOrigin: () => state.origin, getToken: () => state.token, fetchFn: gateway.fetch as typeof fetch };
   const resolveApp = createNativeAppOpenResolver(requester);
@@ -70,7 +71,7 @@ function desktop() {
     aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(), filesRequest: createNativeAppFilesRequester(requester),
     getSenderLifecycle: (id) => contents.get(id) as never,
     appOs: createNativeAppOs({
-      ...requester, resolveApp,
+      ...requester, resolveApp, onGranted,
       createSocket: (url, headers) => new gateway.WebSocket(url, { headers }) as never,
       ask: createNativeAppPermissionDialog({
         getWindow: () => window,
@@ -111,7 +112,7 @@ function desktop() {
       },
     };
   }
-  return { gateway, state, dialogs, tasks, bridge, handlers, view };
+  return { gateway, state, dialogs, tasks, onGranted, bridge, handlers, view };
 }
 
 /** What a page sees of the error a promise fails with. */
@@ -527,8 +528,10 @@ describe("owner approval", () => {
         "You can revoke this later in Settings, under App permissions.",
       ].join("\n\n"),
     });
+    expect(app.onGranted).not.toHaveBeenCalled();
     app.dialogs[0]!.answer(1);
     expect(await call).toEqual({ granted: true });
+    expect(app.onGranted).toHaveBeenCalledTimes(1);
   });
 
   it.each<[string, string, unknown[]]>([

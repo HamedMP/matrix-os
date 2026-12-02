@@ -579,6 +579,8 @@ export const EVENT_CHANNELS = {
   ...SHORTCUT_EVENTS,
   ...INSTALLED_APPS_EVENTS,
   "app:generate": AppGenerateEventSchema,
+  /** An approval of an embedded app was saved. */
+  "app:permission-granted": Empty,
   "app:open": NativeAppOpenEventSchema,
   "app:open-chat": NativeAppOpenChatEventSchema,
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
