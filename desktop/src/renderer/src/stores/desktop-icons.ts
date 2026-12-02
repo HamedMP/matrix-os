@@ -10,11 +10,10 @@ import {
 import {
   createDefaultOsViewDocument,
   findOpenOsViewDesktopSlot,
-  fitOsViewDesktopIconsToViewport,
   normalizeOsViewDesktopAppPath,
   OsViewStateResponseSchema,
   restoreTidiedOsViewDesktopIcons,
-  tidyOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -68,6 +67,11 @@ export function defaultDesktopIcons(paths: readonly string[]): DesktopIconPlacem
   return icons;
 }
 
+export interface TidiedDesktopIcons {
+  previous: DesktopIconPlacement[];
+  tidied: DesktopIconPlacement[];
+}
+
 interface DesktopIconsState {
   icons: DesktopIconPlacement[];
   loaded: boolean;
@@ -77,8 +81,8 @@ interface DesktopIconsState {
   move(path: string, x: number, y: number, api: ApiClient): Promise<void>;
   remove(path: string, api: ApiClient): Promise<void>;
   add(path: string, api: ApiClient, bounds?: OsViewDesktopBounds): Promise<OsViewDesktopAddResult>;
-  /** Lines up every icon in one saved change. Returns where they were, or null when it was not saved. */
-  tidy(api: ApiClient, bounds: OsViewDesktopBounds): Promise<DesktopIconPlacement[] | null>;
+  /** Lines up the icons on screen in one saved change. Returns where they were and went, or null when it was not saved. */
+  tidy(api: ApiClient, bounds: OsViewDesktopBounds, shownPaths: ReadonlySet<string>): Promise<TidiedDesktopIcons | null>;
   /** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
   restore(previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[], api: ApiClient): Promise<boolean>;
 }
@@ -388,12 +392,12 @@ export const useDesktopIcons = create<DesktopIconsState>()((set, get) => ({
       : icon);
     await applyOptimisticMutation(api, current, next, set);
   },
-  tidy: async (api, bounds) => {
+  tidy: async (api, bounds, shownPaths) => {
     const current = get().icons;
-    const previous = copyIcons(current);
-    // From where they are drawn now, which can differ from saved positions on a smaller screen.
-    const next = tidyOsViewDesktopIcons(fitOsViewDesktopIconsToViewport(current, bounds), bounds);
-    return await applyOptimisticMutation(api, current, next, set, true) ? previous : null;
+    const next = tidyShownOsViewDesktopIcons(current, shownPaths, bounds);
+    // Copied before the save, so a move made meanwhile is not taken for a tidied position.
+    const result = { previous: copyIcons(current), tidied: copyIcons(next) };
+    return await applyOptimisticMutation(api, current, next, set, true) ? result : null;
   },
   restore: async (previous, tidied, api) => {
     const current = get().icons;

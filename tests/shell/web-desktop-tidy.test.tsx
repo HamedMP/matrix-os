@@ -81,3 +81,24 @@ it("puts the icons back and says so when tidying cannot be saved", async () => {
   expect(useDesktopConfigStore.getState().desktopIcons).toEqual(messy);
   expect(screen.getByRole("alert").textContent).toContain("Could not tidy icons. Try again.");
 });
+
+it("draws an icon on its own slot again after a short drag, and saves nothing", async () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  drag("Chat", 12, 6);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const icon = screen.getByRole("button", { name: "Chat" });
+  expect([icon.style.left, icon.style.top]).toEqual(["20px", "58px"]);
+  expect(client.patch).not.toHaveBeenCalled();
+});
+
+it("ignores icons whose app is missing when dropping and tidying", async () => {
+  const gone = { path: "apps/gone/index.html", x: 20, y: 112 };
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, gone, { ...FILES, x: 9, y: 210 }]);
+  render(<Surface />);
+  drag("Chat", 2, 92);
+  const at = (path: string) => useDesktopConfigStore.getState().desktopIcons?.find((icon) => icon.path === path);
+  expect(at(CHAT.path)).toEqual({ ...CHAT, y: 112 });
+  await tidy();
+  expect([at(CHAT.path), at(FILES.path), at(gone.path)]).toEqual([CHAT, FILES, gone]);
+});

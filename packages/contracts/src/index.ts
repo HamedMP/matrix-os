@@ -1431,6 +1431,7 @@ export {
   restoreTidiedOsViewDesktopIcons,
   snapOsViewDesktopIcon,
   tidyOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,
   legacyDesktopImportFromConfig,
   normalizeOsViewMode,

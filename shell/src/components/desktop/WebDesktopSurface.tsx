@@ -174,6 +174,9 @@ function DesktopDestination({
             target.removeEventListener("pointerup", up);
             const dx = upEvent.clientX - startX;
             const dy = upEvent.clientY - startY;
+            // React writes the new position; a drop that changes nothing must not leave the dragged one.
+            target.style.left = `${placement.x}px`;
+            target.style.top = `${placement.y + 38}px`;
             if (Math.abs(dx) + Math.abs(dy) > 3) onMove(placement.path, Math.max(0, placement.x + dx), Math.max(0, placement.y + dy));
           };
           target.addEventListener("pointermove", move);
@@ -307,26 +310,31 @@ export function WebDesktopSurface({
     return () => window.removeEventListener("resize", updateViewport);
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
-  const placements = useMemo(
-    () => fitOsViewDesktopIconsToViewport(canonicalPlacements, viewport),
-    [canonicalPlacements, viewport],
-  );
-  const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport);
-  // A full desktop has no free slot: the icon stays where it was dropped.
-  const dropIcon = (path: string, x: number, y: number) => {
-    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
-    onMoveDesktopIcon?.(path, slot.x, slot.y);
-  };
   const placedApps = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
-    return placements.flatMap((placement) => {
+    const appFor = (placement: DesktopIconPlacement) => {
       const path = normalizeOsViewDesktopAppPath(resolvePath(placement.path));
       const app = desktopApps.find((candidate) => (
         normalizeOsViewDesktopAppPath(candidate.path) === path
       )) ?? apps.find((candidate) => normalizeOsViewDesktopAppPath(candidate.path) === path);
-      return app ? [{ app: { ...app, path }, placement }] : [];
+      return app ? { ...app, path } : null;
+    };
+    // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+    const known = canonicalPlacements.filter((placement) => appFor(placement) !== null);
+    return fitOsViewDesktopIconsToViewport(known, viewport).flatMap((placement) => {
+      const app = appFor(placement);
+      return app ? [{ app, placement }] : [];
     });
-  }, [apps, desktopApps, placements]);
+  }, [apps, canonicalPlacements, desktopApps, viewport]);
+  const placements = useMemo(() => placedApps.map(({ placement }) => placement), [placedApps]);
+  const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport, placements);
+  // A full desktop has no free slot: the icon stays where it was dropped.
+  const dropIcon = (path: string, x: number, y: number) => {
+    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    const now = placements.find((icon) => icon.path === path);
+    if (now && now.x === slot.x && now.y === slot.y) return;
+    onMoveDesktopIcon?.(path, slot.x, slot.y);
+  };
   const filesApp = apps.find((app) => app.path === "__file-browser__");
   const filesWindow = windows.find((windowRecord) => windowRecord.path === "__file-browser__");
   const otherRunningWindows = windows.filter((windowRecord) => windowRecord.path !== "__file-browser__");

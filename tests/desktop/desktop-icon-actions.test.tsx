@@ -38,9 +38,39 @@ it("saves a dropped icon once, on the nearest free slot", async () => {
 });
 
 it("puts a dropped icon back on its own slot after a short drag", async () => {
-  const { result } = await setup([CHAT, FILES]);
+  const { result, patch } = await setup([CHAT, FILES]);
   act(() => result.current.moveIcon("__chat__", 30, 24));
+  await new Promise((resolve) => setTimeout(resolve, 5));
   expect(useDesktopIcons.getState().icons).toEqual([CHAT, FILES]);
+  expect(patch).not.toHaveBeenCalled();
+});
+
+it("keeps a move made while tidying was still saving when Undo is chosen", async () => {
+  const messy = [{ ...CHAT, x: 33 }, { ...FILES, x: 9, y: 150 }];
+  let saved!: () => void;
+  const first = new Promise<{ ok: boolean }>((resolve) => { saved = () => resolve({ ok: true }); });
+  const { result } = await setup(messy, vi.fn().mockImplementationOnce(() => first).mockResolvedValue({ ok: true }));
+  let tidying!: Promise<void>;
+  act(() => { tidying = result.current.tidyIcons(); });
+  act(() => result.current.moveIcon("__chat__", 640, 300));
+  const moved = useDesktopIcons.getState().icons[0]!;
+  await act(async () => { saved(); await tidying; });
+  await act(async () => { sonner.toast.mock.calls[0]![1].action.onClick(); });
+  await waitFor(() => expect(useDesktopIcons.getState().icons).toEqual([moved, messy[1]]));
+});
+
+it("ignores icons whose app is missing when dropping and tidying", async () => {
+  const gone = { path: "apps/gone/index.html", x: 20, y: 112 };
+  const messy = [{ ...CHAT, x: 300, y: 300 }, gone, { ...FILES, x: 9, y: 210 }];
+  const api = { get: vi.fn(async () => ({ desktopIcons: messy })), patch: vi.fn(async () => ({ ok: true })) };
+  await useDesktopIcons.getState().load(api as never, messy);
+  const shown = messy.filter((icon) => icon !== gone);
+  const { result } = renderHook(() => useDesktopIconActions({ api: api as never, viewport: VIEWPORT, shown }));
+  act(() => result.current.moveIcon("__chat__", 24, 110));
+  expect(useDesktopIcons.getState().icons[0]).toEqual({ ...CHAT, x: 20, y: 112 });
+  await act(async () => { await result.current.tidyIcons(); });
+  const at = (path: string) => useDesktopIcons.getState().icons.find((icon) => icon.path === path);
+  expect([at(CHAT.path), at(FILES.path), at(gone.path)]).toEqual([CHAT, FILES, gone]);
 });
 
 it("offers Undo after tidying, and says so when it could not be saved", async () => {

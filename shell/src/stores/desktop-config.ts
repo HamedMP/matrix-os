@@ -8,10 +8,9 @@ import {
 import { DEFAULT_PINNED_APPS } from "@/lib/builtin-apps";
 import {
   findOpenOsViewDesktopSlot,
-  fitOsViewDesktopIconsToViewport,
   normalizeOsViewDesktopIcons,
   restoreTidiedOsViewDesktopIcons,
-  tidyOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -39,6 +38,11 @@ const MAX_PIN_REFERENCES = 512;
 const MAX_DESKTOP_COORDINATE = 16_384;
 const OS_VIEW_CONFLICT_RETRY_MS = 2_000;
 
+export interface TidiedDesktopIcons {
+  previous: DesktopIconPlacement[];
+  tidied: DesktopIconPlacement[];
+}
+
 interface DesktopConfigStore {
   dock: DockConfig;
   pinnedApps: string[];
@@ -51,8 +55,8 @@ interface DesktopConfigStore {
   setDesktopIcons: (icons: DesktopIconPlacement[] | undefined, expectedHydrationRevision?: number) => void;
   moveDesktopIcon: (path: string, x: number, y: number) => void;
   removeDesktopIcon: (path: string) => void;
-  /** Lines up every icon in one saved change. Returns where they were, or null when it was not saved. */
-  tidyDesktopIcons: (bounds: OsViewDesktopBounds) => Promise<DesktopIconPlacement[] | null>;
+  /** Lines up the icons on screen in one saved change. Returns where they were and went, or null when it was not saved. */
+  tidyDesktopIcons: (bounds: OsViewDesktopBounds, shownPaths: ReadonlySet<string>) => Promise<TidiedDesktopIcons | null>;
   /** Undoes a tidy for the icons still where it put them. */
   restoreDesktopIcons: (previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[]) => Promise<boolean>;
   addDesktopIcon: (path: string, bounds?: OsViewDesktopBounds) => Promise<OsViewDesktopAddResult>;
@@ -279,12 +283,12 @@ export const useDesktopConfigStore = create<DesktopConfigStore>((set, get) => ({
     } : icon);
     applyDesktopIconMutation(current, next, set);
   },
-  tidyDesktopIcons: async (bounds) => {
+  tidyDesktopIcons: async (bounds, shownPaths) => {
     const current = get().desktopIcons ?? [];
-    const previous = current.map((icon) => ({ ...icon }));
-    // From where they are drawn now, which can differ from saved positions on a smaller screen.
-    const next = tidyOsViewDesktopIcons(fitOsViewDesktopIconsToViewport(current, bounds), bounds);
-    return await applyDesktopIconMutation(current, next, set, true) ? previous : null;
+    const next = tidyShownOsViewDesktopIcons(current, shownPaths, bounds);
+    // Copied before the save, so a move made meanwhile is not taken for a tidied position.
+    const result = { previous: current.map((icon) => ({ ...icon })), tidied: next.map((icon) => ({ ...icon })) };
+    return await applyDesktopIconMutation(current, next, set, true) ? result : null;
   },
   restoreDesktopIcons: async (previous, tidied) => {
     const current = get().desktopIcons ?? [];

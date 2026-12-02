@@ -14,7 +14,7 @@ type Notice =
   | { kind: "failed"; message: string };
 
 /** Tidying the desktop's icons, and the notice that offers Undo or says it failed. */
-export function useWebDesktopTidy(bounds: OsViewDesktopBounds): { tidy(): Promise<void>; notice: ReactNode } {
+export function useWebDesktopTidy(bounds: OsViewDesktopBounds, shown: readonly DesktopIconPlacement[]): { tidy(): Promise<void>; notice: ReactNode } {
   const tidyDesktopIcons = useDesktopConfigStore((state) => state.tidyDesktopIcons);
   const restoreDesktopIcons = useDesktopConfigStore((state) => state.restoreDesktopIcons);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -26,11 +26,11 @@ export function useWebDesktopTidy(bounds: OsViewDesktopBounds): { tidy(): Promis
   }, [notice]);
 
   const tidy = useCallback(async () => {
-    const previous = await tidyDesktopIcons(bounds);
-    setNotice(previous
-      ? { kind: "tidied", previous, tidied: useDesktopConfigStore.getState().desktopIcons ?? [] }
+    const result = await tidyDesktopIcons(bounds, new Set(shown.map((icon) => icon.path)));
+    setNotice(result
+      ? { kind: "tidied", ...result }
       : { kind: "failed", message: "Could not tidy icons. Try again." });
-  }, [bounds, tidyDesktopIcons]);
+  }, [bounds, shown, tidyDesktopIcons]);
 
   const undo = async (from: Extract<Notice, { kind: "tidied" }>) => {
     setNotice(null);

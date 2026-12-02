@@ -128,10 +128,6 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const canonicalDesktopIcons = desktopIcons.length > 0 || useDesktopIcons.getState().loaded
     ? desktopIcons
     : defaultIconLayout;
-  const effectiveDesktopIcons = useMemo(
-    () => fitOsViewDesktopIconsToViewport(canonicalDesktopIcons, viewport),
-    [canonicalDesktopIcons, viewport],
-  );
   const {
     durableState,
     loadSettled,
@@ -315,6 +311,11 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     });
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot]);
+  // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+  const effectiveDesktopIcons = useMemo(() => {
+    const paths = new Set(destinations.map((destination) => destination.path));
+    return fitOsViewDesktopIconsToViewport(canonicalDesktopIcons.filter((icon) => paths.has(icon.path)), viewport);
+  }, [canonicalDesktopIcons, destinations, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,

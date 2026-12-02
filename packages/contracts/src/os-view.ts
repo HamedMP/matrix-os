@@ -349,6 +349,22 @@ export function tidyOsViewDesktopIcons(
   });
 }
 
+/**
+ * Every saved icon after tidying the ones on screen, from where they are drawn
+ * now. An icon whose app is missing is not drawn, so it keeps its place and
+ * never takes a slot from a visible one. The saved order does not change.
+ */
+export function tidyShownOsViewDesktopIcons(
+  icons: readonly OsViewDesktopIcon[],
+  shownPaths: ReadonlySet<string>,
+  bounds: OsViewDesktopBounds,
+): OsViewDesktopIcon[] {
+  const shown = fitOsViewDesktopIconsToViewport(icons.filter((icon) => shownPaths.has(icon.path)), bounds);
+  // Bounded by the icons passed in (at most OS_VIEW_DESKTOP_GRID.maxIcons).
+  const tidied = new Map(tidyOsViewDesktopIcons(shown, bounds).map((icon) => [icon.path, icon]));
+  return icons.map((icon) => ({ ...(tidied.get(icon.path) ?? icon) }));
+}
+
 /** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
 export function restoreTidiedOsViewDesktopIcons(
   current: readonly OsViewDesktopIcon[],

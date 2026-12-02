@@ -9,7 +9,7 @@ import { useDesktopIcons, type DesktopIconPlacement } from "../../stores/desktop
 export function useDesktopIconActions({ api, viewport, shown }: {
   api: ApiClient | null;
   viewport: OsViewDesktopBounds;
-  /** The icons where they are drawn now. */
+  /** The icons where they are drawn now; one whose app is missing is not drawn. */
   shown: readonly DesktopIconPlacement[];
 }) {
   const move = useDesktopIcons((state) => state.move);
@@ -20,21 +20,22 @@ export function useDesktopIconActions({ api, viewport, shown }: {
     if (!api) return;
     // A full desktop has no free slot: the icon stays where it was dropped.
     const slot = snapOsViewDesktopIcon(shown, path, { x, y }, viewport) ?? { x, y };
+    const now = shown.find((icon) => icon.path === path);
+    if (now && now.x === slot.x && now.y === slot.y) return;
     void move(path, slot.x, slot.y, api);
     trackDesktopEvent({ name: "desktop_icon_moved" });
   }, [api, move, shown, viewport]);
 
   const tidyIcons = useCallback(async () => {
     if (!api) return;
-    const previous = await tidy(api, viewport);
-    if (!previous) { toast.error("Could not tidy icons. Try again."); return; }
-    const tidied = useDesktopIcons.getState().icons;
+    const result = await tidy(api, viewport, new Set(shown.map((icon) => icon.path)));
+    if (!result) { toast.error("Could not tidy icons. Try again."); return; }
     toast("Icons tidied", { action: { label: "Undo", onClick: () => {
-      void restore(previous, tidied, api).then((restored) => {
+      void restore(result.previous, result.tidied, api).then((restored) => {
         if (!restored) toast.error("Could not undo. Try again.");
       });
     } } });
-  }, [api, restore, tidy, viewport]);
+  }, [api, restore, shown, tidy, viewport]);
 
   return { moveIcon, tidyIcons };
 }
