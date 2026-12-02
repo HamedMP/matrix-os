@@ -1,3 +1,5 @@
+import { NotificationOpenPageSchema } from "@matrix-os/contracts";
+
 const SHELL_BANNER_KIND = "matrix-shell-banner";
 const SCOPE_STORAGE = "matrix:notifications-os-scope";
 export const WEB_NOTIFICATION_SIGN_OUT = "matrix:notifications-sign-out";
@@ -20,6 +22,49 @@ export function claimWebNotificationScope(authority: string, freshBinding: strin
 
 export function shellBannerData<T extends object>(data: T, bannerScope: string) {
   return { ...data, bannerKind: SHELL_BANNER_KIND, bannerScope };
+}
+
+export async function listDurableWebBanners(scope: string, limit: number): Promise<Notification[]> {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    const notifications = await registration?.getNotifications();
+    return (notifications ?? []).filter(({ data, tag }) => data?.bannerKind === SHELL_BANNER_KIND
+      && data.bannerScope === scope && data.id === tag).slice(-limit);
+  } catch (error) {
+    console.warn("[notifications] browser banners could not be listed:", (error as Error).name);
+    return [];
+  }
+}
+
+export async function findClosedWebNotificationIds(
+  gatewayUrl: string, runtime: { handle: string; runtimeSlot: string }, missing: Set<string>, requestSignal: AbortSignal,
+): Promise<Set<string> | null> {
+  const maxPages = 10;
+  try {
+    const query = new URLSearchParams({ state: "open", limit: "100" });
+    const usedCursors = new Set<string>();
+    for (let index = 0; index < maxPages && missing.size > 0 && !requestSignal.aborted; index++) {
+      const response = await fetch(gatewayUrl + "/api/notifications?" + query, {
+        cache: "no-store",
+        signal: requestSignal,
+      });
+      if (!response.ok) return null;
+      const parsed = NotificationOpenPageSchema.safeParse(await response.json());
+      if (!parsed.success || requestSignal.aborted) return null;
+      const { handle, runtimeSlot, notifications, nextCursor } = parsed.data;
+      if (handle !== runtime.handle || runtimeSlot !== runtime.runtimeSlot) return null;
+      for (const { id } of notifications) missing.delete(id);
+      // A partial read can confirm an event is open, but only a complete read can confirm absence.
+      if (nextCursor === null || missing.size === 0) return missing;
+      if (usedCursors.has(nextCursor)) return null;
+      usedCursors.add(nextCursor);
+      query.set("cursor", nextCursor);
+    }
+    return null;
+  } catch (error) {
+    if (!requestSignal.aborted) console.warn("[notifications] could not reconcile browser alerts:", (error as Error).name);
+    return null;
+  }
 }
 
 export async function closeWebNotificationTag(id: string, scope: string, registration?: ServiceWorkerRegistration): Promise<void> {
