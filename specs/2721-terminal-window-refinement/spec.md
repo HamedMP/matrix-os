@@ -33,6 +33,11 @@ Everything under "My calls" is proposed, not decided.
 - Sidebar sections run Needs you, Done, Working, Idle. Plain shells can stay in Done for
   weeks. Section labels are uppercase, and the pane outline is a hard-coded blue;
   `DESIGN.md` has sentence-case section labels and a gold focus colour.
+- A Matrix computer's stream says nothing about which program runs in a tab
+  (`terminal-agent/events.ts:29-39`), and every exited tab becomes "done". That is why old
+  shells fill Done. Shipped clients refuse unknown tab fields but ignore unknown frame types.
+- Spec 2706 requires a header on every pane, a blue outline and a status bar. This spec
+  replaces those three points, and PR 4 amends 2706.
 - Desktop icons are free-form and saved where they are dropped.
 
 ## Piece 1: frame and lists
@@ -43,15 +48,25 @@ Everything under "My calls" is proposed, not decided.
   A machine still expands to its projects, and later its Herdr spaces.
 - **Agents:** Needs you, Working, Done, Idle. Needs you rows show the agent's message.
   The agent's logo replaces the generic icon when the agent is known.
+- **Which terminals are agents:** this Mac and ssh machines already report it. For Matrix
+  computers, see Open.
 - **Done** is for agents: unseen results stay until you look at them. A plain shell
-  never sits in Done. The mockup's "Done today" becomes "Done", so an unseen result
+  never sits in Done; one that exited goes to Idle, marked "ended". The mockup's "Done today" becomes "Done", so an unseen result
   from yesterday is not lost.
 - **Idle:** plain shells use their folder as the name when their own name is only
-  "Terminal". Idle terminals unused for 7 days fold under "Show N older".
+  "Terminal". The 8 you opened most recently in this window show; the rest fold under
+  "Show N older". Nothing reports when a shell was last used, so age is not the test.
+- **Kept as they are:** All, the space filter, group by machine, pinned terminals, the
+  number rail, the Unavailable fold, space icons and colours, and drag order.
+- An unavailable preview stays under Previews. The fold opens by itself while one of its
+  machines is the active space. Agents that need you show in Agents either way.
 - **Frame:** a lone pane has no header and no outline. Split tabs keep both. The outline
-  and focus rings use the theme's focus token. The native title bar text goes away; the
-  tab names the terminal, and its machine and folder sit at the right of the tab bar,
-  replacing the status bar. Split, zoom and close stay reachable for a lone pane from
+  and focus rings use a new solid `--focus-color` token (`#F1C379`, checked for contrast
+  in each theme), because only a translucent `--focus-ring` shadow exists today. On macOS
+  the title bar text goes away. Windows and Linux keep their title bar, and the tab bar
+  leaves room for Windows' controls and the rail for macOS' buttons. The terminal's machine
+  and folder sit at the right of the tab bar, replacing the status bar. Its agent counts
+  go: the section counts already show them. Split, zoom and close stay reachable for a lone pane from
   Cmd+K, the menu and their shortcuts.
 - Section labels are sentence case.
 
@@ -63,7 +78,7 @@ Everything under "My calls" is proposed, not decided.
 - **Matches** every word typed, in any order, against a terminal's name, folder, program,
   agent, space and machine. Prefix matches rank above inner ones, then urgency.
 - **Commands:** new terminal here or on a named machine, new agent terminal, split right
-  and down, zoom, rename, close, overview, change theme, sounds on or off, add machine,
+  and down, zoom, rename, close, overview, change theme (opens Terminal settings), sounds on or off, add machine,
   Terminal settings. Each shows its current shortcut. Unavailable ones are left out.
 - Closing a running terminal still asks first.
 - Built on the `cmdk` library the main window already uses. At most 50 terminals shown.
@@ -76,12 +91,18 @@ Everything under "My calls" is proposed, not decided.
 - **Themes:** the nine existing definitions become selectable, making 17. They move with
   the current eight into `packages/ui`, so Web and Electron share one list, and the
   gateway accepts the new ids.
-- The theme stays where it is stored now: the Matrix computer's
-  `/api/terminal/preferences`. The Terminal window follows the main computer's value and
-  keeps a local copy for when it is offline or signed out.
-- An older gateway refuses a new id. The choice then returns to the stored theme, with
-  "Update this computer to use this theme". A stored id a client does not know shows
-  the dark theme and is not overwritten.
+- **Stored** on the Matrix computer the main window is connected to, as today. This device
+  also keeps the last value it loaded or set, and the Terminal window shows that one for
+  every terminal. So both windows match, and it works offline. Signed out, Settings
+  changes only this device's copy.
+- **Rollback-safe:** `shellThemeId` keeps its eight ids. A new theme saves the closest of
+  `dark` or `light` there, and its own id in a new optional `themeVariant`. An older gateway
+  reads and saves the rest of the preferences normally and shows the closest theme. An older
+  gateway refuses a write with the new field; the choice then returns to the stored theme,
+  with "Update this computer to use this theme".
+- An unknown `themeVariant` is ignored. Zellij's theme follows `shellThemeId` unchanged.
+- Web's three places that turn these ids back into dark or light are updated:
+  `TerminalThemePicker.tsx`, `TerminalMenuBarControls.tsx` and `preferences-panel.tsx`.
 
 ## Piece 4: sounds
 
@@ -91,24 +112,30 @@ Everything under "My calls" is proposed, not decided.
 - A terminal you are looking at, in a focused window, makes no sound.
 - Nothing plays for the state found at startup, after a reconnect or after waking.
 - Bursts merge: at most one sound every 2 seconds, and Needs you wins over Finished.
-- The Terminal window covers every terminal it lists. The main window covers the ones it
-  shows alerts for today. The main process lets one window claim each change, so it never
-  plays twice.
+- A blocked agent and an agent error both play Needs you. A plain shell exiting is silent.
+- The main process decides. Each window reports status changes and which terminal it is
+  showing with focus, under one key: machine, then terminal. Main drops duplicates and
+  anything in view, merges bursts, then tells one window to play.
+- The Terminal window reports changes for every terminal it lists, the main window for the
+  ones it shows alerts for today. Alert cards stay as they are; terminals without a card
+  get the sound and their place in Needs you or Done.
 - Audio that cannot start is logged once. The alert cards still show.
 
 ## Piece 5: desktop and Chat
 
 - **Icons:** dropping an icon puts it in the nearest free slot of the grid the desktop
-  already uses for new icons. **Tidy up** in the desktop's right-click menu orders all of
-  them by column, then row, saves once and offers Undo. Nothing moves until then.
+  already uses for new icons. **Tidy up** orders all of them by column, then row, saves
+  once and offers Undo. It is in Electron's desktop right-click menu, and in Web's icon
+  right-click menu, because Web has no desktop menu. Nothing moves until then.
 - **Chat sidebar:** Schedules and Agents use the same padding, gap and icon size as
   the rows above them.
 - **Suggestions:** the compact layout shows four slim rows with the icon beside the text.
 
 ## My calls
 
-The 7-day fold, previews closed by default, dropping the status bar, sounds on by
-default, and the 2-second merge.
+The 8-shell limit, previews closed by default, dropping the status bar and its counts, sounds
+on by default, the 2-second merge, errors counting as Needs you, and one theme for every
+terminal in the Terminal window.
 
 ## Surfaces
 
@@ -129,20 +156,22 @@ in the plan whether the surface uses the shared code. N/A entries need reviewer 
 - New IPC, refused by the sender policy for any other window:
   - `terminal-preferences:get` and `:set` (strict schema: sound set, on/off, volume 0-1,
     cached theme id), and a `terminal-preferences:changed` event. Both windows may read
-    them; only the main window may set the theme copy, and both may switch sounds.
-  - `terminal-sound:claim` with a bounded terminal key and kind; returns a boolean.
-- The main process keeps at most 256 claims for 10 seconds and clears them on quit.
+    them; only the main window may set the theme, and both may switch sounds.
+  - `terminal-sound:changed` and `terminal-sound:looking-at` with bounded keys and kinds, and
+    a `terminal-sound:play` event to one window.
+- The main process remembers at most 256 changes for 10 seconds and clears them on quit.
 - Preferences live in the existing local store with its atomic writes. Unreadable values
   fall back to the defaults.
-- The gateway's preferences route keeps its auth and body limit; only the list of allowed
-  theme ids grows. Errors shown to the person are fixed strings.
+- The gateway's preferences route keeps its auth and body limit and gains only the optional
+  `themeVariant`, an enum. Errors shown to the person are fixed strings.
 - Tidy up is one saved change through the existing revision check. If it fails, the icons
   return to where they were.
 
 ## Tests
 
 Written first, for each piece: the sidebar's sections and folds; ranking, keyboard use and
-hidden commands in Cmd+K; the 17 themes from one list, old-gateway refusal and unknown ids;
+hidden commands in Cmd+K; the 17 themes from one list, an older schema reading a file with
+`themeVariant`, refused writes and unknown ids;
 no sound at startup, for the terminal in view, or twice across windows; snap, Tidy up,
 Undo and a failed save; aligned rows and slim suggestions. By hand on the Mac: listen to
 all six sounds, and capture each affected surface live in light and dark.
@@ -170,5 +199,13 @@ rebase onto PR 4, because both change the sidebar, the pane header and `Terminal
 
 - Moving themes into `packages/ui` touches Web and Electron; snapshot both before moving.
 - #3635 and #3748 change the same Terminal window files.
-- Some terminals only report "done" through older programs; the plan checks how an agent is
-  told from a plain shell before changing what counts as Done.
+
+## Open (Hamed)
+
+Matrix computers do not say which tabs are agents. Either:
+
+- **Gateway change:** a new `agents` frame names each tab's agent, following the `attention`
+  frame that old clients already ignore. Logos, Done and Cmd+K then work on computers
+  once each one is updated.
+- **App only:** a live tab that reports a status counts as an agent, and an exited one goes
+  to Idle. No logos, and Cmd+K cannot match the agent on computers.
