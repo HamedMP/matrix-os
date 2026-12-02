@@ -7,6 +7,9 @@ import type { Modules } from "./modules.js";
 const CHAINED = new Set(["get", "post", "put", "patch", "delete", "options", "all", "on", "use", "route", "onError", "notFound"]);
 const EITHER = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
+/** Routers are passed in shallow objects. A longer chain is a recursive call that adds a property each time. */
+const MAX_PROPERTIES = 4;
+
 /** The `new Hono()` expressions a router expression can be. `resolved` is false when some branch was not followed. */
 export interface Routers { created: ReadonlySet<ts.NewExpression>; resolved: boolean }
 
@@ -23,20 +26,24 @@ function union(parts: Routers[]): Routers {
  * A value that takes any other way is unresolved, never guessed.
  */
 export function routerFinder(sources: readonly ts.SourceFile[], modules: Modules): (node: ts.Expression) => Routers {
+  /** Calls by name, with a dot before the name of a method. */
   const callsByName = new Map<string, ts.CallExpression[]>();
   const collectCalls = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const calls = callsByName.get(node.expression.text);
+    if (ts.isCallExpression(node) && (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
+      const name = ts.isIdentifier(node.expression) ? node.expression.text : `.${node.expression.name.text}`;
+      const calls = callsByName.get(name);
       if (calls) calls.push(node);
-      else callsByName.set(node.expression.text, [node]);
+      else callsByName.set(name, [node]);
     }
     ts.forEachChild(node, collectCalls);
   };
   sources.forEach(collectCalls);
 
-  const callsOf = (target: RouteFunction): ts.CallExpression[] => {
+  /** Every call of a named function, or null for a function without a name. A method is matched by name only. */
+  const callsOf = (target: RouteFunction): ts.CallExpression[] | null => {
     const name = target.name ?? (ts.isVariableDeclaration(target.parent) ? target.parent.name : undefined);
-    if (!name || !ts.isIdentifier(name) || ts.isMethodDeclaration(target)) return [];
+    if (!name || !ts.isIdentifier(name)) return null;
+    if (ts.isMethodDeclaration(target)) return callsByName.get(`.${name.text}`) ?? [];
     return (callsByName.get(name.text) ?? []).filter((call) => calledFunction(call.expression, modules) === target);
   };
 
@@ -44,6 +51,7 @@ export function routerFinder(sources: readonly ts.SourceFile[], modules: Modules
   const follow = (node: ts.Expression, path: readonly string[], seen: ReadonlySet<string>): Routers => {
     const key = `${node.getSourceFile().fileName}:${node.pos}:${node.end}:${node.kind}:${path.join(".")}`;
     if (seen.has(key)) return NONE;
+    if (path.length > MAX_PROPERTIES) return UNRESOLVED;
     const visited = new Set([...seen, key]);
     const next = (child: ts.Expression, rest = path) => follow(child, rest, visited);
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node)) {
@@ -76,7 +84,7 @@ export function routerFinder(sources: readonly ts.SourceFile[], modules: Modules
       if (ts.isPropertyAssignment(member)) return follow(member.initializer, rest, seen);
       return ts.isShorthandPropertyAssignment(member) ? named(member.name, rest, seen) : UNRESOLVED;
     }
-    return node.properties.some(ts.isSpreadAssignment) ? UNRESOLVED : NONE;
+    return union(node.properties.filter(ts.isSpreadAssignment).map(({ expression }) => follow(expression, path, seen)));
   };
 
   const named = (use: ts.Identifier, path: readonly string[], seen: ReadonlySet<string>): Routers => {
@@ -96,16 +104,21 @@ export function routerFinder(sources: readonly ts.SourceFile[], modules: Modules
     return ts.isVariableDeclaration(owner) && owner.initializer ? follow(owner.initializer, full, seen) : binding(owner, full, seen);
   };
 
-  /** A parameter is whatever its function is called with. */
+  /** A parameter is whatever its function is called with. A function nobody calls gets no router. */
   const argument = (parameter: ts.ParameterDeclaration, path: readonly string[], seen: ReadonlySet<string>): Routers => {
     const target = asFunction(parameter.parent);
-    const calls = target ? callsOf(target) : [];
+    // Calls of a method are found by its name alone, so its type must say that it takes a router.
+    const followed = target && (!ts.isMethodDeclaration(target) || /\bHono\b/.test(parameter.type?.getText() ?? ""));
+    const calls = followed ? callsOf(target) : null;
     const index = parameter.parent.parameters.indexOf(parameter);
-    return calls.length === 0 ? UNRESOLVED : union(calls.map((call) => {
+    if (!calls) return UNRESOLVED;
+    const routers = union(calls.map((call) => {
       const value = call.arguments[index] ?? parameter.initializer;
       if (call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return UNRESOLVED;
       return value ? follow(value, path, seen) : NONE;
     }));
+    // Other methods of the same name take other things.
+    return ts.isMethodDeclaration(parameter.parent) && routers.created.size > 0 ? { ...routers, resolved: true } : routers;
   };
 
   return (node) => follow(node, [], new Set());

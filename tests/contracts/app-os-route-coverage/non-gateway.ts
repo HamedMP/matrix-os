@@ -1,4 +1,4 @@
-import { isRegistered, isSocket, unresolvedMount, type Registrations } from "./gateway-routes.js";
+import { NO_SOCKETS, isRegistered, isSocket, unresolvedMount, type Registrations } from "./gateway-routes.js";
 
 const group = (reason: string, paths: string[]): Array<[string, string]> => paths.map((path) => [path, reason]);
 
@@ -67,21 +67,22 @@ export function onlyGatewayRoutes(routes: ReadonlyMap<string, string[]>): Map<st
 }
 
 /** Routes clients use that nothing in the gateway answers. A classification cannot excuse one: only an entry above can. */
-export function findUnservedRoutes(routes: ReadonlyMap<string, readonly string[]>, registrations: Registrations): string[] {
+export function findUnservedRoutes(routes: ReadonlyMap<string, readonly string[]>, registrations: Registrations, sockets = NO_SOCKETS): string[] {
   return [...routes]
-    .filter(([route]) => !isRegistered(route, registrations) && (isSocket(route) || unresolvedMount(route, registrations) === undefined))
-    .map(([route, files]) => `No gateway ${isSocket(route) ? "WebSocket upgrade" : "handler"} serves ${route} in ${files.join(", ")}`);
+    .filter(([route]) => !isRegistered(route, registrations, sockets) && (isSocket(route, sockets) || unresolvedMount(route, registrations) === undefined))
+    .map(([route, files]) => `No gateway ${isSocket(route, sockets) ? "WebSocket upgrade" : "handler"} serves ${route} in ${files.join(", ")}`);
 }
 
 export function findNonGatewayProblems(
   routes: ReadonlyMap<string, readonly string[]>,
   registrations: Registrations,
   paths: Readonly<Record<string, string>>,
+  sockets = NO_SOCKETS,
 ): string[] {
   return Object.entries(paths).flatMap(([path, reason]) => {
     const unresolved = unresolvedMount(path, registrations);
     return [
-      ...(isRegistered(path, registrations) ? [`The gateway registers ${path}: classify it instead`] : []),
+      ...(isRegistered(path, registrations, sockets) ? [`The gateway registers ${path}: classify it instead`] : []),
       ...(unresolved === undefined ? [] : [`Cannot tell who serves ${path}: the router mounted at ${unresolved} is not resolved`]),
       ...(reason.trim() === "" ? [`Missing reason for ${path}`] : []),
       ...(routes.has(path) ? [] : [`Stale non-gateway path ${path}`]),

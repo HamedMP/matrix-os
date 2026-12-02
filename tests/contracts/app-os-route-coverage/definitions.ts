@@ -20,8 +20,16 @@ function bound(declaration: ts.ParameterDeclaration | ts.VariableDeclaration | t
   return null;
 }
 
+const definitions = new WeakMap<ts.Identifier, Definition | null>();
+
 /** Where a name is declared, searching outwards from its use. */
 export function findDefinition(use: ts.Identifier): Definition | null {
+  let found = definitions.get(use);
+  if (found === undefined) definitions.set(use, found = searchDefinition(use));
+  return found;
+}
+
+function searchDefinition(use: ts.Identifier): Definition | null {
   for (let scope: ts.Node | undefined = use.parent; scope; scope = scope.parent) {
     if (ts.isFunctionLike(scope)) {
       for (const parameter of scope.parameters) {
@@ -63,7 +71,7 @@ export function asFunction(node: ts.Node | undefined): RouteFunction | null {
 }
 
 /** The expressions a function returns. */
-export function returned(node: RouteFunction): ts.Expression[] {
+export function returned(node: RouteFunction | ts.GetAccessorDeclaration): ts.Expression[] {
   if (!node.body) return [];
   if (!ts.isBlock(node.body)) return [node.body];
   const found: ts.Expression[] = [];
