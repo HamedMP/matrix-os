@@ -3,7 +3,6 @@ import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
 import { APP_OS_SCOPES, AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
 import {
-  IsoTimestampSchema,
   ProjectIdSchema,
   SafeDisplayStringSchema,
   TerminalGridSizeSchema,
@@ -38,8 +37,11 @@ export type AppOsOperation =
 
 const NonNegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
+/** Nested output objects list their own fields, so a native addition neither reaches apps nor breaks them. */
+const PublicSizeSchema = z.object({ cols: TerminalGridSizeSchema.shape.cols, rows: TerminalGridSizeSchema.shape.rows });
 /** Herdr terminals are not part of the App OS API. */
-export const AppOsTerminalRefSchema = TerminalRefSchema.refine((ref) => !isHerdrTerminalRef(ref));
+export const AppOsTerminalRefSchema = z.object({ workspaceId: TerminalRefSchema.shape.workspaceId, tabId: TerminalRefSchema.shape.tabId })
+  .refine((ref) => !isHerdrTerminalRef(ref));
 
 /**
  * Native tabs carry `workspaceId` and `id`. The gateway turns them into `ref`
@@ -69,7 +71,6 @@ const TerminalTabFactsSchema = z.object({
   state: z.enum(["live", "finished"]),
   exitCode: z.number().int().nullable().optional(),
   agentStatus: AgentStatusSchema.optional(),
-  statusAt: IsoTimestampSchema.optional(),
 });
 /**
  * Projection of the gateway's terminal event frames. Its `attention`,
@@ -123,11 +124,11 @@ export const AppOsTerminalSendSchema = z.discriminatedUnion("type", [
  */
 export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
   z.object({
-    type: z.literal("attached"), canonicalSize: TerminalGridSizeSchema, nextSeq: NonNegative,
+    type: z.literal("attached"), canonicalSize: PublicSizeSchema, nextSeq: NonNegative,
     ownership: z.enum(["writer", "observer"]).optional(),
   }),
   z.object({
-    type: z.literal("snapshot"), canonicalSize: TerminalGridSizeSchema, seq: NonNegative,
+    type: z.literal("snapshot"), canonicalSize: PublicSizeSchema, seq: NonNegative,
     ansi: z.string().max(5 * 1024 * 1024),
     viewport: z.object({ top: NonNegative, rows: z.number().int().min(1).max(200) }),
     /** Advances only when the snapshot replaces what is on screen. */
@@ -138,7 +139,7 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("replay-evicted"), fromSeq: NonNegative, nextSeq: NonNegative }),
   z.object({ type: z.literal("replay-gap"), fromSeq: NonNegative, nextSeq: NonNegative }),
   z.object({ type: z.literal("replay-end"), nextSeq: NonNegative, toSeq: NonNegative.nullable().optional() }),
-  z.object({ type: z.literal("canonical-size"), canonicalSize: TerminalGridSizeSchema }),
+  z.object({ type: z.literal("canonical-size"), canonicalSize: PublicSizeSchema }),
   /** Another client took over input. Attach again to take it back. */
   z.object({ type: z.literal("lease-revoked") }),
   z.object({ type: z.literal("exit"), exitCode: z.number().int().nullable() }),

@@ -99,7 +99,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       return attempt(function() { return transport.call(name, payload); })
         .then(null, function(error) { throw errorFrom(error); });
     }).then(function(reply) {
-      if (isRecord(reply) && reply.ok === true) return reply.result;
+      if (isRecord(reply) && reply.ok === true && reply.result !== undefined) return reply.result;
       throw errorFrom(isRecord(reply) ? reply.error : null);
     });
   }

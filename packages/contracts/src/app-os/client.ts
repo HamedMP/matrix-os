@@ -145,7 +145,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     let reply: unknown;
     try { reply = await transport.call(name, payload); }
     catch (error: unknown) { throw errorFrom(error); }
-    if (isRecord(reply) && reply.ok === true) return reply.result;
+    if (isRecord(reply) && reply.ok === true && reply.result !== undefined) return reply.result;
     throw errorFrom(isRecord(reply) ? reply.error : null);
   }
 
