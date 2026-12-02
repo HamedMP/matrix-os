@@ -49,6 +49,10 @@ The same notice component and actions appear on Web Canvas, Web Desktop and Elec
 3. **Acknowledge failed runs**: the gateway accepts acknowledgement of a failed run; clients acknowledge when the failure is viewed; acknowledged failures leave "Needs you" and show a "Failed" pill in the list.
 4. **Attachment expired** copy without Retry on a 404 preview; **structured reset time** (`resetsAt`, at most 7 days ahead) rendered in local time.
 
+## Public documentation
+
+A separate PR in `FinnaAI/matrix-os-site` updates the Chat guide under `content/docs/` with the failure notice and its recovery actions. It is a deliverable of this spec and ships after layer 1 is released.
+
 ## Acceptance checks
 
 - A stored `authorization_failed` / "Claude needs to be connected…" run renders "Claude could not finish", the reviewed sign-in message, and an "Open Agents & providers" button that opens that Settings page, on all three surfaces.

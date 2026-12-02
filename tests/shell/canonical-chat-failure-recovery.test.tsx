@@ -142,6 +142,28 @@ describe("Web Chat failure recovery", () => {
     expect(JSON.stringify(result.current)).not.toContain("could not be retried");
   });
 
+  it("shows the admitted retry as running when the follow-up detail read fails", async () => {
+    const detail = failedDetail({ code: "service_unavailable", safeMessage: "Service is busy. Try again shortly.", retryable: true, recoveryActions: ["retry"] });
+    const { completedAt: _completedAt, outcome: _outcome, ...failedRun } = detail.runs[0]!;
+    const run = { ...failedRun, id: "run_retry", attempt: 2, status: "accepted" as const };
+    const record = { ...detail.record, chat: { ...detail.record.chat, revision: detail.record.chat.revision + 1 },
+      activeRun: { runId: run.id, turnId: run.turnId, status: run.status } };
+    let admitted = false;
+    stubLegacyChatFetch(vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        admitted = true;
+        return Response.json({ record, turn: { ...detail.turns[0]!, status: "accepted" }, run, admission: "accepted" });
+      }
+      if (url.includes("/api/chats?")) return Response.json({ items: [detail.record] });
+      return admitted ? Response.json({ error: { code: "service_unavailable" } }, { status: 503 }) : Response.json(detail);
+    }));
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.messages.some((message) => message.role === "system")).toBe(true));
+    expect(result.current.busy).toBe(false);
+    await act(async () => { await expect(result.current.retryTurn!(detail.turns[0]!.id)).resolves.toBe(true); });
+    expect(result.current.busy).toBe(true);
+  });
+
   it("posts the retry for the failed turn against the current Chat revision", async () => {
     const detail = failedDetail({ code: "service_unavailable", safeMessage: "Service is busy. Try again shortly.", retryable: true, recoveryActions: ["retry"] });
     const transport = vi.fn(async (url: string, init?: RequestInit) => {

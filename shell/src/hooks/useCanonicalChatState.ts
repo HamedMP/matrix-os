@@ -910,10 +910,19 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     if (!current || current.record.activeRun || current.record.chat.id !== activeChatIdRef.current) return false;
     const chatId = current.record.chat.id;
     try {
-      await client.retryTurn(chatId, turnId, { clientRequestId: requestId(), baseRevision: current.record.chat.revision });
+      const admitted = await client.retryTurn(chatId, turnId, { clientRequestId: requestId(), baseRevision: current.record.chat.revision });
       // Reloading a Chat the owner has left would supersede the newly selected Chat's pending load.
       if (!isCurrent() || activeChatIdRef.current !== chatId) return false;
       setSafeError(null);
+      const shown = detailRef.current;
+      // Show the admitted Run first: the fallback poll only runs for a detail with an active Run.
+      if (shown?.record.chat.id === chatId && shown.record.chat.revision < admitted.record.chat.revision) {
+        const next = { ...shown, record: mergeCanonicalChatRecord(shown.record, admitted.record),
+          turns: shown.turns.map((turn) => turn.id === admitted.turn.id ? admitted.turn : turn),
+          runs: [...shown.runs.filter((run) => run.id !== admitted.run.id), admitted.run] };
+        detailRef.current = next;
+        setDetail(next);
+      }
       await loadDetail(chatId);
       return isCurrent();
     } catch (error: unknown) {
