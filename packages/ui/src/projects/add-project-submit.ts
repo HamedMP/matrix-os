@@ -36,6 +36,8 @@ const CLONE_ERROR_COPY: Record<string, string> = {
   invalid_request: "Check the folder name and branch, then try again.",
 };
 export const CLONE_FAILED_COPY = "Couldn't clone the repository. Check the URL and try again.";
+/** A clone the computer is still finishing after the connection to it gave up. */
+export const CLONE_STILL_RUNNING_COPY = "The repository is still cloning. It will appear in Projects when it finishes.";
 export const FOLDER_CONFLICT_COPY = "A folder with that name already exists there.";
 export const SESSION_EXPIRED_COPY = "Your session has expired. Please sign in again.";
 export const COMPUTER_UNREACHABLE_COPY = "Couldn't reach your Matrix computer. Check the connection and try again.";

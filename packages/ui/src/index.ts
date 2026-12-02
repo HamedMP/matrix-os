@@ -434,7 +434,7 @@ export {
 } from "./projects/add-project-model.js";
 export {
   openExistingProject, submitClone, submitExistingFolder, submitNewFolder, cloneErrorMessage,
-  CLONE_FAILED_COPY, FOLDER_CONFLICT_COPY, SESSION_EXPIRED_COPY, COMPUTER_UNREACHABLE_COPY,
+  CLONE_FAILED_COPY, CLONE_STILL_RUNNING_COPY, FOLDER_CONFLICT_COPY, SESSION_EXPIRED_COPY, COMPUTER_UNREACHABLE_COPY,
   type AddProjectOutcome, type AddProjectSubmitContext,
 } from "./projects/add-project-submit.js";
 export { AddProjectForm, type AddProjectFormProps, type ProjectShareAvailability } from "./projects/AddProjectForm.js";

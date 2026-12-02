@@ -2,7 +2,7 @@
 // Mirrors Electron Desktop's requests and timeouts. Only allowlisted copy
 // reaches the UI; raw gateway messages and transport errors stay in logs.
 import {
-  CLONE_FAILED_COPY, COMPUTER_UNREACHABLE_COPY, FOLDER_CONFLICT_COPY, PROJECT_ACTIONS_UNAVAILABLE, SESSION_EXPIRED_COPY,
+  CLONE_FAILED_COPY, CLONE_STILL_RUNNING_COPY, COMPUTER_UNREACHABLE_COPY, FOLDER_CONFLICT_COPY, PROJECT_ACTIONS_UNAVAILABLE, SESSION_EXPIRED_COPY,
   cloneErrorMessage, parseProjectFilesLocation, projectLifecycleErrorMessage, projectLifecyclePath, type AddProjectOutcome,
 } from "@matrix-os/ui";
 import { z } from "zod/v4";
@@ -13,6 +13,9 @@ const REQUEST_TIMEOUT_MS = 30_000;
 // lets an idempotent replay return the original persisted result.
 const LONG_REQUEST_TIMEOUT_MS = 310_000;
 const LIST_TIMEOUT_MS = 10_000;
+// Hosted computers sit behind a platform proxy that ends requests after 30s while
+// the gateway keeps cloning. The client then watches for the project instead.
+const CLONE_RECONCILE_POLL_MS = 5_000;
 const SAFE_CODE = /^[a-z][a-z0-9_]{2,48}$/;
 const ProjectBody = z.object({ project: WebProjectSchema });
 const FolderBody = z.object({ path: z.string().min(1).max(4096) });
@@ -40,14 +43,14 @@ async function errorCode(response: Response): Promise<string | null> {
   }
 }
 
-async function send(gatewayUrl: string, path: string, body: unknown, timeoutMs: number, method: "POST" | "PATCH" | "GET" = "POST"): Promise<Result> {
+async function send(gatewayUrl: string, path: string, body: unknown, timeoutMs: number, method: "POST" | "PATCH" | "GET" = "POST", cancel?: AbortSignal): Promise<Result> {
   let response: Response;
   try {
     response = await fetch(`${gatewayUrl}${path}`, {
       method,
       ...(method === "GET" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: cancel ? AbortSignal.any([cancel, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
   } catch (cause: unknown) {
     const timeout = cause instanceof DOMException && (cause.name === "TimeoutError" || cause.name === "AbortError");
@@ -73,6 +76,19 @@ async function sendWithReplay(gatewayUrl: string, path: string, body: unknown): 
   return !first.ok && first.failure.kind === "timeout" ? send(gatewayUrl, path, body, LONG_REQUEST_TIMEOUT_MS) : first;
 }
 
+/** The request may still be running on the computer: a proxy cut it off, or the client stopped waiting. */
+function mayStillBeRunning(failure: Failure): boolean {
+  return failure.kind === "timeout" || (failure.kind === "http" && failure.code === null && [502, 503, 504].includes(failure.status));
+}
+
+function wait(ms: number, cancel?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (cancel?.aborted) { resolve(); return; }
+    const timer = setTimeout(resolve, ms);
+    cancel?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 function parsed<T>(result: Result, schema: z.ZodType<T>): T | null {
   if (!result.ok) return null;
   const value = schema.safeParse(result.body);
@@ -92,11 +108,31 @@ export interface WebProjectClient {
   filesLocation(slug: string): Promise<string | null>;
 }
 
-export function createWebProjectClient(gatewayUrl: string): WebProjectClient {
-  return {
+function cloneFailureMessage(failure: Failure): string {
+  if (failure.kind !== "http") return COMPUTER_UNREACHABLE_COPY;
+  if (failure.status === 401 || failure.status === 403) return SESSION_EXPIRED_COPY;
+  return failure.code ? cloneErrorMessage(failure.code) : CLONE_FAILED_COPY;
+}
+
+/** `cancel` stops in-flight requests and clone reconciliation once the caller no longer needs them. */
+export function createWebProjectClient(gatewayUrl: string, cancel?: AbortSignal): WebProjectClient {
+  const listSignal = () => cancel ? AbortSignal.any([cancel, AbortSignal.timeout(LIST_TIMEOUT_MS)]) : AbortSignal.timeout(LIST_TIMEOUT_MS);
+  const cloneBody = (input: Parameters<WebProjectClient["cloneProject"]>[0]) => ({
+    url: input.url,
+    name: input.name,
+    ...(input.displayName ? { displayName: input.displayName } : {}),
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.branch ? { branch: input.branch } : {}),
+    clientRequestId: input.clientRequestId,
+  });
+  const cloned = (result: Result): AddProjectOutcome<WebProject> => {
+    const project = parsed(result, ProjectBody)?.project;
+    return project ? { ok: true, value: { ...project, kind: "github" } } : { ok: false, message: "Couldn't create the project. Try again." };
+  };
+  const client: WebProjectClient = {
     async listProjects() {
       try {
-        const response = await fetch(`${gatewayUrl}/api/workspace/projects`, { redirect: "error", signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+        const response = await fetch(`${gatewayUrl}/api/workspace/projects`, { redirect: "error", signal: listSignal() });
         if (!response.ok) throw new Error("ProjectsUnavailable");
         const body = ProjectsResponseSchema.safeParse(await response.json());
         if (!body.success) throw new Error("ProjectsContractMismatch");
@@ -114,22 +150,22 @@ export function createWebProjectClient(gatewayUrl: string): WebProjectClient {
       return parsed(await sendWithReplay(gatewayUrl, "/api/projects", body), ProjectBody)?.project ?? null;
     },
     async cloneProject(input) {
-      const result = await send(gatewayUrl, "/api/projects/clone", {
-        url: input.url,
-        name: input.name,
-        ...(input.displayName ? { displayName: input.displayName } : {}),
-        ...(input.description ? { description: input.description } : {}),
-        ...(input.branch ? { branch: input.branch } : {}),
-        clientRequestId: input.clientRequestId,
-      }, LONG_REQUEST_TIMEOUT_MS);
-      if (result.ok) {
-        const project = parsed(result, ProjectBody)?.project;
-        return project ? { ok: true, value: { ...project, kind: "github" } } : { ok: false, message: "Couldn't create the project. Try again." };
+      const deadline = Date.now() + LONG_REQUEST_TIMEOUT_MS;
+      const result = await send(gatewayUrl, "/api/projects/clone", cloneBody(input), LONG_REQUEST_TIMEOUT_MS, "POST", cancel);
+      if (result.ok) return cloned(result);
+      if (!mayStillBeRunning(result.failure)) return { ok: false, message: cloneFailureMessage(result.failure) };
+      // The gateway finishes the clone on its own. Wait for the project to appear, then
+      // replay the same idempotent request so the answer is this clone, not a same-named project.
+      while (!cancel?.aborted && Date.now() < deadline) {
+        await wait(CLONE_RECONCILE_POLL_MS, cancel);
+        if (cancel?.aborted) break;
+        const projects = await client.listProjects();
+        if (!projects?.some(project => project.slug === input.name)) continue;
+        const replay = await send(gatewayUrl, "/api/projects/clone", cloneBody(input), REQUEST_TIMEOUT_MS, "POST", cancel);
+        if (replay.ok) return cloned(replay);
+        if (!mayStillBeRunning(replay.failure)) return { ok: false, message: cloneFailureMessage(replay.failure) };
       }
-      const { failure } = result;
-      if (failure.kind !== "http") return { ok: false, message: COMPUTER_UNREACHABLE_COPY };
-      if (failure.status === 401 || failure.status === 403) return { ok: false, message: SESSION_EXPIRED_COPY };
-      return { ok: false, message: failure.code ? cloneErrorMessage(failure.code) : CLONE_FAILED_COPY };
+      return { ok: false, message: CLONE_STILL_RUNNING_COPY };
     },
     async createFolder(input) {
       const result = await sendWithReplay(gatewayUrl, "/api/projects/mkdir", input);
@@ -162,4 +198,5 @@ export function createWebProjectClient(gatewayUrl: string): WebProjectClient {
       return parseProjectFilesLocation(body?.path);
     },
   };
+  return client;
 }

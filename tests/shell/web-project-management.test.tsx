@@ -3,7 +3,8 @@ import React from "react";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createWebProjectClient } from "../../shell/src/components/chat/web-project-client";
 import { WebProjectsNav } from "../../shell/src/components/chat/WebProjectsNav";
 import { useWebProjects, type WebProject } from "../../shell/src/components/chat/web-projects";
 import { WebProjectAgentContextNavigation } from "../../shell/src/components/chat/WebProjectAgentContext";
@@ -325,4 +326,47 @@ it("collapses the project actions button only inside project rows", async () => 
     .filter(selector => selector.includes("matrix-web-project-actions"));
   expect(collapsing.length).toBeGreaterThan(0);
   for (const selector of collapsing) expect(selector).toMatch(/^\.matrix-web-project\s*>\s*\.matrix-web-project-actions$/);
+});
+
+describe("clone through the hosted proxy", () => {
+  const repo = { id: "proj_repo", slug: "repo", name: "Repo", kind: "github" };
+  const input = { url: "https://github.com/acme/repo", name: "repo", displayName: "Repo", clientRequestId: "req_clone_1" };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("opens the clone the gateway finishes after the proxy gave up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lists = 0;
+    const request = gateway({
+      "POST /api/projects/clone": () => request.mock.calls.filter(([, init]) => init?.method === "POST").length === 1
+        ? Response.json({ error: "VPS unreachable" }, { status: 502 })
+        : Response.json({ project: repo }, { status: 201 }),
+      "GET /api/workspace/projects": () => Response.json({ projects: ++lists < 2 ? [] : [repo], nextCursor: null }),
+    });
+    const result = createWebProjectClient(GATEWAY).cloneProject(input);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await result).toMatchObject({ ok: true, value: { slug: "repo" } });
+    const posts = request.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)));
+    expect(posts).toEqual([expect.objectContaining({ clientRequestId: "req_clone_1" }), expect.objectContaining({ clientRequestId: "req_clone_1" })]);
+  });
+
+  it("says the clone is still running when it does not appear in time, and stops when cancelled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const request = gateway({
+      "POST /api/projects/clone": () => Response.json({ error: "VPS unreachable" }, { status: 502 }),
+      "GET /api/workspace/projects": () => Response.json({ projects: [], nextCursor: null }),
+    });
+    const result = createWebProjectClient(GATEWAY).cloneProject(input);
+    await vi.advanceTimersByTimeAsync(320_000);
+    expect(await result).toEqual({ ok: false, message: "The repository is still cloning. It will appear in Projects when it finishes." });
+
+    const controller = new AbortController();
+    const cancelled = createWebProjectClient(GATEWAY, controller.signal).cloneProject(input);
+    await vi.advanceTimersByTimeAsync(6_000);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const listCalls = request.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request.mock.calls.length).toBe(listCalls);
+    expect(await cancelled).toMatchObject({ ok: false });
+  });
 });

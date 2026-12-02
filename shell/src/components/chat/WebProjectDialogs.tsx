@@ -37,27 +37,36 @@ type AddProjectDialogProps = {
 };
 
 function WebAddProjectForm({ gatewayUrl, scope, projects, shareAvailability, onClose, onProjectAdded, onShareCreated }: AddProjectDialogProps) {
-  const client = useMemo(() => createWebProjectClient(gatewayUrl), [gatewayUrl]);
   const refreshed = useRef<WebProject[] | null>(null);
-  const createContext = ({ shareRequested, ...base }: Pick<AddProjectSubmitContext<WebProject>, "isCurrent" | "setError" | "close"> & { shareRequested: boolean }): AddProjectSubmitContext<WebProject> => ({
-    getProjects: () => refreshed.current ?? projects,
-    createProject: client.createProject,
-    cloneProject: client.cloneProject,
-    createFolder: client.createFolder,
-    loadProjects: async () => {
-      const list = await client.listProjects();
-      if (list) refreshed.current = list;
-      return list !== null;
-    },
-    // The web rail has no separate selection; opening the page selects it.
-    selectProject: async () => undefined,
-    openProject: onProjectAdded,
-    isCurrent: base.isCurrent,
-    setError: base.setError,
-    close: base.close,
-    // The sharing flow mounts outside this dialog, which closes after a successful create.
-    ...(shareRequested ? { onCreatedProject: onShareCreated } : {}),
-  });
+  // Ends a clone still being reconciled once the dialog closes.
+  const cancel = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    cancel.current = controller;
+    return () => controller.abort();
+  }, []);
+  const createContext = ({ shareRequested, ...base }: Pick<AddProjectSubmitContext<WebProject>, "isCurrent" | "setError" | "close"> & { shareRequested: boolean }): AddProjectSubmitContext<WebProject> => {
+    const client = createWebProjectClient(gatewayUrl, cancel.current?.signal);
+    return {
+      getProjects: () => refreshed.current ?? projects,
+      createProject: client.createProject,
+      cloneProject: client.cloneProject,
+      createFolder: client.createFolder,
+      loadProjects: async () => {
+        const list = await client.listProjects();
+        if (list) refreshed.current = list;
+        return list !== null;
+      },
+      // The web rail has no separate selection; opening the page selects it.
+      selectProject: async () => undefined,
+      openProject: onProjectAdded,
+      isCurrent: base.isCurrent,
+      setError: base.setError,
+      close: base.close,
+      // The sharing flow mounts outside this dialog, which closes after a successful create.
+      ...(shareRequested ? { onCreatedProject: onShareCreated } : {}),
+    };
+  };
   return <WebFolderPickerGateway.Provider value={gatewayUrl}>
     <AddProjectForm scope={scope} projects={projects} Button={AddProjectButton} FolderPicker={WebProjectFolderPicker}
       createContext={createContext} toErrorMessage={() => UNEXPECTED_FAILURE} onClose={onClose} shareAvailability={shareAvailability}
