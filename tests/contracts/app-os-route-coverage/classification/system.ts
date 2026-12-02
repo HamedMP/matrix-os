@@ -142,6 +142,5 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "POST /api/speech/transcriptions",
     "GET DELETE /api/speech/transcriptions/:p",
     "WS /ws/vocal",
-    "WS /ws/voice",
   ]),
 ];
