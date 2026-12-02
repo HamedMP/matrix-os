@@ -510,7 +510,7 @@ describe("page boundary", () => {
     await app.broker.receive(JSON.stringify({ type: "matrix:app-ready", launchId: "launch", documentId: "other" }), runtimeUrl);
     await settle();
     expect(keyScripts(app.scripts)).toHaveLength(2);
-    void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    void app.run("MatrixOS.terminal.tabs.list()");
     await settle();
     expect(JSON.parse(app.posted.at(-1)!)).toMatchObject({ kind: "os.call", key: first.key });
     expect(app.request).not.toHaveBeenCalled();
