@@ -19,14 +19,25 @@ enum MatrixSyncLaunchAgent {
         launchctl: ([String]) -> String?
     ) {
         let domain = "gui/\(uid)"
+        let service = "\(domain)/\(label)"
         guard exists(plist.path),
               let overrides = launchctl(["print-disabled", domain]),
               !overrides.split(separator: "\n").contains(where: { line in
                   let entry = line.trimmingCharacters(in: .whitespaces)
                   return entry == "\"\(label)\" => disabled" || entry == "\"\(label)\" => true"
-              }),
-              launchctl(["print", "\(domain)/\(label)"]) == nil else { return }
-        _ = launchctl(["bootstrap", domain, plist.path])
+              }) else { return }
+        guard let job = launchctl(["print", service]) else {
+            _ = launchctl(["bootstrap", domain, plist.path])
+            return
+        }
+        // A clean exit (sign-out) leaves the job loaded but stopped. The job's own state is the
+        // first `state` line. Without -k, kickstart never restarts a daemon that is already running.
+        let state = job.split(separator: "\n").lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("state = ") }
+        if state != "state = running" {
+            _ = launchctl(["kickstart", service])
+        }
     }
 
     private static func runLaunchctl(_ arguments: [String]) -> String? {

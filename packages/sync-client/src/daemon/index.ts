@@ -1167,8 +1167,12 @@ export function createDaemonAuthFileAccessors(
   if (resolution.source === "legacy") {
     const legacyAuthPath = join(authConfigDir, "auth.json");
     return {
-      loadAuth: () => loadAuth(legacyAuthPath),
-      clearAuth: () => clearAuth(legacyAuthPath),
+      // `matrix login` moves legacy auth into a profile, so resolve again on every read.
+      loadAuth: async () => (await resolveDaemonAuth({ profile: resolution.profileName }, authConfigDir)).auth,
+      clearAuth: async () => {
+        await clearAuth(legacyAuthPath);
+        await clearProfileAuth(resolution.profileName, authConfigDir);
+      },
     };
   }
 
