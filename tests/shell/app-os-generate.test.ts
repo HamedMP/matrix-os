@@ -20,6 +20,7 @@ vi.mock("@/lib/collaboration-organization-state", () => ({
 
 import { AppViewer } from "@/components/AppViewer";
 import { AppPermissionPromptHost } from "@/components/AppPermissionPromptHost";
+import { openAppSession } from "@/lib/app-session";
 import { resetWebSocketAuthTokenCacheForTests } from "@/lib/websocket-auth";
 
 type AppWindow = MatrixAppOs & { files: { mkdir(path: string): Promise<unknown> }; generate(context: string): unknown; navigate(route: string, context?: string): unknown };
@@ -204,7 +205,12 @@ describe("an app window and its installation", () => {
     await waitFor(() => expect(steps()).toEqual(["describe", "document", "describe", "document"]));
     act(() => files.changed("matrix-app:term", "change"));
     await waitFor(() => expect(steps().slice(4)).toEqual(["describe", "document"]));
+    let signIn!: () => void;
+    vi.mocked(openAppSession).mockReturnValueOnce(new Promise((resolve) => { signIn = () => resolve({ expiresAt: 0 }); }));
     view.rerender(createElement(AppViewer, { path: "matrix-app:notes" }));
+    await settle();
+    expect(steps().slice(6)).toEqual(["describe"]);
+    signIn();
     await load("matrix-app:notes");
     expect(steps().slice(6)).toEqual(["describe", "document"]);
   });
