@@ -8,6 +8,11 @@ const APPS_DIRECTORY = "apps";
 
 /** Admits or refuses a write or mkdir of one resolved location inside the home. */
 export type AppFileTargetGuard = (homePath: string, target: string) => Promise<void>;
+/**
+ * Whether the owner approved `apps.write` for the app and `installation` names
+ * that same installed app. False without an installation.
+ */
+export type AppsWriteCheck = (app: string, installation: string | undefined) => Promise<boolean>;
 export const anyAppFileTarget: AppFileTargetGuard = async () => undefined;
 
 async function statOrNull(path: string): Promise<BigIntStats | null> {
@@ -41,17 +46,24 @@ export async function isAppsSubtree(homePath: string, target: string): Promise<b
 
 /**
  * App code can run with another app's approvals, so changing it needs the
- * owner's `apps.write` approval on top of `files`.
+ * owner's `apps.write` approval on top of `files`, for the installation that
+ * asks. Elsewhere, `current` only refuses an installation that was replaced.
  */
-export function createAppsWriteGuard(allowed: () => Promise<boolean>): AppFileTargetGuard {
+export function createAppsWriteGuard({ allowed, current }: {
+  allowed: () => Promise<boolean>;
+  current: () => Promise<boolean>;
+}): AppFileTargetGuard {
   return async (homePath, target) => {
-    if (!await isAppsSubtree(homePath, target)) return;
+    if (!await isAppsSubtree(homePath, target)) {
+      if (!await current()) throw new AppFileError("forbidden", "app was replaced");
+      return;
+    }
     let approved: boolean;
     try { approved = await allowed(); }
     catch (error: unknown) {
       if (error instanceof GrantsUnavailableError) throw new AppFileError("unavailable", "app approvals unavailable");
       throw error;
     }
-    if (!approved) throw new AppFileError("forbidden", "apps.write not approved");
+    if (!approved) throw new AppFileError("forbidden", "apps.write not approved for this installation");
   };
 }
