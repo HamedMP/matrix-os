@@ -1,4 +1,4 @@
-import { isRegistered, unresolvedMount, type Registrations } from "./gateway-routes.js";
+import { isRegistered, isSocket, unresolvedMount, type Registrations } from "./gateway-routes.js";
 
 const group = (reason: string, paths: string[]): Array<[string, string]> => paths.map((path) => [path, reason]);
 
@@ -46,14 +46,31 @@ export const NON_GATEWAY_PATHS: Readonly<Record<string, string>> = Object.fromEn
     "/api/orgs/:p/mcp/servers/:p",
     "/api/orgs/:p/mcp/usage",
   ]),
+  ...group("Platform: shared lists, shared apps and connection tickets; the gateway only refuses them when collaboration is not configured", [
+    "/api/collaboration/connections",
+    "/api/collaboration/inbox",
+    "/api/collaboration/owner-runtime/connections",
+    "/api/collaboration/shared",
+    "/api/collaboration/shared-apps",
+    "/api/collaboration/shared-apps/:p",
+    "/api/collaboration/shared-apps/:p/launch",
+  ]),
   ...group("Platform: Slack and WhatsApp connections", [
     "/api/slack/oauth/callback",
     "/api/whatsapp/settings",
   ]),
+  ...group("Nobody: dead client code. No component uses the useVoice hook, and no server registers this socket", ["/ws/voice"]),
 ]);
 
 export function onlyGatewayRoutes(routes: ReadonlyMap<string, string[]>): Map<string, string[]> {
   return new Map([...routes].filter(([route]) => !Object.hasOwn(NON_GATEWAY_PATHS, route)));
+}
+
+/** Routes clients use that nothing in the gateway answers. A classification cannot excuse one: only an entry above can. */
+export function findUnservedRoutes(routes: ReadonlyMap<string, readonly string[]>, registrations: Registrations): string[] {
+  return [...routes]
+    .filter(([route]) => !isRegistered(route, registrations) && (isSocket(route) || unresolvedMount(route, registrations) === undefined))
+    .map(([route, files]) => `No gateway ${isSocket(route) ? "WebSocket upgrade" : "handler"} serves ${route} in ${files.join(", ")}`);
 }
 
 export function findNonGatewayProblems(

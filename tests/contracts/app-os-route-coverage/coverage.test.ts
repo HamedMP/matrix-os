@@ -6,7 +6,7 @@ import { REPOSITORY, fixture } from "./fixture.js";
 import { collectGatewayRegistrations, isRegistered, type Registrations } from "./gateway-routes.js";
 import { clientOperations } from "./operations.js";
 import { applyRecords, findImprecisePathProblems, findRecordProblems } from "./recorded.js";
-import { NON_GATEWAY_PATHS, findNonGatewayProblems, onlyGatewayRoutes } from "./non-gateway.js";
+import { NON_GATEWAY_PATHS, findNonGatewayProblems, findUnservedRoutes, onlyGatewayRoutes } from "./non-gateway.js";
 
 describe("client route collection", () => {
   it("normalizes template segments and drops queries", async () => {
@@ -371,6 +371,17 @@ describe("App OS route coverage", () => {
     const known = ["/api/chats", "/api/integrations/connect", "/api/system/private-network/machines", "/api/bridge/files", "/health"];
     expect(known.filter((route) => isRegistered(route, registrations))).toEqual(known);
     expect(findNonGatewayProblems(collected, registrations, NON_GATEWAY_PATHS)).toEqual([]);
+  });
+
+  it("finds a gateway handler for every other route, and an upgrade for every socket", () => {
+    const routes = onlyGatewayRoutes(collected);
+    expect(findUnservedRoutes(routes, registrations)).toEqual([]);
+    // The terminal's socket stops being an upgrade while clients still open it.
+    const path = "/ws/terminal/tab";
+    expect(routes.has(path)).toBe(true);
+    const plain: Registrations = { ...registrations, paths: new Map([...registrations.paths, [path, new Set(["GET"])]]) };
+    expect(findUnservedRoutes(routes, plain)).toEqual([expect.stringContaining(`No gateway WebSocket upgrade serves ${path} in `)]);
+    expect(findCoverageProblems(clientOperations(routes, plain), ROUTE_CLASSIFICATION)).toContain(`Stale classification WS ${path}`);
   });
 
   it("separates the methods of one path", () => {

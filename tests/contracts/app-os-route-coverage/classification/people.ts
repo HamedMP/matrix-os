@@ -1,7 +1,7 @@
 import { notForApps, type ClassificationGroup } from "./types.js";
 
 export const PEOPLE_ROUTES: ClassificationGroup[] = [
-  // Collaboration. Organizations belong to the platform: see non-gateway.ts
+  // Collaboration. Organizations, shared lists and connection tickets belong to the platform: see non-gateway.ts
   notForApps("Works with other people's access; the App OS API is owner-only", [
     "GET POST /api/collaboration/apps/:p/owner-bridge",
     "GET /api/collaboration/apps/:p/readiness",
@@ -9,15 +9,12 @@ export const PEOPLE_ROUTES: ClassificationGroup[] = [
     "GET /api/collaboration/apps/:p/readiness/registration",
     "GET POST DELETE /api/collaboration/apps/:p/share",
     "POST /api/collaboration/apps/:p/share/preflight",
-    "ANY /api/collaboration/connections",
     "POST /api/collaboration/direct-sessions",
     "DELETE /api/collaboration/direct-sessions/:p",
     "POST /api/collaboration/direct-sessions/:p/renew",
-    "ANY /api/collaboration/inbox",
     "GET /api/collaboration/invitations/:p",
     "POST /api/collaboration/invitations/:p/accept",
     "POST /api/collaboration/invitations/:p/decline",
-    "ANY /api/collaboration/owner-runtime/connections",
     "POST /api/collaboration/owner-runtime/sessions",
     "POST /api/collaboration/runtimes/:p/catalog/lookup",
     "POST /api/collaboration/runtimes/:p/scopes",
@@ -60,10 +57,6 @@ export const PEOPLE_ROUTES: ClassificationGroup[] = [
     "GET PATCH /api/collaboration/scopes/:p/terminal",
     "POST /api/collaboration/scopes/:p/terminal/actions",
     "GET PATCH /api/collaboration/scopes/:p/user-state",
-    "ANY /api/collaboration/shared",
-    "ANY /api/collaboration/shared-apps",
-    "ANY /api/collaboration/shared-apps/:p",
-    "ANY /api/collaboration/shared-apps/:p/launch",
     "WS /ws/collaboration/direct/scopes/:p/events",
     "WS /ws/collaboration/direct/scopes/:p/terminal",
   ]),

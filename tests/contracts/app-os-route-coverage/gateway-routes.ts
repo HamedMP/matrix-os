@@ -1,12 +1,15 @@
 import ts from "typescript";
 import { CONTRACTS, listSources, parse } from "./collect.js";
 import { HOLE, evaluate } from "./evaluate.js";
-import { passesOn, refuses } from "./handlers.js";
+import { passesOn, refuses, upgrades } from "./handlers.js";
 import { loadModules, type Modules } from "./modules.js";
 import { routerFinder, type Routers } from "./routers.js";
 
 export interface Registrations {
-  /** Full path patterns the gateway registers, with their methods. Empty when nothing there answers: middleware and refusals. */
+  /**
+   * Full path patterns the gateway registers, with their methods, and `WS` for a
+   * WebSocket upgrade. Empty when nothing there answers: middleware and refusals.
+   */
   paths: ReadonlyMap<string, ReadonlySet<string>>;
   /** Mounts whose router could not be resolved. What they serve is unknown. */
   unresolvedMounts: ReadonlySet<string>;
@@ -15,6 +18,8 @@ export interface Registrations {
 const GATEWAY = "packages/gateway/src";
 /** Stands for methods that are not named: `all()`, or a method only known at run time. */
 export const UNNAMED = "ANY";
+/** Stands for a WebSocket upgrade. */
+export const UPGRADE = "WS";
 const METHODS = new Set(["get", "post", "put", "patch", "delete", "options", "all"]);
 const HTTP_METHOD = /^[A-Z]+$/;
 
@@ -38,6 +43,7 @@ function registration(call: ts.CallExpression, modules: Modules): Registered | n
     path = args[1]!;
   } else if (!computed && !METHODS.has(name)) return null;
   const paths = texts(path, modules).filter((text) => /^[/*]/.test(text)).map((text) => text.replace(/^\*/, "/*").replaceAll(HOLE, ":p"));
+  if (args.slice(1).some((arg) => upgrades(arg, modules))) return { paths, methods: [...methods, UPGRADE], receiver: callee.expression };
   const handler = args.at(-1)!;
   const silent = name === "on" ? passesOn(handler, modules) : name === "all" && refuses(handler, modules);
   return { paths, methods: silent ? [] : methods, receiver: callee.expression };
@@ -116,8 +122,11 @@ function serves(pattern: string, route: string): boolean {
   return expected.length === actual.length;
 }
 
+export const isSocket = (route: string): boolean => /^\/ws(?:\/|$)|\/websockify$/.test(route);
+
+/** Whether the gateway answers a route: with any method, or with an upgrade when it is a socket. Refusals do not count. */
 export function isRegistered(route: string, { paths }: Registrations): boolean {
-  return [...paths.keys()].some((pattern) => serves(pattern, route));
+  return [...paths].some(([pattern, methods]) => (isSocket(route) ? methods.has(UPGRADE) : methods.size > 0) && serves(pattern, route));
 }
 
 /** Per segment 2 for the same word or a parameter for `:p`, 1 for the other kind, and 0 for a wildcard. Compares as text. */
@@ -137,8 +146,6 @@ export function servingPatterns(route: string, { paths }: Registrations): Array<
   return [...paths].filter(([pattern]) => serves(pattern, route))
     .map(([pattern, methods]) => ({ shape: shapeOf(pattern), methods, exactness: exactnessOf(pattern, route) }));
 }
-
-export const isSocket = (route: string): boolean => /^\/ws(?:\/|$)|\/websockify$/.test(route);
 
 /** Whether a pattern has this exact shape: `:p` only where the pattern has a parameter, and no wildcard. */
 export function isNamedByGateway(route: string, { paths }: Registrations): boolean {
