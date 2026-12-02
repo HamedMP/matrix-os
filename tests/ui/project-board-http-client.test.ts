@@ -196,7 +196,7 @@ describe("createHttpProjectBoardClient requests", () => {
     const started = { task: task(1, { status: "in_progress" }), session: null, firstMessage: "MOS-1: Task 1" };
     const { fetch, calls } = fakeFetch(() => json(started, 201));
     expect(await client(fetch).startWork("task_1", { kind: "chat" })).toEqual(started);
-    expect(calls[0]!.body).toEqual({ kind: "chat" });
+    expect(calls[0]!.body).toEqual({ kind: "chat", clientRequestId: expect.stringMatching(/^req_/) });
   });
 
   it("finds a chat's ticket with the chatId filter", async () => {
@@ -216,7 +216,7 @@ describe("createHttpProjectBoardClient requests", () => {
     );
     const board = client(fetch);
     expect((await board.startWork("task_1", { kind: "terminal" })).session).toEqual(session);
-    expect(calls[0]!.body).toEqual({ kind: "terminal" });
+    expect(calls[0]!.body).toEqual({ kind: "terminal", clientRequestId: expect.stringMatching(/^req_/) });
     const attached = await board.attachSession("task_1", { ref: "term.ws_1.tab_1", kind: "terminal", title: "Tab" });
     expect(attached.ref).toBe("term.ws_1.tab_1");
     expect(calls[1]!.url.pathname).toBe("/vm/ana/api/projects/my-proj/tasks/task_1/sessions");
@@ -224,6 +224,41 @@ describe("createHttpProjectBoardClient requests", () => {
     await board.detachSession("task_1", "term.ws_1.tab_1");
     expect(calls[2]!.method).toBe("DELETE");
     expect(calls[2]!.url.pathname).toBe("/vm/ana/api/projects/my-proj/tasks/task_1/sessions/term.ws_1.tab_1");
+  });
+
+  // Fault detected: a slow terminal start that timed out in the browser still created its tab on
+  // the gateway, and the user's retry carried no request id, so it created a second tab.
+  it("retries a failed start with the same request id, and gives a new start a new one", async () => {
+    const session = { ref: "term.ws_1.tab_0", kind: "terminal", title: "Terminal 1", role: "main", agentStatus: "idle" } as const;
+    const { fetch, calls } = fakeFetch(
+      () => { throw new DOMException("timed out", "TimeoutError"); },
+      () => json({ task: task(1, { sessions: [session] }), session }),
+      () => json({ task: task(1, { sessions: [session] }), session }),
+    );
+    const board = client(fetch);
+    await expect(board.startWork("task_1", { kind: "terminal" })).rejects.toBeInstanceOf(ProjectBoardRequestError);
+    expect((await board.startWork("task_1", { kind: "terminal" })).session).toEqual(session);
+    await board.startWork("task_1", { kind: "terminal" });
+    const ids = calls.map((call) => (call.body as { clientRequestId?: string }).clientRequestId);
+    expect(ids[0]).toMatch(/^req_[A-Za-z0-9_-]+$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  // Fault detected: a rejected push came back as 200 with no pull request, and the client kept only
+  // the unchanged task, so Create pull request finished with neither a PR nor an error.
+  it("fails a pull request that the gateway could not open, and returns the task of one it opened", async () => {
+    const git = { branch: "task/mos-1-task-1", dirty: false, ahead: 1, behind: 0, changedFiles: 1, pullRequest: null, prStatus: "unavailable" };
+    const pullRequest = { number: 7, url: "https://github.com/o/r/pull/7", state: "open", checks: "none", review: "none" } as const;
+    const { fetch, calls } = fakeFetch(
+      () => json({ task: task(1), git }),
+      () => json({ task: task(1, { pullRequest }), git: { ...git, pullRequest, prStatus: "ok" } }),
+    );
+    const board = client(fetch);
+    await expect(board.createPullRequest("task_1")).rejects.toBeInstanceOf(ProjectBoardRequestError);
+    expect((await board.createPullRequest("task_1")).pullRequest?.number).toBe(7);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url.pathname).toBe("/vm/ana/api/projects/my-proj/tasks/task_1/pull-request");
   });
 
   it("reads the board routes and comments", async () => {
