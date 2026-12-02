@@ -594,13 +594,20 @@ async function newerBanDecision(db: PlatformDB, clerkUserId: string, record: Fle
  * Returns how many were queued.
  */
 async function queueCompResumes(trx: PlatformDB, clerkUserId: string, fallbackSubscriptionId: string | null, now: Date): Promise<number> {
-  const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot', 'substrate'])
-    .where('clerk_user_id', '=', clerkUserId).where('provisioning_class', '=', 'customer')
-    .where('status', 'in', ['suspended', 'suspending']).where('deleted_at', 'is', null)
-    .where('substrate', '!=', 'metal').execute();
-  // A runtime still running while its suspension was asked to stop gets no
-  // resume: there is nothing to undo unless the suspension lands, and the
-  // dispatcher's own compensation handles a reversal that does land.
+  // Suspended or suspending runtimes resume now. A runtime whose suspension is
+  // already in flight may still be powered off after the cancel request lands
+  // (past the dispatcher's last check), so it also gets a resume, timed after
+  // that suspension's lease can have ended; resuming a running VPS is a no-op.
+  const machines = await trx.executor.selectFrom('user_machines as m')
+    .select(['m.runtime_slot', sql<boolean>`m.status NOT IN ('suspended', 'suspending')`.as('in_flight_only')])
+    .where('m.clerk_user_id', '=', clerkUserId).where('m.provisioning_class', '=', 'customer')
+    .where('m.deleted_at', 'is', null).where('m.substrate', '!=', 'metal')
+    .where((eb) => eb.or([
+      eb('m.status', 'in', ['suspended', 'suspending']),
+      eb.exists(eb.selectFrom('billing_runtime_actions as a').select(sql<number>`1`.as('one'))
+        .whereRef('a.machine_id', '=', 'm.machine_id').where('a.action', '=', 'suspend').where('a.status', '=', 'running')),
+    ]))
+    .execute();
   let queued = 0;
   for (const machine of machines) {
     const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
@@ -608,14 +615,18 @@ async function queueCompResumes(trx: PlatformDB, clerkUserId: string, fallbackSu
       .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
     const subscriptionId = subscription?.stripe_subscription_id ?? fallbackSubscriptionId;
     if (!subscriptionId) continue;
+    const executeAfter = machine.in_flight_only ? new Date(now.getTime() + IN_FLIGHT_SUSPEND_SETTLE_MS) : now;
     const action = await enqueueBillingRuntimeAction(trx, {
       clerkUserId, runtimeSlot: machine.runtime_slot, stripeSubscriptionId: subscriptionId,
-      action: 'resume', reason: 'billing_recovered', executeAfter: now.toISOString(), createdAt: now.toISOString(),
+      action: 'resume', reason: 'billing_recovered', executeAfter: executeAfter.toISOString(), createdAt: now.toISOString(),
     });
     if (action) queued += 1;
   }
   return queued;
 }
+
+/** Long enough for an in-flight billing suspension to finish or stop before the compensating resume runs. */
+const IN_FLIGHT_SUSPEND_SETTLE_MS = 5 * 60_000;
 
 /**
  * Cancels every queued billing suspension of the owner's runtimes and asks a
