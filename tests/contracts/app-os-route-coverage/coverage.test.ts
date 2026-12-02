@@ -4,6 +4,7 @@ import { ROUTE_CLASSIFICATION } from "./classification.js";
 import { collectClientRouteFiles, collectClientRoutes, findCoverageProblems } from "./collect.js";
 import { REPOSITORY, fixture } from "./fixture.js";
 import { collectGatewayRegistrations, isRegistered, type Registrations } from "./gateway-routes.js";
+import { clientOperations } from "./operations.js";
 import { applyRecords, findImprecisePathProblems, findRecordProblems } from "./recorded.js";
 import { NON_GATEWAY_PATHS, findNonGatewayProblems, onlyGatewayRoutes } from "./non-gateway.js";
 
@@ -157,7 +158,7 @@ describe("recorded routes", () => {
   const SOURCE = { [FILE]: `const send = ({ path }) => post(\`/api/speech\${path}\`); send({ path: "/capabilities" });` };
   const recorded = [{ route: "/api/speech/capabilities", file: FILE, snippet: 'path: "/capabilities"' }];
   const dropped = [{ path: "/api/speech", file: FILE, covers: ["/api/speech/capabilities"] }];
-  const none: Registrations = { paths: new Set(), unresolvedMounts: new Set() };
+  const none: Registrations = { paths: new Map(), unresolvedMounts: new Set() };
 
   it("join the collected routes, replace imprecise paths of their file, and need a classification", async () => {
     const root = await fixture(SOURCE);
@@ -187,7 +188,7 @@ describe("recorded routes", () => {
   });
 
   it("fail imprecise paths that are stale, registered or not replaced by a known route", () => {
-    const registrations: Registrations = { paths: new Set(["/api/items/:id", "/api/words/one", "/api/*"]), unresolvedMounts: new Set() };
+    const registrations: Registrations = { paths: new Map(["/api/items/:id", "/api/words/one", "/api/*"].map((path) => [path, new Set(["GET"])])), unresolvedMounts: new Set() };
     const collected = new Map(["/api/items/:p", "/api/words/:p"].map((path): [string, string[]] => [path, [FILE]]));
     expect(findImprecisePathProblems(collected, registrations, [], [
       { path: "/api/items/:p", file: FILE, covers: [] },
@@ -291,7 +292,7 @@ describe("gateway boundary", () => {
 
   it("fails non-gateway entries that are unused, registered by the gateway or without a reason", () => {
     const routes = new Map(["/api/ours", "/api/both", "/api/bare"].map((route): [string, string[]] => [route, ["shell/src/a.ts"]]));
-    const registrations = { paths: new Set(["/api/both"]), unresolvedMounts: new Set<string>() };
+    const registrations = { paths: new Map([["/api/both", new Set(["GET"])]]), unresolvedMounts: new Set<string>() };
     expect(findNonGatewayProblems(routes, registrations, {
       "/api/ours": "Platform", "/api/both": "Platform", "/api/bare": " ", "/api/gone": "Platform",
     })).toEqual([
@@ -330,10 +331,12 @@ describe("App OS route coverage", () => {
   let scanned: Map<string, string[]>;
   let collected: Map<string, string[]>;
   let registrations: Registrations;
+  let operations: Map<string, string[]>;
   beforeAll(async () => {
     scanned = await collectClientRouteFiles(REPOSITORY);
     collected = applyRecords(scanned);
     registrations = await collectGatewayRegistrations(REPOSITORY);
+    operations = clientOperations(onlyGatewayRoutes(collected), registrations);
   }, 120_000);
 
   it("collects the real routes earlier versions missed", () => {
@@ -370,12 +373,34 @@ describe("App OS route coverage", () => {
     expect(findNonGatewayProblems(collected, registrations, NON_GATEWAY_PATHS)).toEqual([]);
   });
 
-  it("classifies every gateway route first-party clients use", () => {
+  it("separates the methods of one path", () => {
+    const of = (path: string) => [...operations.keys()].filter((key) => key.endsWith(` ${path}`));
+    expect(of("/api/chats/:p")).toEqual(["DELETE /api/chats/:p", "GET /api/chats/:p"]);
+    expect(of("/api/chats/:p/shares")).toEqual(["DELETE", "GET", "POST"].map((method) => `${method} /api/chats/:p/shares`));
+    expect(ROUTE_CLASSIFICATION["GET /api/terminal/workspaces"]).toEqual({ exposed: "terminal.tabs.list" });
+    expect(ROUTE_CLASSIFICATION["POST /api/terminal/workspaces/ensure"]).toEqual({ planned: 3 });
+  });
+
+  it("names every Browser Lab endpoint its clients use", () => {
+    // ANY is the gateway's catch-all for Browser Lab files, which also matches its other paths.
+    const lab = [...operations.keys()].filter((key) => key.includes(" /apps/browser-lab/") && !key.startsWith("ANY "));
+    expect(lab.sort()).toEqual([
+      "GET /apps/browser-lab/api/browser-status", "GET /apps/browser-lab/api/status", "GET /apps/browser-lab/api/viewer-session",
+      "GET /apps/browser-lab/viewer/:p", "POST /apps/browser-lab/api/browser-automation", "POST /apps/browser-lab/api/browser-control",
+      "POST /apps/browser-lab/api/browser-session", "POST /apps/browser-lab/api/control", "WS /apps/browser-lab/viewer/websockify",
+    ]);
+    // Gateway endpoints of another app would disappear into /apps/:p.
+    const named = [...registrations.paths.keys()].filter((path) => /^\/apps\/[^:*]/.test(path));
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((path) => !path.startsWith("/apps/browser-lab/"))).toEqual([]);
+  });
+
+  it("classifies every method of every gateway route first-party clients use", () => {
     // At least one route per client tree: a tree that stops being read must not pass quietly.
     const trees = ["shell/src/", "desktop/src/", "apps/mobile/", "packages/ui/src/"];
     const files = [...collected.values()].flat();
     for (const tree of trees) expect(files.some((file) => file.startsWith(tree)), tree).toBe(true);
-    expect(findCoverageProblems(onlyGatewayRoutes(collected), ROUTE_CLASSIFICATION)).toEqual([]);
+    expect(findCoverageProblems(operations, ROUTE_CLASSIFICATION)).toEqual([]);
   });
 
   it("exposes every gateway operation through at least one classified route", () => {

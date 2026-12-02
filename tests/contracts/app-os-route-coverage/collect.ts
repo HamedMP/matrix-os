@@ -56,7 +56,10 @@ export function gatewayRoute(text: string): string | null {
   const path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
   if (path === undefined) return null;
   if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return path.lastIndexOf("/") === 0 ? path : null;
-  const tree = /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
+  const lab = /^\/apps\/browser-lab\/(api|viewer)\/(.*)$/.exec(path);
+  // Browser Lab has gateway endpoints of its own. Any other viewer path is a file of the viewer page.
+  if (lab?.[1] === "viewer") return lab[2] === "websockify" ? path : "/apps/browser-lab/viewer/:p";
+  const tree = lab ? undefined : /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
   if (tree) return path.length > tree.length + 2 && !path.includes("*") ? `/${tree}/:p` : null;
   // A closing slash marks a prefix to compare with, not a request.
   if (path === "/api" || path.endsWith("/")) return null;
@@ -154,6 +157,7 @@ export function findCoverageProblems(
   }
   for (const [route, entry] of Object.entries(classification)) {
     if ("exposed" in entry && !isAppOsOperationName(entry.exposed)) problems.push(`Unknown operation ${String(entry.exposed)} for ${route}`);
+    if ("exposed" in entry && route.startsWith("ANY ")) problems.push(`Name the exact method that ${entry.exposed} uses for ${route.slice(4)}`);
     if ("notForApps" in entry && entry.notForApps.trim() === "") problems.push(`Missing reason for ${route}`);
     if (!routes.has(route)) problems.push(`Stale classification ${route}`);
   }
