@@ -311,3 +311,17 @@ describe('Hetzner metrics body limit', () => {
     expect(pulled).toBeLessThan(10);
   }, 10_000);
 });
+
+describe('action cursor validation', () => {
+  it('answers 400, not 500, for an action cursor whose position is not a timestamp', async () => {
+    const request = routes('owner');
+    for (const p of ['not-a-date', '2026-13-40T99:99:99.000Z', "2026-12-01'; --"]) {
+      const cursor = Buffer.from(JSON.stringify({ p, m: 'fa_test00000000' })).toString('base64url');
+      const res = await request(`/actions?cursor=${cursor}`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_request' });
+    }
+    const valid = Buffer.from(JSON.stringify({ p: NOW.toISOString(), m: 'fa_test00000000' })).toString('base64url');
+    expect((await request(`/actions?cursor=${valid}`)).status).toBe(200);
+  });
+});
