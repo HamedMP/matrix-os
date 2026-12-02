@@ -34,7 +34,7 @@ async function fixture(actor: string) {
   const runtime = createNotificationPreferenceRuntime({ homePath, env: { MATRIX_USER_ID: owner }, reviewStore: createReviewStore({ homePath }) });
   const app = new Hono(); app.use("*", authMiddleware(token));
   app.get("/api/whoami", c => c.json(requireRequestPrincipal(c)));
-  registerGatewayCodingAgentRoutes(app, { notificationPreferences: runtime.legacy,
+  registerGatewayCodingAgentRoutes(app, { notificationPreferences: runtime.legacy.preferences,
     service: { getSummary: async () => { throw new Error("not used"); } },
     projects: { createProject: async () => { throw new Error("not used"); }, getProject: async () => { throw new Error("not used"); } } });
   registerFileRoutes(app, { homePath, getPrincipal: requireRequestPrincipal,
@@ -73,16 +73,9 @@ describe.each([owner, viewer])("notification configuration file isolation for %s
     expect((await request("/api/notifications/preferences")).status).toBe(actor === owner ? 200 : 403);
     expect((await request("/api/notifications/preferences", { method: "PUT", headers: { "content-type": "application/json" },
       body: JSON.stringify(DEFAULT_NOTIFICATION_PREFERENCES) })).status).toBe(actor === owner ? 200 : 403);
-    const legacyRead = await request("/api/coding-agents/notification-preferences");
-    expect(legacyRead.status).toBe(actor === owner ? 200 : 403);
-    const legacyPut = await request("/api/coding-agents/notification-preferences", { method: "PUT",
-      headers: { "content-type": "application/json", "if-match": legacyRead.headers.get("etag") ?? '"0"' },
-      body: JSON.stringify({ attentionPush: { approval: true, input: true, failed: true, completed: true } }) });
-    expect(legacyPut.status).toBe(actor === owner ? 200 : 403);
-    const ownerPatch = await request("/api/coding-agents/notification-preferences", { method: "PATCH",
-      headers: { "content-type": "application/json" }, body: JSON.stringify({ attentionPush: { approval: false } }) });
-    expect(ownerPatch.status).toBe(actor === owner ? 200 : 403);
-    if (actor === owner) expect((await (await request("/api/notifications/preferences")).json()).preferences.events.approval).toBe(false);
+    for (const method of ["GET", "PUT", "PATCH"]) {
+      expect((await request("/api/coding-agents/notification-preferences", { method })).status).toBe(404);
+    }
   });
 
   it("cannot seed the reserved parent through destination-side moves, copies, or raw writes", async () => {

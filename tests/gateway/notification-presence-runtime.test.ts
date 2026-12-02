@@ -43,7 +43,8 @@ async function start() {
     resolveMatrixMcpCapability: (token) => token === "test-delegated-capability" ? OWNER : null,
   }));
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
-  const runtime = createNotificationPresenceRuntime({ db, env: process.env, now: () => now });
+  const sendTest = vi.fn(async (_deviceId: string) => ({ delivered: false, channel: null }) as const);
+  const runtime = createNotificationPresenceRuntime({ db, env: process.env, now: () => now, sendTest });
   runtime.registerRoutes(app, upgradeWebSocket);
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
   injectWebSocket(server);
@@ -82,7 +83,12 @@ async function start() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   }
-  return { connect, devices, db, runtime, now: () => now, advance: (ms: number) => { now += ms; } };
+  function testNotice(body: unknown, bearer = TOKEN) {
+    return app.request("/api/notifications/test", { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify(body) });
+  }
+  return { connect, devices, testNotice, sendTest, db, runtime, now: () => now, advance: (ms: number) => { now += ms; } };
 }
 
 async function tokenFor(userId: string): Promise<string> {
@@ -98,7 +104,8 @@ it("registers clients before ready and retains owner changes across a replacemen
   await vi.waitFor(() => expect(first.frames).toEqual([{ type: "ready" }]));
   const device = { deviceId: DEVICE, surface: "electron", permission: "granted", enabled: true,
     appVersion: "1.2.3", label: "Electron Desktop", lastSeenAt: new Date(now()).toISOString() };
-  expect(await (await devices()).json()).toEqual({ devices: [device] });
+  expect(await (await devices("?runtime=review")).json()).toEqual({ devices: [device] });
+  expect((await devices("?runtime=review&runtime=primary")).status).toBe(400);
   await first.send(presence);
   await vi.waitFor(() => expect(runtime.registry?.list(OWNER)).toMatchObject([
     { deviceId: DEVICE, presence, enabled: true, receivedAt: now(), lastActiveAt: now() - 200 },
@@ -174,4 +181,21 @@ it("caps frame bytes and arrival rate, requires hello first, and responds to val
   await vi.waitFor(() => {
     for (const socket of [noHello, oversize, duplicateField, client]) expect(socket.code()).toBe(1008);
   });
+});
+
+it("restricts test requests to the owner, a device ID and three sends per minute", async () => {
+  const { testNotice, sendTest, advance } = await start();
+  expect((await testNotice({ deviceId: DEVICE }, await tokenFor(STRANGER))).status).toBe(403);
+  expect((await testNotice({ deviceId: DEVICE, title: "user-controlled" })).status).toBe(400);
+  expect((await testNotice({ deviceId: "x".repeat(1024) })).status).toBe(413);
+  for (let index = 0; index < 3; index++) {
+    const result = await testNotice({ deviceId: DEVICE });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ delivered: false, channel: null });
+  }
+  expect((await testNotice({ deviceId: DEVICE })).status).toBe(429);
+  expect(sendTest).toHaveBeenCalledTimes(3);
+  expect(sendTest).toHaveBeenCalledWith(DEVICE);
+  advance(60_000);
+  expect((await testNotice({ deviceId: DEVICE })).status).toBe(200);
 });

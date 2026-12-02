@@ -1095,6 +1095,7 @@ export async function createGateway(config: GatewayConfig) {
 
   const notificationPresence = createNotificationPresenceRuntime({
     db: ownerDatabaseServices?.kyselyInstance ?? null, env: process.env, warn: logBestEffortFailure,
+    sendTest: deviceId => ownerDatabaseServices?.notificationRouter?.testBanner?.(deviceId),
   });
   if (ownerDatabaseServices) ownerDatabaseServices.notificationPresence = notificationPresence.registry;
   const configPath = join(homePath, "system/config.json");
@@ -1257,7 +1258,7 @@ export async function createGateway(config: GatewayConfig) {
     reviews: codingAgentReviewSummaryStore,
     files: codingAgentFileStore,
     sourceControl: codingAgentSourceControlStore,
-    notificationPreferences: codingAgentNotificationPreferenceStore,
+    notificationPreferences: codingAgentNotificationPreferenceStore.preferences,
     notificationDatabase: kyselyInstance,
     onNotificationOpened: id => ownerDatabaseServices?.notificationRouter?.onOpened(id),
     projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
