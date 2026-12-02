@@ -74,6 +74,9 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     return JSON.parse(text);
   }
 
+  /** Runs now, so the input is copied before the app can change it. A throw becomes a rejection. */
+  function attempt(work) { return new Promise(function(resolve) { resolve(work()); }); }
+
   function describe() {
     return Promise.resolve().then(function() { return transport.describe(); }).then(null, function(error) {
       warn("describe failed", error);
@@ -91,7 +94,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
   }
 
   function call(name, input) {
-    return Promise.resolve().then(function() {
+    return attempt(function() {
       requireName(name);
       var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_CALL_REQUEST_BYTES});
       return Promise.resolve().then(function() { return transport.call(name, payload); })
@@ -109,13 +112,13 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       try { if (handlers && typeof handlers[method] === "function") Promise.resolve(handlers[method](value)).then(null, failed); }
       catch (error) { failed(error); }
     }
-    function finish(reason) {
-      if (closed) return false;
+    function finish(reason, beforeNotify) {
+      if (closed) return;
       closed = true;
+      if (beforeNotify) beforeNotify();
       notify("onClose", reasons.indexOf(reason) >= 0 ? reason : "unavailable");
-      return true;
     }
-    return Promise.resolve().then(function() {
+    return attempt(function() {
       requireName(name);
       var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
       return Promise.resolve().then(function() {
@@ -132,8 +135,9 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
           try { stream.send(payload); } catch (error) { throw errorFrom(error); }
         },
         close: function() {
-          if (!finish("closed")) return;
-          try { stream.close(); } catch (error) { warn("close failed", error); }
+          finish("closed", function() {
+            try { stream.close(); } catch (error) { warn("close failed", error); }
+          });
         }
       });
     });
