@@ -225,7 +225,8 @@ keeps its grant, because the decision was once per app.
 
 | Layer | Scope |
 | --- | --- |
-| 1 | Registry, schemas, scopes, coverage test (contracts) |
+| 1 | Registry, schemas, scopes (contracts) |
+| 1b | Route coverage test |
 | 2 | Gateway call route, trust and grant checks, grant store and routes |
 | 3 | Gateway stream socket and transport-neutral terminal attach |
 | 4 | Web host (Web Canvas, Web Desktop, Web Mobile): bridge, prompt, revoke list, `generate()` and `navigate()` gating |

@@ -10,7 +10,7 @@
 
 **Spec:** `specs/2732-app-os-api/spec.md` (read it with this plan)
 
-**Ticket:** ENG-635. **Delivery:** one GitHub native stack, six PRs, one per task group below.
+**Ticket:** ENG-635. **Delivery:** one GitHub native stack, seven PRs. Task 2 (route coverage) is its own PR, `1b`, to keep PR 1 reviewable.
 
 ## Global Constraints
 
@@ -145,7 +145,7 @@ export interface AppOsGrantStore {
 export function authorizeAppOs(deps, app: string, operation: string, input: unknown): Promise<{ ok: true; app: AppOsApp; scope: AppOsScope } | { ok: false; error: AppOsCallReply["error"] }>;
 export function registerAppOs(app: Hono, deps: AppOsDeps): { close(): Promise<void> };
 ```
-Order: owner principal (`isInteractiveOwnerPrincipal`, or the configured owner when self-hosted and not delegated), body limit, schema, admission, eligibility, declaration, grant, dispatch, output projection. `kernel.submit` and `apps.write` count as declared only for eligible apps (`kernel.submit` via `agents.run`; `apps.write` still needs `files`).
+Order: owner principal (`isInteractiveOwnerPrincipal`, or the configured owner when self-hosted and not delegated), body limit, schema, admission, eligibility, declaration, grant, dispatch, output projection. Eligible apps count as having declared `agents.run` for `kernel.submit` only. `apps.write` must be listed in the manifest, next to `files`; the file-route test proves an app that did not declare it cannot obtain the grant.
 
 - [ ] **Step 1: Failing tests:** each order step refuses with its exact code; `approval_required` carries the scope; a delegated run bearer gets 403 on every route; `POST /api/app-grants` refuses an ineligible app, an undeclared scope and an ordinary scope; `terminal.tabs.list` omits Herdr tabs and unknown fields; `kernel.submit` refuses the 11th call in a minute; an app with `files` writing `apps/x/matrix.json` gets `forbidden` and the file is unchanged, and with a grant succeeds; the same write to `docs/a.txt` still works.
 - [ ] **Step 2: See them fail. Step 3: Implement. Step 4: Pass. Step 5: Commit.**

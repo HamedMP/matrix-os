@@ -17,8 +17,9 @@ The spec states acceptance checks rather than numbered stories. They map to:
 
 | PR | Branch | Tasks | Depends on |
 | --- | --- | --- | --- |
-| 1 contracts | `app-platform-api` | T001-T007 | `main` |
-| 2 gateway calls | `app-os/02-gateway-calls` | T008-T015 | 1 |
+| 1 contracts | `app-platform-api` | T001-T005 | `main` |
+| 1b route coverage | `app-os/01b-route-coverage` | T006-T007 | 1 |
+| 2 gateway calls | `app-os/02-gateway-calls` | T008-T015 | 1b |
 | 3 gateway streams | `app-os/03-gateway-streams` | T016-T021 | 2 |
 | 4 web host | `app-os/04-web-host` | T022-T028 | 3 |
 | 5 native hosts | `app-os/05-native-hosts` | T029-T034 | 4 |

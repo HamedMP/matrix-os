@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { AppGenerateContextSchema } from "#app-ai";
-import { AppOsErrorCodeSchema } from "#app-os/protocol";
+import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
 import type { AppOsScope } from "#app-os/scopes";
 import {
   IsoTimestampSchema,
@@ -38,6 +38,10 @@ const NonNegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** Herdr terminals are not part of the App OS API. */
 export const AppOsTerminalRefSchema = TerminalRefSchema.refine((ref) => !isHerdrTerminalRef(ref));
 
+/**
+ * Native tabs carry `workspaceId` and `id`. The gateway turns them into `ref`
+ * and leaves out Herdr tabs before parsing with this schema.
+ */
 const TerminalListSchema = z.object({
   workspaces: z.array(z.object({
     id: TerminalWorkspaceIdSchema,
@@ -134,7 +138,9 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
   /** Another client took over input. Attach again to take it back. */
   z.object({ type: z.literal("lease-revoked") }),
   z.object({ type: z.literal("exit"), exitCode: z.number().int().nullable() }),
-  z.object({ type: z.literal("error"), code: AppOsErrorCodeSchema, message: z.string().min(1).max(200) }),
+  /** The message always becomes the fixed one of the code. */
+  z.object({ type: z.literal("error"), code: AppOsErrorCodeSchema, message: z.string() })
+    .overwrite((frame) => ({ ...frame, message: APP_OS_ERROR_MESSAGES[frame.code] })),
 ]);
 
 const operations = {
