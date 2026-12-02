@@ -1,10 +1,10 @@
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { AppOsServerFrameSchema, type AppOsServerFrame } from "@matrix-os/contracts/app-os";
+import { APP_OS_ERROR_MESSAGES, AppOsServerFrameSchema, type AppOsServerFrame } from "@matrix-os/contracts/app-os";
 import { TerminalRuntimeSocketServer, TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/index.js";
 import { jwtHeaders, stubManagedEnv, TOKEN } from "../../gateway/app-os/gateway.js";
 import { createUnixSocketTempDir } from "../../helpers/unix-socket-temp.js";
@@ -20,6 +20,15 @@ let ref: { workspaceId: string; tabId: string };
 let bearer: string;
 const typed: string[] = [];
 const sockets: WebSocket[] = [];
+
+function installApp(): void {
+  const app = join(gateway.homePath, "apps", APP);
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "matrix.json"), JSON.stringify({
+    name: "Terminal Lite", slug: "lite", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0",
+    scope: "personal", listingTrust: "first_party", permissions: ["terminal.list", "terminal.control"],
+  }));
+}
 
 beforeAll(async () => {
   directory = await createUnixSocketTempDir();
@@ -42,12 +51,7 @@ beforeAll(async () => {
   stubManagedEnv({ MATRIX_TERMINAL_RUNTIME_SOCKET: socketPath });
   bearer = (await jwtHeaders()).authorization!;
   gateway = await startTestGateway({ authToken: TOKEN });
-  const app = join(gateway.homePath, "apps", APP);
-  mkdirSync(app, { recursive: true });
-  writeFileSync(join(app, "matrix.json"), JSON.stringify({
-    name: "Terminal Lite", slug: "lite", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0",
-    scope: "personal", listingTrust: "first_party", permissions: ["terminal.list", "terminal.control"],
-  }));
+  installApp();
   // The app index is cached for one second.
   await new Promise((resolve) => setTimeout(resolve, 1_100));
 }, 60_000);
@@ -68,30 +72,43 @@ async function request(method: string, path: string, body?: unknown) {
   });
   return { status: response.status, body: await response.json() };
 }
-function connect(token: string) {
-  const query = new URLSearchParams({ app: APP, token });
+function connect(token: string, installation: string) {
+  const query = new URLSearchParams({ app: APP, installation, token });
   const socket = new WebSocket(`${gateway.url.replace("http", "ws")}/ws/app-os?${query}`);
   sockets.push(socket);
   return socket;
 }
 const ok = (result: unknown) => ({ status: 200, body: { ok: true, result } });
 
-it("approves a nested app, streams its terminal, and closes the stream when the approval is removed", async () => {
-  const ask = () => request("POST", "/api/app-os/call", { app: APP, operation: "permissions.request", input: { scope: "terminal.control" } });
-  const asked = await ask();
-  expect(asked).toMatchObject({ status: 200, body: { ok: false, error: { code: "approval_required", scope: "terminal.control" } } });
-
-  const socket = connect(bearer.slice("Bearer ".length));
+/** One window of the app as its host opens it: the installation first, then the document's calls and its socket. */
+async function openWindow() {
+  const described = await request("POST", "/api/app-os/call", { app: APP, operation: "os.describe", input: {} });
+  const installation = described.body.result.installation as string;
+  expect(installation).toMatch(/^[a-f0-9]{64}$/);
+  const socket = connect(bearer.slice("Bearer ".length), installation);
   const frames: AppOsServerFrame[] = [];
   socket.on("message", (data) => { frames.push(AppOsServerFrameSchema.parse(JSON.parse(String(data)))); });
   await vi.waitFor(() => expect(frames).toEqual([{ type: "ready" }]), { timeout: 10_000 });
   const send = (frame: object) => socket.send(JSON.stringify(frame));
-  const attach = (id: string) => send({ type: "open", id, operation: "terminal.tab.attach", input: { ref, mode: "control", cols: 80, rows: 24 } });
+  return {
+    installation, frames, send,
+    call: (operation: string, input: unknown) => request("POST", "/api/app-os/call", { app: APP, operation, input, installation }),
+    approve: () => request("POST", "/api/app-grants", { app: APP, scope: "terminal.control", installation }),
+    attach: (id: string) => send({ type: "open", id, operation: "terminal.tab.attach", input: { ref, mode: "control", cols: 80, rows: 24 } }),
+    type: (id: string, data: string) => send({ type: "data", id, frame: { type: "input", data } }),
+  };
+}
+
+it("approves a nested app, streams its terminal, and closes the stream when the approval is removed", async () => {
+  const { installation, frames, send, call, approve, attach, type } = await openWindow();
+  const ask = () => call("permissions.request", { scope: "terminal.control" });
+  const asked = await ask();
+  expect(asked).toMatchObject({ status: 200, body: { ok: false, error: { code: "approval_required", scope: "terminal.control", installation } } });
 
   // Opening a stream carries the same approval request as a call.
   attach("early");
   await vi.waitFor(() => expect(frames).toContainEqual({ type: "error", id: "early", error: asked.body.error }));
-  expect(await request("POST", "/api/app-grants", { app: APP, scope: "terminal.control", installation: asked.body.error.installation })).toEqual(ok(null));
+  expect(await approve()).toEqual(ok(null));
   expect(await ask()).toEqual(ok({ granted: true }));
 
   send({ type: "open", id: "names", operation: "terminal.events", input: {} });
@@ -102,21 +119,55 @@ it("approves a nested app, streams its terminal, and closes the stream when the 
       type: "snapshot", tabs: [{ ref, name: "build", state: "live" }],
     }) }));
   }, { timeout: 15_000 });
-  send({ type: "data", id: "tab", frame: { type: "input", data: "ls\r" } });
+  type("tab", "ls\r");
   await vi.waitFor(() => expect(typed.join("")).toBe("ls\r"), { timeout: 10_000 });
 
   expect(await request("DELETE", `/api/app-grants/${encodeURIComponent(APP)}/terminal.control`)).toEqual(ok(null));
-  send({ type: "data", id: "tab", frame: { type: "input", data: "late\r" } });
+  type("tab", "late\r");
   await vi.waitFor(() => expect(frames).toContainEqual({ type: "closed", id: "tab", reason: "denied" }), { timeout: 6_000 });
   expect(typed.join("")).toBe("ls\r");
   // Names need no approval, so that stream stays.
   expect(frames.filter((frame) => frame.type === "closed")).toHaveLength(1);
 }, 60_000);
 
+it("refuses the calls and streams of a replaced app's window, and serves the new one's", async () => {
+  typed.length = 0;
+  const before = await openWindow();
+  expect(await before.approve()).toEqual(ok(null));
+  before.attach("tab");
+  before.send({ type: "open", id: "names", operation: "terminal.events", input: {} });
+  await vi.waitFor(() => {
+    for (const id of ["tab", "names"]) expect(before.frames).toContainEqual({ type: "opened", id });
+  }, { timeout: 15_000 });
+
+  await rename(join(gateway.homePath, "apps", APP), join(gateway.homePath, "replaced"));
+  installApp();
+  const conflict = { code: "conflict", message: APP_OS_ERROR_MESSAGES.conflict };
+  expect(await before.call("terminal.tabs.list", {})).toEqual({ status: 200, body: { ok: false, error: conflict } });
+  // Nobody announces the replacement, so the timed check finds it, for ordinary scopes too.
+  await vi.waitFor(() => {
+    for (const id of ["tab", "names"]) expect(before.frames).toContainEqual({ type: "closed", id, reason: "denied" });
+  }, { timeout: 10_000 });
+
+  const after = await openWindow();
+  expect(after.installation).not.toBe(before.installation);
+  expect(await after.approve()).toEqual(ok(null));
+  after.attach("tab");
+  await vi.waitFor(() => expect(after.frames).toContainEqual({ type: "opened", id: "tab" }), { timeout: 15_000 });
+  // The approval is the successor's alone.
+  before.attach("again");
+  await vi.waitFor(() => expect(before.frames).toContainEqual({ type: "error", id: "again", error: conflict }));
+  expect(await before.call("permissions.request", { scope: "terminal.control" })).toMatchObject({ body: { ok: false, error: conflict } });
+  expect(await after.call("permissions.request", { scope: "terminal.control" })).toEqual(ok({ granted: true }));
+  before.type("tab", "old\r");
+  after.type("tab", "new\r");
+  await vi.waitFor(() => expect(typed.join("")).toBe("new\r"), { timeout: 10_000 });
+}, 60_000);
+
 it("refuses a query token that is not the owner's session", async () => {
   const other = (await jwtHeaders("user_other")).authorization!.slice("Bearer ".length);
   for (const [token, status] of [[TOKEN, 403], [other, 403], ["wrong", 401]] as const) {
-    const socket = connect(token);
+    const socket = connect(token, "0".repeat(64));
     socket.on("error", () => { /* The refused upgrade is checked below. */ });
     const [, response] = await once(socket, "unexpected-response") as [unknown, { statusCode: number }];
     expect(response.statusCode).toBe(status);
