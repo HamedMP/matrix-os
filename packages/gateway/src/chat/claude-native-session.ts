@@ -96,6 +96,15 @@ const privateNativeChat = (input: NativeSessionSource) => input.owner.type === "
   && input.interactionMode === "default" && !input.sharedScopeId && !input.context?.agent;
 
 /** Owns a physical native child separately from each canonical Run. It never schedules a prompt. */
+type ReuseTurn = Pick<ClaudeNativeSessionTurnOptions, "input" | "sourceFingerprint" | "schedulingAllowed" | "legacySourceFingerprints">;
+/** One reuse rule for `runTurn` and `retainedVersion`: same source (or a protected legacy source) and same session. */
+function reuseOf(session: { fingerprint: string; hasProtectedSession(id: string | undefined): boolean } | undefined, turn: ReuseTurn) {
+  const resume = nativeRecord(turn.input.resumeState)?.sessionId;
+  const protectedResume = typeof resume === "string" && session?.hasProtectedSession(resume) === true;
+  const sourceMatches = !!session && (session.fingerprint === turn.sourceFingerprint
+    || (protectedResume && turn.schedulingAllowed === true && turn.legacySourceFingerprints?.includes(session.fingerprint) === true));
+  return { resume, protectedResume, sourceMatches };
+}
 export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
   const sessions = new Map<string, Session>(); // Max160 physical children; actual close removes. Live children are never evicted.
   const restoring = new Map<string, string>(); // Constructor reservations share the same caps as live children.
@@ -499,10 +508,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       if (closing || !turn.sourceFingerprint || turn.sourceFingerprint.length > 512) throw new Error("Native session unavailable");
       const key = sessionKey(turn.input); let session = sessions.get(key);
       if (restoring.has(key) || session?.qualifyingRecovery) throw new Error("Native session busy");
-      const resume = nativeRecord(turn.input.resumeState)?.sessionId;
-      const protectedResume = typeof resume === "string" && session?.hasProtectedSession(resume) === true;
-      const sourceMatches = session && (session.fingerprint === turn.sourceFingerprint
-        || (protectedResume && turn.schedulingAllowed === true && turn.legacySourceFingerprints?.includes(session.fingerprint)));
+      const { resume, protectedResume, sourceMatches } = reuseOf(session, turn);
       if (turn.requireProtectedSession) {
         if (!session || !protectedResume) throw new Error("Native protected session unavailable");
         if (!sourceMatches) {
@@ -527,10 +533,13 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       const session = sessions.get(sessionKey(input));
       if (session && (session.phase?.options.input.runId ?? session.lastInput.runId) === input.runId) await session.stop();
     },
-    /** The qualified build of the live child holding this exact native session, if any. */
-    retainedVersion(input: Pick<CanonicalProviderRunInput, "owner" | "chatId"> & { sessionId: string }): string | undefined {
-      const session = closing ? undefined : sessions.get(sessionKey(input));
-      return session && !session.stopped && session.sessionId === input.sessionId ? session.control.version : undefined;
+    /** The qualified build of the live child that `runTurn` would reuse for this turn, if any.
+     * A turn that would replace the child (changed source, other session) gets undefined. */
+    retainedVersion(turn: ReuseTurn): string | undefined {
+      const key = sessionKey(turn.input), session = closing ? undefined : sessions.get(key);
+      if (!session || session.stopped || restoring.has(key) || session.qualifyingRecovery || turn.input.nativeScheduled) return undefined;
+      const { resume, sourceMatches } = reuseOf(session, turn);
+      return sourceMatches && resume === session.sessionId ? session.control.version : undefined;
     },
     async retireIdle(input: Pick<CanonicalProviderRunInput, "owner" | "chatId">) {
       if (closing) throw new Error("Native session pool closed");

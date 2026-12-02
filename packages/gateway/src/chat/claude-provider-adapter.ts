@@ -285,6 +285,11 @@ export function createClaudeChatProviderAdapter(options: {
     const probeNativeProtocol = () => nativeProtocol ??= (options.resolveNativeProtocol ?? resolveClaudeNativeProtocol)({
       command: launch.command, cwd: launch.cwd, env: runEnv, signal: processSignal, spawnFn: options.spawnFn, timeoutMs: cliLifetime.timeoutMs,
     });
+    // One session-source resolution per run, so the continuation check sees the source `runTurn` uses.
+    let nativeSource: ReturnType<typeof resolveClaudeSessionSource> | undefined;
+    const resolveNativeSource = (command: string) => nativeSource ??= (options.resolveSessionSource ?? resolveClaudeSessionSource)({
+      homePath: options.homePath, command, cwd: launch.cwd, args: launch.args, env: runEnv, input,
+    });
     let approvalRevoked = false;
     let finalRevokePromise: Promise<void> | undefined;
     let clearApprovalPromise: Promise<boolean> | undefined;
@@ -342,12 +347,15 @@ export function createClaudeChatProviderAdapter(options: {
     });
     // Saved Gmail data may only reach a route already approved for it; checked before the CLI launches.
     const continuationVersion = async () => {
-      // A retained child keeps the build it started with, even after an in-place CLI upgrade.
-      const resumed = resumeState?.sessionId;
-      const retained = typeof resumed === "string" ? options.nativeSessions?.retainedVersion({ owner: input.owner, chatId: input.chatId, sessionId: resumed }) : undefined;
-      if (retained) return retained;
-      try { const protocol = await probeNativeProtocol(); return protocol.qualified ? protocol.version : undefined; }
-      catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
+      try {
+        const protocol = await probeNativeProtocol();
+        if (!protocol.qualified || !options.nativeSessions) return protocol.qualified ? protocol.version : undefined;
+        // A reused child keeps the build it started with, even after an in-place CLI upgrade;
+        // a turn that will replace the child runs the probed executable.
+        const source = await resolveNativeSource(protocol.command);
+        return options.nativeSessions.retainedVersion({ input, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint) }) ?? protocol.version;
+      } catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
     };
     if (await gmail.admitContinuation(runEnv, resumeState, continuationVersion) === "denied") {
       revokeApproval(); await finalRevokePromise; await closeBrowser();
@@ -732,9 +740,7 @@ export function createClaudeChatProviderAdapter(options: {
           return await runCanonicalCli({ ...transport, command: protocol.command,
             args: disallowNativeCronCreate(transport.args), ...remainingLifetime() });
         }
-        const source = await (options.resolveSessionSource ?? resolveClaudeSessionSource)({
-          homePath: options.homePath, command: protocol.command, cwd: launch.cwd, args: launch.args, env: runEnv, input,
-        });
+        const source = await resolveNativeSource(protocol.command);
         return await options.nativeSessions!.runTurn({ ...transport, command: protocol.command, ...remainingLifetime(),
           input, creationPolicy, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
           legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint),
