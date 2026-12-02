@@ -1,15 +1,16 @@
 import {
+  FACTORY_AVATAR_MAX_BYTES, sniffAvatarType,
   parseFactoryCommand,
-  type FactoryEmployee, type FactoryErrorCode, type FactoryFileDetail, type FactoryFileKind, type FactoryFileSummary,
+  type FactoryEmployee, type LinkedAccountsResponse, type LinkedPerson, type FactoryErrorCode, type FactoryFileDetail, type FactoryFileKind, type FactoryFileSummary,
   type FactoryThreadMessage, type FileVersionSummary,
 } from "@matrix-os/contracts/factory/client";
 import {
   ControlTowerRequestError,
   type ControlTowerClient, type ControlTowerEvent, type FactoryStatus, type MessageTarget,
 } from "./client.js";
-import { fixtureDemoSeed } from "./fixture-demo.js";
+import { demoAvatarImage, demoLinkedAccounts, fixtureDemoSeed } from "./fixture-demo.js";
 import {
-  FIXTURE_FACTORY_CONTENT, fixtureEmployee, fixtureRoleContent, fixtureFile, fixtureMessage, fixtureSeed, fixtureTime, fixtureVersion, type FixtureRunRecord,
+  FIXTURE_FACTORY_CONTENT, fixtureEmployee, fixtureLinkedAccounts, fixtureRoleContent, fixtureFile, fixtureMessage, fixtureSeed, fixtureTime, fixtureVersion, type FixtureRunRecord,
 } from "./fixture-data.js";
 
 export interface FixtureControlTowerOptions {
@@ -59,6 +60,8 @@ function fileRecords(empty: boolean, noFactory: boolean): Map<string, FileRecord
   return map;
 }
 
+const FIXTURE_AVATAR_MAX = 32;
+
 /** An in-memory Control Tower backend with the spec journey's data, for tests and design work. */
 export function createFixtureControlTowerClient(options: FixtureControlTowerOptions = {}): FixtureControlTowerClient {
   const seed = options.demo ? fixtureDemoSeed() : fixtureSeed();
@@ -70,6 +73,27 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
   const listeners = new Set<(event: ControlTowerEvent) => void>();
   let failure: FactoryErrorCode | "generic" | null = null;
   let nextId = 100;
+  /** Uploaded photos by etag: only the current one per employee is kept, and at most FIXTURE_AVATAR_MAX overall. */
+  const avatars = new Map<string, Blob>();
+  const dropAvatar = (employee: FactoryEmployee) => { if (employee.avatar.kind === "uploaded") avatars.delete(employee.avatar.etag); };
+  const role = options.role ?? "owner";
+  let linked: LinkedAccountsResponse = options.demo ? demoLinkedAccounts(role) : fixtureLinkedAccounts(role);
+  const findPerson = (userId: string): LinkedPerson => {
+    const person = linked.people.find((candidate) => candidate.userId === userId);
+    if (!person) throw new ControlTowerRequestError("not_found", 404);
+    return person;
+  };
+  const replacePerson = (next: LinkedPerson): LinkedPerson => {
+    linked = { ...linked, people: linked.people.map((candidate) => candidate.userId === next.userId ? next : candidate) };
+    return next;
+  };
+  /** A fake etag from the image bytes, 32 hex characters like the coordinator's. */
+  const etagOf = async (image: Blob): Promise<string> => {
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    let hash = 0x811c9dc5;
+    for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+    return `${hash.toString(16).padStart(8, "0")}${(nextId++).toString(16).padStart(8, "0")}`.repeat(2);
+  };
 
   async function act<T>(fn: () => T): Promise<T> {
     if (options.latencyMs) await new Promise((resolve) => setTimeout(resolve, options.latencyMs));
@@ -196,7 +220,7 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
       const employee = fixtureEmployee({
         id: `emp_fixturehire${nextId++}`, name: input.name, local: input.local ?? false, accessSource: input.accessSource,
         status: "provisioning", runtimeSlot: input.local ? "primary" : `factory-${input.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`,
-        roles: input.roles.map((role) => ({ roleId: role.roleId, roleVersion: role.roleVersion ?? 1 })),
+        roles: input.roles.map((pin) => ({ roleId: pin.roleId, roleVersion: pin.roleVersion ?? 1 })), title: input.title?.trim() || null,
       });
       employees = [...employees, employee];
       emit({ type: "employee.updated", employeeId: employee.id, revision: 1, at: fixtureTime(0) });
@@ -221,6 +245,57 @@ export function createFixtureControlTowerClient(options: FixtureControlTowerOpti
       const employee = findEmployee(employeeId);
       if (employee.revision !== baseRevision) throw new ControlTowerRequestError("revision_conflict", 409);
       return replaceEmployee({ ...employee, status: "retired", retiredAt: fixtureTime(10), revision: employee.revision + 1 });
+    }),
+    updateEmployeeIdentity: (employeeId, baseRevision, input) => act(() => {
+      requireOwner();
+      const employee = findEmployee(employeeId);
+      if (employee.revision !== baseRevision) throw new ControlTowerRequestError("revision_conflict", 409);
+      return replaceEmployee({
+        ...employee, revision: employee.revision + 1,
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.title !== undefined ? { title: input.title?.trim() || null } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio?.trim() || null } : {}),
+        ...(input.signatureStyle !== undefined ? { signatureStyle: input.signatureStyle } : {}),
+      });
+    }),
+    uploadEmployeeAvatar: async (employeeId, image) => {
+      const bytes = new Uint8Array(await image.slice(0, 16).arrayBuffer());
+      const etag = await etagOf(image);
+      return act(() => {
+        requireOwner();
+        const employee = findEmployee(employeeId);
+        if (image.size > FACTORY_AVATAR_MAX_BYTES) throw new ControlTowerRequestError("payload_too_large", 413);
+        if (!sniffAvatarType(bytes)) throw new ControlTowerRequestError("avatar_invalid", 400);
+        dropAvatar(employee);
+        avatars.set(etag, image);
+        while (avatars.size > FIXTURE_AVATAR_MAX) avatars.delete(avatars.keys().next().value as string);
+        return replaceEmployee({ ...employee, revision: employee.revision + 1, avatar: { kind: "uploaded", etag, slackReady: true } });
+      });
+    },
+    removeEmployeeAvatar: (employeeId) => act(() => {
+      requireOwner();
+      const employee = findEmployee(employeeId);
+      dropAvatar(employee);
+      return replaceEmployee({ ...employee, revision: employee.revision + 1, avatar: { kind: "generated" } });
+    }),
+    loadEmployeeAvatar: (_employeeId, etag) => act(() => avatars.get(etag) ?? demoAvatarImage(etag)),
+    getLinkedAccounts: () => act(() => linked),
+    setGithubLink: (userId, login) => act(() => {
+      const person = findPerson(userId);
+      if (!person.canEdit) throw new ControlTowerRequestError("forbidden", 403);
+      if (login && linked.people.some((other) => other.userId !== userId && other.github.login?.toLowerCase() === login.toLowerCase())) {
+        throw new ControlTowerRequestError("link_taken", 409);
+      }
+      // Fixture rule: a login with "readonly" in it has no write access.
+      const status = !login ? "not_linked" as const : /readonly/i.test(login) ? "no_write" as const : "writer" as const;
+      return replacePerson({ ...person, github: { status, login } });
+    }),
+    setLinearLink: (userId, email) => act(() => {
+      requireOwner();
+      const person = findPerson(userId);
+      if (!email) return replacePerson({ ...person, linear: { status: "not_matched", displayName: null } });
+      if (/unknown/i.test(email)) throw new ControlTowerRequestError("link_not_found", 404);
+      return replacePerson({ ...person, linear: { status: "manual", displayName: email.split("@")[0]! } });
     }),
     listFiles: (kind) => act(() => [...files.values()].filter((record) => record.summary.kind === kind).map((record) => record.summary)),
     getFile: (kind, id, version) => act((): FactoryFileDetail => {

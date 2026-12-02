@@ -7,6 +7,7 @@ import { EmployeeAvatar, RoleTile } from "../primitives.js";
 import { HARNESS_LABEL, modelLabel, type RoleMeta } from "../team-model.js";
 
 export const HIRE_NAME_MAX = 60;
+export const HIRE_TITLE_MAX = 60;
 
 export function RoleStep({ roles, meta, chosen, onToggle, onDescribe }: {
   roles: readonly FactoryFileSummary[]; meta: Readonly<Record<string, RoleMeta>>; chosen: readonly string[];
@@ -44,7 +45,9 @@ export function RoleStep({ roles, meta, chosen, onToggle, onDescribe }: {
   </fieldset>;
 }
 
-export function NameStep({ name, suggestions, onName }: { name: string; suggestions: readonly string[]; onName(name: string): void }) {
+export function NameStep({ name, title, suggestions, onName, onTitle }: {
+  name: string; title: string; suggestions: readonly string[]; onName(name: string): void; onTitle(title: string): void;
+}) {
   const shown = name.trim() || suggestions[0] || "New hire";
   return <div className="ct-section" style={{ gap: 16 }}>
     <div className="ct-namer">
@@ -52,13 +55,15 @@ export function NameStep({ name, suggestions, onName }: { name: string; suggesti
       <Input id="ct-hire-name" label="Name" value={name} maxLength={HIRE_NAME_MAX} autoComplete="off" placeholder={suggestions[0] ? `For example ${suggestions[0]}` : undefined}
         className="flex-1" onChange={(event) => onName(event.target.value)} />
     </div>
+    <Input id="ct-hire-title" label="Title (optional)" value={title} maxLength={HIRE_TITLE_MAX} autoComplete="off" placeholder="For example Senior engineer"
+      onChange={(event) => onTitle(event.target.value)} />
     {suggestions.length ? <div className="ct-section" style={{ gap: 8 }}>
       <span className="ct-section__label">Suggestions</span>
       <div className="ct-suggest">
         {suggestions.map((suggestion) => <button key={suggestion} type="button" aria-pressed={name.trim() === suggestion} onClick={() => onName(suggestion)}>{suggestion}</button>)}
       </div>
     </div> : null}
-    <p className="ct-muted" style={{ fontSize: 12 }}>The name appears on the board, in pull requests and in Slack and Linear threads. The avatar comes from the name.</p>
+    <p className="ct-muted" style={{ fontSize: 12 }}>The name appears on the board, in pull requests and in Slack and Linear threads. The avatar comes from the name; you can upload a photo later.</p>
   </div>;
 }
 
@@ -115,13 +120,13 @@ export function PlaceStep({ local, localMode, onLocal }: { local: boolean; local
   </fieldset>;
 }
 
-export function ReviewStep({ name, roleNames, access, local }: { name: string; roleNames: readonly string[]; access: AccessSource; local: boolean }) {
+export function ReviewStep({ name, title, roleNames, access, local }: { name: string; title?: string; roleNames: readonly string[]; access: AccessSource; local: boolean }) {
   return <div className="ct-review">
     <div className="ct-review__hero">
       <EmployeeAvatar name={name} size={56} />
       <span className="ct-section" style={{ gap: 2 }}>
         <span style={{ fontSize: 18, lineHeight: "25px", fontWeight: 600 }}>{name}</span>
-        <span className="ct-quiet" style={{ fontSize: 13 }}>{roleNames.join(" and ")}</span>
+        <span className="ct-quiet" style={{ fontSize: 13 }}>{title || roleNames.join(" and ")}</span>
       </span>
     </div>
     <div className="ct-review__row"><span>Roles</span><span>{roleNames.join(", ")}</span></div>

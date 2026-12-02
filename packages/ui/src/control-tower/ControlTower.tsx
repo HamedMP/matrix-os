@@ -10,6 +10,7 @@ import type { ControlTowerClient } from "./client.js";
 import { EmployeeProfile } from "./EmployeeProfile.js";
 import { EmployeesView, employeeRun } from "./EmployeesView.js";
 import { FilesView } from "./FilesView.js";
+import { LinkedAccountsPanel } from "./LinkedAccountsPanel.js";
 import {
   groupRunsByColumn, readControlTowerSelection, writeControlTowerSelection,
   type ControlTowerSelection, type ControlTowerTab, type SelectionStorage,
@@ -80,6 +81,7 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
 } & Omit<ControlTowerProps, "client" | "storage" | "selectionKey" | "active">) {
   const [dialog, setDialog] = useState<OverviewDialog>(null);
   const [onboardingId, setOnboardingId] = useState<string | null>(null);
+  const [linkedOpen, setLinkedOpen] = useState(false);
   const { status, employees, factories, roles, runs } = data;
   const columns = useMemo(() => groupRunsByColumn(runs), [runs]);
   const workers = useRunWorkers(client, runs);
@@ -98,7 +100,8 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
   return <>
     <div className="ct-scroll">
       <OverviewTop data={data} model={model} factoryId={selection.factoryId} onSelectFactory={(id) => select({ factoryId: id, runId: null })} onboarding={onboarding} onDismissOnboarding={() => setOnboardingId(null)} onOpenDialog={setDialog}
-        onSaveToken={saveToken} onDescribe={describe} onConnect={onConnect} onOpenComputer={onOpenComputer} />
+        onSaveToken={saveToken} onDescribe={describe} onConnect={onConnect} onOpenComputer={onOpenComputer}
+        onLinkedAccounts={() => setLinkedOpen(true)} />
 
       <Tabs.Root value={tab} onValueChange={(value) => select({ tab: value as ControlTowerTab })}>
         <Tabs.List aria-label="Control Tower" className="ct-tabs">
@@ -112,7 +115,7 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
             onNewTask={newTask} onOpenChat={onOpenChat} />
         </Tabs.Content>
         <Tabs.Content value="employees">
-          <EmployeesView employees={employees} runs={runs} workers={workers} owner={owner} nowMs={nowMs}
+          <EmployeesView client={client} employees={employees} runs={runs} workers={workers} owner={owner} nowMs={nowMs}
             selectedId={selectedEmployee?.id ?? null} onSelect={(employeeId) => select({ employeeId })} onHire={owner ? openHire : undefined} />
         </Tabs.Content>
         {owner ? <>
@@ -136,6 +139,10 @@ function ControlTowerBody({ client, data, tower, selection, select, nowMs, onOpe
       <EmployeeProfile key={selectedEmployee.id} client={client} employee={selectedEmployee} employees={employees} roles={roles} owner={owner}
         run={employeeRun(selectedEmployee, runs, workers)} onClose={() => select({ employeeId: null })} runAction={tower.run} onOpenComputer={onOpenComputer}
         onOpenRun={(run) => select({ tab: "runs", runId: run.id, employeeId: null })} />
+    </SidePanel> : null}
+
+    {linkedOpen ? <SidePanel label="Linked accounts" onClose={() => setLinkedOpen(false)}>
+      <LinkedAccountsPanel client={client} owner={owner} onClose={() => setLinkedOpen(false)} />
     </SidePanel> : null}
 
     {tower.notice ? <NoticeToast notice={tower.notice} onDismiss={tower.dismissNotice} /> : null}

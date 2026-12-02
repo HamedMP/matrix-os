@@ -5,6 +5,8 @@ import {
   ListFactoryFilesResponseSchema, ListMessagesResponseSchema, ListRunsResponseSchema, ListVersionsResponseSchema, MetricsResponseSchema,
   PostFactoryMessageResponseSchema, QuestionIdSchema, RunCommandResponseSchema, RunDetailResponseSchema, RunIdSchema,
   SaveDevGithubTokenResponseSchema, SaveFactoryFileResponseSchema, ThreadIdSchema, type FactoryFileKind,
+  AvatarEtagSchema, FACTORY_AVATAR_CONTENT_TYPES, FACTORY_AVATAR_MAX_BYTES, LinkedAccountsResponseSchema, LinkedPersonResponseSchema,
+  MatrixUserIdSchema,
 } from "@matrix-os/contracts/factory/client";
 import {
   CONTROL_TOWER_PATHS, ControlTowerRequestError, controlTowerRequestId,
@@ -21,6 +23,9 @@ export interface HttpControlTowerClientOptions {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Avatar uploads carry up to 512 KiB. */
+const UPLOAD_TIMEOUT_MS = 30_000;
+const AVATAR_TYPES: ReadonlySet<string> = new Set(Object.values(FACTORY_AVATAR_CONTENT_TYPES));
 /** A run detail with 1000 events of 8 KiB each stays under this. */
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
@@ -36,9 +41,11 @@ function hireKey(input: HireEmployeeInput): string {
 }
 
 interface RequestOptions<T> {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, string | number | undefined>;
   body?: unknown;
+  /** A binary body sent as is (avatar upload), instead of JSON. */
+  raw?: Blob;
   schema: z.ZodType<T>;
 }
 
@@ -62,16 +69,21 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
   const gateway = options.gatewayUrl.replace(/\/+$/, "");
 
-  async function request<T>(path: string, { method = "GET", query, body, schema }: RequestOptions<T>): Promise<T> {
+  function urlFor(path: string, query?: Record<string, string | number | undefined>): string {
     const url = new URL(`${gateway}${path}`, typeof window === "undefined" ? "http://localhost" : window.location.href);
     for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
+    return url.toString();
+  }
+
+  async function request<T>(path: string, { method = "GET", query, body, raw, schema }: RequestOptions<T>): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
+    if (raw) headers["content-type"] = raw.type || "application/octet-stream";
     let response: Response;
     try {
-      response = await fetcher(url.toString(), {
-        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      response = await fetcher(urlFor(path, query), {
+        method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+        credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(raw ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
       });
     } catch (error: unknown) {
       console.warn("[control-tower] request failed", method, errorName(error));
@@ -116,7 +128,31 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
     while (pendingHires.size > MAX_PENDING_HIRES) pendingHires.delete(pendingHires.keys().next().value!);
   }
 
+  /** An uploaded avatar: only image types the contract allows, never larger than the upload limit. */
+  async function loadAvatar(employeeId: string, etag: string): Promise<Blob> {
+    const url = urlFor(CONTROL_TOWER_PATHS.employeeAvatar(checked(EmployeeIdSchema, employeeId)), { v: checked(AvatarEtagSchema, etag) });
+    let response: Response;
+    try {
+      response = await fetcher(url, {
+        method: "GET", headers: { accept: "image/*" }, credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error: unknown) {
+      console.warn("[control-tower] avatar request failed", errorName(error));
+      throw new ControlTowerRequestError();
+    }
+    const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    const declared = Number(response.headers.get("content-length") ?? "0");
+    if (!response.ok || !AVATAR_TYPES.has(type) || declared > FACTORY_AVATAR_MAX_BYTES) {
+      await response.body?.cancel().catch((error: unknown) => console.warn("[control-tower] avatar body cancel failed", errorName(error)));
+      throw new ControlTowerRequestError(response.ok ? null : "not_found", response.status);
+    }
+    const blob = await response.blob();
+    if (blob.size > FACTORY_AVATAR_MAX_BYTES) throw new ControlTowerRequestError(null, response.status);
+    return blob.type ? blob : new Blob([blob], { type });
+  }
+
   const fileId = (id: string) => checked(FactorySlugSchema, id);
+  const userId = (id: string) => checked(MatrixUserIdSchema, id);
   const events = createControlTowerEventFeed({ url: `${gateway}${CONTROL_TOWER_PATHS.events}`, fetch: fetcher });
 
   return {
@@ -180,6 +216,26 @@ export function createHttpControlTowerClient(options: HttpControlTowerClientOpti
     retireEmployee: async (employeeId, baseRevision) => (await request(CONTROL_TOWER_PATHS.employeeRetire(checked(EmployeeIdSchema, employeeId)), {
       method: "POST", body: { baseRevision }, schema: EmployeeResponseSchema,
     })).employee,
+    updateEmployeeIdentity: async (employeeId, baseRevision, input) => (await request(CONTROL_TOWER_PATHS.employeeIdentity(checked(EmployeeIdSchema, employeeId)), {
+      method: "PATCH", body: { baseRevision, ...input }, schema: EmployeeResponseSchema,
+    })).employee,
+    uploadEmployeeAvatar: async (employeeId, image) => {
+      if (image.size > FACTORY_AVATAR_MAX_BYTES) throw new ControlTowerRequestError("payload_too_large", 413);
+      return (await request(CONTROL_TOWER_PATHS.employeeAvatar(checked(EmployeeIdSchema, employeeId)), {
+        method: "PUT", raw: image, schema: EmployeeResponseSchema,
+      })).employee;
+    },
+    removeEmployeeAvatar: async (employeeId) => (await request(CONTROL_TOWER_PATHS.employeeAvatar(checked(EmployeeIdSchema, employeeId)), {
+      method: "DELETE", schema: EmployeeResponseSchema,
+    })).employee,
+    loadEmployeeAvatar: loadAvatar,
+    getLinkedAccounts: async () => request(CONTROL_TOWER_PATHS.linkedAccounts, { schema: LinkedAccountsResponseSchema }),
+    setGithubLink: async (id, login) => (await request(CONTROL_TOWER_PATHS.linkedAccount(userId(id), "github"), {
+      method: "PUT", body: { login }, schema: LinkedPersonResponseSchema,
+    })).person,
+    setLinearLink: async (id, email) => (await request(CONTROL_TOWER_PATHS.linkedAccount(userId(id), "linear"), {
+      method: "PUT", body: { email }, schema: LinkedPersonResponseSchema,
+    })).person,
     listFiles: async (kind: FactoryFileKind) => (await request(CONTROL_TOWER_PATHS.files(kind), { schema: ListFactoryFilesResponseSchema })).files,
     getFile: async (kind, id, version) => request(CONTROL_TOWER_PATHS.file(kind, fileId(id)), { query: { version }, schema: FactoryFileDetailSchema }),
     listVersions: async (kind, id) => (await request(CONTROL_TOWER_PATHS.fileVersions(kind, fileId(id)), { schema: ListVersionsResponseSchema })).versions,

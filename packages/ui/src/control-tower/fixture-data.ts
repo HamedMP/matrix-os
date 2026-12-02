@@ -3,7 +3,7 @@
  * `matrix-os`, Ada and Lin as engineers, Rex as reviewer, MOS-41 in implement).
  */
 import type {
-  FactoryEmployee, FactoryFileSummary, FactoryQuestion, FactoryRun, FactoryStageRun, FactoryThread, FactoryThreadMessage,
+  FactoryEmployee, FactoryFileSummary, LinkedAccountsResponse, LinkedPerson, FactoryQuestion, FactoryRun, FactoryStageRun, FactoryThread, FactoryThreadMessage,
   FileVersionSummary, UsageTotals,
 } from "@matrix-os/contracts/factory/client";
 
@@ -20,6 +20,36 @@ export function fixtureEmployee(overrides: Partial<FactoryEmployee> = {}): Facto
     statusDetail: null, roles: [{ roleId: "engineer", roleVersion: 1 }], currentStageRunId: null, lastSeenAt: fixtureTime(0),
     createdAt: fixtureTime(-600), retiredAt: null, revision: 1, title: null, bio: null, signatureStyle: "name_role",
     avatar: { kind: "generated" }, ...overrides,
+  };
+}
+
+export function fixtureLinkedPerson(overrides: Partial<LinkedPerson> & Pick<LinkedPerson, "userId" | "name">): LinkedPerson {
+  return {
+    role: "member", self: false, canEdit: false, slack: { status: "linked" }, linear: { status: "matched", displayName: overrides.name },
+    github: { status: "writer", login: null }, ...overrides,
+  };
+}
+
+/** The owner (Hamed) and two project members, covering every link status between them and the demo. */
+export function fixtureLinkedAccounts(role: "owner" | "member" = "owner"): LinkedAccountsResponse {
+  const owner = role === "owner";
+  return {
+    repos: ["HamedMP/matrix-os"],
+    platformReachable: true,
+    people: [
+      fixtureLinkedPerson({
+        userId: "user_hamed", name: "Hamed", role: "owner", self: owner, canEdit: owner,
+        linear: { status: "matched", displayName: "Hamed" }, github: { status: "writer", login: "HamedMP" },
+      }),
+      fixtureLinkedPerson({
+        userId: "user_nima", name: "Nima", self: !owner, canEdit: true, slack: { status: "not_linked" },
+        linear: { status: "not_matched", displayName: null }, github: { status: "not_linked", login: null },
+      }),
+      fixtureLinkedPerson({
+        userId: "user_sara", name: "Sara", canEdit: owner, linear: { status: "manual", displayName: "sara.k" },
+        github: { status: "no_write", login: "sara-k" },
+      }),
+    ],
   };
 }
 

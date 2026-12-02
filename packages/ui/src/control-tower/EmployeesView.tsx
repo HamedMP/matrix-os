@@ -3,11 +3,13 @@
 import { KeyRound, Laptop, Monitor, Plus, Sparkles, Users } from "lucide-react";
 import type { FactoryEmployee, FactoryRun } from "@matrix-os/contracts/factory/client";
 import { costText, formatMinutes, isRunEnded, minutesBetween } from "./model.js";
-import { EmployeeAvatar, EmptyState, PresenceLabel } from "./primitives.js";
+import type { ControlTowerClient } from "./client.js";
+import { EmployeeFace, EmptyState, PresenceLabel } from "./primitives.js";
 import { employeePresence } from "./team-model.js";
 import type { RunWorker } from "./use-run-workers.js";
 
 export interface EmployeesViewProps {
+  client: ControlTowerClient;
   employees: readonly FactoryEmployee[];
   runs: readonly FactoryRun[];
   workers: Readonly<Record<string, RunWorker>>;
@@ -26,7 +28,7 @@ export function employeeRun(employee: FactoryEmployee, runs: readonly FactoryRun
 }
 
 /** The roster: who is on the team, what each is doing now, and what their work cost today. */
-export function EmployeesView({ employees, runs, workers, owner, nowMs, selectedId, onSelect, onHire }: EmployeesViewProps) {
+export function EmployeesView({ client, employees, runs, workers, owner, nowMs, selectedId, onSelect, onHire }: EmployeesViewProps) {
   const active = employees.filter((employee) => employee.status !== "retired");
   if (active.length === 0) {
     return <EmptyState icon={<Users size={20} />} title={owner ? "Hire your first employee" : "No one is on the team yet"}
@@ -39,7 +41,7 @@ export function EmployeesView({ employees, runs, workers, owner, nowMs, selected
     {active.map((employee) => {
       const run = employeeRun(employee, runs, workers);
       return <li key={employee.id} style={{ display: "contents" }}>
-        <PersonCard employee={employee} run={run} nowMs={nowMs} selected={employee.id === selectedId} onSelect={() => onSelect(employee.id)} />
+        <PersonCard client={client} employee={employee} run={run} nowMs={nowMs} selected={employee.id === selectedId} onSelect={() => onSelect(employee.id)} />
       </li>;
     })}
     {owner && onHire ? <li style={{ display: "contents" }}>
@@ -48,18 +50,15 @@ export function EmployeesView({ employees, runs, workers, owner, nowMs, selected
   </ul>;
 }
 
-function PersonCard({ employee, run, nowMs, selected, onSelect }: {
-  employee: FactoryEmployee; run: FactoryRun | null; nowMs: number; selected: boolean; onSelect(): void;
+function PersonCard({ client, employee, run, nowMs, selected, onSelect }: {
+  client: ControlTowerClient; employee: FactoryEmployee; run: FactoryRun | null; nowMs: number; selected: boolean; onSelect(): void;
 }) {
   const presence = employeePresence(employee, run?.status);
   const started = run ? minutesBetween(run.startedAt ?? run.createdAt, null, nowMs) : null;
   return <button type="button" className="ct-person" aria-pressed={selected} onClick={onSelect} aria-label={`${employee.name}, ${employee.roles.map((role) => role.roleId).join(", ")}`}>
     <span className="ct-person__top">
-      <EmployeeAvatar name={employee.name} size={44} presence={presence} />
-      <span className="ct-section" style={{ gap: 2, minWidth: 0 }}>
-        <span className="ct-person__name">{employee.name}</span>
-        <PresenceLabel presence={presence} />
-      </span>
+      <EmployeeFace client={client} employee={employee} size={44} presence={presence} />
+      <PersonHeading name={employee.name} title={employee.title} presence={presence} />
     </span>
     <span className="ct-person__work">
       {run ? <>
@@ -79,4 +78,12 @@ function PersonCard({ employee, run, nowMs, selected, onSelect }: {
       <span>{employee.accessSource === "matrix_ai" ? <Sparkles size={13} aria-hidden /> : <KeyRound size={13} aria-hidden />}{ACCESS_LABEL[employee.accessSource]}</span>
     </span>
   </button>;
+}
+
+function PersonHeading({ name, title, presence }: { name: string; title: string | null; presence: ReturnType<typeof employeePresence> }) {
+  return <span className="ct-section" style={{ gap: 2, minWidth: 0 }}>
+    <span className="ct-person__name">{name}</span>
+    {title ? <span className="ct-person__title">{title}</span> : null}
+    <PresenceLabel presence={presence} />
+  </span>;
 }
