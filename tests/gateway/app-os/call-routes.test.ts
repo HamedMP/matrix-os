@@ -113,10 +113,56 @@ describe("POST /api/app-os/call authorization", () => {
     expect(one.filter((answer) => !answer.ok && answer.error.code === "busy")).toHaveLength(4);
   });
 
+  it("charges one app once, whichever name is used, and all unknown names together", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.list"] });
+    const gateway = createGateway(home);
+    const codes = async (count: number, name: (index: number) => string) => {
+      const seen = new Map<string, number>();
+      for (let index = 0; index < count; index++) {
+        const answer = await reply(gateway.call("os.describe", {}, name(index)));
+        const code = answer.ok ? "ok" : answer.error.code;
+        seen.set(code, (seen.get(code) ?? 0) + 1);
+      }
+      return Object.fromEntries(seen);
+    };
+    expect(await codes(601, (index) => index % 2 ? "lite" : "tools/lite")).toEqual({ ok: 600, busy: 1 });
+    expect(await codes(601, (index) => `missing-${index}`)).toEqual({ ok: 600, busy: 1 });
+    await installApp(home, "term");
+    expect(await codes(1, () => "term")).toEqual({ ok: 1 });
+  });
+
+  it("takes a slot before it reads a body, on the call and both approval changes, and gives it back", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const gateway = createGateway(home);
+    const headers = await jwtHeaders();
+    const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const targets = [["POST", "/api/app-os/call"], ["POST", "/api/app-grants"], ["DELETE", "/api/app-grants/term/agents.run"]] as const;
+    // No declared length, so the body limit has to read to the end.
+    const slow = Array.from({ length: 64 }, (_, index) => {
+      const [method, path] = targets[index % targets.length]!;
+      const body = new ReadableStream<Uint8Array>({ start(controller) { bodies.push(controller); } });
+      return gateway.app.request(new Request(`http://gateway${path}`, { method, body, duplex: "half", headers } as RequestInit));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    for (const [method, path] of targets) {
+      expect([path, await reply(gateway.send(method, path, "{}"))]).toEqual([path, failure("busy")]);
+    }
+    for (const body of bodies) body.close();
+    await Promise.all(slow);
+    expect(await reply(gateway.call("terminal.tabs.list"))).toMatchObject({ ok: true });
+    const open = await Promise.all(Array.from({ length: 64 }, () => reply(gateway.send("GET", "/api/app-grants"))));
+    expect(open.every((answer) => answer.ok)).toBe(true);
+  });
+
   it("answers unavailable when the work passes its deadline", async () => {
     await installApp(home, "term", { permissions: ["terminal.list"] });
     const gateway = createGateway(home, { callTimeoutMs: 20, terminal: { listWorkspaces: () => new Promise(() => {}) } });
     expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
+    // Hung work still counts, so a timeout is no way around the limits.
+    for (const app of ["a", "b", "c", "d"]) await installApp(home, app, { permissions: ["terminal.list"] });
+    await Promise.all(["a", "b", "c", "d"].flatMap((app) => Array.from({ length: 16 }, () => gateway.call("terminal.tabs.list", {}, app))));
+    expect(await reply(gateway.call("os.describe"))).toEqual(failure("busy"));
   });
 
   it("refuses calls after close", async () => {
@@ -304,6 +350,7 @@ describe("os.describe", () => {
     });
     await writeFile(join(home, "system/app-os-grants.json"), "{");
     expect(await states(createGateway(home, { streams: true }))).toMatchObject({
+      "permissions.request": "unavailable",
       "kernel.submit": "unavailable", "terminal.tabs.list": "available", "terminal.tab.attach": "unavailable",
     });
   });
