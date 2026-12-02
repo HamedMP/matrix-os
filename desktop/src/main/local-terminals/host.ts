@@ -56,6 +56,10 @@ export class LocalTerminalFolderError extends Error {
 }
 // A dial fails this way only when no core is listening on the socket.
 const NO_CORE_CODES = new Set(["ENOENT", "ECONNREFUSED"]);
+function noCoreListening(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return !(error instanceof HcVersionMismatchError) && typeof code === "string" && NO_CORE_CODES.has(code);
+}
 
 export type LocalTerminalHostStatus = "ready" | "not-installed" | "unavailable" | "version-mismatch";
 
@@ -186,20 +190,24 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       // reported as it is and never restarted over. The one exception is the
       // previous app's older core after an update: it hands its terminals to
       // the bundled core through herdr-core's planned restart.
-      const code = (error as NodeJS.ErrnoException | null)?.code;
       const upgrade = error instanceof HcVersionMismatchError && isOlderBundledLine(error.found, options.expectedVersion);
-      if (!upgrade && (error instanceof HcVersionMismatchError || typeof code !== "string" || !NO_CORE_CODES.has(code))) throw error;
+      if (!upgrade && !noCoreListening(error)) throw error;
       const cutoff = now() - RESTART_WINDOW_MS;
       while (starts.length > 0 && starts[0]! < cutoff) starts.shift();
       if (starts.length >= MAX_STARTS_PER_WINDOW) throw new Error("local terminal runtime keeps failing");
-      starts.push(now());
+      // One charge per attempt, made when a core is really asked to restart or started.
+      let charged = false;
+      const charge = () => { if (!charged) { charged = true; starts.push(now()); } };
       if (upgrade) {
-        try { await handOverOlderCore(() => options.openSocket(socketPath), options.expectedVersion); }
+        try { await handOverOlderCore(() => options.openSocket(socketPath), options.expectedVersion, charge); }
         catch (handover: unknown) {
           console.warn("[local-terminals] older runtime handover failed:", describeError(handover));
-          throw error;
+          // The older core may have gone, or been replaced, all the same: what is there now decides.
+          try { return await dial(); }
+          catch (redial: unknown) { if (!noCoreListening(redial)) throw error; }
         }
       }
+      charge();
       await options.startCore(binary, coreEnv(), START_TIMEOUT_MS);
       return dial();
     }

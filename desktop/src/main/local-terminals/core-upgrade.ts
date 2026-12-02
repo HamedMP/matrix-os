@@ -6,7 +6,8 @@
 // them. Only a core older than the bundled one, on the same 0.1 line and
 // protocol generation, is handed over: a newer or unknown core is left alone
 // and reported as a version mismatch.
-import { connectHc, type HcSocket } from "./hc-client";
+import { describeError } from "./describe-error";
+import { connectHc, HcCallError, type HcSocket } from "./hc-client";
 import { compareCoreVersions } from "../../shared/local-terminals";
 
 const HANDOVER_CLOSE_MS = 10_000;
@@ -21,10 +22,13 @@ export function isOlderBundledLine(found: string, expected: string): boolean {
 
 /**
  * Asks the running older core for a planned restart and resolves once it has
- * closed its connection, so the caller can start the bundled core. Rejects,
- * leaving the core as it was, if it is not an older core that offers the call.
+ * closed its connection, so the caller can start the bundled core. A refusal
+ * rejects at once. A lost or late answer does not: the core may still be saving
+ * screens on its way out, so only its closed connection or the deadline decides.
+ * `onRestart` runs just before the core is asked, and not for a core that is
+ * no older core or does not offer the call.
  */
-export async function handOverOlderCore(open: () => HcSocket, expectedVersion: string): Promise<void> {
+export async function handOverOlderCore(open: () => HcSocket, expectedVersion: string, onRestart: () => void): Promise<void> {
   const old = await connectHc({
     open,
     accepts: (hello) => isOlderBundledLine(hello.version, expectedVersion) && hello.methods.includes("server.restart"),
@@ -32,9 +36,14 @@ export async function handOverOlderCore(open: () => HcSocket, expectedVersion: s
   const closed = new Promise<void>((resolve) => old.onDisconnect(resolve));
   let timer: NodeJS.Timeout | undefined;
   try {
-    await old.call("server.restart", {});
+    onRestart();
+    const stopped = old.call("server.restart", {}).then(() => closed, (error: unknown) => {
+      if (error instanceof HcCallError) throw error;
+      console.warn("[local-terminals] older runtime did not answer the restart:", describeError(error));
+      return closed;
+    });
     await Promise.race([
-      closed,
+      stopped,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("older local terminal runtime did not stop for the update")), HANDOVER_CLOSE_MS);
       }),
