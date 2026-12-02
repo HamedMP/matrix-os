@@ -6,13 +6,20 @@ import { WORKSPACE_ROUTES } from "./classification/workspace.js";
 
 export type { RouteClassification } from "./classification/types.js";
 
+/** Splits `"GET DELETE /path"` into one key per method. */
+function keys(route: string): string[] {
+  const parts = route.split(" ");
+  const path = parts.pop()!;
+  return parts.map((method) => `${method} ${path}`);
+}
+
 /**
- * Every gateway route a first-party client uses, and what it means for apps.
- * A new route needs a line in one of these lists. `exposed` names the operation
- * that covers the route's main use; its other methods may still be planned.
+ * Every `METHOD /path` behind a gateway route a first-party client uses, and
+ * what it means for apps. A new route, or a new method on a listed one, needs
+ * an answer in one of these lists.
  */
 const entries = [...WORKSPACE_ROUTES, ...CHATS_ROUTES, ...SYSTEM_ROUTES, ...PEOPLE_ROUTES]
-  .flatMap(({ entry, routes }) => routes.map((route): [string, RouteClassification] => [route, entry]));
+  .flatMap(({ entry, routes }) => routes.flatMap(keys).map((key): [string, RouteClassification] => [key, entry]));
 
 export const ROUTE_CLASSIFICATION: Record<string, RouteClassification> = Object.fromEntries(entries);
 

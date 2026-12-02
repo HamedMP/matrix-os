@@ -12,6 +12,7 @@ const SPEECH_MOBILE = "apps/mobile/lib/speech/client.ts";
 const PLAN_POLL = "desktop/src/main/chatgpt-plan/poll-delivery.ts";
 const SHARED_CHAT = "packages/ui/src/collaboration/SharedChatControls.tsx";
 const COLLABORATION_MOBILE = "apps/mobile/lib/requests/collaboration.ts";
+const BROWSER_ENDPOINTS = ["browser-status", "browser-session", "browser-control", "browser-automation"];
 const AI_REQUEST_ACTIONS = ["cancel", "retry"].map((action) => `/api/collaboration/scopes/:p/chat/requests/:p/${action}`);
 
 export const RECORDED_ROUTES: readonly RecordedRoute[] = [
@@ -26,6 +27,7 @@ export const RECORDED_ROUTES: readonly RecordedRoute[] = [
   // A part of the path arrives from another file
   ...record(PLAN_POLL, "deps.post('capabilities'", ["/api/chatgpt-plan/device/capabilities"]),
   ...record(PLAN_POLL, "deps.post('poll-v2'", ["/api/chatgpt-plan/device/poll-v2"]),
+  ...BROWSER_ENDPOINTS.flatMap((name) => record("packages/ui/src/browser/use-browser-surface.ts", `browserRequest(endpoint.appBase, "${name}"`, [`/apps/browser-lab/api/${name}`])),
   ...record(SHARED_CHAT, 'action: "cancel" | "retry"', AI_REQUEST_ACTIONS),
   ...record(COLLABORATION_MOBILE, 'action: "cancel" | "retry"', AI_REQUEST_ACTIONS),
 ];
@@ -42,7 +44,7 @@ const imprecise = (path: string, files: string[], covers: string[]): ImprecisePa
 export const IMPRECISE_PATHS: readonly ImprecisePath[] = [
   ...imprecise("/api/speech", [SPEECH_WEB, SPEECH_MOBILE], ["/api/speech/capabilities", "/api/speech/transcriptions", "/api/speech/transcriptions/:p"]),
   // The full path is /apps/browser-lab/api/<endpoint>
-  ...imprecise("/api/:p", ["packages/ui/src/browser/transport.ts"], ["/apps/:p"]),
+  ...imprecise("/api/:p", ["packages/ui/src/browser/transport.ts"], BROWSER_ENDPOINTS.map((name) => `/apps/browser-lab/api/${name}`)),
   // Only standalone sessions fall back to /panes
   ...imprecise("/api/terminal/workspaces/:p/tabs/:p/panes", ["packages/ui/src/terminal/terminal-pane-request.ts"], ["/api/terminal/sessions/:p/panes"]),
   ...imprecise("/api/chatgpt-plan/device/:p", ["desktop/src/main/chatgpt-plan/peer.ts"],
