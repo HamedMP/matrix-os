@@ -2110,3 +2110,27 @@ describe("GatewayClient", () => {
     warnSpy.mockRestore();
   });
 });
+
+describe("notification WebSocket authorization", () => {
+  it.each([
+    ["https://app.matrix-os.com/vm/exact", "wss://app.matrix-os.com/vm/exact/ws/notifications"],
+    ["https://app.matrix-os.com/vm/exact?runtime=preview-1", "wss://app.matrix-os.com/vm/exact/~runtime/preview-1/ws/notifications"],
+    ["http://127.0.0.1:4046", "ws://127.0.0.1:4046/ws/notifications"],
+  ])("pins %s and keeps credentials out of the URL", async (base, expectedUrl) => {
+    const client = new GatewayClient(base, async () => "fresh-owner-token");
+    const socket = await client.openNotificationWebSocket(new AbortController().signal);
+    expect(socket).toMatchObject({
+      url: expectedUrl,
+      options: { headers: { Authorization: "Bearer fresh-owner-token" } },
+    });
+  });
+
+  it("does not construct a socket after its authorization is canceled", async () => {
+    const controller = new AbortController();
+    const client = new GatewayClient("https://app.matrix-os.com/vm/exact", async () => {
+      controller.abort();
+      return "late-token";
+    });
+    await expect(client.openNotificationWebSocket(controller.signal)).resolves.toBeNull();
+  });
+});

@@ -1,3 +1,4 @@
+import { applyLiveNotificationBadge } from "@/lib/notifications/native-state";
 import { act, render, waitFor } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 import * as Notifications from "expo-notifications";
@@ -126,6 +127,18 @@ describe("the app foreground and account lifecycle", () => {
     await act(async () => {});
     expect(notifications.dismissNotificationAsync).not.toHaveBeenCalled();
     expect(notifications.setBadgeCountAsync).not.toHaveBeenCalled();
+  });
+
+  it("keeps the live badge when an older foreground reconciliation finishes later", async () => {
+    const page = deferred<Response>();
+    request.mockReturnValueOnce(page.promise);
+    render(<NativeNotificationSync />);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+
+    await act(async () => { await applyLiveNotificationBadge(8, () => true); });
+    await act(async () => page.resolve(openPage("alice", [OPEN], 2)));
+    expect(notifications.setBadgeCountAsync.mock.calls).toEqual([[8]]);
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledWith("ios-resolved");
   });
 
   it("updates a validated badge even when a native dismissal fails", async () => {
