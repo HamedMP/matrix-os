@@ -18,7 +18,6 @@ import { createFleetClerkActions, createFleetClerkAdapter, createFleetPostHogAda
 import { createFleetActionService, type FleetActionService } from './actions.js';
 import { DEFAULT_REFUND_DAILY_MAX_MINOR, DEFAULT_REFUND_MAX_MINOR, type FleetStripeActions, type FleetStripeRefundStatus } from './action-handlers.js';
 import { expirePreparedActions } from './action-store.js';
-import { resumeRepaidCompOwners, suspendExpiredComps } from './comp-expiry.js';
 import { createFleetLifecycle } from './lifecycle.js';
 import type { CustomerVpsService } from '../customer-vps-types.js';
 import type { SubstrateRegistry } from '../substrates/registry.js';
@@ -221,10 +220,6 @@ export function startFleetActionWorker(
         if (!(await actions.reconcileOne())) break;
       }
       await expirePreparedActions(db, now());
-      // Comps that ran out queue a suspension for owners still without paid access.
-      await suspendExpiredComps(db, now());
-      // Owners who paid again after a comp_expired suspension get their computer back.
-      await resumeRepaidCompOwners(db, now());
     } catch (err: unknown) {
       logError('[fleet-admin] action reconcile pass failed', err);
     }

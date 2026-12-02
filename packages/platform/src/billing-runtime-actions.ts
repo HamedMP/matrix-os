@@ -7,7 +7,6 @@ import {
   retryBillingRuntimeAction,
   type PlatformDB,
 } from './db.js';
-import { compExpirySuspensionStillDue, requestCompExpiryCancel } from './fleet-admin/comp-expiry.js';
 
 const BILLING_RUNTIME_ACTION_LEASE_MS = 5 * 60 * 1000;
 const BILLING_RUNTIME_ACTION_MAX_ATTEMPTS = 5;
@@ -89,18 +88,7 @@ export async function dispatchBillingRuntimeActions(input: {
       BILLING_RUNTIME_ACTION_MAX_ATTEMPTS,
     );
     if (!claimed) continue;
-    // Spec 2731: a suspension queued because a fleet comp expired is wanted
-    // only while the owner still has no paid access; it is re-checked here and
-    // between steps, and cancelled once paid access is back.
-    const compExpiry = claimed.action === 'suspend' && claimed.reason === 'comp_expired';
-    const stillDue = compExpiry
-      ? async () => {
-        if (await compExpirySuspensionStillDue(input.db, claimed.machineId, now())) return true;
-        await requestCompExpiryCancel(input.db, claimed.id, now());
-        return false;
-      }
-      : async () => true;
-    if (!(await isBillingRuntimeActionRunnable(input.db, claimed.id)) || !(await stillDue())) {
+    if (!(await isBillingRuntimeActionRunnable(input.db, claimed.id))) {
       const finalStatus = await finalizeBillingRuntimeAction(
         input.db,
         claimed.id,
@@ -111,7 +99,7 @@ export async function dispatchBillingRuntimeActions(input: {
     }
 
     try {
-      const shouldContinue = async () => (await isBillingRuntimeActionRunnable(input.db, claimed.id)) && (await stillDue());
+      const shouldContinue = () => isBillingRuntimeActionRunnable(input.db, claimed.id);
       if (claimed.action === 'suspend') {
         await input.customerVpsService.suspendForBilling(claimed.machineId, shouldContinue);
       } else {

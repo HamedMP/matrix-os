@@ -11,7 +11,7 @@ export interface BillingRuntimeActionRecord {
   machineId: string;
   stripeSubscriptionId: string;
   action: BillingRuntimeAction;
-  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered' | 'comp_expired';
+  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered';
   status: BillingRuntimeActionStatus;
   executeAfter: string;
   attempts: number;
