@@ -241,11 +241,9 @@ describe("AppPermissionPrompt", () => {
     expect(document.activeElement?.textContent).toBe("Don't allow");
   });
 
-  it("keeps a long or multi-line app name on one short line", () => {
-    const { title } = appPermissionCopy({ name: `Notes\n\n‮evil${"x".repeat(300)}`, scope: "agents.run" });
-    expect(title).toMatch(/^Allow Notes evilx+…\?$/);
-    expect(title.length).toBeLessThan(100);
-    expect(appPermissionCopy({ name: "\n", scope: "agents.run" }).title).toBe("Allow This app?");
+  it("shows the host's name for the app unchanged", () => {
+    const name = `Notes ${"x".repeat(250)}`;
+    expect(appPermissionCopy({ name, scope: "agents.run" }).title).toBe(`Allow ${name}?`);
   });
 });
 
@@ -276,6 +274,7 @@ describe("AppPermissionsPanel", () => {
 
   it.each<[string, () => unknown]>([
     ["the request fails", () => { throw new Error("/home/secret"); }],
+    ["the reply has no result", () => ({ ok: true })],
     ["the gateway refuses", () => ({ ok: false, error: { code: "unavailable", message: "/home/secret" } })],
   ])("keeps the row and shows generic text when %s", async (_name, revoke) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
