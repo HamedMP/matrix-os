@@ -146,7 +146,7 @@ it("refuses the calls and streams of a replaced app's window, and serves the new
   expect(await before.call("terminal.tabs.list", {})).toEqual({ status: 200, body: { ok: false, error: conflict } });
   // Nobody announces the replacement, so the timed check finds it, for ordinary scopes too.
   await vi.waitFor(() => {
-    for (const id of ["tab", "names"]) expect(before.frames).toContainEqual({ type: "closed", id, reason: "denied" });
+    for (const id of ["tab", "names"]) expect(before.frames).toContainEqual({ type: "closed", id, reason: "conflict" });
   }, { timeout: 10_000 });
 
   const after = await openWindow();
