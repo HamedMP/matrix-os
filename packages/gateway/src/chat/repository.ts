@@ -1484,6 +1484,7 @@ export class ChatRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    turnLimit?: number;
   }): Promise<ChatDetailPage | null> {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }
