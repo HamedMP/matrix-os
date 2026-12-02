@@ -1,11 +1,12 @@
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { TerminalRuntimeError, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
 import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import { authorizeAppOs } from "../../../packages/gateway/src/app-os/authorize";
 import { createGateway, HERDR_WORKSPACE_ID, jwtHeaders, stubManagedEnv, workspace, WORKSPACE_ID } from "./gateway";
-import { createHome, installApp, installationOf, removeHome } from "./helpers";
+import { bindingOf, createHome, installApp, installationOf, NO_INSTALLATION, removeHome } from "./helpers";
 
 let home: string;
 beforeEach(async () => { stubManagedEnv(); home = await createHome(); });
@@ -44,8 +45,9 @@ describe("POST /api/app-os/call authorization", () => {
   it("refuses bad requests, unknown operations and streams without reading the app", async () => {
     await installApp(home, "term", { permissions: ["terminal.list"] });
     const gateway = createGateway(home);
-    for (const body of ["{", JSON.stringify([]), JSON.stringify({ app: "../x", operation: "terminal.tabs.list", input: {} }),
-      JSON.stringify({ app: "term", operation: "terminal.tabs.list", input: {}, scope: "terminal.control" })]) {
+    for (const body of ["{", JSON.stringify([]), JSON.stringify({ app: "../x", operation: "terminal.tabs.list", input: {}, installation: NO_INSTALLATION }),
+      JSON.stringify({ app: "term", operation: "terminal.tabs.list", input: {} }),
+      JSON.stringify({ app: "term", operation: "terminal.tabs.list", input: {}, installation: await installationOf(home, "term"), scope: "terminal.control" })]) {
       expect(await reply(gateway.send("POST", "/api/app-os/call", body))).toEqual(failure("invalid_request"));
     }
     expect(await reply(gateway.call("terminal.tabs.list", { all: true }))).toEqual(failure("invalid_request"));
@@ -123,6 +125,56 @@ describe("POST /api/app-os/call authorization", () => {
     await gateway.handle.close();
     expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("unavailable"));
     expect(await reply(gateway.grant("term", "agents.run"))).toEqual(failure("unavailable"));
+  });
+});
+
+describe("the installation of a call", () => {
+  const send = (gateway: ReturnType<typeof createGateway>, installation: string, operation = "terminal.tabs.list", input: unknown = {}) =>
+    reply(gateway.send("POST", "/api/app-os/call", { app: "term", operation, input, installation }));
+
+  it("is checked after eligibility and before declaration, approval and dispatch", async () => {
+    const listWorkspaces = vi.fn(async () => []);
+    const gateway = createGateway(home, { terminal: { listWorkspaces } });
+    await installApp(home, "twin");
+    const other = await installationOf(home, "twin");
+    expect(await send(gateway, other)).toEqual(failure("denied"));
+    await installApp(home, "term", { permissions: ["terminal.list"], manifest: { hidden: true } });
+    expect(await send(gateway, other)).toEqual(failure("denied"));
+    await installApp(home, "term");
+    expect(await send(gateway, other)).toEqual(failure("conflict"));
+    expect(await send(gateway, other, "kernel.submit", { context: "go" })).toEqual(failure("conflict"));
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    expect(await send(gateway, other)).toEqual(failure("conflict"));
+    expect(listWorkspaces).not.toHaveBeenCalled();
+    expect(await send(gateway, await installationOf(home, "term"))).toEqual({ ok: true, result: { workspaces: [] } });
+  });
+
+  it("keeps a replaced app's window from using its successor's approvals", async () => {
+    const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
+    const gateway = createGateway(home);
+    const old = await installationOf(home, "term");
+    const use = (installation: string) => send(gateway, installation, "permissions.request", { scope: "terminal.control" });
+    await rename(dir, join(home, "old"));
+    await installApp(home, "term", { permissions: ["terminal.control"] });
+    await gateway.grant("term", "terminal.control");
+    expect(await use(old)).toEqual(failure("conflict"));
+    expect(await send(gateway, old, "os.describe")).toEqual(failure("conflict"));
+    expect(await use(await installationOf(home, "term"))).toEqual({ ok: true, result: { granted: true } });
+  });
+
+  it("stays the one every later decision is about, even if the app is replaced in between", async () => {
+    const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
+    const installation = await installationOf(home, "term");
+    const asked: string[] = [];
+    const grants = { scopes: async (app: { binding: string }) => {
+      asked.push(app.binding);
+      await rename(dir, join(home, "old"));
+      await installApp(home, "term", { permissions: ["terminal.control"] });
+      return [];
+    } };
+    const answer = await authorizeAppOs({ homePath: home, grants }, "term", "permissions.request", { scope: "terminal.control" }, installation);
+    expect(answer).toMatchObject({ ok: false, error: { code: "approval_required", installation } });
+    expect(asked).toEqual([await bindingOf(home, "../old")]);
   });
 });
 
@@ -256,6 +308,22 @@ describe("os.describe", () => {
     });
   });
 
+  it("names the installed app's installation, and none for an app that cannot use the API", async () => {
+    const gateway = createGateway(home);
+    const installation = async (app: string) => {
+      const answer = await reply(gateway.call("os.describe", {}, app));
+      if (!answer.ok) throw new Error(answer.error.code);
+      return AppOsDescriptionSchema.parse(answer.result).installation;
+    };
+    expect(await installation("term")).toBeUndefined();
+    await installApp(home, "term", { manifest: { installed_from: { slug: "term", installedAt: "2026-12-01T00:00:00.000Z" } } });
+    expect(await installation("term")).toBeUndefined();
+    await installApp(home, "term");
+    expect(await installation("term")).toBe(await installationOf(home, "term"));
+    await installApp(home, "lite", { dir: "tools/lite" });
+    expect(await installation("lite")).toBe(await installationOf(home, "tools/lite"));
+  });
+
   it("takes no input", async () => {
     expect(await reply(createGateway(home).call("os.describe", { app: "other" }))).toEqual(failure("invalid_request"));
   });
@@ -265,14 +333,15 @@ describe("authorize, as the stream socket uses it", () => {
   it("picks the scope from the attach mode and reports a revoke to listeners", async () => {
     await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.control"] });
     const { handle, grant, send } = createGateway(home, { streams: true });
+    const installation = await installationOf(home, "tools/lite");
     const attach = (mode: string) => handle.authorize("lite", "terminal.tab.attach", {
       ref: { workspaceId: WORKSPACE_ID, tabId: `tt_${"b".repeat(32)}` }, mode, cols: 80, rows: 24,
-    });
+    }, installation);
     expect(await attach("observe")).toEqual(await challenge("terminal.observe", "tools/lite"));
     await grant("lite", "terminal.observe", "tools/lite");
     expect(await attach("observe")).toMatchObject({ ok: true, app: { identity: "tools/lite" }, scope: "terminal.observe" });
     expect(await attach("control")).toEqual(await challenge("terminal.control", "tools/lite"));
-    expect(await handle.authorize("lite", "terminal.tab.attach", { mode: "observe" })).toEqual(failure("invalid_request"));
+    expect(await handle.authorize("lite", "terminal.tab.attach", { mode: "observe" }, installation)).toEqual(failure("invalid_request"));
     const changed: string[] = [];
     const stop = handle.grants.onChanged((identity) => { changed.push(identity); });
     await send("DELETE", "/api/app-grants/lite/terminal.observe");
@@ -285,7 +354,8 @@ describe("authorize, as the stream socket uses it", () => {
     await installApp(home, "term", { permissions: ["terminal.list"] });
     await writeFile(join(home, "system/app-os-grants.json"), "{}");
     const { handle } = createGateway(home);
-    expect(await handle.authorize("term", "kernel.submit", { context: "go" })).toEqual(failure("unavailable"));
-    expect(await handle.authorize("term", "terminal.tabs.list", {})).toMatchObject({ ok: true, scope: "terminal.list" });
+    const installation = await installationOf(home, "term");
+    expect(await handle.authorize("term", "kernel.submit", { context: "go" }, installation)).toEqual(failure("unavailable"));
+    expect(await handle.authorize("term", "terminal.tabs.list", {}, installation)).toMatchObject({ ok: true, scope: "terminal.list" });
   });
 });

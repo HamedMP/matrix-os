@@ -38,9 +38,12 @@ async function outcome(response: Promise<Response>): Promise<string> {
   const settled = await response;
   return settled.status === 200 ? "ok" : `${settled.status} ${await errorCode(settled)}`;
 }
-const request = async () => await (await send("POST", "/api/app-os/call", {
-  app: "editor", operation: "permissions.request", input: { scope: "apps.write" },
-})).json() as object;
+const call = async (body: object) => await (await send("POST", "/api/app-os/call", { app: "editor", ...body })).json() as object;
+async function request(): Promise<object> {
+  // The host reads the installation before it loads the app.
+  const { result } = await call({ operation: "os.describe", input: {} }) as { result: { installation: string } };
+  return call({ operation: "permissions.request", input: { scope: "apps.write" }, installation: result.installation });
+}
 async function approve(): Promise<void> {
   // As a host does: ask, then approve the installation that was asked about.
   const asked = await request();

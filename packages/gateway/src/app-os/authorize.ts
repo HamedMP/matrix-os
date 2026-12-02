@@ -2,6 +2,7 @@ import {
   APP_OS_OPERATIONS, APP_OS_SCOPES, APP_OS_VERSION, appOsFailure, appOsScopeSatisfied, isAppOsOperationName, requiredAppOsScope,
   type AppOsDescription, type AppOsFailure, type AppOsOperationName, type AppOsOperationState, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
+import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
 import { appInstallation, resolveEligibleApp, type AppOsApp } from "./trust.js";
 
@@ -25,11 +26,17 @@ async function approved(deps: AppOsAuthorizeDeps, app: AppOsApp, scope: AppOsSco
 }
 
 /**
- * Decides one request from current disk state: input, eligibility, declaration,
- * then approval. A stream calls it again while it is open.
+ * Decides one request from current disk state: input, eligibility,
+ * installation, declaration, then approval. The app is resolved once, and every
+ * step, the returned `app` included, is about that one installation.
+ *
+ * `installation` is the one the host noted before it loaded the app document. A
+ * call takes it from its body and a socket from its URL. Another one answers
+ * `conflict`. A stream calls this again while it is open, always with its
+ * socket's installation, so it ends once the app is replaced.
  */
 export async function authorizeAppOs(
-  deps: AppOsAuthorizeDeps, app: string, operation: string, input: unknown,
+  deps: AppOsAuthorizeDeps, app: string, operation: string, input: unknown, installation: string,
 ): Promise<AppOsAuthorization | AppOsFailure> {
   if (!isAppOsOperationName(operation)) return appOsFailure("not_found");
   const parsed = APP_OS_OPERATIONS[operation].input.safeParse(input);
@@ -38,6 +45,7 @@ export async function authorizeAppOs(
   try {
     const resolved = await resolveEligibleApp(deps.homePath, app);
     if (!resolved) return appOsFailure("denied");
+    if (!timingSafeStringEquals(installation, appInstallation(resolved))) return appOsFailure("conflict");
     if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
     if (!await approved(deps, resolved, scope)) {
       return appOsFailure("approval_required", scope, appInstallation(resolved));
@@ -61,7 +69,7 @@ export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string): P
   return resolved !== null && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
 }
 
-/** Every operation's state for one app. `served` says whether this gateway can run an operation at all. */
+/** Every operation's state for one app, and the installation of an eligible one. `served` says whether this gateway can run an operation at all. */
 export async function describeAppOs(
   deps: AppOsAuthorizeDeps, app: string, served: (operation: AppOsOperationName) => boolean,
 ): Promise<AppOsDescription> {
@@ -88,5 +96,6 @@ export async function describeAppOs(
   return {
     version: APP_OS_VERSION,
     operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsOperationName).map(name => ({ name, state: state(name) })),
+    ...(resolved ? { installation: appInstallation(resolved) } : {}),
   };
 }

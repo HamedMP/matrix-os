@@ -33,17 +33,18 @@ describe("E2E: App OS API wiring", () => {
   };
 
   it("serves calls and approvals, and asks before agent work", async () => {
-    const submit = { app: "os-e2e", operation: "kernel.submit", input: { context: "hello" } };
+    const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
+    const submit = { app: "os-e2e", operation: "kernel.submit", input: { context: "hello" }, installation };
     const asked = await call("/api/app-os/call", submit);
-    expect(asked).toMatchObject({ status: 200, body: { ok: false, error: { code: "approval_required", scope: "agents.run" } } });
-    const { installation } = asked.body.error;
+    expect(asked).toMatchObject({ status: 200, body: { ok: false, error: { code: "approval_required", scope: "agents.run", installation } } });
     expect(await call("/api/app-grants", { app: "os-e2e", scope: "agents.run", installation })).toEqual({ status: 200, body: { ok: true, result: null } });
     expect(await call("/api/app-os/call", submit)).toEqual({ status: 200, body: { ok: true, result: { accepted: true } } });
     expect(await call("/api/app-grants")).toEqual({ status: 200, body: { ok: true, result: { apps: [{ app: "os-e2e", name: "OS E2E", scopes: ["agents.run"] }] } } });
   });
 
   it("reports the missing terminal runtime as unavailable", async () => {
-    expect(await call("/api/app-os/call", { app: "os-e2e", operation: "terminal.tabs.list", input: {} }))
+    const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
+    expect(await call("/api/app-os/call", { app: "os-e2e", operation: "terminal.tabs.list", input: {}, installation }))
       .toMatchObject({ status: 200, body: { ok: false, error: { code: "unavailable" } } });
   });
 });
