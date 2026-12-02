@@ -70,17 +70,20 @@ describe("bundle names", () => {
   });
 });
 describe("app shim server name", () => {
+  // Packaged builds that share an app identity and profile share a server, so a channel switch keeps installed apps working.
   it.each([
-    [{ channel: "stable" as const }, "matrix-stable"],
-    [{ channel: "beta" as const }, "matrix-stable"],
-    [{ channel: "canary" as const }, "matrix-canary"],
-    [{ channel: "dev" as const }, "matrix-dev"],
-    [{ channel: "stable" as const, previewHandle: "cp-12-abcdef12-3-a" }, "matrix-preview-cp-12-abcdef12-3-a"],
+    [{ channel: "stable" as const, packaged: true }, "matrix-stable"],
+    [{ channel: "beta" as const, packaged: true }, "matrix-stable"],
+    [{ channel: "dev" as const, packaged: true }, "matrix-stable"],
+    [{ channel: "canary" as const, packaged: true }, "matrix-canary"],
+    [{ channel: "stable" as const, packaged: false }, "matrix-dev"],
+    [{ channel: "canary" as const, packaged: false }, "matrix-dev"],
+    [{ channel: "stable" as const, packaged: true, previewHandle: "cp-12-abcdef12-3-a" }, "matrix-preview-cp-12-abcdef12-3-a"],
   ])("names the server for %j", (input, expected) => {
     expect(appShimServerName(input)).toBe(expected);
   });
   it("refuses a preview handle with characters the shim server cannot use", () => {
-    expect(() => appShimServerName({ channel: "stable", previewHandle: "cp/12" })).toThrow();
+    expect(() => appShimServerName({ channel: "stable", packaged: true, previewHandle: "cp/12" })).toThrow();
   });
 });
 describe("Info.plist", () => {

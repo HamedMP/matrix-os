@@ -55,7 +55,7 @@ suite("Electron Desktop installed app shims (macOS)", () => {
   const installer = () => createMacInstaller({
     appsDir: appsDir(),
     records: records(),
-    host: { ...host, serverName: appShimServerName({ channel: "dev" }) },
+    host: { ...host, serverName: appShimServerName({ channel: "dev", packaged: false }) },
     makeIcon: async () => buildShimIcon({
       png: new Uint8Array(readFileSync(join(root, "desktop/build/icon.png"))),
       fallbackIcnsPath: host.fallbackIcnsPath, execFile: runTool, tmpDir: join(work, "icons"),
@@ -123,7 +123,7 @@ suite("Electron Desktop installed app shims (macOS)", () => {
     const bundle = join(work, "Impostor.app");
     for (const file of shimBundleFiles({
       installId, displayName: "Impostor", hostPath: host.appPath, hostBundleId: host.bundleId,
-      serverName: appShimServerName({ channel: "dev" }), hostArguments: [], loaderPath: host.loaderPath,
+      serverName: appShimServerName({ channel: "dev", packaged: false }), hostArguments: [], loaderPath: host.loaderPath,
       icon: new Uint8Array(readFileSync(host.fallbackIcnsPath)),
     })) {
       const target = join(bundle, file.path);

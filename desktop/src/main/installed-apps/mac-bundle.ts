@@ -88,16 +88,18 @@ export function bundleFileName(displayName: string, attempt: number): string {
 }
 
 /**
- * Each channel serves only its own shims. Beta shares stable's identity and
- * profile, so it shares stable's server; a preview pair gets its own.
+ * One server per app identity and profile: packaged stable, beta and dev share
+ * stable's, so switching between them keeps installed apps working; canary has
+ * its own. Unpackaged runs and preview pairs never claim a release's shims.
  */
-export function appShimServerName(options: { channel: DesktopReleaseChannel; previewHandle?: string }): string {
+export function appShimServerName(options: { channel: DesktopReleaseChannel; packaged: boolean; previewHandle?: string }): string {
   if (options.previewHandle !== undefined) {
     const name = `matrix-preview-${options.previewHandle}`;
     if (!SERVER_NAME.test(name)) throw new RangeError("invalid preview handle");
     return name;
   }
-  return `matrix-${options.channel === "beta" ? "stable" : options.channel}`;
+  if (!options.packaged) return "matrix-dev";
+  return options.channel === "canary" ? "matrix-canary" : "matrix-stable";
 }
 
 export function shimBundleIdentifier(installId: string): string {

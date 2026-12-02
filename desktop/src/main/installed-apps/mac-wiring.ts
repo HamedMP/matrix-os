@@ -46,9 +46,8 @@ function logFailure(label: string, error: unknown): void {
 
 export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   const { service } = options;
-  // Unpacked runs never claim a release channel's shims.
   const serverName = appShimServerName({
-    channel: app.isPackaged ? options.channel : "dev",
+    channel: options.channel, packaged: app.isPackaged,
     ...(options.previewHandle ? { previewHandle: options.previewHandle } : {}),
   });
   let installer: MacInstaller | null = null;
