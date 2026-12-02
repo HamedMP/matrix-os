@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsChunk, type MatrixAppOs } from "@matrix-os/contracts/app-os";
 import { NativeAppBridge } from "../../desktop/src/main/embeds/native-app-bridge";
 import { createNativeAppOpenResolver } from "../../desktop/src/main/embeds/native-app-open";
-import { createNativeAppOs, createNativeAppPermissionDialog } from "../../desktop/src/main/embeds/native-app-os";
+import { createNativeAppFilesRequester } from "../../desktop/src/main/embeds/native-app-files";
+import { createNativeAppOs, createNativeAppPermissionDialog, type NativeAppOsLoad } from "../../desktop/src/main/embeds/native-app-os";
 import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge } from "../../desktop/src/shared/native-app-os";
 import { NativeAppGatewayRequestSchema, isAllowedNativeAppGatewayRequest } from "../../desktop/src/shared/native-app-gateway";
 import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
@@ -37,7 +38,9 @@ const TOKEN = "host-only-token";
 const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 const attach = { ref, mode: "control", cols: 80, rows: 24 } as const;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
-type Page = MatrixAppOs & { generate(context: string): unknown; navigate?: unknown; gatewayFetch?: unknown };
+type Page = MatrixAppOs & { files: { mkdir(path: string): Promise<unknown> }; generate(context: string): unknown; navigate?: unknown; gatewayFetch?: unknown };
+/** What `os.describe` said before a view was made. */
+const loaded = (installation: string | null) => ({ version: 1, operations: [], ...(installation ? { installation } : {}) });
 type Dialog = { options: Electron.MessageBoxOptions; answer(response: number): void };
 
 /** A worker_threads port with the API Electron gives the main process. */
@@ -63,7 +66,7 @@ function desktop() {
   const bridge = new NativeAppBridge({
     authGeneration: () => state.generation, gatewayOrigin: () => state.origin,
     generate: (app, context) => { tasks.push([app, context]); },
-    aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
+    aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(), filesRequest: createNativeAppFilesRequester(requester),
     getSenderLifecycle: (id) => contents.get(id) as never,
     appOs: createNativeAppOs({
       ...requester, resolveApp,
@@ -83,15 +86,17 @@ function desktop() {
   bridge.registerIpc({ handle: register, on: register } as never);
 
   /** One embedded view. `load` runs the real preload for a new document in it. */
-  function view(id = 7, app = "term", identity = app) {
+  function view(id = 7, app = "term", identity = app, binding: NativeAppOsLoad["binding"] = loaded(gateway.installation)) {
+    const replacements: NativeAppOsLoad["binding"][] = [];
     const frame = {};
     const lifecycle = Object.assign(new EventEmitter(), { isDestroyed: () => false });
     const event = { senderFrame: frame as object | null, sender: { id, mainFrame: frame, getURL: () => `${ORIGIN}/apps/${app}/`, isDestroyed: () => false } };
     contents.set(id, lifecycle);
-    bridge.register(id, identity, app);
+    bridge.register(id, identity, app, { binding, onReplaced: (next) => { replacements.push(next); } });
+    const navigate = () => lifecycle.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    navigate();
     return {
-      event, lifecycle,
-      navigate: () => lifecycle.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+      event, lifecycle, navigate, replacements,
       async load(): Promise<Page> {
         vi.resetModules();
         electron.world = {};
@@ -137,11 +142,11 @@ describe("MatrixOS.os on Electron Desktop", () => {
     const page = await app.view().load();
     expect(await page.terminal.tabs.list()).toEqual({ workspaces: [] });
     const [call] = app.gateway.paths("/api/app-os/call");
-    expect(call!.body).toEqual({ app: "term", operation: "terminal.tabs.list", input: {} });
+    expect(call!.body).toEqual({ app: "term", operation: "terminal.tabs.list", input: {}, installation: app.gateway.installation });
     expect(new Headers(call!.init.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
     await page.os.subscribe("terminal.events", {}, {});
     const [socket] = app.gateway.sockets;
-    expect(socket!.url.href).toBe("wss://gateway.test/ws/app-os?app=term");
+    expect(socket!.url.href).toBe(`wss://gateway.test/ws/app-os?app=term&installation=${app.gateway.installation}`);
     expect(socket!.options).toEqual({ headers: { authorization: `Bearer ${TOKEN}` } });
     const posted = [electron.ipcRenderer.invoke.mock.calls, electron.ipcRenderer.postMessage.mock.calls.map(([channel, message]) => [channel, message]), electron.crossed];
     expect(JSON.stringify(posted)).not.toContain(TOKEN);
@@ -168,8 +173,8 @@ describe("MatrixOS.os on Electron Desktop", () => {
     }
     await expect(page.os.call("terminal.tabs.list", { x: "x".repeat(256 * 1024) } as never)).rejects.toMatchObject({ code: "too_large" });
     await expect(page.os.subscribe("terminal.nope" as "terminal.events", {}, {})).rejects.toMatchObject({ code: "not_found" });
-    app.gateway.onCall = () => ({ ok: true, result: { version: 1, operations: [{ name: "terminal.events", state: "available" }] } });
     expect((await page.os.describe()).operations).toContainEqual({ name: "terminal.events", state: "available" });
+    expect(JSON.stringify(electron.crossed)).not.toContain(app.gateway.installation);
     expect(page.navigate).toBeUndefined();
   });
 
@@ -339,6 +344,95 @@ describe("MatrixOS.os on Electron Desktop", () => {
   });
 });
 
+// Only the installation read before the view was made counts, so a replaced app cannot use its successor's approvals.
+describe("installation", () => {
+  const code = (work: Promise<unknown>) => work.then(() => "ok", (error: { code?: string }) => error.code);
+  const powers = ["apps.write", "agents.run", "terminal.control"] as const;
+
+  it("refuses calls, streams, tasks and app writes of a replaced app, and a reload gets a new view that works", async () => {
+    for (const scope of powers) app.gateway.held.add(scope);
+    const view = app.view();
+    const old = await view.load();
+    const tab = recorder();
+    await old.files.mkdir("apps/other");
+    await old.os.subscribe("terminal.events", {}, tab);
+    app.gateway.replace();
+    for (const scope of powers) app.gateway.held.add(scope);
+    await settle();
+    expect(tab.closed).toEqual(["conflict"]);
+    expect(await code(old.terminal.tabs.list())).toBe("conflict");
+    expect(await code(old.os.subscribe("terminal.events", {}, {}))).toBe("conflict");
+    expect(await code(old.files.mkdir("apps/other"))).toBe("forbidden");
+    old.generate("old");
+    await settle();
+    expect(app.tasks).toEqual([]);
+    view.navigate();
+    const reloaded = await view.load();
+    expect(await code(reloaded.terminal.tabs.list())).toBe("conflict");
+    expect(view.replacements.map((next) => next?.installation)).toEqual(["b".repeat(64)]);
+    const page = await app.view(8, "term", "term", view.replacements[0]).load();
+    expect(await page.terminal.tabs.list()).toEqual({ workspaces: [] });
+    await page.files.mkdir("apps/other");
+    page.generate("new");
+    await vi.waitFor(() => expect(app.tasks).toEqual([["term", "new"]]));
+  });
+
+  it("reads it again for each later document of a view, and keeps the view while it is the same or unknown", async () => {
+    const described = () => app.gateway.paths("/api/app-os/call").length;
+    const view = app.view();
+    await settle();
+    expect(described()).toBe(0);
+    view.navigate();
+    await settle();
+    expect(described()).toBe(1);
+    app.gateway.installation = null;
+    view.navigate();
+    await settle();
+    expect(described()).toBe(2);
+    expect(view.replacements).toEqual([]);
+  });
+
+  it("ignores the answer for a document that is gone", async () => {
+    const view = app.view();
+    app.gateway.replace();
+    let answer!: () => void;
+    app.gateway.onDescribe = () => new Promise((resolve) => { answer = () => resolve(app.gateway.describe()); });
+    view.navigate();
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    app.bridge.clear();
+    answer();
+    await settle();
+    expect(view.replacements).toEqual([]);
+  });
+
+  it.each<[string, () => NativeAppOsLoad["binding"], string]>([
+    ["describe failed", () => null, "unavailable"], ["describe named none", () => loaded(null), "denied"],
+  ])("refuses calls and names none in file requests when %s", async (_name, binding, expected) => {
+    const page = await app.view(7, "term", "term", binding()).load();
+    expect(await code(page.terminal.tabs.list())).toBe(expected);
+    expect(await code(page.os.subscribe("terminal.events", {}, {}))).toBe(expected);
+    await page.files.mkdir("notes");
+    expect(app.gateway.requests.map(({ body }) => body)).toEqual([{ app: "term", input: { kind: "files.mkdir", path: "notes" } }]);
+  });
+
+  it("refuses the host's own operations from a page that skips the client", async () => {
+    app.gateway.held.add("agents.run");
+    const view = app.view();
+    const { port1, port2 } = new MessageChannel();
+    const got: unknown[] = [];
+    port1.onmessage = ({ data }) => { got.push(data); };
+    app.handlers.get(NATIVE_APP_OS_CHANNEL)!({ ...view.event, ports: [mainPort(port2 as unknown as NodePort)] } as never);
+    port1.postMessage({ id: 1, kind: "call", operation: "kernel.submit", input: { context: "x" } });
+    port1.postMessage({ id: 2, kind: "call", operation: "os.describe", input: {} });
+    port1.postMessage({ id: 3, kind: "open", operation: "os.describe", input: {} });
+    await vi.waitFor(() => expect(got).toHaveLength(3));
+    const error = { code: "invalid_request", message: APP_OS_ERROR_MESSAGES.invalid_request };
+    expect(got).toEqual([{ id: 1, type: "reply", reply: { ok: false, error } }, { id: 2, type: "reply", reply: { ok: false, error } }, { id: 3, type: "error", error }]);
+    expect(app.gateway.requests).toEqual([]);
+    port1.close();
+  });
+});
+
 describe("owner approval", () => {
   it("asks in a native dialog with registry text only, defaulting to Don't allow", async () => {
     const page = await app.view().load();
@@ -391,7 +485,7 @@ describe("owner approval", () => {
     const call = page.os.call("permissions.request", { scope: "apps.write" });
     const refused = expect(call).rejects.toMatchObject({ code: "denied" });
     await vi.waitFor(() => expect(app.dialogs).toHaveLength(1));
-    app.gateway.installation = "c".repeat(64);
+    app.gateway.replace();
     app.dialogs[0]!.answer(1);
     await refused;
     expect(app.gateway.held.size).toBe(0);
@@ -440,8 +534,8 @@ describe("generate()", () => {
     expect(app.tasks).toEqual([]);
     app.dialogs[0]!.answer(1);
     await vi.waitFor(() => expect(app.tasks).toEqual([["term", "Read my notes"]]));
-    expect(app.gateway.paths("/api/app-os/call").map(({ body }) => body)).toEqual(
-      Array.from({ length: 2 }, () => ({ app: "term", operation: "kernel.submit", input: { context: "Read my notes" } })));
+    expect(app.gateway.calls()).toEqual(Array.from({ length: 2 }, () =>
+      ({ app: "term", operation: "kernel.submit", input: { context: "[App: term] Read my notes" }, installation: app.gateway.installation })));
   });
 
   it.each<[string, () => void]>([

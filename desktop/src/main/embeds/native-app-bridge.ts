@@ -6,7 +6,7 @@ import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 import { appTaskText } from "../../shared/app-task-text";
-import { registerNativeAppOsIpc, type NativeAppOs, type NativeAppOsDocument } from "./native-app-os";
+import { registerNativeAppOsIpc, type NativeAppOs, type NativeAppOsDocument, type NativeAppOsLoad } from "./native-app-os";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
 import { nativeBrowserProduct } from "../../shared/browser-products";
@@ -111,6 +111,7 @@ interface NativeAppDocumentLifecycle {
 }
 
 interface NativeAppRegistration {
+  binding: NativeAppOsLoad["binding"];
   appIdentity: string; routeSlug: string; gatewayOrigin: string; authGeneration: number;
   controller: AbortController; openWindow: number; openCount: number; dispose?: () => void;
 }
@@ -309,6 +310,8 @@ function isSenderAtApp(sender: NativeAppSender, origin: string, slug: string): b
 
 export class NativeAppBridge {
   private readonly senders = new Map<number, NativeAppRegistration>();
+  /** Views whose first document already started to load. */
+  private readonly startedLoads = new WeakSet<NativeAppOsLoad>();
   private generateWindow = 0;
   private generateCount = 0;
   private pendingOpens = 0;
@@ -331,7 +334,22 @@ export class NativeAppBridge {
     this.maxSenders = Math.max(1, Math.min(options.maxSenders ?? DEFAULT_MAX_SENDERS, DEFAULT_MAX_SENDERS));
   }
 
-  register(senderId: number, appIdentity: string, routeSlug = appIdentity): void {
+  /** Which installation is there now. Read it before loading the app's document. */
+  async readAppOsBinding(appIdentity: string): Promise<NativeAppOsLoad["binding"]> {
+    return await this.options.appOs?.readBinding(appIdentity) ?? null;
+  }
+
+  /**
+   * The page reloaded itself, which cannot be held back. Its document keeps the
+   * view's installation, and the view is made again when there is another one.
+   */
+  private async checkReload(senderId: number, identity: NativeAppRegistration, appOs: NativeAppOsLoad): Promise<void> {
+    const next = await this.readAppOsBinding(identity.appIdentity);
+    if (!next?.installation || next.installation === identity.binding?.installation || this.senders.get(senderId) !== identity) return;
+    appOs.onReplaced(next);
+  }
+
+  register(senderId: number, appIdentity: string, routeSlug = appIdentity, appOs?: NativeAppOsLoad): void {
     if (
       !Number.isSafeInteger(senderId)
       || senderId < 1
@@ -343,7 +361,7 @@ export class NativeAppBridge {
     this.removeSender(senderId);
     const lifetime = this.options.getSenderLifecycle?.(senderId);
     if (this.options.getSenderLifecycle && (!lifetime || lifetime.isDestroyed())) throw new Error("App document is unavailable");
-    const identity: NativeAppRegistration = { appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
+    const identity: NativeAppRegistration = { binding: appOs?.binding ?? null, appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
     if (lifetime) {
       const navigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
         if (!details.isMainFrame || details.isSameDocument) return;
@@ -352,7 +370,12 @@ export class NativeAppBridge {
         previous.controller.abort();
         // Keep the trusted app registration, but never share cancellation or
         // late-result authority between documents. Pending slots drain normally.
-        this.senders.set(senderId, { ...previous, controller: new AbortController() });
+        const next = { ...previous, controller: new AbortController() };
+        this.senders.set(senderId, next);
+        if (appOs && this.startedLoads.has(appOs)) {
+          void this.checkReload(senderId, next, appOs)
+            .catch((error: unknown) => console.warn("[native-app-bridge] app view not replaced", error instanceof Error ? error.name : "UnknownError"));
+        } else if (appOs) this.startedLoads.add(appOs);
       };
       const destroyed = () => this.unregister(senderId);
       const dispose = () => {
