@@ -1,3 +1,4 @@
+import { getRandomValues } from "expo-crypto";
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
@@ -8,6 +9,8 @@ import {
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../lib/app-capability-bridge";
 import { createAppOsApprovals } from "../lib/app-os-approvals";
 import { createMobileAppOsHost } from "../lib/app-os-host";
+
+jest.mock("expo-crypto", () => ({ getRandomValues: jest.fn((bytes: Uint8Array) => jest.requireActual("node:crypto").randomFillSync(bytes)) }));
 
 const runtimeUrl = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
 const installation = "c".repeat(64);
@@ -30,6 +33,9 @@ class FakeSocket {
   receive(frame: unknown) { this.onmessage?.({ data: typeof frame === "string" ? frame : JSON.stringify(frame) }); }
   opens() { return this.sent.filter((frame) => frame.type === "open"); }
 }
+
+const keyScripts = (scripts: string[]) => scripts.filter((script) => script.includes("__matrixAppOsKey"));
+const keyFrom = (script: string | undefined) => /"key":"([a-f0-9]{32})"/.exec(script ?? "")?.[1];
 
 let cleanup: Array<() => void> = [];
 type Reply = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
@@ -93,6 +99,8 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   const calls = (path: string) => request.mock.calls.filter(([target]) => target === path).map(([, init]) => JSON.parse(init.body as string));
   return {
     answers, ask, bridgeRequest, broker, calls, connection, listeners, load, open, posted, request, run, scripts, sockets, subscribe,
+    /** What the bridge puts on every App OS message of the current document. */
+    identity: () => ({ documentId: JSON.parse(posted.filter((data) => data.includes("matrix:app-ready")).at(-1)!).documentId as string, key: keyFrom(keyScripts(scripts).at(-1)) }),
     events: () => JSON.parse(JSON.stringify((context as unknown as { events: unknown[] }).events)) as unknown[],
     stall: () => { delivering = false; },
     resume: () => { delivering = true; for (const script of undelivered.splice(0)) runInContext(script, context); },
@@ -424,8 +432,7 @@ describe("page boundary", () => {
   it("refuses a stale launch, document and source", async () => {
     const app = launch();
     await settle();
-    const ready = JSON.parse(app.posted[0]);
-    const frame = { type: "matrix:app-request", launchId: "launch", documentId: ready.documentId, id: 7, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
+    const frame = { type: "matrix:app-request", launchId: "launch", ...app.identity(), id: 7, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
     await app.broker.receive(JSON.stringify({ ...frame, launchId: "old" }), runtimeUrl);
     await app.broker.receive(JSON.stringify({ ...frame, documentId: "old" }), runtimeUrl);
     await app.broker.receive(JSON.stringify(frame), "https://app.matrix-os.com/settings");
@@ -439,8 +446,7 @@ describe("page boundary", () => {
     const app = launch();
     const { socket } = await app.open();
     const before = socket.sent.length;
-    const { documentId } = JSON.parse(app.posted[0]);
-    const input = { type: "matrix:app-stream", launchId: "launch", documentId, stream: 1, frame: { type: "input", data: "x" } };
+    const input = { type: "matrix:app-stream", launchId: "launch", ...app.identity(), stream: 1, frame: { type: "input", data: "x" } };
     for (const message of [{ ...input, documentId: "old" }, { ...input, launchId: "old" }, { type: "matrix:app-ready", launchId: "old", documentId: "other" }]) {
       await app.broker.receive(JSON.stringify(message), runtimeUrl);
     }
@@ -451,7 +457,7 @@ describe("page boundary", () => {
   it("gives page code no way to the grant route", async () => {
     const app = launch();
     await settle();
-    const documentId = JSON.parse(app.posted[0]).documentId;
+    const identity = app.identity();
     const attempts = [
       { kind: "os.grant", input: { app: "notes", scope: "terminal.control", installation } },
       { kind: APP_GRANTS_PATH, input: {} },
@@ -460,7 +466,7 @@ describe("page boundary", () => {
       { kind: "capability", input: { kind: APP_GRANTS_PATH } },
     ];
     for (const [index, attempt] of attempts.entries()) {
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: index + 50, ...attempt }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: index + 50, ...attempt }), runtimeUrl);
     }
     await settle();
     expect(app.request).not.toHaveBeenCalled();
@@ -470,14 +476,85 @@ describe("page boundary", () => {
   it.each(["os.describe", "os.anything", "kernel.submit"])("refuses the host operation %s from a page that skips the client", async (operation) => {
     const app = launch();
     await settle();
-    const { documentId } = JSON.parse(app.posted[0]);
+    const identity = app.identity();
     for (const [id, kind, input] of [[50, "os.call", { operation, input: {} }], [51, "os.open", { stream: 9, operation, input: {} }]] as const) {
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id, kind, input }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id, kind, input }), runtimeUrl);
     }
     await settle();
     expect(app.request).not.toHaveBeenCalled();
     expect(app.connection.openSocket).not.toHaveBeenCalled();
     expect(app.scripts.filter((script) => script.includes("invalid_request"))).toHaveLength(2);
+  });
+
+  it.each([["no key", undefined], ["another key", "0".repeat(32)], ["an empty key", ""]])("takes no App OS message with %s, and every other bridge message without one", async (_name, key) => {
+    const app = launch();
+    const { socket } = await app.open();
+    const before = socket.sent.length;
+    const { documentId } = app.identity();
+    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, key, ...message }), runtimeUrl);
+    await send({ type: "matrix:app-stream", stream: 1, frame: { type: "input", data: "x" } });
+    await send({ type: "matrix:app-stream", stream: 1, close: true });
+    await send({ type: "matrix:app-request", id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } });
+    expect(socket.sent).toHaveLength(before);
+    expect(app.request).not.toHaveBeenCalled();
+    await send({ type: "matrix:app-request", id: 51, kind: "db", input: { action: "schema" } });
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each document a fresh key, in a script that no frame but the registered one uses", async () => {
+    const app = launch();
+    await settle();
+    const first = app.identity();
+    // A frame that is not the main frame can name a document, but not receive its key.
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-ready", launchId: "launch", documentId: "other" }), runtimeUrl);
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(2);
+    void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    await settle();
+    expect(app.request).not.toHaveBeenCalled();
+    app.load();
+    await settle();
+    const keys = keyScripts(app.scripts).map(keyFrom);
+    expect(keys[0]).toBe(first.key);
+    expect(new Set(keys).size).toBe(3);
+    // The page's own globals, and messages of the other bridges, never hold it.
+    await app.run("MatrixOS.db.schema()");
+    await app.run("MatrixOS.terminal.tabs.list()");
+    const { key } = app.identity();
+    expect(app.run("JSON.stringify(Object.keys(window).map(function(name){return String(window[name])+JSON.stringify(window[name])}))")).not.toContain(key);
+    expect(app.posted.filter((data) => data.includes(key!)).map((data) => JSON.parse(data).kind ?? JSON.parse(data).type)).toEqual(["os.call", "matrix:app-stream"]);
+  });
+
+  it("refuses App OS, and serves the other bridges, when no key reaches the page", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    app.stall();
+    const call = app.run('MatrixOS.os.call("terminal.tabs.list")').catch((error: unknown) => error);
+    const stream = app.subscribe().catch((error: unknown) => error);
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(1);
+    jest.advanceTimersByTime(10_000);
+    expect(await call).toMatchObject({ code: "unavailable" });
+    expect(await stream).toMatchObject({ code: "unavailable" });
+    expect(app.request).not.toHaveBeenCalled();
+    expect(app.sockets).toHaveLength(0);
+    void app.run("MatrixOS.db.schema()");
+    await settle();
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses App OS when the phone has no secure random source", async () => {
+    jest.mocked(getRandomValues).mockImplementationOnce(() => { throw new Error("no source"); });
+    const app = launch();
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(0);
+    for (const key of [undefined, null, ""]) {
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...app.identity(), key, id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+    }
+    expect(app.request).not.toHaveBeenCalled();
+    void app.run("MatrixOS.db.schema()");
+    await settle();
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
   });
 
   it("offers no generate or navigate", () => {
@@ -519,8 +596,8 @@ describe("payload limits", () => {
   it("refuses one byte more and a malformed name, from a page that skips the client's own checks", async () => {
     const app = launch();
     const { socket } = await app.open();
-    const { documentId } = JSON.parse(app.posted[0]);
-    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, ...message }), runtimeUrl);
+    const identity = app.identity();
+    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", ...identity, ...message }), runtimeUrl);
     await send({ type: "matrix:app-request", id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: payload(MAX_APP_OS_CALL_INPUT_BYTES + 1) } });
     await send({ type: "matrix:app-request", id: 51, kind: "os.open", input: { stream: 9, operation: "terminal.events", input: payload(MAX_APP_OS_SEND_BYTES + 1) } });
     await settle();
@@ -819,17 +896,17 @@ describe("a page that stops confirming", () => {
     const app = launch(() => json({ ok: true, result: text }));
     const { socket } = await app.open();
     await settle();
-    const { documentId } = JSON.parse(app.posted[0]);
+    const identity = app.identity();
     app.stall();
     for (let index = 0; index < replies; index++) {
       expect(socket.closed).toBe(false);
       // A page that skips the client can have any number of requests answered.
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 100 + index, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: 100 + index, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
       if (socket.closed) break;
     }
     expect(socket.closed).toBe(true);
     const sent = app.request.mock.calls.length;
-    await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 999, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: 999, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
     expect(app.request).toHaveBeenCalledTimes(sent);
   });
 });
