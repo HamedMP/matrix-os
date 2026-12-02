@@ -10,6 +10,7 @@ import {
   KeyboardIcon,
   Palette,
   Server,
+  ShieldCheck,
   Sparkles,
   SquareTerminal,
   Upload,
@@ -22,6 +23,7 @@ import AppearanceSection from "./sections/AppearanceSection";
 import RuntimeSection from "./sections/RuntimeSection";
 import AgentsProvidersAdapter from "./AgentsProvidersAdapter";
 import IdentityPersonalitySection from "./sections/IdentityPersonalitySection";
+import AppPermissionsSection from "./sections/AppPermissionsSection";
 import BillingSection from "./sections/BillingSection";
 import IntegrationsSettingsSection from "../integrations/IntegrationsSettingsSection";
 import CliSection from "../plugins/CliSection";
@@ -54,6 +56,7 @@ export type SettingsSectionId =
   | "identity-personality"
   | "messaging"
   | "services"
+  | "app-permissions"
   | "mcps"
   | "skills"
   | "ai-usage"
@@ -66,6 +69,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "agents-providers", label: "Agents & providers", icon: <Bot size={15} />, group: "AI" },
   { id: "messaging", label: "Messaging", icon: <Blocks size={15} />, group: "Integrations" },
   { id: "services", label: "Connect Apps", icon: <Blocks size={15} />, group: "Integrations" },
+  { id: "app-permissions", label: "App permissions", icon: <ShieldCheck size={15} />, group: "Integrations" },
   { id: "mcps", label: "MCPs", icon: <Server size={15} />, group: "Integrations" },
   { id: "skills", label: "Skills", icon: <Sparkles size={15} />, group: "Integrations" },
   { id: "ai-usage", label: "AI usage", icon: <Sparkles size={15} />, group: "AI" },
@@ -186,6 +190,7 @@ export default function SettingsView({
           {section === "identity-personality" ? <IdentityPersonalitySection /> : null}
           {section === "messaging" ? <MessagingSection /> : null}
           {section === "services" ? <IntegrationsSettingsSection active={active} /> : null}
+          {section === "app-permissions" ? <AppPermissionsSection /> : null}
           {section === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
           {section === "skills" ? <SkillsSection /> : null}
           {section === "ai-usage" ? <AiUsageSection /> : null}

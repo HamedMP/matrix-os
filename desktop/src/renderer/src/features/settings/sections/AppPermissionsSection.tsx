@@ -1,0 +1,24 @@
+import { useMemo } from "react";
+import { AppPermissionsPanel, createAppGrantsClient } from "@matrix-os/ui/app-os";
+import { useConnection } from "../../../stores/connection";
+import { Card, Empty, SettingsSectionHeader } from "./section-kit";
+
+export default function AppPermissionsSection() {
+  const api = useConnection((s) => s.api);
+  const platformHost = useConnection((s) => s.platformHost);
+  const runtimeSlot = useConnection((s) => s.runtimeSlot);
+  const authGeneration = useConnection((s) => s.authGeneration);
+  const client = useMemo(() => api && createAppGrantsClient({
+    request: (method, path, body) => method === "GET" ? api.get(path) : method === "POST" ? api.post(path, body) : api.delete(path),
+  }), [api]);
+
+  return (
+    <>
+      <SettingsSectionHeader title="App permissions" />
+      {client ? (
+        // Another computer or account starts empty, so its list never mixes with the previous one.
+        <AppPermissionsPanel key={JSON.stringify([platformHost, runtimeSlot, authGeneration])} client={client} />
+      ) : <Card><Empty text="App permissions are unavailable until you are connected." /></Card>}
+    </>
+  );
+}
