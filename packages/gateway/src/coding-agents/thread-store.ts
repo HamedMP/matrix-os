@@ -91,6 +91,8 @@ export type {
   CodingAgentProviderRunResult,
 } from "./provider-adapter.js";
 
+import { selectThreadNotificationHistory } from "./thread-notification-history.js";
+
 const THREAD_STORE_RELATIVE_PATH = ["system", "coding-agents", "threads.json"] as const;
 const THREAD_LIST_LIMIT = 50;
 const RECENT_THREAD_LIST_LIMIT = 10;
@@ -206,6 +208,8 @@ export interface CodingAgentThreadStore {
   ): Promise<AdoptAgentThreadResponse>;
   listThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
   listAttentionThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
+  notificationHistory(principal: RequestPrincipal, query: Parameters<typeof selectThreadNotificationHistory>[2]):
+    Promise<ReturnType<typeof selectThreadNotificationHistory>>;
   /** Completed or aborted runs, newest first, for inbox "Done" views. */
   listRecentThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
   listProjectCounts(principal: RequestPrincipal): Promise<Array<{
@@ -1499,6 +1503,9 @@ export function createCodingAgentThreadStore(
         hasMore: ownerThreads.length > THREAD_LIST_LIMIT,
         limit: THREAD_LIST_LIMIT,
       };
+    },
+    async notificationHistory(principal, query) {
+      return selectThreadNotificationHistory(await readState(options.homePath), principal.userId, query);
     },
     async listRecentThreads(principal) {
       const state = await readState(options.homePath);

@@ -1,26 +1,31 @@
 import type { Kysely } from "kysely";
-import type { NotificationPreferences } from "@matrix-os/contracts";
+import type { AgentThreadEvent, NotificationPreferences } from "@matrix-os/contracts";
 import type { ChatOutboxSink } from "../chat/outbox-delivery.js";
 import type { ChatOutboxEventType } from "../chat/records.js";
+import type { CodingAgentThreadStore } from "../coding-agents/thread-store.js";
 import type { NotificationDatabase } from "./schema.js";
 import { createAttentionRequestSource } from "./request-source.js";
 import { createNotificationRepository, type NotificationEvent } from "./repository.js";
 import { attentionPush, NotificationDeferredError, type NotificationTransport } from "./copy.js";
 import { resolveChatNotifications } from "./chat-resolution.js";
 import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } from "./run-source.js";
+import { createThreadNotificationSource } from "./thread-source.js";
 
 export interface NotificationRouterOptions {
   db: Kysely<NotificationDatabase>; ownerId: string;
   preferences(): Promise<NotificationPreferences>; transport: NotificationTransport;
+  threads?: CodingAgentThreadStore;
   now?: () => number; enabled?: () => boolean; logger?: Pick<Console, "warn">;
 }
 export function createNotificationRouter(options: NotificationRouterOptions) {
   const source = createAttentionRequestSource(options.db, options.ownerId);
   const runSource = createCanonicalRunSource(options.db, options.ownerId);
   const repository = createNotificationRepository(options.db, options.ownerId);
+  const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
   const now = options.now ?? Date.now;
   const enabled = () => !closed && (options.enabled?.() ?? true);
-  type Work = { chatId: string; eventType: ChatOutboxEventType; refs?: string[]; runId?: string; interactionId?: string; resolve: boolean };
+  type ChatWork = { chatId: string; eventType: ChatOutboxEventType; refs?: string[]; runId?: string; interactionId?: string; resolve: boolean };
+  type Work = ChatWork | { threadId: string; refs: string[] };
   const queue: Work[] = []; // Source references only; capped at 1,000 and removed by the single worker.
   const spills = new Set<Promise<void>>(); // At most four direct overflow writes; removed when settled and drained on close.
   let closed = false, storageOpen = true, closing: Promise<void> | undefined;
@@ -37,7 +42,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     nextDropReportAt = now() + 60_000;
   }
 
-  async function ingest(work?: Work) {
+  async function ingestChat(work?: ChatWork) {
     if (work) {
       if (work.resolve) await resolveChatNotifications(options.db, options.ownerId, work.chatId, now(), work.interactionId);
       if (work.eventType === "run.completed" || work.eventType === "run.failed") {
@@ -56,6 +61,34 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       if (closed) return;
       await repository.insert(request);
     }
+  }
+  async function recoverThreads() {
+    let inserted = 0;
+    for await (const request of threadSource?.recover(now()) ?? []) {
+      if (!enabled()) return;
+      if (await repository.insert(request) && ++inserted >= 50) return;
+    }
+  }
+  async function ingest(work?: Work) {
+    if (work && "threadId" in work) {
+      if (!threadSource) return;
+      // Capture exact candidates before reading thread state. A newer event
+      // recovered during this read has no evidence in this snapshot.
+      const candidates = await repository.readThreadResolutionCandidates(work.threadId, now());
+      const { active, newEvents, resolveAll } = await threadSource.committed(work.threadId, work.refs, now());
+      const activeRefs = new Set(active.map(event => event.ref)); // At most the thread store's 500 retained events.
+      const resolved = candidates.filter(event => resolveAll
+        || (!isTerminalNotification(event.kind) && !activeRefs.has(event.source_ref)));
+      await repository.resolveThread(work.threadId, resolved.map(event => event.id), now());
+      for (const event of newEvents) {
+        if (!enabled()) return;
+        const dueAt = isTerminalNotification(event.kind) ? event.createdAt.getTime() : undefined;
+        await repository.insert(event, dueAt);
+      }
+      return;
+    }
+    await ingestChat(work);
+    if (!work && enabled()) await recoverThreads();
   }
   function flush(): Promise<void> {
     if (worker) return worker;
@@ -88,11 +121,14 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     if (event.eventType === "run.activity" && !refs?.length && !resolvesRequest) return;
     const { runId, interactionId } = event.payload;
     const resolve = event.eventType === "run.activity" ? !!resolvesRequest : event.eventType !== "interaction.requested";
-    const work = { chatId: event.chatId, eventType: event.eventType, resolve, ...(refs?.length ? { refs } : {}),
+    enqueue({ chatId: event.chatId, eventType: event.eventType, resolve, ...(refs?.length ? { refs } : {}),
       ...(typeof runId === "string" && runId.length <= 160 ? { runId } : {}),
-      ...(event.eventType === "interaction.resolved" && typeof interactionId === "string" && interactionId.length <= 160 ? { interactionId } : {}) };
+      ...(event.eventType === "interaction.resolved" && typeof interactionId === "string" && interactionId.length <= 160 ? { interactionId } : {}) },
+    event.eventType === "run.completed" || event.eventType === "run.failed");
+  };
+  function enqueue(work: Work, terminalOnly: boolean) {
     if (queue.length < 1000) queue.push(work);
-    else if (event.eventType === "run.completed" || event.eventType === "run.failed") {
+    else if (terminalOnly) {
       droppedTerminalEvents = Math.min(droppedTerminalEvents + 1, Number.MAX_SAFE_INTEGER);
       overflow = true;
       return;
@@ -102,27 +138,50 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       spills.add(spill);
     } else overflow = true; // Durable source journal covers bursts beyond the four overflow writes, with no unbounded waiters.
     void flush().catch(warn);
-  };
+  }
+  const threadSubscription = options.threads?.registerEventSink(({ ownerId, threadId, events }) => {
+    if (!enabled() || ownerId !== options.ownerId) return;
+    const relevant = events.filter(event => ["approval.requested", "approval.resolved", "user_input.requested", "user_input.answered",
+      "thread.completed", "thread.error", "turn.accepted"].includes(event.type)
+      || (event.type === "thread.status" && ["archived", "aborted", "failed", "completed"].includes(event.status)));
+    if (!relevant.length) return;
+    enqueue({ threadId, refs: relevant.slice(0, 100).map(event => event.eventId) },
+      relevant.every(event => event.type === "thread.completed" || event.type === "thread.error"));
+  });
+  async function reserveLegacyThreadPush(ownerId: string, event: AgentThreadEvent): Promise<boolean> {
+    if (!threadSource || ownerId !== options.ownerId) return true;
+    if (event.type !== "approval.requested" && event.type !== "user_input.requested") return true;
+    const request = await threadSource.legacyRequest(event, now());
+    // Reserve the same request identity that the router will recover after re-enable.
+    return !!request && await repository.insert(request, undefined, "suppressed");
+  }
   async function deliver(event: NotificationEvent) {
     if (!enabled()) return;
     try {
+      const { kind } = event;
       const preferences = await options.preferences().catch((error: unknown) => {
-        if (!isTerminalNotification(event.kind)) throw error;
+        if (!isTerminalNotification(kind)) throw error;
         warn(error);
         throw new NotificationDeferredError(now() + 30_000);
       });
-      const enabledKind = event.kind === "reply_finished" ? preferences.events.replyFinished
-        : event.kind === "run_failed" ? preferences.events.runFailed : preferences.events[event.kind];
+      const enabledKind = kind === "reply_finished" ? preferences.events.replyFinished
+        : kind === "run_failed" ? preferences.events.runFailed : preferences.events[kind];
       if (!enabledKind || preferences.phone.mode === "never") {
         await repository.finish(event, "suppressed", now()); return;
       }
-      const pending = isTerminalNotification(event.kind)
-        ? await runSource(event.chat_id, event.run_id!, event.kind, preferences.content.showPreview)
-        : await source.pending(event, now());
+      const terminal = isTerminalNotification(kind);
+      const pending = event.source === "coding_agent"
+        ? await threadSource?.pending(event, now(), preferences.content.showPreview)
+        : terminal && event.chat_id && event.run_id
+          ? await runSource(event.chat_id, event.run_id, kind, preferences.content.showPreview)
+          : await source.pending(event, now());
       if (!pending) { await repository.finish(event, "resolved", now()); return; }
-      if ("durationMs" in pending) {
-        if (pending.read) { await repository.finish(event, "resolved", now()); return; }
-        if (pending.muted || (pending.kind === "reply_finished" && pending.durationMs < preferences.events.minReplySeconds * 1000)) {
+      if (terminal) {
+        if ("read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
+        const durationMs = "durationMs" in pending ? pending.durationMs : undefined;
+        const minimumMs = preferences.events.minReplySeconds * 1000;
+        if (("muted" in pending && pending.muted)
+          || (pending.kind === "reply_finished" && minimumMs > 0 && (durationMs === undefined || durationMs < minimumMs))) {
           await repository.finish(event, "suppressed", now()); return;
         }
         const due = runDeliveryTime(pending.createdAt, preferences);
@@ -155,7 +214,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     reconciling = ingest().finally(() => { reconciling = undefined; });
     return reconciling;
   }
-  return { onChatEvent, flush, tick, reconcile,
+  return { onChatEvent, reserveLegacyThreadPush, flush, tick, reconcile,
     start() {
       if (closed || timers.length) return;
       void reconcile().catch(warn);
@@ -165,6 +224,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     },
     close(): Promise<void> {
       if (closing) return closing;
+      threadSubscription?.dispose();
       closed = true; for (const timer of timers.splice(0)) clearInterval(timer); queue.length = 0;
       closing = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;

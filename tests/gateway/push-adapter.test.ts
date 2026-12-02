@@ -65,7 +65,7 @@ describe("push adapter with owner Postgres tokens", () => {
   it("bootstraps the token table once and records its schema version", async () => {
     expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
     const versions = await db.selectFrom("notification_schema_migrations").select(["version", "name"]).execute();
-    expect(versions).toEqual([{ version: 1, name: "push_tokens" }, { version: 2, name: "canonical_attention" }, { version: 3, name: "attention_device_receipts" }, { version: 4, name: "push_consent" }, { version: 5, name: "canonical_run_notifications" }]);
+    expect(versions).toEqual([{ version: 1, name: "push_tokens" }, { version: 2, name: "canonical_attention" }, { version: 3, name: "attention_device_receipts" }, { version: 4, name: "push_consent" }, { version: 5, name: "canonical_run_notifications" }, { version: 6, name: "coding_agent_notifications" }]);
   });
 
   it("canonical delivery honors unknown consent, durable off, and explicit re-enable", async () => {
@@ -186,7 +186,7 @@ describe("push adapter with owner Postgres tokens", () => {
       log: (event) => { statements.push(event.query.sql.replace(/\s+/g, " ").trim()); },
     });
     try {
-      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5] });
+      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5, 6] });
     } finally {
       await logged.destroy();
     }

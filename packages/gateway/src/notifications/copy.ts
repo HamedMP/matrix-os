@@ -1,11 +1,14 @@
 import { z } from "zod/v4";
-import { CanonicalChatIdSchema, MatrixComputerHandleSchema, type NotificationPreferences } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema, type NotificationPreferences } from "@matrix-os/contracts";
 import type { NotificationEvent, NotificationWork } from "./repository.js";
 
 export const AttentionPushSchema = z.object({
   id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question", "reply_finished", "run_failed"]),
   title: z.string().max(80), body: z.string().max(180),
-  target: z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
+  target: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
+    z.object({ type: z.literal("thread"), threadId: ThreadIdSchema }).strict(),
+  ]),
   sound: z.boolean(), timeSensitive: z.boolean(), expiresAt: z.iso.datetime(),
 }).strict();
 export type AttentionPush = z.infer<typeof AttentionPushSchema>;
@@ -35,7 +38,8 @@ export function attentionPush(event: NotificationEvent, request: NotificationWor
   return AttentionPushSchema.parse({ id: event.id, ownerId: event.owner_id, kind: event.kind, title: "Matrix OS",
     // Approval producers may include command/query arguments in their display title.
     body: preview ?? genericCopy[event.kind],
-    target: { type: "chat", chatId: event.chat_id }, sound: preferences.content.sound,
+    target: event.thread_id === null ? { type: "chat", chatId: event.chat_id } : { type: "thread", threadId: event.thread_id },
+    sound: preferences.content.sound,
     timeSensitive: event.urgency === "high" && preferences.content.timeSensitive, expiresAt: request.expiresAt.toISOString(),
   });
 }
