@@ -55,5 +55,7 @@ describe("Electron main wiring of the app file bridge", () => {
     const end = construction.indexOf("\n      });");
     expect(end).toBeGreaterThan(0);
     expect(construction.slice(0, end)).toMatch(/\.\.\.createNativeAppOwnerRequesters\(\{/);
+    // Without it, apps get no App OS API and generate() starts nothing.
+    expect(construction.slice(0, end)).toMatch(/appOs: createNativeAppOs\(\{/);
   });
 });

@@ -24,6 +24,7 @@ import {
 
 import { APP_CAPABILITY_CHANNEL, createNativeAppCapabilityClient, settleAppCapabilityClient } from "../shared/native-app-capabilities";
 import { APP_FILES_CHANNEL, NATIVE_APP_OPEN_REQUEST_CHANNEL, createNativeAppFilesBridge, watchOpenRequestSignals } from "../shared/native-app-files";
+import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge, createNativeAppOsTransport, defineNativeAppOsPage } from "../shared/native-app-os";
 import { NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, createNativeAppCollaboration } from "../shared/native-app-collaboration";
 import { CollaborationSafeErrorCodeSchema } from "@matrix-os/contracts";
 import { APP_DATA_CHANGE_CHANNEL, APP_DATA_CHANNEL, AppDataChangeSchema } from "@matrix-os/contracts/app-data";
@@ -98,6 +99,11 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       invokeOpenRequest: (request) => ipcRenderer.invoke(NATIVE_APP_OPEN_REQUEST_CHANNEL, request),
       watchOpenRequests: (check) => watchOpenRequestSignals(window, check),
     }),
+    appOs: createNativeAppOsBridge(createNativeAppOsTransport(() => {
+      const { port1, port2 } = new MessageChannel();
+      ipcRenderer.postMessage(NATIVE_APP_OS_CHANNEL, null, [port2]);
+      return port1;
+    })),
     // Advertise only capabilities this view can use. Other apps retain the
     // pre-#1624 surface so feature detection does not select an unusable API.
     ...((process.argv.includes(NATIVE_APP_ACTIVITY_BRIDGE_ARG) || process.argv.includes(NATIVE_APP_GALLERY_BRIDGE_ARG) || process.argv.includes(NATIVE_APP_BROWSER_BRIDGE_ARG)) ? {
@@ -108,15 +114,19 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       integrations: createNativeAppIntegrations((request) => ipcRenderer.invoke(NATIVE_APP_GATEWAY_CHANNEL, request)),
     } : {}),
   }));
+  contextBridge.executeInMainWorld({ func: defineNativeAppOsPage, args: [] });
   // Electron freezes values copied through contextBridge. Construct a public
   // wrapper in the page world so only the participant field can track sharing.
   contextBridge.executeInMainWorld({
     func: (participant) => {
       type FileResult = { ok: boolean; value?: unknown; code?: string; message?: string };
       type CapabilityResult = { ok: boolean; value?: unknown; status?: number; invalid?: boolean };
-      const { capabilityResults, ...native } = (window as unknown as { __matrixNativeBridge: {
+      const world = window as unknown as { __matrixNativeAppOs?: object };
+      const appOsApi = world.__matrixNativeAppOs;
+      delete world.__matrixNativeAppOs;
+      const { capabilityResults, appOs: _appOs, ...native } = (window as unknown as { __matrixNativeBridge: {
         collaboration: Record<string, unknown>; files: Record<string, (...args: unknown[]) => Promise<FileResult>>;
-        capabilityResults: Record<string, (...args: unknown[]) => Promise<CapabilityResult>>;
+        capabilityResults: Record<string, (...args: unknown[]) => Promise<CapabilityResult>>; appOs: unknown;
       } }).__matrixNativeBridge;
       // The same for integration calls: a safe gateway status reaches the app as `error.status`.
       const settleCapability = (result: CapabilityResult) => {
@@ -138,7 +148,7 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       const files = Object.freeze({ ...native.files, ...Object.fromEntries(["list", "stat", "read", "write", "mkdir"].map((method) =>
         [method, (...args: unknown[]) => native.files[method]!(...args).then(settle)])) });
       Object.defineProperty(window, "MatrixOS", {
-        value: Object.freeze({ ...native, ...capabilityCalls, files, collaboration: { ...native.collaboration, participant } }),
+        value: Object.freeze({ ...native, ...capabilityCalls, ...appOsApi, files, collaboration: { ...native.collaboration, participant } }),
         configurable: false, writable: false,
       });
     },
