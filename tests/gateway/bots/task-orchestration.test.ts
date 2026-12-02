@@ -177,6 +177,8 @@ describe("bot turns through the matrix_bot adapter", () => {
   it.each([
     { tool: "propose_agent_settings", args: { patch: { instructions: "Read only this repository's approved patch." } },
       event: "bot.draft.proposed", marker: "bot_settings_proposal", label: "Suggested changes", inferenceCalls: 1 },
+    { tool: "propose_agent_settings", args: { patch: { slackReviewPolicy: "Use linked Slack threads to find PRs and review privately." } },
+      event: "bot.draft.proposed", marker: "bot_settings_proposal", label: "Suggested changes", inferenceCalls: 1 },
     { tool: "show_connection_setup", args: { resource: { kind: "integration", service: "slack" } },
       event: "bot.connection.requested", marker: "bot_connection_request", label: "Connection setup", inferenceCalls: 2 },
   ] as const)("publishes $event through the existing private Bot turn without changing access", async fixture => {
