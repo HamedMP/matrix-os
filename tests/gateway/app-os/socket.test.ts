@@ -168,13 +168,16 @@ describe("opening", () => {
   it("checks again when grants change before the first check answers", async () => {
     const h = await appOsHarness();
     const stale = Promise.withResolvers<{ ok: true; app: { identity: string }; scope: "terminal.control" }>();
-    h.authorize.mockReturnValueOnce(stale.promise).mockResolvedValue(appOsFailure("approval_required", "terminal.control"));
+    const current = Promise.withResolvers<ReturnType<typeof appOsFailure>>();
+    h.authorize.mockReturnValueOnce(stale.promise).mockReturnValue(current.promise);
     const peer = await h.connect();
     peer.open("t");
     h.grantsChanged();
     stale.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
-    await vi.waitFor(() => expect(peer.refusedWith("t")).toEqual(["approval_required"]));
     await settle();
+    expect(h.attachments).toEqual([]);
+    current.resolve(appOsFailure("approval_required", "terminal.control"));
+    await vi.waitFor(() => expect(peer.refusedWith("t")).toEqual(["approval_required"]));
     expect(h.attachments).toEqual([]);
   });
 });
