@@ -9,6 +9,7 @@ import { createAppOsGrantStore, type AppOsGrantStore } from "../../../packages/g
 import { createInstallationLocator } from "../../../packages/gateway/src/app-os/installations";
 import { registerAppManagementRoutes } from "../../../packages/gateway/src/server/app-management-routes";
 import { registerFileRoutes } from "../../../packages/gateway/src/server/file-routes";
+import { withOwnerFilePublishLock } from "../../../packages/gateway/src/owner-file-mutations";
 import { createHomeMirror, type HomeMirror } from "../../../packages/gateway/src/sync/home-mirror";
 import { createPeerRegistry } from "../../../packages/gateway/src/sync/ws-events";
 import { createFakeManifestDb, createFakeR2 } from "../sync/fixtures/home-mirror-storage.js";
@@ -228,19 +229,31 @@ describe("home mirror", () => {
     const dir = await approved("term");
     const path = join(dir, "matrix.json");
     const content = await readFile(path, "utf8");
-    const id = await store.installation((await resolveEligibleApp(home, "term"))!);
+    const term = (await resolveEligibleApp(home, "term"))!;
+    const id = await store.installation(term);
     await rm(path);
     let before: Promise<string[]> | undefined;
-    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async () => {
+    let during: string | undefined;
+    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async confirm => {
       before = stored();
       await before;
-      // Another writer restores the app after the mirror saw it missing.
+      // Another writer restores the app after the mirror saw it missing. The mirror waits for it, and nobody for the mirror.
+      const [locked, unlock] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const writing = withOwnerFilePublishLock(home, path, () => { locked.resolve(); return unlock.promise; });
+      await locked.promise;
+      const publishing = publish(confirm);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      during = await store.installation(term);
       await writeFile(path, content);
-      return publish();
+      unlock.resolve();
+      await writing;
+      return publishing;
     }, published) });
     await mkdir(join(peerHome, "apps/term"), { recursive: true });
     await send(manifest, content.replace("term", "peer"), "update");
     expect(await before).toEqual(["term"]);
+    // Its window may ask at any time: the ID it got is the one that stays.
+    expect(during).toBe(id);
     expect(await readFile(path, "utf8")).toBe(content);
     expect(await scopes("term")).toEqual(["terminal.control"]);
     expect(await store.installation((await resolveEligibleApp(home, "term"))!)).toBe(id);
@@ -253,16 +266,38 @@ describe("home mirror", () => {
     const term = (await resolveEligibleApp(home, "term"))!;
     const id = await store.installation(term);
     await rm(path);
-    let seen: unknown;
-    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async () => {
-      const result = await publish();
-      seen = { scopes: await store.scopes(term), sameId: await store.installation(term) === id };
+    let seen: Promise<[string[], string]> | undefined;
+    const send = await synced({ removing: store.removing, creating: (target, publish, published) => store.creating(target, async confirm => {
+      const result = await publish(confirm);
+      seen = Promise.all([store.scopes(term), store.installation(term)]);
       return result;
     }, published) });
     await mkdir(join(peerHome, "apps/term"), { recursive: true });
     await send(manifest, content, "update");
-    expect(seen).toEqual({ scopes: [], sameId: false });
-    expect(await store.installation(term)).not.toBe(id);
+    const [scopesThen, idThen] = await seen!;
+    expect(scopesThen).toEqual([]);
+    expect(idThen).not.toBe(id);
+    expect(await store.installation(term)).toBe(idThen);
+  });
+
+  it("answers only once the outcome is known, and as before when the file could not be put in place", async () => {
+    const dir = await approved("term");
+    const path = join(dir, "matrix.json");
+    const term = (await resolveEligibleApp(home, "term"))!;
+    const id = await store.installation(term);
+    await rename(path, join(dir, "aside"));
+    let asked: Promise<[string[], string]> | undefined;
+    let answered = false;
+    await expect(store.creating(path, async confirm => {
+      await confirm();
+      asked = Promise.all([store.scopes(term), store.installation(term)]);
+      void asked.then(() => { answered = true; });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(answered).toBe(false);
+      throw new Error("disk full");
+    }, () => false)).rejects.toThrow("disk full");
+    await rename(join(dir, "aside"), path);
+    expect(await asked).toEqual([["terminal.control"], id]);
   });
 });
 

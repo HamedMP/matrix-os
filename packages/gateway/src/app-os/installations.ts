@@ -43,6 +43,14 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 }
 
+async function isInstalled(appDir: string): Promise<boolean> {
+  try { await lstat(join(appDir, MANIFEST)); return true; }
+  catch (error: unknown) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
 /** The directory of every binding under `apps/`. Incomplete when one is unreadable or there are too many entries. */
 async function scan(appsDir: string, maxEntries: number): Promise<{ found: Map<string, string>; complete: boolean }> {
   const found = new Map<string, string>();
@@ -75,12 +83,7 @@ export function createInstallationLocator(homePath: string, maxEntries = MAX_SCA
   let scanned: ReturnType<typeof scan> | undefined;
 
   async function withManifest(appDir: string): Promise<InstallationLocation> {
-    try { await lstat(join(appDir, MANIFEST)); }
-    catch (error: unknown) {
-      if (isMissing(error)) return { state: "no_manifest", appDir };
-      throw error;
-    }
-    return { state: "installed", appDir };
+    return { state: await isInstalled(appDir) ? "installed" : "no_manifest", appDir };
   }
 
   return async ({ app, binding }: InstallationRef): Promise<InstallationLocation> => {
@@ -109,24 +112,31 @@ export async function bindingsRemovedWith(homePath: string, path: string, entrie
   }
   const target = join(await realpath(dirname(path)), basename(path));
   if (!await directoryBinding(target)) return [];
-  const locate = createInstallationLocator(await realpath(homePath));
-  const bindings: string[] = [];
+  const home = await realpath(homePath);
+  const locate = createInstallationLocator(home);
+  const bindings = new Set<string>();
   for (const entry of await entries()) {
     const location = await locate(entry);
-    if ("appDir" in location && (location.appDir === target || location.appDir.startsWith(`${target}${sep}`))) bindings.push(entry.binding);
+    if ("appDir" in location && (location.appDir === target || location.appDir.startsWith(`${target}${sep}`))) bindings.add(entry.binding);
   }
-  return bindings;
+  // Apps nobody asked for since the start: an ID from before it may still be in use.
+  if (target.startsWith(join(home, "apps", sep))) {
+    const own = await directoryBinding(target);
+    for (const [binding, directory] of [...(own ? [[own, ""] as const] : []), ...(await scan(target, MAX_SCAN_ENTRIES)).found]) {
+      try { if (await isInstalled(join(target, directory))) bindings.add(binding); }
+      catch (error: unknown) {
+        console.warn("[app-os] app directory unreadable", error instanceof Error ? error.name : "UnknownError");
+        bindings.add(binding);
+      }
+    }
+  }
+  return [...bindings];
 }
 
 /** The binding of the directory in which `path` may create the manifest. None while there is one. */
 export async function bindingCreatedWith(homePath: string, path: string): Promise<string[]> {
   if (!resolveWithinHome(homePath, path) || !isAppManifestPath(path)) return [];
   const directory = await realpath(dirname(path));
-  try { await lstat(join(directory, MANIFEST)); }
-  catch (error: unknown) {
-    if (!isMissing(error)) throw error;
-    const binding = await directoryBinding(directory);
-    return binding ? [binding] : [];
-  }
-  return [];
+  const binding = await isInstalled(directory) ? null : await directoryBinding(directory);
+  return binding ? [binding] : [];
 }

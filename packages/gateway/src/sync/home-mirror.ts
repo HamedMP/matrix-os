@@ -464,6 +464,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     if (safeRelPath === SYNCIGNORE_PATH && entry.size > SYNCIGNORE_MAX_BYTES) {
       throw new Error(`.syncignore exceeds ${SYNCIGNORE_MAX_BYTES} bytes`);
     }
+    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
     let expectedHash: string | null = null;
     try {
       const localStat = await lstat(absPath);
@@ -483,7 +484,6 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       }
     }
 
-    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
     let key = entry.objectKey;
     if (!key) {
       const current = await readManifest(store, scope);
@@ -513,10 +513,11 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await ensureWritableParent(absPath);
       // App and office saves take the same owner file lock around their own
       // check and replace, so the hash compared here stays true until the rename.
-      const publish = () => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+      const publish = (confirm?: () => Promise<void>) => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
         const current = await lockedRead(readLocalFileForPush(absPath, maxPushBytes));
         const currentHash = current.kind === "file" ? current.hash : null;
         if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
+        if (confirm) await lockedRead(confirm());
         lifecycle.signal.throwIfAborted();
         // A writer that took the lock over may have saved since the check above.
         await lock.assertHeld();
