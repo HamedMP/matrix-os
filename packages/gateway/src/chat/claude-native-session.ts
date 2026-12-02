@@ -261,12 +261,14 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       try { phase.options.onSettled?.(); } catch (error: unknown) { reportNativeSessionFailure(error, "Phase settlement unavailable"); }
       if (error) phase.reject(error); else phase.resolve();
     }
-    private endPhase() {
-      const phase = this.phase; if (!phase || phase.ending) return;
-      if (phase.result && this.jobs.runningAgents > 0) { phase.awaitingAgents = true; return; }
+    /** Returns true when delegated agents keep native input open past the result. */
+    private endPhase(): boolean {
+      const phase = this.phase; if (!phase || phase.ending) return false;
+      if (phase.result && this.jobs.runningAgents > 0) { phase.awaitingAgents = true; return true; }
       phase.ending = true;
-      if (phase.result && this.jobs.size > 0 && this.eligible() && capacity(this.ownerKey, this)) { this.reserved = true; this.finishPhase(); return; }
+      if (phase.result && this.jobs.size > 0 && this.eligible() && capacity(this.ownerKey, this)) { this.reserved = true; this.finishPhase(); return false; }
       this.child.stdin?.end?.();
+      return false;
     }
     hasProtectedSession(sessionId: string | undefined): boolean {
       return !!this.recoveredAdmission && sessionId !== undefined && this.sessionId === sessionId && !this.stopped && !this.qualifyingRecovery

@@ -28,7 +28,7 @@ type ControlWrite = {
 export function createClaudeRoutineHook(options: { signal: AbortSignal; write(frame: string): Promise<void>; startInput(): Promise<void>; fail(): void;
   execute(command: string, signal: AbortSignal, nativeMode?: string): Promise<string | { command: string; requestId?: string }>; initTimeoutMs?: number }) {
   const initializeId = `matrix_init_${randomBytes(24).toString("hex")}`, callbackId = `matrix_hook_${randomBytes(24).toString("hex")}`;
-  let closed = false, started = false, applied = false, supported = false, initializing = false;
+  let closed = false, turnEnded = false, started = false, applied = false, supported = false, initializing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const usedTools = new Set<string>(); // <=512; same native tool cannot issue another logical effect.
   const seen = new Set<string>(), tools = new Map<string, string>(); // <=512/run; saturation closes routines, no identity replay eviction.
@@ -152,7 +152,7 @@ export function createClaudeRoutineHook(options: { signal: AbortSignal; write(fr
       if (seen.has(id) || pending.has(id)) return true; // No second response/effect for duplicate routine control identity.
       if (seen.size >= 512) { void respond(id, "deny").catch(failed); return true; } seen.add(id);
       if (!callback.success || !request || request.callback_id !== callbackId || request.tool_use_id !== request.input.tool_use_id
-        || recognized && (!applied || !supported || !started || request.input.agent_id !== undefined || tools.get(request.tool_use_id) !== "Bash" || usedTools.has(request.tool_use_id)) || pending.size >= 8) {
+        || recognized && (turnEnded || !applied || !supported || !started || request.input.agent_id !== undefined || tools.get(request.tool_use_id) !== "Bash" || usedTools.has(request.tool_use_id)) || pending.size >= 8) {
         void respond(id, "deny").catch(failed); return true;
       }
       usedTools.add(request.tool_use_id);
@@ -173,6 +173,8 @@ export function createClaudeRoutineHook(options: { signal: AbortSignal; write(fr
       })().catch(failed).finally(() => pending.delete(id));
       pending.set(id, { controller, work }); return true;
     },
+    /** Ends routine authority at the native turn result. Background agents' ordinary Bash hooks still get replies until close. */
+    endTurn() { turnEnded = true; for (const item of pending.values()) item.controller.abort(); },
     async close() { cancel(); options.signal.removeEventListener("abort", cancel); await Promise.allSettled([...pending.values()].map(item => item.work)); },
   };
 }
