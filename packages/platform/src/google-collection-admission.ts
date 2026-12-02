@@ -9,11 +9,15 @@ export interface InternalGoogleCollectionAdmission {
 }
 export function createPlatformGoogleCollectionAdmission<DB>(options: {
   integrationDb: DB; platformSecret: string;
-  createAdmission(input: { db: DB; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
+  createAdmission(input: { db: DB; machineTokenForHandle(handle: string, context: Context): string }): InternalGoogleCollectionAdmission;
 }): InternalGoogleCollectionAdmission {
   if (!options.platformSecret || typeof options.createAdmission !== 'function') throw new Error('Internal Gmail admission unavailable');
-  return options.createAdmission({ db: options.integrationDb, machineTokenForHandle: handle => {
+  return options.createAdmission({ db: options.integrationDb, machineTokenForHandle: (handle, context) => {
     if (!HANDLE_PATTERN.test(handle)) throw new Error('Internal Gmail admission unavailable');
+    // Spec 2707: the integration middleware stores the bearer it matched for this handle; an
+    // owned computer signs with its own epoch-bound token rather than the handle-wide one.
+    const authenticated: unknown = context.get('internalRuntimeToken');
+    if (typeof authenticated === 'string' && context.get('internalContainerHandle') === handle) return authenticated;
     return buildPlatformVerificationToken(handle, options.platformSecret);
   } });
 }
