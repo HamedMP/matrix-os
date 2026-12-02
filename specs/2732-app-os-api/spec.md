@@ -375,6 +375,10 @@ required scope).
   timed check.
 - `opened` means live: the runtime's `attached` frame, or the first snapshot of
   `terminal.events`. Without it the open answers `unavailable` after 30 s.
+- The checks go on after a source ended, until its last frame is sent. A refusal,
+  or the app closing the stream, drops what is unsent. The stream's ID is taken
+  until then, and a check or app lookup that ran out of time counts until it settles.
+- The 10 s for an upgrade, and its place, start before the app is looked up.
 - A client message over its limit is refused while it arrives. On shutdown each
   peer has 1 s to take its `closed` notices.
 - `terminal.tab.attach` resumes with the existing `fromSeq`. Hosts reconnect the
