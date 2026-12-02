@@ -88,13 +88,13 @@ function desktop() {
   bridge.registerIpc({ handle: register, on: register } as never);
 
   /** One embedded view. `load` runs the real preload for a new document in it. */
-  function view(id = 7, app = "term", identity = app, binding: NativeAppOsLoad["binding"] = loaded(gateway.installation)) {
+  function view(id = 7, app = "term", identity = app, binding: NativeAppOsLoad["binding"] = loaded(gateway.installation), beginRead?: NativeAppOsLoad["beginRead"]) {
     const replacements: NativeAppOsLoad["binding"][] = [];
     const frame = {};
     const lifecycle = Object.assign(new EventEmitter(), { isDestroyed: () => false });
     const event = { senderFrame: frame as object | null, sender: { id, mainFrame: frame, getURL: () => `${ORIGIN}/apps/${app}/`, isDestroyed: () => false } };
     contents.set(id, lifecycle);
-    bridge.register(id, identity, app, { binding, onReplaced: (next) => { replacements.push(next); } });
+    bridge.register(id, identity, app, { binding, beginRead, onReplaced: (next) => { replacements.push(next); } });
     const navigate = () => lifecycle.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     navigate();
     return {
@@ -527,6 +527,19 @@ describe("installation", () => {
     await settle();
     expect(described()).toBe(2);
     expect(view.replacements).toEqual([]);
+  });
+
+  it("reads what the route slug names, and ignores the answer when a later read answered first", async () => {
+    for (const isLatest of [false, true]) {
+      const order: string[] = [];
+      const view = app.view(7, "term", "owner/term", loaded("a".repeat(64)), () => { order.push("begin"); return () => { order.push("answer"); return isLatest; }; });
+      app.gateway.installation = "b".repeat(64);
+      view.navigate();
+      await settle();
+      expect(order).toEqual(["begin", "answer"]);
+      expect(view.replacements).toHaveLength(isLatest ? 1 : 0);
+    }
+    expect(app.gateway.paths("/api/app-os/call").map(({ body }) => (body as { app: string }).app)).toEqual(["term", "term"]);
   });
 
   it("ignores the answer for a document that is gone", async () => {
