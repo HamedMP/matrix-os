@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { AppIdentitySchema } from "#app-capabilities";
-import { AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
+import { APP_OS_RISKY_SCOPE_NAMES, AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
 
 export const APP_OS_VERSION = 1;
 export const APP_OS_CALL_PATH = "/api/app-os/call";
@@ -21,6 +21,8 @@ export const APP_OS_CALLS_IN_FLIGHT_PER_APP = 16;
 export const APP_OS_CALLS_IN_FLIGHT = 64;
 export const APP_OS_KERNEL_SUBMITS_PER_MINUTE = 10;
 export const APP_OS_STREAMS_PER_DOCUMENT = 8;
+/** Events a client holds while a stream opens. One more fails the subscription. */
+export const APP_OS_OPENING_EVENTS = 256;
 export const APP_OS_STREAMS = 32;
 export const MAX_APP_OS_CLIENT_FRAME_BYTES = 64 * 1024;
 /** Room for `type`, `id`, `app` and the operation name around an app's own payload. */
@@ -88,7 +90,8 @@ export const AppOsErrorSchema = z.strictObject({
   message: z.string(),
   scope: AppOsScopeSchema.optional(),
   installation: AppOsInstallationSchema.optional(),
-}).refine((error) => error.code !== "approval_required" || (error.scope !== undefined && error.installation !== undefined))
+}).refine((error) => error.code !== "approval_required"
+  || (error.installation !== undefined && APP_OS_RISKY_SCOPE_NAMES.some((scope) => scope === error.scope)))
   .overwrite((error) => ({ ...error, message: APP_OS_ERROR_MESSAGES[error.code] }));
 export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string };
 export type AppOsFailure = { ok: false; error: AppOsErrorBody };
@@ -147,7 +150,7 @@ export const AppOsDescriptionSchema = z.strictObject({
 export type AppOsDescription = z.infer<typeof AppOsDescriptionSchema>;
 
 export const AppOsGrantRequestSchema = z.strictObject({
-  app: AppIdentitySchema, scope: AppOsScopeSchema, installation: AppOsInstallationSchema,
+  app: AppIdentitySchema, scope: z.enum(APP_OS_RISKY_SCOPE_NAMES), installation: AppOsInstallationSchema,
 });
 export type AppOsGrantRequest = z.infer<typeof AppOsGrantRequestSchema>;
 export const APP_OS_DISPLAY_NAME_MAX_CHARS = 256;
