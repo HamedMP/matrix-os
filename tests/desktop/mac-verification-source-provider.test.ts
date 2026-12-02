@@ -121,10 +121,16 @@ describe("packaged Mac Verification source preparation", () => {
     await expect(f.provider.prepare(f.manifest.baseSha, f.signal)).rejects.toThrow("support-unavailable");
   });
 
+  it("rejects a group-writable packaged toolchain before executing it", async () => {
+    const f = await fixture();
+    await chmod(join(f.kit, paths.node), 0o775);
+    await expect(f.provider.prepare(f.manifest.baseSha, f.signal)).rejects.toThrow("support-unavailable");
+  });
+
   it("rejects a preview Electron framework link that escapes the packaged runtime bundle", async () => {
     const f = await fixture();
     const framework = join(f.kit, "runtime/Electron.app/Contents/Frameworks/Electron Framework.framework/Versions");
-    await mkdir(framework, { recursive: true });
+    await mkdir(framework, { recursive: true, mode: 0o755 });
     await symlink(tmpdir(), join(framework, "Current"));
     await expect(f.provider.prepare(f.manifest.baseSha, f.signal).then(async prepared => {
       await prepared.release(); return prepared;
@@ -248,7 +254,7 @@ describe("packaged Mac Verification source preparation", () => {
       await expect(clearVerificationStoreProjects(store)).rejects.toThrow("support-unavailable");
       await rm(projects);
       const sparse = join(store, "oversized");
-      await writeFile(sparse, "");
+      await writeFile(sparse, "", { mode: 0o600 });
       await truncate(sparse, 4 * 1024 ** 3 + 1);
       await expect(checkVerificationStore(store, f.signal)).rejects.toThrow("support-unavailable");
       await rm(sparse);
