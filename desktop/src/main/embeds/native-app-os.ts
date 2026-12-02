@@ -1,6 +1,6 @@
 import {
   APP_OS_CALL_PATH, APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SOCKET_PATH,
-  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, isAppOsAppOperationName,
+  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, isAppOsAppOperationName,
 } from "@matrix-os/contracts/app-os";
 import {
   appFacingAppOsError, appFacingAppOsReply, appPermissionCopy, createAppGrantsClient, createAppOsHost, createApprovalQueue, readAppOsBinding,
@@ -25,12 +25,20 @@ export interface NativeAppOsOptions extends NativeAppRequesterOptions {
 }
 /** The registration of one loaded document. Its controller aborts on navigation, destruction and every auth or computer change. */
 export interface NativeAppOsIdentity {
-  appIdentity: string; routeSlug: string; controller: AbortController;
+  appIdentity: string;
+  /** Picks the HTML, and so the app whose approvals count. */
+  routeSlug: string;
+  controller: AbortController;
   /** The only installation its document may use. */
   binding: AppOsBinding;
 }
 /** One embedded view: what was read before it loaded, and what to do when a later document of it finds another installation. */
-export interface NativeAppOsLoad { binding: AppOsBinding; onReplaced(next: AppOsBinding): void }
+export interface NativeAppOsLoad {
+  binding: AppOsBinding;
+  /** Call it when a read of the installation starts, and the result with the answer. False: a later read answered first. */
+  beginRead?(): (next: AppOsBinding) => boolean;
+  onReplaced(next: AppOsBinding): void;
+}
 export interface NativeAppOsDocument {
   identity: NativeAppOsIdentity;
   /** The embedded view. A refusal lasts as long as it does, and its id is never used again. */
@@ -42,7 +50,7 @@ interface Stream { handle: Awaited<ReturnType<AppOsHost["open"]>> | null; opened
 export interface NativeAppOs {
   connect(document: NativeAppOsDocument, port: MessagePortMain): void;
   /** Await this before loading the app's document, for at most 5 s. Never rejects. */
-  readBinding(app: string): Promise<AppOsBinding>;
+  readBinding(routeSlug: string): Promise<AppOsBinding>;
   /** Resolves true once the gateway accepts an app task. */
   submitTask(document: NativeAppOsDocument, context: string): Promise<boolean>;
 }
@@ -85,14 +93,12 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
   const connections = new WeakMap<AbortController, () => void>();
   const taskHosts = new WeakMap<AbortController, AppOsHost>();
 
-  async function appName({ appIdentity, routeSlug }: NativeAppOsIdentity): Promise<string> {
-    try {
-      const target = await options.resolveApp({ name: routeSlug, path: `matrix-app:${routeSlug}` });
-      if (target.appIdentity === appIdentity) return target.name;
-    } catch (error: unknown) {
+  async function appName({ routeSlug }: NativeAppOsIdentity): Promise<string> {
+    try { return (await options.resolveApp({ name: routeSlug, path: `matrix-app:${routeSlug}` })).name; }
+    catch (error: unknown) {
       console.warn("[native-app-os] app name unavailable", errorName(error));
+      return routeSlug;
     }
-    return appIdentity;
   }
 
   const post: AppOsHostOptions["post"] = async (body, signal) => {
@@ -107,7 +113,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
   function createHost({ identity, viewerId, isCurrent }: NativeAppOsDocument): AppOsHost {
     const requireCurrent = () => { if (!isCurrent()) throw new AppOsError("unavailable"); };
     return createAppOsHost({
-      app: identity.appIdentity, binding: identity.binding, viewerId, documentId: randomUUID(), approvals, appName: () => appName(identity),
+      app: identity.routeSlug, binding: identity.binding, viewerId, documentId: randomUUID(), approvals, appName: () => appName(identity),
       async post(body, signal) {
         requireCurrent();
         return post(body, signal);
@@ -118,7 +124,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         const url = new URL(APP_OS_SOCKET_PATH, options.getGatewayOrigin());
         if (!token || !["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new AppOsError("unavailable");
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        url.searchParams.set("app", identity.appIdentity);
+        url.searchParams.set("app", identity.routeSlug);
         url.searchParams.set("installation", installation);
         return createSocket(url.toString(), { authorization: `Bearer ${token}` });
       },
@@ -126,7 +132,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
   }
 
   return {
-    readBinding: (app) => readAppOsBinding({ app, post }),
+    readBinding: (routeSlug) => readAppOsBinding({ app: routeSlug, post }),
     connect(document, port) {
       const { controller } = document.identity;
       // One page per registration: a second port means the first page is on its way out.
@@ -165,15 +171,16 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         if (!stream) return;
         announce(id, stream);
         const text = JSON.stringify(event);
+        const bytes = appOsUtf8Bytes(text);
         const large = (size: number) => size > MAX_APP_OS_STREAM_BUFFER_BYTES;
         const small = stream.unread.reduce((total, size) => total + (large(size) ? 0 : size), 0);
-        if (large(text.length) ? stream.unread.some(large) : large(small + text.length)) {
+        if (large(bytes) ? stream.unread.some(large) : large(small + bytes)) {
           streams.delete(id);
           stream.handle?.close();
           send({ id, type: "closed", reason: "overflow" });
           return;
         }
-        stream.unread.push(text.length);
+        stream.unread.push(bytes);
         send({ id, type: "event", text });
       }
 
@@ -226,7 +233,8 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
             .catch((error: unknown) => console.warn("[native-app-os] reply failed", errorName(error))).finally(() => { pending--; });
           return;
         }
-        // The stream may have closed while this was on its way.
+        // Its capacity comes back here, and the socket then counts it. The stream may have closed while this was on its way.
+        if (request.kind === "data") send({ id, type: "taken", bytes: request.bytes });
         const stream = streams.get(id);
         if (request.kind === "ack") stream?.unread.shift();
         else if (request.kind === "close") stream?.handle?.close();

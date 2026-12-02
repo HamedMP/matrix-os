@@ -289,7 +289,7 @@ describe("MatrixOS.os on Electron Desktop", () => {
     expect(socket!.open).toEqual([goodId]);
   });
 
-  it("closes only the stream whose page stopped reading", async () => {
+  it.each([["ASCII", "x".repeat(60 * 1024)], ["multi-byte", "€".repeat(20 * 1024)]])("closes only the stream whose page stopped reading %s output", async (_name, data) => {
     app.gateway.held.add("terminal.control");
     const view = app.view();
     await view.load();
@@ -302,8 +302,7 @@ describe("MatrixOS.os on Electron Desktop", () => {
     await vi.waitFor(() => expect(got.filter(({ type }) => type === "opened")).toHaveLength(2));
     const [socket] = app.gateway.sockets;
     const ids = [...socket!.open];
-    const data = "x".repeat(60 * 1024);
-    const rounds = Math.ceil(MAX_APP_OS_STREAM_BUFFER_BYTES / data.length) + 2;
+    const rounds = Math.ceil(MAX_APP_OS_STREAM_BUFFER_BYTES / Buffer.byteLength(data)) + 2;
     for (let seq = 0; seq < rounds; seq++) {
       for (const id of ids) socket!.push({ type: "event", id, event: { type: "output", seq, data } });
       await new Promise((resolve) => setTimeout(resolve, 2));
@@ -374,8 +373,11 @@ describe("the App OS API of every surface", () => {
     const { os } = await app.view().load();
     expect(await os.dynamic.call("notes.list", { limit: 1 })).toEqual({ input: { limit: 1 }, added: 1 });
     expect(await fieldsOf(os.dynamic.call("kernel.submit", {}))).toMatchObject({ code: "invalid_request" });
+    app.gateway.unknownStreams.add("notes.changes");
+    app.gateway.onDescribe = () => Response.json({ ok: true, result: { ...loaded(app.gateway.installation), operations: [{ name: "notes.changes", state: "available" }] } });
+    await os.describe();
     const tab = recorder();
-    const stream = await os.dynamic.subscribe("terminal.events", {}, tab);
+    const stream = await os.dynamic.subscribe("notes.changes", {}, tab);
     const event = { type: "missed", seq: 1, added: [{ by: "a newer gateway" }] };
     app.gateway.sockets[0]!.push({ type: "event", id: app.gateway.sockets[0]!.open[0]!, event });
     await settle();
@@ -423,6 +425,60 @@ describe("outstanding requests", () => {
     state[fault] = false;
     for (let index = 0; index < 33; index++) void client.call("a.b", {});
     expect(posted).toHaveLength(32);
+  });
+});
+
+// `postMessage` never refuses, so the preload counts what the main process has not taken.
+describe("stream input", () => {
+  async function opened() {
+    const { port1, port2 } = new MessageChannel();
+    const taken: NativeAppOsRequest[] = [];
+    const client = createNativeAppOsTransport(() => port1);
+    port2.onmessage = ({ data }) => { if (data.kind === "open") port2.postMessage({ id: data.id, type: "opened" }); else taken.push(data); };
+    const tab = recorder();
+    const stream = await client.open("a.b", {}, tab);
+    return { stream, tab, taken, port: port2, close: () => port1.close() };
+  }
+
+  it("waits within its limit until the main process takes it, and one frame more closes the stream", async () => {
+    const { stream, tab, taken, port, close } = await opened();
+    // Three bytes each, so characters would count as a third.
+    const frame = { data: "€".repeat(20_000) };
+    for (let round = 0; round < 3; round++) {
+      for (let sent = 0; sent < 17; sent++) stream.send(frame);
+      await settle();
+      expect(taken.filter(({ kind }) => kind === "data")).toHaveLength(17 * (round + 1));
+      for (const message of taken.slice(-17)) if (message.kind === "data") port.postMessage({ id: 1, type: "taken", bytes: message.bytes });
+      await settle();
+    }
+    expect(tab.closed).toEqual([]);
+    for (let sent = 0; sent < 40; sent++) stream.send(frame);
+    await settle();
+    expect(tab.closed).toEqual(["overflow"]);
+    expect(taken.slice(51).map(({ kind }) => kind)).toEqual([...Array<string>(17).fill("data"), "close"]);
+    close();
+  });
+
+  it("counts empty frames too", async () => {
+    const { stream, tab, taken, close } = await opened();
+    for (let sent = 0; sent < 60_000 && tab.closed.length === 0; sent++) stream.send(0);
+    expect(tab.closed).toEqual(["overflow"]);
+    await settle();
+    expect(taken.length).toBeLessThan(60_000);
+    close();
+  });
+
+  it("goes on for as long as the main process keeps up", async () => {
+    app.gateway.held.add("terminal.control");
+    const page = await app.view().load();
+    const tab = recorder();
+    const stream = await page.terminal.tab.attach(attach, tab);
+    for (let sent = 0; sent < 40; sent++) {
+      stream.send({ type: "input", data: "x".repeat(60_000) });
+      if (sent % 8 === 7) await settle();
+    }
+    expect(tab.closed).toEqual([]);
+    expect(app.gateway.sockets[0]!.frames.filter(({ type }) => type === "data")).toHaveLength(40);
   });
 });
 
@@ -534,14 +590,23 @@ describe("owner approval", () => {
     expect(app.onGranted).toHaveBeenCalledTimes(1);
   });
 
-  it.each<[string, string, unknown[]]>([
-    ["has no match", "term", [{ name: "Trusted Notes", slug: "notes", path: "/files/apps/notes/index.html" }]],
-    ["gives the same short name to another app", "owner/term", [{ name: "Trusted Terminal", slug: "term", path: "/files/apps/term/index.html" }]],
-  ])("names the app by its identity when the catalog %s", async (_name, identity, apps) => {
-    app.gateway.apps = apps;
-    const page = await app.view(7, "term", identity).load();
-    page.generate("go");
-    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe(`Allow ${identity}?`));
+  it("names the app by its slug when the catalog has no match", async () => {
+    app.gateway.apps = [{ name: "Trusted Notes", slug: "notes", path: "/files/apps/notes/index.html" }];
+    (await app.view().load()).generate("go");
+    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe("Allow term?"));
+  });
+
+  it("asks for, saves and uses the approvals of the app whose slug picked the page, whatever directory the view was opened for", async () => {
+    app.gateway.apps = [{ name: "Trusted Terminal", slug: "term", path: "/files/apps/term/index.html" }];
+    const page = await app.view(7, "term", "owner/term").load();
+    const call = page.os.call("permissions.request", { scope: "apps.write" });
+    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe("Allow Trusted Terminal?"));
+    app.dialogs[0]!.answer(1);
+    await call;
+    await page.os.subscribe("terminal.events", {}, {});
+    await page.files.mkdir("apps/other");
+    expect(app.gateway.requests.flatMap(({ body }) => body ? [(body as { app: string }).app] : [])).toEqual(["term", "term", "term", "term"]);
+    expect(app.gateway.sockets[0]!.url.searchParams.get("app")).toBe("term");
   });
 
   it("gives the installation back with the grant, and never to the page", async () => {

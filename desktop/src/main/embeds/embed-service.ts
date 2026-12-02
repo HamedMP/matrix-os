@@ -235,6 +235,7 @@ export class EmbedService {
   }
 
   async reload(embedId: string): Promise<boolean> {
+    const moved = this.manager.watchActivation(embedId);
     if (this.hostedShellIds.has(embedId)) {
       const generation = this.hostedShellGeneration;
       const refreshed = await this.refreshHostedShellSession(this.deps.getGatewayOrigin());
@@ -251,15 +252,25 @@ export class EmbedService {
     }
     // An app's document may use only the installation read before it loads.
     const app = this.manager.appOf(embedId);
-    if (!app || !this.deps.appBridge) return this.manager.reload(embedId);
-    const next = await this.deps.appBridge.readAppOsBinding(app.identity);
+    if (!app || !this.deps.appBridge) return this.reloadView(embedId, moved);
+    const settle = this.manager.beginRead(embedId);
+    const next = await this.deps.appBridge.readAppOsBinding(app.routeSlug);
+    // A later reload answered first and goes on in place of this one.
+    if (!settle(next)) return this.manager.has(embedId);
     if (next?.installation && next.installation !== app.binding?.installation) {
-      return await this.replaceApp(embedId, next) && this.manager.focus(embedId);
+      return await this.replaceApp(embedId, next) && (moved() || this.manager.focus(embedId));
     }
     // A browser product renews its own session.
-    if (nativeBrowserProduct(app.identity, app.routeSlug)) return this.manager.reload(embedId);
+    if (nativeBrowserProduct(app.identity, app.routeSlug)) return this.reloadView(embedId, moved);
     const url = await this.freshLaunchUrl(app);
-    return url !== null && this.manager.appOf(embedId) === app && this.manager.reload(embedId, url);
+    if (!this.manager.isInstalled(embedId, next?.installation)) return this.manager.has(embedId);
+    return url !== null && this.manager.appOf(embedId) === app && this.reloadView(embedId, moved, url);
+  }
+
+  /** The owner may have switched away while the reload got ready. It then loads without showing the view. */
+  private reloadView(embedId: string, moved: () => boolean, url?: string): boolean {
+    if (moved()) return this.manager.reload(embedId, url, false);
+    return url === undefined ? this.manager.reload(embedId) : this.manager.reload(embedId, url);
   }
 
   /** A launch URL works once, so every load of an app needs its own. */
@@ -286,7 +297,7 @@ export class EmbedService {
     try {
       const url = await this.freshLaunchUrl(app);
       return url !== null && this.appReplacements.get(embedId) === installation && this.manager.appOf(embedId) === app
-        && this.manager.replaceView(embedId, next, url);
+        && this.manager.isInstalled(embedId, installation) && this.manager.replaceView(embedId, next, url);
     } finally {
       if (this.appReplacements.get(embedId) === installation) this.appReplacements.delete(embedId);
     }
@@ -634,6 +645,7 @@ export class EmbedService {
     }
     if (!this.manager.has(embedId)) return false;
     if (this.hostedShellIds.has(embedId)) {
+      const moved = this.manager.watchActivation(embedId);
       const handoff = await this.runHostedShellHandoff(this.deps.getGatewayOrigin());
       if (!this.manager.has(embedId) || !this.hostedShellIds.has(embedId)) return false;
       if (!handoff.ok) {
@@ -641,9 +653,10 @@ export class EmbedService {
         return false;
       }
       this.scheduleHostedShellSessionRefresh(this.deps.getGatewayOrigin());
-      return this.manager.reload(embedId);
+      return this.reloadView(embedId, moved);
     }
     if (this.codeEditorIds.has(embedId)) {
+      const moved = this.manager.watchActivation(embedId);
       const generation = this.codeEditorGeneration;
       const handoff = await this.runCodeEditorHandoff(this.deps.getGatewayOrigin());
       if (
@@ -654,7 +667,7 @@ export class EmbedService {
         this.deps.emitState(embedId, "auth-required");
         return false;
       }
-      return this.manager.reload(embedId);
+      return this.reloadView(embedId, moved);
     }
     return this.manager.focus(embedId);
   }
@@ -944,7 +957,7 @@ export class EmbedService {
     shouldAttach: () => boolean = () => true,
   ): Promise<"loading" | "auth-required" | "failed"> {
     const product = nativeBrowserProduct(appIdentity, slug);
-    const readBinding = this.deps.appBridge?.readAppOsBinding(appIdentity);
+    const readBinding = this.deps.appBridge?.readAppOsBinding(slug);
     let cached = product ? null : this.tokenCache.get(slug);
     if (!cached) {
       let token;
