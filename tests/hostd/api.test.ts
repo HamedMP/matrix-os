@@ -490,6 +490,7 @@ describe("hostd API", () => {
     expect(json.host).toEqual({
       cpuPercent: 42.5, load1: 3.2, memTotalMiB: 262_144, memAvailableMiB: 100_000,
       poolFreeBytes: 5 * 1024 ** 3, thinPool: { dataPercent: 10, metadataPercent: 5 },
+      runningVms: 1, suspendedVms: 1,
     });
     expect(json.truncated).toBe(false);
     const byId = Object.fromEntries(json.vms.map((vm) => [vm.id, vm]));
