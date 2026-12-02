@@ -2,6 +2,7 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import { SlackThreadContextAccessResponseSchema, type SlackThreadContextAccess, type SlackThreadContextAccessResponse, type SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import { hasNonPrivateChatScope } from "../chat/private-routine-authority.js";
+import { truncateSlackText } from "./text-boundary.js";
 
 interface ThreadContextDatabase extends OwnerBotDatabase {
   slack_private_thread_context: {
@@ -13,7 +14,14 @@ interface ThreadContextDatabase extends OwnerBotDatabase {
 type Target = Pick<SlackThreadContextAccess, "ownerId" | "botId" | "chatId">;
 const STORE_LIMIT = 64;
 const PROMPT_BYTES = 4_096;
-const truncate = (text: string) => text.replaceAll("\0", "\uFFFD").slice(0, 1024).replace(/[\uD800-\uDBFF]$/u, "");
+const MESSAGE_LIMIT = 1_024;
+const TRUNCATION_MARKER = "\n(Slack message truncated.)";
+
+function storeExcerpt(text: string): string {
+  const safeText = text.replaceAll("\0", "\uFFFD");
+  if (safeText.length <= MESSAGE_LIMIT) return truncateSlackText(safeText, MESSAGE_LIMIT);
+  return truncateSlackText(safeText, MESSAGE_LIMIT - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
+}
 
 export type PrivateSlackThreadContext = Awaited<ReturnType<typeof createPrivateSlackThreadContext>>;
 
@@ -59,7 +67,7 @@ export async function createPrivateSlackThreadContext(options: {
         const inserted = await trx.insertInto("slack_private_thread_context").values({
           owner_id: ownerId, chat_id: chatId, bot_id: botId, grant_id: grantId, event_id: event.eventId, app_id: event.appId,
           team_id: event.teamId, channel_id: event.channelId, thread_ts: event.threadTs, message_ts: event.ts,
-          sender_id: event.userId, text: truncate(event.text), received_at: new Date(),
+          sender_id: event.userId, text: storeExcerpt(event.text), received_at: new Date(),
         }).onConflict(conflict => conflict.doNothing()).returning("event_id").executeTakeFirst();
         if (inserted) {
           await sql`DELETE FROM slack_private_thread_context AS stored

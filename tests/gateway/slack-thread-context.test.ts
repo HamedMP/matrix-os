@@ -159,6 +159,21 @@ it.each(["legacy-thread", "thread", "channel"] as const)("adds signed ordinary m
     expect(source).not.toMatch(/Other thread reply|Ordinary top-level post/);
   }
   expect(source?.match(/A plain Slack reply/g)).toHaveLength(1);
+
+  const limit = 1024;
+  const truncationMarker = "\n(Slack message truncated.)";
+  const maxPreservedText = "Boundary ".padEnd(limit, "a");
+  const prefixBeforeEmoji = "Long ".padEnd(limit - truncationMarker.length - 1, "a");
+  const longText = `${prefixBeforeEmoji}😀${"omitted".repeat(10)}`;
+  const exactTs = "1700000001.000302";
+  const longTs = "1700000001.000303";
+  expect((await push("EvExactTextLimit", { ts: exactTs, text: maxPreservedText })).status).toBe(200);
+  expect((await push("EvLongText", { ts: longTs, text: longText })).status).toBe(200);
+  const excerpts = (await read())!.split("\n").slice(1).map(line => JSON.parse(line));
+  expect(excerpts.find(message => message.timestamp === exactTs)?.text).toBe(maxPreservedText);
+  expect(excerpts.find(message => message.timestamp === longTs)?.text).toBe(prefixBeforeEmoji + truncationMarker);
+  expect(await platform.repository.getReplyDestination({ appId, teamId, eventId: "EvLongText" })).toBeNull();
+
   const name = "频".repeat(80);
   conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true, channelMetadata: { id: channelId, name } });
   for (let index = 0; index < 3; index += 1) {
