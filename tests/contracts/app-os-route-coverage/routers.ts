@@ -4,7 +4,7 @@ import { calledFunction, valueOf } from "./evaluate.js";
 import type { Modules } from "./modules.js";
 
 /** Router calls that return the router itself. */
-const CHAINED = new Set(["get", "post", "put", "patch", "delete", "all", "on", "use", "route", "onError", "notFound"]);
+const CHAINED = new Set(["get", "post", "put", "patch", "delete", "options", "all", "on", "use", "route", "onError", "notFound"]);
 const EITHER = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
 /** The `new Hono()` expressions a router expression can be. `resolved` is false when some branch was not followed. */
