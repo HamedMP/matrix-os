@@ -47,10 +47,13 @@ export interface FleetExecuteResult {
 function assertAllowed(actor: FleetActor, type: FleetAction['type']): void {
   if (!fleetRoleAtLeast(actor.role, FLEET_ACTION_MIN_ROLE[type])) throw new FleetAdminError('forbidden');
   if (type.startsWith('billing.') && !actor.features.money) throw new FleetAdminError('forbidden');
-  // Build approval happens only on the platform-served approval page, never
-  // from inside the app whose build it approves (spec 2731 §8.1).
-  const fromPage = actor.appContext.kind === 'platform_page';
-  if (APP_BUILD_ACTIONS.has(type) !== fromPage) throw new FleetAdminError('forbidden');
+  // Build approval must come from the platform-served approval page with
+  // evidence the server verified, never from inside the app whose build it
+  // approves (spec 2731 §8.1). The `platform_page` context is only a
+  // client-supplied header, so until that page and its server-side evidence
+  // exist, build approval is unavailable here: builds are approved through
+  // the operator bootstrap only.
+  if (APP_BUILD_ACTIONS.has(type) || actor.appContext.kind === 'platform_page') throw new FleetAdminError('forbidden');
 }
 
 function stepUpFresh(actor: FleetActor): boolean {

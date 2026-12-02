@@ -100,8 +100,10 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
   };
 
   /** Authorizes, checks `fleet:read` and the per-actor read budget. */
-  async function reader(c: Context, allowPlatformPage = false): Promise<FleetActor> {
-    const actor = await options.auth.authorize(c, { allowPlatformPage });
+  // No route accepts the `platform_page` app context: it is a client-supplied
+  // label, and no server-verified approval page exists yet (see actions.ts).
+  async function reader(c: Context): Promise<FleetActor> {
+    const actor = await options.auth.authorize(c);
     requirePermission(actor, 'fleet:read');
     if (!limiter.allow(actor.actorId)) throw new FleetAdminError('rate_limited');
     return actor;
@@ -124,7 +126,7 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
 
   app.get('/session', async (c) => {
     if (Object.keys(c.req.query()).length > 0) throw new FleetAdminError('invalid_request');
-    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
+    const actor = await options.auth.authorize(c);
     return c.json(FleetAdminSessionResponseSchema.parse({
       actorId: actor.actorId,
       role: actor.role,
@@ -230,7 +232,7 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
 
   app.get('/app-builds', async (c) => {
     noQuery(c);
-    const actor = await reader(c, true);
+    const actor = await reader(c);
     requirePermission(actor, 'fleet:grants');
     return c.json({ builds: await listAppBuilds(db()) }, 200);
   });
@@ -261,8 +263,7 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
   app.post('/actions/prepare', actionBodyLimit, async (c) => {
     noQuery(c);
     const body = await readJson(c, FleetPrepareRequestSchema);
-    // The platform-page context is allowed through; the service then admits it for build approval only.
-    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
+    const actor = await options.auth.authorize(c);
     return c.json(FleetPrepareResponseSchema.parse(await actionService().prepare(actor, body)), 201);
   });
 
@@ -271,7 +272,7 @@ export function createFleetAdminRoutes(options: FleetAdminRoutesOptions): Hono {
     const actionId = c.req.param('actionId');
     if (!/^fa_[A-Za-z0-9_-]{8,64}$/.test(actionId)) throw new FleetAdminError('invalid_request');
     const body = await readJson(c, FleetExecuteRequestSchema);
-    const actor = await options.auth.authorize(c, { allowPlatformPage: true });
+    const actor = await options.auth.authorize(c);
     const result = await actionService().execute(actor, actionId, body);
     return c.json(FleetExecuteResponseSchema.parse(result), result.status === 'executing' ? 202 : 200);
   });
