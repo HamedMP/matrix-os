@@ -16,7 +16,7 @@ import { runAsSingleton } from '../substrates/metal-singleton.js';
 import Stripe from 'stripe';
 import { createFleetClerkActions, createFleetClerkAdapter, createFleetPostHogAdapter, FLEET_EXTERNAL_TIMEOUT_MS } from './adapters.js';
 import { createFleetActionService, type FleetActionService } from './actions.js';
-import { DEFAULT_REFUND_DAILY_MAX_MINOR, DEFAULT_REFUND_MAX_MINOR, type FleetStripeActions } from './action-handlers.js';
+import { DEFAULT_REFUND_DAILY_MAX_MINOR, DEFAULT_REFUND_MAX_MINOR, type FleetStripeActions, type FleetStripeRefundStatus } from './action-handlers.js';
 import { expirePreparedActions } from './action-store.js';
 import { createFleetLifecycle } from './lifecycle.js';
 import type { CustomerVpsService } from '../customer-vps-types.js';
@@ -259,7 +259,7 @@ export function createStripeActions(stripe: Pick<Stripe, 'charges' | 'refunds' |
         reason: input.reason as Stripe.RefundCreateParams.Reason,
         metadata: { matrix_admin_action_id: input.actionId },
       }, { idempotencyKey: input.idempotencyKey }));
-      return { id: refund.id };
+      return { id: refund.id, status: stripeRefundStatus(refund.status) };
     },
     async createCredit(input) {
       const txn = await stripeDefinite(() => stripe.customers.createBalanceTransaction(input.customerId, {
@@ -273,7 +273,7 @@ export function createStripeActions(stripe: Pick<Stripe, 'charges' | 'refunds' |
     async findRefund(chargeId, actionId) {
       const page = await stripe.refunds.list({ charge: chargeId, limit: 100 });
       const match = page.data.find((r) => r.metadata?.matrix_admin_action_id === actionId);
-      return match ? { id: match.id } : null;
+      return match ? { id: match.id, status: stripeRefundStatus(match.status) } : null;
     },
     async findCredit(customerId, actionId, since) {
       let startingAfter: string | undefined;
@@ -329,4 +329,9 @@ export async function stripeDefinite<T>(work: () => Promise<T>): Promise<T> {
     }
     throw err;
   }
+}
+
+/** Stripe refund statuses; anything unrecognized is treated as still pending, never as success. */
+export function stripeRefundStatus(status: string | null | undefined): FleetStripeRefundStatus {
+  return status === 'succeeded' || status === 'failed' || status === 'canceled' || status === 'requires_action' ? status : 'pending';
 }
