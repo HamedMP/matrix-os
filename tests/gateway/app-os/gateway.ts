@@ -58,8 +58,12 @@ export function createGateway(home: string, deps: Partial<AppOsDeps> = {}, auth:
     /** Approves as a host does. `identity` differs from `app` when that is an alias. */
     grant: async (appName: string, scope: string, identity = appName) =>
       send("POST", "/api/app-grants", { app: appName, scope, installation: await installationOf(home, identity) }),
-    call: (operation: string, input: unknown = {}, appName = "term", headers?: Record<string, string>) =>
-      send("POST", "/api/app-os/call", { app: appName, operation, input }, headers),
+    /** Calls as the window of the app that is installed now. `identity` differs from `app` when that is an alias. */
+    call: async (operation: string, input: unknown = {}, appName = "term", headers?: Record<string, string>, identity = appName) =>
+      send("POST", "/api/app-os/call", {
+        app: appName, operation, input,
+        ...(operation === "os.describe" ? {} : { installation: await installationOf(home, identity) }),
+      }, headers),
   };
 }
 
