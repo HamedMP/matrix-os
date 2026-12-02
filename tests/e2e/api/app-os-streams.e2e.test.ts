@@ -4,7 +4,7 @@ import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { APP_OS_ERROR_MESSAGES, AppOsServerFrameSchema, type AppOsServerFrame } from "@matrix-os/contracts/app-os";
+import { APP_OS_ERROR_MESSAGES, MAX_APP_OS_CLIENT_FRAME_BYTES, AppOsServerFrameSchema, type AppOsServerFrame } from "@matrix-os/contracts/app-os";
 import { TerminalRuntimeSocketServer, TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/index.js";
 import { jwtHeaders, stubManagedEnv, TOKEN } from "../../gateway/app-os/gateway.js";
 import { createUnixSocketTempDir } from "../../helpers/unix-socket-temp.js";
@@ -172,4 +172,14 @@ it("refuses a query token that is not the owner's session", async () => {
     const [, response] = await once(socket, "unexpected-response") as [unknown, { statusCode: number }];
     expect(response.statusCode).toBe(status);
   }
+});
+
+it("refuses an unfinished oversized message on the gateway's own server", async () => {
+  const described = await request("POST", "/api/app-os/call", { app: APP, operation: "os.describe", input: {} });
+  const socket = connect(bearer.slice("Bearer ".length), described.body.result.installation);
+  await once(socket, "open");
+  const closed = once(socket, "close", { signal: AbortSignal.timeout(5_000) });
+  const part = "x".repeat(16 * 1024);
+  for (let sent = 0; sent <= MAX_APP_OS_CLIENT_FRAME_BYTES; sent += part.length) socket.send(part, { fin: false });
+  expect((await closed)[0]).toBe(1009);
 });

@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { authMiddleware } from "../../../packages/gateway/src/auth.js";
 import { APP_OS_SOCKETS, APP_OS_SOCKETS_PER_APP } from "../../../packages/gateway/src/app-os/socket.js";
+import { withMaxPayload } from "../../../packages/gateway/src/websocket-payload.js";
 import { ATTACH, INSTALLATION, OWNERSHIP_KEY, appOsHarness, cleanupHarness, needsApproval, output, settle, snapshot } from "./stream-harness.js";
 
 type Harness = Awaited<ReturnType<typeof appOsHarness>>;
@@ -579,7 +580,8 @@ describe("over a real WebSocket", () => {
     const app = new Hono();
     const ws = createNodeWebSocket({ app });
     app.use("*", authMiddleware("test-token"));
-    const h = await appOsHarness({ app, upgradeWebSocket: ws.upgradeWebSocket });
+    const h = await appOsHarness({ app, upgradeWebSocket: withMaxPayload(ws, MAX_APP_OS_CLIENT_FRAME_BYTES) });
+    app.get("/ws/other", ws.upgradeWebSocket(() => ({ onMessage: (event, peer) => { peer.send(String(String(event.data).length)); } })));
     app.get("/ws/app-os/extra", (c) => c.text("reached"));
     const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
     ws.injectWebSocket(server);
@@ -633,3 +635,20 @@ describe("over a real WebSocket", () => {
       await vi.waitFor(() => expect(h.attachments[0]!.closed).toBe(true));
     }));
 });
+  it("refuses an oversized message before it is complete, and leaves other routes alone", () =>
+    serveSocket(async ({ h, url, connect }) => {
+      const other = new WebSocket(`${url.replace("http", "ws")}/ws/other`, { headers: { authorization: "Bearer test-token" } });
+      await once(other, "open");
+      other.send("x".repeat(1024 * 1024));
+      expect(String((await once(other, "message"))[0])).toBe(String(1024 * 1024));
+      other.close();
+      const socket = connect(`${PATH}&token=test-token`);
+      await once(socket, "open");
+      const part = "x".repeat(16 * 1024);
+      const closed = once(socket, "close", { signal: AbortSignal.timeout(5_000) });
+      // Never finished, so only a limit in the receiver can notice.
+      for (let sent = 0; sent <= MAX_APP_OS_CLIENT_FRAME_BYTES; sent += part.length) socket.send(part, { fin: false });
+      expect((await closed)[0]).toBe(1009);
+      expect(h.attachments).toEqual([]);
+    }));
+
