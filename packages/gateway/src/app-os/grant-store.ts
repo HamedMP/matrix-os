@@ -39,11 +39,13 @@ export type AppRemoval = <T>(
 ) => Promise<T>;
 /**
  * Runs `publish`, which may create a file at an absolute path where there is
- * none. If it is an app's manifest and `published` says it was created, what
- * belonged to the app that was in the directory before ends with it. If not,
- * nothing changes.
+ * none. `publish` calls the function it is given once nothing but the rename can
+ * stop it. From then until it settles, questions about the app wait. If the
+ * file is an app's manifest and `published` says it was created, what belonged
+ * to the app that was in the directory before ends with it. If not, nothing
+ * changes.
  */
-export type AppCreation = <T>(path: string, publish: () => Promise<T>, published: () => boolean) => Promise<T>;
+export type AppCreation = <T>(path: string, publish: (confirm: () => Promise<void>) => Promise<T>, published: () => boolean) => Promise<T>;
 /** For routes composed without the App OS API. */
 export const withoutApprovals: AppRemoval = (_path, remove) => remove();
 
@@ -87,6 +89,8 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
   const path = join(options.homePath, APP_OS_GRANTS_FILE);
   const listeners = new Set<(identity: string) => void>();
   let tail: Promise<void> = Promise.resolve();
+  /** Counts completed writes, each of which moves entries of `ended` out of the file. */
+  let commits = 0;
   let closed = false;
   const ids = createInstallationIds(options.homePath);
   /** Bindings of removed apps, with what removed them, until the file no longer has them. `scopes` refuses them at once. */
@@ -156,6 +160,7 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
         }
         await auditApprovals(options.homePath, changes(stored, apps, ending, decided));
       }
+      commits++;
       for (const binding of ending.keys()) ended.delete(binding);
     });
     // The caller receives the failure; the queue only waits for it to settle.
@@ -218,7 +223,7 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       if (still.length === 0 || closed) return;
       // A directory that was moved is another app by now, which keeps its ID and its approvals.
       const inUse = await ids.known();
-      await ids.end(still.filter(ref => inUse.some(entry => same(ref, entry))).map(ref => ref.binding));
+      await ids.end(still.filter(ref => !inUse.some(entry => entry.binding === ref.binding && entry.app !== ref.app)).map(ref => ref.binding));
       await update(apps => apps.some(entry => still.some(ref => same(ref, entry))) ? apps.filter(entry => !still.some(ref => same(ref, entry))) : apps);
     } catch (error: unknown) {
       // The next start checks again.
@@ -238,8 +243,16 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
 
   return {
     async scopes(app) {
-      const entry = (await read()).find(candidate => candidate.app === app.identity);
-      return entry && entry.binding === app.binding && !ended.has(entry.binding) && !ids.isHeld(entry.binding) ? entry.scopes : [];
+      let apps: GrantEntry[];
+      let seen: number;
+      // As for IDs: what a write during the read took out of `ended` is still in this copy of the file.
+      do {
+        await ids.settled(app.binding);
+        seen = commits;
+        apps = await read();
+      } while (seen !== commits || ids.isHeld(app.binding));
+      const entry = apps.find(candidate => candidate.app === app.identity);
+      return entry && entry.binding === app.binding && !ended.has(entry.binding) ? entry.scopes : [];
     },
     installation: ids.idOf,
     grant(admit, scope, owner) {
@@ -274,13 +287,24 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       }
     },
     async creating(target, publish, published) {
-      const bindings = await bindingsAt(target, bindingCreatedWith);
-      // The new app may be found before `end` runs.
-      const release = ids.hold(bindings);
-      try { return await publish(); }
+      let bindings: string[] = [];
+      let release = () => {};
+      let over = false;
+      const confirm = async () => {
+        const found = await bindingsAt(target, bindingCreatedWith);
+        // A publish that stopped waiting for this takes no hold.
+        if (over) return;
+        bindings = found;
+        release = ids.hold(found);
+      };
+      let ending: Promise<void> | undefined;
+      try { return await publish(confirm); }
       finally {
-        if (published() && await isInstalledManifest(target)) await end(bindings, "synced");
+        over = true;
+        if (published() && await isInstalledManifest(target)) ending = end(bindings, "synced");
+        // `end` holds in memory at once. Its write can wait for a grant, and that for this release.
         release();
+        await ending;
       }
     },
     recheck,
