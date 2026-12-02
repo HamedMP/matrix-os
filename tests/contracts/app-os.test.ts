@@ -7,6 +7,7 @@ import { TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@mat
 import {
   APP_OS_ERROR_MESSAGES,
   APP_OS_OPERATIONS,
+  APP_OS_RISKY_SCOPE_NAMES,
   APP_OS_SCOPES,
   APP_OS_SNAPSHOT_MAX_CHUNKS,
   AppOsCallRequestSchema,
@@ -65,6 +66,10 @@ describe("App OS scopes", () => {
     }
     expect(APP_OS_SCOPES["terminal.control"].warning)
       .toBe("This app will be able to run any command on your Matrix computer, with your full access.");
+  });
+
+  it("names exactly the risky scopes", () => {
+    expect([...APP_OS_RISKY_SCOPE_NAMES].sort()).toEqual(AppOsScopeSchema.options.filter((scope) => APP_OS_SCOPES[scope].tier === "risky").sort());
   });
 
   it("refuses unknown scope names", () => {
@@ -686,6 +691,34 @@ describe.each([
       "terminal.events": "unavailable", "terminal.tab.attach": "unavailable", "permissions.request": "unavailable",
     });
     expect(Object.keys(description)).toEqual(["version", "operations"]);
+  });
+
+  it("treats an end right after opening as a close, not a failed subscription", async () => {
+    const onClose = vi.fn();
+    const { matrix } = await setup({ open: (_name: string, _input: unknown, handlers: Handlers) => {
+      const opened = Promise.resolve({ send: vi.fn(), close: vi.fn() });
+      void opened.then(() => undefined).then(() => { handlers.onClose("conflict"); });
+      return opened;
+    } });
+    await matrix.terminal.tab.attach(attach, { onClose });
+    await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([["conflict"]]); });
+  });
+
+  it("calls operations it was not built with through the dynamic path", async () => {
+    const { matrix, transport } = await setup({ call: vi.fn(async () => ({ ok: true as const, result: ["a"] })) });
+    expect(plain(await matrix.os.dynamic.call("notes.list", { limit: 1 }))).toEqual(["a"]);
+    await matrix.os.dynamic.subscribe("notes.changes", {}, {});
+    expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["notes.list", { limit: 1 }]]);
+    expect(vi.mocked(transport.open).mock.calls[0]![0]).toBe("notes.changes");
+    for (const name of ["kernel.submit", "os.describe"]) {
+      expect(await failure(() => matrix.os.dynamic.call(name, {}))).toEqual(fails("invalid_request"));
+    }
+  });
+
+  it("keeps every operation the gateway names at the description limit", async () => {
+    const operations = Array.from({ length: 256 }, (_, index) => ({ name: `notes.op${index}`, state: "available" }));
+    const { matrix } = await setup({ describe: async () => ({ version: 1, operations }) as never });
+    expect(plain((await matrix.os.describe()).operations)).toEqual(operations);
   });
 
   it("turns a refused stream into a coded error", async () => {

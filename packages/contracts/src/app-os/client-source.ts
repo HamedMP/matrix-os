@@ -90,8 +90,8 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       return null;
     }).then(function(reply) {
       var entries = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
-      var names = Object.keys(kinds);
-      entries.forEach(function(entry) {
+      var names = [];
+      entries.concat(Object.keys(kinds).map(function(name) { return { name: name }; })).forEach(function(entry) {
         if (isRecord(entry) && isAppName(entry.name) && names.indexOf(entry.name) < 0) names.push(entry.name);
       });
       return {
@@ -136,15 +136,21 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
     return attempt(function() {
       requireName(name);
       var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_SEND_BYTES});
-      return attempt(function() {
-        return transport.open(name, payload, {
+      var opening;
+      try {
+        // Not wrapped again: \`opened\` must be set in the first turn after the transport opens,
+        // also when its promise belongs to another realm.
+        opening = transport.open(name, payload, {
           onEvent: function(event) { if (!closed) notify("onEvent", event); },
           onClose: function(reason) { finish(reason); }
         });
-      }).then(null, function(error) { throw errorFrom(error); });
+      } catch (error) { throw errorFrom(error); }
+      return opening.then(function(stream) {
+        if (closed) throw errorFrom({ code: endedWhileOpening });
+        opened = true;
+        return stream;
+      }, function(error) { throw errorFrom(error); });
     }).then(function(stream) {
-      if (closed) throw errorFrom({ code: endedWhileOpening });
-      opened = true;
       function closeStream() {
         var failed = function(error) { warn("close failed", error); };
         try {
@@ -172,7 +178,9 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
       : function(input, handlers) { return subscribe(name, input, handlers); };
   }
 
-  var api = { os: Object.freeze({ describe: describe, call: call, subscribe: subscribe }) };
+  var api = { os: Object.freeze({
+    describe: describe, call: call, subscribe: subscribe, dynamic: Object.freeze({ call: call, subscribe: subscribe })
+  }) };
   Object.keys(kinds).forEach(function(name) {
     var path = name.split(".");
     if (namespaces.indexOf(path[0]) < 0) return;
