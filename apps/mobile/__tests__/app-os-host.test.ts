@@ -64,7 +64,11 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   const timers: Array<ReturnType<typeof setTimeout>> = [];
   function load() {
     context = createContext({
-      setTimeout: (run: () => void, ms: number) => { const timer = setTimeout(run, ms); timers.push(timer); return timer; }, clearTimeout, console, events: [] as unknown[],
+      // The page client hands a stream over one task later. `settle()` covers that task, also under fake timers.
+      setTimeout: (run: () => void, ms: number) => {
+        if (ms === 0) return setImmediate(run);
+        const timer = setTimeout(run, ms); timers.push(timer); return timer;
+      }, clearTimeout, console, events: [] as unknown[],
       window: {
         top: null, addEventListener: (name: string, listener: () => void) => { listeners[name] = listener; },
         ReactNativeWebView: { postMessage: (data: string) => { posted.push(data); setImmediate(() => void broker.receive(data, runtimeUrl)); } },
