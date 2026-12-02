@@ -47,9 +47,9 @@ Out of scope (stay on Hetzner, unchanged):
 |---|---|---|
 | Substrate selection | New optional request field `substrate: "metal" \| "hetzner"` on `/vps/preview/provision`. API default `hetzner`, so an older workflow keeps today's behavior. The workflow sends `metal` by default and `hetzner` when the PR has the `preview-hetzner` label, the `preview-collaboration` label, or the dispatch input `substrate=hetzner`. | Platform ships first without behavior change; the workflow owns the default and its visible fallback. |
 | Fallback | If metal answers `503` with `code: "metal_capacity"` or `code: "metal_unavailable"` for a preview that does not exist yet, the workflow retries once with `substrate: "hetzner"` and says so in the PR comment. No other error falls back. | Capacity is the only expected refusal; silently moving on other errors would hide bugs. |
-| Stickiness | A preview keeps the substrate it was created on until teardown. A request naming the other substrate for an existing `pr-<N>` returns the existing machine (idempotent, as today) and the response carries its `substrate`. | No live migration. `teardown_preview` + rerun moves it. |
+| Stickiness | A preview keeps the substrate it was created on until teardown. A request naming the other substrate for an existing `pr-<N>` returns the existing machine (idempotent, as today) and the response carries its `substrate`. | No live migration. `teardown_preview` + rerun moves it. A failed Hetzner preview is retried on Hetzner; a failed metal preview is rebuilt on metal (previews hold no owner data, so one that ran may be rebuilt). |
 | VM size | Boot 4 GiB, ceiling 12 GiB (virtio-mem, grows under memory pressure, never shrinks), 60 GiB thin disk. Sent to hostd as tier `paid`. | 4 GiB matches today's `cx23` preview, so a preview behaves like the Hetzner one. The free shape (2 GiB) is tuned for one idle user and would make preview failures look like product bugs while reviewers run builds, agent CLIs and Browser. 12 GiB covers `pnpm` builds. 60 GiB holds golden (~17 GB) + two unpacked releases (~5.1 GB each) + update headroom, which fixes ENG-615 for metal previews. Thin disk costs only used blocks. hostd tier `paid` needs no hostd change or host upgrade (its `free` tier pins 2 GiB / 40 GiB). |
-| Capacity | At most `METAL_PREVIEW_MAX_ACTIVE` (default 8, max 32) active metal previews across the platform, and a host takes a preview only if its headroom after reserving the 12 GiB ceiling stays at or above `METAL_PREVIEW_HEADROOM_RESERVE_MIB` (default 131072 = 128 GiB). Either refusal answers `metal_capacity`. | hostd reserves each VM's ceiling. 8 x 12 GiB = 96 GiB worst case, and the reserve keeps room for free-tier growth, so previews can never crowd out free users. |
+| Capacity | At most `METAL_PREVIEW_MAX_ACTIVE` (default 8, range 0 to 32; 0 turns metal previews off) active metal previews across the platform, and a host takes a preview only if its headroom after reserving the 12 GiB ceiling stays at or above `METAL_PREVIEW_HEADROOM_RESERVE_MIB` (default 131072 = 128 GiB). Either refusal answers `metal_capacity`. | hostd reserves each VM's ceiling. 8 x 12 GiB = 96 GiB worst case, and the reserve keeps room for free-tier growth, so previews can never crowd out free users. |
 | Sleep | Metal previews never idle-sleep. | Reviewers open previews irregularly and expect them ready; the deploy, health and activation paths assume a running VM; at 4 GiB boot and the cap above, sleeping saves little. The sleeper already selects only the `primary` slot of free owners, so this is the existing behavior; this spec pins it with a test. |
 | Exact-version deploy | The VM boots from the golden disk (fast clone, about a minute), registers, and then the workflow deploys the PR bundle through `/vps/deploy` exactly as on Hetzner. Platform reaches the VM through its substrate upstream (host ingress, verified TLS, handle Host) instead of `publicIPv4`. | Same update path and guest updater as Hetzner; only the transport changes. Booting the PR bundle directly would skip the golden fast path and add a full install. |
 | Fleet deploys | Fleet-wide and channel deploys continue to skip every metal row. Only an explicit `handle` + `version` deploy to a `preview`-class metal row is sent. | Preserves the 2691 rule that free VMs install only the bundle they were created with. Today metal rows are skipped by accident ("no IP"); this makes it explicit. |
@@ -125,7 +125,7 @@ Restricting it to metal preview rows keeps customer and free VMs out of reach.
 | `POST /vps/preview/runtime/terminal-run` | Preview workflow | Platform bearer | Active metal `preview` row, exact handle + machineId |
 | `DELETE /vps/:machineId` | Workflow teardown, reaper | Platform bearer | Unchanged; add `bodyLimit` (mutating route, currently missing) |
 | Platform -> hostd create/destroy | Platform | hostd API token over pinned CA (unchanged) | hostd validates shape |
-| Platform -> VM via ingress | Platform | Ingress credential header + handle-derived platform bearer (unchanged) | Ingress routes by handle Host |
+| Platform -> VM via ingress | Platform | Ingress credential header + handle-derived platform bearer (unchanged) | Ingress routes by handle Host; only `preview`-class metal rows are probed or relayed to, so free VMs are never kept awake by fleet polling |
 | Browser -> `/vm/pr-<N>` | Owner and allowlisted collaborators | Clerk session (unchanged) | `canClerkUserAccessMachine` |
 
 ### Input validation
@@ -229,10 +229,18 @@ Automated (TDD, written first; real producer/consumer boundaries per
 9. Workflow: shell tests for substrate choice, fallback-on-capacity only, and the
    metal branch of the host checks.
 
+10. Parity with today's Hetzner previews, pinned by a provisioner test on the
+    rendered user data: a metal preview boots with `MATRIX_PREVIEW_RUNTIME=true`
+    (local test mode on, never treated as a customer computer) and with Claude
+    Code and Codex in `MATRIX_DEVELOPER_TOOLS`; a free VM gets neither change.
+
 Live (validation, see Rollout): a throwaway PR labelled `preview-vps` gets a
 metal VM at `/vm/pr-<N>` running its bundle; a second push updates it; closing
 the PR deletes the VM; the three free users' VMs are untouched (same VM ids and
-uptime before and after).
+uptime before and after). On that VM, confirm everything a Hetzner preview has:
+`MATRIX_PREVIEW_RUNTIME=true` in the gateway environment, the terminal runtime
+(a Zellij workspace opens and `/ws/terminal/tab` attaches from `/vm/pr-<N>`),
+and `claude` and `codex` on the PATH.
 
 ## Rollout
 
@@ -259,6 +267,25 @@ GitHub native stack, shared ticket ENG-629:
    body limit.
 3. `ci(preview)`: workflow substrate selection, fallback, metal host checks,
    docs update in `docs/dev/preview-environments.md`.
+
+Public docs (constitution: documentation-driven development): a separate PR in
+`FinnaAI/matrix-os-site` updates `content/docs/developer/preview-vps.mdx` to say
+that a Preview runs on a Matrix-operated metal VM by default, falls back to a
+Hetzner server when metal is full, and that the `preview-hetzner` label forces
+Hetzner. It ships with layer 3 and is linked from that PR and ENG-629.
+
+## Operational rule: no ad-hoc hostd VMs on production hosts
+
+Platform capacity accounting (the preview cap, the free-tier count, placement
+headroom per host) only knows VMs that have a `user_machines` row. A VM created
+directly through hostd on a production metal host still consumes memory and
+thin-pool space but is invisible to those checks, so it can push placement past
+the free-user reserve. On production hosts (today `metal-ams-1`), every VM must
+be created through the platform. A hand-built VM is either deleted through hostd
+or reconciled before the next metal preview is placed: the operator lists hostd
+VMs, compares them with active metal rows, and destroys or records any extra.
+Experiments use a non-production host. A follow-up may make the maintenance
+worker flag hostd VMs with no platform row.
 
 ## Risks
 
