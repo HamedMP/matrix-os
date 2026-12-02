@@ -13,8 +13,8 @@ import type { MetalHost, MetalHostsRepository } from '../substrates/metal-hosts-
  */
 
 export const FLEET_SAMPLE_INTERVAL_MS = 60_000;
-/** VM rows are written every Nth pass (every 5 minutes at the default interval). */
-export const FLEET_VM_SAMPLE_EVERY = 5;
+/** VM rows are written for each host at most this often. */
+export const FLEET_VM_SAMPLE_INTERVAL_MS = 5 * 60_000;
 export const FLEET_SAMPLE_CONCURRENCY = 4;
 export const FLEET_SAMPLE_PASS_BUDGET_MS = 30_000;
 export const FLEET_HOST_SAMPLE_RETENTION_MS = 14 * 24 * 60 * 60_000;
@@ -57,7 +57,10 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
   const log = deps.log ?? ((event, fields) => console.warn(JSON.stringify({ event, ...fields })));
   const concurrency = Math.max(1, deps.concurrency ?? FLEET_SAMPLE_CONCURRENCY);
   const passBudgetMs = deps.passBudgetMs ?? FLEET_SAMPLE_PASS_BUDGET_MS;
-  let pass = 0;
+  // When each host last got VM rows. Per host, so budget-cut passes that
+  // rotate through the fleet still give every host VM history. Bounded by the
+  // host list: hosts no longer listed are dropped each pass.
+  const lastVmRowsAt = new Map<string, number>();
   // Where the previous pass stopped. Each pass starts there, so unreachable
   // hosts early in name order cannot starve later hosts of every pass budget.
   let cursor = 0;
@@ -136,9 +139,13 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
     async tick(signal?: AbortSignal): Promise<FleetSamplePassResult> {
       const passSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(passBudgetMs)]) : AbortSignal.timeout(passBudgetMs);
       const sampledAt = minuteFloor(now());
-      const withVms = pass % FLEET_VM_SAMPLE_EVERY === 0;
-      pass += 1;
       const listed = await deps.hosts.listSampleable();
+      const listedIds = new Set(listed.map((h) => h.id));
+      for (const id of lastVmRowsAt.keys()) if (!listedIds.has(id)) lastVmRowsAt.delete(id);
+      const vmDue = (hostId: string) => {
+        const last = lastVmRowsAt.get(hostId);
+        return last === undefined || sampledAt.getTime() - last >= FLEET_VM_SAMPLE_INTERVAL_MS;
+      };
       const start = listed.length === 0 ? 0 : cursor % listed.length;
       const hosts = [...listed.slice(start), ...listed.slice(0, start)];
       const result: FleetSamplePassResult = { hosts: hosts.length, sampled: 0, failed: 0, vmRows: 0 };
@@ -150,7 +157,9 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
           cursor = start + next;
           try {
             // Await first: `x += await y` reads x before the await and loses concurrent adds.
+            const withVms = vmDue(host.id);
             const rows = await sampleHost(host, sampledAt, withVms, passSignal);
+            if (withVms) lastVmRowsAt.set(host.id, sampledAt.getTime());
             result.vmRows += rows;
             result.sampled += 1;
           } catch (error: unknown) {
@@ -203,13 +212,12 @@ export interface FleetMetricsWorker {
 }
 
 /**
- * Runs the sampler every interval and the retention sweep every tenth pass,
- * each single-flight across instances. Errors are logged, never thrown, and
- * stop() aborts an in-flight pass.
+ * Runs the sampler every interval, single-flight across instances. Errors are
+ * logged, never thrown, and stop() aborts an in-flight pass. Retention runs
+ * separately (startFleetRetentionWorker) so it does not depend on metal.
  */
 export function startFleetMetricsWorker(input: {
   sampler: Pick<FleetMetricsSampler, 'tick'>;
-  sweep: () => Promise<unknown>;
   singleton: (key: number, run: () => Promise<void>) => Promise<boolean>;
   intervalMs?: number;
   log?: Log;
@@ -219,18 +227,14 @@ export function startFleetMetricsWorker(input: {
   const now = input.now ?? Date.now;
   const log = input.log ?? ((event, fields) => console.warn(JSON.stringify({ event, ...fields })));
   const stopper = new AbortController();
-  let passes = 0;
   let inFlight: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
 
   const runPass = async () => {
     try {
       await input.singleton(FLEET_SAMPLER_LOCK_KEY, async () => { await input.sampler.tick(stopper.signal); });
-      if (passes % 10 === 0) await input.singleton(FLEET_SWEEPER_LOCK_KEY, async () => { await input.sweep(); });
     } catch (error: unknown) {
       log('fleet_metrics_pass_failed', { error: error instanceof Error ? error.name : 'unknown' });
-    } finally {
-      passes += 1;
     }
   };
 
@@ -252,6 +256,39 @@ export function startFleetMetricsWorker(input: {
       stopper.abort();
       if (timer) clearTimeout(timer);
     },
+    drain: () => inFlight,
+  };
+}
+
+export const FLEET_RETENTION_INTERVAL_MS = 10 * 60_000;
+
+/**
+ * Retention for every fleet admin table with a promised lifetime (samples and
+ * the PII access log), on the general worker role, independent of metal.
+ * Single-flight across instances; errors are logged; stop() ends it.
+ */
+export function startFleetRetentionWorker(input: {
+  sweep: () => Promise<unknown>;
+  singleton: (key: number, run: () => Promise<void>) => Promise<boolean>;
+  intervalMs?: number;
+  log?: Log;
+}): FleetMetricsWorker {
+  const log = input.log ?? ((event, fields) => console.warn(JSON.stringify({ event, ...fields })));
+  let stopped = false;
+  let inFlight: Promise<void> = Promise.resolve();
+  const pass = async () => {
+    if (stopped) return;
+    try {
+      await input.singleton(FLEET_SWEEPER_LOCK_KEY, async () => { await input.sweep(); });
+    } catch (error: unknown) {
+      log('fleet_retention_pass_failed', { error: error instanceof Error ? error.name : 'unknown' });
+    }
+  };
+  inFlight = pass();
+  const timer = setInterval(() => { inFlight = inFlight.then(pass); }, input.intervalMs ?? FLEET_RETENTION_INTERVAL_MS);
+  timer.unref?.();
+  return {
+    stop() { stopped = true; clearInterval(timer); },
     drain: () => inFlight,
   };
 }

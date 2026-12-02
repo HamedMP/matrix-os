@@ -1392,7 +1392,7 @@ async function startPlatformServerWithCleanup(
     console.log(`Platform listening on :${port} (${role})`);
   });
   configureEdgeRequestDeadlines(server);
-  if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); }
+  if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); app.startFleetAdminWorkers?.(); }
 
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
