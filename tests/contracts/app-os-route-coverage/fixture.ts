@@ -22,3 +22,7 @@ export async function fixture(files: Record<string, string>): Promise<string> {
   }
   return root;
 }
+
+/** The gateway file that creates and serves the root router. */
+export const SERVER = "packages/gateway/src/server.ts";
+export const serverSource = (source: string): string => `const app = new Hono(); serve({ fetch: app.fetch, port });\n${source}`;

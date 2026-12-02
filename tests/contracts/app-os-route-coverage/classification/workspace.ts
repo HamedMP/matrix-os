@@ -77,7 +77,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "POST /api/os-view-state/import-legacy-desktop",
     "GET PUT PATCH /api/settings/desktop",
     "GET /api/shell/bootstrap",
-    "GET ANY /apps/:p",
+    "ANY /apps/:p",
     "GET /icons/:p",
   ]),
   // Already offered to apps by the existing app bridge

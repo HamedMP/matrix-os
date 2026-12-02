@@ -5,6 +5,7 @@ import { isAppOsOperationName } from "@matrix-os/contracts/app-os";
 import type { RouteClassification } from "./classification.js";
 import { HOLE, evaluate, isComposite, valueOf } from "./evaluate.js";
 import { loadModules, type Modules } from "./modules.js";
+import { socketAddresses } from "./sockets.js";
 
 /**
  * Collects the gateway routes that first-party clients name in source.
@@ -51,20 +52,20 @@ const MATRIX_ORIGIN = new RegExp(`^${ORIGIN}$`);
 /** An address with its computer and runtime slot prefixes, as `shell/src/lib/gateway.ts` builds them, and then the path. */
 const ADDRESS = new RegExp(`^${ORIGIN}?(?:/vm/[^/]+)?(?:/~runtime/[^/]+)?(/(?:api|ws|files|icons|system-icons|modules|apps|health|metrics)(?:[/?#].*)?)$`, "s");
 
-/** The normalized gateway route in one evaluated string, or null. A closing slash marks a prefix, unless the string is requested. */
+/** The normalized gateway route in one evaluated string, or null. A closing slash marks a prefix, unless the string is requested: then it is part of the route. */
 export function gatewayRoute(text: string, requested = false): string | null {
-  let path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
+  const path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
   if (path === undefined) return null;
-  if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return path.lastIndexOf("/") === 0 ? path : null;
+  if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return (requested ? /^\/\w+\/?$/ : /^\/\w+$/).test(path) ? path : null;
   const lab = /^\/apps\/browser-lab\/(api|viewer)\/(.*)$/.exec(path);
   // Browser Lab has gateway endpoints of its own. Any other viewer path is a file of the viewer page.
   if (lab?.[1] === "viewer") return lab[2] === "websockify" ? path : "/apps/browser-lab/viewer/:p";
   const tree = lab ? undefined : /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
   if (tree) return path.length > tree.length + 2 && !path.includes("*") ? `/${tree}/:p` : null;
-  if (requested) path = path.replace(/\/$/, "");
-  if (path === "/api" || path.endsWith("/")) return null;
+  const closing = path.endsWith("/") ? "/" : "";
+  if (/^\/api\/?$/.test(path) || (closing && !requested)) return null;
   const segments: string[] = [];
-  for (const segment of path.slice(1).split("/")) {
+  for (const segment of path.slice(1, path.length - closing.length).split("/")) {
     const literal = segment.split(HOLE)[0]!;
     if (segment.startsWith(HOLE) || segment.startsWith(":")) {
       if (segment.endsWith("*")) return null;
@@ -74,9 +75,9 @@ export function gatewayRoute(text: string, requested = false): string | null {
     if (!/^[A-Za-z0-9._~%-]+$/.test(literal)) return null;
     segments.push(literal);
     // A value glued to a word is a query string.
-    if (literal !== segment) break;
+    if (literal !== segment) return `/${segments.join("/")}`;
   }
-  return `/${segments.join("/")}`;
+  return `/${segments.join("/")}${closing}`;
 }
 
 const COMPARISONS = new Set(["startsWith", "endsWith", "includes"]);
@@ -118,18 +119,24 @@ function importedText(node: ts.ImportDeclaration, modules: Modules): string[] {
   });
 }
 
-function routesIn(source: ts.SourceFile, modules: Modules): Set<string> {
+function routesIn(source: ts.SourceFile, modules: Modules, sockets: Set<string>): Set<string> {
   const routes = new Set<string>();
   const add = (texts: string[], requested = false): void => {
     for (const text of texts) {
       for (const route of [gatewayRoute(text, requested), ...[...text.matchAll(EMBEDDED_PATH)].map((match) => gatewayRoute(match[1]!))]) {
-        if (route) routes.add(route);
+        if (!route) continue;
+        routes.add(route);
+        if (/^wss?:/.test(text)) sockets.add(route);
       }
     }
   };
   const visit = (node: ts.Node, joined: boolean): void => {
     if (ts.isImportDeclaration(node)) add(importedText(node, modules));
     if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node) || joinsOtherHost(node, modules)) return;
+    for (const text of socketAddresses(node, modules)) {
+      const route = gatewayRoute(text, true);
+      if (route) { routes.add(route); sockets.add(route); }
+    }
     const composite = isComposite(node);
     if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, modules), isRequested(node));
     // A name is read where it is declared. Only its use shows that a closing slash is requested.
@@ -141,17 +148,28 @@ function routesIn(source: ts.SourceFile, modules: Modules): Set<string> {
   return routes;
 }
 
-/** Each route with the files that name it, both sorted. */
-export async function collectClientRouteFiles(root: string): Promise<Map<string, string[]>> {
+export interface ClientRoutes {
+  /** Each route with the files that name it, both sorted. */
+  files: Map<string, string[]>;
+  /** The routes that a client opens as a WebSocket, whatever their path looks like. */
+  sockets: Set<string>;
+}
+
+export async function collectClients(root: string): Promise<ClientRoutes> {
   const paths = (await Promise.all([...CLIENT_TREES, CONTRACTS].map((tree) => listSources(root, tree)))).flat().sort();
   const sources = await Promise.all(paths.map((path) => parse(root, path)));
   const modules = await loadModules(root, sources);
   const clients = sources.filter(({ fileName }) => !fileName.startsWith(`${CONTRACTS}/`) || CONTRACT_CLIENT.test(fileName));
   const found = new Map<string, string[]>();
+  const sockets = new Set<string>();
   for (const source of clients) {
-    for (const route of routesIn(source, modules)) found.set(route, [...(found.get(route) ?? []), source.fileName]);
+    for (const route of routesIn(source, modules, sockets)) found.set(route, [...(found.get(route) ?? []), source.fileName]);
   }
-  return new Map([...found].sort(([left], [right]) => (left < right ? -1 : 1)));
+  return { files: new Map([...found].sort(([left], [right]) => (left < right ? -1 : 1))), sockets };
+}
+
+export async function collectClientRouteFiles(root: string): Promise<Map<string, string[]>> {
+  return (await collectClients(root)).files;
 }
 
 export async function collectClientRoutes(root: string): Promise<string[]> {

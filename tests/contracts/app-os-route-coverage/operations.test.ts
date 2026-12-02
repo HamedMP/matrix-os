@@ -1,12 +1,13 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { collectClientRoutes, findCoverageProblems } from "./collect.js";
-import { fixture } from "./fixture.js";
-import { collectGatewayRegistrations, type Registrations } from "./gateway-routes.js";
+import { collectClientRoutes, collectClients, findCoverageProblems } from "./collect.js";
+import { SERVER, fixture, serverSource } from "./fixture.js";
+import { collectGatewayRegistrations, isRegistered, type Registrations } from "./gateway-routes.js";
 import { findNonGatewayProblems, findUnservedRoutes } from "./non-gateway.js";
 import { clientOperations, methodsOf } from "./operations.js";
 
-const gateway = async (source: string): Promise<Registrations> =>
-  collectGatewayRegistrations(await fixture({ "packages/gateway/src/a.ts": `const app = new Hono();\n${source}` }));
+const gateway = async (source: string, files: Record<string, string> = {}): Promise<Registrations> =>
+  collectGatewayRegistrations(await fixture({ [SERVER]: serverSource(source), ...files }));
 const FILE = "shell/src/a.ts";
 
 describe("methods of a client route", () => {
@@ -102,6 +103,7 @@ describe("who serves a route", () => {
       app.get(PATH, async (c, next) => { if (!ok(c)) return c.json({}, 401); return upgradeWebSocket(() => events(c))(c, next); });
       app.get("/ws/named", named); app.get("/ws/created", create(hub));
       function register(options: Options) { options.app.get("/ws/registered", options.upgradeWebSocket(events)); }
+      register({ app, upgradeWebSocket });
       app.get("/ws/plain", handler); app.get("/ws/old", (c) => c.json({}, 426)); app.all("/ws/*", handler);
       app.get("/ws/unused", (c) => c.json(describe({ upgradeWebSocket })));`);
     const served = ["inline", "guarded", "app-os", "named", "created", "registered"].map((name) => `/ws/${name}`);
@@ -124,6 +126,67 @@ describe("who serves a route", () => {
   });
 });
 
+describe("mount chain", () => {
+  it("counts only routers that reach the served root, and reports the ones it cannot follow", async () => {
+    const registrations = await gateway(`
+      import { createLive } from "./routers.js"; import { wiring } from "./wiring.js";
+      app.route("/api/live", createLive()); wiring.register({ app }); registerAll({ ...options, app }); load(name).get("/api/unknown/:id", handler);
+      function registerAll(options: Options) { registerOne({ ...options, extra }); }
+      function registerOne(options: Options) { const { app } = options; app.get("/api/spread", handler); }
+      function registerNever(app: Hono) { app.get("/api/never", handler); }`, {
+      "packages/gateway/src/wiring.ts": `export const wiring = make({ register(input: { app: Hono }) { input.app.get("/api/wired", handler); } });`,
+      "packages/gateway/src/routers.ts": `
+        export function createLive() { const routes = new Hono(); routes.get("/a", handler); return routes; }
+        export function createLost() { const routes = new Hono(); routes.get("/apps/:appId", handler); routes.get("/api/lost", handler); return routes; }
+        const parent = new Hono(); parent.route("/api/orphan", createLive());
+        const other = new Hono(); other.get("/api/other-server", handler); serve({ fetch: other.fetch });`,
+    });
+    const routes = ["/api/live/a", "/api/wired", "/api/spread", "/apps/:p", "/api/lost", "/api/orphan/a", "/api/other-server", "/api/never", "/api/unknown/:p"];
+    expect(routes.filter((route) => isRegistered(route, registrations))).toEqual(["/api/live/a", "/api/wired", "/api/spread"]);
+    expect([...registrations.unresolvedMounts]).toEqual(["/api/unknown/:id"]);
+    expect(findUnservedRoutes(new Map(routes.map((route) => [route, [FILE]])), registrations)).toEqual(
+      ["/apps/:p", "/api/lost", "/api/orphan/a", "/api/other-server", "/api/never"].map((route) => `No gateway handler serves ${route} in ${FILE}`));
+  });
+});
+
+describe("routes opened as a WebSocket", () => {
+  it("requires an upgrade for them, whatever the path looks like", async () => {
+    const root = await fixture({ [FILE]: `new WebSocket(\`\${origin}/api/canvases/\${id}/ws\`); fetch("/api/canvases");` });
+    const { files, sockets } = await collectClients(root);
+    const list = `app.get("/api/canvases", handler);`;
+    const plain = await gateway(`${list} app.get("/api/canvases/:id/ws", handler);`);
+    const upgrade = await gateway(`${list} app.get("/api/canvases/:id/ws", upgradeWebSocket(events));`);
+    expect(findUnservedRoutes(files, plain, sockets)).toEqual([`No gateway WebSocket upgrade serves /api/canvases/:p/ws in ${FILE}`]);
+    expect(findUnservedRoutes(files, upgrade, sockets)).toEqual([]);
+    expect([...clientOperations(files, upgrade, sockets).keys()]).toEqual(["GET /api/canvases", "WS /api/canvases/:p/ws"]);
+  });
+
+  it("recognizes constructors, URL builders, protocol changes and native clients", async () => {
+    const root = await fixture({
+      "shell/src/a.ts": `
+        import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
+        const named = \`\${origin}/api/named\`; new WebSocket(named); void buildAuthenticatedWebSocketUrl("/api/built", query).then(open);
+        new WebSocket("wss://app.matrix-os.com/api/absolute"); fetch("/api/plain"); fetch("/api/auth/ws-token");`,
+      "desktop/src/a.ts": `
+        function open(id: string) {
+          const url = new URL(\`/api/protocol/\${id}\`, origin); url.protocol = url.protocol === "https:" ? "wss:" : "ws:"; create(url.toString());
+          const other = new URL("/api/plain-url", origin); fetch(other);
+        }
+        export function buildFeedWsUrl(base: string) { const url = \`\${base}/api/function\`; return slot ? \`\${url}?slot=\${slot}\` : url; }
+        const base = host.replace(/^http/, "ws"); connect(\`\${base}/api/replaced\`);`,
+      "apps/mobile/lib/a.ts": `
+        class Client {
+          get feedWsUrl() { return this.withQuery(\`\${this.wsBaseUrl}/api/getter\`); }
+          open() { const Native = WebSocket as unknown as Constructor; return new Native(\`\${this.url}/api/native\`, [], headers); }
+        }
+        new NativeWebSocket(new URL("/api/joined", origin).href);`,
+    });
+    const { files, sockets } = await collectClients(root);
+    expect([...sockets].sort()).toEqual(["absolute", "built", "function", "getter", "joined", "named", "native", "protocol/:p", "replaced"].map((name) => `/api/${name}`));
+    expect([...files.keys()].filter((route) => !sockets.has(route))).toEqual(["/api/auth/ws-token", "/api/plain", "/api/plain-url"]);
+  });
+});
+
 describe("closing slash", () => {
   it("keeps a path that is requested and drops one that is compared with", async () => {
     const root = await fixture({ [FILE]: `
@@ -133,8 +196,27 @@ describe("closing slash", () => {
       path.startsWith("/api/no-starts/"); path.startsWith(PREFIX); path.replace("/api/no-replace/", "/"); path.split("/api/no-split/");
       path.slice("/api/no-slice/".length); path === "/api/no-equal/"; path.indexOf("/api/no-index/"); ["/api/no-list/"].some(matches);` });
     expect(await collectClientRoutes(root)).toEqual([
-      "/api/branch", "/api/helper/:p", "/api/in-object", "/api/literal", "/api/named", "/api/other", "/api/template/:p", "/api/url",
+      "/api/branch/", "/api/helper/:p/", "/api/in-object/", "/api/literal/", "/api/named/", "/api/other/", "/api/template/:p/", "/api/url/",
     ]);
+  });
+
+  it("serves exactly the paths that the installed Hono serves", async () => {
+    const registrations = await gateway(`
+      const child = new Hono(); child.get("/", handler); child.get("/slash/", handler); child.get("/plain", handler);
+      app.route("/api/reports", child); app.route("/api/closed/", child); app.get("/api/items/:id", handler); app.get("/api/tree/*", handler);
+      const inner = new Hono(); const outer = new Hono(); inner.get("/", handler); outer.route("/", inner); outer.route("/in", inner); app.route("/api/nested", outer);`);
+    // The same registrations in a real app.
+    const app = new Hono(); const child = new Hono(); const inner = new Hono(); const outer = new Hono();
+    child.get("/", (c) => c.text("")); child.get("/slash/", (c) => c.text("")); child.get("/plain", (c) => c.text(""));
+    app.route("/api/reports", child); app.route("/api/closed/", child);
+    app.get("/api/items/:id", (c) => c.text("")); app.get("/api/tree/*", (c) => c.text(""));
+    inner.get("/", (c) => c.text("")); outer.route("/", inner); outer.route("/in", inner); app.route("/api/nested", outer);
+    const paths = ["reports", "reports/slash", "reports/plain", "closed", "closed/plain", "items", "items/1", "tree", "tree/a", "nested", "nested/in"]
+      .flatMap((path) => [`/api/${path}`, `/api/${path}/`]);
+    const real = await Promise.all(paths.map(async (path) => (await app.request(path)).status === 200));
+    expect(paths.filter((path) => isRegistered(path, registrations))).toEqual(paths.filter((_, index) => real[index]));
+    // Some pairs differ only in the closing slash, in both directions.
+    expect(real.slice(0, 4)).toEqual([true, false, false, true]);
   });
 });
 

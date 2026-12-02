@@ -1,10 +1,10 @@
-import { UNNAMED, UPGRADE, isRegistered, isSocket, servingPatterns, unresolvedMount, type Registrations } from "./gateway-routes.js";
+import { NO_SOCKETS, UNNAMED, UPGRADE, isRegistered, isSocket, servingPatterns, unresolvedMount, type Registrations } from "./gateway-routes.js";
 
 /**
  * Each method of one client route. The value is the route itself, or the shapes
  * of the patterns that serve the method when another method has a more exact one.
  */
-function servedMethods(route: string, registrations: Registrations): Map<string, string[]> {
+function servedMethods(route: string, registrations: Registrations, sockets: ReadonlySet<string>): Map<string, string[]> {
   const patterns = servingPatterns(route, registrations).filter(({ methods }) => methods.size > 0);
   const most = (some: typeof patterns) => some.map(({ exactness }) => exactness).sort().at(-1);
   const served = new Map([...new Set(patterns.flatMap(({ methods }) => [...methods]))].map((method): [string, string[]] => {
@@ -15,10 +15,10 @@ function servedMethods(route: string, registrations: Registrations): Map<string,
   if (unresolvedMount(route, registrations) !== undefined) served.set(UNNAMED, [route]);
   if (served.has("GET")) served.delete("HEAD");
   served.delete(UPGRADE);
-  if (isSocket(route)) {
+  if (isSocket(route, sockets)) {
     served.delete("GET");
     served.delete(UNNAMED);
-    served.set(isRegistered(route, registrations) ? UPGRADE : UNNAMED, [route]);
+    served.set(isRegistered(route, registrations, sockets) ? UPGRADE : UNNAMED, [route]);
   }
   return served.size > 0 ? served : new Map([[UNNAMED, [route]]]);
 }
@@ -32,8 +32,8 @@ function servedMethods(route: string, registrations: Registrations): Map<string,
  * registration. It never stands for a named one. A WebSocket path has `WS`
  * when the gateway registers an upgrade for it.
  */
-export function methodsOf(route: string, registrations: Registrations): string[] {
-  return [...servedMethods(route, registrations).keys()].sort();
+export function methodsOf(route: string, registrations: Registrations, sockets = NO_SOCKETS): string[] {
+  return [...servedMethods(route, registrations, sockets).keys()].sort();
 }
 
 /**
@@ -47,9 +47,9 @@ export function methodsOf(route: string, registrations: Registrations): string[]
  * Methods of the route's most exact pattern always need their own entry, so a
  * word such as `browser-lab` can get a stricter answer than its parameter.
  */
-export function clientOperations(routes: ReadonlyMap<string, string[]>, registrations: Registrations): Map<string, string[]> {
+export function clientOperations(routes: ReadonlyMap<string, string[]>, registrations: Registrations, sockets = NO_SOCKETS): Map<string, string[]> {
   return new Map([...routes].flatMap(([route, files]) => {
-    const served = servedMethods(route, registrations);
+    const served = servedMethods(route, registrations, sockets);
     const inherits = (method: string) => served.get(method)!.every((shape) => shape !== route && routes.has(shape));
     return [...served.keys()].sort().filter((method) => !inherits(method)).map((method): [string, string[]] => [`${method} ${route}`, files]);
   }));

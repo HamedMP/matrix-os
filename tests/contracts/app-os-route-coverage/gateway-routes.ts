@@ -1,3 +1,4 @@
+import { mergePath } from "hono/utils/url";
 import ts from "typescript";
 import { CONTRACTS, listSources, parse } from "./collect.js";
 import { HOLE, evaluate } from "./evaluate.js";
@@ -11,11 +12,13 @@ export interface Registrations {
    * WebSocket upgrade. Empty when nothing there answers: middleware and refusals.
    */
   paths: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Mounts whose router could not be resolved. What they serve is unknown. */
+  /** Mounts and routes whose router could not be resolved. What is served there is unknown. */
   unresolvedMounts: ReadonlySet<string>;
 }
 
 const GATEWAY = "packages/gateway/src";
+/** The file whose `serve({ fetch: app.fetch })` starts the gateway. Other servers in the package are private to it. */
+const SERVER = `${GATEWAY}/server.ts`;
 /** Stands for methods that are not named: `all()`, or a method only known at run time. */
 export const UNNAMED = "ANY";
 /** Stands for a WebSocket upgrade. */
@@ -51,12 +54,18 @@ function registration(call: ts.CallExpression, modules: Modules): Registered | n
 
 interface Mount { path: string; parent: Routers }
 
+/** The router in `serve({ fetch: router.fetch })`. */
+function servedRouter(node: ts.Node): ts.Expression | null {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "serve") return null;
+  const options = node.arguments[0];
+  const fetch = options && ts.isObjectLiteralExpression(options) ? options.properties.find((member) => member.name?.getText() === "fetch") : undefined;
+  return fetch && ts.isPropertyAssignment(fetch) && ts.isPropertyAccessExpression(fetch.initializer) ? fetch.initializer.expression : null;
+}
+
 /**
- * Reads the Hono route calls of the gateway and joins each path with the mounts
- * of the router that registers it. A router that is mounted nowhere, or is not
- * resolved, keeps its paths as written. A relative one then matches no client
- * route, because those start with `/api`, `/ws` or another gateway root. The
- * integrations' own `/apps/:appId` is the exception: it adds GET to `/apps/:p`.
+ * Reads the Hono route calls of the gateway and joins each path, as Hono does,
+ * with the mounts from its own router up to the served one. A router without
+ * such a chain serves nothing. A router that cannot be followed is reported.
  */
 export async function collectGatewayRegistrations(root: string): Promise<Registrations> {
   const files = (await Promise.all([CONTRACTS, GATEWAY].map((tree) => listSources(root, tree)))).flat().sort();
@@ -67,14 +76,17 @@ export async function collectGatewayRegistrations(root: string): Promise<Registr
   const registered: Array<{ path: string; methods: string[]; router: Routers }> = [];
   const mounts = new Map<ts.NewExpression, Mount[]>();
   const unresolved: Mount[] = [];
+  const roots = new Set<ts.NewExpression>();
   const visit = (node: ts.Node): void => {
+    const served = node.getSourceFile().fileName === SERVER ? servedRouter(node) : null;
+    if (served) for (const created of findRouters(served).created) roots.add(created);
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { name: { text: method }, expression: receiver } = node.expression;
       const [target, router] = node.arguments;
       if (method === "route" && target && router) {
         const child = findRouters(router);
         for (const text of evaluate(target, modules).filter((value) => value.startsWith("/"))) {
-          const mount: Mount = { path: text === "/" ? "" : text.replaceAll(HOLE, ":p"), parent: findRouters(receiver) };
+          const mount: Mount = { path: text.replaceAll(HOLE, ":p"), parent: findRouters(receiver) };
           for (const created of child.created) mounts.set(created, [...(mounts.get(created) ?? []), mount]);
           if (!child.resolved) unresolved.push(mount);
         }
@@ -86,47 +98,48 @@ export async function collectGatewayRegistrations(root: string): Promise<Registr
   };
   gateway.forEach(visit);
 
-  const prefixes = (router: Routers, seen: ReadonlySet<ts.Node> = new Set()): string[] => {
-    if (router.created.size === 0) return [""];
-    return [...router.created].filter((created) => !seen.has(created)).flatMap((created) => {
-      const own = mounts.get(created);
-      return own ? own.flatMap(({ path, parent }) => prefixes(parent, new Set([...seen, created])).map((prefix) => prefix + path)) : [""];
-    });
-  };
+  /** The full paths of a path on a router, one for each chain of mounts up to the served router. */
+  const served = (path: string, router: Routers, seen: ReadonlySet<ts.Node> = new Set()): string[] =>
+    [...router.created].filter((created) => !seen.has(created)).flatMap((created) => [
+      ...(roots.has(created) ? [mergePath("/", path)] : []),
+      ...(mounts.get(created) ?? []).flatMap((mount) => served(mergePath(mount.path, path), mount.parent, new Set([...seen, created]))),
+    ]);
   const paths = new Map<string, Set<string>>();
   for (const { path, methods, router } of registered) {
-    for (const prefix of prefixes(router)) paths.set(prefix + path, new Set([...(paths.get(prefix + path) ?? []), ...methods]));
+    for (const full of served(path, router)) paths.set(full, new Set([...(paths.get(full) ?? []), ...methods]));
   }
-  return {
-    paths,
-    unresolvedMounts: new Set(unresolved.flatMap(({ path, parent }) => prefixes(parent).map((prefix) => prefix + path))),
-  };
+  const lost = [...registered.map(({ path, router }): Mount => ({ path, parent: router })), ...[...mounts.values()].flat()].filter(({ parent }) => !parent.resolved);
+  return { paths, unresolvedMounts: new Set([...unresolved.flatMap(({ path, parent }) => served(path, parent)), ...lost.map(({ path }) => path)]) };
 }
 
 /** The tree of a client route that stands for every file under it, such as `/files/:p`. */
 const FILE_TREE = /^\/(?:files|icons|system-icons|modules|apps)(?=\/:p$)/;
 
-/** Whether a registered pattern can serve a route. `:p` in the route can be any segment. */
+/** Whether a registered pattern can serve a route. `:p` in the route can be any segment. A closing slash is an empty segment, which nothing but itself matches. */
 function serves(pattern: string, route: string): boolean {
   const tree = FILE_TREE.exec(route)?.[0];
   if (tree !== undefined) return pattern.startsWith(`${tree}/:`) || pattern.startsWith(`${tree}/*`);
-  const expected = pattern.replace(/\/$/, "").split("/").slice(1);
+  const expected = pattern.split("/").slice(1);
   const actual = route.split("/").slice(1);
   for (const [index, segment] of expected.entries()) {
     // The first two segments name the route, so `/api/:id` is not evidence for `/api/journey`.
     if (index < 2 && index < actual.length && segment !== actual[index]) return false;
     if (segment === "*") return true;
     if (index >= actual.length) return false;
+    if (segment !== actual[index] && (segment === "" || actual[index] === "")) return false;
     if (segment !== actual[index] && !segment.startsWith(":") && actual[index] !== ":p") return false;
   }
   return expected.length === actual.length;
 }
 
-export const isSocket = (route: string): boolean => /^\/ws(?:\/|$)|\/websockify$/.test(route);
+export const NO_SOCKETS: ReadonlySet<string> = new Set();
+
+/** Whether a route needs an upgrade: a client opens it as a WebSocket, or its path is for sockets only. Clients hand `websockify` to the Browser Lab viewer page, which opens it. */
+export const isSocket = (route: string, sockets: ReadonlySet<string>): boolean => sockets.has(route) || /^\/ws(?:\/|$)|\/websockify$/.test(route);
 
 /** Whether the gateway answers a route: with any method, or with an upgrade when it is a socket. Refusals do not count. */
-export function isRegistered(route: string, { paths }: Registrations): boolean {
-  return [...paths].some(([pattern, methods]) => (isSocket(route) ? methods.has(UPGRADE) : methods.size > 0) && serves(pattern, route));
+export function isRegistered(route: string, { paths }: Registrations, sockets = NO_SOCKETS): boolean {
+  return [...paths].some(([pattern, methods]) => (isSocket(route, sockets) ? methods.has(UPGRADE) : methods.size > 0) && serves(pattern, route));
 }
 
 /** Per segment 2 for the same word or a parameter for `:p`, 1 for the other kind, and 0 for a wildcard. Compares as text. */
@@ -139,8 +152,8 @@ function exactnessOf(pattern: string, route: string): string {
   }).join("");
 }
 
-/** A pattern as a client route: `:p` for each parameter, and no closing slash. */
-const shapeOf = (pattern: string): string => pattern.replace(/\/$/, "").split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
+/** A pattern as a client route: `:p` for each parameter. */
+const shapeOf = (pattern: string): string => pattern.split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
 
 export function servingPatterns(route: string, { paths }: Registrations): Array<{ shape: string; methods: ReadonlySet<string>; exactness: string }> {
   return [...paths].filter(([pattern]) => serves(pattern, route))
@@ -152,7 +165,7 @@ export function isNamedByGateway(route: string, { paths }: Registrations): boole
   return [...paths.keys()].some((pattern) => shapeOf(pattern) === route);
 }
 
-/** The unresolved mount that may serve a route, if any. */
+/** The unresolved mount or route that may serve a route, if any. */
 export function unresolvedMount(route: string, { unresolvedMounts }: Registrations): string | undefined {
-  return [...unresolvedMounts].find((mount) => route === mount || route.startsWith(`${mount}/`));
+  return [...unresolvedMounts].find((mount) => mount === "/" || serves(mergePath(mount, "/*"), route));
 }
