@@ -61,12 +61,17 @@ let clock = Date.now();
 const now = () => new Date(clock);
 function tick(ms = 6_000) { clock += ms; }
 
-function buildApp(db: PlatformDB, cloudflare: OwnedCloudflareClient, config: OwnedMachinesConfig | null = CONFIG) {
+function buildApp(
+  db: PlatformDB,
+  cloudflare: OwnedCloudflareClient,
+  config: OwnedMachinesConfig | null = CONFIG,
+  enrollmentOpen?: (distinctId: string) => Promise<boolean>,
+) {
   const app = new Hono();
   const log = () => undefined;
-  app.route('/', createOwnedMachineRoutes({ db, config, cloudflare, log, now }));
+  app.route('/', createOwnedMachineRoutes({ db, config, cloudflare, log, now, enrollmentOpen }));
   app.route('/', createOwnedOwnerRoutes({
-    db, config, platformJwtSecret: 'jwt', publishableKey: null, log, now,
+    db, config, platformJwtSecret: 'jwt', publishableKey: null, log, now, enrollmentOpen,
     resolveHandle: async () => 'alice',
     resolveIdentity: async (opts) => {
       const auth = opts.authHeader ?? '';
@@ -212,6 +217,31 @@ describe('owned machine enrollment and machine routes', () => {
     expect(anon.status).toBe(401);
     const big = await app.request('/api/machines/enroll/start', json({ ...REPORT, hostname: 'h'.repeat(20_000) }));
     expect(big.status).toBe(413);
+  });
+
+  it('stops new enrollments and approvals when the rollout switch closes, but keeps connected machines working', async () => {
+    let open = true;
+    const asked: string[] = [];
+    const cf = fakeCloudflare();
+    const app = buildApp(db, cf.client, CONFIG, async (distinctId) => { asked.push(distinctId); return open; });
+    const { deviceCode } = await enrollAndApprove(app);
+    expect(asked).toEqual(['platform:owned-machines-enrollment', 'user_1']);
+
+    const pending = await (await app.request('/api/machines/enroll/start', json(REPORT))).json() as { userCode: string };
+    open = false;
+    const start = await app.request('/api/machines/enroll/start', json(REPORT));
+    expect(start.status).toBe(503);
+    expect(await start.json()).toEqual({ error: 'Owned computers temporarily unavailable' });
+    const approve = await app.request('/api/auth/owned-enrollments/approve',
+      json({ userCode: pending.userCode, name: 'Late' }, { authorization: 'Bearer owner-token' }));
+    expect(approve.status).toBe(503);
+    expect(await approve.json()).toEqual({ error: 'Owned computers unavailable', code: 'unavailable' });
+
+    // The machine approved while the switch was open still picks up its credentials.
+    await runOwnedTunnelWorkPass({ db, cloudflare: cf.client, hostSuffix: CONFIG.hostSuffix, ingressService: CONFIG.ingressService, now });
+    tick();
+    const poll = await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json() as { status: string };
+    expect(poll.status).toBe('ready');
   });
 
   it('answers 503, not 404, when the feature is misconfigured', async () => {

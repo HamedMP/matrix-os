@@ -1,3 +1,4 @@
+import { OWNED_ENROLLMENT_PLATFORM_SUBJECT, type OwnedEnrollmentSwitch } from './switches.js';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -40,6 +41,8 @@ const MACHINE_BODY_LIMIT = 8 * 1024;
 const MACHINE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface OwnedMachineRoutesDeps {
+  /** Rollout switch for new enrollments (spec 2707); absent means open. */
+  enrollmentOpen?: OwnedEnrollmentSwitch;
   db: PlatformDB;
   config: OwnedMachinesConfig | null;
   cloudflare: OwnedCloudflareClient | null;
@@ -136,6 +139,9 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
     const parsed = OwnedEnrollStartRequestSchema.safeParse(await readOwnedJson(c));
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
     try {
+      if (deps.enrollmentOpen && !(await deps.enrollmentOpen(OWNED_ENROLLMENT_PLATFORM_SUBJECT))) {
+        return c.json({ error: 'Owned computers temporarily unavailable' }, 503);
+      }
       const issuedAt = now();
       const sourceKey = createHash('sha256').update(source).digest('hex');
       for (let attempt = 0; attempt < 3; attempt += 1) {

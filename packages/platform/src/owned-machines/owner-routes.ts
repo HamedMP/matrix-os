@@ -1,3 +1,4 @@
+import type { OwnedEnrollmentSwitch } from './switches.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -36,6 +37,8 @@ const ConnectQuerySchema = z.object({ code: z.string().max(16).regex(/^[A-Za-z -
 
 export interface OwnedOwnerRoutesDeps {
   db: PlatformDB;
+  /** Rollout switch for new approvals (spec 2707); absent means open. */
+  enrollmentOpen?: OwnedEnrollmentSwitch;
   config: OwnedMachinesConfig | null;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
@@ -140,6 +143,9 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     const parsed = OwnedEnrollApproveRequestSchema.safeParse(await readOwnedJson(c));
     if (!parsed.success) return c.json({ error: 'Invalid request', code: 'not_found' }, 400);
     try {
+      if (deps.enrollmentOpen && !(await deps.enrollmentOpen(userId))) {
+        return c.json({ error: 'Owned computers unavailable', code: 'unavailable' }, 503);
+      }
       // The handle lookup may call Clerk; it stays outside the approval transaction.
       const handle = await deps.resolveHandle(userId);
       if (!handle) return c.json({ error: 'Handle unavailable', code: 'handle_unavailable' }, 409);
