@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFICATION_PREFERENCES, NotificationClientFrameSchema, NotificationServerFrameSchema,
   type NotificationClientFrame, type NotificationServerFrame } from "@matrix-os/contracts";
+import { Hono } from "hono";
+import { createNotificationPreferenceRoutes } from "../../packages/gateway/src/notifications/routes";
 import { createDesktopNotificationClient } from "../../desktop/src/main/notification-client";
 import { createDesktopNotificationLinks, registerDesktopNotificationIpc } from "../../desktop/src/main/notification-links";
 
@@ -20,7 +22,7 @@ class FakeSocket extends EventTarget {
   }
   ready() { this.dispatchEvent(new Event("open")); this.receive({ type: "ready" }); }
 }
-function fixture() {
+function fixture(fetchPreferences: typeof fetch = async () => Response.json({ preferences: DEFAULT_NOTIFICATION_PREFERENCES })) {
   vi.useFakeTimers();
   const state = { connection: SESSION, idle: 0, visible: true, focused: false, locked: false };
   const sockets: FakeSocket[] = [];
@@ -31,7 +33,6 @@ function fixture() {
     show: vi.fn(), close: vi.fn(() => handlers.close?.()),
   };
   const openTarget = vi.fn(), setBadge = vi.fn();
-  const fetchPreferences = vi.fn(async () => Response.json(DEFAULT_NOTIFICATION_PREFERENCES));
   const makeNotification = vi.fn(() => notice);
   const makeSocket = vi.fn((_url: string, _token: string) => {
     const socket = new FakeSocket(); sockets.push(socket); return socket;
@@ -50,7 +51,7 @@ afterEach(() => vi.useRealTimers());
 describe("Electron notification client", () => {
   it("uses a runtime-scoped bearer socket, acknowledges OS display, and opens an exact target once", () => {
     const { client, socket, notice, makeSocket, handlers, openTarget } = fixture();
-    expect(makeSocket).toHaveBeenCalledExactlyOnceWith("wss://runtime.example/ws/notifications", "runtime-token");
+    expect(makeSocket).toHaveBeenCalledExactlyOnceWith("wss://runtime.example/ws/notifications?runtime=qa", "runtime-token");
     expect(socket.outbound).toEqual([
       { type: "hello", surface: "electron", appVersion: "1", permission: "granted", deviceId: "desktop_notification_device" },
       { type: "presence", attended: true, idleMs: 0, locked: false, visible: true, focused: false, viewingChatId: null, runActiveInView: false },
@@ -65,6 +66,32 @@ describe("Electron notification client", () => {
     expect(openTarget).toHaveBeenCalledExactlyOnceWith({ type: "chat", chatId: CHAT_ID }, { runtimeSlot: "qa", authGeneration: 3 });
     expect(socket.outbound.at(-1)).toEqual({ type: "clicked", id: NOTICE_ID });
     expect(notice.close).toHaveBeenCalledOnce();
+    client.dispose();
+  });
+
+  it("applies the selected computer’s saved sound and idle cutoff from the production preference response", async () => {
+    const settings = { ...DEFAULT_NOTIFICATION_PREFERENCES,
+      content: { ...DEFAULT_NOTIFICATION_PREFERENCES.content, sound: false },
+      phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, awayAfterSeconds: 60 as const } };
+    const app = new Hono();
+    const route = createNotificationPreferenceRoutes({
+      getPrincipal: () => ({ source: "jwt", userId: "user_test" }),
+      store: { assertOwner: vi.fn(), load: async () => settings, save: async () => settings, updateLegacy: async () => settings },
+    });
+    app.route("/api/notifications", route);
+    const fetchPreferences: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      return app.request(url, init);
+    };
+    const signedRequest = vi.fn(fetchPreferences);
+    const { client, socket, state, makeNotification } = fixture(signedRequest);
+    await vi.advanceTimersByTimeAsync(200);
+    socket.receive(NOTIFICATION);
+    expect(makeNotification).toHaveBeenCalledWith(expect.objectContaining({ id: NOTICE_ID }), false);
+    expect(String(signedRequest.mock.calls[0]?.[0])).toBe("https://runtime.example/api/notifications/preferences?runtime=qa");
+    state.idle = 70;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socket.outbound.at(-1)).toMatchObject({ type: "presence", attended: false, idleMs: 70_000 });
     client.dispose();
   });
 
