@@ -103,6 +103,8 @@ export class ProjectTaskWork {
         projectSlug: slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
       })) : null;
       if (!worktree && body.worktree === "existing") throw new ProjectTaskError("invalid_request");
+      // An imported task can carry a worktree without its branch; PR work needs the branch.
+      if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
       if (!worktree) {
         const branch = row.branch ?? taskBranchName(view.key, view.title);
         const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: slug, ownerScope: caller.ownerScope, branch }));
@@ -191,10 +193,15 @@ export class ProjectTaskWork {
   async attachable(caller: TaskCaller, slug: string): Promise<AttachableSession[]> {
     const context = await this.options.tasks.open(caller, slug);
     const tabs = await this.port(() => this.options.ports.terminals.listForProject(context.project.id));
-    const candidates: AttachableSession[] = tabs.slice(0, ATTACHABLE_MAX * 2)
-      .map((tab) => ({ ref: `term.${tab.workspaceId}.${tab.tabId}`, kind: "terminal" as const, title: tab.name.slice(0, 200) || "Terminal" }));
-    const bound = await this.options.sessions.boundRefs(context.scope, candidates.map((candidate) => candidate.ref));
-    return candidates.filter((candidate) => !bound.has(candidate.ref)).slice(0, ATTACHABLE_MAX);
+    const free: AttachableSession[] = [];
+    // Linked tabs are dropped before the limit, a bounded batch at a time, so free tabs later in the list still show.
+    for (let start = 0; start < tabs.length && free.length < ATTACHABLE_MAX; start += ATTACHABLE_MAX * 2) {
+      const batch = tabs.slice(start, start + ATTACHABLE_MAX * 2)
+        .map((tab) => ({ ref: `term.${tab.workspaceId}.${tab.tabId}`, kind: "terminal" as const, title: tab.name.slice(0, 200) || "Terminal" }));
+      const bound = await this.options.sessions.boundRefs(context.scope, batch.map((candidate) => candidate.ref));
+      free.push(...batch.filter((candidate) => !bound.has(candidate.ref)));
+    }
+    return free.slice(0, ATTACHABLE_MAX);
   }
 
   /**
@@ -206,8 +213,9 @@ export class ProjectTaskWork {
   async git(caller: TaskCaller, slug: string, taskId: string, admitWrite: WriteAdmission = (run) => run()): Promise<{ git: TaskGitSummary; task: ProjectTask }> {
     const context = await this.options.tasks.open(caller, slug);
     const row = await this.options.tasks.requireRow(context, taskId);
-    const cwd = await this.checkout(context, caller, row);
-    const local = cwd ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) })) : null;
+    const checkout = await this.checkout(context, caller, row);
+    const cwd = checkout?.path ?? null;
+    const local = checkout?.own ? await this.port(() => this.options.ports.git.summary({ cwd: checkout.path, defaultBranch: this.defaultBranch(context) })) : null;
     // Without a checkout nothing was looked up, so the stored summary stays; only a lookup can say there is no PR.
     let lookup: PullRequestLookup = cwd ? { status: "ok", pullRequest: null } : { status: "unavailable" };
     // When the answer was observed: a lookup that started before a newer stored answer is stale.
@@ -237,8 +245,10 @@ export class ProjectTaskWork {
 
   async openPullRequest(caller: TaskCaller, slug: string, taskId: string, draft: boolean): Promise<{ git: TaskGitSummary; task: ProjectTask }> {
     const context = await this.options.tasks.open(caller, slug);
-    const row = await this.options.tasks.requireRow(context, taskId);
-    const cwd = row.worktree_id ? await this.checkout(context, caller, row) : null;
+    let row = await this.options.tasks.requireRow(context, taskId);
+    const checkout = row.worktree_id ? await this.checkout(context, caller, row) : null;
+    if (checkout?.worktree && !row.branch) row = await this.recordBranch(context, row, checkout.worktree);
+    const cwd = checkout?.path;
     if (!cwd || !row.branch) throw new ProjectTaskError("invalid_request");
     const view = await this.options.tasks.task(context, row);
     const lookup = await this.options.ports.pullRequests.open({
@@ -250,7 +260,7 @@ export class ProjectTaskWork {
     const observedAt = this.now();
     const key = this.cacheKey(context, taskId, row.branch);
     if (lookup.status === "ok") this.cache.set(key, lookup, observedAt.getTime()); else this.cache.delete(key);
-    const local = await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) }));
+    const local = checkout.own ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) })) : null;
     const { task, stale } = await this.storeLookup(context, row, lookup, observedAt);
     return { git: this.summary(row.branch, local, lookup, task, stale), task };
   }
@@ -289,15 +299,28 @@ export class ProjectTaskWork {
     return { task, stale };
   }
 
-  private async checkout(context: BoardContext, caller: TaskCaller, row: TaskRow): Promise<string | null> {
+  /**
+   * Where to run git for the task. `own` says the checkout is the task's: its worktree, or the project
+   * folder for a task that never had a worktree or branch. Otherwise (worktree removed, branch only) the
+   * project folder still answers PR lookups, but its changes are not the task's.
+   */
+  private async checkout(
+    context: BoardContext, caller: TaskCaller, row: TaskRow,
+  ): Promise<{ path: string; own: boolean; worktree?: TaskWorktree } | null> {
     if (row.worktree_id) {
       const worktree = await this.port(() => this.options.ports.worktrees.get({
         projectSlug: context.slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
       }));
-      if (worktree) return worktree.path;
+      if (worktree) return { path: worktree.path, own: true, worktree };
     }
     const root = await this.port(() => this.options.ports.projectRoot.resolve(context.project, caller.ownerScope));
-    return root?.git ? root.path : null;
+    return root?.git ? { path: root.path, own: !row.worktree_id && !row.branch } : null;
+  }
+
+  /** Save the branch of the task's existing worktree; a branch the board cannot use is left unset. */
+  private async recordBranch(context: BoardContext, row: TaskRow, worktree: TaskWorktree): Promise<TaskRow> {
+    if (!TaskBranchSchema.safeParse(worktree.branch).success) return row;
+    return this.options.sessions.recordWorktree(context.scope, row.id, worktree.id, worktree.branch);
   }
 
   private defaultBranch(context: BoardContext): string {
