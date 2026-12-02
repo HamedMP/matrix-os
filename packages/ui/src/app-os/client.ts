@@ -1,6 +1,6 @@
 import {
   APP_GRANTS_PATH, AppOsCallReplySchema, AppOsError, AppOsGrantListSchema, AppOsGrantRequestSchema,
-  type AppOsGrantList, type AppOsGrantRequest,
+  type AppOsGrantList, type AppOsGrantRequest, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
 
 /** Each surface sends with its own authenticated client, and resolves with the JSON of the reply. A failed request must reject. */
@@ -11,7 +11,7 @@ export interface AppGrantsTransport {
 export interface AppGrantsClient {
   list(): Promise<AppOsGrantList>;
   grant(request: AppOsGrantRequest): Promise<void>;
-  revoke(request: Pick<AppOsGrantRequest, "app" | "scope">): Promise<void>;
+  revoke(request: { app: string; scope: AppOsScope }): Promise<void>;
 }
 
 export function createAppGrantsClient(transport: AppGrantsTransport): AppGrantsClient {
