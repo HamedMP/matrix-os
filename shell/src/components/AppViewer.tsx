@@ -467,7 +467,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         // still retry via the session-expired postMessage handler below.
         console.warn("[app-viewer] session bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
       });
-    void Promise.all([session, appOs.prepareLoad(appName)]).finally(() => {
+    void Promise.all([session, appOs.prepareLoad(slug)]).finally(() => {
       if (!cancelled) setReadySlug(slug);
     });
     return () => {
@@ -486,8 +486,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     let cancelled = false;
     const baseHref = `${GATEWAY_URL}/apps/${slug}/`;
     let documentKey = "";
-    // Every load of the document first notes which installation is there.
-    appOs.beginLoad(appName)
+    // Every load of the document first notes which installation its slug names.
+    appOs.beginLoad(slug)
       .then((key) => {
         documentKey = key;
         return fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) });

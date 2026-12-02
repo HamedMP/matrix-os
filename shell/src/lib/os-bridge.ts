@@ -244,7 +244,10 @@ export function buildBridgeScript(
   var storedValuePrefix = ${JSON.stringify(APP_BRIDGE_STORED_VALUE_PREFIX)};
 
   // Tells the host which loaded document speaks, so a reload counts as a new one.
-  var appOsIdentity = { key: ${JSON.stringify(documentKey)}, id: Date.now().toString(36) + Math.random().toString(36).slice(2) };
+  function newDocumentId() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
+  var appOsIdentity = { key: ${JSON.stringify(documentKey)}, id: newDocumentId() };
+  // The host ended the document at pagehide. The browser may show it again all the same.
+  window.addEventListener("pageshow", function(e) { if (e.persisted) appOsIdentity.id = newDocumentId(); });
 
   var pendingFetches = [];
   window.addEventListener("pagehide", function() { pendingFetches.slice().forEach(function(cancel) { cancel(); }); postFromDocument("os:bridge-dispose", {}); });

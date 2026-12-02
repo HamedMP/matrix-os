@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { MessageChannel } from "node:worker_threads";
 import { createElement, Fragment } from "react";
@@ -7,6 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_ERROR_MESSAGES, appOsFailure, type MatrixAppOs } from "@matrix-os/contracts/app-os";
 import { collaborativeAppBridgeBootstrap } from "../../packages/platform/src/collaboration/app-bridge-bootstrap";
+import { describeInstalledApp } from "../../packages/gateway/src/app-os/trust";
+import { resolveAppBySlug } from "../../packages/gateway/src/app-runtime/app-index";
+import { createHome, installApp, removeHome } from "../gateway/app-os/helpers";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const kernel = vi.hoisted(() => ({ send: vi.fn(), subscribe: () => () => undefined }));
@@ -263,6 +267,31 @@ describe("an app window and its installation", () => {
     await waitFor(() => expect(sent()).toEqual([message("[App: term] new")]));
   });
 
+  // The gateway's own resolvers: one picks the HTML by slug, the other the app that approvals belong to.
+  it("uses the approvals of the app whose HTML it shows, also for a saved window with a nested path", async () => {
+    const home = await createHome();
+    try {
+      await installApp(home, "old-chess", { dir: "games/chess" });
+      await installApp(home, "chess", { dir: "tools/board" });
+      const path = "apps/games/chess/index.html";
+      gateway.apps = [{ name: "Old Chess", slug: "old-chess", path: "/files/apps/games/chess/index.html" }, { name: "Board", slug: "chess", path: "/files/apps/tools/board/index.html" }];
+      render(createElement(Fragment, null, createElement(AppViewer, { path, sessionId: "session-1" }), createElement(AppPermissionPromptHost)));
+      const { app } = await load(path);
+      const call = app.os.call("permissions.request", { scope: "apps.write" });
+      expect(await screen.findByRole("dialog", { name: "Allow Board?" })).toBeTruthy();
+      await allow();
+      await call;
+      await app.os.subscribe("terminal.events", {}, {});
+      await app.files.mkdir("apps/other");
+      const named = [...gateway.requests.flatMap(({ body, path: to }) => /app-os|app-grants|bridge\/files/.test(to) ? [(body as { app: string }).app] : []),
+        gateway.sockets[0]!.url.searchParams.get("app")!];
+      const shown = await resolveAppBySlug(join(home, "apps"), gateway.requests.find(({ path: to }) => to.startsWith("/apps/"))!.path.split("/")[2]!);
+      expect(shown).toMatchObject({ ok: true, entry: { relativePath: "tools/board" } });
+      expect(named.length).toBeGreaterThanOrEqual(6);
+      for (const name of new Set(named)) expect((await describeInstalledApp(home, name))?.app.identity, name).toBe("tools/board");
+    } finally { await removeHome(home); }
+  });
+
   it("gives a file request only the installation of the document that sent it", async () => {
     open();
     const { post, frame } = await load();
@@ -355,6 +384,33 @@ describe("an app window and its installation", () => {
 });
 
 describe("MatrixOS.os in an app window", () => {
+  it("starts nothing for a document that said goodbye, and serves the page it reloads into", async () => {
+    gateway.held.add("agents.run");
+    open();
+    const first = await load();
+    await first.app.terminal.tabs.list();
+    first.unload();
+    const before = gateway.operations().length;
+    first.app.generate("late");
+    expect(await first.app.terminal.tabs.list().catch((error: { code: string }) => error.code)).toBe("unavailable");
+    const second = await load();
+    expect(await second.app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    // The page that reloaded without a goodbye is gone too, and its late message ends nothing of the next one.
+    const third = await load();
+    await third.app.terminal.tabs.list();
+    second.app.generate("late too");
+    await third.app.os.subscribe("terminal.events", {}, {});
+    second.app.generate("late again");
+    // A page that never used the API before its goodbye.
+    const silent = await load();
+    silent.unload();
+    silent.app.generate("late at last");
+    await settle();
+    expect(gateway.operations().slice(before)).toEqual(["terminal.tabs.list", "terminal.tabs.list"]);
+    expect(gateway.sockets.map(({ readyState }) => readyState)).toEqual([1]);
+    expect(sent()).toEqual([]);
+  });
+
   it("works on a plain HTTP origin, where the browser has no randomUUID", async () => {
     vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => webcrypto.getRandomValues(bytes) });
     open();
@@ -394,7 +450,9 @@ describe("MatrixOS.os in an app window", () => {
       const { port1, port2 } = new MessageChannel();
       const answer = new Promise((resolve) => { port1.on("message", (data) => { port1.close(); resolve(data); }); });
       post({ type: "os:app-os", app: "term", documentKey: key, documentId: "d", payload: { kind, operation, input: { context: "x" } } }, [port2], { source: frame.contentWindow! });
-      expect(await answer, `${kind} ${operation}`).toMatchObject({ error: { code: "invalid_request" } });
+      // A stream waits for a stream frame, and would never settle on the reply of a call.
+      const { error } = appOsFailure("invalid_request");
+      expect(await answer, `${kind} ${operation}`).toEqual(kind === "open" ? { type: "error", error } : { ok: false, error });
     }
     expect(gateway.operations()).toEqual([]);
   });
