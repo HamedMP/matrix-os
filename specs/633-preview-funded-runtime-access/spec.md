@@ -59,6 +59,14 @@ Platform activation configures the host through the existing protected host endp
 
 The control plane writes `MATRIX_PREVIEW_RUNTIME=true` into host configuration only when the persisted machine has `provisioning_class=preview` or `private-preview`; customer provisioning omits the marker. The runtime cannot top up a Preview allocation, inherit a configured owner promotion, or use checkout. Shared Preview users keep the existing denial for personal Integrations and Custom MCP accounts; funded Chat and dictation are machine capabilities, not personal-account delegation. Dictation accepts a non-owner only when the Gateway is an explicitly configured shared Preview runtime and Platform has supplied a verified collaborator principal after its live machine-access check. Private Preview remains owner-only at routing and machine access. Customer runtimes and direct non-Platform principals retain the exact owner check.
 
+### Chat history and host-file input boundary
+
+An admitted personal Chat keeps the authenticated collaborator as its owner; it must never impersonate the machine owner. The canonical history reader validates that same owner, Chat, current Run and history boundary independently of host-file access. Merely installing this production history reader must not reject a text-only turn whose actor differs from the host owner.
+
+Current attachment hydration still requires the configured host owner and a valid home. Historical file/image references belonging to a non-host Chat owner are unavailable to that request and must be rejected before any filesystem capture. Keep their canonical history ownership and stale-Run validation; do not turn invalid history into an empty success. Ordinary owner attachments retain the existing no-follow, immutable-byte and size checks. This distinction grants no new provider, native account, integration, routine source or schedule activation permission.
+
+Regression coverage must include the real managed runtime with the same repository-backed history reader used by startup, rather than an omitted callback. Assert an admitted collaborator's text reaches worker dispatch without reading the host owner's SOUL or uploaded bytes; reject foreign current attachments, deny foreign historical byte hydration, and preserve stale/cross-Chat history failures.
+
 ## Transaction, lock, and orphan-state rules
 
 - Allocation creation takes the account-deletion owner lock first, then locks the exact machine and allocation/global/policy rows inside one transaction. A failed creation leaves no policy, balance, grant, or allocation.

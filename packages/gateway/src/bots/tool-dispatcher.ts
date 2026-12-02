@@ -198,6 +198,8 @@ function textResult(text: string): BotToolResult {
 
 export function createBotToolDispatcher(deps: {
   homePath: string;
+  /** New host capabilities must honor the same onward Google-data boundary. */
+  authorizeExternalEgress?(binding: PiRuntimeBinding, signal: AbortSignal): Promise<void>;
   githubDeveloper?: import("./github-developer-tools.js").BotGithubDeveloperTools;
   managedRoutine?: { execute(binding: PiRuntimeBinding, operation: import("@matrix-os/contracts").RoutineCliOperation, toolCallId: string, signal: AbortSignal): Promise<BotToolResult> };
   routines?: Pick<import("./routine-execution.js").BotRoutineExecution,"propose"|"list"|"control">;
@@ -207,6 +209,9 @@ export function createBotToolDispatcher(deps: {
   managedWorkspace?: (binding: import("./runtime-registry.js").ManagedPiRuntimeBinding) => Promise<string>;
   /** Recheck live source after staging, immediately before artifact publication. */
   assertSource?: (binding: PiRuntimeBinding, signal: AbortSignal) => Promise<void>;
+  /** Trusted host admission only. Pilot file generation must refuse before staging,
+   * not only before publication; this gate does not authorize owner uploads. */
+  artifactWrites?: { assertAllowed(binding: PiRuntimeBinding, signal: AbortSignal): Promise<void> };
   interactions?: Pick<BotInteractionService, "createFromTool">;
   memory?: Pick<BotMemoryService, "propose" | "search">;
   integrations?: Pick<BotIntegrationTools, "inventory" | "call">;
@@ -293,6 +298,8 @@ export function createBotToolDispatcher(deps: {
         // Never remove the target on error: publication may have happened before a
         // lost acknowledgement. Its bytes are complete; the broker retains uncertainty.
         await deps.assertSource?.(binding, signal);
+        await deps.artifactWrites?.assertAllowed(binding, signal);
+        if (signal.aborted) throw new BotBrokerActionError("timeout");
         try { await link(temp, target); }
         catch (error: unknown) {
           if (isCode(error, "EEXIST", "ELOOP")) throw new BotBrokerActionError("invalid_arguments");
@@ -303,6 +310,8 @@ export function createBotToolDispatcher(deps: {
       } else {
         // Staging/close may finish after native credentials were removed or replaced.
         await deps.assertSource?.(binding, signal);
+        await deps.artifactWrites?.assertAllowed(binding, signal);
+        if (signal.aborted) throw new BotBrokerActionError("timeout");
         await rename(temp, target);
       }
     } catch (error: unknown) {
@@ -339,6 +348,8 @@ export function createBotToolDispatcher(deps: {
   return {
     effectClass: (request) => request.capability === "github.developer" ? request.args.action === "status" ? "read" : ["push", "pull_request"].includes(request.args.action) ? "send" : "write" : request.capability === "routine.cli" ? (["list", "show", "request"].includes(request.args.operation) ? "read" : "write") : request.capability === "routine.control" && request.args.operation === "list" ? "read" : request.capability === "jev.inbox" && ["discover", "select", "batch_status"].includes(request.args.operation) ? "read" : request.capability === "integration.call" && getAction(request.args.service, request.args.action)?.risk === "read" ? "read" : EFFECTS[request.capability],
     async prepare(binding, request, signal) {
+      if (request.capability === "github.developer" || request.capability === "routine.cli")
+        await deps.authorizeExternalEgress?.(binding, signal);
       if (request.capability === "routine.cli") {
         if (!isManagedPiBinding(binding) || !deps.managedRoutine) throw new BotBrokerActionError("not_granted");
         return;
@@ -360,6 +371,8 @@ export function createBotToolDispatcher(deps: {
       }
     },
     async dispatch(binding, request, signal) {
+      if (request.capability === "github.developer" || request.capability === "routine.cli")
+        await deps.authorizeExternalEgress?.(binding, signal);
       if (request.capability === "routine.cli") {
         if (!isManagedPiBinding(binding) || !deps.managedRoutine) throw new BotBrokerActionError("not_granted");
         return { result: await deps.managedRoutine.execute(binding, request.args, request.toolCallId, signal) };
@@ -387,6 +400,8 @@ export function createBotToolDispatcher(deps: {
         return { result: await deps.nativeTask.execute(binding, request.args.prompt, await workspace(binding), signal) };
       }
       if (request.capability === "artifact.write") {
+        await deps.artifactWrites?.assertAllowed(binding, signal);
+        if (signal.aborted) throw new BotBrokerActionError("timeout");
         // Paths may hold characters the checkpoint reference does not allow; the digest names the file.
         const outcomeRef = `artifact:${createHash("sha256").update(request.args.relPath).digest("hex").slice(0, 32)}`;
         return { result: await write(binding, request, signal), outcomeRef };

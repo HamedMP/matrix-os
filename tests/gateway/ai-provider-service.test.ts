@@ -213,6 +213,30 @@ describe("AiProviderService", () => {
     } finally { service.close(); }
   });
 
+  it("routes a customer's Bedrock-ready Opus through Matrix Pi with the Bedrock protocol", async () => {
+    const model = "claude-opus-5";
+    const service = new AiProviderService({ homePath, fundedCredentialProvider: fundedProvider(), now: () => NOW,
+      fundedReadinessReader: { read: async () => ({
+        readiness: { state: "ready", checkedAt: NOW.toISOString(),
+          staleAfter: new Date(NOW.getTime() + 30_000).toISOString(), action: "none", safeReason: null },
+        allowedModelIds: [model], effectiveBedrockModelIds: [`anthropic/${model}`],
+      }) },
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW.getTime());
+    try {
+      const snapshot = AiProviderSnapshotV3Schema.parse(await service.getSnapshot());
+      expect(snapshot.upstreamPreference).toBeUndefined();
+      await expect(resolveManagedPiSelection({ instanceId: "matrix_pi_default", model }, "owner_customer", {
+        providers: service,
+      })).resolves.toMatchObject({ accessSourceId: "matrix_included", route: {
+        api: "openai-completions", modelId: model, input: ["text"],
+      } });
+      expect(snapshot.models.find(entry => entry.id === model)?.dataPolicies).toContainEqual({
+        accessSourceId: "matrix_included", route: "matrix_relay", disclosureKey: "matrix-aws-bedrock",
+      });
+    } finally { service.close(); clock.mockRestore(); }
+  });
+
   it("fresh managed admission rejects a policy revoked after a ready selection", async () => {
     let allowedModelIds = ["claude-sonnet-5"];
     const read = vi.fn(async () => ({

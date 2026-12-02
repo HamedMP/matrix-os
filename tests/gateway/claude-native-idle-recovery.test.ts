@@ -37,13 +37,19 @@ function fixture(child = new IdleChild(), settings = {}) {
 }
 
 describe("private native Claude idle recovery", () => {
-  it("marks a protected phase checkpoint and only resumes it on the same live protected child", async () => {
+  it.each(["current", "eng-567", "original"] as const)("marks a %s protected phase checkpoint and resumes only its exact child", async version => {
     const f = fixture();
     const spawnFn = vi.fn(() => new NativeChild());
     const adapter = createClaudeChatProviderAdapter({
       homePath: "/owner", nativeSessions: f.pool, spawnFn,
       resolveNativeProtocol: async () => ({ command: "/qualified/claude", qualified: true }),
-      resolveSessionSource: async () => ({ fingerprint: "source_a", schedulingAllowed: true }),
+      resolveSessionSource: async () => ({
+        fingerprint: version === "current" ? "source_a" : "source_current", schedulingAllowed: true,
+        legacy: [
+          { fingerprint: version === "eng-567" ? "source_a" : "source_eng567", args: [] },
+          { fingerprint: version === "original" ? "source_a" : "source_original", args: [] },
+        ],
+      }),
       resolveCredentialEnv: async () => ({ HOME: "/owner", ANTHROPIC_API_KEY: "key" }),
     });
     const turn = input("run_followup");

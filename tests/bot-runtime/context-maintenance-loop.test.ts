@@ -1,9 +1,11 @@
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
-import type { BotEvent, BotRunCommand } from '@matrix-os/contracts';
+import { MATRIX_PI_BEDROCK_CONTEXT_WINDOW, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
+  MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS, type BotEvent, type BotRunCommand } from '@matrix-os/contracts';
 import { expect, it } from 'vitest';
 import { runBotTurn } from '../../packages/bot-runtime/src/loop.js';
 import type { BotBrokerClient } from '../../packages/bot-runtime/src/broker-client.js';
+import { buildBotSystemPrompt } from '../../packages/gateway/src/bots/system-prompt.js';
 
 const command = (window = 16_384): BotRunCommand => ({
   version: 1, kind: 'bot.run', runId: 'run_context_1', systemPrompt: 'You are the synthetic context QA assistant.',
@@ -25,6 +27,27 @@ function broker(messages: Record<string, unknown>[] = []) {
   };
   return { client, events, saves };
 }
+
+it('starts a GPT-OSS turn with a near-budget owner prompt and confirmed memory', async () => {
+  const input = command(MATRIX_PI_BEDROCK_CONTEXT_WINDOW);
+  input.route = { ...input.route, api: 'openai-completions', input: ['text'],
+    modelId: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, maxOutputTokens: MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS };
+  input.systemPrompt = buildBotSystemPrompt({ botName: 'Context', instructions: 'Reply to the owner.',
+    recipe: { integrations: [], output: 'Text', identitySource: 'owner_soul' }, now: new Date(0),
+    ownerSoul: 'Keep replies brief. '.repeat(1000),
+    memory: Array.from({ length: 24 }, (_, index) => `Memory ${index}: ${'Prior preference. '.repeat(25)}`),
+  });
+  expect(Buffer.byteLength(input.systemPrompt)).toBeGreaterThan(26_214);
+  const provider = fauxProvider({ models: [{ id: input.route.modelId, input: input.route.input,
+    contextWindow: input.route.contextWindow, maxTokens: input.route.maxOutputTokens }] });
+  provider.setResponses([fauxAssistantMessage(fauxText('READY'))]);
+  const b = broker();
+  const result = await runBotTurn({ command: input, broker: b.client,
+    route: { provider: provider.provider, model: provider.getModel() },
+    bridgeOrigin: 'http://127.0.0.1:41000', now: () => 0 });
+  expect(result).toMatchObject({ status: 'completed' });
+  expect(b.events.flatMap(event => event.event.type === 'assistant_delta' ? [event.event.text] : []).join('')).toBe('READY');
+});
 
 it('compacts pressure before ordinary inference and makes no summary call after final text', async () => {
   const provider = fauxProvider({ models: [{ id: 'faux-context', contextWindow: 16_384, maxTokens: 1_024 }] });

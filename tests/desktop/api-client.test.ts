@@ -50,6 +50,9 @@ describe("buildGatewayUrl", () => {
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/mcp-servers/abc/discover", "pr-1871")).toBe(
       "https://app.matrix-os.com/vm/pr-1871/api/mcp-servers/abc/discover",
     );
+    expect(buildGatewayUrl("https://app.matrix-os.com", "/api/mcp-servers/catalog?department=engineering", "pr-1871")).toBe(
+      "https://app.matrix-os.com/vm/pr-1871/api/mcp-servers/catalog?department=engineering",
+    );
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/apps", "pr-1871")).toBe(
       "https://app.matrix-os.com/api/apps?runtime=pr-1871",
     );
@@ -128,6 +131,21 @@ describe("createApiClient", () => {
       "https://app.matrix-os.com/api/bridge/query?runtime=computer-a",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("copies the original account/runtime fence before later selection changes", async () => {
+    const scope = { authGeneration: 3, runtimeSlot: "computer-a" };
+    let selectedRuntime = scope.runtimeSlot;
+    const fetchFn = vi.fn(async () => Response.json({ ok: true }));
+    const client = createApiClient({ baseUrl: "https://app.matrix-os.com", getRuntimeSlot: () => selectedRuntime, fetchFn });
+    const original = client.forSession(scope);
+    selectedRuntime = "computer-b";
+    scope.runtimeSlot = selectedRuntime;
+    scope.authGeneration = 4;
+    await original.post("/api/chats/chat_private/side-chat/turns", { text: "Original question" });
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining("runtime=computer-a"), expect.objectContaining({
+      headers: expect.objectContaining({ "X-Matrix-Session": '[3,"computer-a"]' }), redirect: "error",
+    }));
   });
 
   it("fetches and parses JSON with a timeout signal", async () => {
@@ -228,6 +246,27 @@ describe("createApiClient", () => {
       fetchFn,
     });
     await expect(client.get("/api/apps")).rejects.toMatchObject({ category: "timeout" });
+  });
+
+  it.each([
+    [new TypeError("connection interrupted"), undefined, "offline"],
+    [new DOMException("timed out", "TimeoutError"), 256, "timeout"],
+  ] as const)("preserves the transport category when an accepted JSON body fails (%s)", async (error, maxBytes, category) => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start: controller => controller.enqueue(new TextEncoder().encode('{"ok":')),
+      pull: controller => controller.error(error),
+    }));
+    const client = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => "primary",
+      fetchFn: vi.fn(async () => response) });
+
+    await expect(client.get("/api/apps", { maxBytes })).rejects.toMatchObject({ category, httpStatus: undefined });
+  });
+
+  it("keeps a malformed completed JSON response classified as a server error", async () => {
+    const client = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => "primary",
+      fetchFn: vi.fn(async () => new Response('{"ok":')) });
+
+    await expect(client.get("/api/apps")).rejects.toMatchObject({ category: "server", httpStatus: undefined });
   });
 
   it("sends JSON bodies on post/patch and parses responses", async () => {

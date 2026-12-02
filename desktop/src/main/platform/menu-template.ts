@@ -3,7 +3,7 @@ import type { EffectiveShortcuts, ShortcutActionId } from "@matrix-os/contracts/
 import { isCarriedByMatcher } from "../shortcuts/input-matcher";
 import { isShortcutActionAvailable } from "../shortcuts/shortcut-availability";
 import type { ZoomAction } from "./zoom";
-import type { TerminalWindowCommand } from "../../shared/terminal-window";
+import { terminalWindowKeys, type TerminalWindowCommand } from "../../shared/terminal-window";
 import { terminalWindowMenuItems } from "./terminal-menu-items";
 
 type MenuEventSender = (channel: string, payload: unknown) => void;
@@ -58,6 +58,9 @@ function createAppsMenu(item: ShortcutItemFactory): MenuItemConstructorOptions {
   };
 }
 
+export const STOP_BACKGROUND_MAC_CHECKS_MENU_ID = "stop-background-mac-checks";
+export const RECENT_MAC_ACTIVITY_MENU_ID = "recent-mac-activity";
+
 interface AppMenuTemplateOptions {
   appName: string;
   isPackaged: boolean;
@@ -70,6 +73,10 @@ interface AppMenuTemplateOptions {
   reloadWindow?(): void;
   /** Opens or focuses the native Terminal window (macOS and Linux only). */
   openTerminalWindow?(): void;
+  stopBackgroundMacChecks?(): void;
+  openMacActivity?(): void;
+  openMacPairing?(): void;
+  openMacVerification?(): void;
   /** Opens the licence texts of bundled third-party components, when this build ships any. */
   openThirdPartyNotices?(): void;
   /** Each registry action shows its first binding as its accelerator. */
@@ -94,13 +101,25 @@ export function createAppMenuTemplate({
   quitApp,
   reloadWindow,
   openTerminalWindow,
+  stopBackgroundMacChecks,
+  openMacActivity,
+  openMacPairing,
+  openMacVerification,
   openThirdPartyNotices,
   shortcuts,
   runShortcut,
   terminalWindow,
 }: AppMenuTemplateOptions): MenuItemConstructorOptions[] {
   const isMac = platform === "darwin";
-  const item: ShortcutItemFactory = (id, label) => createShortcutItems(shortcuts, () => runShortcut(id), id, label);
+  // While the Terminal window has focus its own commands own their keys: a main-window item that
+  // shares one (Settings on a key moved onto New Terminal) keeps its place without the key.
+  const terminalKeys = terminalWindow ? terminalWindowKeys(shortcuts, isMac) : null;
+  const menuShortcuts: EffectiveShortcuts = terminalKeys
+    ? Object.fromEntries(Object.entries(shortcuts).map(([id, bindings]) => [
+      id, id.startsWith("terminal-window.") ? bindings : bindings.filter((binding) => !terminalKeys.has(binding)),
+    ])) as EffectiveShortcuts
+    : shortcuts;
+  const item: ShortcutItemFactory = (id, label) => createShortcutItems(menuShortcuts, () => runShortcut(id), id, label);
   const mainOnly = (items: MenuItemConstructorOptions[]) => (terminalWindow ? [] : items);
   const viewSubmenu: MenuItemConstructorOptions[] = [
     ...mainOnly([
@@ -148,12 +167,14 @@ export function createAppMenuTemplate({
   };
   // Quit takes the platform's quit key back once no action claims it.
   const quitKey = isMac ? "Cmd+Q" : "Ctrl+Q";
-  const quitKeyFree = !Object.values(shortcuts).some((bindings) => bindings?.includes(quitKey));
+  // Only the actions in the menu being built count: a Terminal window command on Cmd+Q holds it only there.
+  const quitKeyFree = !Object.entries(shortcuts).some(([id, bindings]) =>
+    (terminalWindow !== undefined || !id.startsWith("terminal-window.")) && bindings?.includes(quitKey));
   const quitAccelerator = quitKeyFree ? { accelerator: quitKey } : {};
   const settingsItems = item("nav.settings", "Settings…");
   const closeAppItems = item("app.close", "Close Selected App");
   const newItems: MenuItemConstructorOptions[] = terminalWindow
-    ? terminalWindowMenuItems(terminalWindow.command, terminalWindow.close, isMac)
+    ? terminalWindowMenuItems(shortcuts, terminalWindow.command, terminalWindow.close, isMac)
     : [
     ...item("tabs.new-context", "New"),
     ...item("chat.new-thread", "New Agent Thread"),
@@ -172,6 +193,17 @@ export function createAppMenuTemplate({
             updateItem,
             { type: "separator" },
             ...settingsItems,
+            ...(openMacPairing ? [{ label: "Mac Pairing…", click: openMacPairing }] : []),
+            ...(openMacVerification ? [{ label: "Mac Verification…", click: openMacVerification }] : []),
+            ...(openMacActivity ? [{
+              id: RECENT_MAC_ACTIVITY_MENU_ID, label: "Recent Mac Activity…", enabled: false, click: openMacActivity,
+            }] : []),
+            ...(stopBackgroundMacChecks ? [{
+              id: STOP_BACKGROUND_MAC_CHECKS_MENU_ID,
+              label: "Stop Background Mac Terminal Checks",
+              visible: false,
+              click: stopBackgroundMacChecks,
+            }] : []),
             { type: "separator" },
             { role: "services" },
             { type: "separator" },

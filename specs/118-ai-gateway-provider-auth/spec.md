@@ -151,7 +151,7 @@ availability, labels, guarded transitions, and resulting V3 refreshes.
 **Acceptance Scenarios**:
 
 1. **Given** the same owner runtime, **When** the user opens Agents & providers in any desktop shell, **Then** all shells show the same harnesses, accounts, access sources, models, and readiness states.
-2. **Given** a CLI-backed login is required, **When** the user starts it from Canvas, Web Desktop, or Electron, **Then** a visible Terminal flow opens through that shell's adapter while the same owner-bound connection attempt drives progress.
+2. **Given** a CLI-backed login is required, **When** the user starts it from Canvas, Web Desktop, Electron, or Web Mobile Settings, **Then** the same owner-bound attempt drives progress and provides access to the canonical Terminal session. Codex users can follow the attempt in Settings and open Terminal explicitly while the attempt is active.
 3. **Given** an account is bound to active or resumable Chats, **When** the user removes it, **Then** every shell requires reassignment or explicit confirmation and preserves Chat history.
 4. **Given** a capability cannot be supported on one shell, **When** that shell renders the feature, **Then** it shows a documented explanatory state rather than silently omitting the control.
 
@@ -225,7 +225,7 @@ availability, labels, guarded transitions, and resulting V3 refreshes.
 - **FR-044**: Removing an account referenced by an active or resumable Chat MUST require explicit reassignment or confirmation and MUST NOT silently change the Chat's funding source.
 - **FR-045**: Matrix-funded readiness MUST require explicit current owner/runtime policy and ledger eligibility plus a fresh authenticated, model-specific relay receipt for the exact allowed model. Process liveness, another model's success, configuration, or a legacy platform key alone MUST fail closed. Paid readiness probes MUST be disabled without an explicit fleet-wide operator count budget and must use bounded concurrency, duration, and cache freshness.
 - **FR-046**: Credit and usage UI MUST identify its authority and freshness; Matrix MUST NOT show an exact remaining balance before the Matrix ledger exists, infer a provider dollar balance from local usage, or convert a subscription allowance into invented currency.
-- **FR-047**: CLI-backed account setup MUST open a visible canonical Terminal surface in every supported desktop shell and MUST expose bounded pending, success, denial, expiry, failure, and retry states through one owner-bound connection attempt.
+- **FR-047**: CLI-backed account setup MUST make the canonical Terminal surface accessible in every supported desktop shell and MUST expose bounded pending, success, denial, expiry, failure, and retry states through one owner-bound connection attempt.
 - **FR-048**: Pi and OpenCode provider/model choices MUST be discovered from their installed authenticated runtimes with bounded output, timeouts, safe identifiers, caps, and fail-closed per-harness degradation; Settings and Chat MUST consume the same projected routes.
 - **FR-049**: Route UI MUST present the model provider separately from **Paid through** and MUST show Matrix AI only as an access/funding source, never as a model provider.
 
@@ -646,7 +646,50 @@ Final broad UI and synthetic Electron fixtures exercise the combined delivered s
 
 ## Native Settings admission and Codex key Connect atomicity
 
+- When Settings detects a ChatGPT sign-in for the installed Codex on the selected computer, it offers **Use existing Codex account** through the owner workflow option `openai_existing_codex`. Consent and enablement require an explicit request followed by successful account verification.
+- Starting that option requires an explicit owner action and a fresh private proof of the current native subscription. The canonical completion revalidates the same account and Settings revision before storing the binding. The attempt launches no sign-in process or Terminal and leaves credentials alone. An unavailable proof fails in Settings. A signed-out profile can use the existing sign-in methods.
+- After a reuse start is rejected or its receipt fails or expires, Settings offers the currently qualified device-code and Terminal options for new and saved accounts. A status refresh can report the same local hint and still keeps these choices available. Terminal requires a surface that can open it. Capability withdrawal removes the affected choice. Starting any fallback requires the owner to select that specific method.
+- Codex subscription sign-in started in Settings keeps the workflow visible in Settings and presents a device code and sign-in page when the active receipt supplies them. Continue in Terminal opens the exact active session. A terminal process exit with code zero begins account verification. The workflow reports success only after the verified owner account is bound.
+- A successful Codex device authorization owns its binding completion across the transition from native profile cleanup to the Settings commit. Passive Settings and Chat reads may observe the account during this transition and defer automatic native bookkeeping recovery. Completion still verifies the native account and the revision captured at login start. Cancellation and failures release the explicit completion reservation.
 - Each Codex/Claude terminal-login handoff acquires the same exclusive durable native-profile marker used by native credential writers. Recheck canonical receipts and live sessions after acquiring that marker; a stale idle preflight is insufficient. Keep the marker until the canonical launch is acknowledged and protected by its live session/receipt, or failure is proven to precede a launch request or the acknowledged exact session is stopped/deleted. A failed or lost create RPC, missing session, receipt expiry, and gateway restart alone never prove drain. Exact canonical replay/adoption remains read-only and never launches a second native login.
 - Codex API-key Connect holds one profile lease across prior native-auth capture, staged native CLI completion, replacement, fresh Settings observation, and revision-fenced enablement. A rejected Settings observation/CAS must restore exact prior auth bytes and safe original file mode, or original absence. Secrets must stay in bounded owner-only files/buffers and never enter argv, logs, Settings DTOs or exports.
 - Prior auth capture rejects symlinks, non-regular/multiply-linked files, files above 64 KiB, wrong-owner files, and group/other-accessible modes. Restoration is fenced by parent and installed-file identity; it never overwrites a concurrently changed target. Zero the bounded in-memory copy after capture.
 - A failed restoration retains both the durable marker and the single private 0700 staged recovery directory inside the hard-excluded native `.codex` directory, including its bounded owner-only prior-auth backup. Automatic expiry or cleanup must not discard that backup or unlock the profile. Explicit operator recovery must verify the native writer is drained and inspect/reconcile the exact auth identity before restoring/removing the backup and releasing its matching marker. Successful commit or proven restoration removes ordinary staged files after native-process drain.
+
+## Cloudflare-funded models in a Private Preview
+
+The scoped Preview uses Workers AI Standard for DeepSeek V4.1 Flash, full GLM
+5.3, Qwen 3.8 27B, and Inkling 2 Small. Each route requires a current price review,
+positive route health, an affordable reservation, and provider usage for exact
+settlement.
+
+Third-party Preview model IDs remain recognized for saved references and pricing
+records. Kimi K3.1 Pro, Gemini 3.8 Flash, and Qwen 3.7 Plus are ineligible for
+discovery as available models, readiness probes, funding, and inference. Reject
+them before creating a reservation or sending request content upstream, including
+when a previously issued policy or saved route still lists one of these IDs.
+
+Cloudflare Gateway payload logging and upstream zero data retention (ZDR) are
+separate controls. Cloudflare's Kimi and Qwen model pages do not document ZDR
+support. Its Gemini model page lists support, but the Preview REST path has no
+verified guarantee of enforcing ZDR with Cloudflare-managed credentials. Any
+future third-party route must establish that guarantee for the exact transport,
+model, and credential mode. It must request `cf-aig-zdr: true` and
+`cf-aig-collect-log-payload: false` and reject dispatch when either protection
+cannot be enforced. See [Cloudflare Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/#zero-data-retention-zdr).
+
+The isolated Platform and Relay bind this catalog to the same owner, machine,
+and runtime slot. Platform also checks the machine's Private Preview
+provisioning class. The existing signed runtime token authenticates funding
+summary and credential issuance. The existing Relay control token protects
+readiness. Chat requests use the scoped funded credential, and the reserve and
+settle calls use the isolated Platform ledger. There are no new routes or
+database tables.
+
+Qualification uses the exact PR host bundle and isolated Platform and Relay from
+the same commit. Test real replies and exact debits for the four Workers AI
+models. Test stale third-party selections against Gateway, Platform, and Relay,
+and verify that the rejected requests make no upstream call or debit. DeepSeek
+remains the first-use default, and the last explicit Web model selection carries
+into new chats. Deployment and customer enablement require a separate release
+decision.

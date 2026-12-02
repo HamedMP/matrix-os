@@ -36,6 +36,7 @@ import {
 import {
   CanonicalProviderRunEventSchema,
   parseCanonicalProviderRunInput,
+  providerFailure,
   type CanonicalChatProviderAdapter,
   type CanonicalProviderRunEvent,
   type CanonicalProviderRunInput,
@@ -57,6 +58,10 @@ import {
 } from "./safe-activity-projection.js";
 import { projectClaudeToolPreview, claudeActivity, canonicalClaudeActivityEvent, type ClaudeActivity } from "./claude-tool-preview.js";
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
+import { runClaudeProjectSetupInterview } from "./claude-project-setup-interview.js";
+import { createClaudeGmailRunRoute, GMAIL_CONTINUATION_DENIED, type ClaudeGmailContinuation } from "./claude-gmail-route.js";
+import type { ChatRunRouteRegistry } from "../google-data/runtime/chat-run-routes.js";
+import type { CanonicalChatApprovalDecision } from "@matrix-os/contracts";
 
 export type { ClaudeNativeRecoveryLaunchInput, ClaudeNativeRecoveryLaunchPlan } from "./claude-chat-launch.js";
 
@@ -115,7 +120,17 @@ export function createClaudeChatProviderAdapter(options: {
   matrixMcpCapabilityIssuer?: MatrixMcpCapabilityIssuer;
   previewDriveClient?: Pick<PreviewDrivePlatformClient, "grantAction">;
   customMcpApprovalClient?: CustomMcpApprovalClient;
+  /** Shared native Gmail gate: qualified runs register their attested route here. */
+  gmailChatRoutes?: Pick<ChatRunRouteRegistry, "register">;
+  /** Saved-Gmail continuation checks; required wherever Gmail chat routes are installed. */
+  gmailChatContinuation?: ClaudeGmailContinuation;
 }): ClaudeChatProviderAdapter {
+  async function resolveCredentialLaunch(input: Pick<CanonicalProviderRunInput, "runId" | "selection">): Promise<KernelCredentialLaunch> {
+    if (options.resolveCredentialLaunch) return options.resolveCredentialLaunch({ runId: input.runId, instanceId: input.selection.instanceId });
+    return { env: options.resolveCredentialEnv ? await options.resolveCredentialEnv()
+      : (await buildKernelCredentialLaunch(options.homePath, process.env, undefined, undefined, { requestClass: "interactive" })).env };
+  }
+
   const activeRuns = new Map<string, {
     ownerId: string;
     ownerType: CanonicalProviderRunInput["owner"]["type"];
@@ -123,7 +138,8 @@ export function createClaudeChatProviderAdapter(options: {
     abort: () => void;
     steer: (prompt: string) => Promise<void>;
     submitInput: ReturnType<typeof createClaudeInputController>["submit"];
-    submitApproval?: ReturnType<typeof createClaudeCustomMcpApprovalControl>["submit"];
+    submitApproval?: (id: string, decision: CanonicalChatApprovalDecision,
+      provenance?: { chatId: string; clientRequestId: string; platformApprovalProof?: string; actionDigest?: string }) => Promise<void>;
   }>();
 
   async function* execute(
@@ -148,7 +164,7 @@ export function createClaudeChatProviderAdapter(options: {
       }
     };
     const cwd = input.executionRoot ?? options.homePath;
-    const selectedPermission = claudeChatPermissionMode(input.permissionMode, input.interactionMode);
+    const selectedPermission = claudeChatPermissionMode(input.permissionMode, input.context?.projectSetupDraft ? "review" : input.interactionMode);
     const fullAccess = selectedPermission === "bypassPermissions";
     // Presentation is projected from the exact scope requested at issuance.
     // A presentation selector never authorizes a Gateway request.
@@ -191,16 +207,7 @@ export function createClaudeChatProviderAdapter(options: {
       });
       if (browserRun) configureClaudeSharedBrowser(launch, browserRun);
       finishClaudeChatLaunch(launch, resumeState?.canonicalHistoryRequired ? undefined : resumeState?.sessionId);
-      credentialLaunch = options.resolveCredentialLaunch
-        ? await options.resolveCredentialLaunch({ runId: input.runId, instanceId: input.selection.instanceId })
-        : {
-            env: await (
-              options.resolveCredentialEnv
-              ?? (() => buildKernelCredentialLaunch(options.homePath, process.env, undefined, undefined, {
-                requestClass: "interactive",
-              }).then((value) => value.env))
-            )(),
-          };
+      credentialLaunch = await resolveCredentialLaunch(input);
       if (approvalClient) {
         try {
           const registered = await approvalClient.registerRun(input.runId);
@@ -269,6 +276,9 @@ export function createClaudeChatProviderAdapter(options: {
         emit: humanWait.emit,
         onError: () => processController.abort(),
       }) : undefined;
+    const gmail = createClaudeGmailRunRoute({ routes: options.gmailChatRoutes, homePath: options.homePath, input,
+      eligible: Boolean(capability && !previewDrive && mcpScope === "chat_call"), emit: humanWait.emit, lifetime: processSignal,
+      continuation: options.gmailChatContinuation, onViolation: () => { cancellationRequested = true; processController.abort(); } });
     let approvalRevoked = false;
     let finalRevokePromise: Promise<void> | undefined;
     let clearApprovalPromise: Promise<boolean> | undefined;
@@ -278,6 +288,7 @@ export function createClaudeChatProviderAdapter(options: {
       approvalControl?.close();
       integrationApproval?.close();
       builtinToolApproval?.close();
+      gmail.close();
       if (reason === "steer") {
         if (approvalClient && registeredGeneration && !clearApprovalPromise) {
           clearApprovalPromise = approvalClient.clearRunApprovals(input.runId, registeredGeneration)
@@ -323,6 +334,12 @@ export function createClaudeChatProviderAdapter(options: {
         builtinToolApproval?.onToolPermissionCancel(id);
       },
     });
+    // Saved Gmail data may only reach a route already approved for it; checked before the CLI launches.
+    if (await gmail.admitContinuation(runEnv, resumeState) === "denied") {
+      revokeApproval(); await finalRevokePromise; await closeBrowser();
+      yield providerFailure(GMAIL_CONTINUATION_DENIED);
+      return;
+    }
     const activeRun = {
       ownerId: input.owner.ownerId,
       ownerType: input.owner.type,
@@ -330,6 +347,7 @@ export function createClaudeChatProviderAdapter(options: {
       abort: () => { cancellationRequested = true; revokeApproval(); processController.abort(); },
       submitInput: inputControl.submit,
       submitApproval: async (id: string, decision: Parameters<NonNullable<typeof approvalControl>["submit"]>[1], provenance?: Parameters<NonNullable<typeof approvalControl>["submit"]>[2]) => {
+        if (gmail.has(id)) return gmail.submit(id, decision, provenance);
         if (integrationApproval?.has(id)) return integrationApproval.submit(id, decision, provenance);
         if (builtinToolApproval?.has(id)) return builtinToolApproval.submit(id, decision, provenance);
         if (approvalControl) return approvalControl.submit(id, decision, provenance);
@@ -581,6 +599,8 @@ export function createClaudeChatProviderAdapter(options: {
         usageFailure = classifyClaudeUsageFailure(line) ?? usageFailure;
       }
       if (line.session_id) observeSessionState(line.session_id, line.model);
+      if (line.session_id) gmail.observeSession(line.session_id);
+      if (line.model) gmail.observeModel(line.model);
       const delta = line.type === "stream_event"
         && line.event?.type === "content_block_delta"
         && line.event.delta?.type === "text_delta"
@@ -690,7 +710,9 @@ export function createClaudeChatProviderAdapter(options: {
           spawnFn: transport.spawnFn, timeoutMs: transport.timeoutMs,
         });
         transport.signal.throwIfAborted();
+        if (protocol.qualified) gmail.prepare(runEnv);
         if (!protocol.qualified) {
+          if (gmail.continuing) throw new Error("Native protocol unavailable");
           if (input.nativeScheduled) throw new Error("Native scheduled protocol unavailable");
           await options.nativeSessions!.retireIdle(input);
           if (resumeState?.canonicalHistoryRequired) throw new Error("Native protected session unavailable");
@@ -703,6 +725,7 @@ export function createClaudeChatProviderAdapter(options: {
         });
         return await options.nativeSessions!.runTurn({ ...transport, command: protocol.command, ...remainingLifetime(),
           input, creationPolicy, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint),
           requireProtectedSession: resumeState?.canonicalHistoryRequired,
           onProtectedSession(sessionId) { protectedSessionId = sessionId; observeSessionState(sessionId); },
         });
@@ -921,6 +944,12 @@ export function createClaudeChatProviderAdapter(options: {
   }
   async function* guardedExecute(input: CanonicalProviderRunInput<ClaudeChatState>, resume: boolean) {
     try {
+      if (input.context?.projectSetupDraft?.mode === "interview") {
+        if (resume) throw new Error("Project setup interview cannot resume a native session");
+        yield* runClaudeProjectSetupInterview(input, { homePath: options.homePath, spawnFn: options.spawnFn,
+          resolveCredentials: () => resolveCredentialLaunch(input) });
+        return;
+      }
       const state = resume ? ClaudeChatStateSchema.parse(input.resumeState) : undefined;
       if ((state?.canonicalHistoryRequired || input.nativeScheduled) && !options.nativeSessions) throw new Error("Native session unavailable");
       yield* execute(input, state);
@@ -966,6 +995,7 @@ export function createClaudeChatProviderAdapter(options: {
       await active.submitApproval(input.approvalId, input.decision, {
         chatId: input.chatId, clientRequestId: input.clientRequestId,
         platformApprovalProof: input.platformApprovalProof,
+        ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}),
       });
     },
     async cancel(input) {

@@ -137,7 +137,7 @@ Qualification is source/component/client/owner HTTP + native PostgreSQL, includi
 
 **Scope.** The schedule approval card identifies the executor whose future access the owner is reviewing.
 
-**Signature.** `GET /api/chats/:chatId/routine-origin?timeline=2` adds executor display names to the existing timeline response. The unversioned GET and `timeline=1` keep their existing response fields.
+**Signature.** `GET /api/chats/:chatId/routine-origin?timeline=2` adds executor display names to the existing timeline response. `timeline=3` returns the same fields as timeline 2 and indicates that original-Chat approval changes are available on the canonical Chat event stream. The unversioned GET and `timeline=1` keep their existing response fields.
 
 **Contract.** `pending` and `history` items may contain `executorName`. Gateway reads the name from the authenticated owner's Bot definition using the Bot ID on the verified approval. The field is display metadata. The decision route and authorization checks use the original approval identity and revision.
 
