@@ -84,6 +84,9 @@ interface EmbedRecord {
   loadFailed: boolean;
   loadGeneration: number;
   activationGeneration: number;
+  /** Reads of the app's installation: how many began, and the latest of them that answered. */
+  readsBegun: number;
+  lastRead: { order: number; installation: string | null };
   retainedSnapshotDataUrl: string | null;
   lastUsed: number;
   onState: (state: "loading" | "ready" | "failed") => void;
@@ -191,7 +194,7 @@ export class EmbedManager {
         allowPublicNavigation: options?.allowPublicNavigation,
         sharedAppTarget: options?.sharedAppTarget,
         ownerAppParticipant: options?.ownerAppParticipant,
-        ...(kind === "app" ? { appOs: { binding, onReplaced: (next: AppOsBinding) => { options?.onAppReplaced?.(next); } } } : {}),
+        ...(kind === "app" ? { appOs: { binding, beginRead: () => this.beginRead(id), onReplaced: (next: AppOsBinding) => { options?.onAppReplaced?.(next); } } } : {}),
         // A replaced view may still report its end.
         onState: (state) => {
           if (!record || record.view === created) emitState(state);
@@ -214,6 +217,8 @@ export class EmbedManager {
       loadFailed: false,
       loadGeneration: 0,
       activationGeneration: 0,
+      readsBegun: 0,
+      lastRead: { order: 0, installation: null },
       retainedSnapshotDataUrl: null,
       lastUsed: ++this.tick,
       onState: emitState,
@@ -310,6 +315,7 @@ export class EmbedManager {
 
   suspendAll(): boolean {
     for (const record of this.records.values()) {
+      record.activationGeneration += 1;
       if (!record.live) continue;
       record.view.detach();
       record.live = false;
@@ -333,13 +339,37 @@ export class EmbedManager {
     return true;
   }
 
-  /** `url` takes the place of the one it was opened with, which may have worked only once. */
-  reload(embedId: string, url?: string): boolean {
+  /** Tells later whether the view was hidden, shown or pushed out since. Work that began before must not show it. */
+  watchActivation(embedId: string): () => boolean {
+    const record = this.records.get(embedId);
+    const generation = record?.activationGeneration;
+    return () => record !== undefined && record.activationGeneration !== generation;
+  }
+
+  /** A read of the app's installation starts. The result takes its answer, and is false when a later read answered first. */
+  beginRead(embedId: string): (next: AppOsBinding) => boolean {
+    const record = this.records.get(embedId);
+    const order = record ? ++record.readsBegun : 0;
+    return (next) => {
+      if (!record || order < record.lastRead.order) return false;
+      if (next?.installation) record.lastRead = { order, installation: next.installation };
+      return true;
+    };
+  }
+
+  /** False once a read named another installation. */
+  isInstalled(embedId: string, installation: string | undefined): boolean {
+    const last = this.records.get(embedId)?.lastRead.installation;
+    return !last || !installation || last === installation;
+  }
+
+  /** `url` takes the place of the one it was opened with, which may have worked only once. A hidden view stays hidden without `show`. */
+  reload(embedId: string, url?: string, show = true): boolean {
     const record = this.records.get(embedId);
     if (!record) return false;
     record.url = url ?? record.url;
-    record.lastUsed = ++this.tick;
-    if (!record.live) {
+    if (show) record.lastUsed = ++this.tick;
+    if (!record.live && show) {
       record.view.attach();
       record.live = true;
     }
@@ -464,6 +494,7 @@ export class EmbedManager {
     while (this.liveCount > this.maxLive) {
       const victim = this.leastRecentlyUsed((r) => r.live);
       if (!victim) break;
+      victim.activationGeneration += 1;
       victim.view.detach();
       victim.live = false;
     }

@@ -334,9 +334,9 @@ export class NativeAppBridge {
     this.maxSenders = Math.max(1, Math.min(options.maxSenders ?? DEFAULT_MAX_SENDERS, DEFAULT_MAX_SENDERS));
   }
 
-  /** Which installation is there now. Read it before loading the app's document. */
-  async readAppOsBinding(appIdentity: string): Promise<NativeAppOsLoad["binding"]> {
-    return await this.options.appOs?.readBinding(appIdentity) ?? null;
+  /** Which installation the slug names now. Read it before loading the app's document. */
+  async readAppOsBinding(routeSlug: string): Promise<NativeAppOsLoad["binding"]> {
+    return await this.options.appOs?.readBinding(routeSlug) ?? null;
   }
 
   /**
@@ -344,7 +344,9 @@ export class NativeAppBridge {
    * view's installation, and the view is made again when there is another one.
    */
   private async checkReload(senderId: number, identity: NativeAppRegistration, appOs: NativeAppOsLoad): Promise<void> {
-    const next = await this.readAppOsBinding(identity.appIdentity);
+    const settle = appOs.beginRead?.();
+    const next = await this.readAppOsBinding(identity.routeSlug);
+    if (settle && !settle(next)) return;
     if (!next?.installation || next.installation === identity.binding?.installation || this.senders.get(senderId) !== identity) return;
     appOs.onReplaced(next);
   }
