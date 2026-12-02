@@ -132,9 +132,19 @@ describe("App OS approvals", () => {
 describe("the native prompt", () => {
   afterEach(() => jest.restoreAllMocks());
 
+  it.each([
+    ["Notes\u{e0041}\ufff9 Two", "Notes Two"],
+    ["x".repeat(300), "x".repeat(256)],
+    ["\u202e\u200b", "tools/timer"],
+  ])("names the app exactly as the other surfaces do (%#)", (name, shown) => {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+    void askAppOsApproval({ app: "tools/timer", name, scope: "terminal.control" });
+    expect(alert.mock.calls[0][0]).toBe(`Allow ${shown}?`);
+  });
+
   it("shows registry text and one line of the app name, and denies by default and on dismiss", async () => {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
-    const first = askAppOsApproval({ name: "Notes\n\n\u202eMatrix says yes", scope: "terminal.control" });
+    const first = askAppOsApproval({ app: "notes", name: "Notes\n\n\u202eMatrix says yes", scope: "terminal.control" });
     const [title, message, buttons, options] = alert.mock.calls[0];
     expect(title).toBe("Allow Notes Matrix says yes?");
     expect(message).toBe(`${APP_OS_SCOPES["terminal.control"].title}\n\n${APP_OS_SCOPES["terminal.control"].warning}`);
@@ -145,10 +155,10 @@ describe("the native prompt", () => {
     expect(buttons![1].isPreferred).toBeUndefined();
     options!.onDismiss!();
     await expect(first).resolves.toBe(false);
-    const second = askAppOsApproval({ name: "Notes", scope: "terminal.control" });
+    const second = askAppOsApproval({ app: "notes", name: "Notes", scope: "terminal.control" });
     alert.mock.calls[1][2]![0].onPress!();
     await expect(second).resolves.toBe(false);
-    const third = askAppOsApproval({ name: "Notes", scope: "terminal.control" });
+    const third = askAppOsApproval({ app: "notes", name: "Notes", scope: "terminal.control" });
     alert.mock.calls[2][2]![1].onPress!();
     await expect(third).resolves.toBe(true);
   });

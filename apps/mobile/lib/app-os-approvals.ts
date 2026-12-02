@@ -1,5 +1,5 @@
 import { Alert } from "react-native";
-import { APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SCOPES, appOsScopeSatisfied, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SCOPES, appOsDisplayName, appOsScopeSatisfied, type AppOsScope } from "@matrix-os/contracts/app-os";
 
 export interface AppOsApprovalRequest {
   /** One opening of the app. A denial lasts as long as it does. */
@@ -15,7 +15,7 @@ export interface AppOsApprovalRequest {
   grant(): Promise<void>;
 }
 export type AppOsApprovalOutcome = "granted" | "denied" | "unavailable";
-type Ask = (request: Pick<AppOsApprovalRequest, "name" | "scope">) => Promise<boolean>;
+type Ask = (request: Pick<AppOsApprovalRequest, "app" | "name" | "scope">) => Promise<boolean>;
 
 interface Entry {
   request: AppOsApprovalRequest;
@@ -133,16 +133,10 @@ export function createAppOsApprovals({ ask, timeoutMs = APP_OS_PROMPT_TIMEOUT_MS
 }
 export type AppOsApprovals = ReturnType<typeof createAppOsApprovals>;
 
-/** An installed name is the app author's text: keep it on one short line. */
-export function appPermissionName(name: string): string {
-  const clean = name.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g, " ").trim();
-  return clean.length > 80 ? `${clean.slice(0, 79)}…` : clean || "This app";
-}
-
-export function askAppOsApproval({ name, scope }: Pick<AppOsApprovalRequest, "name" | "scope">): Promise<boolean> {
+export function askAppOsApproval({ app, name, scope }: Parameters<Ask>[0]): Promise<boolean> {
   const { title, warning } = APP_OS_SCOPES[scope];
   return new Promise((resolve) => {
-    Alert.alert(`Allow ${appPermissionName(name)}?`, `${title}\n\n${warning}`, [
+    Alert.alert(`Allow ${appOsDisplayName(name, app)}?`, `${title}\n\n${warning}`, [
       { text: "Don't allow", style: "cancel", isPreferred: true, onPress: () => resolve(false) },
       { text: "Allow", onPress: () => resolve(true) },
     ], { cancelable: true, onDismiss: () => resolve(false) });
