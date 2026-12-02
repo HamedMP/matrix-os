@@ -85,6 +85,23 @@ describe("connecting", () => {
     expect((await h.connect("app=last")).response.status).toBe(429);
   });
 
+  it("keeps the windows of a replaced app out of its successor's allowance, but not out of the overall one", async () => {
+    const h = await appOsHarness();
+    const windows = async (installation: string, count = APP_OS_SOCKETS_PER_APP) => {
+      const statuses: number[] = [];
+      for (let index = 0; index < count; index++) statuses.push((await h.connect("app=one", `&installation=${installation}`)).response.status);
+      return statuses;
+    };
+    const full = Array.from({ length: APP_OS_SOCKETS_PER_APP }, () => 200);
+    expect(await windows(INSTALLATION)).toEqual(full);
+    const installations = Array.from({ length: APP_OS_SOCKETS / APP_OS_SOCKETS_PER_APP - 1 }, (_, index) => String(index).repeat(64));
+    for (const installation of installations) {
+      expect(await windows(installation)).toEqual(full);
+      expect(await windows(installation, 1)).toEqual([429]);
+    }
+    expect(await windows("f".repeat(64), 1)).toEqual([429]);
+  });
+
   it("counts an upgrade before it finishes, and gives its place back when it never does", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
