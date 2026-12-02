@@ -889,7 +889,9 @@ async function startPlatformServerWithCleanup(
       start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
       refresh: async (userId, serverId) => {
         const row = await customDb.getCustomMcpServerForBroker(serverId, userId);
-        if (!row || !await oauthManager.resolveAuthorization(userId, row)) throw new Error('Integration account unavailable');
+        if (!row?.enabled || row.status !== 'ready' || !await oauthManager.resolveAuthorization(userId, row)) {
+          throw new Error('Integration account unavailable');
+        }
       },
     } });
     managedMcpPresetBroker = createManagedPresetRouter({
