@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
+import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
 import { insertUserMachine, type NewUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
+import { registerInternalIntegrationRoutes } from '../../packages/platform/src/internal-integration-route-registration.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { projectComputer } from '../../packages/platform/src/computer-routes.js';
 import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
@@ -154,13 +156,51 @@ describe('owned computer projection and machine bearers', () => {
     try {
       await insertUserMachine(db, owned());
       const token = buildOwnedMachineVerificationToken({ handle: 'alice', machineId: owned().machineId, runtimeSlot: SLOT }, SECRET, 1);
-      expect(await matchRuntimeBearerForHandle(db, 'alice', token, SECRET)).toBe(token);
+      expect(await matchRuntimeBearerForHandle(db, 'alice', token, SECRET)).toEqual({ token, ownedMachineId: owned().machineId });
       expect(await matchRuntimeBearerForHandle(db, 'bob', token, SECRET)).toBeNull();
       await db.executor.updateTable('user_machines').set({ runtime_token_epoch: 2 }).execute();
       expect(await matchRuntimeBearerForHandle(db, 'alice', token, SECRET)).toBeNull();
     } finally {
       await destroyTestPlatformDb(db);
     }
+  });
+});
+
+describe('internal integration machine identity', () => {
+  const A = { machineId: '4f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', runtimeSlot: SLOT };
+  const B = { machineId: '5f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', runtimeSlot: 'owned-1b2c3d4e' };
+  const VPS = { machineId: '6f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', runtimeSlot: 'studio' };
+  let db: PlatformDB;
+  beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  function routes() {
+    const internal = new Hono();
+    internal.get('/whoami', (c) => c.json({ machineId: c.get('internalContainerMachineId' as never) }));
+    const app = new Hono();
+    registerInternalIntegrationRoutes(app, { db, platformSecret: SECRET, internalIntegrationRoutes: internal });
+    return (token: string) => app.request('/internal/containers/alice/integrations/whoami', { headers: { authorization: `Bearer ${token}` } });
+  }
+  const ownedToken = (machine: typeof A) => buildOwnedMachineVerificationToken({ handle: 'alice', ...machine }, SECRET, 1);
+  const hosted = () => owned({ ...VPS, provisioningClass: 'customer', substrate: 'vps', publicIPv4: '203.0.113.9', privateAddress: null });
+
+  it('keeps the identity of the computer whose bearer matched when a handle has several', async () => {
+    await insertUserMachine(db, hosted());
+    await insertUserMachine(db, owned({ ...A, privateAddress: 'aaaaaaaaaaaaaaaa.m.example.net', provisionedAt: '2026-11-02T00:00:00.000Z' }));
+    await insertUserMachine(db, owned({ ...B, privateAddress: 'bbbbbbbbbbbbbbbb.m.example.net', provisionedAt: '2026-11-03T00:00:00.000Z' }));
+    const whoami = routes();
+    expect(await (await whoami(ownedToken(A))).json()).toEqual({ machineId: A.machineId });
+    expect(await (await whoami(ownedToken(B))).json()).toEqual({ machineId: B.machineId });
+    // The handle-wide token belongs to hosted runtimes, never to a newer owned computer.
+    expect(await (await whoami(buildPlatformVerificationToken('alice', SECRET))).json()).toEqual({ machineId: VPS.machineId });
+  });
+
+  it('never falls back to another computer when the matched one is not running', async () => {
+    await insertUserMachine(db, owned({ ...A, status: 'provisioning' }));
+    await insertUserMachine(db, owned({ ...B, privateAddress: 'bbbbbbbbbbbbbbbb.m.example.net' }));
+    const whoami = routes();
+    expect((await whoami(ownedToken(A))).status).toBe(404);
+    expect((await whoami(buildPlatformVerificationToken('alice', SECRET))).status).toBe(404);
   });
 });
 
