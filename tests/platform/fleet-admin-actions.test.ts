@@ -766,3 +766,41 @@ describe('review fixes (Greptile, layer 4, round 7)', () => {
       .toEqual([{ machine_id: 'm-120' }]);
   });
 });
+
+describe('review fixes (Greptile, layer 4, round 8)', () => {
+  async function resizeFixture(leaseRenewMs?: number) {
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-r', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running',
+      substrate: 'vps', server_type: 'cpx22',
+    } as never).execute();
+    let finish!: () => void;
+    const started = vi.fn();
+    const resize = vi.fn(() => { started(); return new Promise<void>((resolve) => { finish = resolve; }); });
+    const svc = service({ lifecycle: { wake: vi.fn(), sleep: vi.fn(), resize, destroy: vi.fn() }, ...(leaseRenewMs ? { leaseRenewMs } : {}) });
+    const prepared = await svc.prepare(actor('operator'), { action: { type: 'vm.resize', machineId: 'mach-r', serverType: 'cpx32' }, reasonCode: 'support_incident', reason: 'More memory' });
+    const running = svc.execute(actor('operator'), prepared.actionId, { idempotencyKey: KEY });
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    return { svc, prepared, running, finish: () => finish() };
+  }
+
+  it('keeps a resize leased while it runs past the base lease, so the reconciler leaves it alone', async () => {
+    const { svc, prepared, running, finish } = await resizeFixture(10);
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(await svc.reconcileOne()).toBe(false);
+    finish();
+    expect(await running).toEqual({ actionId: prepared.actionId, status: 'succeeded', resultCode: 'resize_started' });
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'succeeded']);
+  });
+
+  it('answers with the stored outcome when its final write did not land', async () => {
+    const { svc, prepared, running, finish } = await resizeFixture();
+    // The lease lapsed (for example the process stalled) and the reconciler ended the action.
+    await db.executor.updateTable('fleet_admin_actions').set({ lease_until: new Date(NOW.getTime() - 1) })
+      .where('action_id', '=', prepared.actionId).execute();
+    expect(await svc.reconcileOne()).toBe(true);
+    finish();
+    expect(await running).toEqual({ actionId: prepared.actionId, status: 'failed', resultCode: 'outcome_unknown' });
+    expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'failed']);
+  });
+});

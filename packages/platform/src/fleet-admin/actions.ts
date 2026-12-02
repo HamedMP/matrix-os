@@ -15,11 +15,13 @@ import {
   actorRefundTotalMinor,
   claimForExecution,
   findFleetActionByKey,
+  FLEET_ACTION_LEASE_MS,
   finishAction,
   getFleetAction,
   hashParams,
   insertPreparedAction,
   leaseStaleExecution,
+  renewActionLease,
   markPending,
   type FleetActionRecord,
 } from './action-store.js';
@@ -78,7 +80,10 @@ function storedAction(record: FleetActionRecord): FleetAction {
 export function createFleetActionService(deps: FleetActionDeps & {
   log?: (event: string, fields: Record<string, unknown>) => void;
   prepareLimiter?: FleetRateLimiter;
+  /** How often an execution in flight renews its lease; a third of the lease by default. */
+  leaseRenewMs?: number;
 }) {
+  const leaseRenewMs = deps.leaseRenewMs ?? Math.floor(FLEET_ACTION_LEASE_MS / 3);
   const log = deps.log ?? ((event, fields) => console.warn(JSON.stringify({ event, ...fields })));
   // 20 prepares per 10 minutes per actor.
   const prepareLimiter = deps.prepareLimiter ?? createFleetRateLimiter({ capacity: 20, refillPerMs: 20 / 600_000 });
@@ -202,7 +207,7 @@ export function createFleetActionService(deps: FleetActionDeps & {
     if ('refusal' in claimed) throw new FleetAdminError(claimed.refusal);
 
     try {
-      const outcome = await plan.run(claimed);
+      const outcome = await whileLeased(claimed, () => plan.run(claimed));
       return await settleExternal(claimed, outcome);
     } catch (err: unknown) {
       if (err instanceof FleetAdminError) {
@@ -240,8 +245,42 @@ export function createFleetActionService(deps: FleetActionDeps & {
       return { actionId: record.actionId, status: 'executing', resultCode: fields.resultCode ?? null };
     }
     const status = kind === 'failed' ? 'failed' : 'succeeded';
-    await deps.db.transaction((trx) => finishAction(trx, record, { status, ...fields, now: deps.now() }));
-    return { actionId: record.actionId, status, resultCode: fields.resultCode ?? null };
+    const landed = await deps.db.transaction((trx) => finishAction(trx, record, { status, ...fields, now: deps.now() }));
+    if (landed) return { actionId: record.actionId, status, resultCode: fields.resultCode ?? null };
+    // Another worker ended the action first; answer with what the audit says.
+    log('fleet_action_settle_superseded', { actionId: record.actionId, type: record.type, outcome: status });
+    const stored = await getFleetAction(deps.db, record.actionId);
+    if (!stored || stored.status === 'executing' || stored.status === 'prepared') throw new FleetAdminError('conflict');
+    return toResult(stored);
+  }
+
+  /**
+   * Keeps an execution's lease alive while its external work runs, so a slow
+   * provider operation (a resize waits up to 90 s for each of shutdown, resize
+   * and start) is never taken over by the reconciler mid-flight. Renewal stops
+   * when the work settles or another worker took the lease.
+   */
+  async function whileLeased<T>(record: FleetActionRecord, work: () => Promise<T>): Promise<T> {
+    let stopped = false;
+    const timer = setInterval(() => {
+      if (stopped) return;
+      renewActionLease(deps.db, record, deps.now()).then((held) => {
+        if (!held) {
+          stopped = true;
+          clearInterval(timer);
+          log('fleet_action_lease_lost', { actionId: record.actionId, type: record.type });
+        }
+      }, (err: unknown) => {
+        log('fleet_action_lease_renew_failed', { actionId: record.actionId, error: err instanceof Error ? err.name : 'unknown' });
+      });
+    }, leaseRenewMs);
+    timer.unref?.();
+    try {
+      return await work();
+    } finally {
+      stopped = true;
+      clearInterval(timer);
+    }
   }
 
   /**
@@ -266,7 +305,7 @@ export function createFleetActionService(deps: FleetActionDeps & {
       if (handler.recover && plan.kind === 'external' && now.getTime() - record.createdAt.getTime() < FLEET_RETRY_WINDOW_MS) {
         let outcome: ExternalOutcome;
         try {
-          outcome = await plan.run(record);
+          outcome = await whileLeased(record, () => plan.run(record));
         } catch (err: unknown) {
           // A definite refusal on the retry (for example the charge is already
           // fully refunded) is a final answer: end the action now instead of

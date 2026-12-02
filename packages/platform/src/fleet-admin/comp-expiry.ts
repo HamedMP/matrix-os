@@ -66,6 +66,7 @@ export async function suspendExpiredComps(
         const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
           .where('clerk_user_id', '=', comp.clerk_user_id).where('runtime_slot', '=', machine.runtime_slot)
           .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+        // Queued, not run: the dispatcher rechecks paid access (compExpirySuspensionStillDue) before and during the suspend, see billing-runtime-actions.ts.
         const action = await enqueueBillingRuntimeAction(trx, {
           clerkUserId: comp.clerk_user_id,
           runtimeSlot: machine.runtime_slot,
