@@ -38,4 +38,13 @@ describe("DatePicker", () => {
     expect(screen.getByTestId("value").textContent).toBe("none");
     expect(screen.getByRole("button", { name: "Due date: No date" })).toBeTruthy();
   });
+
+  it("keeps the saved date when the already-selected day is activated again", () => {
+    render(<Harness initial="2026-11-10" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Due date:/ }));
+    const day = screen.getAllByRole("button").find((button) => button.textContent === "10" && button.closest("[role=grid]") && !button.closest("[data-outside]"));
+    fireEvent.click(day!);
+    expect(screen.getByTestId("value").textContent).toBe("2026-11-10");
+    expect(screen.queryByRole("button", { name: "Clear date" })).toBeNull();
+  });
 });
