@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react-native";
-import { ScrollView } from "react-native";
+import { Platform, ScrollView } from "react-native";
 
 import { OPUS, engines, modelNames, models, openSheet, renderPicker, trigger, triggerValue } from "./model-picker-test-utils";
 import {
@@ -20,14 +20,15 @@ import {
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 
-let mockSheet: { isPresented: boolean; onDismiss: () => void } = { isPresented: false, onDismiss: () => {} };
+type SheetState = { isPresented: boolean; onDismiss: () => void; snapPoints?: string[] };
+let mockSheet: SheetState = { isPresented: false, onDismiss: () => {} };
 
 // As the native sheet does while it slides away, this one keeps its content
 // when it is not presented.
 jest.mock("@expo/ui", () => {
   const { View } = jest.requireActual("react-native") as typeof import("react-native");
   return {
-    BottomSheet: (props: { children: ReactNode; isPresented: boolean; onDismiss: () => void }) => {
+    BottomSheet: (props: SheetState & { children: ReactNode }) => {
       mockSheet = props;
       return <View testID="expo-bottom-sheet">{props.children}</View>;
     },
@@ -69,6 +70,21 @@ describe("the model sheet", () => {
     expect(modelNames()).toEqual(["Sonnet 5, Matrix AI", "Opus 5, Matrix AI", "GLM Flash, Matrix AI · Model unavailable"]);
     expect(models().getByRole("button", { name: "Sonnet 5, Matrix AI" }).props.accessibilityState).toMatchObject({ selected: true });
     expect(models().getByRole("button", { name: "Opus 5, Matrix AI" }).props.accessibilityState).toMatchObject({ selected: false });
+  });
+
+  it.each([
+    ["android", ["half", "full"]],
+    ["ios", undefined],
+  ] as const)("uses the %s model sheet's presentation heights", (platform, snapPoints) => {
+    const os = jest.replaceProperty(Platform, "OS", platform);
+    try {
+      renderPicker(catalog(), SONNET);
+      openSheet();
+
+      expect(mockSheet.snapPoints).toEqual(snapPoints);
+    } finally {
+      os.restore();
+    }
   });
 
   it("applies the model that is chosen and closes", () => {
