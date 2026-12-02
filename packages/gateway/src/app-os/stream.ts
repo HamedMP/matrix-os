@@ -23,6 +23,8 @@ export type AppOsRefusalCode = Exclude<AppOsErrorCode, "approval_required">;
 export interface AppOsStreamSink {
   /** False once the stream has closed; a source must then attach nothing. */
   isOpen(): boolean;
+  /** Authorizes again now. True only for a check that nothing has overtaken; a refusal closes the stream. */
+  confirm(): Promise<boolean>;
   opened(): void;
   event(event: { type: string }): void;
   end(reason: AppOsCloseReason, code?: AppOsRefusalCode): void;
@@ -145,22 +147,25 @@ export function openAppOsStream(options: {
     } finally { clearTimeout(timer); }
   }
 
-  /** The newest check decides: one started before a grant change says nothing about it. */
-  async function recheck(): Promise<void> {
+  /**
+   * The newest check decides: one started before a grant change says nothing
+   * about it. True when this one decided, and the app is allowed.
+   */
+  async function recheck(): Promise<boolean> {
     const current = ++checks;
     const startedAt = Date.now();
     clearTimeout(recheckTimer);
     const result = await authorizeInTime();
-    if (closed || current !== checks) return;
+    if (closed || current !== checks) return false;
     if (!result.ok) {
       if (!opened) refuse(result.error);
       else close(result.error.code === "unavailable" || result.error.code === "busy" ? "unavailable" : "denied");
-      return;
+      return false;
     }
     if (identity !== null && identity !== result.app.identity) {
       if (!opened) refuse(appOsFailure("denied").error);
       else close("denied");
-      return;
+      return false;
     }
     const first = identity === null;
     identity = result.app.identity;
@@ -172,12 +177,13 @@ export function openAppOsStream(options: {
       handle?.touch();
       flush();
     }
+    return true;
   }
 
   /** A closed stream keeps its slot until its work settles, so reopening cannot pile work up. */
-  async function check(): Promise<void> {
+  async function check(): Promise<boolean> {
     pendingWork++;
-    try { await recheck(); }
+    try { return await recheck(); }
     finally {
       pendingWork--;
       releaseWhenIdle();
@@ -204,6 +210,10 @@ export function openAppOsStream(options: {
 
   const sink: AppOsStreamSink = {
     isOpen: () => !closed,
+    async confirm() {
+      while (!closed) if (await check()) return !closed;
+      return false;
+    },
     opened() {
       if (closed || opened) return;
       opened = true;

@@ -39,7 +39,7 @@ function tab(ref: { workspaceId: string; tabId: string }, name: string, accessSc
  * a fake peer and a fake terminal runtime. `peer.hold()` stops write completions,
  * which is what a connection that does not drain looks like to the gateway.
  */
-export async function appOsHarness(overrides: Record<string, unknown> = {}) {
+export async function appOsHarness(overrides: Record<string, unknown> = {}, admission: Record<string, unknown> = {}) {
   const homePath = await mkdtemp(join(tmpdir(), "app-os-stream-"));
   cleanup.push(() => rm(homePath, { recursive: true, force: true }));
   const workspaces = [
@@ -99,6 +99,7 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}) {
       chatRepository: null,
       terminalWorkspaceProjectAdmission: {
         withWorkspace: (_owner: string, _workspace: string, _action: string, run: () => Promise<unknown>) => run(),
+        ...admission,
       } as never,
       telemetry: { attachRequest: vi.fn(), inputOverflow: vi.fn(), runtimeError: vi.fn(), close: vi.fn() },
       logBestEffortFailure: vi.fn(),

@@ -86,6 +86,7 @@ async function openTerminalTab(
     fromSeq: input.fromSeq ?? 0,
     binaryInput: true,
     nativeScroll: false,
+    confirmLease: () => sink.confirm(),
   }, {
     send(raw) {
       const frame = raw as ServerFrame;
