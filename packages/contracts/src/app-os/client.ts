@@ -134,7 +134,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
     let reply: unknown;
     try { reply = await transport.describe(); }
     catch (error: unknown) { console.warn("[app-os] describe failed", error instanceof Error ? error.name : "UnknownError"); }
-    const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+    const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations.slice(0, APP_OS_DESCRIBED_OPERATIONS) : [];
     // A newer gateway can serve operations this host was not built with. Their calls pass through it unchanged.
     const names = [...entries.map((entry) => isRecord(entry) ? entry.name : undefined), ...Object.keys(APP_OS_OPERATIONS)];
     return {
@@ -159,7 +159,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
 
   async function subscribe(name: string, input: unknown, handlers?: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }> {
     requireName(name);
-    const payload = jsonCopy(input ?? {}, MAX_APP_OS_SEND_BYTES);
+    const payload = jsonCopy(input === undefined ? {} : input, MAX_APP_OS_SEND_BYTES);
     let closed = false;
     let opened = false;
     let endedWhileOpening = "";
@@ -170,7 +170,7 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       catch (error: unknown) { failed(error); }
     }
     /** Nothing more is sent or delivered at once. The app hears of it after the transport let go. */
-    function finish(reason: string, release?: () => Promise<void> | undefined): void {
+    function finish(reason: string, release?: () => Promise<void> | undefined, later = false): void {
       if (closed) return;
       closed = true;
       // Before the app has its stream, the rejected subscription says it instead.
@@ -178,15 +178,19 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       const tell = () => { notify("onClose", APP_OS_CLOSE_REASONS.find((known) => known === reason) ?? "unavailable"); };
       const released = release?.();
       if (released) void released.then(tell);
+      else if (later) setTimeout(tell, 0);
       else tell();
     }
     let stream: { send(frame: unknown): void; close(): void };
     try {
       stream = await transport.open(name, payload, {
         onEvent: (event) => { if (!closed) notify("onEvent", event); },
-        onClose: (reason) => { finish(reason); },
+        // Told in a later task, so the app always has its stream first.
+        onClose: (reason) => { finish(reason, undefined, true); },
       });
     } catch (error: unknown) { throw errorFrom(error); }
+    // One task later, not a number of promise turns: those differ between clients and realms.
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
     if (closed) throw errorFrom({ code: endedWhileOpening });
     opened = true;
     /** A promise only for an asynchronous close. It never rejects. */
