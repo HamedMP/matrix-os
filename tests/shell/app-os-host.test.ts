@@ -7,7 +7,8 @@ import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/sr
 import { createAppGrantsClient } from "../../packages/ui/src/app-os/client";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
-import { createAppOsHost, readAppOsBinding } from "../../shell/src/lib/app-os-host";
+import { createAppOsHost, readAppOsBinding } from "../../packages/ui/src/app-os/host";
+import { shellAppOsTransport } from "../../shell/src/lib/app-os-approvals";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const GATEWAY = "https://app.matrix-os.test/vm/dev";
@@ -48,7 +49,7 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
     }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, binding, approvals, getWsToken });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, binding, approvals, ...shellAppOsTransport("term", GATEWAY, getWsToken) });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -223,12 +224,12 @@ describe("installation", () => {
   });
 
   it("is read without naming one, and is nothing when the gateway cannot say", async () => {
-    expect((await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }))?.installation).toBe(gateway.installation);
+    expect((await readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post }))?.installation).toBe(gateway.installation);
     expect(gateway.requests.map(({ body }) => body)).toEqual([{ app: "term", operation: "os.describe", input: {} }]);
     for (const reply of [() => new Response(null, { status: 404 }), () => Response.json({ ok: true }), () => Response.json({ ok: true, result: { installation: "a".repeat(64) } }),
       () => Promise.reject(new TypeError("offline"))]) {
       gateway.onDescribe = reply;
-      expect(await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY })).toBeNull();
+      expect(await readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post })).toBeNull();
     }
   });
 
@@ -236,7 +237,7 @@ describe("installation", () => {
     vi.useFakeTimers();
     gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 6_000); });
     let binding: unknown = "waiting";
-    void readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }).then((value) => { binding = value; });
+    void readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post }).then((value) => { binding = value; });
     await vi.advanceTimersByTimeAsync(4_999);
     expect(binding).toBe("waiting");
     await vi.advanceTimersByTimeAsync(1);
