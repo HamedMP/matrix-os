@@ -59,3 +59,32 @@ export function buildPlatformSpeechRuntimeVerificationToken(
     .update(runtimeTokenPayload("matrix-platform-speech-runtime", identity, epoch))
     .digest("hex");
 }
+
+/**
+ * Spec 2730: a factory computer's platform bearer. It replaces the handle-wide
+ * token on factory computers and is accepted only by the factory relay, the
+ * GitHub token route and that machine's own lifecycle routes.
+ */
+export function buildPlatformFactoryRuntimeToken(
+  identity: RuntimeIdentity,
+  platformSecret: string,
+  epoch = 1,
+): string {
+  return createHmac("sha256", platformSecret)
+    .update(runtimeTokenPayload("matrix-factory-runtime", identity, epoch))
+    .digest("hex");
+}
+
+/**
+ * Spec 2730: the key the platform relay signs delivery envelopes with for this
+ * machine. It never leaves the platform except in that machine's host env.
+ */
+export function buildPlatformFactoryRelaySecret(
+  identity: RuntimeIdentity,
+  platformSecret: string,
+  epoch = 1,
+): string {
+  return createHmac("sha256", platformSecret)
+    .update(runtimeTokenPayload("matrix-factory-relay", identity, epoch))
+    .digest("hex");
+}

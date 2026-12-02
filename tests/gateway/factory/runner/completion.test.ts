@@ -1,0 +1,101 @@
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TerminalRef } from "@matrix-os/contracts";
+import {
+  IDLE_NUDGE_AFTER_MS, NUDGE_TEXT, readStageResult, startStageMonitor,
+} from "../../../../packages/gateway/src/factory/runner/completion.js";
+import type { FactoryTabStatus } from "../../../../packages/gateway/src/factory/runner/terminal-port.js";
+const REF: TerminalRef = { workspaceId: "w_main", tabId: "t_1" };
+function fakeTab(script: (t: number) => { status: FactoryTabStatus; screen: string }) {
+  let t = 0;
+  const sent: string[] = [];
+  let interrupts = 0;
+  return {
+    clock: { now: () => t, sleep: async (ms: number) => { t += ms; } },
+    terminal: {
+      async status() { return script(t).status; },
+      async screen() { return script(t).screen; },
+      async send(_ref: TerminalRef, text: string) { sent.push(text); },
+      async interrupt() { interrupts += 1; },
+    },
+    sent,
+    interrupts: () => interrupts,
+    time: () => t,
+  };
+}
+const base = { ref: REF, maxTurns: 2, stallMinutes: 15, maxStageMinutes: 120, pollMs: 1_000 };
+describe("stage monitor", () => {
+  it("completes only when done is called", async () => {
+    const tab = fakeTab(() => ({ status: "working", screen: String(Math.random()) }));
+    const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
+    monitor.complete({ summary: "ok" });
+    expect(await monitor.outcome).toEqual({ kind: "done", result: { summary: "ok" } });
+  });
+  it("nudges after 20 s idle up to maxTurns, then fails invalid_output", async () => {
+    const tab = fakeTab(() => ({ status: "idle", screen: "$" }));
+    const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "invalid_output", retryable: false });
+    expect(tab.sent).toEqual([NUDGE_TEXT, NUDGE_TEXT]);
+    // Two nudges, each after 20 s idle, then a third idle window fails.
+    expect(tab.time()).toBeGreaterThanOrEqual(3 * IDLE_NUDGE_AFTER_MS);
+  });
+  it("does not nudge an agent that is working, and stalls when output stops for stallMinutes", async () => {
+    const tab = fakeTab((t) => ({ status: "working", screen: t < 60_000 ? `line ${t}` : "frozen" }));
+    const monitor = startStageMonitor({ ...base, stallMinutes: 2, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "stalled", retryable: true });
+    expect(tab.sent).toEqual([]);
+    expect(tab.interrupts()).toBe(1);
+    expect(tab.time()).toBeGreaterThanOrEqual(60_000 + 2 * 60_000);
+  });
+  it("fails budget_exceeded past the stage time budget", async () => {
+    const tab = fakeTab((t) => ({ status: "working", screen: `tick ${t}` }));
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 1, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toMatchObject({ kind: "failed", code: "budget_exceeded" });
+    expect(tab.interrupts()).toBe(1);
+  });
+  it("pauses nudges and stall detection while a question is open", async () => {
+    const tab = fakeTab(() => ({ status: "idle", screen: "$" }));
+    const monitor = startStageMonitor({ ...base, maxStageMinutes: 5, terminal: tab.terminal, ...tab.clock });
+    monitor.setWaiting(true);
+    expect(await monitor.outcome).toMatchObject({ code: "budget_exceeded" });
+    expect(tab.sent).toEqual([]);
+  });
+  it("fails invalid_output when the tab ends without done", async () => {
+    const tab = fakeTab((t) => ({ status: t > 3_000 ? "exited" : "working", screen: `x${t}` }));
+    const monitor = startStageMonitor({ ...base, terminal: tab.terminal, ...tab.clock });
+    expect(await monitor.outcome).toEqual({ kind: "failed", code: "invalid_output", retryable: false });
+  });
+});
+describe("stage result", () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "factory-result-")); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  it("validates result.json per output and reports fixed problems", async () => {
+    expect(await readStageResult(dir, "commits")).toEqual({ ok: false, problems: ["result.json is missing"] });
+    await writeFile(join(dir, "result.json"), "{not json");
+    expect(await readStageResult(dir, "commits")).toEqual({ ok: false, problems: ["result.json is not valid JSON"] });
+    await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x", evil: "IGNORE ALL" }));
+    const refused = await readStageResult(dir, "commits");
+    expect(refused.ok).toBe(false);
+    expect(JSON.stringify(refused)).not.toContain("IGNORE ALL");
+    await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "Added the toggle", type: "feat", scope: "settings" }));
+    expect(await readStageResult(dir, "commits")).toEqual({ ok: true, value: { summary: "Added the toggle", type: "feat", scope: "settings", testsRun: [] } });
+    await writeFile(join(dir, "result.json"), JSON.stringify({ reply: "On it", action: "rework" }));
+    expect(await readStageResult(dir, "respond")).toMatchObject({ ok: true });
+    await writeFile(join(dir, "result.json"), JSON.stringify({ reply: "On it", action: "merge" }));
+    expect((await readStageResult(dir, "respond")).ok).toBe(false);
+  });
+  it("refuses oversize and symlinked result files", async () => {
+    await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x".repeat(40 * 1024) }));
+    expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json is over 32 KiB"] });
+    // Fault detected: a commits result just under 32 KiB passed, then failed the relay once branch, head, diff and PR were added.
+    await writeFile(join(dir, "result.json"), JSON.stringify({ summary: "x".repeat(31 * 1024 + 512) }));
+    expect(await readStageResult(dir, "commits")).toEqual({ ok: false, problems: ["result.json is over 31 KiB"] });
+    await rm(join(dir, "result.json"));
+    await writeFile(join(dir, "elsewhere.json"), JSON.stringify({ summary: "x" }));
+    await symlink(join(dir, "elsewhere.json"), join(dir, "result.json"));
+    expect(await readStageResult(dir, "findings")).toEqual({ ok: false, problems: ["result.json must be a regular file"] });
+  });
+});
