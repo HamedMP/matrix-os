@@ -76,6 +76,12 @@ export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = {
   },
 };
 
+/** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */
+export const APP_OS_RISKY_SCOPE_NAMES = [
+  "terminal.observe", "terminal.control", "agents.run", "apps.write",
+  "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write",
+] as const satisfies readonly AppOsScope[];
+
 /** True when one of the held scopes is `required` or includes it. */
 export function appOsScopeSatisfied(held: readonly AppOsScope[], required: AppOsScope): boolean {
   return held.some((scope) => scope === required || (APP_OS_SCOPES[scope].includes?.includes(required) ?? false));

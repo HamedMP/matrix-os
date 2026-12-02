@@ -19,6 +19,11 @@ export async function appOsClientTypeCheck(matrix: MatrixAppOs, call: AppOsCallN
   tab.send({ type: "input", data: "ls\r" });
   // @ts-expect-error -- a permission request needs a scope
   await matrix.os.call("permissions.request");
+  // @ts-expect-error -- nobody is asked about an ordinary scope
+  await matrix.os.call("permissions.request", { scope: "chats.read" });
+  const unknownResult: unknown = await matrix.os.dynamic.call("notes.list");
+  // @ts-expect-error -- a dynamic result must be checked before use
+  unknownResult.length;
   // @ts-expect-error -- kernel.submit is for hosts only
   await matrix.os.call("kernel.submit", { context: "x" });
   // @ts-expect-error -- the name could be permissions.request, which needs a scope

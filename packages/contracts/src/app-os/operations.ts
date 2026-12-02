@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
-import { APP_OS_SCOPES, AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
+import { APP_OS_RISKY_SCOPE_NAMES, type AppOsScope } from "#app-os/scopes";
 import {
   ProjectIdSchema,
   SafeDisplayStringSchema,
@@ -100,7 +100,10 @@ export const AppOsTerminalAttachInputSchema = z.strictObject({
   mode: z.enum(["observe", "control"]),
   cols: TerminalGridSizeSchema.shape.cols,
   rows: TerminalGridSizeSchema.shape.rows,
-  /** Resume after the last output the app has. */
+  /**
+   * The next output sequence the app expects. The stream still starts with the
+   * current snapshot and goes on live: it does not replay missed output.
+   */
   fromSeq: NonNegative.optional(),
 });
 
@@ -148,9 +151,7 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
     .overwrite((frame) => ({ ...frame, message: APP_OS_ERROR_MESSAGES[frame.code] })),
 ]);
 
-const PermissionRequestSchema = z.strictObject({
-  scope: AppOsScopeSchema.refine((scope) => APP_OS_SCOPES[scope].tier === "risky"),
-});
+const PermissionRequestSchema = z.strictObject({ scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) });
 
 const operations = {
   /**
