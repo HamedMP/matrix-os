@@ -148,6 +148,28 @@ describe("Claude protected recovery launch plan", () => {
     }
   });
 
+  // Fault detected: production credential envs carry no GATEWAY_URL, so `matrix tasks` in a
+  // chat on a non-default gateway port called localhost:4000 instead of its chat's board.
+  it("names the gateway's own address in live and recovered launches when the credential env has none", async () => {
+    const nativeSessions = pool();
+    const matrixMcp = createMatrixMcpCapabilityRegistry({ configuredOwnerId: input.owner.ownerId });
+    const adapter = createClaudeChatProviderAdapter({ homePath: "/owner", spawnFn, nativeSessions, resolveNativeProtocol,
+      resolveCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: "owner-key", HOME: "/owner" } }),
+      matrixMcpCapabilityIssuer: matrixMcp, gatewayPort: 4100 });
+    try {
+      await collect(adapter.start(input));
+      const original = nativeSessions.runTurn.mock.calls[0]![0];
+      expect(original.env[AGENT_BOARD_TOKEN_FILE_ENV]).toBeTruthy();
+      expect(original.env.GATEWAY_URL).toBe("http://127.0.0.1:4100");
+      const plan = await adapter.prepareNativeRecovery({ owner: input.owner, run, state: { sessionId }, sessionId,
+        expectedSourceFingerprint: original.sourceFingerprint, signal: input.signal });
+      expect(plan).toMatchObject({ sourceFingerprint: original.sourceFingerprint });
+      expect(plan?.env.GATEWAY_URL).toBe("http://127.0.0.1:4100");
+    } finally {
+      matrixMcp.close();
+    }
+  });
+
   it.each([true, false])("reconstructs the scoped supervised Browser presentation for a completed Run (allowed: %s)", async (allowed) => {
     const nativeSessions = pool();
     const browser = createSharedBrowserBroker({ ownerId: input.owner.ownerId, driver: {
