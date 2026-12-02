@@ -27,6 +27,8 @@ export const APP_OS_SOCKETS_PER_APP = 8;
 const IDLE_SWEEP_MS = 5_000;
 /** An accepted upgrade that has not finished by then gives its place back. */
 const UPGRADE_MS = 10_000;
+/** How long a peer has to answer a close before it is terminated. */
+const CLOSE_MS = 10_000;
 /** How long shutdown waits for a peer to take its `closed` notices. */
 const SHUTDOWN_FLUSH_MS = 1_000;
 
@@ -67,7 +69,7 @@ interface Connection {
 /** An upgrade. It counts as a socket from before its app is looked up. */
 type Admitted = Pick<Connection, "app" | "installation" | "identity" | "principal">;
 /** `late` settles with null once the time for the whole upgrade is over. */
-interface Place { timer: NodeJS.Timeout; late: Promise<null> }
+interface Place { timer: NodeJS.Timeout; late: Promise<null>; giveUp(): void }
 
 function isSubscribeOperation(name: string): name is AppOsSubscribeName {
   return isAppOsOperationName(name) && APP_OS_OPERATIONS[name].kind === "subscribe";
@@ -85,6 +87,8 @@ function parseClientFrame(text: string): AppOsClientFrame | null {
 export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Promise<void> } {
   const connections = new Set<Connection>();
   const upgrading = new Map<Admitted, Place>();
+  /** Asked to close, and its transport is still there. Counts like an open one. */
+  const leaving = new Map<RawSocket, { socket: Admitted; timer: NodeJS.Timeout }>();
   let streamSlots = 0;
   let sweepTimer: NodeJS.Timeout | null = null;
   let stopped = false;
@@ -101,19 +105,35 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
     return true;
   }
 
-  function closePeer(raw: Pick<RawSocket, "close">, code: number, reason: string): void {
+  /** Its transport has closed or was terminated. */
+  function left(raw: RawSocket): void {
+    clearTimeout(leaving.get(raw)?.timer);
+    leaving.delete(raw);
+  }
+
+  function terminate(raw: RawSocket): void {
+    left(raw);
+    try { raw.terminate(); }
+    catch (error: unknown) { console.warn("[app-os] socket terminate failed", error instanceof Error ? error.name : "unknown_error"); }
+  }
+
+  function closePeer(raw: RawSocket, socket: Admitted, code: number, reason: string): void {
+    const timer = setTimeout(() => { terminate(raw); }, CLOSE_MS);
+    timer.unref();
+    leaving.set(raw, { socket, timer });
     try { raw.close(code, reason); }
-    catch (error: unknown) { console.warn("[app-os] socket close failed", error instanceof Error ? error.name : "unknown_error"); }
+    catch (error: unknown) {
+      console.warn("[app-os] socket close failed", error instanceof Error ? error.name : "unknown_error");
+      terminate(raw);
+    }
   }
 
   function disconnect(connection: Connection, code: number, reason: string): void {
-    if (release(connection)) closePeer(connection.raw, code, reason);
+    if (release(connection)) closePeer(connection.raw, connection, code, reason);
   }
 
   function evictDead(connection: Connection): void {
-    if (!release(connection)) return;
-    try { connection.raw.terminate(); }
-    catch (error: unknown) { console.warn("[app-os] socket terminate failed", error instanceof Error ? error.name : "unknown_error"); }
+    if (release(connection)) terminate(connection.raw);
   }
 
   function sweepIdle(): void {
@@ -125,7 +145,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
 
   /** Takes a place for an upgrade, unless all are taken by sockets and other upgrades. */
   function reserve(admitted: Admitted): Place | null {
-    if (connections.size + upgrading.size >= APP_OS_SOCKETS) return null;
+    if (connections.size + upgrading.size + leaving.size >= APP_OS_SOCKETS) return null;
     const { promise: late, resolve } = Promise.withResolvers<null>();
     const timer = setTimeout(() => {
       resolve(null);
@@ -133,14 +153,14 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
       if (admitted.identity !== null) upgrading.delete(admitted);
     }, UPGRADE_MS);
     timer.unref();
-    const place = { timer, late };
+    const place = { timer, late, giveUp: () => { resolve(null); } };
     upgrading.set(admitted, place);
     return place;
   }
 
   /** Windows of a replaced app count apart from its successor's. */
   function appIsFull(admitted: Admitted): boolean {
-    return [...connections, ...upgrading.keys()].filter(other => other !== admitted
+    return [...connections, ...upgrading.keys(), ...[...leaving.values()].map(({ socket }) => socket)].filter(other => other !== admitted
       && other.identity === admitted.identity && other.installation === admitted.installation).length >= APP_OS_SOCKETS_PER_APP;
   }
 
@@ -153,7 +173,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
   function connect(admitted: Admitted, ws: WSContext): Connection | null {
     const raw = ws.raw as RawSocket;
     if (!unreserve(admitted) || stopped) {
-      closePeer(raw, stopped ? 1001 : 1013, stopped ? "Closing" : "Busy");
+      closePeer(raw, admitted, stopped ? 1001 : 1013, stopped ? "Closing" : "Busy");
       return null;
     }
     const connection: Connection = {
@@ -252,7 +272,10 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
       return {
         onOpen(_event, ws) { connection = connect(admitted, ws); },
         onMessage(event) { if (!stopped && connection && connections.has(connection)) receive(connection, event.data); },
-        onClose() { if (connection) release(connection); },
+        onClose(_event, ws) {
+          if (connection) release(connection);
+          left(ws.raw as RawSocket);
+        },
         onError() { if (connection) evictDead(connection); },
       };
     });
@@ -281,7 +304,11 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
       if (stopped) return;
       stopped = true;
       stopListening();
-      for (const admitted of [...upgrading.keys()]) unreserve(admitted);
+      for (const [admitted, place] of [...upgrading]) {
+        unreserve(admitted);
+        // One whose app is still being looked up is answered now.
+        place.giveUp();
+      }
       for (const connection of [...connections]) {
         for (const { stream } of [...connection.streams.values()]) stream.close("unavailable");
       }
