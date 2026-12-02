@@ -58,7 +58,9 @@ export function parseProcStat(text: string): CpuTimes {
   const values = line.trim().split(/\s+/).slice(1).map(Number);
   if (values.length < 4 || values.some((v) => !Number.isFinite(v) || v < 0)) throw new RangeError("stat cpu line is malformed");
   const idle = values[3]! + (values[4] ?? 0);
-  return { idle, total: values.reduce((sum, v) => sum + v, 0) };
+  // Linux already counts guest and guest_nice (fields 9 and 10) inside user
+  // and nice, so only the first eight fields make up the total.
+  return { idle, total: values.slice(0, 8).reduce((sum, v) => sum + v, 0) };
 }
 
 export function cpuPercentBetween(previous: CpuTimes, current: CpuTimes): number | null {

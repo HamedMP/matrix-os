@@ -39,6 +39,9 @@ describe("VM sample cache", () => {
 describe("proc parsing", () => {
   it("reads the aggregate CPU line with iowait counted as idle", () => {
     expect(parseProcStat("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 1 1 1\n")).toEqual({ idle: 800, total: 1000 });
+    // guest and guest_nice are already inside user and nice: 50% guest work, 50% idle is 50% busy.
+    const guestHeavy = parseProcStat("cpu  500 0 0 500 0 0 0 0 500 0\n");
+    expect(cpuPercentBetween({ idle: 0, total: 0 }, guestHeavy)).toBe(50);
     expect(() => parseProcStat("intr 1\n")).toThrow(RangeError);
     expect(() => parseProcStat("cpu  a b c d\n")).toThrow(RangeError);
   });

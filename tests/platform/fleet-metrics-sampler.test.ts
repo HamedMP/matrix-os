@@ -8,6 +8,9 @@ import {
   FLEET_VM_SAMPLE_RETENTION_MS,
   startFleetMetricsWorker,
   sweepFleetRetention,
+  startFleetRetentionWorker,
+  FLEET_SAMPLER_LOCK_KEY,
+  FLEET_SWEEPER_LOCK_KEY,
 } from '../../packages/platform/src/fleet-admin/metrics-sampler.js';
 import { createHostdClient, HostdError, HOSTD_METRICS_RESPONSE_LIMIT_BYTES } from '../../packages/platform/src/substrates/hostd-client.js';
 import { createMetalHostsRepository, type MetalHost } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
@@ -171,6 +174,29 @@ describe('fleet metrics sampler edge cases', () => {
   });
 });
 
+describe('VM history under budget-cut passes', () => {
+  it('gives every host VM rows even when passes rotate through the fleet', async () => {
+    for (const id of ['host-a', 'host-b', 'host-c', 'host-d', 'host-e']) await host(id, 'active');
+    let minute = 0;
+    // One host per pass: the budget only fits one before the pass ends.
+    const sampler = createFleetMetricsSampler({
+      db, hosts: createMetalHostsRepository(db.kysely), log: () => {}, concurrency: 1, passBudgetMs: 40,
+      now: () => new Date(NOW.getTime() + 60_000 * minute),
+      clientFor: (h: MetalHost) => ({
+        metrics: async (signal?: AbortSignal) => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          if (signal?.aborted) throw new HostdError('timeout');
+          return metrics([vm('vm_aaaaaaaaaaaaaaaaaaaaaaaa', `m-${h.id}`, 'running')]);
+        },
+        capacity: async () => { throw new Error('unused'); },
+      }),
+    });
+    for (let i = 0; i < 10; i += 1) { await sampler.tick(); minute += 1; }
+    const hosts = await db.executor.selectFrom('fleet_vm_samples').select('metal_host_id').distinct().execute();
+    expect(hosts.map((h) => h.metal_host_id).sort()).toEqual(['host-a', 'host-b', 'host-c', 'host-d', 'host-e']);
+  });
+});
+
 describe('hostd metrics client', () => {
   it('accepts the largest allowed metrics answer', async () => {
     const vms = Array.from({ length: 512 }, (_, i) => ({
@@ -216,19 +242,36 @@ describe('fleet retention sweep', () => {
 });
 
 describe('fleet metrics worker', () => {
-  it('runs single-flight passes, sweeps on the first pass, and stops cleanly', async () => {
+  it('runs single-flight sampling passes and stops cleanly', async () => {
     const tick = vi.fn(async () => ({ hosts: 0, sampled: 0, failed: 0, vmRows: 0 }));
-    const sweep = vi.fn(async () => ({ deleted: 0 }));
     const keys: number[] = [];
     const worker = startFleetMetricsWorker({
-      sampler: { tick }, sweep, intervalMs: 10_000, log: () => {},
+      sampler: { tick }, intervalMs: 10_000, log: () => {},
       singleton: async (key, run) => { keys.push(key); await run(); return true; },
     });
     await worker.drain();
     worker.stop();
     expect(tick).toHaveBeenCalledOnce();
-    expect(sweep).toHaveBeenCalledOnce();
-    expect(new Set(keys).size).toBe(2);
+    expect(keys).toEqual([FLEET_SAMPLER_LOCK_KEY]);
+  });
+
+  it('runs retention on its own worker, independent of metal sampling', async () => {
+    vi.useFakeTimers();
+    try {
+      const sweep = vi.fn(async () => ({ deleted: 0 }));
+      const keys: number[] = [];
+      const worker = startFleetRetentionWorker({
+        sweep, intervalMs: 1_000, log: () => {},
+        singleton: async (key, run) => { keys.push(key); await run(); return true; },
+      });
+      await worker.drain();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await worker.drain();
+      worker.stop();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sweep).toHaveBeenCalledTimes(2);
+      expect(new Set(keys)).toEqual(new Set([FLEET_SWEEPER_LOCK_KEY]));
+    } finally { vi.useRealTimers(); }
   });
 
   it('starts passes one interval apart, start to start', async () => {
@@ -238,7 +281,7 @@ describe('fleet metrics worker', () => {
       const starts: number[] = [];
       const worker = startFleetMetricsWorker({
         sampler: { tick: async () => { starts.push(clock); clock += 30_000; await Promise.resolve(); return { hosts: 0, sampled: 0, failed: 0, vmRows: 0 }; } },
-        sweep: async () => ({}), intervalMs: 60_000, log: () => {}, now: () => clock,
+        intervalMs: 60_000, log: () => {}, now: () => clock,
         singleton: async (_key, run) => { await run(); return true; },
       });
       await worker.drain();
@@ -254,7 +297,7 @@ describe('fleet metrics worker', () => {
   it('logs a failing pass instead of throwing', async () => {
     const log = vi.fn();
     const worker = startFleetMetricsWorker({
-      sampler: { tick: async () => { throw new Error('boom'); } }, sweep: async () => ({}), intervalMs: 10_000, log,
+      sampler: { tick: async () => { throw new Error('boom'); } }, intervalMs: 10_000, log,
       singleton: async (_key, run) => { await run(); return true; },
     });
     await worker.drain();
