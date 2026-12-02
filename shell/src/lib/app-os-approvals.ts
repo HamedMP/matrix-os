@@ -1,8 +1,7 @@
-import { APP_OS_PROMPT_TIMEOUT_MS } from "@matrix-os/contracts/app-os";
-import { createAppGrantsClient, createApprovalQueue, type AppPermissionAsk } from "@matrix-os/ui/app-os";
+import { APP_OS_CALL_PATH, APP_OS_HOST_TIMEOUT_MS, APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SOCKET_PATH, MAX_APP_OS_CALL_REPLY_BYTES } from "@matrix-os/contracts/app-os";
+import { createAppGrantsClient, createAppOsHost, createApprovalQueue, readAppOsBinding, type AppOsHostOptions, type AppPermissionAsk } from "@matrix-os/ui/app-os-host";
 import { readBoundedJson } from "@/components/app-capability-request";
 import { createAppOsFrameBridge } from "./app-os-frame";
-import { createAppOsHost, readAppOsBinding } from "./app-os-host";
 import { getGatewayUrl } from "./gateway";
 import { getWebSocketQueryToken } from "./websocket-auth";
 
@@ -56,14 +55,36 @@ const approvals = createApprovalQueue({
 
 // ------------------------------------------------ hosts
 
+/** How this page reaches the gateway. Cookies authenticate calls, and a short-lived token the socket. */
+export function shellAppOsTransport(app: string, gatewayUrl = getGatewayUrl(), getWsToken = getWebSocketQueryToken): Pick<AppOsHostOptions, "post" | "openSocket"> {
+  return {
+    async post(body, signal) {
+      const response = await fetch(`${gatewayUrl}${APP_OS_CALL_PATH}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body, redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(APP_OS_HOST_TIMEOUT_MS)]),
+      });
+      return { status: response.status, ...(response.status === 200 ? { reply: await readBoundedJson(response, MAX_APP_OS_CALL_REPLY_BYTES) } : {}) };
+    },
+    async openSocket(installation, signal) {
+      const token = await getWsToken();
+      signal.throwIfAborted();
+      const url = new URL(`${gatewayUrl.replace(/^http/, "ws")}${APP_OS_SOCKET_PATH}`);
+      url.searchParams.set("app", app);
+      url.searchParams.set("installation", installation);
+      if (token) url.searchParams.set("token", token);
+      return new WebSocket(url);
+    },
+  };
+}
+
 /** The App OS side of one app viewer on Web Canvas, Web Desktop and Web Mobile. */
 export function createShellAppOsBridge(onReplaced: () => void) {
   return createAppOsFrameBridge({
     onReplaced,
-    readBinding: (app) => readAppOsBinding({ app, gatewayUrl: getGatewayUrl() }),
+    readBinding: (app) => readAppOsBinding({ app, post: shellAppOsTransport(app).post }),
     forgetViewer: (id) => approvals.forgetViewer(id),
     createHost: ({ app, viewerId, documentId, binding }) => createAppOsHost({
-      app, viewerId, documentId, binding, approvals, gatewayUrl: getGatewayUrl(), getWsToken: getWebSocketQueryToken,
+      app, viewerId, documentId, binding, approvals, ...shellAppOsTransport(app),
     }),
   });
 }

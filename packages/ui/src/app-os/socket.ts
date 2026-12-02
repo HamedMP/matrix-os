@@ -1,5 +1,5 @@
 import {
-  APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, APP_OS_STREAMS_PER_DOCUMENT,
+  APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_STREAMS_PER_DOCUMENT,
   AppOsClientFrameSchema, AppOsError, AppOsServerFrameSchema, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES,
   appOsUtf8Bytes, createAppOsChunkAssembler, isAppOsOperationName,
   type AppOsClientFrame, type AppOsCloseReason, type AppOsErrorBody, type AppOsServerFrame, type AppOsTransport,
@@ -11,6 +11,10 @@ export const APP_OS_PING_MS = 30_000;
 
 type Handlers = Parameters<AppOsTransport["open"]>[2];
 export type AppOsHostStream = Awaited<ReturnType<AppOsTransport["open"]>>;
+
+/** What a host's WebSocket has to offer: the browser's and Node's both do. */
+export type AppOsWebSocket = Pick<WebSocket, "readyState" | "bufferedAmount" | "send" | "close" | "onmessage" | "onclose" | "onerror">;
+const SOCKET_OPEN = 1;
 
 /** A refused `open`, with the installation that a later approval must name. */
 export class AppOsOpenError extends AppOsError {
@@ -56,37 +60,35 @@ interface Stream {
  * When it drops, every stream ends and the app decides whether to subscribe
  * again; only a new subscription reconnects.
  */
-export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }: {
-  app: string;
-  installation: string;
-  gatewayUrl: string;
-  getWsToken(): Promise<string | null>;
+export function createAppOsSocket({ openSocket }: {
+  /** A new WebSocket to `/ws/app-os` for this app, with the host's own credentials. */
+  openSocket(signal: AbortSignal): Promise<AppOsWebSocket>;
 }) {
   const streams = new Map<string, Stream>();
-  let connection: Promise<WebSocket> | null = null;
+  let connection: Promise<AppOsWebSocket> | null = null;
   /** The connected socket, once it is ready. */
-  let live: WebSocket | null = null;
+  let live: AppOsWebSocket | null = null;
   let disconnect: (() => void) | null = null;
-  let disposed = false;
+  const disposal = new AbortController();
   let nextId = 0;
   /** Everything ever given to a connection. `bufferedAmount` says how much of its end is still waiting. */
   let sentBytes = 0;
 
-  function transmit(socket: WebSocket, frame: AppOsClientFrame): void {
+  function transmit(socket: AppOsWebSocket, frame: AppOsClientFrame): void {
     const parsed = AppOsClientFrameSchema.safeParse(frame);
     if (!parsed.success) throw new AppOsError("invalid_request");
-    if (socket.readyState !== WebSocket.OPEN) throw new AppOsError("unavailable");
+    if (socket.readyState !== SOCKET_OPEN) throw new AppOsError("unavailable");
     const text = JSON.stringify(parsed.data);
     socket.send(text);
     sentBytes += appOsUtf8Bytes(text);
   }
-  function waitingBytes(socket: WebSocket, stream: Stream): number {
+  function waitingBytes(socket: AppOsWebSocket, stream: Stream): number {
     const taken = sentBytes - socket.bufferedAmount;
     while (stream.unsent[0] && stream.unsent[0].end <= taken) stream.unsent.shift();
     return stream.unsent.reduce((total, { bytes }) => total + bytes, 0);
   }
-  function tellClosed(socket: WebSocket, id: string): void {
-    if (socket.readyState === WebSocket.OPEN) transmit(socket, { type: "close", id });
+  function tellClosed(socket: AppOsWebSocket, id: string): void {
+    if (socket.readyState === SOCKET_OPEN) transmit(socket, { type: "close", id });
   }
 
   function finish(stream: Stream, reason: AppOsCloseReason, error = new AppOsError("unavailable")): void {
@@ -98,20 +100,20 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
     else stream.handlers.onClose(reason);
   }
 
-  function fail(socket: WebSocket, stream: Stream): void {
+  function fail(socket: AppOsWebSocket, stream: Stream): void {
     console.warn("[app-os] stream closed after an invalid frame");
     tellClosed(socket, stream.id);
     finish(stream, "unavailable");
   }
 
-  function deliver(socket: WebSocket, stream: Stream, value: unknown): void {
+  function deliver(socket: AppOsWebSocket, stream: Stream, value: unknown): void {
     const event = stream.event.safeParse(value);
     if (stream.opening || !event.success) fail(socket, stream);
     else stream.handlers.onEvent(withCheckedFields(value, event.data));
   }
 
   /** The frame's type, or null when a bad frame cannot be tied to one stream, so the whole socket is unusable. */
-  function receive(socket: WebSocket, raw: unknown): AppOsServerFrame["type"] | null {
+  function receive(socket: AppOsWebSocket, raw: unknown): AppOsServerFrame["type"] | null {
     let value: unknown;
     try { value = typeof raw === "string" && raw.length <= MAX_APP_OS_STREAM_BUFFER_BYTES ? JSON.parse(raw) : null; }
     catch (error: unknown) { console.warn("[app-os] frame rejected", error instanceof Error ? error.name : "UnknownError"); }
@@ -156,7 +158,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
     return frame.type;
   }
 
-  function handle(socket: WebSocket, stream: Stream): AppOsHostStream {
+  function handle(socket: AppOsWebSocket, stream: Stream): AppOsHostStream {
     return {
       send(frame) {
         if (!streams.has(stream.id)) throw new AppOsError("unavailable");
@@ -180,21 +182,19 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
     };
   }
 
-  async function connect(): Promise<WebSocket> {
-    const token = await getWsToken();
-    if (disposed) throw new AppOsError("unavailable");
-    const url = new URL(`${gatewayUrl.replace(/^http/, "ws")}${APP_OS_SOCKET_PATH}`);
-    url.searchParams.set("app", app);
-    url.searchParams.set("installation", installation);
-    if (token) url.searchParams.set("token", token);
-    const socket = new WebSocket(url);
+  async function connect(): Promise<AppOsWebSocket> {
+    const socket = await openSocket(disposal.signal);
+    if (disposal.signal.aborted) {
+      socket.close();
+      throw new AppOsError("unavailable");
+    }
     return new Promise((resolve, reject) => {
       let ended = false;
       let answered = true;
       const readyTimer = setTimeout(end, APP_OS_HOST_TIMEOUT_MS);
       const pingTimer = setInterval(() => {
         if (live !== socket) return;
-        if (!answered || socket.readyState !== WebSocket.OPEN) { end(); return; }
+        if (!answered || socket.readyState !== SOCKET_OPEN) { end(); return; }
         answered = false;
         transmit(socket, { type: "ping" });
       }, APP_OS_PING_MS);
@@ -208,7 +208,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
         disconnect = null;
         socket.close();
         reject(new AppOsError("unavailable"));
-        for (const stream of [...streams.values()]) finish(stream, disposed ? "closed" : "unavailable");
+        for (const stream of [...streams.values()]) finish(stream, disposal.signal.aborted ? "closed" : "unavailable");
       }
       disconnect = end;
       socket.onclose = end;
@@ -229,7 +229,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
 
   return {
     async open(operation: string, input: unknown, handlers: Handlers): Promise<AppOsHostStream> {
-      if (disposed) throw new AppOsError("unavailable");
+      if (disposal.signal.aborted) throw new AppOsError("unavailable");
       const definition = isAppOsOperationName(operation) ? APP_OS_OPERATIONS[operation] : null;
       if (definition?.kind !== "subscribe") throw new AppOsError(definition ? "invalid_request" : "not_found");
       if (streams.size >= APP_OS_STREAMS_PER_DOCUMENT) throw new AppOsError("busy");
@@ -255,7 +255,7 @@ export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }:
       });
     },
     dispose(): void {
-      disposed = true;
+      disposal.abort();
       disconnect?.();
       for (const stream of [...streams.values()]) finish(stream, "closed");
     },

@@ -41,6 +41,7 @@
     "./ai-usage.css": "./src/ai-usage/ai-usage.css",
     "./ai-usage-auto": "./src/ai-usage/AutomaticAiUsagePanel.tsx",
     "./app-os": "./src/app-os/index.ts",
+    "./app-os-host": "./src/app-os/headless.ts",
     "./private-network": "./src/private-network/index.ts",
     "./select": "./src/Select.tsx",
     "./layering": "./src/layering.ts",
