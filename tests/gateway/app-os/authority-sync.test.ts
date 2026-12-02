@@ -76,6 +76,22 @@ describe("home sync of the approvals authority", () => {
     for (const path of [...FILES, "System/App-OS-Grants.json"]) expect([path, await missing(path)]).toEqual([path, true]);
   });
 
+  it("lets no peer create anything at or under its place, under another name either, and still starts", async () => {
+    await symlink(join(home, "system"), join(home, "alias"));
+    const entry = { hash, size, mtime: 1, peerId: "peer", version: 1 };
+    const paths = [...FILES.map(file => `${file}/x.json`), "System/App-OS-Grants.json/a/b.json", "alias/app-os-grants.json/x.json"];
+    for (const path of paths) await r2.putObject(buildFileKey(scope, path), REMOTE);
+    await writeManifest({ r2, db }, scope, { version: 2, files: Object.fromEntries(paths.map(path => [path, entry])) }, 1);
+    await mirror.start();
+    for (const path of paths) await broadcast(path, "update");
+    for (const path of [...FILES, "System/App-OS-Grants.json"]) expect([path, await missing(path)]).toEqual([path, true]);
+    // The same with the file in place.
+    await mirror.stop();
+    await writeFile(join(home, FILES[0]!), LOCAL);
+    await mirror.start();
+    expect(await readFile(join(home, FILES[0]!), "utf8")).toBe(LOCAL);
+  });
+
   it("keeps it when a peer deletes the copy that was synced before this rule, and publishes no deletion of that copy", async () => {
     // What a mirror without the rule left behind: the same bytes here and there, and a record of that.
     const paths = [...FILES, "alias/app-os-grants.json"];
