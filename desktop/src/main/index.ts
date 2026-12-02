@@ -548,6 +548,7 @@ if (!gotLock) {
         resolveApp: resolveNativeApp,
         appOs: createNativeAppOs({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), resolveApp: resolveNativeApp,
+          onGranted: () => sendEvent("app:permission-granted", {}),
           ask: createNativeAppPermissionDialog({
             getWindow: () => mainWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options),
           }),
