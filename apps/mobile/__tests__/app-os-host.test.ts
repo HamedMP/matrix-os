@@ -145,7 +145,7 @@ describe("calls", () => {
 
   it("admits sixteen calls at once and answers the next as busy", async () => {
     const app = launch(() => new Promise<Response>(() => {}));
-    for (let index = 0; index < 16; index++) void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    for (let index = 0; index < 16; index++) void app.run("MatrixOS.terminal.tabs.list()");
     await expect(app.run("MatrixOS.terminal.tabs.list()")).rejects.toMatchObject({ code: "busy" });
     expect(app.request).toHaveBeenCalledTimes(16);
   });
@@ -198,7 +198,7 @@ describe("approval", () => {
 
   it.each(["reload", "navigation", "unmount"])("sends no grant and no retry after %s", async (change) => {
     const app = launch(untilGranted());
-    void app.run("MatrixOS.terminal.tabs.list()").catch(() => undefined);
+    void app.run("MatrixOS.terminal.tabs.list()");
     await settle();
     if (change === "reload") app.load();
     else if (change === "navigation") app.broker.resetDocument();
@@ -316,7 +316,7 @@ describe("streams", () => {
     const late = new FakeSocket();
     let connect!: (socket: WebSocket) => void;
     app.connection.openSocket.mockImplementationOnce(() => new Promise((resolve) => { connect = resolve; }));
-    void app.subscribe().catch(() => undefined);
+    void app.subscribe();
     await settle();
     app.broker.dispose();
     connect(late as unknown as WebSocket);
