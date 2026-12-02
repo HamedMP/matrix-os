@@ -17,27 +17,45 @@ Hamed's (2026-12-02):
 1. **Remote machines only.** Herdr's terminals on this Mac stay out; the
    window's own local terminals keep their private core and saved layouts.
 2. **Two-way sync** of the layout.
+3. **A new terminal in a Herdr space gets a new one-pane tab there**, in both apps.
+4. **Hide Pane removes the pane in both apps**; its terminal keeps running, like
+   Herdr's "Send back".
 
 Proposed here, to correct in review:
 
-3. Sync lives in Electron's main process. The window gets validated layouts and
+5. Sync lives in Electron's main process. The window gets validated layouts and
    sends typed intents; it never sees the document or the core.
-4. Focus, zoom and which tabs are on Matrix's top bar stay local to Matrix.
-5. Version polling is the baseline. Events are an optional speed-up.
-6. This delivery edits tabs that exist or that a first split creates. Creating,
-   deleting and renaming spaces, and reordering tabs, stay in Herdr.
+6. Focus, zoom and which tabs are on Matrix's top bar stay local to Matrix.
+7. Version polling is the baseline. Events are an optional speed-up.
+8. Matrix adds tabs (new terminal, first split) and removes a tab when its last
+   pane goes. Creating, deleting and renaming spaces, and renaming and reordering
+   tabs, stay in Herdr.
+9. A resize changes only the two neighbours of the dragged gap.
 
 ## What was checked
 
 - Core 0.1.23 stores the layout in the document `herdr-app`: `spaces[]`, each with
   `tabs[]`, each with a `root` tree. Nodes are `row` or `column` with any number of
   `children`, or `block` with `content.terminal`. `size.weight` is optional.
-- `doc.get { name, on }` read it from another machine. `doc.set` takes the version
-  it read and fails with `conflict` if that changed. Values are at most 1 MiB.
+- Ids are stable: spaces `sp…`, tabs `t…`, blocks `p…`, nested containers `s…`, each
+  followed by 32 hex digits. A tab's root has the tab's id. Spaces carry `folder`, `id`,
+  `name`, `tabs`; tabs carry `id`, `name`, `root`. An unnamed one has `name: ""`.
+- A tab's root was always a `row`, even with one pane. Nested containers always had
+  the other axis and more than one child. Matrix writes the same shape: a same-axis
+  split adds a sibling, and a nested container left with one child is collapsed.
+- `content.terminal` is always bare (`t7`), so it names a terminal on the document's
+  own machine. Main adds and strips the `machine/` prefix. A prefixed or unknown
+  reference makes that tab read-only.
+- Herdr's `herdr.d.ts` says tabs are "shared through that machine's core doc", while
+  selection, focus and zoom belong to each screen. So the ssh machine's own document
+  is the one to mirror, also when Herdr runs on the Mac.
+- `doc.get { name, on }` read it from another machine. `doc.set` also takes `on`, takes the version
+  it read, and by its schema fails with `conflict` if that changed. Values are at most 1 MiB.
 - On the two machines read: 8 spaces, 39 tabs, at most 4 panes in a tab, and only
   `terminal` content and `weight` sizes.
 - **Not proven:** that `doc` events arrive for another machine.
   `events.subscribe` has no `on` parameter, and a passive test saw no events.
+- **Not proven:** a live `doc.set` on another machine, including its `conflict`.
 - **Not checked:** whether older cores on ssh machines support `doc.*` (the core
   has a `needs_update` error for that), and how Herdr reacts to an outside edit.
 
@@ -51,8 +69,16 @@ Proposed here, to correct in review:
 - **Resize, swap, move:** change only that tab. A resize is written once, on release.
 - **Close:** as today, Cmd+W and the pane's close button end the terminal after
   the existing confirmation. Its node is then removed if Herdr has not done so.
-- **A terminal alone:** splitting one that is in no Herdr tab creates a tab for it
-  in the first space. With no space to use, the split is refused with a short notice.
+- **Hide Pane** (Cmd+Shift+W, and close inside a terminal): removes the node in
+  both apps. The terminal keeps running and is listed under the machine.
+- **Last pane:** when a tab's last pane is closed or hidden, its tab is removed.
+  The space stays, even when empty.
+- **New terminal** (Cmd+T, Cmd+N, `+`) with a Herdr space active: starts it on that
+  machine and appends a one-pane tab to that space. With only the machine or All
+  active, it belongs to no Herdr tab, as today.
+- **First split** of a terminal in no Herdr tab: creates its tab in the active Herdr
+  space of that machine, else in its first space. With no space, it is refused with
+  a short notice.
 - **Change from Herdr:** appears within 3 seconds while the window is visible.
   Focus stays on its terminal, or moves to a neighbour if that pane went away.
 - **No document, or a core without `doc.*`:** the machine works as it does today,
@@ -90,10 +116,13 @@ re-reads and shows what is stored.
 **Tree conversion.** A pure module turns Herdr's n-ary tree into the existing
 binary `PaneTab` for display. A container with children A, B, C becomes
 A | (B | C), and each split keeps the container id and child index. Resizing it
-changes the weights on either side and leaves their total unchanged. A missing
-weight counts as 1. Writing always edits the Herdr tree, never converts back.
+changes the weights on either side and leaves their total unchanged. For A | B | C,
+dragging the first gap changes A and B only; the drag preview also adjusts the inner
+ratio so C stays still. A pointer resize is written on release and keyboard resizes
+300 ms after the last key. `TerminalPaneTree` has no release callback today, so it
+gains one. A missing weight counts as 1. Writing always edits the Herdr tree, never converts back.
 
-**Splits.** The terminal starts before the document write. If the write fails, it
+**Splits and new tabs.** The terminal starts before the document write. If the write fails, it
 keeps running and is listed on its own; main never kills it.
 
 **IPC** (Terminal window only, enforced by the existing sender policy):
@@ -101,7 +130,7 @@ keeps running and is listed on its own; main never kills it.
 | Channel | Kind | Payload |
 | --- | --- | --- |
 | `local-terminal:layouts` | invoke | none; returns each machine's layout and state |
-| `local-terminal:layout-edit` | invoke | one of `split`, `close`, `resize`, `swap`, `move`; returns ok or a bounded reason |
+| `local-terminal:layout-edit` | invoke | one of `split`, `add-tab`, `remove-pane`, `resize`, `swap`, `move`; returns ok or a bounded reason |
 | `local-terminal:layouts-changed` | event | one machine's layout and state |
 
 ## Security
@@ -158,6 +187,11 @@ Written first, failing before the change:
 7. By hand on a disposable ssh machine with Herdr open: a four-pane tab matches,
    and split, resize, move and close show up in both directions.
 
+Check 0, before any sync code: in a throwaway core session with Herdr showing it,
+write an edit from outside with `doc.set { on }`, then change the layout in Herdr.
+Both changes must survive, a stale version must give `conflict`, and the check records
+whether a remote `doc` event arrives. Adding that machine to Hamed's Herdr needs his OK.
+
 Never test writes on a real `herdr-app` document before 1 to 6 pass.
 
 | Surface | Scope |
@@ -168,16 +202,17 @@ Never test writes on a real `herdr-app` document before 1 to 6 pass.
 ## Delivery
 
 1. herdr-core 0.1.23 (ENG-580, its own PR).
-2. Read-only mirror: reading, conversion, sidebar and tabs.
-3. Two-way edits.
+2. Check 0. If Herdr overwrites outside edits, only the read-only mirror ships and we decide again.
+3. Read-only mirror: reading, conversion, sidebar and tabs.
+4. Two-way edits.
 
-2 and 3 are one native stack sharing one ticket.
+3 and 4 are one native stack sharing one ticket.
 
 ## Risks
 
 - **Herdr's format can change:** strict parsing plus read-only fallback.
-- **Herdr may cache its layout and overwrite an outside edit:** check 7 covers it
-  before layer 3 merges. If it does, layer 2 ships alone and we decide again.
+- **Herdr may cache its layout and overwrite an outside edit:** check 0 answers
+  it before sync code is written, and check 7 repeats it on the finished feature.
 - **Overlap:** #3635 (open, conflicting) and draft #3748 touch the same window
   files. Rebase onto whichever lands first.
 
