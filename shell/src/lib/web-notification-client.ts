@@ -17,6 +17,7 @@ import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 export type NotificationChatView = { chatId: string; runActive: boolean } | null;
 export type BrowserNotificationScope = { handle: string | null; runtimeSlot: string | null };
 
+const PreferencesResponse = z.object({ preferences: NotificationPreferencesSchema }).strict();
 const SystemInfoSchema = z.object({
   version: z.string().max(40),
   runtime: z.object({ handle: MatrixComputerHandleSchema.nullable(), runtimeSlot: MatrixComputerRuntimeSlotSchema }),
@@ -240,9 +241,9 @@ export function startWebNotificationClient(options: ClientOptions) {
         signal: AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]),
       });
       if (!response.ok) return;
-      const parsed = NotificationPreferencesSchema.safeParse(await response.json());
+      const parsed = PreferencesResponse.safeParse(await response.json());
       if (!signal.aborted && parsed.success) {
-        awayAfterSeconds = parsed.data.phone.awayAfterSeconds;
+        awayAfterSeconds = parsed.data.preferences.phone.awayAfterSeconds;
         schedulePresence();
       }
     } catch (error) {
