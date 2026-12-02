@@ -78,6 +78,17 @@ export async function getWebSocketAuthToken(): Promise<string | null> {
   return inflightTokenRequest;
 }
 
+function webSocketNeedsNoToken(): boolean {
+  return isSelfHostedDocument()
+    || (process.env.NEXT_PUBLIC_E2E_TEST_BYPASS === "1"
+      && process.env.NEXT_PUBLIC_E2E_AUTHENTICATE_WS !== "1");
+}
+
+/** The short-lived token for a WebSocket query, or null when this page connects without one. */
+export async function getWebSocketQueryToken(): Promise<string | null> {
+  return webSocketNeedsNoToken() ? null : getWebSocketAuthToken();
+}
+
 export async function buildAuthenticatedWebSocketUrl(
   path: string,
   query?: Record<string, string | undefined>,
@@ -98,13 +109,7 @@ export async function buildAuthenticatedWebSocketUrl(
     }
   }
 
-  if (
-    isSelfHostedDocument()
-    || (process.env.NEXT_PUBLIC_E2E_TEST_BYPASS === "1"
-      && process.env.NEXT_PUBLIC_E2E_AUTHENTICATE_WS !== "1")
-  ) {
-    return gatewayUrl.toString();
-  }
+  if (webSocketNeedsNoToken()) return gatewayUrl.toString();
 
   // A client keyed to a session must never reuse a token cached for a previous owner.
   const token = options?.signal

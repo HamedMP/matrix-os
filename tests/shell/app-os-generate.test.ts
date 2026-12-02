@@ -1,0 +1,269 @@
+// @vitest-environment jsdom
+import { runInNewContext } from "node:vm";
+import { MessageChannel } from "node:worker_threads";
+import { createElement, Fragment } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_OS_ERROR_MESSAGES, appOsFailure, type MatrixAppOs } from "@matrix-os/contracts/app-os";
+import { collaborativeAppBridgeBootstrap } from "../../packages/platform/src/collaboration/app-bridge-bootstrap";
+import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
+
+const kernel = vi.hoisted(() => ({ send: vi.fn(), subscribe: () => () => undefined }));
+vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
+vi.mock("@/hooks/useSocket", () => ({ useSocket: () => kernel }));
+vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
+vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+vi.mock("@/lib/collaboration-organization-state", () => ({
+  useCollaborationOrganization: () => ({ status: "unknown", organizationId: null, organizationName: null }),
+}));
+
+import { AppViewer } from "@/components/AppViewer";
+import { AppPermissionPromptHost } from "@/components/AppPermissionPromptHost";
+import { resetWebSocketAuthTokenCacheForTests } from "@/lib/websocket-auth";
+
+type AppWindow = MatrixAppOs & { generate(context: string): unknown; navigate(route: string, context?: string): unknown };
+
+let gateway: ReturnType<typeof createFakeAppOsGateway>;
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
+beforeEach(() => {
+  gateway = createFakeAppOsGateway();
+  kernel.send.mockClear();
+  resetWebSocketAuthTokenCacheForTests();
+  vi.stubGlobal("fetch", vi.fn(gateway.fetch));
+  vi.stubGlobal("WebSocket", gateway.WebSocket);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  cleanup();
+  expect(gateway.violations).toEqual([]);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const frameOf = (path: string, index = 0) => screen.getAllByTitle(path)[index] as HTMLIFrameElement;
+
+/** Runs the script the viewer injected, as the frame would, and connects it to the parent window. */
+async function load(path = "matrix-app:term", index = 0) {
+  await waitFor(() => expect(frameOf(path, index).srcdoc).toContain("window.MatrixOS"));
+  const frame = frameOf(path, index);
+  const script = /<script>([^]*?)<\/script>/.exec(frame.srcdoc)![1]!;
+  const listeners = new Map<string, () => void>();
+  let source: MessageEventSource | null = frame.contentWindow;
+  const post = (data: unknown, ports: unknown[] = [], from: { origin?: string; source?: MessageEventSource } = {}) => {
+    const event = new MessageEvent("message", { data, origin: "null", source, ...from });
+    Object.defineProperty(event, "ports", { value: ports });
+    window.dispatchEvent(event);
+  };
+  const child = {
+    MatrixOS: undefined as unknown as AppWindow,
+    addEventListener: (type: string, listener: () => void) => { if (type === "pagehide") listeners.set(type, listener); },
+    parent: { postMessage: (data: unknown, _origin: string, ports?: unknown[]) => post(data, ports) },
+  };
+  runInNewContext(script, {
+    window: child, MessageChannel, setTimeout, clearTimeout, console: { warn: () => undefined }, useDb: false, loadData: undefined,
+    document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild: () => undefined } },
+  });
+  return { app: child.MatrixOS, frame, post, unload: () => listeners.get("pagehide")!(), detach: () => { source = window; } };
+}
+const open = (path = "matrix-app:term") => render(createElement(Fragment, null,
+  createElement(AppViewer, { path, sessionId: "session-1" }), createElement(AppPermissionPromptHost)));
+const allow = async () => { fireEvent.click(await screen.findByRole("button", { name: "Allow" })); await settle(); };
+const sent = () => kernel.send.mock.calls.map(([message]) => message as unknown);
+const message = (text: string) => ({ type: "message", text, sessionId: "session-1" });
+
+describe("generate() and navigate()", () => {
+  it("send nothing until kernel.submit is accepted, then the exact text as before", async () => {
+    open();
+    const { app } = await load();
+    expect(app.generate("Read my notes")).toBeUndefined();
+    const dialog = await screen.findByRole("dialog", { name: "Allow My Terminal?" });
+    expect(dialog.textContent).toContain("Start agent tasks");
+    expect(sent()).toEqual([]);
+    await allow();
+    expect(sent()).toEqual([message("[App: term] Read my notes")]);
+    expect(app.navigate("/inbox", "unread")).toBeUndefined();
+    expect(app.navigate("/home")).toBeUndefined();
+    await settle();
+    expect(sent().slice(1)).toEqual([message("[App: term] Navigate to /inbox: unread"), message("[App: term] Navigate to /home")]);
+    const calls = gateway.paths("/api/app-os/call").map(({ body }) => (body as { input: { context: string } }).input.context);
+    expect(calls).toEqual(["[App: term] Read my notes", "[App: term] Read my notes", "[App: term] Navigate to /inbox: unread", "[App: term] Navigate to /home"]);
+  });
+
+  it.each<[string, () => void]>([
+    ["the owner refuses", () => undefined],
+    ["the gateway refuses the app", () => { gateway.onCall = () => appOsFailure("denied"); }],
+    ["the gateway is busy", () => { gateway.onCall = () => appOsFailure("busy"); }],
+    ["the gateway has no such route", () => { gateway.onCall = () => new Response(null, { status: 404 }); }],
+    ["the reply does not say accepted", () => { gateway.onCall = () => ({ ok: true, result: {} }); }],
+  ])("send nothing when %s", async (name, arrange) => {
+    arrange();
+    open();
+    const { app } = await load();
+    app.generate("go");
+    app.navigate("/x");
+    if (name === "the owner refuses") fireEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(gateway.operations()).toEqual(["kernel.submit", "kernel.submit"]);
+    expect(sent()).toEqual([]);
+  });
+
+  it("refuse text over the task limit without asking", async () => {
+    gateway.held.add("agents.run");
+    open();
+    (await load()).app.generate("x".repeat(32_000));
+    await settle();
+    expect(gateway.operations()).toEqual([]);
+    expect(sent()).toEqual([]);
+  });
+
+  it("send nothing when the document goes away while the prompt is open, and the next document asks for itself", async () => {
+    open();
+    const before = await load();
+    before.app.generate("old document");
+    const button = await screen.findByRole("button", { name: "Allow" });
+    act(() => before.unload());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const after = await load();
+    const waiting = after.app.os.call("kernel.submit", { context: "x" }).catch((error: Error) => error.message);
+    fireEvent.click(button);
+    await settle();
+    expect(gateway.held.size).toBe(0);
+    expect(gateway.paths("/api/app-grants")).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
+    expect(await waiting).toBe(APP_OS_ERROR_MESSAGES.denied);
+    expect(sent()).toEqual([]);
+  });
+
+  it("send nothing when the window closes or shows another app while the task is being checked", async () => {
+    gateway.held.add("agents.run");
+    let accept!: () => void;
+    gateway.onCall = () => new Promise((resolve) => { accept = () => resolve({ ok: true, result: { accepted: true } }); });
+    const view = open();
+    (await load()).app.generate("late");
+    await settle();
+    view.rerender(createElement(Fragment, null, createElement(AppViewer, { path: "matrix-app:notes", sessionId: "session-1" })));
+    accept();
+    await settle();
+    (await load("matrix-app:notes")).app.generate("late too");
+    await settle();
+    view.unmount();
+    accept();
+    await settle();
+    expect(sent()).toEqual([]);
+  });
+
+  it("ignore a page that did not get the injected document key, another frame, and another app's name", async () => {
+    gateway.held.add("agents.run");
+    open();
+    const { frame, post, app, detach } = await load();
+    const payload = { context: "spoofed" };
+    const key = /key: "([^"]+)"/.exec(frame.srcdoc)![1]!;
+    post({ type: "os:generate", app: "term", payload });
+    post({ type: "os:generate", app: "term", payload, documentKey: "", documentId: "d" });
+    post({ type: "os:generate", app: "notes", payload, documentKey: key, documentId: "d" });
+    const call = { type: "os:app-os", app: "term", documentKey: key, documentId: "d", payload: { kind: "call", operation: "terminal.tabs.list", input: {} } };
+    const channels = Array.from({ length: 5 }, () => new MessageChannel());
+    post({ ...call, documentKey: "guess" }, [channels[0]!.port2]);
+    post({ ...call, app: "notes" }, [channels[1]!.port2]);
+    post(call, [channels[2]!.port2], { source: window });
+    post(call, [channels[3]!.port2], { origin: "https://elsewhere.test" });
+    detach();
+    app.generate("from elsewhere");
+    await settle();
+    expect(gateway.operations()).toEqual([]);
+    // The same call from the app's own document is served, so the refusals above are not a broken fixture.
+    post(call, [channels[4]!.port2], { source: frame.contentWindow! });
+    await waitFor(() => expect(gateway.operations()).toEqual(["terminal.tabs.list"]));
+    for (const channel of channels) channel.port1.close();
+    expect(sent()).toEqual([]);
+  });
+});
+
+describe("MatrixOS.os in an app window", () => {
+  it("lists and attaches through MessagePorts, and ends streams when the document reloads", async () => {
+    open();
+    const { app, unload } = await load();
+    expect(await app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
+    const events: unknown[] = [];
+    const attaching = app.terminal.tab.attach({ ref, mode: "control", cols: 80, rows: 24 }, { onEvent: (event) => events.push(event) });
+    await allow();
+    const tab = await attaching;
+    const [socket] = gateway.sockets;
+    expect(socket!.url.searchParams.get("app")).toBe("term");
+    socket!.push({ type: "event", id: socket!.open[0]!, event: { type: "output", seq: 1, data: "ok" } });
+    tab.send({ type: "input", data: "ls\r" });
+    await settle();
+    expect(JSON.parse(JSON.stringify(events))).toEqual([{ type: "output", seq: 1, data: "ok" }]);
+    expect(socket!.frames.at(-1)).toMatchObject({ type: "data", frame: { type: "input", data: "ls\r" } });
+    unload();
+    expect(socket!.readyState).toBe(3);
+  });
+
+  it("closes the socket when the window closes", async () => {
+    const view = open();
+    const { app } = await load();
+    const reasons: string[] = [];
+    await app.os.subscribe("terminal.events", {}, { onClose: (reason) => reasons.push(reason) });
+    view.unmount();
+    expect(gateway.sockets[0]!.readyState).toBe(3);
+    await settle();
+    expect(reasons).toEqual(["closed"]);
+  });
+
+  it("survives a malformed gateway frame and reports each refusal by code", async () => {
+    open();
+    const { app } = await load();
+    const reasons: string[] = [];
+    await app.os.subscribe("terminal.events", {}, { onClose: (reason) => reasons.push(reason) });
+    gateway.sockets[0]!.raw("{{");
+    await settle();
+    expect(reasons).toEqual(["unavailable"]);
+    await app.os.subscribe("terminal.events", {}, {});
+    expect(gateway.sockets).toHaveLength(2);
+    await expect(app.os.subscribe("terminal.nope" as "terminal.events", {}, {})).rejects.toMatchObject({ code: "not_found" });
+    gateway.onCall = () => appOsFailure("undeclared");
+    await expect(app.terminal.tabs.list()).rejects.toMatchObject({ code: "undeclared" });
+  });
+
+  it("shows one prompt for two windows of one app, and both continue", async () => {
+    render(createElement(Fragment, null, createElement(AppViewer, { path: "matrix-app:term", sessionId: "session-1" }),
+      createElement(AppViewer, { path: "matrix-app:term", sessionId: "session-1" }), createElement(AppPermissionPromptHost)));
+    const [one, two] = [await load("matrix-app:term", 0), await load("matrix-app:term", 1)];
+    one.app.generate("first");
+    two.app.generate("second");
+    await allow();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent()).toEqual([message("[App: term] first"), message("[App: term] second")]);
+    expect(gateway.paths("/api/app-grants")).toHaveLength(1);
+  });
+
+  it("uses the installed name, and the app id when the catalog has no single match", async () => {
+    gateway.apps = [{ name: "Other", slug: "other", path: "/files/apps/other/index.html" }];
+    open();
+    (await load()).app.generate("go");
+    expect(await screen.findByRole("dialog", { name: "Allow term?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Don't allow" }));
+    await settle();
+  });
+
+  it("is never given to a shared app viewer", () => {
+    for (const readOnly of [true, false]) {
+      const script = /<script>([^]*)<\/script>/.exec(collaborativeAppBridgeBootstrap({ readOnly }))![1]!;
+      expect(script).toContain("window.MatrixOS");
+      const child = { MatrixOS: undefined as Record<string, unknown> | undefined };
+      runInNewContext(script, {
+        window: child, parent: { postMessage: () => undefined }, addEventListener: () => undefined, crypto, location: { origin: "x" },
+        document: { getElementById: () => ({ textContent: "{}" }) }, setTimeout, clearTimeout, Map, Set, Promise,
+      });
+      expect(child.MatrixOS).toHaveProperty("collaboration");
+      expect(child.MatrixOS).not.toHaveProperty("os");
+      expect(child.MatrixOS).not.toHaveProperty("terminal");
+    }
+  });
+});

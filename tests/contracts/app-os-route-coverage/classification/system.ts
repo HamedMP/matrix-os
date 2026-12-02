@@ -2,6 +2,10 @@ import { notForApps, planned, type ClassificationGroup } from "./types.js";
 
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
   // The App OS API itself
+  notForApps("The host's own channel to the App OS API; apps use MatrixOS.os", [
+    "/api/app-os/call",
+    "/ws/app-os",
+  ]),
   notForApps("Grants and revokes app permissions", [
     "/api/app-grants",
     "/api/app-grants/:p/:p",

@@ -4,6 +4,7 @@ import { RemoteBrowserView } from "./RemoteBrowserView";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
+import { createShellAppOsBridge } from "@/lib/app-os-approvals";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
 import {
@@ -227,6 +228,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
+  const [appOs] = useState(createShellAppOsBridge);
   const browserOrigin = useBrowserOrigin();
   const ownerParticipant = useOwnerCollaborationParticipant();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
@@ -276,7 +278,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const onLoad = () => {
       try {
         const themeVars = readCurrentTheme();
-        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant);
+        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant, appOs.documentKey(appName));
         // Inject bridge directly into iframe DOM, then trigger reload.
         const doc = iframe.contentDocument;
         if (doc) {
@@ -300,7 +302,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     iframe.addEventListener("load", onLoad);
     return () => iframe.removeEventListener("load", onLoad);
-  }, [appName, ownerParticipant, path, refreshKey]);
+  }, [appName, ownerParticipant, path, refreshKey, appOs]);
 
   // Observe theme changes and broadcast to iframe (T2071)
   useEffect(() => {
@@ -330,13 +332,16 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => observer.disconnect();
   }, [refreshKey]);
 
+  // A reload, another app or closing the window ends the document's App OS work.
+  useEffect(() => () => appOs.dispose(), [appOs, appName, path, refreshKey]);
+
   // Handle bridge messages from iframe
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this effect only registers a window "message" listener; the fetch fires from the iframe bridge handler when a postMessage arrives (event-driven, not on mount/render) and already carries AbortSignal.timeout.
   useEffect(() => {
     const launches = new Set<AbortController>();
     const handler: BridgeHandler = {
       sendToKernel(text) {
-        send({ type: "message", text, sessionId });
+        appOs.submitTask(text, () => send({ type: "message", text, sessionId }));
       },
       fetchData: bridgeDataHandler,
       openApp(name, requestedPath) {
@@ -353,6 +358,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const pending = new Map<MessagePort, AbortController>();
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
+      if (appOs.handleMessage(event, { app: appName, source: iframeRef.current?.contentWindow })) return;
       if (data?.type === "os:bridge-dispose" && event.source === iframeRef.current?.contentWindow
         && (event.origin === window.location.origin || event.origin === "null") && data.app === appName) {
         for (const [port, controller] of pending) { controller.abort(); port.close(); }
@@ -405,7 +411,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       for (const controller of launches) controller.abort();
       launches.clear();
     };
-  }, [send, sessionId, onOpenApp, appName, path, refreshKey]);
+  }, [send, sessionId, onOpenApp, appName, path, refreshKey, appOs]);
 
   // Forward data:change events to iframe for auto-update
   useEffect(() => {
@@ -492,6 +498,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            appOs.documentKey(appName),
           ));
         }
       })
@@ -504,7 +511,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => {
       cancelled = true;
     };
-  }, [slug, sessionReady, appName, ownerParticipant, refreshKey]);
+  }, [slug, sessionReady, appName, ownerParticipant, refreshKey, appOs]);
 
   // Cookie-expiry recovery: listen for matrix-os:session-expired from the
   // gateway's 401 interstitial HTML. Bumping refreshKey remounts the iframe
