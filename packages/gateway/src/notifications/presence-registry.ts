@@ -183,7 +183,7 @@ export class NotificationPresenceRegistry {
   send(ownerId: string, connectionId: symbol, frame: NotificationServerFrame): boolean {
     if (ownerId !== this.ownerId) return false;
     const entry = this.sockets.get(connectionId);
-    if (!entry?.device || (frame.type === "show" && !entry.device.enabled)) return false;
+    if (!this.canSend(entry, frame)) return false;
     const text = JSON.stringify(frame);
     if (Buffer.byteLength(text) > MAX_NOTIFICATION_FRAME_BYTES) return false;
     if (this.trySend(entry, text)) return true;
@@ -193,7 +193,13 @@ export class NotificationPresenceRegistry {
 
   broadcast(ownerId: string, frame: NotificationServerFrame): void {
     if (ownerId !== this.ownerId) return;
-    for (const connectionId of this.sockets.keys()) this.send(ownerId, connectionId, frame);
+    const text = JSON.stringify(frame);
+    if (Buffer.byteLength(text) > MAX_NOTIFICATION_FRAME_BYTES) return;
+    const failed: symbol[] = [];
+    for (const [connectionId, entry] of this.sockets) {
+      if (this.canSend(entry, frame) && !this.trySend(entry, text)) failed.push(connectionId);
+    }
+    for (const connectionId of failed) this.disconnect(connectionId, 1011, "Connection unavailable");
   }
 
   close(): void {
@@ -207,6 +213,10 @@ export class NotificationPresenceRegistry {
   private connection(connectionId: symbol, device: NotificationDevice): NotificationPresenceConnection {
     return { ownerId: this.ownerId, connectionId, deviceId: device.deviceId, surface: device.surface,
       permission: device.permission, enabled: device.enabled };
+  }
+
+  private canSend(entry: Entry | undefined, frame: NotificationServerFrame): entry is Entry {
+    return entry?.device !== undefined && (frame.type !== "show" || entry.device.enabled);
   }
 
   private trySend(entry: Entry, text: string): boolean {
