@@ -52,8 +52,8 @@ interface Connection {
   app: string;
   /** The installation whose document this socket serves. Streams are checked against it. */
   installation: string;
-  /** Only for counting one app's sockets, with `installation`. */
-  identity: string;
+  /** Only for counting one app's sockets, with `installation`. Null until the app is looked up. */
+  identity: string | null;
   principal: RequestPrincipal;
   raw: RawSocket;
   outbox: AppOsOutbox;
@@ -64,8 +64,10 @@ interface Connection {
   slots: Set<AppOsStream>;
 }
 
-/** An accepted upgrade. It counts as a socket from here on. */
+/** An upgrade. It counts as a socket from before its app is looked up. */
 type Admitted = Pick<Connection, "app" | "installation" | "identity" | "principal">;
+/** `late` settles with null once the time for the whole upgrade is over. */
+interface Place { timer: NodeJS.Timeout; late: Promise<null> }
 
 function isSubscribeOperation(name: string): name is AppOsSubscribeName {
   return isAppOsOperationName(name) && APP_OS_OPERATIONS[name].kind === "subscribe";
@@ -82,7 +84,7 @@ function parseClientFrame(text: string): AppOsClientFrame | null {
 /** `GET /ws/app-os?app=<identity>&installation=<hex>`: one socket per app document, carrying all of its streams. */
 export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Promise<void> } {
   const connections = new Set<Connection>();
-  const upgrading = new Map<Admitted, NodeJS.Timeout>();
+  const upgrading = new Map<Admitted, Place>();
   let streamSlots = 0;
   let sweepTimer: NodeJS.Timeout | null = null;
   let stopped = false;
@@ -121,23 +123,30 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
     }
   }
 
-  /**
-   * Takes a place for an upgrade, unless all are taken by sockets and other
-   * upgrades. Windows of a replaced app count apart from its successor's.
-   */
-  function reserve(admitted: Admitted): boolean {
-    const sameApp = [...connections, ...upgrading.keys()].filter(({ identity, installation }) =>
-      identity === admitted.identity && installation === admitted.installation).length;
-    if (connections.size + upgrading.size >= APP_OS_SOCKETS || sameApp >= APP_OS_SOCKETS_PER_APP) return false;
-    const timer = setTimeout(() => { upgrading.delete(admitted); }, UPGRADE_MS);
+  /** Takes a place for an upgrade, unless all are taken by sockets and other upgrades. */
+  function reserve(admitted: Admitted): Place | null {
+    if (connections.size + upgrading.size >= APP_OS_SOCKETS) return null;
+    const { promise: late, resolve } = Promise.withResolvers<null>();
+    const timer = setTimeout(() => {
+      resolve(null);
+      // A lookup that is still running keeps the place, so that hung ones stay bounded.
+      if (admitted.identity !== null) upgrading.delete(admitted);
+    }, UPGRADE_MS);
     timer.unref();
-    upgrading.set(admitted, timer);
-    return true;
+    const place = { timer, late };
+    upgrading.set(admitted, place);
+    return place;
+  }
+
+  /** Windows of a replaced app count apart from its successor's. */
+  function appIsFull(admitted: Admitted): boolean {
+    return [...connections, ...upgrading.keys()].filter(other => other !== admitted
+      && other.identity === admitted.identity && other.installation === admitted.installation).length >= APP_OS_SOCKETS_PER_APP;
   }
 
   /** Gives the place back. False when the upgrade no longer had one. */
   function unreserve(admitted: Admitted): boolean {
-    clearTimeout(upgrading.get(admitted));
+    clearTimeout(upgrading.get(admitted)?.timer);
     return upgrading.delete(admitted);
   }
 
@@ -218,15 +227,21 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
     const installations = c.req.queries("installation") ?? [];
     const installation = AppOsInstallationSchema.safeParse(installations[0]);
     if (apps.length !== 1 || !app.success || installations.length !== 1 || !installation.success) return { status: 400 };
-    let identity: string;
-    try { identity = await options.resolveIdentity(app.data); }
-    catch (error: unknown) {
+    const admitted: Admitted = { app: app.data, installation: installation.data, identity: null, principal: owner.principal };
+    const place = reserve(admitted);
+    if (!place) return { status: 429 };
+    const lookup = options.resolveIdentity(app.data).catch((error: unknown) => {
       console.warn("[app-os] socket app unresolved", error instanceof Error ? error.name : "unknown_error");
+      return null;
+    });
+    admitted.identity = await Promise.race([lookup, place.late]);
+    if (admitted.identity === null || stopped) {
+      void lookup.then(() => { unreserve(admitted); });
       return { status: 503 };
     }
-    if (stopped) return { status: 503 };
-    const admitted: Admitted = { app: app.data, installation: installation.data, identity, principal: owner.principal };
-    return reserve(admitted) ? admitted : { status: 429 };
+    if (!appIsFull(admitted)) return admitted;
+    unreserve(admitted);
+    return { status: 429 };
   }
 
   options.app.get(APP_OS_SOCKET_PATH, async (c, next) => {

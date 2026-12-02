@@ -117,6 +117,25 @@ describe("connecting", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("takes a place before it looks up the app, gives it back when that failed or is late, and counts a lookup until it settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const lookups: Array<(identity: string) => void> = [];
+      const resolveIdentity = vi.fn((_app: string) => new Promise<string>((resolve) => { lookups.push(resolve); }));
+      const h = await appOsHarness({ resolveIdentity });
+      const answers = Array.from({ length: APP_OS_SOCKETS + 5 }, (_, index) => h.connect(`app=app${index}`).then(({ response }) => response.status));
+      expect((await Promise.all(answers.slice(APP_OS_SOCKETS))).every((status) => status === 429)).toBe(true);
+      expect(resolveIdentity).toHaveBeenCalledTimes(APP_OS_SOCKETS);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(new Set(await Promise.all(answers.slice(0, APP_OS_SOCKETS)))).toEqual(new Set([503]));
+      expect((await h.connect()).response.status).toBe(429);
+      for (const resolve of lookups) resolve("late");
+      await vi.advanceTimersByTimeAsync(0);
+      resolveIdentity.mockRejectedValue(new Error("unreadable"));
+      for (let index = 0; index <= APP_OS_SOCKETS; index++) expect((await h.connect()).response.status).toBe(503);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
     ["text that is not JSON", "{"], ["an unknown frame", { type: "grant" }],
     ["a duplicate stream id", { type: "open", id: "t", operation: "terminal.tab.attach", input: ATTACH }],
