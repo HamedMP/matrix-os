@@ -22,6 +22,8 @@ export const FLEET_VM_SAMPLE_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const FLEET_DETAIL_VIEW_RETENTION_MS = 90 * 24 * 60 * 60_000;
 export const FLEET_SWEEP_BATCH = 5_000;
 export const FLEET_SWEEP_MAX_BATCHES = 20;
+/** A VM reading older than this (hostd samples every 5 s) is stored as unknown. */
+export const FLEET_VM_SAMPLE_FRESH_MS = 2 * 60_000;
 export const FLEET_SAMPLER_LOCK_KEY = 2_731_623_001;
 export const FLEET_SWEEPER_LOCK_KEY = 2_731_623_002;
 
@@ -56,6 +58,9 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
   const concurrency = Math.max(1, deps.concurrency ?? FLEET_SAMPLE_CONCURRENCY);
   const passBudgetMs = deps.passBudgetMs ?? FLEET_SAMPLE_PASS_BUDGET_MS;
   let pass = 0;
+  // Where the previous pass stopped. Each pass starts there, so unreachable
+  // hosts early in name order cannot starve later hosts of every pass budget.
+  let cursor = 0;
 
   async function readHost(host: MetalHost, signal: AbortSignal): Promise<HostdMetricsResponse> {
     const client = deps.clientFor(host);
@@ -71,6 +76,8 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
           memAvailableMiB: capacity.memoryAvailableMiB,
           poolFreeBytes: capacity.poolFreeBytes,
           thinPool: capacity.thinPool ?? null,
+          runningVms: capacity.runningVms,
+          suspendedVms: capacity.suspendedVms,
         },
         vms: [],
         truncated: false,
@@ -80,19 +87,27 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
 
   async function sampleHost(host: MetalHost, sampledAt: Date, withVms: boolean, signal: AbortSignal): Promise<number> {
     const metrics = await readHost(host, signal);
-    const running = metrics.vms.filter((vm) => vm.state === 'running').length;
-    const suspended = metrics.vms.filter((vm) => vm.state === 'suspended').length;
+    // Host-wide counts come from hostd, so a truncated VM list never undercounts.
+    const running = metrics.host.runningVms;
+    const suspended = metrics.host.suspendedVms;
     const intOrNull = (value: number | null) => (value === null ? null : Math.round(value));
     const vmRows = withVms
-      ? metrics.vms.filter((vm) => vm.machineId.length > 0).map((vm) => ({
-        machine_id: vm.machineId,
-        metal_host_id: host.id,
-        sampled_at: sampledAt,
-        state: vm.state,
-        actual_mib: intOrNull(vm.actualMiB),
-        available_mib: intOrNull(vm.availableMiB),
-        psi_some10: vm.psiSome10,
-      }))
+      ? metrics.vms.filter((vm) => vm.machineId.length > 0).map((vm) => {
+        // hostd keeps a VM's last good reading; one older than the freshness
+        // window is not a current measurement, so it is stored as unknown.
+        const at = vm.sampledAt === null ? Number.NaN : Date.parse(vm.sampledAt);
+        const fresh = Number.isFinite(at) && sampledAt.getTime() - at <= FLEET_VM_SAMPLE_FRESH_MS
+          && at - sampledAt.getTime() <= FLEET_VM_SAMPLE_FRESH_MS;
+        return {
+          machine_id: vm.machineId,
+          metal_host_id: host.id,
+          sampled_at: sampledAt,
+          state: vm.state,
+          actual_mib: fresh ? intOrNull(vm.actualMiB) : null,
+          available_mib: fresh ? intOrNull(vm.availableMiB) : null,
+          psi_some10: fresh ? vm.psiSome10 : null,
+        };
+      })
       : [];
     await deps.db.transaction(async (trx) => {
       await trx.executor.insertInto('fleet_host_samples').values({
@@ -123,13 +138,16 @@ export function createFleetMetricsSampler(deps: FleetMetricsSamplerDeps) {
       const sampledAt = minuteFloor(now());
       const withVms = pass % FLEET_VM_SAMPLE_EVERY === 0;
       pass += 1;
-      const hosts = await deps.hosts.listSampleable();
+      const listed = await deps.hosts.listSampleable();
+      const start = listed.length === 0 ? 0 : cursor % listed.length;
+      const hosts = [...listed.slice(start), ...listed.slice(0, start)];
       const result: FleetSamplePassResult = { hosts: hosts.length, sampled: 0, failed: 0, vmRows: 0 };
       let next = 0;
       const worker = async () => {
         while (next < hosts.length && !passSignal.aborted) {
           const host = hosts[next]!;
           next += 1;
+          cursor = start + next;
           try {
             // Await first: `x += await y` reads x before the await and loses concurrent adds.
             const rows = await sampleHost(host, sampledAt, withVms, passSignal);
@@ -195,8 +213,10 @@ export function startFleetMetricsWorker(input: {
   singleton: (key: number, run: () => Promise<void>) => Promise<boolean>;
   intervalMs?: number;
   log?: Log;
+  now?: () => number;
 }): FleetMetricsWorker {
   const intervalMs = input.intervalMs ?? FLEET_SAMPLE_INTERVAL_MS;
+  const now = input.now ?? Date.now;
   const log = input.log ?? ((event, fields) => console.warn(JSON.stringify({ event, ...fields })));
   const stopper = new AbortController();
   let passes = 0;
@@ -214,11 +234,15 @@ export function startFleetMetricsWorker(input: {
     }
   };
 
+  // Passes start one interval apart (start to start), never overlapping: a
+  // slow pass delays only the next start, not every later one.
+  let startedAt = now();
   const schedule = () => {
     if (stopper.signal.aborted) return;
     timer = setTimeout(() => {
+      startedAt = now();
       inFlight = runPass().finally(schedule);
-    }, intervalMs);
+    }, Math.max(0, intervalMs - (now() - startedAt)));
     timer.unref?.();
   };
   inFlight = runPass().finally(schedule);

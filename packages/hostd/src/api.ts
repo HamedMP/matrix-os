@@ -302,7 +302,14 @@ export function createHostApi(deps: HostApiDeps): Hono {
     ]);
     const samples = deps.metrics.samples;
     return c.json({
-      host: { ...host, memAvailableMiB: memoryAvailableMiB, poolFreeBytes, thinPool },
+      host: {
+        ...host,
+        memAvailableMiB: memoryAvailableMiB,
+        poolFreeBytes,
+        thinPool,
+        runningVms: records.filter((r) => r.state === "running").length,
+        suspendedVms: records.filter((r) => r.state === "suspended").length,
+      },
       vms: records.slice(0, MAX_METRICS_VMS).map((r) => {
         const sample = r.state === "running" ? samples.get(r.id) : null;
         return {
