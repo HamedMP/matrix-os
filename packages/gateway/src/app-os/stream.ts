@@ -16,8 +16,19 @@ import type { AppOsLane, AppOsOutbox } from "./outbox.js";
 export type AppOsAuthorize = (app: string, operation: string, input: unknown, installation: string) =>
   Promise<{ ok: true; app: { identity: string }; scope: AppOsScope } | AppOsFailure>;
 
-/** Only the authorizer asks for approval: it alone knows the installation to name. */
-export type AppOsRefusalCode = Exclude<AppOsErrorCode, "approval_required">;
+/**
+ * Only the authorizer asks for approval or answers `conflict`: it alone knows
+ * the installation. Hosts take `conflict` as final for the document, so a
+ * terminal that is busy must not use it.
+ */
+export type AppOsRefusalCode = Exclude<AppOsErrorCode, "approval_required" | "conflict">;
+export type AppOsSourceCloseReason = Exclude<AppOsCloseReason, "conflict">;
+
+/** How an open stream closes when a later check refuses it. */
+function refusedCloseReason(code: AppOsErrorCode): AppOsCloseReason {
+  if (code === "conflict") return "conflict";
+  return code === "unavailable" || code === "busy" ? "unavailable" : "denied";
+}
 
 /** What a source writes to. `end` before `opened` refuses the open with `code`. */
 export interface AppOsStreamSink {
@@ -27,7 +38,7 @@ export interface AppOsStreamSink {
   confirm(): Promise<boolean>;
   opened(): void;
   event(event: { type: string }): void;
-  end(reason: AppOsCloseReason, code?: AppOsRefusalCode): void;
+  end(reason: AppOsSourceCloseReason, code?: AppOsRefusalCode): void;
   backlog(): number;
 }
 
@@ -118,7 +129,7 @@ export function openAppOsStream(options: {
   }
 
   /** The source finished or failed. What it already sent still goes out, unless the stream overflowed. */
-  function end(reason: AppOsCloseReason, code: AppOsRefusalCode = "unavailable"): void {
+  function end(reason: AppOsSourceCloseReason, code: AppOsRefusalCode = "unavailable"): void {
     if (!opened) { refuse(appOsFailure(code).error); return; }
     if (reason === "overflow") { close(reason); return; }
     if (!detach()) return;
@@ -161,12 +172,12 @@ export function openAppOsStream(options: {
     if (closed || current !== checks) return false;
     if (!result.ok) {
       if (!opened) refuse(result.error);
-      else close(result.error.code === "unavailable" || result.error.code === "busy" ? "unavailable" : "denied");
+      else close(refusedCloseReason(result.error.code));
       return false;
     }
     if (identity !== null && identity !== result.app.identity) {
-      if (!opened) refuse(appOsFailure("denied").error);
-      else close("denied");
+      if (!opened) refuse(appOsFailure("conflict").error);
+      else close("conflict");
       return false;
     }
     const first = identity === null;
