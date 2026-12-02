@@ -78,13 +78,13 @@ describe("the installation read when an app is opened", () => {
   const description = (name?: string) => new Response(JSON.stringify({ ok: true, result: { version: 1, operations: [], ...(name ? { installation: name } : {}) } }));
 
   /** Runs the launch query against a gateway whose session reply waits for `release`. */
-  async function open(describeApp: () => Promise<Response>) {
+  async function open(describeApp: () => Promise<Response>, appName = () => "Notes") {
     const described: unknown[] = [];
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
       const { pathname } = new URL(String(input));
-      if (pathname.endsWith("/api/apps")) return new Response(JSON.stringify([{ name: "Notes", slug: "notes", file: "notes/index.html", path: "/files/apps/notes/index.html" }]));
+      if (pathname.endsWith("/api/apps")) return new Response(JSON.stringify([{ name: appName(), slug: "notes", file: "notes/index.html", path: "/files/apps/notes/index.html" }]));
       if (pathname.endsWith(APP_OS_CALL_PATH)) { described.push(AppOsCallRequestSchema.parse(JSON.parse(init!.body as string))); return describeApp(); }
       await held;
       return new Response(JSON.stringify({ launchUrl: "/apps/notes/?session=fixture", expiresAt: 1_800_000_000_000 }));
@@ -97,10 +97,29 @@ describe("the installation read when an app is opened", () => {
 
   it("is read together with the session, before there is anything to load", async () => {
     const { described, release, launched } = await open(async () => description(installation));
-    expect(described).toEqual([{ app: "notes", operation: "os.describe", input: {} }]);
+    expect(described).toEqual(Array(2).fill({ app: "notes", operation: "os.describe", input: {} }));
     release();
-    await expect(launched).resolves.toMatchObject({ launchUrl: "/apps/notes/?session=fixture", installation });
-    expect(described).toHaveLength(1);
+    await expect(launched).resolves.toMatchObject({ launchUrl: "/apps/notes/?session=fixture", installation, appName: "Notes" });
+    expect(described).toHaveLength(2);
+  });
+
+  it("is refused when the app was replaced while its name was read, so a prompt never mixes two apps", async () => {
+    let installed = installation;
+    const { release, launched } = await open(async () => {
+      const answer = description(installed);
+      installed = replacement;
+      return answer;
+    });
+    release();
+    expect((await launched).installation).toBeUndefined();
+  });
+
+  it("comes with the name that was read for it, not with that of the app it replaced", async () => {
+    // The first catalog still has the old app; everything after it has the new one.
+    let catalogs = 0;
+    const { release, launched } = await open(async () => description(replacement), () => catalogs++ === 0 ? "Old Notes" : "New Notes");
+    release();
+    await expect(launched).resolves.toMatchObject({ installation: replacement, appName: "New Notes" });
   });
 
   it.each([
