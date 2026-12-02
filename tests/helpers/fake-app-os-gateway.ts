@@ -115,6 +115,9 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     static readonly OPEN = 1;
     readyState = 0;
     bufferedAmount = 0;
+    /** True: the connection takes nothing, so what the host sends stays in its buffer. */
+    stalled = false;
+    drain(): void { this.bufferedAmount = 0; }
     onmessage: ((event: { data: unknown }) => void) | null = null;
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
@@ -141,6 +144,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       return [...ids];
     }
     send(text: string): void {
+      if (this.stalled) this.bufferedAmount += appOsUtf8Bytes(text);
       const frame = AppOsClientFrameSchema.safeParse(JSON.parse(text));
       if (!frame.success || appOsUtf8Bytes(text) > MAX_APP_OS_CLIENT_FRAME_BYTES || this.readyState !== 1) {
         violations.push(`invalid client frame ${text.slice(0, 80)}`);

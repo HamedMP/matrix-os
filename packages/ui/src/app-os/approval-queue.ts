@@ -19,8 +19,12 @@ export interface ApprovalRequest {
   scope: AppOsScope;
   /** From `approval_required`. The approval reaches this installation only. */
   installation: string;
+  /** `mark()` from before the refused request went out. A matching approval saved since then answers this one. */
+  since: number;
 }
 export interface ApprovalQueue {
+  /** Names this moment, for `since`. */
+  mark(): number;
   /** Rejects when the approval could not be saved. */
   request(request: ApprovalRequest): Promise<ApprovalOutcome>;
   /** The app document closed or reloaded. Its requests end as denied. */
@@ -36,6 +40,8 @@ interface Entry extends AppOsGrantRequest { name: string; waiters: Set<Waiter>; 
 const MAX_WAITERS = 512;
 const MAX_VIEWERS = 256;
 const MAX_DENIALS_PER_VIEWER = 64;
+/** Saved approvals kept for refusals still on their way. */
+const MAX_SAVED = 256;
 
 const questionOf = ({ app, scope, installation }: AppOsGrantRequest) => JSON.stringify([app, scope, installation]);
 
@@ -58,6 +64,8 @@ export function createApprovalQueue({ ask, grant, timeoutMs }: {
 }): ApprovalQueue {
   const entries: Entry[] = [];
   const denials = new Map<string, Map<string, true>>();
+  const saved = new Map<string, AppOsGrantRequest & { at: number }>();
+  let saves = 0;
   let running = false;
 
   function remove(entry: Entry): void {
@@ -94,6 +102,7 @@ export function createApprovalQueue({ ask, grant, timeoutMs }: {
       try {
         if (!await answer(entry)) { settle(entry, "denied"); continue; }
         await grant({ app, scope, installation });
+        keepLatest(saved, questionOf(entry), { app, scope, installation, at: ++saves }, MAX_SAVED);
         for (const other of [...entries]) {
           if (other.app === app && other.installation === installation && appOsScopeSatisfied([scope], other.scope)) settle(other, "granted");
         }
@@ -110,10 +119,13 @@ export function createApprovalQueue({ ask, grant, timeoutMs }: {
   }
 
   return {
-    request({ viewerId, documentId, name, app, scope, installation }) {
+    mark: () => saves,
+    request({ viewerId, documentId, name, app, scope, installation, since }) {
       // Nobody is asked about an ordinary scope.
       if (!isAppOsRiskyScope(scope)) return Promise.resolve("denied");
       const wanted = { app, scope, installation };
+      if ([...saved.values()].some((grant) => grant.at > since && grant.app === app && grant.installation === installation
+        && appOsScopeSatisfied([grant.scope], scope))) return Promise.resolve("granted");
       const question = questionOf(wanted);
       const waiting = entries.reduce((total, entry) => total + entry.waiters.size, 0);
       if (denials.get(viewerId)?.has(question) || waiting >= MAX_WAITERS) {

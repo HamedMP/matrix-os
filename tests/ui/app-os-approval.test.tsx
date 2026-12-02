@@ -33,7 +33,7 @@ const A = "a".repeat(64);
 const B = "b".repeat(64);
 /** One window whose documents share a viewer, unless the test names another. */
 const ask = (queue: ApprovalQueue, documentId: string, scope: AppOsScope, other: Partial<ApprovalRequest> = {}) =>
-  queue.request({ viewerId: `viewer-of-${documentId}`, documentId, app: "term", name: "Term", scope, installation: A, ...other });
+  queue.request({ viewerId: `viewer-of-${documentId}`, documentId, app: "term", name: "Term", scope, installation: A, since: queue.mark(), ...other });
 
 // Owner outcome: one clear question per app and power, whose answer reaches only who asked.
 describe("approval queue", () => {
@@ -159,6 +159,28 @@ describe("approval queue", () => {
     expect(prompts).toHaveLength(4);
     queue.disposeDocument("d");
     expect(await again).toBe("denied");
+  });
+
+  it("uses an approval saved since the refused request went out, and only a matching one", async () => {
+    const { prompts, grants, queue } = setup();
+    const since = queue.mark();
+    const first = ask(queue, "one", "terminal.control");
+    await flush();
+    prompts[0]!.answer(true);
+    expect(await first).toBe("granted");
+    expect(await ask(queue, "two", "terminal.control", { since })).toBe("granted");
+    expect(await ask(queue, "two", "terminal.observe", { since })).toBe("granted");
+    expect(prompts).toHaveLength(1);
+    expect(grants).toHaveLength(1);
+    // A request sent after the approval was refused again, so it was revoked. The others match nothing saved.
+    const others = [ask(queue, "d", "terminal.control"), ask(queue, "d", "agents.run", { since }),
+      ask(queue, "d", "terminal.control", { since, app: "other" }), ask(queue, "d", "terminal.control", { since, installation: B })];
+    for (let index = 1; index <= others.length; index++) {
+      await flush();
+      expect(prompts).toHaveLength(index + 1);
+      prompts[index]!.answer(false);
+    }
+    expect(await Promise.all(others)).toEqual(["denied", "denied", "denied", "denied"]);
   });
 
   it("answers denied when the app was replaced while the prompt was open", async () => {
