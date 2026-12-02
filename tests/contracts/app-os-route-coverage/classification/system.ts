@@ -22,11 +22,12 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "/api/system/update/repair",
   ]),
   notForApps("Links the owner's AI subscription to this computer", [
-    "/api/chatgpt-plan/device/:p",
+    "/api/chatgpt-plan/device/capabilities",
     "/api/chatgpt-plan/device/challenge",
     "/api/chatgpt-plan/device/connect",
     "/api/chatgpt-plan/device/disconnect",
     "/api/chatgpt-plan/device/poll",
+    "/api/chatgpt-plan/device/poll-v2",
     "/api/chatgpt-plan/device/rebind-challenge",
     "/api/chatgpt-plan/device/reply",
   ]),
@@ -132,8 +133,9 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
   ]),
   // Voice
   planned(5, [
-    "/api/speech",
+    "/api/speech/capabilities",
     "/api/speech/transcriptions",
+    "/api/speech/transcriptions/:p",
     "/ws/vocal",
     "/ws/voice",
   ]),
