@@ -18,8 +18,8 @@ export interface TaskWorktree {
 }
 
 export interface WorktreePort {
-  /** Create the worktree for a branch (creating the branch from the default branch), or return the existing one. */
-  ensure(input: { projectSlug: string; ownerScope: OwnerScope; branch: string }): Promise<TaskWorktree>;
+  /** Create the worktree for a branch (creating the branch from `baseRef`), or return the existing one. */
+  ensure(input: { projectSlug: string; ownerScope: OwnerScope; branch: string; baseRef?: string }): Promise<TaskWorktree>;
   get(input: { projectSlug: string; ownerScope: OwnerScope; worktreeId: string }): Promise<TaskWorktree | null>;
 }
 
@@ -39,6 +39,8 @@ export interface GitSummary {
 export interface GitPort {
   /** Working-tree state and divergence from `defaultBranch`, with command timeouts. */
   summary(input: { cwd: string; defaultBranch: string }): Promise<GitSummary>;
+  /** The remote's default branch (`origin/HEAD`) seen from `cwd`; null when the repository does not record one. */
+  defaultBranch(cwd: string): Promise<string | null>;
 }
 
 export interface ChatPort {
@@ -48,7 +50,10 @@ export interface ChatPort {
   clearWorktree(ownerScope: OwnerScope, chatId: string): Promise<void>;
   /** The chat's current revision, or null when the owner has no such chat. */
   revision(ownerScope: OwnerScope, chatId: string): Promise<number | null>;
-  /** Admit the chat's first turn; idempotent on `clientRequestId`. */
+  /**
+   * Admit the chat's first turn; idempotent on `clientRequestId`. It names no root, so it runs where
+   * the chat's later turns run: the saved worktree when the Provider supports worktrees, else the project.
+   */
   admitFirstTurn(input: {
     principal: RequestPrincipal;
     ownerScope: OwnerScope;
@@ -57,7 +62,6 @@ export interface ChatPort {
     clientRequestId: string;
     text: string;
     selection: CanonicalChatModelSelection;
-    executionRoot: { kind: "project"; projectId: string } | { kind: "worktree"; projectId: string; worktreeId: string };
   }): Promise<void>;
   /** Agent status from each chat's latest run, one query for all ids. */
   statuses(ownerScope: OwnerScope, chatIds: readonly string[]): Promise<Record<string, TaskAgentStatus>>;

@@ -107,7 +107,8 @@ export class ProjectTaskWork {
       if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
       if (!worktree) {
         const branch = row.branch ?? taskBranchName(view.key, view.title);
-        const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: slug, ownerScope: caller.ownerScope, branch }));
+        const baseRef = await this.defaultBranch(context, root.path);
+        const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: slug, ownerScope: caller.ownerScope, branch, baseRef }));
         row = await sessions.recordWorktree(context.scope, taskId, ensured.id, ensured.branch);
         worktree = row.worktree_id === ensured.id ? ensured : await this.port(() => this.options.ports.worktrees.get({
           projectSlug: slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
@@ -130,12 +131,10 @@ export class ProjectTaskWork {
         try {
           const revision = await this.port(() => this.options.ports.chats.revision(caller.ownerScope, chatId));
           if (revision === null) throw new ProjectTaskError("task_session_unavailable");
+          // No root named: admission uses the default bound above, or the project for a Provider without worktrees.
           await this.options.ports.chats.admitFirstTurn({
             principal, ownerScope: caller.ownerScope, chatId, baseRevision: revision,
             clientRequestId: `req_turn_${seed.slice(0, 40)}`, text, selection: body.selection,
-            executionRoot: worktree
-              ? { kind: "worktree", projectId: context.project.id, worktreeId: worktree.id }
-              : { kind: "project", projectId: context.project.id },
           });
           sent = true;
         } catch (error: unknown) {
@@ -215,7 +214,9 @@ export class ProjectTaskWork {
     const row = await this.options.tasks.requireRow(context, taskId);
     const checkout = await this.checkout(context, caller, row);
     const cwd = checkout?.path ?? null;
-    const local = checkout?.own ? await this.port(() => this.options.ports.git.summary({ cwd: checkout.path, defaultBranch: this.defaultBranch(context) })) : null;
+    const local = checkout?.own
+      ? await this.port(async () => this.options.ports.git.summary({ cwd: checkout.path, defaultBranch: await this.defaultBranch(context, checkout.path) }))
+      : null;
     // Without a checkout nothing was looked up, so the stored summary stays; only a lookup can say there is no PR.
     let lookup: PullRequestLookup = cwd ? { status: "ok", pullRequest: null } : { status: "unavailable" };
     // When the answer was observed: a lookup that started before a newer stored answer is stale.
@@ -251,8 +252,9 @@ export class ProjectTaskWork {
     const cwd = checkout?.path;
     if (!cwd || !row.branch) throw new ProjectTaskError("invalid_request");
     const view = await this.options.tasks.task(context, row);
+    const baseBranch = await this.defaultBranch(context, cwd);
     const lookup = await this.options.ports.pullRequests.open({
-      cwd, branch: row.branch, baseBranch: this.defaultBranch(context), draft,
+      cwd, branch: row.branch, baseBranch, draft,
       title: `${view.key}: ${view.title}`.slice(0, 256),
       body: [view.description.trim().slice(0, 20_000), `Board task ${view.key}.`].filter(Boolean).join("\n\n"),
     });
@@ -260,7 +262,7 @@ export class ProjectTaskWork {
     const observedAt = this.now();
     const key = this.cacheKey(context, taskId, row.branch);
     if (lookup.status === "ok") this.cache.set(key, lookup, observedAt.getTime()); else this.cache.delete(key);
-    const local = checkout.own ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: this.defaultBranch(context) })) : null;
+    const local = checkout.own ? await this.port(() => this.options.ports.git.summary({ cwd, defaultBranch: baseBranch })) : null;
     const { task, stale } = await this.storeLookup(context, row, lookup, observedAt);
     return { git: this.summary(row.branch, local, lookup, task, stale), task };
   }
@@ -323,9 +325,17 @@ export class ProjectTaskWork {
     return this.options.sessions.recordWorktree(context.scope, row.id, worktree.id, worktree.branch);
   }
 
-  private defaultBranch(context: BoardContext): string {
-    const configured = context.project.defaultBranch ?? "main";
-    return TaskBranchSchema.safeParse(configured).success ? configured : "main";
+  /** The project's configured default branch, else the remote's (`origin/HEAD`), else `main`. */
+  private async defaultBranch(context: BoardContext, cwd: string): Promise<string> {
+    let configured = context.project.defaultBranch;
+    if (!configured) {
+      try {
+        configured = await this.options.ports.git.defaultBranch(cwd) ?? undefined;
+      } catch (error: unknown) {
+        console.warn("[project-tasks] remote default branch lookup failed", error instanceof Error ? error.name : typeof error);
+      }
+    }
+    return configured && TaskBranchSchema.safeParse(configured).success ? configured : "main";
   }
 
   private cacheKey(context: BoardContext, taskId: string, branch: string): string {
