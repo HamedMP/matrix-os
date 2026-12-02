@@ -1320,6 +1320,7 @@ export async function createGateway(config: GatewayConfig) {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
     logUnexpectedJsonParseFailure, projectPathAdmission: officeDocuments.projectPathAdmission,
+    appsWriteAllowed: appOs.appsWriteAllowed,
   });
 
   registerAppIntegrationCapabilities(app, {

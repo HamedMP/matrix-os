@@ -10,6 +10,8 @@ export interface BridgeFileRouteOptions {
   env?: NodeJS.ProcessEnv;
   /** The owner file routes' collaboration fence; app writes into a shared or fenced project are refused. */
   projectPathAdmission?: LegacyProjectPathAdmission;
+  /** The owner's `apps.write` approvals; without them no app changes files under `apps/`. */
+  appsWriteAllowed?: (app: string) => Promise<boolean>;
 }
 
 /**
@@ -25,6 +27,7 @@ export function registerBridgeFileRoutes(app: Hono, options: BridgeFileRouteOpti
     homePath: options.homePath,
     ownerIds,
     resolveOwner: (context) => requireRequestPrincipal(context, principalConfig).userId,
+    ...(options.appsWriteAllowed ? { appsWriteAllowed: options.appsWriteAllowed } : {}),
     ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
   }));
 }

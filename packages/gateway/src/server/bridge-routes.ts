@@ -24,6 +24,8 @@ export interface BridgeDataRouteOptions {
   logUnexpectedJsonParseFailure(context: string, error: unknown): void;
   /** The owner file routes' collaboration fence, applied to app file writes; undefined without a collaboration database. */
   projectPathAdmission?: LegacyProjectPathAdmission | undefined;
+  /** The owner's `apps.write` approvals, from the App OS API. */
+  appsWriteAllowed?: (app: string) => Promise<boolean>;
 }
 
 /**
@@ -53,7 +55,8 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
     broadcast, queryBodyLimit, dataBodyLimit, logUnexpectedJsonParseFailure,
   } = options;
   registerBridgeFileRoutes(app, {
-    homePath, ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
+    homePath, ...(options.appsWriteAllowed ? { appsWriteAllowed: options.appsWriteAllowed } : {}),
+    ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
   });
   // Structured query API (Postgres-backed)
   app.post("/api/bridge/query", queryBodyLimit, async (c) => {
