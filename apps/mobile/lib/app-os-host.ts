@@ -3,7 +3,7 @@ import {
   APP_OS_STREAMS_PER_DOCUMENT, AppOsCallReplySchema, AppOsCallRequestSchema, AppOsDescriptionSchema, AppOsError,
   AppOsClientFrameSchema, AppOsGrantRequestSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
   MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, createAppOsChunkAssembler,
-  type AppOsCallReply, type AppOsClientFrame, type AppOsFailure, type AppOsServerFrame, type AppOsTransport,
+  type AppOsCallReply, type AppOsClientFrame, type AppOsCloseReason, type AppOsFailure, type AppOsServerFrame, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import { combineAbortSignals } from "@matrix-os/contracts/runtime-lifecycle";
 import type { AppOsApprovals } from "./app-os-approvals";
@@ -62,17 +62,26 @@ function pageFailure({ error: { code, scope } }: AppOsFailure): AppOsFailure {
 /**
  * App OS API for one app document. `dispose` ends its calls, prompts, streams
  * and socket. `installation` was read before the document loaded and never
- * changes: after a `conflict` only a new document can use the API again.
+ * changes. A `conflict` means the app was replaced: it ends everything here for
+ * good, and only a new document can use the API again.
  */
 export function createMobileAppOsHost({ app, installation, launch, connection, approvals }: {
   app: string; installation: string | undefined; launch: string; connection(): AppOsConnection | undefined; approvals: AppOsApprovals;
 }): MobileAppOsHost {
   const lifetime = new AbortController();
+  /** Aborted once the app was replaced. */
+  const replaced = new AbortController();
   const streams = new Map<string, Stream>();
   let link: Link | null = null;
   let streamSeq = 0;
 
+  function replace(): void {
+    replaced.abort();
+    if (link) drop(link, "conflict");
+  }
+
   function connected(): AppOsConnection {
+    if (replaced.signal.aborted) throw new AppOsError("conflict");
     const current = connection();
     if (!current || lifetime.signal.aborted) throw new AppOsError("unavailable");
     return current;
@@ -89,7 +98,9 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
         await response.body?.cancel();
         return appOsFailure(response.status === 413 ? "too_large" : "unavailable");
       }
-      return AppOsCallReplySchema.parse(await readBoundedJsonReply(response, maxReply, signal));
+      const reply = AppOsCallReplySchema.parse(await readBoundedJsonReply(response, maxReply, signal));
+      if (!reply.ok && reply.error.code === "conflict" && !lifetime.signal.aborted) replace();
+      return reply;
     } catch (error: unknown) {
       warn("request unavailable", error);
       return appOsFailure("unavailable");
@@ -103,15 +114,18 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (first.ok) return first;
     const { code, scope } = first.error;
     if (code !== "approval_required" || !scope || !installation) return pageFailure(first);
-    if (first.error.installation !== installation) return appOsFailure("conflict");
+    if (first.error.installation !== installation) replace();
+    // An aborted signal shows no prompt.
+    const asking = combineAbortSignals(lifetime.signal, replaced.signal);
     const outcome = await approvals.request({
-      launch, computer: target.computer, app, name: target.name, scope, installation, signal: lifetime.signal,
+      launch, computer: target.computer, app, name: target.name, scope, installation, signal: asking.signal,
       async grant() {
         const body = JSON.stringify(AppOsGrantRequestSchema.parse({ app, scope, installation }));
         const reply = await post(target, APP_GRANTS_PATH, body, MAX_GRANT_REPLY_BYTES);
         if (!reply.ok) throw new AppOsError(reply.error.code);
       },
-    });
+    }).finally(asking.dispose);
+    if (replaced.signal.aborted) return appOsFailure("conflict");
     if (lifetime.signal.aborted || outcome === "unavailable") return appOsFailure("unavailable");
     if (outcome === "denied") return appOsFailure("denied", scope);
     const second = await attempt();
@@ -124,23 +138,23 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     catch (error: unknown) { warn("socket send failed", error); drop(link); }
   }
 
-  function end(id: string, reason: string): void {
+  function end(id: string, reason: AppOsCloseReason): void {
     const stream = streams.get(id);
     if (!stream) return;
     streams.delete(id);
-    if (stream.answer) stream.answer(appOsFailure(reason === "denied" ? "denied" : "unavailable"));
+    if (stream.answer) stream.answer(appOsFailure(reason === "denied" || reason === "conflict" ? reason : "unavailable"));
     else stream.handlers.onClose(reason);
   }
 
   /** Forgets the socket and ends every stream it carried. */
-  function drop(target: Link): void {
+  function drop(target: Link, reason: AppOsCloseReason = "unavailable"): void {
     if (link !== target) return;
     link = null;
     clearInterval(target.ping);
     target.settle.reject(new AppOsError("unavailable"));
     try { target.ws?.close(); }
     catch (error: unknown) { warn("socket close failed", error); }
-    for (const id of [...streams.keys()]) end(id, "unavailable");
+    for (const id of [...streams.keys()]) end(id, reason);
   }
 
   function parseFrame(data: unknown): AppOsServerFrame | null {
@@ -169,7 +183,8 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     // The stream may have closed while this frame was on its way.
     const stream = streams.get(frame.id);
     if (!stream) return;
-    if (frame.type === "opened") { stream.answer?.({ ok: true }); stream.answer = null; }
+    if ((frame.type === "closed" && frame.reason === "conflict") || (frame.type === "error" && frame.error.code === "conflict")) replace();
+    else if (frame.type === "opened") { stream.answer?.({ ok: true }); stream.answer = null; }
     else if (frame.type === "closed") end(frame.id, frame.reason);
     else if (frame.type === "error") {
       if (!stream.answer) { end(frame.id, "unavailable"); return; }
@@ -237,6 +252,7 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
       const reply = await post(connected(), APP_OS_CALL_PATH, JSON.stringify({ app, operation: APP_OS_DESCRIBE_OPERATION, input: {}, installation }), MAX_APP_OS_CALL_REPLY_BYTES);
       if (!reply.ok) throw new AppOsError(reply.error.code);
       const { version, operations, installation: described } = AppOsDescriptionSchema.parse(reply.result);
+      if (installation && described && described !== installation) replace();
       // Another installation's powers are not this document's.
       if (described !== installation) throw new AppOsError("unavailable");
       return { version, operations };

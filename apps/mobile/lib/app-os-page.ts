@@ -1,6 +1,7 @@
 import {
   APP_OS_CALLS_IN_FLIGHT_PER_APP, APP_OS_ENVELOPE_BYTES, APP_OS_HOST_TIMEOUT_MS, APP_OS_PROMPT_TIMEOUT_MS, AppOsError,
   MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  isAppOsAppOperationName,
 } from "@matrix-os/contracts/app-os";
 import { z } from "zod/v4";
 import type { MobileAppOsHost } from "./app-os-host";
@@ -117,6 +118,8 @@ export function createAppOsPage(host: MobileAppOsHost | null, inject: (batch: ob
     if (!host) return appOsFailure("unavailable");
     if (request.data.kind === "os.describe") return { ok: true, result: await host.describe() };
     const { operation, input } = request.data.input;
+    // A page can skip the injected client, which refuses these as well.
+    if (!isAppOsAppOperationName(operation)) return appOsFailure("invalid_request");
     if (request.data.kind === "os.call") return host.call(operation, input);
     const { stream } = request.data.input;
     if (streams.has(stream)) return appOsFailure("invalid_request");
