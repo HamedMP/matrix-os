@@ -10,6 +10,7 @@ import type { QueryEngine } from "../app-db-query.js";
 import type { KvStore } from "../app-db-kv.js";
 import type { ServerMessage } from "./types.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
+import type { AppsWriteCheck } from "../app-files/apps-write.js";
 import { registerBridgeFileRoutes } from "./bridge-file-routes.js";
 
 export interface BridgeDataRouteOptions {
@@ -25,7 +26,7 @@ export interface BridgeDataRouteOptions {
   /** The owner file routes' collaboration fence, applied to app file writes; undefined without a collaboration database. */
   projectPathAdmission?: LegacyProjectPathAdmission | undefined;
   /** The owner's `apps.write` approvals, from the App OS API. */
-  appsWriteAllowed?: (app: string) => Promise<boolean>;
+  appsWriteAllowed?: AppsWriteCheck;
 }
 
 /**
