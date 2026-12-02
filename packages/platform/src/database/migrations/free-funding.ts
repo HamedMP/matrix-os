@@ -1,6 +1,7 @@
-import { FREE_MANAGED_MODEL_ID, RETIRED_FREE_MANAGED_MODEL_IDS } from '@matrix-os/contracts';
+import { FREE_MANAGED_MODEL_ID } from '@matrix-os/contracts';
 import { sql } from 'kysely';
 import type { PlatformMigrationExecutor } from '../migration-types.js';
+import { RETIRED_FREE_MODEL_POLICIES } from '../../free-tier/funded-policy.js';
 
 /**
  * Spec 2691 (ENG-520 Task P7): free Matrix AI funding. Every free funded
@@ -36,6 +37,6 @@ export async function migrateFreeFunding(db: PlatformMigrationExecutor): Promise
       revision = revision + 1,
       updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
     WHERE uses_free_model_default = true
-      AND allowed_model_ids IN (${sql.join(RETIRED_FREE_MANAGED_MODEL_IDS.map(model => JSON.stringify([model])))})
+      AND allowed_model_ids IN (${sql.join(RETIRED_FREE_MODEL_POLICIES)})
   `.execute(db);
 }

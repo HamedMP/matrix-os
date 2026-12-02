@@ -1,4 +1,4 @@
-import { FREE_MANAGED_MODEL_ID } from '@matrix-os/contracts';
+import { FREE_MANAGED_MODEL_ID, RETIRED_FREE_MANAGED_MODEL_IDS } from '@matrix-os/contracts';
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
@@ -195,6 +195,34 @@ export async function raiseEarlierFreeBudgetDefault(
     ?? await executor.selectFrom('ai_funded_runtime_policies').select(['monthly_budget_microusd', 'revision'])
       .where('machine_id', '=', machineId).executeTakeFirstOrThrow();
   return { budgetMicrousd: Number(raised.monthly_budget_microusd), revision: raised.revision };
+}
+
+/** The exact policy text the free starter initializer wrote for each retired free default. */
+export const RETIRED_FREE_MODEL_POLICIES: readonly string[] = RETIRED_FREE_MANAGED_MODEL_IDS.map(model => JSON.stringify([model]));
+
+/**
+ * A free runtime registered while its default model was one Cloudflare has since stopped serving
+ * holds only that model, so Matrix AI never becomes ready for it (ENG-520). Replace exactly that
+ * system default with the current free model; an operator-set policy has `uses_free_model_default`
+ * false and is never touched. The platform migration repairs existing rows; this repairs rows an
+ * older platform revision writes during a rollout, on registration, funding read, and admission.
+ * Compare-and-set on the stored text and the flag, so it is idempotent. Returns what is now stored.
+ */
+export async function replaceRetiredFreeModelDefault(
+  executor: Executor, machineId: string,
+  current: { allowedModelIds: string; revision: number; systemDefault: boolean }, at: string,
+): Promise<{ allowedModelIds: string; revision: number }> {
+  const stored = { allowedModelIds: current.allowedModelIds, revision: current.revision };
+  if (!current.systemDefault || !RETIRED_FREE_MODEL_POLICIES.includes(current.allowedModelIds)) return stored;
+  const replaced = await executor.updateTable('ai_funded_runtime_policies').set({
+    allowed_model_ids: JSON.stringify([FREE_MANAGED_MODEL_ID]), revision: sql<number>`revision + 1`, updated_at: at,
+  }).where('machine_id', '=', machineId).where('allowed_model_ids', '=', current.allowedModelIds)
+    .where('uses_free_model_default', '=', true)
+    .returning(['allowed_model_ids', 'revision']).executeTakeFirst()
+    // A concurrent policy write won: use what it stored.
+    ?? await executor.selectFrom('ai_funded_runtime_policies').select(['allowed_model_ids', 'revision'])
+      .where('machine_id', '=', machineId).executeTakeFirstOrThrow();
+  return { allowedModelIds: replaced.allowed_model_ids, revision: replaced.revision };
 }
 
 export function utcDayStart(now: Date): string {

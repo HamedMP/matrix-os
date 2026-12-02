@@ -64,6 +64,24 @@ describe('free runtime retired model default', () => {
       .resolves.toMatchObject({ policy: { allowedModelIds: [FREE_MANAGED_MODEL_ID] } });
   });
 
+  it('repairs a retired default written after the migration on registration and the first funding read', async () => {
+    // An old platform revision still serving traffic during rollout writes the retired default after generation 37 ran.
+    await migratePlatformSchema(db.kysely);
+    await freeRuntimeOnRetiredDefault('free-3');
+    await db.transaction(trx => initializeCustomerFundedStarterPolicy(trx, 'free-3', { now: AT, env: ENV }));
+    const models = async () => JSON.parse((await db.executor.selectFrom('ai_funded_runtime_policies').select('allowed_model_ids')
+      .where('machine_id', '=', 'free-3').executeTakeFirstOrThrow()).allowed_model_ids) as string[];
+    expect(await models()).toEqual([FREE_MANAGED_MODEL_ID]);
+
+    const identity = await freeRuntimeOnRetiredDefault('free-4');
+    const repo = createAiFundedPolicyRepository({ db, credentialHashSecret: 'h'.repeat(32), now: () => new Date(AT),
+      freeFunding: { dailyFundedSpendMicrousd: 100_000_000 } });
+    const summary = await repo.getRuntimeFundingSummary(identity, {});
+    expect(summary.policy.allowedModelIds).toEqual([FREE_MANAGED_MODEL_ID]);
+    await expect(repo.issueRuntimeCredential(identity))
+      .resolves.toMatchObject({ policy: { allowedModelIds: [FREE_MANAGED_MODEL_ID] } });
+  });
+
   it('leaves operator-set and paid policies untouched', async () => {
     await freeRuntimeOnRetiredDefault('free-2');
     await db.executor.updateTable('ai_funded_runtime_policies').set({ uses_free_model_default: false })
