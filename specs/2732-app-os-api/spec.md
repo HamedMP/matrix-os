@@ -127,7 +127,7 @@ schemas only; the gateway binds names to handlers.
 ```ts
 await MatrixOS.os.describe();                      // { version, operations: [{ name, state }] }
 await MatrixOS.os.call("terminal.tabs.list", {});
-const tab = await MatrixOS.os.subscribe("terminal.tab.attach", { ref, cols, rows }, {
+const tab = await MatrixOS.os.subscribe("terminal.tab.attach", { ref, mode: "control", cols, rows }, {
   onEvent(frame) {}, onClose(reason) {},
 });
 tab.send({ type: "input", data: "ls\r" }); tab.close();

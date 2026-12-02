@@ -85,10 +85,13 @@ export const AppOsErrorSchema = z.strictObject({
   message: z.string(),
   scope: AppOsScopeSchema.optional(),
   installation: AppOsInstallationSchema.optional(),
-}).overwrite((error) => ({ ...error, message: APP_OS_ERROR_MESSAGES[error.code] }));
+}).refine((error) => error.code !== "approval_required" || (error.scope !== undefined && error.installation !== undefined))
+  .overwrite((error) => ({ ...error, message: APP_OS_ERROR_MESSAGES[error.code] }));
 export type AppOsErrorBody = { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string };
 export type AppOsFailure = { ok: false; error: AppOsErrorBody };
-/** A failure reply with the fixed message of its code. */
+/** A failure reply with the fixed message of its code. An approval challenge always names what to approve. */
+export function appOsFailure(code: "approval_required", scope: AppOsScope, installation: string): AppOsFailure;
+export function appOsFailure(code: Exclude<AppOsErrorCode, "approval_required">, scope?: AppOsScope): AppOsFailure;
 export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope, installation?: string): AppOsFailure {
   return { ok: false, error: {
     code, message: APP_OS_ERROR_MESSAGES[code], ...(scope ? { scope } : {}), ...(installation ? { installation } : {}),
@@ -180,7 +183,7 @@ export type AppOsServerFrame = z.infer<typeof AppOsServerFrameSchema>;
  * than the last one delivered. Any gap, repeat, mix or oversize throws and
  * drops what was collected; the host then closes the stream.
  */
-export function createAppOsChunkAssembler() {
+export function createAppOsChunkAssembler(streamId: string) {
   let pending: { seq: number; total: number; parts: string[] } | null = null;
   let deliveredSeq = -1;
   function invalid(): never {
@@ -192,7 +195,7 @@ export function createAppOsChunkAssembler() {
       const parsed = AppOsChunkSchema.safeParse(input);
       if (!parsed.success) return invalid();
       const chunk = parsed.data;
-      if (chunk.seq <= deliveredSeq) return invalid();
+      if (chunk.id !== streamId || chunk.seq <= deliveredSeq) return invalid();
       const current = pending ?? { seq: chunk.seq, total: chunk.total, parts: [] };
       if (chunk.seq !== current.seq || chunk.total !== current.total || chunk.index !== current.parts.length) return invalid();
       current.parts.push(chunk.data);

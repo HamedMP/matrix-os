@@ -190,8 +190,8 @@ describe("App OS protocol", () => {
       { app: "my-app", operation: "Terminal/../x", input: {} },
       { app: "my-app", operation: "terminal.tabs.list", input: {}, scope: "terminal.control" },
     ]) expect(AppOsCallRequestSchema.safeParse(request).success).toBe(false);
-    expect(AppOsCallReplySchema.parse(appOsFailure("approval_required", "terminal.control"))).toEqual({
-      ok: false, error: { code: "approval_required", message: APP_OS_ERROR_MESSAGES.approval_required, scope: "terminal.control" },
+    expect(AppOsCallReplySchema.parse(appOsFailure("undeclared", "terminal.control"))).toEqual({
+      ok: false, error: { code: "undeclared", message: APP_OS_ERROR_MESSAGES.undeclared, scope: "terminal.control" },
     });
     expect(AppOsGrantRequestSchema.safeParse({ app: "my-app", scope: "everything" }).success).toBe(false);
     const entry = { app: "my-app", name: "My App", scopes: ["terminal.control"] };
@@ -238,6 +238,16 @@ describe("App OS approvals", () => {
     expect(AppOsGrantRequestSchema.safeParse({ ...grant, installation: "123:456" }).success).toBe(false);
   });
 
+  it("refuses an approval challenge a host could not act on", () => {
+    const error = { code: "approval_required", message: "x", scope: "terminal.control", installation };
+    expect(AppOsCallReplySchema.safeParse({ ok: false, error }).success).toBe(true);
+    for (const missing of ["scope", "installation"] as const) {
+      const { [missing]: _dropped, ...rest } = error;
+      expect(AppOsCallReplySchema.safeParse({ ok: false, error: rest }).success, missing).toBe(false);
+      expect(AppOsServerFrameSchema.safeParse({ type: "error", id: "s1", error: rest }).success, missing).toBe(false);
+    }
+  });
+
   it("never carries a producer's own error text", () => {
     const error = { code: "unavailable", message: "connect ECONNREFUSED /run/zellij" };
     const fixed = { code: "unavailable", message: APP_OS_ERROR_MESSAGES.unavailable };
@@ -254,7 +264,7 @@ describe("App OS snapshot chunks", () => {
 
   it("rebuilds the exact event, even when a split falls inside a character", () => {
     const emoji = text.indexOf("\ud83d");
-    const assembler = createAppOsChunkAssembler();
+    const assembler = createAppOsChunkAssembler("s1");
     const split = chunks(1, [text.slice(0, emoji + 1), text.slice(emoji + 1)]);
     expect(assembler.push(split[0]!)).toEqual({ done: false });
     expect(assembler.push(split[1]!)).toEqual({ done: true, event });
@@ -269,15 +279,23 @@ describe("App OS snapshot chunks", () => {
       [first, { ...second, seq: 2 }], [first, { ...second, total: 4 }], [first, chunks(2)[0]!],
     ];
     for (const sequence of bad) {
-      const assembler = createAppOsChunkAssembler();
+      const assembler = createAppOsChunkAssembler("s1");
       for (const chunk of sequence.slice(0, -1)) assembler.push(chunk);
       expect(() => assembler.push(sequence.at(-1)!)).toThrow("Invalid snapshot chunk");
       expect(assembler.push(first)).toEqual({ done: false });
     }
   });
 
+  it("rejects a chunk of another stream, first or later", () => {
+    const [first, second] = chunks() as [AppOsChunk, AppOsChunk];
+    expect(() => createAppOsChunkAssembler("s1").push({ ...first, id: "s2" })).toThrow("Invalid snapshot chunk");
+    const assembler = createAppOsChunkAssembler("s1");
+    assembler.push(first);
+    expect(() => assembler.push({ ...second, id: "s2" })).toThrow("Invalid snapshot chunk");
+  });
+
   it("rejects an event that was already delivered", () => {
-    const assembler = createAppOsChunkAssembler();
+    const assembler = createAppOsChunkAssembler("s1");
     const single = chunks(5, [text])[0]!;
     expect(assembler.push(single)).toEqual({ done: true, event });
     expect(() => assembler.push(single)).toThrow("Invalid snapshot chunk");
@@ -293,14 +311,14 @@ describe("App OS snapshot chunks", () => {
       { ...first, data: "é".repeat(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 2 + 1) },
     ];
     for (const chunk of over) {
-      expect(() => createAppOsChunkAssembler().push(chunk)).toThrow("Invalid snapshot chunk");
+      expect(() => createAppOsChunkAssembler("s1").push(chunk)).toThrow("Invalid snapshot chunk");
       expect(AppOsServerFrameSchema.safeParse(chunk).success).toBe(false);
     }
-    expect(createAppOsChunkAssembler().push({ ...first, total: APP_OS_SNAPSHOT_MAX_CHUNKS })).toEqual({ done: false });
+    expect(createAppOsChunkAssembler("s1").push({ ...first, total: APP_OS_SNAPSHOT_MAX_CHUNKS })).toEqual({ done: false });
   });
 
   it("rejects text that is not JSON", () => {
-    expect(() => createAppOsChunkAssembler().push({ ...chunks()[0]!, total: 1, data: "{" })).toThrow("Invalid snapshot chunk");
+    expect(() => createAppOsChunkAssembler("s1").push({ ...chunks()[0]!, total: 1, data: "{" })).toThrow("Invalid snapshot chunk");
   });
 });
 
@@ -371,7 +389,7 @@ describe.each([
   it("rejects with a code and a generic message only", async () => {
     const replies: [() => Promise<unknown>, object][] = [
       [async () => ({ ok: false, error: { code: "undeclared", message: "/home/x leaked" } }), fails("undeclared")],
-      [async () => appOsFailure("approval_required", "terminal.control"), { ...fails("approval_required"), scope: "terminal.control" }],
+      [async () => appOsFailure("approval_required", "terminal.control", "a".repeat(64)), { ...fails("approval_required"), scope: "terminal.control" }],
       [async () => ({ ok: false, error: { code: "toString", message: "x" } }), fails("unavailable")],
       [async () => ({ ok: false }), fails("unavailable")],
       [async () => ({ ok: 1, result: 1 }), fails("unavailable")],
@@ -429,6 +447,16 @@ describe.each([
     }
     expect(transport.call).not.toHaveBeenCalled();
     expect(transport.open).not.toHaveBeenCalled();
+  });
+
+  it("gives an app only known close reasons", async () => {
+    for (const [reason, seen] of [["overflow", "overflow"], ["ECONNRESET 10.0.0.1", "unavailable"], ["toString", "unavailable"]] as const) {
+      const { matrix, state } = await setup();
+      const onClose = vi.fn();
+      await matrix.terminal.events({}, { onClose });
+      state.handlers!.onClose(reason);
+      expect(onClose.mock.calls).toEqual([[seen]]);
+    }
   });
 
   it("does not give an app the installation of an approval", async () => {
