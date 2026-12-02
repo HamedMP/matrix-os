@@ -398,6 +398,9 @@ type MatrixOSCallArgs = {
     : [operation: N, input: MatrixOSOperations[N]["input"]];
 }[MatrixOSCallName];
 
+/** `never` for a name that could be several operations: narrow it before subscribing. */
+type MatrixOSOneName<N extends string, All extends string = N> = N extends unknown ? ([All] extends [N] ? N : never) : never;
+
 /**
  * Matrix capabilities under the scopes in `permissions` of matrix.json. A risky
  * one asks the owner once per app.
@@ -409,7 +412,7 @@ export interface MatrixOSSystem {
   }>;
   call<A extends MatrixOSCallArgs>(...args: A): Promise<MatrixOSOperations[A[0]]["output"]>;
   subscribe<N extends MatrixOSSubscribeName>(
-    operation: N, input: MatrixOSOperations[N]["input"], handlers: MatrixOSStreamHandlers<N>,
+    operation: N & MatrixOSOneName<N>, input: MatrixOSOperations[N]["input"], handlers: MatrixOSStreamHandlers<N>,
   ): Promise<MatrixOSStream<N>>;
   /** For operations `describe()` names but this file does not type. */
   dynamic: {
