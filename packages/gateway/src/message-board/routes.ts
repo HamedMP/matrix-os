@@ -30,7 +30,22 @@ export function boardErrorResponse(c: Context, error: unknown) {
   }
   // Server log only: the name, any SQLSTATE and the message, so an unexpected failure is diagnosable.
   console.error("[message-board] request failed:", describeUnexpected(error));
-  return c.json(boardErrorBody("unavailable"), 503);
+  return c.json(boardErrorBody("unavailable", unexpectedFailureClass(error)), 503);
+}
+
+// Postgres has no SQLSTATE class starting with E, so five-letter Node errno codes such as EPERM stay unknown.
+const SQLSTATE = /^[0-9A-DF-Z][0-9A-Z]{4}$/;
+const CONNECTION_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN"]);
+
+/** Maps an unexpected failure to an allowlisted class that is safe to return: never its message. */
+function unexpectedFailureClass(error: unknown): "connection" | "timeout" | "unknown" | `db_error${string}` {
+  if (!(error instanceof Error)) return "unknown";
+  const raw = (error as unknown as { code?: unknown }).code;
+  const code = typeof raw === "string" ? raw : "";
+  if (error.name === "TimeoutError" || code === "ETIMEDOUT") return "timeout";
+  if (CONNECTION_CODES.has(code)) return "connection";
+  if (SQLSTATE.test(code)) return `db_error:${code.slice(0, 2)}`;
+  return "unknown";
 }
 
 /** An agent may post under a profile name; a profile never grants anything. */

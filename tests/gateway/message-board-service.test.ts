@@ -63,7 +63,7 @@ describe("MessageBoardService", () => {
     await sql`CREATE TRIGGER drop_board_insert BEFORE INSERT ON board_boards FOR EACH ROW EXECUTE FUNCTION drop_board_insert()`.execute(db);
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      expect(await reason(service.listBoards(OWNER))).toBe("unavailable");
+      expect(await reason(service.listBoards(OWNER))).toBe("board_missing");
       expect(logged).toHaveBeenCalledWith(expect.stringContaining("[message-board] default board is missing after its insert"));
     } finally {
       logged.mockRestore();

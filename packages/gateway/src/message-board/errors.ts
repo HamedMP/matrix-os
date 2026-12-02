@@ -20,6 +20,7 @@ const STATUS: Record<MessageBoardErrorReason, 400 | 403 | 404 | 408 | 409 | 410 
   invalid_needs: 400, revision_conflict: 409, label_conflict: 409, reserved_label: 400, duplicate_id: 409,
   message_deleted: 410, forbidden: 403, channel_exists: 409, not_found: 404, invalid_input: 400,
   unavailable: 503, limit_reached: 409, thread_full: 409, rate_limited: 429, missed: 410, board_unavailable: 503,
+  board_missing: 503,
 };
 
 const COPY: Record<MessageBoardErrorReason, string> = {
@@ -49,6 +50,7 @@ const COPY: Record<MessageBoardErrorReason, string> = {
   rate_limited: "Too many writes. Try again shortly.",
   missed: "Those events are no longer retained.",
   board_unavailable: "The message board is not running on this computer.",
+  board_missing: "The message board could not set up its default board.",
 };
 
 const NEXT: Partial<Record<MessageBoardErrorReason, string>> = {
@@ -65,7 +67,7 @@ export function boardErrorStatus(reason: MessageBoardErrorReason) {
   return STATUS[reason];
 }
 
-export function boardErrorBody(reason: MessageBoardErrorReason): MessageBoardErrorBody {
+export function boardErrorBody(reason: MessageBoardErrorReason, cause?: string): MessageBoardErrorBody {
   const next = NEXT[reason];
-  return { error: COPY[reason], reason, ...(next ? { next } : {}) };
+  return { error: COPY[reason], reason, ...(next ? { next } : {}), ...(cause ? { cause } : {}) };
 }

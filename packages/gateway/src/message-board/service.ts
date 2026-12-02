@@ -86,7 +86,7 @@ export class MessageBoardService {
     if (board) return board;
     // A conflict that no read can see means the row is hidden (grants, policies, triggers) or the owner id differs.
     console.error(`[message-board] default board is missing after its insert (inserted=${inserted.rows.length}, ownerIdLength=${ownerId.length})`);
-    return boardFail("unavailable");
+    return boardFail("board_missing");
   }
 
   async listBoards(ownerId: string): Promise<BoardSummary[]> {

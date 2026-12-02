@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BoardActor } from "@matrix-os/contracts/message-board";
+import { MessageBoardErrorBodySchema, type BoardActor } from "@matrix-os/contracts/message-board";
 import { bootstrapMessageBoardDatabase, type MessageBoardDatabase } from "../../packages/gateway/src/message-board/database.js";
 import { boardErrorResponse, createMessageBoardRoutes, MESSAGE_BOARD_BODY_LIMIT } from "../../packages/gateway/src/message-board/routes.js";
+import { MessageBoardServiceError } from "../../packages/gateway/src/message-board/errors.js";
 import { MessageBoardService } from "../../packages/gateway/src/message-board/service.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { registerMessageBoardGatewayRoutes } from "../../packages/gateway/src/server/message-board-gateway-routes.js";
@@ -115,8 +116,39 @@ describe("unexpected board failures", () => {
     app.get("/boom", (c) => boardErrorResponse(c, failing));
     const response = await app.request("/boom");
     expect(response.status).toBe(503);
-    expect(JSON.stringify(await response.json())).not.toContain("board_reads");
+    const body = await response.json();
+    expect(JSON.stringify(body)).not.toContain("board_reads");
+    expect(JSON.stringify(body)).not.toContain("42P01");
+    expect(body).toMatchObject({ reason: "unavailable", cause: "db_error:42" });
     expect(logged).toHaveBeenCalledWith("[message-board] request failed:", 'Error (42P01): relation "board_reads" does not exist');
     logged.mockRestore();
+  });
+
+  // Fault detected: nobody can read preview logs, so a 503 must name its failure class without leaking detail.
+  it.each([
+    ["a Postgres error", Object.assign(new Error("permission denied for table board_boards"), { code: "42501" }), "db_error:42"],
+    ["a connection failure", Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code: "ECONNREFUSED" }), "connection"],
+    ["a timeout", Object.assign(new Error("Query read timeout"), { name: "TimeoutError" }), "timeout"],
+    ["a socket timeout", Object.assign(new Error("read ETIMEDOUT"), { code: "ETIMEDOUT" }), "timeout"],
+    ["a Node errno that looks like a SQLSTATE", Object.assign(new Error("operation not permitted"), { code: "EPERM" }), "unknown"],
+    ["an unclassified error", new Error("owner usr_secret broke"), "unknown"],
+    ["a thrown non-error", "usr_secret", "unknown"],
+  ])("tags %s with a safe failure class", async (_label, failing, cause) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const app = new Hono();
+    app.get("/boom", (c) => boardErrorResponse(c, failing));
+    const response = await app.request("/boom");
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(MessageBoardErrorBodySchema.parse(body)).toEqual({ error: "The message board is unavailable.", reason: "unavailable", cause });
+    logged.mockRestore();
+  });
+
+  it("answers board_missing for a default board that stays missing after its insert", async () => {
+    const app = new Hono();
+    app.get("/missing", (c) => boardErrorResponse(c, new MessageBoardServiceError("board_missing")));
+    const response = await app.request("/missing");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "The message board could not set up its default board.", reason: "board_missing" });
   });
 });

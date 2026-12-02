@@ -178,14 +178,19 @@ export const MESSAGE_BOARD_ERROR_REASONS = [
   "task_waiting", "task_blocked", "task_finished", "task_not_owned", "invalid_needs",
   "revision_conflict", "label_conflict", "reserved_label", "duplicate_id", "message_deleted",
   "forbidden", "channel_exists", "not_found", "invalid_input", "unavailable", "limit_reached",
-  "thread_full", "rate_limited", "missed", "board_unavailable",
+  "thread_full", "rate_limited", "missed", "board_unavailable", "board_missing",
 ] as const;
 export type MessageBoardErrorReason = (typeof MESSAGE_BOARD_ERROR_REASONS)[number];
+
+/** `db_error` optionally carries the two-character SQLSTATE class, for example `db_error:42`. */
+export const MESSAGE_BOARD_FAILURE_CAUSE = /^(?:db_error(?::[0-9A-Z]{2})?|connection|timeout|unknown)$/;
 
 export const MessageBoardErrorBodySchema = z.object({
   error: z.string().max(200),
   reason: z.enum(MESSAGE_BOARD_ERROR_REASONS),
   next: z.string().max(200).optional(),
+  /** A safe failure class for an unexpected 503: never a message, identifier or full SQLSTATE. */
+  cause: z.string().regex(MESSAGE_BOARD_FAILURE_CAUSE).optional(),
 });
 export type MessageBoardErrorBody = z.infer<typeof MessageBoardErrorBodySchema>;
 
