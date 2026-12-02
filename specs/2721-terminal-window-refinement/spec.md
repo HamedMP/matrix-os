@@ -1,6 +1,7 @@
 # 2721 · Terminal window refinement and desktop polish
 
-Status: draft, waiting for Hamed's approval. Linear: none yet.
+Status: approved by Hamed, 2026-12-02. Linear: [ENG-653](https://linear.app/matrix-os/issue/ENG-653)
+(Terminal window), [ENG-654](https://linear.app/matrix-os/issue/ENG-654) (desktop and Chat).
 Related: [2706 Terminal window like Herdr](../2706-terminal-window-herdr/spec.md),
 [2720 Herdr pane mirror](../2720-herdr-pane-mirror/spec.md) (ENG-650).
 
@@ -18,7 +19,9 @@ when an agent finishes or needs you. Three small desktop and Chat fixes ship bes
 4. Desktop: icons snap to a grid and can be tidied; Chat's sidebar rows line up;
    suggestions become slim rows in a small Chat window.
 
-Everything under "My calls" is proposed, not decided.
+5. Matrix computers report each tab's agent: a gateway change, not an app-only guess.
+
+Hamed approved the rest of this design, including "My calls".
 
 ## What exists today
 
@@ -37,7 +40,7 @@ Everything under "My calls" is proposed, not decided.
   (`terminal-agent/events.ts:29-39`), and every exited tab becomes "done". That is why old
   shells fill Done. Shipped clients refuse unknown tab fields but ignore unknown frame types.
 - Spec 2706 requires a header on every pane, a blue outline and a status bar. This spec
-  replaces those three points, and PR 4 amends 2706.
+  replaces those three points, and PR 5 amends 2706.
 - Desktop icons are free-form and saved where they are dropped.
 
 ## Piece 1: frame and lists
@@ -48,8 +51,8 @@ Everything under "My calls" is proposed, not decided.
   A machine still expands to its projects, and later its Herdr spaces.
 - **Agents:** Needs you, Working, Done, Idle. Needs you rows show the agent's message.
   The agent's logo replaces the generic icon when the agent is known.
-- **Which terminals are agents:** this Mac and ssh machines already report it. For Matrix
-  computers, see Open.
+- **Which terminals are agents:** this Mac and ssh machines already report it. Matrix
+  computers will too, through a new `agents` frame.
 - **Done** is for agents: unseen results stay until you look at them. A plain shell
   never sits in Done; one that exited goes to Idle, marked "ended". The mockup's "Done today" becomes "Done", so an unseen result
   from yesterday is not lost.
@@ -183,11 +186,12 @@ all six sounds, and capture each affected surface live in light and dark.
 | 1 | Desktop and Chat (piece 5) | nothing |
 | 2 | Themes and Terminal settings (piece 3) | nothing |
 | 3 | Sounds (piece 4) | PR 2 |
-| 4 | Frame and lists (piece 1) | nothing |
-| 5 | Cmd+K (piece 2) | PR 4 |
+| 4 | `agents` frame (gateway) | nothing |
+| 5 | Frame and lists (piece 1) | PR 4 |
+| 6 | Cmd+K (piece 2) | PR 5 |
 
-PR 1 stands alone. PRs 2-3 and 4-5 are two short native stacks. ENG-650's renderer tasks
-rebase onto PR 4, because both change the sidebar, the pane header and `TerminalWindowApp`.
+PR 1 stands alone. PRs 2-3 and 4-6 are two short native stacks. ENG-650's renderer tasks
+rebase onto PR 5, because both change the sidebar, the pane header and `TerminalWindowApp`.
 
 ## Approaches considered
 
@@ -199,13 +203,12 @@ rebase onto PR 4, because both change the sidebar, the pane header and `Terminal
 
 - Moving themes into `packages/ui` touches Web and Electron; snapshot both before moving.
 - #3635 and #3748 change the same Terminal window files.
+- Computers get logos, Done and Cmd+K's agent match only once each has the new gateway.
 
-## Open (Hamed)
+## Agents on Matrix computers
 
-Matrix computers do not say which tabs are agents. Either:
-
-- **Gateway change:** a new `agents` frame names each tab's agent, following the `attention`
-  frame that old clients already ignore. Logos, Done and Cmd+K then work on computers
-  once each one is updated.
-- **App only:** a live tab that reports a status counts as an agent, and an exited one goes
-  to Idle. No logos, and Cmd+K cannot match the agent on computers.
+The gateway adds an `agents` frame to `/ws/terminal/events`, after each snapshot and when it
+changes: ref key to `claude`, `codex`, `opencode` or `pi`. It follows the `attention` frame,
+so shipped clients ignore it, and keeps the same auth, tab visibility and size limits. A tab
+missing from it is a plain shell. Until the first `agents` frame, a tab that reports a status
+counts as an agent.
