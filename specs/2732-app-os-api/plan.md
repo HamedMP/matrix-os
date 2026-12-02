@@ -27,10 +27,11 @@
 ## Review Focus
 
 1. An app reloads while its approval prompt is open: the answer must not reach the new document. (Task 7)
-2. A terminal with a full 5 MiB scrollback, including multi-byte text split across chunks: text arrives intact. (Tasks 5, 6)
-3. The owner revokes while a stream is busy: input stops within 5 s and the tab stays alive. (Task 5)
-4. An app directory is deleted and recreated with the same slug: no inherited grant. (Task 3)
-5. Two windows of one app ask for the same scope at once: one prompt, both continue. (Task 7)
+2. An app is replaced under the same slug while its prompt is open: the approval is refused. (Tasks 4, 7)
+3. A terminal with a full 5 MiB scrollback, including multi-byte text split across chunks: text arrives intact. (Tasks 5, 6)
+4. The owner revokes while a stream is busy: input stops within 5 s and the tab stays alive. (Task 5)
+5. An app directory is deleted and recreated with the same slug: no inherited grant. (Task 3)
+6. Two windows of one app ask for the same scope at once: one prompt, both continue. (Task 7)
 
 ## File Structure
 
@@ -69,8 +70,8 @@ export function requiredAppOsScope(name: AppOsOperationName, input: unknown): Ap
 // protocol.ts
 export type AppOsErrorCode = "invalid_request" | "undeclared" | "approval_required" | "denied" | "not_found" | "conflict" | "busy" | "too_large" | "unavailable";
 export type AppOsCallRequest = { app: string; operation: string; input: unknown };
-export type AppOsCallReply = { ok: true; result: unknown } | { ok: false; error: { code: AppOsErrorCode; message: string; scope?: AppOsScope } };
-export type AppOsGrantRequest = { app: string; scope: AppOsScope };
+export type AppOsCallReply = { ok: true; result: unknown } | { ok: false; error: { code: AppOsErrorCode; message: string; scope?: AppOsScope; installation?: string } };
+export type AppOsGrantRequest = { app: string; scope: AppOsScope; installation: string }; // installation: from approval_required
 export type AppOsGrantList = { apps: { app: string; name: string; scopes: AppOsScope[] }[] };
 // client -> server: open{id,operation,input} | data{id,frame} | close{id} | ping
 // server -> client: ready | opened{id} | event{id,event} | chunk{id,seq,index,total,data} | closed{id,reason} | error{id,error} | pong

@@ -214,6 +214,10 @@ the gateway. They do **not** go in `system/app-capabilities.json`: an entry ther
 also restricts the app's integrations, so a terminal grant could silently revoke
 them. The app file API already refuses `system/`.
 
+The prompt, the owner's answer and the grant all name one installation. If the
+app is replaced while the prompt is open, the grant is refused and nothing is
+stored.
+
 A grant belongs to one installed app. A different app that later reuses the slug
 must not inherit it. Asking again after a restore is acceptable; inheriting is
 not. The mechanism is left to the builder. Editing or rebuilding the same app
