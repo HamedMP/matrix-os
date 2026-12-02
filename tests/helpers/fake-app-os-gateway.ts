@@ -2,8 +2,12 @@ import {
   APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, AppOsCallRequestSchema, AppOsClientFrameSchema,
   AppOsGrantRequestSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_REQUEST_BYTES, MAX_APP_OS_CLIENT_FRAME_BYTES,
   appOsFailure, appOsScopeSatisfied, appOsUtf8Bytes, isAppOsOperationName, requiredAppOsScope,
-  type AppOsCallReply, type AppOsClientFrame, type AppOsScope, type AppOsServerFrame,
+  type AppOsCallReply, type AppOsClientFrame, type AppOsOperationName, type AppOsScope, type AppOsServerFrame,
 } from "@matrix-os/contracts/app-os";
+
+const RESULTS: Partial<Record<AppOsOperationName, unknown>> = {
+  "permissions.request": { granted: true }, "kernel.submit": { accepted: true }, "terminal.tabs.list": { workspaces: [] },
+};
 
 /**
  * The gateway side of the App OS contract, in memory. Every request and frame
@@ -17,11 +21,15 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
   const sockets: FakeSocket[] = [];
   const state = {
     held, violations, requests, sockets,
+    /** Changes when the app is replaced. Grants must name the current one. */
+    installation: "a".repeat(64),
     /** Replaces the reply of one call. */
     onCall: null as null | ((operation: string, input: unknown) => Response | AppOsCallReply | Promise<Response | AppOsCallReply> | undefined),
     /** Runs before a grant is saved. */
     onGrant: null as null | (() => Promise<void>),
     apps: [{ name: "My Terminal", slug: "term", path: "/files/apps/term/index.html" }] as unknown[],
+    /** False: a grant is accepted, then revoked at once. */
+    keepGrants: true,
     answerReady: true,
     answerOpen: true,
     paths: (path: string) => requests.filter((request) => request.path.startsWith(path)),
@@ -43,11 +51,12 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
         const grant = AppOsGrantRequestSchema.safeParse(body);
         if (!grant.success) { violations.push("invalid grant"); return new Response(null, { status: 400 }); }
         await state.onGrant?.();
-        held.add(grant.data.scope);
-        return new Response(null, { status: 204 });
+        if (grant.data.installation !== state.installation) return Response.json(appOsFailure("conflict"));
+        if (state.keepGrants) held.add(grant.data.scope);
+        return Response.json({ ok: true, result: null });
       }
       if (path === APP_GRANTS_PATH && method === "GET") {
-        return Response.json({ apps: held.size > 0 ? [{ app: "term", name: "My Terminal", scopes: [...held] }] : [] });
+        return Response.json({ ok: true, result: { apps: held.size > 0 ? [{ app: "term", name: "My Terminal", scopes: [...held] }] : [] } });
       }
       if (path !== APP_OS_CALL_PATH || method !== "POST") return new Response(null, { status: 404 });
       const call = AppOsCallRequestSchema.safeParse(body);
@@ -61,8 +70,10 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       if (!isAppOsOperationName(operation)) return Response.json(appOsFailure("not_found"));
       if (!APP_OS_OPERATIONS[operation].input.safeParse(value).success) return Response.json(appOsFailure("invalid_request"));
       const scope = requiredAppOsScope(operation, value);
-      if (operation !== "terminal.tabs.list" && !appOsScopeSatisfied([...held], scope)) return Response.json(appOsFailure("approval_required", scope));
-      return Response.json({ ok: true, result: operation === "kernel.submit" ? { accepted: true } : { workspaces: [] } });
+      if (operation !== "terminal.tabs.list" && !appOsScopeSatisfied([...held], scope)) {
+        return Response.json(appOsFailure("approval_required", scope, state.installation));
+      }
+      return Response.json({ ok: true, result: RESULTS[operation] });
     },
   };
 
@@ -108,7 +119,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       const scope = isAppOsOperationName(operation) ? requiredAppOsScope(operation, input) : "terminal.control";
       const allowed = scope === "terminal.list" || appOsScopeSatisfied([...held], scope);
       if (!allowed) this.refused.add(id);
-      this.push(allowed ? { type: "opened", id } : { type: "error", id, error: appOsFailure("approval_required", scope).error });
+      this.push(allowed ? { type: "opened", id } : { type: "error", id, error: appOsFailure("approval_required", scope, state.installation).error });
     }
     /** Sends a frame the real contract allows. */
     push(frame: AppOsServerFrame): void {

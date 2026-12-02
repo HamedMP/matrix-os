@@ -332,8 +332,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => observer.disconnect();
   }, [refreshKey]);
 
-  // A reload, another app or closing the window ends the document's App OS work.
-  useEffect(() => () => appOs.dispose(), [appOs, appName, path, refreshKey]);
+  // A reload ends the document's App OS work. Another app or closing the window also clears what the owner refused.
+  useEffect(() => () => appOs.dispose(), [appOs, refreshKey]);
+  useEffect(() => () => appOs.close(), [appOs, appName, path]);
 
   // Handle bridge messages from iframe
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this effect only registers a window "message" listener; the fetch fires from the iframe bridge handler when a postMessage arrives (event-driven, not on mount/render) and already carries AbortSignal.timeout.
