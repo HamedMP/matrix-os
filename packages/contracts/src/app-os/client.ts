@@ -182,17 +182,17 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
         return isRecord(result) && typeof result.then === "function" ? Promise.resolve(result).then(() => undefined, failed) : undefined;
       } catch (error: unknown) { failed(error); return undefined; }
     }
-    function closeTransport(what: string, error: unknown): void {
-      console.warn(`[app-os] ${what}`, error instanceof Error ? error.name : "UnknownError");
-      finish("unavailable", closeStream);
-    }
     return Object.freeze({
       send(frame: unknown) {
         if (closed) throw new AppOsError("unavailable");
         const payload = jsonCopy(frame, MAX_APP_OS_SEND_BYTES);
-        // A host may send over asynchronous IPC. A late failure ends the stream.
-        try { Promise.resolve(stream.send(payload) as unknown).catch((error: unknown) => { closeTransport("send failed", error); }); }
-        catch (error: unknown) { throw errorFrom(error); }
+        // A host may send over asynchronous IPC. Any failure, now or later, ends the stream.
+        const failed = (error: unknown) => {
+          console.warn("[app-os] send failed", error instanceof Error ? error.name : "UnknownError");
+          finish("unavailable", closeStream);
+        };
+        try { Promise.resolve(stream.send(payload) as unknown).catch(failed); }
+        catch (error: unknown) { failed(error); }
       },
       close() {
         // The transport first: an app may open a replacement from `onClose` while at the stream limit.

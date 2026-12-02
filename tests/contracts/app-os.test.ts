@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   HERDR_TERMINAL_WORKSPACE_ID,
 } from "../../packages/contracts/src/herdr-terminals.js";
+import { AppFileRequestSchema } from "@matrix-os/contracts/app-files";
 import { TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import {
   APP_OS_ERROR_MESSAGES,
@@ -302,6 +303,16 @@ describe("App OS approvals", () => {
   });
 });
 
+describe("App file requests", () => {
+  it("can name the installation a host loaded, and stays valid without it", () => {
+    const request = { app: "my-app", input: { kind: "files.mkdir", path: "apps/x" } };
+    const installation = "a".repeat(64);
+    expect(AppFileRequestSchema.parse(request)).toEqual(request);
+    expect(AppFileRequestSchema.parse({ ...request, installation })).toEqual({ ...request, installation });
+    expect(AppFileRequestSchema.safeParse({ ...request, installation: "1:2" }).success).toBe(false);
+  });
+});
+
 describe("App OS snapshot chunks", () => {
   const event = { type: "snapshot", ansi: "\u001b[31m漢字😀é" };
   const text = JSON.stringify(event);
@@ -473,8 +484,6 @@ describe.each([
     expect(onEvent.mock.calls).toEqual([[{ type: "output", seq: 1, data: "ok" }]]);
     tab.send({ type: "input", data: "ls\r" });
     expect(plain(state.send.mock.calls)).toEqual([[{ type: "input", data: "ls\r" }]]);
-    state.send.mockImplementationOnce(() => { throw new Error("socket at 10.0.0.1 is gone"); });
-    expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
     tab.close(); tab.close();
     state.handlers!.onClose("closed");
     state.handlers!.onEvent({ type: "output", seq: 2, data: "late" });
@@ -482,7 +491,23 @@ describe.each([
     expect(onEvent).toHaveBeenCalledTimes(1);
     expect(onClose.mock.calls).toEqual([["closed"]]);
     expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
-    expect(state.send).toHaveBeenCalledTimes(2);
+    expect(state.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the stream alike when the transport cannot send, now or later", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const send of [() => { throw new Error("socket at 10.0.0.1 is gone"); }, async () => { throw new Error("socket at 10.0.0.1 is gone"); }]) {
+      const { matrix, state } = await setup();
+      const onClose = vi.fn();
+      state.send.mockImplementation(send);
+      const tab = await matrix.terminal.tab.attach(attach, { onClose });
+      expect(() => tab.send({ type: "input", data: "x" })).not.toThrow();
+      await vi.waitFor(() => { expect(onClose.mock.calls).toEqual([["unavailable"]]); });
+      expect(state.close).toHaveBeenCalledTimes(1);
+      expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("10.0.0.1");
+    warn.mockRestore();
   });
 
   it("refuses names the wire would refuse before using the transport", async () => {
