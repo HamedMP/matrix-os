@@ -25,8 +25,8 @@ function principal(c: Context) {
  * this factory. A valid machine envelope is not remote live-run or all-egress qualification. */
 export function createGoogleCollectionAdmissionForPlatform(options: {
   db: GoogleCollectionPlatformDb;
-  /** Derive from the authenticated context handle using the platform's secret; never request JSON/headers. */
-  machineTokenForHandle(handle: string): string | Promise<string>;
+  /** The machine token authenticated for this request's handle (owned computers sign with their own); never request JSON/headers. */
+  machineTokenForHandle(handle: string, context: Context): string | Promise<string>;
   now?: () => Date;
 }): GoogleCollectionAdmission {
   const { db } = options; const services = db?.googleData;
@@ -52,7 +52,7 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
           ledger: services.requestLedger, now: options.now,
           resolveRuntime: async context => {
             if (context !== c) deny(); current();
-            const machineToken = await options.machineTokenForHandle(expected.handle); current();
+            const machineToken = await options.machineTokenForHandle(expected.handle, c); current();
             if (typeof machineToken !== 'string' || machineToken.length < 16 || machineToken.length > 4096) deny();
             return { ownerId: expected.ownerId, machineToken };
           },
