@@ -229,8 +229,8 @@ for the directory is refused too, and so is a hard link to an approval file.
 
 The approval files (`system/app-os-grants.json` and
 `system/app-os-installations.json`) belong to one computer. Home sync never
-publishes them and never applies a peer's change or deletion of them, in any
-spelling, and `.syncignore` cannot change that. Copies that were synced before
+publishes them and never applies a peer's change or deletion of them, or
+anything below their paths, in any spelling, and `.syncignore` cannot change that. Copies that were synced before
 stay in the synced manifest and on peers, where nothing reads them. Owners can
 delete them there.
 
@@ -257,7 +257,10 @@ keeps its grant, because the decision was once per app.
 An installation ID is a hash of the app's identity, its directory and the
 directory's generation. The generation goes up when the app there is confirmed
 removed, so the next app in a kept directory has another ID and an open window
-or prompt of the old one gets `conflict`. Generations live in
+or prompt of the old one gets `conflict`. That also holds for a directory this
+gateway process never named, because an ID can be older than the process. While
+a synced manifest is being put in place, questions about that directory wait for
+the outcome, so an ID is never taken back. Generations live in
 `system/app-os-installations.json`, at most 256 of them. An older one that has
 to go raises the floor for every directory without an entry. That renews the
 IDs of those apps, which keep their grants, and never revives an ID.

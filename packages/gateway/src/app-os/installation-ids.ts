@@ -33,12 +33,14 @@ export interface InstallationIds {
   /** Every installation that may have an ID in use. */
   known(): Promise<InstallationRef[]>;
   /**
-   * Gives these directories their next generation while an app is being
-   * created in one, so that its ID is right from its first moment. The
-   * returned function takes that back, unless `end` came first.
+   * Makes questions about these directories wait while an app is being put in
+   * place in one, so that no answer is about an outcome that is still open. Take
+   * it only for the moment of the change, and call `end` before the returned release.
    */
   hold(bindings: string[]): () => void;
   isHeld(binding: string): boolean;
+  /** Settles once nothing holds the directory. */
+  settled(binding: string): Promise<void>;
   /** The IDs of these directories end now, and on disk when this settles. Never rejects. */
   end(bindings: string[]): Promise<void>;
 }
@@ -47,11 +49,14 @@ export function createInstallationIds(homePath: string): InstallationIds {
   const path = join(homePath, APP_OS_INSTALLATIONS_FILE);
   /** By binding, least recently used first. */
   const known = new Map<string, InstallationRef>();
-  const held = new Map<string, number>();
+  /** One for each app being put in place: home sync does that one at a time. */
+  const holds = new Set<{ bindings: string[]; done: Promise<void> }>();
   /** Ended, and not on disk yet. */
   const pending = new Map<string, number>();
   let pendingFloor = 0;
   let newest = 0;
+  /** Counts completed writes, each of which moves entries from `pending` to the file. */
+  let flushes = 0;
   let tail: Promise<void> = Promise.resolve();
   let primed: Promise<void> | null = null;
 
@@ -97,13 +102,26 @@ export function createInstallationIds(homePath: string): InstallationIds {
     await atomicWriteJson(path, {
       version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)), ended: all,
     } satisfies InstallationsFile);
+    flushes++;
     for (const [binding, generation] of entries) if (pending.get(binding) === generation) pending.delete(binding);
+  }
+
+  const isHeld = (binding: string) => [...holds].some(hold => hold.bindings.includes(binding));
+  async function settled(binding: string): Promise<void> {
+    while (isHeld(binding)) await Promise.all([...holds].map(hold => hold.done));
   }
 
   return {
     async idOf({ identity, binding }) {
-      const file = await read();
-      const generation = Math.max(file.floor, pendingFloor, pending.get(binding) ?? 0, held.get(binding) ?? 0,
+      let file: InstallationsFile;
+      let seen: number;
+      // A write that completed during the read moved entries out of `pending` and into a newer file than this one.
+      do {
+        await settled(binding);
+        seen = flushes;
+        file = await read();
+      } while (seen !== flushes || isHeld(binding));
+      const generation = Math.max(file.floor, pendingFloor, pending.get(binding) ?? 0,
         file.ended.find(entry => entry.binding === binding)?.generation ?? 0);
       note({ app: identity, binding });
       return createHash("sha256").update(`${identity}\0${binding}${generation === 0 ? "" : `\0${generation}`}`).digest("hex");
@@ -113,17 +131,19 @@ export function createInstallationIds(homePath: string): InstallationIds {
       return [...known.values()];
     },
     hold(bindings) {
-      const taken = bindings.filter(binding => !held.has(binding));
-      for (const binding of taken) held.set(binding, next());
-      return () => { for (const binding of taken) held.delete(binding); };
+      let release = () => {};
+      const hold = { bindings, done: new Promise<void>(resolve => { release = resolve; }) };
+      holds.add(hold);
+      return () => { holds.delete(hold); release(); };
     },
-    isHeld: binding => held.has(binding),
+    isHeld,
+    settled,
     async end(bindings) {
       for (const binding of bindings) {
-        // A directory nobody was told an ID for has none to end.
-        if (!known.delete(binding)) continue;
+        // Also one this process never named: an ID from before its start may still be in use.
+        known.delete(binding);
         if (pending.size >= MAX_ENDED) { pendingFloor = next(); pending.clear(); }
-        pending.set(binding, held.get(binding) ?? next());
+        pending.set(binding, next());
       }
       tail = tail.then(flush).catch((error: unknown) => {
         console.warn("[app-os] ended installations not on disk", error instanceof Error ? error.name : "UnknownError");
