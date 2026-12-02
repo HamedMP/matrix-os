@@ -68,6 +68,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "/api/os-view-state/import-legacy-desktop",
     "/api/settings/desktop",
     "/api/shell/bootstrap",
+    "/apps/:p",
     "/icons/:p",
   ]),
   // Already offered to apps by the existing app bridge
@@ -83,8 +84,8 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
   ]),
   // Files
   planned(5, [
-    "/api/file-previews/:p",
     "/api/file-previews/content",
+    "/api/file-previews/metadata",
     "/api/files/blob",
     "/api/files/copy",
     "/api/files/delete",
@@ -97,6 +98,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "/api/files/stat",
     "/api/files/touch",
     "/api/files/trash",
+    "/api/files/trash/empty",
     "/api/files/trash/restore",
     "/files/:p",
   ]),
@@ -129,5 +131,9 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "/api/workspace/events",
     "/api/workspace/projects",
   ]),
-  notForApps("Handles raw credentials or tokens", ["/api/github/:p"]),
+  notForApps("Handles raw credentials or tokens", [
+    "/api/github/setup",
+    "/api/github/setup/:p",
+    "/api/github/setup/:p/cancel",
+  ]),
 ];
