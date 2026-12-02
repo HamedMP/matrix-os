@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
+import { REMAINING_POSTGRES_FILES, remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
 import { gmailPostgresFiles } from "../../scripts/ci/gmail-postgres.mjs";
 
 const roots: string[] = [];
@@ -224,4 +225,21 @@ describe("remaining real PostgreSQL qualification", () => {
 
 it("assigns the current checkout's real PostgreSQL suites to executable hosted lanes", () => {
   expect(() => remainingPostgresInventory(process.cwd())).not.toThrow();
+});
+
+it("collects Slack and owner HTTP real-server suites only when the PostgreSQL fixture is configured", () => {
+  const owned = ["tests/gateway/chat-owner-http-origin.test.ts", "tests/gateway/slack-rule-tools.test.ts"];
+  const unit = "tests/gateway/slack-bridge-auth.test.ts";
+  const root = process.cwd();
+  for (const file of owned) expect(REMAINING_POSTGRES_FILES).toContain(file);
+
+  const collect = (postgresUrl?: string) => {
+    const runnerEnv = { ...process.env, MATRIX_TEST_POSTGRES_URL: postgresUrl };
+    const output = execFileSync(process.execPath, [
+      "node_modules/vitest/vitest.mjs", "list", "--filesOnly", ...owned, unit, "--json",
+    ], { cwd: root, env: runnerEnv, encoding: "utf8", timeout: 10_000 });
+    return (JSON.parse(output) as Array<{ file: string }>).map(({ file }) => relative(root, file)).sort();
+  };
+  expect(collect()).toEqual([unit]);
+  expect(collect(env.MATRIX_TEST_POSTGRES_URL)).toEqual([...owned, unit].sort());
 });

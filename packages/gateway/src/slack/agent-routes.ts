@@ -1,22 +1,34 @@
 import { sql, type QueryExecutorProvider } from "kysely";
 import { isDeepStrictEqual } from "node:util";
-import type { SlackAgentChannel, RoutedSlackEvent, SlackWorkspaceChannelAccessRequest, SlackWorkspaceIdentity } from "@matrix-os/contracts/slack-bridge";
+import type { SlackAgentChannel, RoutedSlackEvent, SlackEnrolledEventSource, SlackThreadContextAccess, SlackWorkspaceChannelAccessRequest, SlackWorkspaceIdentity } from "@matrix-os/contracts/slack-bridge";
 import type { SlackRuleDefinition } from "@matrix-os/contracts";
 import type { BotStateTransactions } from "../bots/events.js";
 import { BotResourceScopeSchema } from "../bots/resource-grant-scope.js";
 import { hasNonPrivateChatScopeSql, hasOtherBotBindingSql } from "../chat/private-routine-authority.js";
 import { readWorkspaceRule } from "./workspace-rules.js";
+import { pilotReviewPublicationCurrent, type SlackPilotReviewRule } from "./pilot-review-rules.js";
 
 export type { RoutedSlackEvent };
-export type SlackAgentRouteSnapshot = Omit<SlackAgentChannel, "name"> & {
+type AgentRouteSnapshot = Omit<SlackAgentChannel, "name"> & {
   agentId: string; chatId: string; routeId: string; revision: number; kind: "summary" | "review";
   github?: { repositoryId: string; fullName: string; connectionId: string; grantId: string; revision: number };
   workspace?: { source: SlackWorkspaceIdentity; definition: SlackRuleDefinition; bindingCreatedAt: string };
+  pilotReview?: never;
 };
+export type PilotReviewAccess = SlackThreadContextAccess & { source: SlackEnrolledEventSource };
+export type SlackPilotReviewSnapshot = Omit<AgentRouteSnapshot, "installationGeneration" | "channelSummary" | "kind" | "github" | "workspace" | "pilotReview"> & {
+  kind: "review";
+  github: NonNullable<AgentRouteSnapshot["github"]>;
+  installationGeneration?: never;
+  channelSummary?: never;
+  workspace?: never;
+  pilotReview: { rule: SlackPilotReviewRule; access: PilotReviewAccess };
+};
+export type SlackAgentRouteSnapshot = AgentRouteSnapshot | SlackPilotReviewSnapshot;
 type Address = Pick<SlackAgentChannel, "ownerId" | "runtimeId" | "appId" | "teamId" | "channelId" | "installationGeneration" | "sourceId">;
 
 export function attestsSlackAgentRoute(snapshot: SlackAgentRouteSnapshot, channels: readonly SlackAgentChannel[]) {
-  return channels.some(c => c.ownerId === snapshot.ownerId && c.runtimeId === snapshot.runtimeId
+  return !snapshot.pilotReview && channels.some(c => c.ownerId === snapshot.ownerId && c.runtimeId === snapshot.runtimeId
     && c.appId === snapshot.appId && c.teamId === snapshot.teamId && c.channelId === snapshot.channelId
     && c.installationGeneration === snapshot.installationGeneration && c.sourceId === snapshot.sourceId
     && c.senderId === snapshot.senderId && c.channelSummary === snapshot.channelSummary);
@@ -80,6 +92,15 @@ async function readRoute(db: QueryExecutorProvider, address: Address) {
 }
 
 export async function routedSlackPublicationCurrent(db: QueryExecutorProvider, snapshot: SlackAgentRouteSnapshot): Promise<boolean> {
+  if (snapshot.pilotReview) {
+    const { rule, access } = snapshot.pilotReview;
+    if (snapshot.kind !== "review" || snapshot.ownerId !== rule.ownerId || snapshot.runtimeId !== rule.runtimeId
+      || snapshot.agentId !== rule.agentId || snapshot.chatId !== rule.chatId || snapshot.routeId !== rule.routeId || snapshot.revision !== rule.revision
+      || snapshot.appId !== rule.appId || snapshot.teamId !== rule.teamId || snapshot.channelId !== rule.channelId || snapshot.sourceId !== rule.pilotGrantId
+      || access.ownerId !== rule.ownerId || access.runtimeId !== rule.runtimeId || access.botId !== rule.pilotBotId || access.chatId !== rule.pilotChatId
+      || access.grantId !== rule.pilotGrantId || access.source.userId !== snapshot.senderId || !isDeepStrictEqual(snapshot.github, rule.github)) return false;
+    return pilotReviewPublicationCurrent(db, rule);
+  }
   if (snapshot.workspace) {
     const current = await readWorkspaceRoute(db, snapshot, snapshot.workspace.source);
     return Boolean(current && isDeepStrictEqual(snapshot, current.snapshot));

@@ -104,8 +104,11 @@ it("keeps active Web output and provider controls usable during explicit backgro
   const catalog = createCanonicalProviderCatalogFixture();
   const initial = deferred<Response>();
   const refreshed = deferred<Response>();
-  const fetcher = vi.fn().mockReturnValueOnce(initial.promise).mockReturnValueOnce(refreshed.promise);
-  vi.stubGlobal("fetch", fetcher);
+  const fetchCatalog = vi.fn<typeof fetch>().mockReturnValueOnce(initial.promise).mockReturnValueOnce(refreshed.promise);
+  vi.stubGlobal("fetch", ((input, init) => {
+    if (new URL(String(input), window.location.href).pathname === "/api/chat-providers") return fetchCatalog(input, init);
+    return Promise.resolve(new Response(null, { status: 404 }));
+  }) satisfies typeof fetch);
   const abort = vi.fn();
   render(<ChatApp messages={[{ id: "assistant-live", role: "assistant", content: "Still streaming this answer", timestamp: 1 }]}
     busy activeRunId="run-live" connected conversations={[]} onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()} onAbortCurrent={abort} />);
@@ -115,9 +118,10 @@ it("keeps active Web output and provider controls usable during explicit backgro
   await waitFor(() => expect(within(trigger).queryByRole("status")).toBeNull());
   trigger.focus();
   fireEvent.click(trigger);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetchCatalog).toHaveBeenCalledTimes(1);
   act(() => window.dispatchEvent(new CustomEvent(PROVIDER_SETTINGS_CHANGED_EVENT)));
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(fetchCatalog).toHaveBeenCalledTimes(2));
+  expect(String(fetchCatalog.mock.calls[1]?.[0])).toContain("refresh=true");
   expect(screen.getByText("Still streaming this answer")).toBeVisible();
   expect(within(trigger).queryByRole("status", { name: "Checking model availability" })).toBeNull();
   expect(screen.getByRole("listbox")).not.toHaveAttribute("aria-busy", "true");

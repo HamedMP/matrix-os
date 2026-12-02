@@ -5,10 +5,12 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
 import { gmailPostgresFiles } from './gmail-postgres.mjs';
+import postgresOnlyFiles from './remaining-postgres-only-files.json' with { type: 'json' };
 
 // Explicit ownership: newly discovered real-server suites must be assigned to a
 // hosted lane before qualification succeeds. Existing hosted selections stay put.
 export const REMAINING_POSTGRES_FILES = [
+  ...postgresOnlyFiles,
   'tests/ai-usage/history-db.test.ts',
   'tests/ai-usage/history-refresh-db.test.ts',
   'tests/gateway/app-db-json-arrays-postgres.test.ts',
@@ -29,24 +31,14 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/bots/slack-recipe-integrations.test.ts',
   'tests/gateway/bots/tasks-repository.test.ts',
   'tests/gateway/chat-order-title.test.ts',
-  'tests/gateway/chat-owner-http-origin.test.ts',
   'tests/gateway/jev-inbox-batch-postgres.test.ts',
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
-  'tests/gateway/slack-agent-route-intake.test.ts',
   'tests/gateway/slack-agent-route-jobs.test.ts',
-  'tests/gateway/slack-enrollment.test.ts',
   'tests/gateway/slack-mention-summary-integration.test.ts',
   'tests/gateway/slack-mention-summary.test.ts',
-  'tests/gateway/slack-native-read.test.ts',
-  'tests/gateway/slack-owner-rule-integration.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
-  'tests/gateway/slack-platform-startup.test.ts',
-  'tests/gateway/slack-rule-broker.test.ts',
-  'tests/gateway/slack-rule-publication.test.ts',
-  'tests/gateway/slack-rule-revocation.test.ts',
-  'tests/gateway/slack-rule-tools.test.ts',
-  'tests/gateway/slack-rules.test.ts',
+  'tests/gateway/slack-pilot-review-rules.test.ts',
   'tests/gateway/slack-summary-canonical-boundaries.test.ts',
   'tests/gateway/slack-thread-context.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
@@ -63,7 +55,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/sites-recovery-postgres.test.ts',
   'tests/platform/speech-postgres-concurrency.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
-];
+].sort();
 const testFile = /\.(?:test|integration)\.tsx?$/;
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts',
   'tests/platform/collaboration-test-support.ts', 'tests/gateway/bots/bot-state-support.ts']);
