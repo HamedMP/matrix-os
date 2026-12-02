@@ -268,3 +268,19 @@ export async function actorRefundTotalMinor(trx: PlatformDB, actorId: string, si
     .executeTakeFirst();
   return Number(row?.total ?? 0);
 }
+
+/** How long a pending provider answer waits before the reconciler reads it again. */
+export const FLEET_PENDING_RECHECK_MS = 10 * 60_000;
+
+/** Keeps an action executing after a pending provider answer, recording its reference and the next check. */
+export async function markPending(db: PlatformDB, action: FleetActionRecord, externalRef: string | null, resultCode: string, now: Date): Promise<void> {
+  await db.executor.updateTable('fleet_admin_actions')
+    .set({
+      external_ref: externalRef ?? action.externalRef,
+      result_code: resultCode,
+      lease_until: new Date(now.getTime() + FLEET_PENDING_RECHECK_MS),
+      updated_at: now,
+    })
+    .where('action_id', '=', action.actionId).where('status', '=', 'executing')
+    .execute();
+}

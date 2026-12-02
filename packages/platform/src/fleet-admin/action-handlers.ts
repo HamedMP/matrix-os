@@ -4,7 +4,7 @@ import type { FleetAction, FleetActionType } from '@matrix-os/contracts/fleet-ad
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
 import { ResizeMachineRequestSchema } from '../customer-vps-schema.js';
-import { enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
+import { cancelOutstandingBillingRuntimeActions, enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
 import type { FleetActionRecord } from './action-store.js';
 
 /**
@@ -35,12 +35,34 @@ export interface FleetStripeCharge {
 /** The Stripe operations fleet actions use. Every mutation takes an idempotency key and carries the action id as metadata. */
 export interface FleetStripeActions {
   retrieveCharge(chargeId: string): Promise<FleetStripeCharge | null>;
-  createRefund(input: { chargeId: string; amountMinor: number; reason: string; actionId: string; idempotencyKey: string }): Promise<{ id: string }>;
+  createRefund(input: { chargeId: string; amountMinor: number; reason: string; actionId: string; idempotencyKey: string }): Promise<FleetStripeRefund>;
   createCredit(input: { customerId: string; amountMinor: number; currency: string; actionId: string; idempotencyKey: string }): Promise<{ id: string }>;
   /** Refunds of the charge carrying this action id, for crash recovery. */
-  findRefund(chargeId: string, actionId: string): Promise<{ id: string } | null>;
+  findRefund(chargeId: string, actionId: string): Promise<FleetStripeRefund | null>;
   /** The customer balance transaction carrying this action id, created at or after `since`. */
   findCredit(customerId: string, actionId: string, since: Date): Promise<{ id: string } | null>;
+}
+
+/** Stripe's refund status: only `succeeded` means the customer has the money back. */
+export type FleetStripeRefundStatus = 'succeeded' | 'pending' | 'requires_action' | 'failed' | 'canceled';
+export interface FleetStripeRefund { id: string; status: FleetStripeRefundStatus }
+
+/**
+ * What an external call reports. `pending` means it was accepted but has no
+ * final answer yet: the action stays executing and the reconciler reads it
+ * again later. `failed` is a final failure the provider reported.
+ */
+export interface ExternalOutcome {
+  resultCode?: string;
+  externalRef?: string;
+  outcome?: 'succeeded' | 'pending' | 'failed';
+}
+
+/** Maps a Stripe refund status to the action outcome. */
+export function refundOutcome(refund: FleetStripeRefund): ExternalOutcome {
+  if (refund.status === 'succeeded') return { resultCode: 'refunded', externalRef: refund.id, outcome: 'succeeded' };
+  if (refund.status === 'failed' || refund.status === 'canceled') return { resultCode: `refund_${refund.status}`, externalRef: refund.id, outcome: 'failed' };
+  return { resultCode: 'refund_pending', externalRef: refund.id, outcome: 'pending' };
 }
 
 export interface FleetClerkActions {
@@ -80,13 +102,13 @@ export interface PreparedPlan {
 
 export type ExecutionPlan =
   | { kind: 'db'; run(trx: PlatformDB, action: FleetActionRecord): Promise<{ resultCode?: string; externalRef?: string }> }
-  | { kind: 'external'; run(action: FleetActionRecord): Promise<{ resultCode?: string; externalRef?: string }> };
+  | { kind: 'external'; run(action: FleetActionRecord): Promise<ExternalOutcome> };
 
 export interface FleetActionHandler<A extends FleetAction = FleetAction> {
   prepare(action: A, deps: FleetActionDeps): Promise<PreparedPlan>;
   execute(action: A, deps: FleetActionDeps): ExecutionPlan;
   /** For an interrupted external call: the outcome if it can be read back, else null (unknown). */
-  recover?(action: A, record: FleetActionRecord, deps: FleetActionDeps): Promise<{ resultCode?: string; externalRef?: string } | null>;
+  recover?(action: A, record: FleetActionRecord, deps: FleetActionDeps): Promise<ExternalOutcome | null>;
   /**
    * Runs inside the claim transaction, before anything external happens:
    * re-checks limits that other actions could have used up since prepare.
@@ -260,12 +282,12 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
           chargeId: a.chargeId, amountMinor: a.amountMinor, reason: a.stripeReason,
           actionId: record.actionId, idempotencyKey: `matrix-fleet-refund:${record.actionId}`,
         });
-        return { resultCode: 'refunded', externalRef: refund.id };
+        return refundOutcome(refund);
       },
     }),
     async recover(a, record, deps) {
       const refund = await need(deps.stripe).findRefund(a.chargeId, record.actionId);
-      return refund ? { resultCode: 'refunded', externalRef: refund.id } : null;
+      return refund ? refundOutcome(refund) : null;
     },
   },
 
@@ -360,6 +382,9 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
           // Access restored on paper must also restore the computer: queue the
           // owner's billing-suspended paid runtimes for resume through the
           // existing billing lifecycle, in the same transaction as the comp.
+          // A suspension already queued or running for the lapsed plan would
+          // turn the computer off during the comp: cancel it first.
+          await cancelOwnerSuspensions(trx, a.clerkUserId, now);
           const resumes = await queueCompResumes(trx, a.clerkUserId, entitlement.stripe_subscription_id, now);
           return { resultCode: resumes > 0 ? 'comp_granted_resume_queued' : 'comp_granted', externalRef: id };
         },
@@ -572,6 +597,9 @@ async function queueCompResumes(trx: PlatformDB, clerkUserId: string, fallbackSu
     .where('clerk_user_id', '=', clerkUserId).where('provisioning_class', '=', 'customer')
     .where('status', 'in', ['suspended', 'suspending']).where('deleted_at', 'is', null)
     .where('substrate', '!=', 'metal').execute();
+  // A runtime still running while its suspension was asked to stop gets no
+  // resume: there is nothing to undo unless the suspension lands, and the
+  // dispatcher's own compensation handles a reversal that does land.
   let queued = 0;
   for (const machine of machines) {
     const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
@@ -586,6 +614,22 @@ async function queueCompResumes(trx: PlatformDB, clerkUserId: string, fallbackSu
     if (action) queued += 1;
   }
   return queued;
+}
+
+/**
+ * Cancels every queued billing suspension of the owner's runtimes and asks a
+ * running one to stop (the dispatcher checks `cancel_requested_at` between
+ * steps). A suspension that still completes is undone by the queued resume.
+ */
+async function cancelOwnerSuspensions(trx: PlatformDB, clerkUserId: string, now: Date): Promise<void> {
+  const subscriptions = await trx.executor.selectFrom('billing_runtime_actions as a')
+    .innerJoin('user_machines as m', 'm.machine_id', 'a.machine_id')
+    .select('a.stripe_subscription_id').distinct()
+    .where('m.clerk_user_id', '=', clerkUserId).where('a.action', '=', 'suspend')
+    .where('a.status', 'in', ['queued', 'running']).execute();
+  for (const row of subscriptions) {
+    await cancelOutstandingBillingRuntimeActions(trx, row.stripe_subscription_id, 'suspend', now.toISOString());
+  }
 }
 
 const OWNER_CHANGE_LOCK = 623_003;

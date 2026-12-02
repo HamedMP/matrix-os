@@ -57,7 +57,7 @@ function fakeStripe(overrides: Partial<FleetStripeActions> = {}): FleetStripeAct
       id: CHARGE, customerId: CUSTOMER, amountMinor: 3000, amountRefundedMinor: 0, currency: 'usd',
       status: 'succeeded', disputed: false, createdAt: NOW.toISOString(),
     } : { id, customerId: 'cus_someone_else', amountMinor: 3000, amountRefundedMinor: 0, currency: 'usd', status: 'succeeded', disputed: false, createdAt: NOW.toISOString() }),
-    createRefund: async (input) => { refunds.push(input); return { id: `re_${refunds.length}` }; },
+    createRefund: async (input) => { refunds.push(input); return { id: `re_${refunds.length}`, status: 'succeeded' as const }; },
     createCredit: async () => ({ id: 'cbtxn_1' }),
     findRefund: async () => null,
     findCredit: async () => null,
@@ -191,7 +191,7 @@ describe('refunds', () => {
     let calls = 0;
     const stripe = fakeStripe({
       createRefund: async () => { calls += 1; throw new Error('socket hang up'); },
-      findRefund: async (_charge, actionId) => ({ id: `re_found_${actionId.slice(-4)}` }),
+      findRefund: async (_charge, actionId) => ({ id: `re_found_${actionId.slice(-4)}`, status: 'succeeded' as const }),
     });
     const svc = service({ stripe });
     const prepared = await svc.prepare(actor('billing'), refund(1000));
@@ -209,7 +209,7 @@ describe('refunds', () => {
     const keys: string[] = [];
     let fail = true;
     const stripe = fakeStripe({
-      createRefund: async (input) => { keys.push(input.idempotencyKey); if (fail) throw new Error('timeout'); return { id: 're_retry' }; },
+      createRefund: async (input) => { keys.push(input.idempotencyKey); if (fail) throw new Error('timeout'); return { id: 're_retry', status: 'succeeded' as const }; },
     });
     const svc = service({ stripe });
     const a = await svc.prepare(actor('billing'), refund(500));
@@ -439,5 +439,53 @@ describe('review fixes (Greptile, layer 4, round 2)', () => {
     await expect(svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).rejects.toMatchObject({ code: 'conflict' });
     const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
     expect(row).toMatchObject({ status: 'failed', result_code: 'provider_refused' });
+  });
+});
+
+describe('review fixes (Greptile, layer 4, round 3)', () => {
+  it('keeps a pending refund open and records success only when Stripe confirms it', async () => {
+    let status: 'pending' | 'succeeded' | 'failed' = 'pending';
+    const stripe = fakeStripe({
+      createRefund: async () => ({ id: 're_pending', status: 'pending' }),
+      findRefund: async () => ({ id: 're_pending', status }),
+    });
+    const svc = service({ stripe });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toEqual({ actionId: prepared.actionId, status: 'executing', resultCode: 'refund_pending' });
+    const row = async () => db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', prepared.actionId).executeTakeFirstOrThrow();
+    expect(await row()).toMatchObject({ status: 'executing', external_ref: 're_pending' });
+    // Still pending at the next check: stays open, still reserved against the cap.
+    clock = new Date(NOW.getTime() + 11 * 60_000);
+    expect(await svc.reconcileOne()).toBe(true);
+    expect((await row()).status).toBe('executing');
+    status = 'succeeded';
+    clock = new Date(clock.getTime() + 11 * 60_000);
+    await svc.reconcileOne();
+    expect(await row()).toMatchObject({ status: 'succeeded', result_code: 'refunded' });
+  });
+
+  it('records a refund Stripe reports as failed as a failure', async () => {
+    const svc = service({ stripe: fakeStripe({ createRefund: async () => ({ id: 're_bad', status: 'failed' }) }) });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'failed', resultCode: 'refund_failed' });
+  });
+
+  it('cancels a queued billing suspension when granting a comp', async () => {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, stripe_subscription_id, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', 'sub_old', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-run', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running', substrate: 'vps',
+    } as never).execute();
+    await db.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-1', machine_id: 'mach-run', stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'trial_ended_unpaid',
+      status: 'queued', execute_after: new Date(NOW.getTime() + 3_600_000).toISOString(), attempts: 0,
+      created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    } as never).execute();
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode: 'comp_override' }, reasonCode: 'billing_error', reason: 'x' });
+    await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    expect(await db.executor.selectFrom('billing_runtime_actions').select('status').where('id', '=', 'bra-1').executeTakeFirstOrThrow())
+      .toEqual({ status: 'canceled' });
   });
 });
