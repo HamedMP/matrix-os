@@ -279,6 +279,12 @@ export function createClaudeChatProviderAdapter(options: {
     const gmail = createClaudeGmailRunRoute({ routes: options.gmailChatRoutes, homePath: options.homePath, input,
       eligible: Boolean(capability && !previewDrive && mcpScope === "chat_call"), emit: humanWait.emit, lifetime: processSignal,
       continuation: options.gmailChatContinuation, onViolation: () => { cancellationRequested = true; processController.abort(); } });
+    const cliLifetime = claudeCliLifetime({ idleTimeoutMs: options.timeoutMs, fundedRunTimeoutMs: credentialLaunch.fundedRunTimeoutMs });
+    // One version probe per run, so a Gmail continuation qualifies exactly the build the native phase launches.
+    let nativeProtocol: ReturnType<typeof resolveClaudeNativeProtocol> | undefined;
+    const probeNativeProtocol = () => nativeProtocol ??= (options.resolveNativeProtocol ?? resolveClaudeNativeProtocol)({
+      command: launch.command, cwd: launch.cwd, env: runEnv, signal: processSignal, spawnFn: options.spawnFn, timeoutMs: cliLifetime.timeoutMs,
+    });
     let approvalRevoked = false;
     let finalRevokePromise: Promise<void> | undefined;
     let clearApprovalPromise: Promise<boolean> | undefined;
@@ -335,7 +341,11 @@ export function createClaudeChatProviderAdapter(options: {
       },
     });
     // Saved Gmail data may only reach a route already approved for it; checked before the CLI launches.
-    if (await gmail.admitContinuation(runEnv, resumeState) === "denied") {
+    const continuationVersion = async () => {
+      try { const protocol = await probeNativeProtocol(); return protocol.qualified ? protocol.version : undefined; }
+      catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
+    };
+    if (await gmail.admitContinuation(runEnv, resumeState, continuationVersion) === "denied") {
       revokeApproval(); await finalRevokePromise; await closeBrowser();
       yield providerFailure(GMAIL_CONTINUATION_DENIED);
       return;
@@ -600,6 +610,7 @@ export function createClaudeChatProviderAdapter(options: {
       }
       if (line.session_id) observeSessionState(line.session_id, line.model);
       if (line.session_id) gmail.observeSession(line.session_id);
+      if (line.type === "system" && line.subtype === "init" && typeof line.claude_code_version === "string") gmail.observeHarnessVersion(line.claude_code_version);
       if (line.model) gmail.observeModel(line.model);
       const delta = line.type === "stream_event"
         && line.event?.type === "content_block_delta"
@@ -705,12 +716,9 @@ export function createClaudeChatProviderAdapter(options: {
         return { timeoutMs };
       };
       try {
-        const protocol = await (options.resolveNativeProtocol ?? resolveClaudeNativeProtocol)({
-          command: transport.command, cwd: transport.cwd, env: transport.env, signal: transport.signal,
-          spawnFn: transport.spawnFn, timeoutMs: transport.timeoutMs,
-        });
+        const protocol = await probeNativeProtocol();
         transport.signal.throwIfAborted();
-        if (protocol.qualified) gmail.prepare(runEnv);
+        if (protocol.qualified && protocol.version) gmail.prepare(runEnv, protocol.version);
         if (!protocol.qualified) {
           if (gmail.continuing) throw new Error("Native protocol unavailable");
           if (input.nativeScheduled) throw new Error("Native scheduled protocol unavailable");
@@ -742,8 +750,7 @@ export function createClaudeChatProviderAdapter(options: {
       env: runEnv,
       replaceEnv: true,
       signal: processSignal,
-      ...claudeCliLifetime({ idleTimeoutMs: options.timeoutMs,
-        fundedRunTimeoutMs: credentialLaunch.fundedRunTimeoutMs }),
+      ...cliLifetime,
       maxStdoutBytes: MAX_FRAME_BYTES,
       stdoutLimitMode: "caller_bounded_frames",
       maxStderrBytes: MAX_STDERR_BYTES,

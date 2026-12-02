@@ -7,6 +7,7 @@ import { GoogleDataAuthorityError, GoogleDataConsentInputSchema, GoogleDataKinds
   GoogleDataStampSchema, GoogleDataModelSchema, ResolvedGoogleRouteSchema, type ResolvedGoogleRoute } from '../profiles.js';
 import type { GoogleDataRepository } from '../repository.js';
 import type { GoogleInferenceIdentity } from './inference-policy.js';
+import { CLAUDE_CODE_HARNESS_ID, claudeHarnessRevisionCovers } from '../../chat/claude-code-version.js';
 
 /** Transport adapter identity, separate from a provider/account evidence mapping. */
 export const GOOGLE_POLICY_HARNESS_ID = {
@@ -64,6 +65,14 @@ export const GooglePolicyConsentRequiredSchema = z.strictObject({ error: z.liter
 export type GooglePolicyAuthorizeInput = z.infer<typeof GooglePolicyAuthorizeSchema>;
 export type GooglePolicyRevalidateInput = z.infer<typeof GooglePolicyRevalidateSchema>;
 
+/** A Claude Code CLI profile reviews a version family: its revision covers the same build and
+ * later builds of that family. Every other harness revision, and every other fact, stays exact. */
+function harnessRevisionMatches(route: ResolvedGoogleRoute, identity: GoogleInferenceIdentity): boolean {
+  if (route.harnessRevision === identity.harnessVersion) return true;
+  return route.harnessId === CLAUDE_CODE_HARNESS_ID && identity.harnessId === CLAUDE_CODE_HARNESS_ID
+    && claudeHarnessRevisionCovers(route.harnessRevision, identity.harnessVersion);
+}
+
 /** Correlate the returned evidence route with the exact observed transport. */
 export function matchesGoogleObservedRoute(route: ResolvedGoogleRoute, identity: GoogleInferenceIdentity): boolean {
   if (identity.managed) {
@@ -80,7 +89,7 @@ export function matchesGoogleObservedRoute(route: ResolvedGoogleRoute, identity:
     && identity.credential.generation !== null && route.credentialGeneration === identity.credential.generation
     && route.credentialFingerprint === identity.credential.fingerprint && route.endpoint === identity.endpoint
     && route.model === identity.modelId && route.harnessId === (identity.harnessId ?? GOOGLE_POLICY_HARNESS_ID[identity.api])
-    && route.harnessRevision === identity.harnessVersion;
+    && harnessRevisionMatches(route, identity);
 }
 
 export type GoogleManagedRouteResolver = (selector: ManagedGoogleRouteResolveRequest, signal: AbortSignal) => Promise<GoogleQualifiedFundedRoute>;

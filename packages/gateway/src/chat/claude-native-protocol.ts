@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, resolve } from "node:path";
 import { spawnIsolatedProviderProcess } from "../coding-agents/provider-process-isolation.js";
+import { parseClaudeCodeVersionOutput, isNativeClaudeCodeVersion } from "./claude-code-version.js";
 import { CanonicalCliError, runCanonicalCli, type CanonicalCliProcess, type CanonicalCliSpawn } from "./cli-process.js";
 
 export class ClaudeNativeProbeCleanupError extends Error {
@@ -22,11 +23,13 @@ async function executable(command: string, cwd: string, env: Record<string, stri
   return command;
 }
 
-/** A local, bounded version query; no user prompt, model request or account discovery. */
+/** A local, bounded version query; no user prompt, model request or account discovery.
+ * Qualifies a reviewed-family build (see claude-code-version.ts) and reports it; the live
+ * initialize ACK still gates every native feature. */
 export async function resolveClaudeNativeProtocol(options: {
   command: string; cwd: string; env: Record<string, string>; signal: AbortSignal;
   spawnFn?: CanonicalCliSpawn; timeoutMs?: number;
-}): Promise<{ command: string; qualified: boolean }> {
+}): Promise<{ command: string; qualified: boolean; version?: string }> {
   options.signal.throwIfAborted();
   const command = await executable(options.command, options.cwd, options.env);
   options.signal.throwIfAborted();
@@ -54,7 +57,9 @@ export async function resolveClaudeNativeProtocol(options: {
     void close!.then(() => { clearTimeout(timer); done(); });
   });
   if (options.signal.aborted) throw new CanonicalCliError("aborted");
-  return { command, qualified: isAbsolute(command) && !failed && !stderr && output.trim() === "2.1.317 (Claude Code)" };
+  const version = parseClaudeCodeVersionOutput(output);
+  return isAbsolute(command) && !failed && !stderr && isNativeClaudeCodeVersion(version)
+    ? { command, qualified: true, version } : { command, qualified: false };
 }
 
 /** Merge with all existing CLI denials; duplicate flags must never replace them. */

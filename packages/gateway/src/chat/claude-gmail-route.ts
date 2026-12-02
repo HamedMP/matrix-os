@@ -11,10 +11,9 @@ import { createChatGmailConsentPrompter } from "./chat-gmail-consent.js";
 import type { CanonicalProviderRunEvent, CanonicalProviderRunInput } from "./provider-adapter.js";
 import type { GoogleProcessingClaim } from "../google-data/runtime/envelope.js";
 import { isPinnedClaudeModel } from "./claude-model-catalog.js";
+import { CLAUDE_CODE_HARNESS_ID, claudeCodeHarnessRevision, isNativeClaudeCodeVersion } from "./claude-code-version.js";
 
-export const CLAUDE_GMAIL_HARNESS_ID = "claude-code-cli";
-/** The only Claude Code build the native protocol qualifies; a profile reviews this exact revision. */
-export const CLAUDE_GMAIL_HARNESS_REVISION = "claude-code-2.1.317";
+export const CLAUDE_GMAIL_HARNESS_ID = CLAUDE_CODE_HARNESS_ID;
 const ENDPOINT = "https://api.anthropic.com/v1/messages?beta=true";
 const MAX_PROFILE_BYTES = 1024 * 1024;
 const Model = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/);
@@ -39,19 +38,21 @@ async function claudeAccountUuid(homePath: string): Promise<string | null> {
 }
 
 /** Observe the attested Gmail route of a qualified Claude Code chat launch. Facts come from
- * the launch environment and owner credential stores, never from the model. An unknown
- * endpoint, unqualified CLI, ambiguous credential or unpinned model yields no route, which
+ * the launch environment, the probed CLI build and owner credential stores, never from the
+ * model. The identity records the observed build (`claude-code-<version>`); a reviewed profile
+ * covers later builds of its family (see claude-code-version.ts). An unknown endpoint,
+ * unqualified CLI, ambiguous credential or unpinned model yields no route, which
  * the Gmail gate reports as not eligible. A subscription binds the stable account UUID,
  * never its rotating token. */
 export async function observeClaudeGmailRoute(input: { homePath: string; env: Record<string, string | undefined>;
-  modelId: string | undefined; qualified: boolean }): Promise<ClaudeGmailRoute | null> {
+  modelId: string | undefined; harnessVersion: string | undefined }): Promise<ClaudeGmailRoute | null> {
   try {
     const model = Model.safeParse(input.modelId);
     // Transcripts must live where purge looks: the owner home's default Claude directory.
-    if (!input.qualified || !model.success || input.env.ANTHROPIC_BASE_URL || input.env.ANTHROPIC_AUTH_TOKEN || input.env.CLAUDE_CONFIG_DIR
+    if (!isNativeClaudeCodeVersion(input.harnessVersion) || !model.success || input.env.ANTHROPIC_BASE_URL || input.env.ANTHROPIC_AUTH_TOKEN || input.env.CLAUDE_CONFIG_DIR
       || (input.env.HOME !== undefined && resolve(input.env.HOME) !== resolve(input.homePath))) return null;
     const base = { endpoint: ENDPOINT, api: "anthropic-messages" as const, modelId: model.data,
-      harnessVersion: CLAUDE_GMAIL_HARNESS_REVISION, harnessId: CLAUDE_GMAIL_HARNESS_ID };
+      harnessVersion: claudeCodeHarnessRevision(input.harnessVersion), harnessId: CLAUDE_GMAIL_HARNESS_ID };
     const apiKey = input.env.ANTHROPIC_API_KEY;
     if (apiKey) {
       const owner = await readOwnerAnthropicKey(input.homePath);
@@ -92,6 +93,8 @@ export function createClaudeGmailRunRoute(options: {
   onViolation(): void;
 }) {
   let env: Record<string, string | undefined> | undefined;
+  // The CLI build probed before launch; the live init line must report the same build.
+  let harnessVersion: string | undefined; let versionMismatch = false;
   let model: string | undefined; let changed = false; let sessionId: string | undefined;
   let continuing: GoogleProcessingClaim[] | undefined;
   let consent: ReturnType<typeof createChatGmailConsentPrompter> | undefined;
@@ -103,8 +106,8 @@ export function createClaudeGmailRunRoute(options: {
       ANTHROPIC_BASE_URL: launchEnv.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: launchEnv.ANTHROPIC_AUTH_TOKEN };
   }
   async function register(observedModel: string, launchEnv: Record<string, string | undefined>): Promise<boolean> {
-    const route = await observeClaudeGmailRoute({ homePath: options.homePath, env: launchEnv, modelId: observedModel, qualified: true });
-    if (!route || closed || options.lifetime.aborted || !options.routes) return false;
+    const route = await observeClaudeGmailRoute({ homePath: options.homePath, env: launchEnv, modelId: observedModel, harnessVersion });
+    if (!route || versionMismatch || closed || options.lifetime.aborted || !options.routes) return false;
     consent = createChatGmailConsentPrompter({ routeLabel: route.routeLabel, emit: options.emit });
     unregister = options.routes.register({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, runId: options.input.runId,
       instanceId: options.input.selection.instanceId, accessSourceId: route.accessSourceId, identity: route.identity,
@@ -113,15 +116,19 @@ export function createClaudeGmailRunRoute(options: {
         if (!options.continuation || !sessionId) throw new Error("Transcript session unavailable");
         await options.continuation.recordSession({ ownerId: options.input.owner.ownerId, chatId: options.input.chatId, sessionId });
       },
-      reattest: async () => changed ? null : route.identity }, options.lifetime);
+      reattest: async () => changed || versionMismatch ? null : route.identity }, options.lifetime);
     return true;
   }
   // Once a route is registered, Gmail data may reach this run; a later model change ends it.
   function violation() { changed = true; if (unregister || continuing) options.onViolation(); }
+  // A build other than the probed one never registers, and ends a run that may hold Gmail data.
+  function versionChanged() { versionMismatch = true; env = undefined; if (unregister || continuing) options.onViolation(); }
   return {
-    /** Before launch. `denied` means the chat holds Gmail data this route may not receive. */
+    /** Before launch. `denied` means the chat holds Gmail data this route may not receive.
+     * `probeVersion` qualifies the CLI build to launch; it runs only for a Gmail-bearing chat. */
     async admitContinuation(launchEnv: Record<string, string | undefined>,
-      resume?: { sessionId?: string; canonicalHistoryRequired?: true }): Promise<"allowed" | "denied"> {
+      resume: { sessionId?: string; canonicalHistoryRequired?: true } | undefined,
+      probeVersion: () => Promise<string | undefined>): Promise<"allowed" | "denied"> {
       if (!options.continuation || !personal) return "allowed";
       try {
         const state = await options.continuation.continuationState(options.input.owner.ownerId, options.input.chatId, options.lifetime);
@@ -130,8 +137,11 @@ export function createClaudeGmailRunRoute(options: {
         // Saved Gmail data may only continue in the already-recorded native session: a fresh session
         // or a canonical-history replay would create a transcript before it could be recorded.
         const resumed = z.uuid().safeParse(resume?.sessionId);
-        if (state !== "gmail" || !resumed.success || resume?.canonicalHistoryRequired || !isPinnedClaudeModel(pinned)
-          || !await register(pinned, capture(launchEnv))) return "denied";
+        if (state !== "gmail" || !resumed.success || resume?.canonicalHistoryRequired || !isPinnedClaudeModel(pinned)) return "denied";
+        const version = await probeVersion();
+        if (!isNativeClaudeCodeVersion(version)) return "denied";
+        harnessVersion = version;
+        if (!await register(pinned, capture(launchEnv))) return "denied";
         model = pinned;
         continuing = await options.continuation.admitContinuation({ ownerId: options.input.owner.ownerId, runId: options.input.runId, signal: options.lifetime });
         sessionId = resumed.data.toLowerCase();
@@ -142,9 +152,15 @@ export function createClaudeGmailRunRoute(options: {
         return "denied";
       }
     },
-    /** Called once the native protocol is qualified, with the exact launch environment. */
-    prepare(launchEnv: Record<string, string | undefined>) {
+    /** Called once the native protocol is qualified, with the exact launch environment and probed build. */
+    prepare(launchEnv: Record<string, string | undefined>, version: string) {
+      if (!isNativeClaudeCodeVersion(version) || (harnessVersion !== undefined && harnessVersion !== version)) { versionChanged(); return; }
+      harnessVersion = version;
       if (options.routes && options.eligible && personal && !closed && !unregister) env = capture(launchEnv);
+    },
+    /** The live init line's build must be the probed one; any other build ends a Gmail-bearing run. */
+    observeHarnessVersion(value: string) {
+      if (harnessVersion !== undefined && value !== harnessVersion && !versionMismatch) versionChanged();
     },
     /** Tracks the native session. A continuing chat must stay in its recorded session; any other ends the run. */
     observeSession(value: string) {

@@ -9,6 +9,7 @@ import type { NativeScheduledPhaseRequest } from "./native-scheduled-admission.j
 import { createClaudeNativeJobs, nativeRecord, nativeRef, parseClaudeNativeRestoreJobs,
   type ClaudeNativeScheduleEvidence, type ClaudeNativeScheduleJob, type NativeRecord } from "./claude-native-session-jobs.js";
 import { createClaudeNativeSessionControl, nativePhaseMcpServers, type NativeSessionControl } from "./claude-native-session-control.js";
+import { isNativeClaudeCodeVersion } from "./claude-code-version.js";
 
 export type ClaudeNativeSessionTurnOptions = Parameters<typeof runCanonicalCli>[0] & {
   input: CanonicalProviderRunInput;
@@ -326,7 +327,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       this.control.observeInit(frame); if (this.control.handle(frame)) return;
       if (frame.type === "system" && frame.subtype === "init") {
         if (typeof frame.session_id !== "string" || this.sessionId && this.sessionId !== frame.session_id) throw new Error("Native session changed");
-        if (this.recoveredAdmission && frame.claude_code_version !== undefined && frame.claude_code_version !== "2.1.317") throw new Error("Native idle protocol unavailable");
+        if (this.recoveredAdmission && frame.claude_code_version !== undefined && !isNativeClaudeCodeVersion(frame.claude_code_version)) throw new Error("Native idle protocol unavailable");
         this.sessionId = frame.session_id; this.initFrame = frame;
       }
       if (frame.type === "command_lifecycle" && (this.control.qualified || this.qualifyingRecovery)) {

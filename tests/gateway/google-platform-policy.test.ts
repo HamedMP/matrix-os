@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGooglePlatformPolicyRoutes } from '../../packages/gateway/src/google-data/runtime/platform-routes.js';
 import { createGooglePlatformPolicyClient } from '../../packages/gateway/src/google-data/runtime/platform-client.js';
-import { resolveGooglePolicyProfile, GOOGLE_POLICY_HARNESS_ID } from '../../packages/gateway/src/google-data/runtime/profile-resolution.js';
+import { resolveGooglePolicyProfile, GOOGLE_POLICY_HARNESS_ID, matchesGoogleObservedRoute } from '../../packages/gateway/src/google-data/runtime/profile-resolution.js';
 import { createAuthorityFixture } from './google-data/fixture-db.js';
 import { accountId, consentInput, now, profileInput } from './google-data/fixtures.js';
 import type { GoogleInferenceIdentity } from '../../packages/gateway/src/google-data/runtime/inference-policy.js';
@@ -51,6 +51,28 @@ describe('central Google processing policy', () => {
     const denied = setup({ resolveRuntime: async () => null });
     expect((await denied.post('authorize', input(), { 'x-matrix-owner-id': 'owner-one', authorization: 'Bearer forged' })).status).toBe(401);
     expect((await setup({ ownsGmailAccount: async () => false }).post('authorize', input())).status).toBe(403);
+  });
+  it('lets a reviewed Claude Code revision cover later builds of its family, and keeps every other fact exact', async () => {
+    const claude = (version: string, overrides: Partial<GoogleInferenceIdentity> = {}) => identity({ harnessId: 'claude-code-cli', harnessVersion: `claude-code-${version}`, ...overrides });
+    const value = profileInput({ endpoint: identity().endpoint, credentialKind: 'byo', credentialGeneration: generation, harnessId: 'claude-code-cli', harnessRevision: 'claude-code-2.1.317' });
+    value.binding.recipientChain[0]!.endpoint = identity().endpoint;
+    const profile = await db.repository.reviewProfile(value, 0); await db.repository.recordConsent(consentInput(profile.id), 0);
+    const { post } = setup();
+    for (const version of ['2.1.317', '2.1.334']) {
+      const response = await post('authorize', { ...input(), identity: claude(version) }); expect(response.status).toBe(200);
+      const granted = await response.json();
+      expect(granted.resolvedRoute.harnessRevision).toBe('claude-code-2.1.317');
+      expect(matchesGoogleObservedRoute(granted.resolvedRoute, claude(version))).toBe(true);
+      expect(matchesGoogleObservedRoute(granted.resolvedRoute, claude(version, { modelId: 'model-b' }))).toBe(false);
+      expect(matchesGoogleObservedRoute(granted.resolvedRoute, claude(version, { harnessId: 'codex-cli' }))).toBe(false);
+      expect((await post('revalidate', { ...input(), identity: claude(version), stamp: granted.stamp })).status).toBe(200);
+    }
+    for (const version of ['2.1.316', '2.2.0', '2.1.334-beta']) expect((await post('authorize', { ...input(), identity: claude(version) })).status).toBe(403);
+    // Only the Claude Code harness gets family matching; other harness revisions stay exact.
+    const exact = profileInput({ endpoint: identity().endpoint, credentialKind: 'byo', credentialGeneration: generation, harnessId: 'codex-cli', harnessRevision: 'claude-code-2.1.317' });
+    exact.binding.recipientChain[0]!.endpoint = identity().endpoint;
+    expect(matchesGoogleObservedRoute({ ...exact.binding, model: 'model-a' }, claude('2.1.334', { harnessId: 'codex-cli' }))).toBe(false);
+    expect(matchesGoogleObservedRoute({ ...exact.binding, model: 'model-a' }, claude('2.1.317', { harnessId: 'codex-cli' }))).toBe(true);
   });
   it('bounds bodies and rejects unknown identity configuration', async () => {
     const { post } = setup();

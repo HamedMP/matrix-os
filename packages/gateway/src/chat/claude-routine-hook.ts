@@ -3,6 +3,7 @@ import { RoutineDisplayUnavailableError } from "./routine-result-artifacts.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import { parseClaudeRoutineCommand } from "./claude-routine-command.js";
+import { isRoutineClaudeCodeVersion } from "./claude-code-version.js";
 const ref = z.string().min(1).max(256);
 const CallbackSchema = z.object({ type: z.literal("control_request"), request_id: ref, request: z.object({ subtype: z.literal("hook_callback"), callback_id: ref,
   tool_use_id: ref, input: z.object({ hook_event_name: z.literal("PreToolUse"), tool_name: z.literal("Bash"), tool_use_id: ref,
@@ -132,7 +133,7 @@ export function createClaudeRoutineHook(options: { signal: AbortSignal; write(fr
       }
       if (frame.type === "system" && frame.subtype === "init") {
         const version = frame.claude_code_version;
-        supported = (version === "2.1.240" || version === "2.1.280" || version === "2.1.317" || version === "2.1.325")
+        supported = isRoutineClaudeCodeVersion(version)
           && frame.tools?.includes("Bash") === true;
       }
       if (frame.type === "stream_event" && frame.event?.type === "content_block_start" && frame.event.content_block?.type === "tool_use") {
