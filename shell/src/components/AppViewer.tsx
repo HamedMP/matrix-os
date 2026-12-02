@@ -83,9 +83,9 @@ function readCurrentDesign(): string {
   return document.documentElement.dataset.themeStyle ?? "flat";
 }
 
-async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal): Promise<void> {
+async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal, installation?: string): Promise<void> {
   try {
-    const bound = prepareBridgeFetchRequest(appName, payload);
+    const bound = prepareBridgeFetchRequest(appName, payload, installation);
     const requestInit = bound.init;
     const response = await fetch(resolveBridgeFetchUrl(getGatewayUrl(), bound.url), {
       method: requestInit.method,
@@ -228,7 +228,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
-  const [appOs] = useState(createShellAppOsBridge);
+  const [appOs] = useState(() => createShellAppOsBridge(() => setRefreshKey((k) => k + 1)));
   const browserOrigin = useBrowserOrigin();
   const ownerParticipant = useOwnerCollaborationParticipant();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
@@ -269,7 +269,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   // Legacy file paths can only receive the bridge when same-origin DOM access is
   // available. Runtime apps use srcdoc injection below so the sandbox can omit
-  // allow-same-origin.
+  // allow-same-origin. They get no document key, so the host refuses them App OS use.
   useEffect(() => {
     const iframe = iframeRef.current;
     const slug = extractSlug(path);
@@ -278,7 +278,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const onLoad = () => {
       try {
         const themeVars = readCurrentTheme();
-        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant, appOs.documentKey(appName));
+        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant);
         // Inject bridge directly into iframe DOM, then trigger reload.
         const doc = iframe.contentDocument;
         if (doc) {
@@ -302,7 +302,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     iframe.addEventListener("load", onLoad);
     return () => iframe.removeEventListener("load", onLoad);
-  }, [appName, ownerParticipant, path, refreshKey, appOs]);
+  }, [appName, ownerParticipant, path, refreshKey]);
 
   // Observe theme changes and broadcast to iframe (T2071)
   useEffect(() => {
@@ -379,7 +379,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (pending.size >= 32) { port.postMessage({ ok: false, error: "App request unavailable" }); port.close(); return; }
         const controller = new AbortController();
         pending.set(port, controller);
-        void handleBridgeFetch(appName, data.payload, port, controller.signal).finally(() => pending.delete(port));
+        void handleBridgeFetch(appName, data.payload, port, controller.signal, appOs.installationOf(data.documentKey, appName)).finally(() => pending.delete(port));
         return;
       }
       if (
@@ -439,7 +439,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     });
   }, [subscribe, appName]);
 
-  const [sessionReady, setSessionReady] = useState(!slug);
+  // Named by app, so another app never starts to load on the previous one's session.
+  const [readySlug, setReadySlug] = useState<string | null>(null);
+  const sessionReady = readySlug === slug;
   const lastRefreshAtRef = useRef(0);
   const refreshInFlightRef = useRef(false);
 
@@ -457,22 +459,20 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   // leaves the iframe stuck on "Refreshing session..." when the race loses.
   useEffect(() => {
     if (!slug) return;
-    // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- async session bootstrap: reset the loading gate before the awaited openAppSession call, which flips sessionReady back true in .finally; guarded by the cancelled flag in cleanup.
-    setSessionReady(false);
     let cancelled = false;
-    openAppSession(slug, { gatewayUrl: GATEWAY_URL })
+    const session = openAppSession(slug, { gatewayUrl: GATEWAY_URL })
       .catch((err: unknown) => {
         // Log so failures are visible; the interstitial fallback path will
         // still retry via the session-expired postMessage handler below.
         console.warn("[app-viewer] session bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setSessionReady(true);
       });
+    void Promise.all([session, appOs.prepareLoad(appName)]).finally(() => {
+      if (!cancelled) setReadySlug(slug);
+    });
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, appName, appOs]);
 
   // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setIframeHtml calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
   useEffect(() => {
@@ -484,7 +484,13 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     let cancelled = false;
     const baseHref = `${GATEWAY_URL}/apps/${slug}/`;
-    fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
+    let documentKey = "";
+    // Every load of the document first notes which installation is there.
+    appOs.beginLoad(appName)
+      .then((key) => {
+        documentKey = key;
+        return fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) });
+      })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.text();
@@ -499,7 +505,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
-            appOs.documentKey(appName),
+            documentKey,
           ));
         }
       })

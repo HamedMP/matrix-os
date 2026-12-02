@@ -40,8 +40,9 @@ interface Stream {
  * When it drops, every stream ends and the app decides whether to subscribe
  * again; only a new subscription reconnects.
  */
-export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
+export function createAppOsSocket({ app, installation, gatewayUrl, getWsToken }: {
   app: string;
+  installation: string;
   gatewayUrl: string;
   getWsToken(): Promise<string | null>;
 }) {
@@ -124,7 +125,7 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
       }
       case "closed": finish(stream, frame.reason); break;
       case "error":
-        finish(stream, frame.error.code === "denied" ? "denied" : "unavailable", new AppOsOpenError(frame.error));
+        finish(stream, frame.error.code === "denied" || frame.error.code === "conflict" ? frame.error.code : "unavailable", new AppOsOpenError(frame.error));
         break;
     }
     return frame.type;
@@ -154,6 +155,7 @@ export function createAppOsSocket({ app, gatewayUrl, getWsToken }: {
     if (disposed) throw new AppOsError("unavailable");
     const url = new URL(`${gatewayUrl.replace(/^http/, "ws")}${APP_OS_SOCKET_PATH}`);
     url.searchParams.set("app", app);
+    url.searchParams.set("installation", installation);
     if (token) url.searchParams.set("token", token);
     const socket = new WebSocket(url);
     return new Promise((resolve, reject) => {

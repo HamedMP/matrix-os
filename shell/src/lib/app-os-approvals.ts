@@ -4,7 +4,7 @@ import { createAppGrantsClient, createApprovalQueue, type AppPermissionAsk } fro
 import { readBoundedJson } from "@/components/app-capability-request";
 import { appIdentityFromPath } from "@/components/app-viewer-helpers";
 import { createAppOsFrameBridge } from "./app-os-frame";
-import { createAppOsHost } from "./app-os-host";
+import { createAppOsHost, readAppOsBinding } from "./app-os-host";
 import { getGatewayUrl } from "./gateway";
 import { getWebSocketQueryToken } from "./websocket-auth";
 
@@ -77,11 +77,13 @@ export async function installedAppName(app: string): Promise<string> {
 }
 
 /** The App OS side of one app viewer on Web Canvas, Web Desktop and Web Mobile. */
-export function createShellAppOsBridge() {
+export function createShellAppOsBridge(onReplaced: () => void) {
   return createAppOsFrameBridge({
+    onReplaced,
+    readBinding: (app) => readAppOsBinding({ app, gatewayUrl: getGatewayUrl() }),
     forgetViewer: (id) => approvals.forgetViewer(id),
-    createHost: ({ app, viewerId, documentId }) => createAppOsHost({
-      app, viewerId, documentId, approvals, gatewayUrl: getGatewayUrl(), appName: () => installedAppName(app), getWsToken: getWebSocketQueryToken,
+    createHost: ({ app, viewerId, documentId, binding }) => createAppOsHost({
+      app, viewerId, documentId, binding, approvals, gatewayUrl: getGatewayUrl(), appName: () => installedAppName(app), getWsToken: getWebSocketQueryToken,
     }),
   });
 }

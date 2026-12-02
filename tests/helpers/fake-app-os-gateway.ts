@@ -1,6 +1,7 @@
+import { APP_FILES_BRIDGE_PATH, AppFileRequestSchema, appFileErrorBody } from "@matrix-os/contracts/app-files";
 import {
-  APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, AppOsCallRequestSchema, AppOsClientFrameSchema,
-  AppOsGrantRequestSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_REQUEST_BYTES, MAX_APP_OS_CLIENT_FRAME_BYTES,
+  APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_DESCRIBE_OPERATION, APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, APP_OS_VERSION,
+  AppOsCallRequestSchema, AppOsClientFrameSchema, AppOsDescriptionSchema, AppOsGrantRequestSchema, AppOsInstallationSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_REQUEST_BYTES, MAX_APP_OS_CLIENT_FRAME_BYTES,
   appOsFailure, appOsScopeSatisfied, appOsUtf8Bytes, isAppOsOperationName, requiredAppOsScope,
   type AppOsCallReply, type AppOsClientFrame, type AppOsOperationName, type AppOsScope, type AppOsServerFrame,
 } from "@matrix-os/contracts/app-os";
@@ -21,8 +22,21 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
   const sockets: FakeSocket[] = [];
   const state = {
     held, violations, requests, sockets,
-    /** Changes when the app is replaced. Grants must name the current one. */
-    installation: "a".repeat(64),
+    /** Calls, streams, grants and writes under `apps/` must name this one. Null: an app that cannot use the API. */
+    installation: "a".repeat(64) as string | null,
+    /** Replaces the reply of `os.describe`. */
+    onDescribe: null as null | (() => Response | Promise<Response>),
+    describe(): Response {
+      const operations = Object.keys(APP_OS_OPERATIONS).map((name) => ({ name, state: state.installation === null ? "denied" : "available" }));
+      const result = { version: APP_OS_VERSION, operations, ...(state.installation ? { installation: state.installation } : {}) };
+      return Response.json({ ok: true, result: AppOsDescriptionSchema.parse(result) });
+    },
+    /** Another app takes the place of this one. Its approvals are gone, and streams of the old one end. */
+    replace(installation = "b".repeat(64)): void {
+      state.installation = installation;
+      held.clear();
+      for (const socket of sockets) for (const id of socket.open) socket.push({ type: "closed", id, reason: "conflict" });
+    },
     /** Replaces the reply of one call. */
     onCall: null as null | ((operation: string, input: unknown) => Response | AppOsCallReply | Promise<Response | AppOsCallReply> | undefined),
     /** Runs before a grant is saved. */
@@ -33,7 +47,11 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     answerReady: true,
     answerOpen: true,
     paths: (path: string) => requests.filter((request) => request.path.startsWith(path)),
-    operations: () => requests.filter((request) => request.path === APP_OS_CALL_PATH).map((request) => (request.body as { operation: string }).operation),
+    /** Calls of an app, without the host's own `os.describe`. */
+    calls: () => requests.filter((request) => request.path === APP_OS_CALL_PATH)
+      .map((request) => request.body as { app: string; operation: string; input: { context?: string }; installation?: string })
+      .filter(({ operation }) => operation !== APP_OS_DESCRIBE_OPERATION),
+    operations: (): string[] => state.calls().map(({ operation }) => operation),
     fetch: async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
       // The explicit-computer prefix of `/vm/<handle>` pages.
       const prefix = /^\/vm\/[^/]+/.exec(new URL(String(input)).pathname)?.[0] ?? "";
@@ -44,6 +62,14 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       if (path === "/api/apps") return Response.json(state.apps);
       if (path.startsWith("/apps/")) return new Response("<html><head></head><body></body></html>");
       if (path === "/api/auth/ws-token") return Response.json({ token: "short-lived", expiresAt: Date.now() + 600_000 });
+      if (path === APP_FILES_BRIDGE_PATH) {
+        const file = AppFileRequestSchema.safeParse(body);
+        if (!file.success) { violations.push("invalid file request"); return new Response(null, { status: 400 }); }
+        const { input: wanted, installation } = file.data;
+        if (wanted.kind !== "files.mkdir") return Response.json({ entries: [], truncated: false });
+        const allowed = !wanted.path.startsWith("apps/") || (held.has("apps.write") && installation === state.installation);
+        return allowed ? Response.json({ path: wanted.path }) : Response.json(appFileErrorBody("forbidden"), { status: 403 });
+      }
       if (path !== APP_OS_CALL_PATH && !path.startsWith(APP_GRANTS_PATH)) return new Response(null, { status: 404 });
       if (!init.signal) violations.push(`${path} has no signal`);
       if (init.redirect !== "error") violations.push(`${path} follows redirects`);
@@ -64,11 +90,19 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
         violations.push("invalid call");
         return new Response(null, { status: 400 });
       }
-      const { operation, input: value } = call.data;
+      const { operation, input: value, installation } = call.data;
+      if (operation === APP_OS_DESCRIBE_OPERATION) {
+        const custom = await state.onDescribe?.();
+        if (custom) return custom;
+        if (installation !== undefined && state.installation !== null && installation !== state.installation) return Response.json(appOsFailure("conflict"));
+        return state.describe();
+      }
       const custom = await state.onCall?.(operation, value);
       if (custom) return custom instanceof Response ? custom : Response.json(custom);
       if (!isAppOsOperationName(operation)) return Response.json(appOsFailure("not_found"));
       if (!APP_OS_OPERATIONS[operation].input.safeParse(value).success) return Response.json(appOsFailure("invalid_request"));
+      if (state.installation === null) return Response.json(appOsFailure("denied"));
+      if (installation !== state.installation) return Response.json(appOsFailure("conflict"));
       const scope = requiredAppOsScope(operation, value);
       if (operation !== "terminal.tabs.list" && !appOsScopeSatisfied([...held], scope)) {
         return Response.json(appOsFailure("approval_required", scope, state.installation));
@@ -89,7 +123,8 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     private readonly refused = new Set<string>();
     constructor(url: string | URL) {
       this.url = new URL(url);
-      if (!this.url.pathname.endsWith(APP_OS_SOCKET_PATH) || !this.url.searchParams.get("app")) violations.push("invalid socket url");
+      if (!this.url.pathname.endsWith(APP_OS_SOCKET_PATH) || !this.url.searchParams.get("app")
+        || !AppOsInstallationSchema.safeParse(this.url.searchParams.get("installation")).success) violations.push("invalid socket url");
       sockets.push(this);
       queueMicrotask(() => {
         this.readyState = 1;
@@ -116,10 +151,15 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       if (frame.data.type !== "open" || !state.answerOpen) return;
       const { id, operation, input } = frame.data;
       if (!isAppOsOperationName(operation) || !APP_OS_OPERATIONS[operation].input.safeParse(input).success) violations.push("invalid open");
+      if (this.url.searchParams.get("installation") !== state.installation) {
+        this.refused.add(id);
+        this.push({ type: "error", id, error: appOsFailure("conflict").error });
+        return;
+      }
       const scope = isAppOsOperationName(operation) ? requiredAppOsScope(operation, input) : "terminal.control";
       const allowed = scope === "terminal.list" || appOsScopeSatisfied([...held], scope);
       if (!allowed) this.refused.add(id);
-      this.push(allowed ? { type: "opened", id } : { type: "error", id, error: appOsFailure("approval_required", scope, state.installation).error });
+      this.push(allowed ? { type: "opened", id } : { type: "error", id, error: appOsFailure("approval_required", scope, state.installation!).error });
     }
     /** Sends a frame the real contract allows. */
     push(frame: AppOsServerFrame): void {

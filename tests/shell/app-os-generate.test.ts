@@ -9,7 +9,8 @@ import { collaborativeAppBridgeBootstrap } from "../../packages/platform/src/col
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const kernel = vi.hoisted(() => ({ send: vi.fn(), subscribe: () => () => undefined }));
-vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
+const files = vi.hoisted(() => ({ changed: (_path: string, _event: string): void => undefined }));
+vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: (listener: typeof files.changed) => { files.changed = listener; } }));
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => kernel }));
 vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
 vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
@@ -21,7 +22,7 @@ import { AppViewer } from "@/components/AppViewer";
 import { AppPermissionPromptHost } from "@/components/AppPermissionPromptHost";
 import { resetWebSocketAuthTokenCacheForTests } from "@/lib/websocket-auth";
 
-type AppWindow = MatrixAppOs & { generate(context: string): unknown; navigate(route: string, context?: string): unknown };
+type AppWindow = MatrixAppOs & { files: { mkdir(path: string): Promise<unknown> }; generate(context: string): unknown; navigate(route: string, context?: string): unknown };
 
 let gateway: ReturnType<typeof createFakeAppOsGateway>;
 beforeAll(() => {
@@ -89,7 +90,7 @@ describe("generate() and navigate()", () => {
     expect(app.navigate("/home")).toBeUndefined();
     await settle();
     expect(sent().slice(1)).toEqual([message("[App: term] Navigate to /inbox: unread"), message("[App: term] Navigate to /home")]);
-    const calls = gateway.paths("/api/app-os/call").map(({ body }) => (body as { input: { context: string } }).input.context);
+    const calls = gateway.calls().map(({ input }) => input.context);
     expect(calls).toEqual(["[App: term] Read my notes", "[App: term] Read my notes", "[App: term] Navigate to /inbox: unread", "[App: term] Navigate to /home"]);
   });
 
@@ -129,7 +130,7 @@ describe("generate() and navigate()", () => {
     act(() => before.unload());
     expect(screen.queryByRole("dialog")).toBeNull();
     const after = await load();
-    const waiting = after.app.os.call("kernel.submit", { context: "x" }).catch((error: Error) => error.message);
+    const waiting = after.app.os.call("permissions.request", { scope: "agents.run" }).catch((error: Error) => error.message);
     fireEvent.click(button);
     await settle();
     expect(gateway.held.size).toBe(0);
@@ -184,6 +185,128 @@ describe("generate() and navigate()", () => {
   });
 });
 
+// The window notes which installation it loads, so a replaced app cannot use its successor's approvals.
+describe("an app window and its installation", () => {
+  const steps = () => gateway.requests.flatMap(({ path, body }) => /^\/apps\/\w+\/$/.test(path) ? ["document"]
+    : (body as { operation?: string } | undefined)?.operation === "os.describe" ? ["describe"] : []);
+  const code = (work: Promise<unknown>) => work.then(() => "ok", (error: { code?: string }) => error.code);
+
+  it("reads it before every load of the document, on each way to reload", async () => {
+    let answer!: () => void;
+    gateway.onDescribe = () => new Promise((resolve) => { answer = () => { gateway.onDescribe = null; resolve(gateway.describe()); }; });
+    const view = open();
+    await settle();
+    expect(steps()).toEqual(["describe"]);
+    answer();
+    const first = await load();
+    expect(steps()).toEqual(["describe", "document"]);
+    first.post({ type: "matrix-os:session-expired", slug: "term" });
+    await waitFor(() => expect(steps()).toEqual(["describe", "document", "describe", "document"]));
+    act(() => files.changed("matrix-app:term", "change"));
+    await waitFor(() => expect(steps().slice(4)).toEqual(["describe", "document"]));
+    view.rerender(createElement(AppViewer, { path: "matrix-app:notes" }));
+    await load("matrix-app:notes");
+    expect(steps().slice(6)).toEqual(["describe", "document"]);
+  });
+
+  it("loads the app after 5 s without an answer, and then refuses its calls", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      gateway.onDescribe = () => new Promise(() => undefined);
+      open();
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(steps()).toEqual(["describe"]);
+      await act(() => vi.advanceTimersByTimeAsync(1_100));
+    } finally { vi.useRealTimers(); }
+    const { app } = await load();
+    gateway.onDescribe = null;
+    expect(await code(app.terminal.tabs.list())).toBe("unavailable");
+    app.generate("go");
+    await app.files.mkdir("notes");
+    expect(gateway.operations()).toEqual([]);
+    expect(gateway.paths("/api/bridge/files")[0]!.body).toEqual({ app: "term", input: { kind: "files.mkdir", path: "notes" } });
+    expect(sent()).toEqual([]);
+  });
+
+  it("refuses calls, streams, tasks and app writes of a replaced app, and serves the reloaded one", async () => {
+    const powers = ["apps.write", "agents.run", "terminal.control"] as const;
+    for (const scope of powers) gateway.held.add(scope);
+    open();
+    const old = await load();
+    const reasons: string[] = [];
+    await old.app.files.mkdir("apps/other");
+    await old.app.os.subscribe("terminal.events", {}, { onClose: (reason) => reasons.push(reason) });
+    gateway.replace();
+    // Whatever the owner allows the new app is not for this window.
+    for (const scope of powers) gateway.held.add(scope);
+    await settle();
+    expect(reasons).toEqual(["conflict"]);
+    expect(await code(old.app.terminal.tabs.list())).toBe("conflict");
+    expect(await code(old.app.os.subscribe("terminal.events", {}, {}))).toBe("conflict");
+    expect(await code(old.app.files.mkdir("apps/other"))).toBe("forbidden");
+    old.app.generate("old");
+    await settle();
+    expect(sent()).toEqual([]);
+    old.post({ type: "matrix-os:session-expired", slug: "term" });
+    await waitFor(() => expect(frameOf("matrix-app:term").srcdoc).not.toBe(old.frame.srcdoc));
+    const { app } = await load();
+    expect(await app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    await app.files.mkdir("apps/other");
+    app.generate("new");
+    await waitFor(() => expect(sent()).toEqual([message("[App: term] new")]));
+  });
+
+  it("gives a file request only the installation of the document that sent it", async () => {
+    open();
+    const { post, frame } = await load();
+    const payload = { url: "/api/bridge/files", init: { method: "POST", body: '{"kind":"files.mkdir","path":"notes"}' } };
+    const ports = Array.from({ length: 3 }, () => new MessageChannel());
+    const key = /key: "([^"]+)"/.exec(frame.srcdoc)![1]!;
+    post({ type: "os:bridge-fetch", app: "term", payload }, [ports[0]!.port2]);
+    post({ type: "os:bridge-fetch", app: "term", payload, documentKey: "guess" }, [ports[1]!.port2]);
+    post({ type: "os:bridge-fetch", app: "term", payload, documentKey: key }, [ports[2]!.port2]);
+    await waitFor(() => expect(gateway.paths("/api/bridge/files")).toHaveLength(3));
+    expect(gateway.paths("/api/bridge/files").map(({ body }) => (body as { installation?: string }).installation)).toEqual([undefined, undefined, gateway.installation]);
+    for (const { port1 } of ports) port1.close();
+  });
+
+  it("gives a page that reloads itself a fresh frame when the app was replaced, and only then", async () => {
+    open();
+    const first = await load();
+    await first.app.terminal.tabs.list();
+    first.unload();
+    const same = await load();
+    await same.app.terminal.tabs.list();
+    await settle();
+    expect(frameOf("matrix-app:term")).toBe(first.frame);
+    gateway.replace();
+    same.unload();
+    expect(await code((await load()).app.terminal.tabs.list())).toBe("conflict");
+    await waitFor(() => expect(frameOf("matrix-app:term").srcdoc).not.toBe(first.frame.srcdoc));
+    expect(frameOf("matrix-app:term")).not.toBe(first.frame);
+    expect(await (await load()).app.terminal.tabs.list()).toEqual({ workspaces: [] });
+  });
+
+  it("keeps the fresh frame when the check of an earlier document ends late", async () => {
+    open();
+    const first = await load();
+    await first.app.terminal.tabs.list();
+    first.unload();
+    let late!: () => void;
+    gateway.onDescribe = () => new Promise((resolve) => { gateway.onDescribe = null; late = () => resolve(gateway.describe()); });
+    const second = await load();
+    await second.app.terminal.tabs.list();
+    gateway.replace();
+    second.post({ type: "matrix-os:session-expired", slug: "term" });
+    await waitFor(() => expect(frameOf("matrix-app:term").srcdoc).not.toBe(first.frame.srcdoc));
+    const fresh = await load();
+    await fresh.app.terminal.tabs.list();
+    late();
+    await settle();
+    expect(frameOf("matrix-app:term")).toBe(fresh.frame);
+  });
+});
+
 describe("MatrixOS.os in an app window", () => {
   it("never shows the app an installation, in a reply or a stream error", async () => {
     const installation = gateway.installation;
@@ -199,13 +322,28 @@ describe("MatrixOS.os in an app window", () => {
     // The gateway still refuses after the approval, so the challenge itself travels on.
     gateway.keepGrants = false;
     const error = (scope: string) => ({ code: "approval_required", message: APP_OS_ERROR_MESSAGES.approval_required, scope });
-    const call = ask({ kind: "call", operation: "kernel.submit", input: { context: "x" } });
+    expect(JSON.stringify(await ask({ kind: "describe" }))).toMatch(/^(?!.*installation).*available/);
+    const call = ask({ kind: "call", operation: "permissions.request", input: { scope: "apps.write" } });
     await allow();
-    expect(await call).toEqual({ ok: false, error: error("agents.run") });
+    expect(await call).toEqual({ ok: false, error: error("apps.write") });
     const stream = ask({ kind: "open", operation: "terminal.tab.attach", input: attach });
     await allow();
     expect(await stream).toEqual({ type: "error", error: error("terminal.control") });
     expect(gateway.paths("/api/app-grants").map(({ body }) => (body as { installation: string }).installation)).toEqual([installation, installation]);
+  });
+
+  it("refuses the host's own operations from a page that skips the client", async () => {
+    gateway.held.add("agents.run");
+    open();
+    const { frame, post } = await load();
+    const key = /key: "([^"]+)"/.exec(frame.srcdoc)![1]!;
+    for (const operation of ["kernel.submit", "os.describe", "os.anything", "not a name"]) for (const kind of ["call", "open"]) {
+      const { port1, port2 } = new MessageChannel();
+      const answer = new Promise((resolve) => { port1.on("message", (data) => { port1.close(); resolve(data); }); });
+      post({ type: "os:app-os", app: "term", documentKey: key, documentId: "d", payload: { kind, operation, input: { context: "x" } } }, [port2], { source: frame.contentWindow! });
+      expect(await answer, `${kind} ${operation}`).toMatchObject({ error: { code: "invalid_request" } });
+    }
+    expect(gateway.operations()).toEqual([]);
   });
 
   it("does not ask again after the app reloads itself, only after it is reopened", async () => {
