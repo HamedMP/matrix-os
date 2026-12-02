@@ -19,7 +19,8 @@ const bindingShape = {
   providerId: identifier,
   // Evidence-backed server mapping reference; never inferred from a key or generation UUID.
   providerAccountId: identifier,
-  credentialKind: z.enum(['managed', 'byo']),
+  // `subscription` and `harness_profile` bind a stable account/profile reference, never a rotating token.
+  credentialKind: z.enum(['managed', 'byo', 'subscription', 'harness_profile']),
   credentialGeneration: identifier,
   credentialFingerprint: digest,
   endpoint,
@@ -76,7 +77,8 @@ export const GoogleDataStampSchema = z.strictObject({
 });
 export type GoogleDataStamp = z.infer<typeof GoogleDataStampSchema>;
 export class GoogleDataAuthorityError extends Error {
-  constructor(readonly code: 'unavailable' | 'conflict' | 'capacity' = 'unavailable') { super('Google data processing unavailable'); this.name = 'GoogleDataAuthorityError'; }
+  /** `unapproved`: no reviewed profile covers this exact route. Never used for storage or transport failures. */
+  constructor(readonly code: 'unavailable' | 'conflict' | 'capacity' | 'unapproved' = 'unavailable') { super('Google data processing unavailable'); this.name = 'GoogleDataAuthorityError'; }
 }
 export function routeDigest(route: ResolvedGoogleRoute): string {
   return createHash('sha256').update(JSON.stringify(ResolvedGoogleRouteSchema.parse(route))).digest('hex');

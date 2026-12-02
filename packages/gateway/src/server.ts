@@ -230,6 +230,8 @@ import type { CanvasService } from "./canvas/service.js";
 import { CanvasSubscriptionHub } from "./canvas/subscriptions.js";
 import { createIntegrationBridgeRoutes } from "./integrations/bridge-routes.js";
 import { proxyIntegrationRequest } from "./integrations/platform-proxy.js";
+import { createGmailChatRuntime } from "./google-data/runtime/chat-gmail-runtime.js";
+import { createChatGmailContextInspector } from "./google-data/runtime/chat-context-inspector.js";
 import type { PlatformDb } from "./platform-db.js";
 import {
   createHookRunner,
@@ -410,6 +412,8 @@ export async function createGateway(config: GatewayConfig) {
   const internalPlatformUrl = process.env.PLATFORM_INTERNAL_URL;
   const internalPlatformToken = process.env.UPGRADE_TOKEN;
   const internalHandle = process.env.MATRIX_HANDLE;
+  // Shared native Gmail gate for chat harnesses; bound when the Google broker runtime starts.
+  const gmailChat = createGmailChatRuntime();
   const previewDriveClient = process.env.MATRIX_PREVIEW_RUNTIME === "true"
     && internalPlatformUrl && internalPlatformToken && internalHandle
     ? createPreviewDrivePlatformClient({ platformUrl: internalPlatformUrl,
@@ -837,6 +841,7 @@ export async function createGateway(config: GatewayConfig) {
   canvasSubscriptionHub = ownerDatabaseServices?.canvasSubscriptionHub ?? null;
   canvasCleanupTimer = ownerDatabaseServices?.canvasCleanupTimer ?? null;
   chatRepository = ownerDatabaseServices?.chatRepository ?? null;
+  if (chatRepository) gmailChat.bindContexts(createChatGmailContextInspector(chatRepository.kysely));
   if (googlePilot.enabled && (!chatRepository || !ownerDatabaseServices?.googleCopies)) throw new Error('Google pilot unavailable');
   canonicalChatEventStream = ownerDatabaseServices?.chatEventStream ?? null;
   canonicalChatExecutionRoots = ownerDatabaseServices?.chatExecutionRoots ?? null;
@@ -1270,7 +1275,7 @@ export async function createGateway(config: GatewayConfig) {
     ...(sharedBrowserRuntime && terminalRuntimeOwnerId ? { sharedBrowser: { broker: sharedBrowserRuntime.broker, ownerId: terminalRuntimeOwnerId } } : {}),
     internalPlatformToken, internalPlatformUrl, internalHandle,
     proxyIntegrationRequest: (c, targetBase, machineToken, routePrefix) =>
-      proxyIntegrationRequest(c, { targetBase, machineToken, routePrefix,
+      proxyIntegrationRequest(c, { targetBase, machineToken, routePrefix, gmailChat: gmailChat.proxy,
         ...(previewDriveClient ? { previewDriveClient } : {}) }),
     devAppAuthBypass: APP_AUTH_DEV_BYPASS,
     upgradeWebSocket,
@@ -1529,6 +1534,7 @@ export async function createGateway(config: GatewayConfig) {
       console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     botServices = await startBots({
+      gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
       googlePilot, googleCopies: ownerDatabaseServices?.googleCopies, qualifiedFundedConfig: fundedAiRuntimeConfig,
@@ -1574,7 +1580,7 @@ export async function createGateway(config: GatewayConfig) {
         ...(jevInboxRuntime ? { jev: jevInboxRuntime.launch } : {}),
         ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}), gatewayPort: port },
       providers: codingAgentProviders, threads: codingAgentThreadStore,
-      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities,
+      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities, gmailChatRoutes: gmailChat.routes, gmailChatContinuation: gmailChat,
         ...(previewDriveClient ? { previewDriveClient } : {}) },
       ...(internalPlatformUrl && internalPlatformToken && internalHandle
         ? { customMcpApproval: { platformUrl: internalPlatformUrl, token: internalPlatformToken, handle: internalHandle } } : {}),

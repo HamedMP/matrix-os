@@ -72,6 +72,7 @@ export function createGooglePlatformPolicyRoutes(deps: GooglePlatformPolicyDepen
       return await finish({ stamp: await authority.assertAuthorized(request), resolvedRoute: resolved.route });
     } catch (error) {
       if (error instanceof Error && error.name === 'BodyLimitError') return c.json({ error: 'invalid_request' }, 413);
+      if (action === 'authorize' && error instanceof GoogleDataAuthorityError && error.code === 'unapproved') return c.json({ error: 'route_not_approved' }, 403);
       if (!(error instanceof GoogleDataAuthorityError || error instanceof z.ZodError)) console.warn('[google-data] Platform policy unavailable:', error instanceof Error ? error.name : 'UnknownError');
       return c.json({ error: 'unavailable' }, 503);
     }
