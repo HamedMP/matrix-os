@@ -4,6 +4,8 @@
 // unbounded.
 import { randomUUID } from "node:crypto";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import type { AppOsBinding } from "@matrix-os/ui/app-os-host";
+import type { NativeAppOsLoad } from "./native-app-os";
 import { isNavigationAllowed } from "./origin-policy";
 import type { RuntimeBrowserNavigationDecision } from "../../shared/runtime-browser-url";
 
@@ -42,6 +44,8 @@ export type EmbedManagerOptions = {
     allowPublicNavigation?: boolean;
     sharedAppTarget?: CollaborativeAppDirectoryItem;
     ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
+    /** Only for an app. */
+    appOs?: NativeAppOsLoad;
     onState: (state: "loading" | "ready" | "failed") => void;
   }) => EmbedViewLike;
   maxLive?: number;
@@ -65,6 +69,10 @@ interface EmbedRecord {
   id: string;
   url: string;
   view: EmbedViewLike;
+  /** Only for an app: its identity, what was read before its view was made, and how to make another one. */
+  app: { identity: string; binding: AppOsBinding; createView(binding: AppOsBinding): EmbedViewLike } | null;
+  bounds: Bounds;
+  scale: number | null;
   live: boolean;
   loadFailed: boolean;
   loadGeneration: number;
@@ -123,6 +131,7 @@ export class EmbedManager {
       allowPublicNavigation?: boolean;
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
+      appOsBinding?: AppOsBinding;
       retainOnFailure?: boolean;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
@@ -161,22 +170,33 @@ export class EmbedManager {
       }
       onState(state);
     };
-    const view = this.createView({
-      partition,
-      kind,
-      slug,
-      routeSlug: kind === "app" ? options?.routeSlug ?? slug : null,
-      allowedOrigins,
-      resolveNavigation: options?.resolveNavigation,
-      allowPublicNavigation: options?.allowPublicNavigation,
-      sharedAppTarget: options?.sharedAppTarget,
-      ownerAppParticipant: options?.ownerAppParticipant,
-      onState: emitState,
-    });
+    const createView = (binding: AppOsBinding): EmbedViewLike => {
+      let created: EmbedViewLike | null = null;
+      created = this.createView({
+        partition,
+        kind,
+        slug,
+        routeSlug: kind === "app" ? options?.routeSlug ?? slug : null,
+        allowedOrigins,
+        resolveNavigation: options?.resolveNavigation,
+        allowPublicNavigation: options?.allowPublicNavigation,
+        sharedAppTarget: options?.sharedAppTarget,
+        ownerAppParticipant: options?.ownerAppParticipant,
+        ...(kind === "app" ? { appOs: { binding, onReplaced: (next: AppOsBinding) => { this.replaceView(id, next); } } } : {}),
+        // A replaced view may still report its end.
+        onState: (state) => { if (!record || record.view === created) emitState(state); },
+      });
+      return created;
+    };
+    const binding = options?.appOsBinding ?? null;
+    const view = createView(binding);
     record = {
       id,
       url,
       view,
+      app: kind === "app" && slug ? { identity: slug, binding, createView } : null,
+      bounds,
+      scale: null,
       live: active,
       loadFailed: false,
       loadGeneration: 0,
@@ -200,6 +220,7 @@ export class EmbedManager {
   setBounds(embedId: string, bounds: Bounds): boolean {
     const record = this.records.get(embedId);
     if (!record) return false;
+    record.bounds = bounds;
     record.view.setBounds(bounds);
     return true;
   }
@@ -207,6 +228,7 @@ export class EmbedManager {
   setScale(embedId: string, factor: number): boolean {
     const record = this.records.get(embedId);
     if (!record || !Number.isFinite(factor) || factor < 0.5 || factor > 2) return false;
+    record.scale = factor;
     record.view.setScale(factor);
     return true;
   }
@@ -310,6 +332,32 @@ export class EmbedManager {
     record.onState("loading");
     this.loadInto(record);
     this.enforceMaxLive();
+    return true;
+  }
+
+  appOf(embedId: string): { identity: string; binding: AppOsBinding } | null {
+    return this.records.get(embedId)?.app ?? null;
+  }
+
+  /** Loads an app again in a new view, because `binding` names another installation than the old one's. */
+  replaceView(embedId: string, binding: AppOsBinding): boolean {
+    const record = this.records.get(embedId);
+    if (!record?.app) return false;
+    const view = record.app.createView(binding);
+    const previous = record.view;
+    record.view = view;
+    record.app.binding = binding;
+    record.retainedSnapshotDataUrl = null;
+    if (record.live) {
+      previous.detach();
+      view.attach();
+    }
+    previous.destroy();
+    view.setBounds(record.bounds);
+    if (record.scale !== null) view.setScale(record.scale);
+    record.loadFailed = false;
+    record.onState("loading");
+    this.loadInto(record);
     return true;
   }
 

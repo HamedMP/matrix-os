@@ -1,10 +1,10 @@
 import {
   APP_OS_CALL_PATH, APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SOCKET_PATH,
-  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, isAppOsAppOperationName,
 } from "@matrix-os/contracts/app-os";
 import {
-  appFacingAppOsError, appFacingAppOsReply, appPermissionCopy, createAppGrantsClient, createAppOsHost, createApprovalQueue,
-  type AppOsHost, type AppOsWebSocket, type AppPermissionAsk,
+  appFacingAppOsError, appFacingAppOsReply, appPermissionCopy, createAppGrantsClient, createAppOsHost, createApprovalQueue, readAppOsBinding,
+  type AppOsBinding, type AppOsHost, type AppOsHostOptions, type AppOsWebSocket, type AppPermissionAsk,
 } from "@matrix-os/ui/app-os-host";
 import { randomUUID } from "node:crypto";
 import type { BaseWindow, IpcMain, IpcMainEvent, MessageBoxOptions, MessagePortMain } from "electron";
@@ -24,7 +24,13 @@ export interface NativeAppOsOptions extends NativeAppRequesterOptions {
   createSocket?(url: string, headers: Record<string, string>): AppOsWebSocket;
 }
 /** The registration of one loaded document. Its controller aborts on navigation, destruction and every auth or computer change. */
-export interface NativeAppOsIdentity { appIdentity: string; routeSlug: string; controller: AbortController }
+export interface NativeAppOsIdentity {
+  appIdentity: string; routeSlug: string; controller: AbortController;
+  /** The only installation its document may use. */
+  binding: AppOsBinding;
+}
+/** One embedded view: what was read before it loaded, and what to do when a later document of it finds another installation. */
+export interface NativeAppOsLoad { binding: AppOsBinding; onReplaced(next: AppOsBinding): void }
 export interface NativeAppOsDocument {
   identity: NativeAppOsIdentity;
   /** The embedded view. A refusal lasts as long as it does, and its id is never used again. */
@@ -35,6 +41,8 @@ export interface NativeAppOsDocument {
 interface Stream { handle: Awaited<ReturnType<AppOsHost["open"]>> | null; opened: boolean; unread: number[] }
 export interface NativeAppOs {
   connect(document: NativeAppOsDocument, port: MessagePortMain): void;
+  /** Await this before loading the app's document, for at most 5 s. Never rejects. */
+  readBinding(app: string): Promise<AppOsBinding>;
   /** Resolves true once the gateway accepts an app task. */
   submitTask(document: NativeAppOsDocument, context: string): Promise<boolean>;
 }
@@ -86,32 +94,38 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
     return appIdentity;
   }
 
+  const post: AppOsHostOptions["post"] = async (body, signal) => {
+    try {
+      return { status: 200, reply: await requestNativeAppJson(options, APP_OS_CALL_PATH, { method: "POST", body }, MAX_APP_OS_CALL_REPLY_BYTES, signal, APP_OS_HOST_TIMEOUT_MS) };
+    } catch (error: unknown) {
+      if (error instanceof NativeAppHttpError) return { status: error.status };
+      throw error;
+    }
+  };
+
   function createHost({ identity, viewerId, isCurrent }: NativeAppOsDocument): AppOsHost {
     const requireCurrent = () => { if (!isCurrent()) throw new AppOsError("unavailable"); };
     return createAppOsHost({
-      app: identity.appIdentity, viewerId, documentId: randomUUID(), approvals, appName: () => appName(identity),
+      app: identity.appIdentity, binding: identity.binding, viewerId, documentId: randomUUID(), approvals, appName: () => appName(identity),
       async post(body, signal) {
         requireCurrent();
-        try {
-          return { status: 200, reply: await requestNativeAppJson(options, APP_OS_CALL_PATH, { method: "POST", body }, MAX_APP_OS_CALL_REPLY_BYTES, signal, APP_OS_HOST_TIMEOUT_MS) };
-        } catch (error: unknown) {
-          if (error instanceof NativeAppHttpError) return { status: error.status };
-          throw error;
-        }
+        return post(body, signal);
       },
-      async openSocket() {
+      async openSocket(installation) {
         requireCurrent();
         const token = options.getToken();
         const url = new URL(APP_OS_SOCKET_PATH, options.getGatewayOrigin());
         if (!token || !["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new AppOsError("unavailable");
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         url.searchParams.set("app", identity.appIdentity);
+        url.searchParams.set("installation", installation);
         return createSocket(url.toString(), { authorization: `Bearer ${token}` });
       },
     });
   }
 
   return {
+    readBinding: (app) => readAppOsBinding({ app, post }),
     connect(document, port) {
       const { controller } = document.identity;
       // One page per registration: a second port means the first page is on its way out.
@@ -121,7 +135,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
       let pending = 0;
       let ended = false;
 
-      const post = (message: NativeAppOsMessage) => { if (!ended) port.postMessage(message); };
+      const send = (message: NativeAppOsMessage) => { if (!ended) port.postMessage(message); };
       function end(): void {
         if (ended) return;
         controller.signal.removeEventListener("abort", end);
@@ -135,7 +149,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
 
       /** Node can hand over `opened` and the first events in one go, before `host.open` resolves here. */
       function announce(id: number, stream: Stream): void {
-        if (!stream.opened) post({ id, type: "opened" });
+        if (!stream.opened) send({ id, type: "opened" });
         stream.opened = true;
       }
 
@@ -155,11 +169,11 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         if (large(text.length) ? stream.unread.some(large) : large(small + text.length)) {
           streams.delete(id);
           stream.handle?.close();
-          post({ id, type: "closed", reason: "overflow" });
+          send({ id, type: "closed", reason: "overflow" });
           return;
         }
         stream.unread.push(text.length);
-        post({ id, type: "event", text });
+        send({ id, type: "event", text });
       }
 
       async function open(id: number, operation: string, input: unknown): Promise<void> {
@@ -171,14 +185,14 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
             onClose: (reason) => {
               if (!streams.delete(id)) return;
               announce(id, stream);
-              post({ id, type: "closed", reason });
+              send({ id, type: "closed", reason });
             },
           });
           if (streams.get(id) === stream) announce(id, stream);
           else stream.handle.close();
         } catch (error: unknown) {
           streams.delete(id);
-          post({ id, type: "error", error: appFacingAppOsError(error instanceof AppOsError ? error : new AppOsError("unavailable")) });
+          send({ id, type: "error", error: appFacingAppOsError(error instanceof AppOsError ? error : new AppOsError("unavailable")) });
         }
       }
 
@@ -190,7 +204,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
           reply = appOsFailure("unavailable");
           console.warn("[native-app-os] request unavailable", errorName(error));
         }
-        if (document.isCurrent()) post({ id: request.id, type: "reply", reply: appFacingAppOsReply(reply) });
+        if (document.isCurrent()) send({ id: request.id, type: "reply", reply: appFacingAppOsReply(reply) });
         else end();
       }
 
@@ -198,9 +212,12 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         const { id } = request;
         if (request.kind === "describe" || request.kind === "call" || request.kind === "open") {
           if (streams.has(id)) { end(); return; }
-          if (pending >= MAX_PENDING) {
-            const busy = appFacingAppOsError(new AppOsError("busy"));
-            post(request.kind === "open" ? { id, type: "error", error: busy } : { id, type: "reply", reply: { ok: false, error: busy } });
+          // A page can skip the client, which checks the name too.
+          const refused = request.kind !== "describe" && !isAppOsAppOperationName(request.operation) ? "invalid_request"
+            : pending >= MAX_PENDING ? "busy" : null;
+          if (refused) {
+            const error = appFacingAppOsError(new AppOsError(refused));
+            send(request.kind === "open" ? { id, type: "error", error } : { id, type: "reply", reply: { ok: false, error } });
             return;
           }
           pending++;

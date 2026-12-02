@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
-import { appOsFailure } from "@matrix-os/contracts/app-os";
+import { appOsFailure, type AppOsDescription } from "@matrix-os/contracts/app-os";
 import { NativeAppBridge, createNativeAppAiRequester } from "../../../desktop/src/main/embeds/native-app-bridge";
 import { createNativeAppOs, createNativeAppPermissionDialog } from "../../../desktop/src/main/embeds/native-app-os";
 
@@ -16,9 +16,11 @@ app.whenReady().then(async () => {
   const appOs: unknown[] = [];
   const dialogs: string[] = [];
   let granted = false;
+  const description: AppOsDescription = { version: 1, operations: [], installation: "a".repeat(64) };
   const server = createServer((req, res) => {
     if (req.url === "/shell.js") { res.setHeader("content-type", "text/javascript"); res.end(readFileSync(join(__dirname, "shell.js"))); }
     else if (req.url === "/shell") { res.setHeader("content-type", "text/html"); res.end('<script src="/shell.js"></script>'); }
+    else if (req.url === "/replace-app") { description.installation = "b".repeat(64); res.end(); }
     else if (req.url === "/evidence") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ frames, requests, appOs, dialogs })); }
     else if (req.url === "/api/app-os/call" || req.url === "/api/app-grants") {
       let body = "";
@@ -29,6 +31,7 @@ app.whenReady().then(async () => {
         res.setHeader("content-type", "application/json");
         if (req.url === "/api/app-grants") granted = true;
         res.end(JSON.stringify(req.url === "/api/app-grants" ? { ok: true, result: null }
+          : request.operation === "os.describe" ? { ok: true, result: description }
           : request.operation === "terminal.tabs.list" ? { ok: true, result: { workspaces: [] } }
             : request.operation !== "kernel.submit" ? appOsFailure("undeclared", "apps.write")
               : granted ? { ok: true, result: { accepted: true } } : appOsFailure("approval_required", "agents.run", "a".repeat(64))));
@@ -73,7 +76,10 @@ app.whenReady().then(async () => {
   bridge.registerIpc(ipcMain);
   await shell.loadURL(`${origin}/shell`);
   const view = new BrowserWindow({ show: false, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: ["--matrix-app-bridge"] } });
-  bridge.register(view.webContents.id, "owner/brain", "brain");
+  bridge.register(view.webContents.id, "owner/brain", "brain", {
+    binding: await bridge.readAppOsBinding("owner/brain"),
+    onReplaced: (next) => { appOs.push(["replaced by", next?.installation]); },
+  });
   await view.loadURL(`${origin}/apps/brain/`);
   app.on("before-quit", () => { bridge.clear(); ws.close(); server.close(); });
 }).catch((error) => { console.error(error); app.exit(1); });
