@@ -5,7 +5,7 @@ import {
   type AppFileKind,
 } from "@matrix-os/contracts/app-files";
 import type { z } from "zod/v4";
-import { AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, appCapabilityReplyBytes, APP_CAPABILITY_TIMEOUT_MS } from "@matrix-os/contracts";
+import { AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, appCapabilityReplyBytes, appRuntimeSlugFromIdentity, APP_CAPABILITY_TIMEOUT_MS } from "@matrix-os/contracts";
 
 /** Requests supplied by apps never choose the authenticated app identity. */
 export function prepareAppCapabilityRequest(app: string, init: RequestInit): RequestInit {
@@ -118,8 +118,9 @@ function utf8BytesWithin(text: string, maxBytes: number): boolean {
  * input; any `app` it names is dropped. Older gateways refuse `installation`,
  * so it is sent only when `os.describe` named one. Only a write may use the large body cap.
  */
-export function prepareAppFileRequest(app: string, init: RequestInit, installation?: string): RequestInit {
-  AppIdentitySchema.parse(app);
+export function prepareAppFileRequest(identity: string, init: RequestInit, installation?: string): RequestInit {
+  // The slug that picked the app's HTML also picks whose file access and approvals count.
+  const app = appRuntimeSlugFromIdentity(identity);
   if (init.method !== "POST" || typeof init.body !== "string" || !utf8BytesWithin(init.body, MAX_APP_FILE_REQUEST_BYTES)) {
     throw new Error("Invalid app file request");
   }
