@@ -52,6 +52,7 @@ export default function SettingsDetailLayout() {
         ["account", "Account"],
         ["app-settings", "App settings"],
         ["connect-apps", "Connect Apps"],
+        ["app-permissions", "App permissions"],
         ["developer-access", "GitHub Developer"],
         ["billing", "Billing"],
         ["help", "Help"],
