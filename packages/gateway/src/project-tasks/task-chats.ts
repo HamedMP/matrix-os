@@ -96,9 +96,14 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
       const linked = await repository.linkChatInside(trx, scope, seed.linkTaskId, chat.id);
       // The task was deleted or linked since the backfill listed it: no chat without its task.
       if (!linked) throw new ProjectTaskError("task_not_found");
-      // An archived task's new chat is archived in the same transaction, so the pair can never disagree.
-      if (linked?.archived_at) {
-        await sql`UPDATE chats SET lifecycle = 'archived' WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${ownerId}`.execute(trx);
+      // The link locked the task row, so its title and archived state are the committed ones. The
+      // caller read them before this transaction: a board rename or archive that landed since then
+      // is copied onto the new chat here, so the pair can never disagree.
+      const title = linked.title.slice(0, TASK_LIMITS.chatTitle);
+      const lifecycle = linked.archived_at ? "archived" : chat.lifecycle;
+      if (title !== chat.title || lifecycle !== chat.lifecycle) {
+        await sql`UPDATE chats SET title = ${title}, lifecycle = ${lifecycle}
+          WHERE id = ${chat.id} AND owner_type = 'personal' AND owner_id = ${ownerId}`.execute(trx);
       }
       return;
     }
