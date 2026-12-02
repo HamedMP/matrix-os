@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { adapter, catalog, owner, principal } from "./chat-orchestrator-test-support.js";
-import type { ChatExecutionRootResolver } from "../../packages/gateway/src/chat/execution-root.js";
+import { ChatExecutionRootError, type ChatExecutionRootResolver } from "../../packages/gateway/src/chat/execution-root.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -19,10 +19,13 @@ describe("chat default execution root", () => {
   });
   afterEach(async () => { await repository.kysely.destroy(); });
 
-  function orchestrator(worktrees: "optional" | "none" = "optional") {
-    const resolve = vi.fn<ChatExecutionRootResolver["resolve"]>(async (_owner, ref) => ({
+  function orchestrator(worktrees: "optional" | "none" = "optional", removed: "worktree" | null = null) {
+    const resolve = vi.fn<ChatExecutionRootResolver["resolve"]>(async (_owner, ref) => {
+      if (ref.kind === removed) throw new ChatExecutionRootError("invalid_root");
+      return {
       ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: ref.kind === "worktree" ? "/safe/worktree" : "/safe/project", projectSlug: "demo",
-    }));
+      };
+    });
     const base = catalog();
     const instances = base.instances.map((instance) => ({ ...instance, supports: { ...instance.supports, worktrees } }));
     const run = new CanonicalChatOrchestrator({
@@ -90,6 +93,30 @@ describe("chat default execution root", () => {
     } finally {
       await optional.run.close();
       await none.run.close();
+    }
+  });
+
+  // Fault detected: once a task's worktree was removed, every composer message in its chat
+  // failed with project_unavailable instead of running in the project folder.
+  it("runs in the project folder when the default worktree was removed, but never swaps a named root", async () => {
+    const service = createCanonicalChatService(repository);
+    const { chat } = await service.create(owner, { clientRequestId: "req_task_gone", title: "BD-4", projectId: "proj_demo" }, { defaultWorktreeId: WORKTREE });
+    const { run, resolve } = orchestrator("optional", "worktree");
+    try {
+      await turn(run, chat.id, "req_gone_turn");
+      expect(resolve.mock.calls.map(([, ref]) => ref)).toEqual([
+        { kind: "worktree", projectId: "proj_demo", worktreeId: WORKTREE },
+        { kind: "project", projectId: "proj_demo" },
+      ]);
+      const current = await repository.get(owner, chat.id);
+      await expect(run.admitTurn(principal, owner, chat.id, {
+        clientRequestId: "req_named_turn", baseRevision: current!.chat.revision, parts: [{ type: "text", text: "go" }],
+        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" }, interactionMode: "default", permissionMode: "supervised",
+        executionRoot: { kind: "worktree", projectId: "proj_demo", worktreeId: WORKTREE },
+      })).rejects.toMatchObject({ status: 503 });
+      expect(resolve).toHaveBeenCalledTimes(3);
+    } finally {
+      await run.close();
     }
   });
 });

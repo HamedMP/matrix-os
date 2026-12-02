@@ -18,7 +18,7 @@ import type { PullRequestLookup, TaskSessionPorts } from "../../../packages/gate
 import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/project-fence.js";
 
 const OWNER = { type: "user" as const, id: "user_owner" };
-const PROJECT = { id: "proj_demo", slug: "board-demo", defaultBranch: "main" };
+const PROJECT = { id: "proj_demo", slug: "board-demo", defaultBranch: "main" as string | undefined };
 const WS = `tws_${"a".repeat(32)}`;
 const SELECTION = { instanceId: "claude", model: "claude-opus-5" };
 
@@ -30,7 +30,10 @@ function fakePorts() {
     bound: new Map<string, string>(),
     rootUnavailable: false,
     tabs: new Map<string, { workspaceId: string; tabId: string; name: string; cwd: string; env: Record<string, string> }>(),
-    turns: [] as Array<{ chatId: string; clientRequestId: string; text: string; executionRoot: unknown }>,
+    turns: [] as Array<{ chatId: string; clientRequestId: string; text: string }>,
+    /** The remote's default branch (origin/HEAD), and the bases each step asked for. */
+    remoteDefault: null as string | null,
+    bases: [] as Array<{ step: string; base: string | undefined }>,
     statuses: {} as Record<string, TaskAgentStatus>,
     pr: { status: "ok", pullRequest: null } as PullRequestLookup,
     prCalls: 0,
@@ -43,7 +46,8 @@ function fakePorts() {
   const ports: TaskSessionPorts = {
     projectRoot: { resolve: async () => (state.rootUnavailable ? null : { path: "/home/owner/projects/board-demo/repo", git: state.git }) },
     worktrees: {
-      async ensure({ branch }) {
+      async ensure({ branch, baseRef }) {
+        state.bases.push({ step: "worktree", base: baseRef });
         const id = `wt_${Buffer.from(branch).toString("hex").slice(0, 16)}`;
         const record = state.worktrees.get(id) ?? { id, path: `/home/owner/worktrees/board-demo/${id}`, branch };
         state.worktrees.set(id, record);
@@ -51,7 +55,13 @@ function fakePorts() {
       },
       async get({ worktreeId }) { return state.worktrees.get(worktreeId) ?? null; },
     },
-    git: { summary: async () => ({ branch: null, dirty: true, ahead: 2, behind: 1, changedFiles: 3 }) },
+    git: {
+      async summary({ defaultBranch }) {
+        state.bases.push({ step: "summary", base: defaultBranch });
+        return { branch: null, dirty: true, ahead: 2, behind: 1, changedFiles: 3 };
+      },
+      async defaultBranch() { return state.remoteDefault; },
+    },
     chats: {
       async create() { throw new Error("board tasks get their chat from the chat store"); },
       async transaction() { throw new Error("not used"); },
@@ -81,6 +91,7 @@ function fakePorts() {
       },
       async open(input) {
         state.opened.push({ branch: input.branch, title: input.title });
+        state.bases.push({ step: "pr", base: input.baseBranch });
         return state.pr;
       },
     },
@@ -192,15 +203,35 @@ describe("project task start work, sessions and pull requests", () => {
     expect(log.at(-1)).toMatchObject({ actor: "system:automation", summary: "To do → In progress" });
   });
 
-  it("admits the first turn of the task's chat in the worktree when a model is selected", async () => {
+  // Fault detected: the first turn named the worktree itself, so a Provider without worktrees
+  // (Hermes) refused it, while the chat's saved default would have used the project folder.
+  it("admits the first turn of the task's chat through the chat's saved worktree when a model is selected", async () => {
     const task = await withChat(await create("With model"));
     const body = StartTaskResponseSchema.parse((await start(task, { kind: "chat", selection: SELECTION, clientRequestId: "req_model" })).body);
     expect(body.firstMessage).toBeUndefined();
+    expect(fake.state.bound.get(task.chatId!)).toBe(body.task.worktreeId);
     expect(fake.state.turns).toHaveLength(1);
-    expect(fake.state.turns[0]).toMatchObject({
-      chatId: task.chatId, text: "BD-1: With model",
-      executionRoot: { kind: "worktree", projectId: PROJECT.id, worktreeId: body.task.worktreeId },
-    });
+    expect(fake.state.turns[0]).toMatchObject({ chatId: task.chatId, text: "BD-1: With model" });
+    expect(fake.state.turns[0]).not.toHaveProperty("executionRoot");
+  });
+
+  // Fault detected: a project without a configured default branch branched from and opened PRs
+  // against "main", so a repository whose default is "master" could not start work.
+  it("uses the remote's default branch when the project names none", async () => {
+    PROJECT.defaultBranch = undefined;
+    fake.state.remoteDefault = "master";
+    try {
+      const task = await withChat(await create("Master repo"));
+      expect((await start(task, { kind: "chat", clientRequestId: "req_master" })).status).toBe(201);
+      expect((await call("GET", `/tasks/${task.id}/git`)).status).toBe(200);
+      expect((await call("POST", `/tasks/${task.id}/pull-request`, {})).status).toBe(200);
+      expect(fake.state.bases).toEqual([
+        { step: "worktree", base: "master" }, { step: "summary", base: "master" },
+        { step: "pr", base: "master" }, { step: "summary", base: "master" },
+      ]);
+    } finally {
+      PROJECT.defaultBranch = "main";
+    }
   });
 
   // Fault detected: a project-folder start kept the chat's old default worktree, so the first

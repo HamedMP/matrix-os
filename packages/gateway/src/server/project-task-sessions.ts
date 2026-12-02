@@ -193,6 +193,16 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
       }
       return { branch: head && head !== "HEAD" ? head : null, dirty: changedFiles > 0, ahead, behind, changedFiles };
     },
+    async defaultBranch(cwd) {
+      try {
+        const ref = (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env })).stdout.trim();
+        return ref.startsWith("origin/") && ref.length > "origin/".length ? ref.slice("origin/".length) : null;
+      } catch (error: unknown) {
+        // No remote, or a clone that never recorded origin/HEAD: the caller keeps its fallback.
+        console.info("[project-tasks] remote default branch unavailable", error instanceof Error ? error.name : typeof error);
+        return null;
+      }
+    },
   };
 
   async function findPullRequest(cwd: string, branch: string): Promise<PullRequestLookup> {
@@ -267,7 +277,6 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         selection: input.selection,
         interactionMode: modes.interactionMode,
         permissionMode: modes.permissionMode,
-        executionRoot: input.executionRoot,
       });
     },
     async statuses(ownerScope, chatIds) {
