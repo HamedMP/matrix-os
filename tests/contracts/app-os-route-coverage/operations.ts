@@ -1,7 +1,29 @@
 import { UNNAMED, isSocket, servingPatterns, unresolvedMount, type Registrations } from "./gateway-routes.js";
 
 /**
- * The methods apps need an answer for on one client route, sorted.
+ * Each method of one client route. The value is the route itself, or the shapes
+ * of the patterns that serve the method when another method has a more exact one.
+ */
+function servedMethods(route: string, registrations: Registrations): Map<string, string[]> {
+  const patterns = servingPatterns(route, registrations).filter(({ methods }) => methods.size > 0);
+  const most = (some: typeof patterns) => some.map(({ exactness }) => exactness).sort().at(-1);
+  const served = new Map([...new Set(patterns.flatMap(({ methods }) => [...methods]))].map((method): [string, string[]] => {
+    const own = patterns.filter(({ methods }) => methods.has(method));
+    const best = most(own);
+    return [method, best === most(patterns) ? [route] : own.filter(({ exactness }) => exactness === best).map(({ shape }) => shape)];
+  }));
+  if (unresolvedMount(route, registrations) !== undefined) served.set(UNNAMED, [route]);
+  if (served.has("GET")) served.delete("HEAD");
+  if (isSocket(route)) {
+    served.delete("GET");
+    served.delete(UNNAMED);
+    served.set("WS", [route]);
+  }
+  return served.size > 0 ? served : new Map([[UNNAMED, [route]]]);
+}
+
+/**
+ * The methods the gateway answers on one client route, sorted.
  *
  * Client code does not show its method reliably, so every method the gateway
  * registers for the path counts. `ANY` stands for methods the gateway does not
@@ -9,24 +31,24 @@ import { UNNAMED, isSocket, servingPatterns, unresolvedMount, type Registrations
  * registration. It never stands for a named one. A WebSocket path has `WS`.
  */
 export function methodsOf(route: string, registrations: Registrations): string[] {
-  const patterns = servingPatterns(route, registrations);
-  const methods = new Set<string>();
-  if (patterns.some(({ methods: own }) => own.has(UNNAMED)) || unresolvedMount(route, registrations) !== undefined) methods.add(UNNAMED);
-  // A less exact pattern is another operation: `DELETE /api/chats/:id` does not delete `/api/chats/search`.
-  const named = patterns.filter(({ methods: own }) => [...own].some((method) => method !== UNNAMED));
-  const best = named.map(({ exactness }) => exactness).sort().at(-1);
-  for (const { methods: own, exactness } of named) if (exactness === best) own.forEach((method) => methods.add(method));
-  if (methods.has("GET")) methods.delete("HEAD");
-  if (isSocket(route)) {
-    methods.delete("GET");
-    methods.delete(UNNAMED);
-    methods.add("WS");
-  }
-  return methods.size > 0 ? [...methods].sort() : [UNNAMED];
+  return [...servedMethods(route, registrations).keys()].sort();
 }
 
-/** Every `METHOD /path` behind the client routes, with the files that name the path. */
+/**
+ * Every `METHOD /path` that needs an entry, with the files that name the path.
+ *
+ * The most exact pattern is chosen per method, because Hono serves a method
+ * from a less exact one when the exact one lacks it. So `/api/chats/search`
+ * also has the DELETE of `/api/chats/:id`. That is the same operation as
+ * `DELETE /api/chats/:p`: when clients use that route too, its entry covers
+ * both. Otherwise nothing covers the method, and it needs an entry here.
+ * Methods of the route's most exact pattern always need their own entry, so a
+ * word such as `browser-lab` can get a stricter answer than its parameter.
+ */
 export function clientOperations(routes: ReadonlyMap<string, string[]>, registrations: Registrations): Map<string, string[]> {
-  return new Map([...routes].flatMap(([route, files]) =>
-    methodsOf(route, registrations).map((method): [string, string[]] => [`${method} ${route}`, files])));
+  return new Map([...routes].flatMap(([route, files]) => {
+    const served = servedMethods(route, registrations);
+    const inherits = (method: string) => served.get(method)!.every((shape) => shape !== route && routes.has(shape));
+    return [...served.keys()].sort().filter((method) => !inherits(method)).map((method): [string, string[]] => [`${method} ${route}`, files]);
+  }));
 }

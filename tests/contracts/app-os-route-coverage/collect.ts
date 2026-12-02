@@ -51,9 +51,9 @@ const MATRIX_ORIGIN = new RegExp(`^${ORIGIN}$`);
 /** An address with its computer and runtime slot prefixes, as `shell/src/lib/gateway.ts` builds them, and then the path. */
 const ADDRESS = new RegExp(`^${ORIGIN}?(?:/vm/[^/]+)?(?:/~runtime/[^/]+)?(/(?:api|ws|files|icons|system-icons|modules|apps|health|metrics)(?:[/?#].*)?)$`, "s");
 
-/** The normalized gateway route in one evaluated string, or null. */
-export function gatewayRoute(text: string): string | null {
-  const path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
+/** The normalized gateway route in one evaluated string, or null. A closing slash marks a prefix, unless the string is requested. */
+export function gatewayRoute(text: string, requested = false): string | null {
+  let path = ADDRESS.exec(text)?.[1]?.split(/[?#]/)[0];
   if (path === undefined) return null;
   if (/^\/(?:health|metrics)(?:\/|$)/.test(path)) return path.lastIndexOf("/") === 0 ? path : null;
   const lab = /^\/apps\/browser-lab\/(api|viewer)\/(.*)$/.exec(path);
@@ -61,7 +61,7 @@ export function gatewayRoute(text: string): string | null {
   if (lab?.[1] === "viewer") return lab[2] === "websockify" ? path : "/apps/browser-lab/viewer/:p";
   const tree = lab ? undefined : /^\/(files|icons|system-icons|modules|apps)(?:\/|$)/.exec(path)?.[1];
   if (tree) return path.length > tree.length + 2 && !path.includes("*") ? `/${tree}/:p` : null;
-  // A closing slash marks a prefix to compare with, not a request.
+  if (requested) path = path.replace(/\/$/, "");
   if (path === "/api" || path.endsWith("/")) return null;
   const segments: string[] = [];
   for (const segment of path.slice(1).split("/")) {
@@ -82,6 +82,17 @@ export function gatewayRoute(text: string): string | null {
 const COMPARISONS = new Set(["startsWith", "endsWith", "includes"]);
 function isComparison(node: ts.Node): boolean {
   return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && COMPARISONS.has(node.expression.name.text);
+}
+
+const TEXT_METHODS = new Set([...COMPARISONS, "indexOf", "lastIndexOf", "replace", "replaceAll", "split"]);
+/** Whether a string is handed to a call or a constructor, directly or in an object, that does more than read or compare text. */
+function isRequested(node: ts.Node): boolean {
+  let child = node;
+  while (ts.isParenthesizedExpression(child.parent) || ts.isConditionalExpression(child.parent) || ts.isAsExpression(child.parent)
+    || (ts.isPropertyAssignment(child.parent) && child.parent.initializer === child) || ts.isObjectLiteralExpression(child.parent)) child = child.parent;
+  const user = child.parent;
+  if ((!ts.isCallExpression(user) && !ts.isNewExpression(user)) || user.expression === child) return false;
+  return !ts.isPropertyAccessExpression(user.expression) || !TEXT_METHODS.has(user.expression.name.text);
 }
 
 /** `new URL(path, base)` where every base is a host that is not Matrix. */
@@ -109,10 +120,9 @@ function importedText(node: ts.ImportDeclaration, modules: Modules): string[] {
 
 function routesIn(source: ts.SourceFile, modules: Modules): Set<string> {
   const routes = new Set<string>();
-  const add = (texts: string[]): void => {
+  const add = (texts: string[], requested = false): void => {
     for (const text of texts) {
-      for (const candidate of [text, ...[...text.matchAll(EMBEDDED_PATH)].map((match) => match[1]!)]) {
-        const route = gatewayRoute(candidate);
+      for (const route of [gatewayRoute(text, requested), ...[...text.matchAll(EMBEDDED_PATH)].map((match) => gatewayRoute(match[1]!))]) {
         if (route) routes.add(route);
       }
     }
@@ -121,7 +131,9 @@ function routesIn(source: ts.SourceFile, modules: Modules): Set<string> {
     if (ts.isImportDeclaration(node)) add(importedText(node, modules));
     if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || isComparison(node) || joinsOtherHost(node, modules)) return;
     const composite = isComposite(node);
-    if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, modules));
+    if (!joined && (composite || ts.isStringLiteralLike(node) || ts.isCallExpression(node))) add(evaluate(node, modules), isRequested(node));
+    // A name is read where it is declared. Only its use shows that a closing slash is requested.
+    if (!joined && ts.isIdentifier(node) && isRequested(node)) add(evaluate(node, modules).filter((text) => /\/(?:[?#]|$)/.test(text)), true);
     const transparent = composite || (joined && (ts.isTemplateSpan(node) || ts.isParenthesizedExpression(node) || ts.isConditionalExpression(node)));
     ts.forEachChild(node, (child) => { visit(child, transparent); });
   };
