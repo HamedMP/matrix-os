@@ -287,7 +287,7 @@ function ChatAppContent({
     : undefined;
   const projectHome = !mobile && !sessionId && !collaborationView && focusedProject
     && (!onSetChatProject || chatProjectId === focusedProject.id) ? focusedProject : undefined;
-  const [projectHomeView, setProjectHomeView] = useProjectHomeView(projectHome?.id);
+  const [projectHomeView, setProjectHomeView, composeInProject] = useProjectHomeView(projectHome?.id);
   // Bumped when the board opens a task's server-created chat, so the focused rail reloads its project chats.
   const [projectChatsRevision, setProjectChatsRevision] = useState(0);
   const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
@@ -318,10 +318,11 @@ function ChatAppContent({
     setAgentDraftRequest(null);
     createChat(projectId);
   };
-  const onNewChat = () => { setArchivesOpen(false); startNewChat(mobile ? undefined : focusedProject?.id); };
+  const onNewChat = () => { setArchivesOpen(false); composeInProject(mobile ? null : focusedProject?.id ?? null); startNewChat(mobile ? undefined : focusedProject?.id); };
   const openProjectHome = (project: WebProject) => {
     if (isCurrentAuthority && !isCurrentAuthority()) return;
     setArchivesOpen(false);
+    composeInProject(null);
     setProjectFocus({ identity: webProjects.identity, id: project.id });
     if (!mobile && projectHome?.id !== project.id) startNewChat(project.id);
   };
