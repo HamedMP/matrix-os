@@ -105,9 +105,15 @@ export const APP_OS_OPERATION_NAME_MAX_CHARS = 128;
 export const APP_OS_OPERATION_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 /** Names under `os.` are the host's own. The trusted side of a bridge refuses them from an app as well. */
 export const APP_OS_HOST_OPERATION_PREFIX = "os.";
+/**
+ * Registered operations only hosts call. `kernel.submit` admits `generate()` and
+ * `navigate()`, which alone count as declaring `agents.run`.
+ */
+export const APP_OS_HOST_OPERATIONS = ["kernel.submit"] as const;
 export function isAppOsAppOperationName(name: unknown): name is string {
   return typeof name === "string" && name.length <= APP_OS_OPERATION_NAME_MAX_CHARS
-    && APP_OS_OPERATION_NAME_PATTERN.test(name) && !name.startsWith(APP_OS_HOST_OPERATION_PREFIX);
+    && APP_OS_OPERATION_NAME_PATTERN.test(name) && !name.startsWith(APP_OS_HOST_OPERATION_PREFIX)
+    && !(APP_OS_HOST_OPERATIONS as readonly string[]).includes(name);
 }
 const OperationName = z.string().min(1).max(APP_OS_OPERATION_NAME_MAX_CHARS).regex(APP_OS_OPERATION_NAME_PATTERN);
 
