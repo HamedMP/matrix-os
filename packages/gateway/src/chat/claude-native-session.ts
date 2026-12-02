@@ -533,11 +533,13 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       const session = sessions.get(sessionKey(input));
       if (session && (session.phase?.options.input.runId ?? session.lastInput.runId) === input.runId) await session.stop();
     },
-    /** The qualified build of the live child that `runTurn` would reuse for this turn, if any.
-     * A turn that would replace the child (changed source, other session) gets undefined. */
+    /** The qualified build of the live child that `runTurn` would reuse for this turn, if any:
+     * an idle or routine resume, a scheduled turn on its held child, or a resume of a recovered
+     * session. A turn that would replace the child (new turn, changed source, other session) gets
+     * undefined and runs the probed executable. Busy or recovering sessions make `runTurn` throw. */
     retainedVersion(turn: ReuseTurn): string | undefined {
       const key = sessionKey(turn.input), session = closing ? undefined : sessions.get(key);
-      if (!session || session.stopped || restoring.has(key) || session.qualifyingRecovery || turn.input.nativeScheduled) return undefined;
+      if (!session || session.stopped || restoring.has(key) || session.qualifyingRecovery) return undefined;
       const { resume, sourceMatches } = reuseOf(session, turn);
       return sourceMatches && resume === session.sessionId ? session.control.version : undefined;
     },
