@@ -58,6 +58,8 @@ export function createClaudeNativeSessionControl(options: {
     get bashCallbackId() { return installedBashCallbackId; },
     get phaseBashCallbackId() { return phaseBashCallbackId; },
     get qualified() { return applied && isNativeClaudeCodeVersion(version); },
+    /** The running build once the hook ACK qualified it. */
+    get version() { return applied && isNativeClaudeCodeVersion(version) ? version : undefined; },
     beginPhase() { phaseBashCallbackId = undefined; },
     observeInit(frame: NativeRecord) { if (frame.type === "system" && frame.subtype === "init" && typeof frame.claude_code_version === "string") version = frame.claude_code_version; },
     handle(frame: NativeRecord): boolean {

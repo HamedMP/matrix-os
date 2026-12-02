@@ -93,7 +93,9 @@ export function createClaudeGmailRunRoute(options: {
   onViolation(): void;
 }) {
   let env: Record<string, string | undefined> | undefined;
-  // The CLI build probed before launch; the live init line must report the same build.
+  // The build the native child actually runs: its init line, or for a continuation the retained
+  // child's recorded build. A retained child can outlive an in-place CLI upgrade, so the
+  // executable probe only qualifies the launch; it never names the running build.
   let harnessVersion: string | undefined; let versionMismatch = false;
   let model: string | undefined; let changed = false; let sessionId: string | undefined;
   let continuing: GoogleProcessingClaim[] | undefined;
@@ -121,11 +123,12 @@ export function createClaudeGmailRunRoute(options: {
   }
   // Once a route is registered, Gmail data may reach this run; a later model change ends it.
   function violation() { changed = true; if (unregister || continuing) options.onViolation(); }
-  // A build other than the probed one never registers, and ends a run that may hold Gmail data.
+  // An unqualified or changed build never registers, and ends a run that may hold Gmail data.
   function versionChanged() { versionMismatch = true; env = undefined; if (unregister || continuing) options.onViolation(); }
   return {
     /** Before launch. `denied` means the chat holds Gmail data this route may not receive.
-     * `probeVersion` qualifies the CLI build to launch; it runs only for a Gmail-bearing chat. */
+     * `probeVersion` names the build the turn will run (a retained child's, else the executable's);
+     * it runs only for a Gmail-bearing chat. */
     async admitContinuation(launchEnv: Record<string, string | undefined>,
       resume: { sessionId?: string; canonicalHistoryRequired?: true } | undefined,
       probeVersion: () => Promise<string | undefined>): Promise<"allowed" | "denied"> {
@@ -152,15 +155,16 @@ export function createClaudeGmailRunRoute(options: {
         return "denied";
       }
     },
-    /** Called once the native protocol is qualified, with the exact launch environment and probed build. */
-    prepare(launchEnv: Record<string, string | undefined>, version: string) {
-      if (!isNativeClaudeCodeVersion(version) || (harnessVersion !== undefined && harnessVersion !== version)) { versionChanged(); return; }
-      harnessVersion = version;
-      if (options.routes && options.eligible && personal && !closed && !unregister) env = capture(launchEnv);
+    /** Called once the native protocol probe qualifies the executable, with the exact launch environment. */
+    prepare(launchEnv: Record<string, string | undefined>, probedVersion: string) {
+      if (!isNativeClaudeCodeVersion(probedVersion)) return;
+      if (options.routes && options.eligible && personal && !closed && !unregister && !versionMismatch) env = capture(launchEnv);
     },
-    /** The live init line's build must be the probed one; any other build ends a Gmail-bearing run. */
+    /** The init line names the running build. It must be qualified, and must not change within a run. */
     observeHarnessVersion(value: string) {
-      if (harnessVersion !== undefined && value !== harnessVersion && !versionMismatch) versionChanged();
+      if (versionMismatch) return;
+      if (harnessVersion === undefined && isNativeClaudeCodeVersion(value)) harnessVersion = value;
+      else if (value !== harnessVersion) versionChanged();
     },
     /** Tracks the native session. A continuing chat must stay in its recorded session; any other ends the run. */
     observeSession(value: string) {

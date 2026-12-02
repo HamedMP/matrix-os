@@ -82,10 +82,13 @@ instance, never an implicit model change.
   recipient chain). The harness revision is exact for every harness except the
   Claude Code CLI (see below). New credential kinds: `subscription` (stable vendor
   account reference, never a rotating token) and `harness_profile`.
-- **Claude Code version family**: the route identity records the CLI build the
-  gateway actually probed (`claude-code-<version>`, from `claude --version`). The
-  stream's `system/init` line must report the same build; any other build never
-  registers and ends a run that may hold Gmail data. A reviewed profile for
+- **Claude Code version family**: the route identity records the build the native
+  child actually runs (`claude-code-<version>`): its `system/init` line, or, for a
+  Gmail-bearing continuation, the build of the retained child that will serve the
+  turn. A retained child can outlive an in-place CLI upgrade, so the executable probe
+  (`claude --version`) only qualifies a launch; it never names a reused child's build.
+  An unqualified or missing build never registers; a build change within a run ends a
+  run that may hold Gmail data. A reviewed profile for
   `claude-code-cli` at revision `claude-code-2.1.N` covers that build and every later
   2.1 build (`2.1.M`, M ≥ N); it never covers an older build, another minor or major
   line, a pre-release suffix or a malformed version. Endpoint, model pin and

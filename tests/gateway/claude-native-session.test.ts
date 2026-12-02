@@ -137,6 +137,16 @@ it.each(["2.1.317", "2.1.334"])("retains a native scheduling session on reviewed
   children[0]!.createJob(); children[0]!.result(); await phase.promise;
   expect(children[0]!.ended).toBe(false);
 });
+it("reports the qualified build of a retained child only for its exact owner, Chat and session", async () => {
+  const { children, turn, pool } = setup(); const phase = turn(); await ready();
+  children[0]!.createJob(); children[0]!.result(); await phase.promise;
+  const key = { owner: input().owner, chatId: "chat_1" };
+  expect(pool.retainedVersion({ ...key, sessionId: "native_1" })).toBe("2.1.317");
+  expect(pool.retainedVersion({ ...key, sessionId: "native_2" })).toBeUndefined();
+  expect(pool.retainedVersion({ ...key, chatId: "chat_2", sessionId: "native_1" })).toBeUndefined();
+  await pool.retireIdle(key);
+  expect(pool.retainedVersion({ ...key, sessionId: "native_1" })).toBeUndefined();
+});
 it("does not retain unqualified protocols or unsupported surfaces", async () => {
   const { children, turn } = setup({ protocolQualified: false }); const phase = turn(); await ready(); children[0]!.createJob(); children[0]!.result(); await phase.promise;
   expect(children[0]!.ended).toBe(true);

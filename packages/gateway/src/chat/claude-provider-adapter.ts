@@ -342,6 +342,10 @@ export function createClaudeChatProviderAdapter(options: {
     });
     // Saved Gmail data may only reach a route already approved for it; checked before the CLI launches.
     const continuationVersion = async () => {
+      // A retained child keeps the build it started with, even after an in-place CLI upgrade.
+      const resumed = resumeState?.sessionId;
+      const retained = typeof resumed === "string" ? options.nativeSessions?.retainedVersion({ owner: input.owner, chatId: input.chatId, sessionId: resumed }) : undefined;
+      if (retained) return retained;
       try { const protocol = await probeNativeProtocol(); return protocol.qualified ? protocol.version : undefined; }
       catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
     };

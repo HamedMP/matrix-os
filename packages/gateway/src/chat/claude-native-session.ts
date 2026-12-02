@@ -527,6 +527,11 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       const session = sessions.get(sessionKey(input));
       if (session && (session.phase?.options.input.runId ?? session.lastInput.runId) === input.runId) await session.stop();
     },
+    /** The qualified build of the live child holding this exact native session, if any. */
+    retainedVersion(input: Pick<CanonicalProviderRunInput, "owner" | "chatId"> & { sessionId: string }): string | undefined {
+      const session = closing ? undefined : sessions.get(sessionKey(input));
+      return session && !session.stopped && session.sessionId === input.sessionId ? session.control.version : undefined;
+    },
     async retireIdle(input: Pick<CanonicalProviderRunInput, "owner" | "chatId">) {
       if (closing) throw new Error("Native session pool closed");
       const key = sessionKey(input), session = sessions.get(key);

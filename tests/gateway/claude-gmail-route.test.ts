@@ -83,7 +83,7 @@ describe('Claude Code run registration', () => {
   }
 
   it('registers the exact model the CLI reports, then denies after a model change', async () => {
-    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.334');
     f.run.observeModel('claude-opus-4-5-20251101');
     await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
     const { binding, entry } = f.routes.lookup('user_owner', 'run_one')!;
@@ -105,19 +105,34 @@ describe('Claude Code run registration', () => {
     expect(await f.routes.resolveIdentity(f.routes.lookup('user_owner', 'run_one')!.binding, new AbortController().signal)).toBeNull();
   });
 
-  it('never registers when the init line contradicts the probed build', async () => {
+  it('registers the build a retained child reports, not the newer executable on disk', async () => {
     const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
     f.run.observeHarnessVersion('2.1.317'); f.run.observeModel('claude-opus-4-5-20251101');
+    await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.317');
+  });
+
+  it.each([['an unqualified', '2.1.316'], ['a missing', undefined]])('never registers when the init line reports %s build', async (_name, reported) => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
+    if (reported) f.run.observeHarnessVersion(reported);
+    f.run.observeModel('claude-opus-4-5-20251101');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(f.routes.size).toBe(0);
+  });
+
+  it('never registers when the executable probe is unqualified', async () => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.316');
+    f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(f.routes.size).toBe(0);
   });
 
   it('never registers organization chats or runs without the call capability', async () => {
     const org = await setup({ type: 'organization' as never, ownerId: 'org_one' });
-    org.run.prepare({ HOME: org.homePath }, '2.1.334'); org.run.observeModel('claude-opus-4-5');
+    org.run.prepare({ HOME: org.homePath }, '2.1.334'); org.run.observeHarnessVersion('2.1.334'); org.run.observeModel('claude-opus-4-5');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(org.routes.size).toBe(0);
-    const f = await setup(); f.run.observeModel('claude-opus-4-5');
+    const f = await setup(); f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(f.routes.size).toBe(0);
   });
@@ -189,6 +204,14 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
       expect(g.continuation.admitContinuation).not.toHaveBeenCalled();
     }
   });
+  it('continues on a retained child build that differs from the upgraded executable', async () => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, async () => '2.1.317')).toBe('allowed');
+    f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.317');
+    expect(f.onViolation).not.toHaveBeenCalled();
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.317');
+    f.run.observeHarnessVersion('2.1.334'); expect(f.onViolation).toHaveBeenCalledOnce();
+  });
   it('denies when saved Gmail sources are not authorized for this route', async () => {
     const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
     expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('denied');
@@ -215,7 +238,7 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   });
   it('records the session before a tool read releases Gmail data, and refuses without one', async () => {
     const f = await setup('ordinary');
-    f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
+    f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
     await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
     const entry = f.routes.lookup('user_owner', 'run_one')!.entry;
     await expect(entry.beforeRelease!()).rejects.toThrow();
