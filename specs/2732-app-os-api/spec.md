@@ -373,12 +373,18 @@ required scope).
   during a check, which must answer within 5 s of the first unanswered one. So a
   revoke ends output within 5 s, and a change on disk within 5 s of the next
   timed check.
+- At most two checks of one stream run at a time. Grant changes after that share
+  one more, which starts once one of them answered and has the same 5 s.
 - `opened` means live: the runtime's `attached` frame, or the first snapshot of
-  `terminal.events`. Without it the open answers `unavailable` after 30 s.
+  `terminal.events`. Without it the open answers `unavailable` after 30 s. The
+  same 30 s go on for an attached terminal until its role is settled.
 - The checks go on after a source ended, until its last frame is sent. A refusal,
   or the app closing the stream, drops what is unsent. The stream's ID is taken
   until then, and a check or app lookup that ran out of time counts until it settles.
-- The 10 s for an upgrade, and its place, start before the app is looked up.
+  So does the setup of a terminal whose stream was closed.
+- The 10 s for an upgrade, and its place, start before the app is looked up. A
+  socket the gateway closed keeps its place until its transport is gone, at most
+  10 s, when it is terminated. Shutdown answers upgrades that still wait.
 - A client message over its limit is refused while it arrives. On shutdown each
   peer has 1 s to take its `closed` notices.
 - `terminal.tab.attach` resumes with the existing `fromSeq`. Hosts reconnect the
