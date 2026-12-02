@@ -1207,6 +1207,18 @@ describe("self-host installer account connection", () => {
     }
   });
 
+  it("runs the bundled connect helper for --connect or a connected computer, and not otherwise", () => {
+    const body = (connected: boolean) => `
+d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+printf '#!/bin/sh\\necho "setup $*"\\n' >"$d/setup"; chmod 755 "$d/setup"
+MATRIX_CONNECT_SETUP="$d/setup"; MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env"
+${connected ? ': >"$MATRIX_CONNECT_MACHINE_ENV"' : ""}
+connect_machine`;
+    expect(run(`MATRIX_CONNECT=0${body(false)}`).stdout.trim()).toBe("");
+    expect(run(`MATRIX_CONNECT=1${body(false)}`).stdout.trim().split("\n").at(-1)).toBe("setup --platform https://app.matrix-os.com");
+    expect(run(`MATRIX_CONNECT=0${body(true)}`).stdout.trim().split("\n").at(-1)).toBe("setup --platform https://app.matrix-os.com");
+  });
+
   it("connects only after the services are verified and machine pairing ran", () => {
     const source = readFileSync(script, "utf8");
     const main = source.slice(source.indexOf("\nmain() {"));
