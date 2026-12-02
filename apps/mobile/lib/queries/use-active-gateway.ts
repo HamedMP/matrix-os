@@ -45,6 +45,8 @@ export function useActiveGateway() {
     ready: authEnabled && gatewayUrl !== null,
     isComputerPending: authEnabled && activeComputer.isPending,
     isComputerError: activeComputer.isError,
+    /** Looks for the active computer again. */
+    reloadComputer: activeComputer.refetch,
     /** A fresh token for the computer on screen, or null when either is missing. */
     session,
   };
