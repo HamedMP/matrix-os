@@ -310,7 +310,7 @@ export function buildBridgeScript(
 	        }
 	      };
 	      window.parent.postMessage(
-	        { type: "os:bridge-fetch", app: app, payload: { url: url, init: init || {} } },
+	        { type: "os:bridge-fetch", app: app, documentKey: appOsIdentity.key, payload: { url: url, init: init || {} } },
 	        "*",
 	        [channel.port2]
 	      );

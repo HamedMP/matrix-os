@@ -5,7 +5,6 @@ import { APP_OS_SCOPES, type AppOsGrantList, type AppOsScope } from "@matrix-os/
 import { Button } from "../Button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../Card.js";
 import type { AppGrantsClient } from "./client.js";
-import { appPermissionName } from "./copy.js";
 
 const muted: CSSProperties = { margin: 0, fontSize: "0.8125rem", lineHeight: 1.5, color: "var(--matrix-muted-fg)" };
 const stack: CSSProperties = { display: "flex", flexDirection: "column", gap: "12px" };
@@ -64,7 +63,7 @@ export function AppPermissionsPanel({ client }: { client: Pick<AppGrantsClient, 
           <p style={muted}>When an app you built asks for a sensitive power and you allow it, it appears here.</p>
         </CardContent></Card>
       ) : apps.map((entry) => {
-        const name = appPermissionName(entry.name);
+        const { name } = entry;
         return (
           <Card key={entry.app}>
             <CardHeader><CardTitle style={{ fontSize: "0.9375rem", overflowWrap: "anywhere" }}>{name}</CardTitle></CardHeader>

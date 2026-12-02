@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
-  MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk,
+  MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
 } from "@matrix-os/contracts/app-os";
 import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/src/app-os/approval-queue";
 import { createAppGrantsClient } from "../../packages/ui/src/app-os/client";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
-import { createAppOsHost } from "../../shell/src/lib/app-os-host";
+import { createAppOsHost, readAppOsBinding } from "../../shell/src/lib/app-os-host";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const GATEWAY = "https://app.matrix-os.test/vm/dev";
@@ -33,7 +33,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived") {
+/** What `os.describe` said before this document loaded. */
+const loaded = (installation = gateway.installation): AppOsDescription => ({ version: 1, operations: [], ...(installation ? { installation } : {}) });
+
+function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived", binding: AppOsDescription | null = loaded(), name = "My Terminal") {
   const approvals = createApprovalQueue({
     ask: (request) => {
       prompts.push(request);
@@ -45,7 +48,7 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
     }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, approvals, appName: async () => "My Terminal", getWsToken });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, binding, approvals, appName: async () => name, getWsToken });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -65,13 +68,17 @@ describe("calls", () => {
     expect(gateway.requests.map(({ method, prefix, path }) => `${method} ${prefix}${path}`)).toEqual([
       "POST /vm/dev/api/app-os/call", "POST /vm/dev/api/app-grants", "POST /vm/dev/api/app-os/call"]);
     expect(prompts).toEqual([expect.objectContaining({ app: "term", name: "My Terminal", scope: "agents.run" })]);
-    expect(gateway.requests[0]!.body).toEqual({ app: "term", operation: "kernel.submit", input: { context: "go" } });
+    answers = [false];
+    await host("named", undefined, loaded(), "Notes\n\u202eevil").call("permissions.request", { scope: "apps.write" });
+    expect(prompts[1]).toMatchObject({ name: "Notes evil" });
+    expect(gateway.requests[0]!.body).toEqual({ app: "term", operation: "kernel.submit", input: { context: "go" }, installation: gateway.installation });
   });
 
   it("does not loop when the gateway still wants approval after a grant", async () => {
     answers = [true, true];
-    gateway.onCall = () => appOsFailure("approval_required", "agents.run", gateway.installation);
-    expect(await host().call("kernel.submit", { context: "go" })).toEqual(appOsFailure("approval_required", "agents.run", gateway.installation));
+    const challenge = appOsFailure("approval_required", "agents.run", "a".repeat(64));
+    gateway.onCall = () => challenge;
+    expect(await host().call("kernel.submit", { context: "go" })).toEqual(challenge);
     expect(prompts).toHaveLength(1);
     expect(gateway.operations()).toHaveLength(2);
   });
@@ -92,12 +99,12 @@ describe("calls", () => {
 
   it("reports denied and stores nothing when the app was replaced while the owner decided", async () => {
     answers = [true, true];
-    gateway.onGrant = async () => { gateway.installation = "c".repeat(64); };
+    gateway.onGrant = async () => { gateway.replace(); };
     const app = host();
     expect(await app.call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
-    expect(await code(app.open("terminal.tab.attach", attach, recorder()))).toBe("resolved");
-    expect([...gateway.held]).toEqual(["terminal.control"]);
-    expect(gateway.operations()).toHaveLength(1);
+    expect(await code(app.open("terminal.tab.attach", attach, recorder()))).toBe("conflict");
+    expect(gateway.held.size).toBe(0);
+    expect(prompts).toHaveLength(1);
   });
 
   it("takes input up to the published limit and refuses more without sending it", async () => {
@@ -118,6 +125,7 @@ describe("calls", () => {
     ["a signed-out reply", () => new Response("{}", { status: 401 }), "denied"],
     ["an oversized request", () => new Response("{}", { status: 413 }), "too_large"],
     ["a malformed reply", () => Response.json({ ok: "yes" }), "unavailable"],
+    ["a success without a result", () => Response.json({ ok: true }), "unavailable"],
     ["a reply over the limit", () => new Response(`{"ok":true,"result":"${"x".repeat(MAX_APP_OS_CALL_REPLY_BYTES)}"}`), "unavailable"],
   ])("maps %s to a code", async (_name, reply, expected) => {
     gateway.onCall = reply;
@@ -139,10 +147,80 @@ describe("calls", () => {
 
   it("describes operations, and fails on a gateway without the API", async () => {
     const description = { version: 1, operations: [{ name: "terminal.tabs.list", state: "available" }] };
-    gateway.onCall = (operation) => operation === "os.describe" ? { ok: true, result: description } : undefined;
+    gateway.onDescribe = () => Response.json({ ok: true, result: { ...description, installation: gateway.installation } });
     expect(await host().describe()).toEqual(description);
-    gateway.onCall = () => new Response(null, { status: 404 });
+    gateway.onDescribe = () => new Response(null, { status: 404 });
     expect(await code(host().describe())).toBe("unavailable");
+  });
+});
+
+// The installation is the one named before the document loaded, so a replaced app's window cannot use its successor's approvals.
+describe("installation", () => {
+  it("goes with every call and socket, and refuses everything once the app is replaced", async () => {
+    gateway.held.add("terminal.control");
+    const old = host();
+    const tab = recorder();
+    expect(await old.call("terminal.tabs.list", {})).toMatchObject({ ok: true });
+    await old.open("terminal.events", {}, tab);
+    gateway.replace();
+    gateway.held.add("terminal.control").add("agents.run");
+    await flush();
+    expect(tab.closed).toEqual(["conflict"]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await old.call("kernel.submit", { context: "go" })).toEqual(appOsFailure("conflict"));
+      expect(await code(old.open("terminal.tab.attach", attach, recorder()))).toBe("conflict");
+      expect(await code(old.describe())).toBe("conflict");
+    }
+    expect(new Set(gateway.calls().map(({ installation }) => installation))).toEqual(new Set(["a".repeat(64)]));
+    expect(prompts).toEqual([]);
+    const reloaded = host("reloaded");
+    expect(await reloaded.call("kernel.submit", { context: "go" })).toMatchObject({ ok: true });
+    expect(await code(reloaded.open("terminal.tab.attach", attach, recorder()))).toBe("resolved");
+    expect(gateway.sockets.map(({ url }) => url.searchParams.get("installation"))).toEqual(["a".repeat(64), "b".repeat(64)]);
+  });
+
+  it.each<[string, () => AppOsDescription | null, string]>([
+    ["describe failed", () => null, "unavailable"],
+    ["describe named none", () => ({ version: 1, operations: [{ name: "terminal.events", state: "denied" }] }), "denied"],
+  ])("answers without asking the gateway when %s before the load", async (_name, binding, expected) => {
+    gateway.held.add("terminal.control");
+    const app = host("doc", undefined, binding());
+    expect(await app.call("terminal.tabs.list", {})).toEqual(appOsFailure(expected as "denied"));
+    expect(await code(app.open("terminal.events", {}, recorder()))).toBe(expected);
+    if (expected === "denied") expect(await app.describe()).toEqual(binding());
+    else expect(await code(app.describe())).toBe("unavailable");
+    expect(gateway.requests).toEqual([]);
+    expect(gateway.sockets).toEqual([]);
+  });
+
+  it("never asks the owner about another installation than the loaded one", async () => {
+    gateway.onCall = () => appOsFailure("approval_required", "agents.run", "c".repeat(64));
+    expect(await host().call("kernel.submit", { context: "go" })).toEqual(appOsFailure("conflict"));
+    expect(prompts).toEqual([]);
+  });
+
+  it("is read without naming one, and is nothing when the gateway cannot say", async () => {
+    expect((await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }))?.installation).toBe(gateway.installation);
+    expect(gateway.requests.map(({ body }) => body)).toEqual([{ app: "term", operation: "os.describe", input: {} }]);
+    for (const reply of [() => new Response(null, { status: 404 }), () => Response.json({ ok: true }), () => Response.json({ ok: true, result: { installation: "a".repeat(64) } }),
+      () => Promise.reject(new TypeError("offline"))]) {
+      gateway.onDescribe = reply;
+      expect(await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY })).toBeNull();
+    }
+  });
+
+  it("is not waited for longer than 5 s, and a later answer does not count", async () => {
+    vi.useFakeTimers();
+    gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 6_000); });
+    let binding: unknown = "waiting";
+    void readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }).then((value) => { binding = value; });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(binding).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(binding).toBeNull();
+    expect(gateway.requests[0]!.init.signal!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(binding).toBeNull();
   });
 });
 
@@ -154,7 +232,7 @@ describe("streams", () => {
     expect(gateway.sockets).toHaveLength(0);
     const tab = recorder();
     const [stream] = await Promise.all([app.open("terminal.tab.attach", attach, tab), app.open("terminal.events", {}, recorder())]);
-    expect(gateway.sockets.map(({ url }) => url.href)).toEqual(["wss://app.matrix-os.test/vm/dev/ws/app-os?app=term&token=short-lived"]);
+    expect(gateway.sockets.map(({ url }) => url.href)).toEqual([`wss://app.matrix-os.test/vm/dev/ws/app-os?app=term&installation=${"a".repeat(64)}&token=short-lived`]);
     const [socket] = gateway.sockets;
     stream.send({ type: "input", data: "ls\r" });
     expect(socket!.frames.at(-1)).toMatchObject({ type: "data", frame: { type: "input", data: "ls\r" } });
