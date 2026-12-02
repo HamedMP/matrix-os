@@ -8,6 +8,7 @@ import { createAppOsGrantRoutes } from "../app-os/grant-routes.js";
 import { createAppOsGrantStore, type AppOsGrantStore } from "../app-os/grant-store.js";
 import { createAppOsOwnerResolver, type AppOsOwnerResolver } from "../app-os/owner.js";
 import { createAppOsAdmission, createAppOsCallRoutes } from "../app-os/routes.js";
+import { createTerminalReadiness } from "../app-os/terminal-ready.js";
 import { describeInstalledApp, resolveEligibleApp } from "../app-os/trust.js";
 
 export interface AppOsDeps extends AppOsDispatchDeps {
@@ -43,6 +44,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
   const checks = { homePath, grants };
   const resolveOwner = createAppOsOwnerResolver(deps.env);
   const admission = createAppOsAdmission();
+  const terminalReady = createTerminalReadiness(deps.terminal);
   let closed = false;
   // For apps removed while the gateway was not running.
   void grants.recheck();
@@ -54,7 +56,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
     deps: checks, authorize, resolveOwner, admission,
     dispatch: createAppOsDispatch(deps),
     served: async operation => (APP_OS_OPERATIONS[operation].kind === "call" || deps.streams === true)
-      && (!operation.startsWith("terminal.") || deps.terminal !== null),
+      && (!operation.startsWith("terminal.") || await terminalReady()),
     isClosed: () => closed,
     ...(deps.callTimeoutMs === undefined ? {} : { timeoutMs: deps.callTimeoutMs }),
   }));

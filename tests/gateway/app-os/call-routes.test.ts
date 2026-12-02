@@ -319,6 +319,45 @@ describe("terminal.tabs.list", () => {
   });
 });
 
+describe("os.describe while the terminal runtime is not reachable", () => {
+  it("reports every terminal operation as unavailable within the readiness time, and asks a hung runtime once", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list", "terminal.control"] });
+    let mode: "fails" | "hangs" | "works" = "fails";
+    let wake = () => {};
+    const listWorkspaces = vi.fn(async () => {
+      if (mode === "fails") throw new TerminalRuntimeError("unavailable", "down");
+      if (mode === "hangs") await new Promise<void>((resolve) => { wake = resolve; });
+      return [];
+    });
+    const gateway = createGateway(home, { streams: true, terminal: { listWorkspaces } });
+    await gateway.grant("term", "terminal.control");
+    const terminalStates = async () => {
+      const answer = await reply(gateway.call("os.describe"));
+      if (!answer.ok) throw new Error(answer.error.code);
+      const { operations } = AppOsDescriptionSchema.parse(answer.result);
+      return [...new Set(operations.filter(({ name }) => name.startsWith("terminal.")).map(({ state }) => state))];
+    };
+    expect(await terminalStates()).toEqual(["unavailable"]);
+    mode = "hangs";
+    const before = listWorkspaces.mock.calls.length;
+    const started = Date.now();
+    expect(await Promise.all([terminalStates(), terminalStates()])).toEqual([["unavailable"], ["unavailable"]]);
+    expect(await terminalStates()).toEqual(["unavailable"]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(listWorkspaces.mock.calls.length - before).toBe(1);
+    mode = "works";
+    wake();
+    await vi.waitFor(async () => expect(await terminalStates()).toEqual(["available"]));
+  });
+
+  it("does not ask the runtime for an app without terminal scopes", async () => {
+    await installApp(home, "term");
+    const listWorkspaces = vi.fn(async () => []);
+    await reply(createGateway(home, { streams: true, terminal: { listWorkspaces } }).call("os.describe"));
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  });
+});
+
 describe("os.describe", () => {
   async function states(gateway: ReturnType<typeof createGateway>): Promise<Record<string, string>> {
     const answer = await reply(gateway.call("os.describe"));
