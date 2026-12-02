@@ -1,6 +1,11 @@
 import { notForApps, planned, type ClassificationGroup } from "./types.js";
 
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
+  // The App OS API itself
+  notForApps("Grants and revokes app permissions", [
+    "/api/app-grants",
+    "/api/app-grants/:p/:p",
+  ]),
   // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
     "GET /api/desktop-pairing",
