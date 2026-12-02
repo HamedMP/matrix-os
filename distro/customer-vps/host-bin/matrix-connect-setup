@@ -27,6 +27,6 @@ status=0
 "$CONNECT" enroll --platform "$platform" || status=$?
 case "$status" in
   0) printf 'OK  Connected to your Matrix account\n' ;;
-  2) printf 'WARN  connection was not approved in time; run: sudo matrix-connect enroll\n' >&2 ;;
+  2) printf 'WARN  this computer was not connected before the code expired; run: sudo matrix-connect enroll\n' >&2 ;;
   *) printf 'WARN  could not reach Matrix; run later: sudo matrix-connect enroll\n' >&2 ;;
 esac
