@@ -20,6 +20,8 @@ export interface AppOsPeer {
 
 interface Item {
   text(): string;
+  /** Runs when the frame is handed to the WebSocket. It can no longer be dropped. */
+  sent?(): void;
   /** Runs once the frame has been written out. */
   written?(): void;
 }
@@ -31,10 +33,10 @@ export interface AppOsLane {
   /** Bytes of this stream still waiting, its snapshot in flight included. */
   backlog(): number;
   frame(frame: AppOsServerFrame): void;
-  /** Send what is queued, then `last`. */
-  finish(last: AppOsServerFrame, flushed: () => void): void;
+  /** Send what is queued, then `last`. Until `sent`, `discard` can still drop all of it. */
+  finish(last: AppOsServerFrame, sent: () => void, written: () => void): void;
   /** Drop what is queued and send `last`, if any. */
-  discard(last?: AppOsServerFrame): void;
+  discard(last?: AppOsServerFrame, sent?: () => void): void;
 }
 
 /**
@@ -91,6 +93,7 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
         const text = item.text();
         const bytes = Buffer.byteLength(text);
         inFlight += bytes;
+        item.sent?.();
         peer.send(text, (error) => {
           inFlight -= bytes;
           if (error) { die(error); return; }
@@ -104,13 +107,13 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
     } finally { pumping = false; }
   }
 
-  function reply(frame: AppOsServerFrame): void {
+  function reply(frame: AppOsServerFrame, sent?: () => void): void {
     if (dead) return;
     const text = JSON.stringify(frame);
     const bytes = Buffer.byteLength(text);
     if (controlBytes + bytes > MAX_CONTROL_BYTES) { die(); return; }
     controlBytes += bytes;
-    control.push({ text: () => text, written: () => { controlBytes -= bytes; } });
+    control.push({ text: () => text, ...(sent ? { sent } : {}), written: () => { controlBytes -= bytes; } });
     pump();
   }
 
@@ -156,15 +159,15 @@ export function createAppOsOutbox(peer: AppOsPeer, onDead: () => void) {
         items.push({ text: () => JSON.stringify(frame) });
         pump();
       },
-      finish(last, flushed) {
-        if (dead) { flushed(); return; }
-        items.push({ text: () => JSON.stringify(last), written: () => { leave(); flushed(); } });
+      finish(last, sent, written) {
+        if (dead) { sent(); written(); return; }
+        items.push({ text: () => JSON.stringify(last), sent, written: () => { leave(); written(); } });
         pump();
       },
-      discard(last) {
+      discard(last, sent) {
         items.length = 0;
         leave();
-        if (last) reply(last);
+        if (last) reply(last, sent);
       },
     };
   }
