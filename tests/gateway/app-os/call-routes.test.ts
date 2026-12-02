@@ -5,6 +5,7 @@ import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { TerminalRuntimeError, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
 import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
 import { authorizeAppOs } from "../../../packages/gateway/src/app-os/authorize";
+import { createAppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
 import { createGateway, HERDR_WORKSPACE_ID, jwtHeaders, stubManagedEnv, workspace, WORKSPACE_ID } from "./gateway";
 import { bindingOf, createHome, installApp, installationOf, NO_INSTALLATION, removeHome } from "./helpers";
 
@@ -212,7 +213,8 @@ describe("the installation of a call", () => {
     const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
     const installation = await installationOf(home, "term");
     const asked: string[] = [];
-    const grants = { scopes: async (app: { binding: string }) => {
+    const store = createAppOsGrantStore({ homePath: home });
+    const grants = { installation: store.installation, recheck: store.recheck, scopes: async (app: { binding: string }) => {
       asked.push(app.binding);
       await rename(dir, join(home, "old"));
       await installApp(home, "term", { permissions: ["terminal.control"] });

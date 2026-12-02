@@ -51,10 +51,15 @@ describe("E2E: App OS API wiring", () => {
     const manifest = join(gateway.homePath, "apps/os-e2e/matrix.json");
     const content = readFileSync(manifest, "utf8");
     await approve();
+    const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
     expect((await call("/api/files/delete", { path: "apps/os-e2e/matrix.json" })).status).toBe(200);
     expect(approvals()).not.toContain("os-e2e");
     writeFileSync(manifest, content);
     await new Promise((resolve) => setTimeout(resolve, 1_100));
+    // The window of the removed app, in the directory that was kept.
+    expect((await call("/api/app-os/call", { app: "os-e2e", operation: "kernel.submit", input: { context: "hello" }, installation })).body)
+      .toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(readFileSync(join(gateway.homePath, "system/activity.log"), "utf8")).toContain("App approval ended: app=os-e2e scope=agents.run source=removed");
     await approve();
     expect(approvals()).toContain("os-e2e");
     expect((await gateway.request("/api/apps/os-e2e", { method: "DELETE" })).status).toBe(200);
@@ -73,7 +78,8 @@ describe("E2E: App OS API wiring", () => {
   }, 60_000);
 
   it("reports the missing terminal runtime as unavailable", async () => {
-    const { installation } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
+    const { installation, operations } = (await call("/api/app-os/call", { app: "os-e2e", operation: "os.describe", input: {} })).body.result;
+    expect(operations).toContainEqual({ name: "terminal.tabs.list", state: "unavailable" });
     expect(await call("/api/app-os/call", { app: "os-e2e", operation: "terminal.tabs.list", input: {}, installation }))
       .toMatchObject({ status: 200, body: { ok: false, error: { code: "unavailable" } } });
   });

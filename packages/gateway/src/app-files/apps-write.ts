@@ -1,47 +1,26 @@
-import { stat } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import type { BigIntStats } from "node:fs";
 import { GrantsUnavailableError } from "../app-os/grant-store.js";
-import { AppFileError, errnoCode } from "./errors.js";
+import { AppFileError } from "./errors.js";
+import { homeEntryContaining } from "./home-entries.js";
 
 const APPS_DIRECTORY = "apps";
 
 /** Admits or refuses a write or mkdir of one resolved location inside the home. */
 export type AppFileTargetGuard = (homePath: string, target: string) => Promise<void>;
-/**
- * Whether the owner approved `apps.write` for the app and `installation` names
- * that same installed app. False without an installation.
- */
-export type AppsWriteCheck = (app: string, installation: string | undefined) => Promise<boolean>;
+/** What the App OS API knows about the app that asks. */
+export interface AppFileApprovals {
+  /**
+   * Whether the owner approved `apps.write` for the app and `installation`
+   * names that same installed app. False without an installation.
+   */
+  appsWrite(app: string, installation: string | undefined): Promise<boolean>;
+  /** Whether `installation` names the eligible app installed now. */
+  current(app: string, installation: string): Promise<boolean>;
+}
 export const anyAppFileTarget: AppFileTargetGuard = async () => undefined;
 
-async function statOrNull(path: string): Promise<BigIntStats | null> {
-  try { return await stat(path, { bigint: true }); }
-  catch (error: unknown) {
-    const code = errnoCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw error;
-  }
-}
-
-/**
- * Whether a resolved location is the apps directory or inside it. Existing
- * directories are compared by identity, so a disk that ignores case or a
- * second name for the directory gives the same answer. Parents a write would
- * create do not exist yet, and their nearest existing parent decides.
- */
+/** Whether a resolved location is the apps directory or inside it, under any name. See `homeEntryContaining`. */
 export async function isAppsSubtree(homePath: string, target: string): Promise<boolean> {
-  const home = resolve(homePath);
-  const first = relative(home, target).split(sep)[0] ?? "";
-  if (first === APPS_DIRECTORY) return true;
-  const apps = await statOrNull(join(home, APPS_DIRECTORY));
-  // Creating "Apps" on a disk that ignores case would create the apps directory.
-  if (!apps) return first.normalize("NFKC").toLowerCase() === APPS_DIRECTORY;
-  for (let current = target; current !== home && current.startsWith(`${home}${sep}`); current = dirname(current)) {
-    const entry = await statOrNull(current);
-    if (entry && entry.dev === apps.dev && entry.ino === apps.ino) return true;
-  }
-  return false;
+  return await homeEntryContaining(homePath, target, [APPS_DIRECTORY]) !== null;
 }
 
 /**

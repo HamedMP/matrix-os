@@ -37,6 +37,7 @@ import {
   buildStagingKey,
   type R2Client,
 } from "./r2-client.js";
+import type { AppOsGrantStore } from "../app-os/grant-store.js";
 import { isAppManifestPath } from "../app-os/installations.js";
 import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
@@ -99,12 +100,8 @@ export interface HomeMirrorConfig {
   tempFileMaxAgeMs?: number;
   /** Called each time a local watcher (initial or policy rebuild) finishes its initial scan. */
   onLocalWatcherReady?: () => void;
-  /**
-   * Awaited with the absolute path of an app manifest that a peer's deletion
-   * removed, or that is about to be created where there was none. Replacing an
-   * existing manifest does not call it.
-   */
-  onAppManifestGone?: (path: string) => Promise<void>;
+  /** Told when a peer's change deletes an app manifest or creates one where there was none, not when it replaces one. */
+  appManifests?: Pick<AppOsGrantStore, "removing" | "creating">;
 }
 
 export interface HomeMirror {
@@ -333,8 +330,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   }
 
   async function publishLocalFile(safeRelPath: string): Promise<void> {
-    if (ignored(safeRelPath)) return;
     const absPath = join(config.homeRoot, safeRelPath);
+    if (ignored(safeRelPath)) return;
 
     await enqueue(async () => {
       const localFile = await readLocalFileForPush(absPath, maxPushBytes);
@@ -506,15 +503,15 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     await ensureWritableParent(absPath);
     // The staging name does not grow with the target's, so a long but valid
     // filename still fits in its directory.
-    if (expectedHash === null) await appManifestGone(absPath);
     const tmpPath = join(dirname(absPath), `.mx-${randomBytes(8).toString("hex")}.tmp`);
+    let published = false;
     try {
       await writeFile(tmpPath, buf, { flag: "wx" });
       assertWithinResolvedHomeRoot(await realpath(tmpPath));
       await ensureWritableParent(absPath);
       // App and office saves take the same owner file lock around their own
       // check and replace, so the hash compared here stays true until the rename.
-      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+      const publish = () => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
         const current = await lockedRead(readLocalFileForPush(absPath, maxPushBytes));
         const currentHash = current.kind === "file" ? current.hash : null;
         if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
@@ -523,8 +520,11 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
         await lock.assertHeld();
         markWritten(safeRelPath);
         await rename(tmpPath, absPath);
+        published = true;
         return null;
       }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+      const changedHash = expectedHash === null && config.appManifests && isAppManifestPath(absPath)
+        ? await config.appManifests.creating(absPath, publish, () => published) : await publish();
       if (changedHash !== null) {
         await localState.preserve(safeRelPath, changedHash, entry.hash, buf);
         await unlink(tmpPath);
@@ -736,14 +736,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
   }
 
-  async function appManifestGone(absPath: string): Promise<void> {
-    if (isAppManifestPath(absPath)) await config.onAppManifestGone?.(absPath);
-  }
-
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
-    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+    const remove = () => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
       try {
         const localStat = await lstat(absPath); // throws ENOENT if already gone
         if (localStat.isSymbolicLink()) {
@@ -762,7 +758,12 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await unlink(absPath);
       return true;
     }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
-    if (deleted || await isLocalMissing(safeRelPath)) await appManifestGone(absPath);
+    const deleted = config.appManifests && isAppManifestPath(absPath)
+      ? (await config.appManifests.removing(absPath, async () => {
+        const done = await remove();
+        return { done, gone: done || await isLocalMissing(safeRelPath) };
+      }, ({ gone }) => gone, "synced")).done
+      : await remove();
     if (!deleted) return;
     await localState.forget(safeRelPath);
     markWritten(safeRelPath);
