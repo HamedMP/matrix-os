@@ -15,7 +15,7 @@ import { expirePreparedActions } from '../../packages/platform/src/fleet-admin/a
 import { createFleetAdminAuth, type FleetActor } from '../../packages/platform/src/fleet-admin/auth.js';
 import { FleetAdminError } from '../../packages/platform/src/fleet-admin/errors.js';
 import { createFleetAdminRoutes } from '../../packages/platform/src/fleet-admin/routes.js';
-import { bootstrapFleetOwner, getActiveFleetGrant, getLiveFleetAppBuild } from '../../packages/platform/src/fleet-admin/store.js';
+import { bootstrapFleetOwner, getActiveFleetGrant, getLiveFleetAppBuild, redactFleetAdminOwner } from '../../packages/platform/src/fleet-admin/store.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 
 /**
@@ -802,5 +802,41 @@ describe('review fixes (Greptile, layer 4, round 8)', () => {
     finish();
     expect(await running).toEqual({ actionId: prepared.actionId, status: 'failed', resultCode: 'outcome_unknown' });
     expect(await events(prepared.actionId)).toEqual(['prepared', 'executing', 'failed']);
+  });
+});
+
+describe('review fixes (Greptile, layer 4, round 9)', () => {
+  it('ends an interrupted refund whose owner was deleted, releasing the daily cap', async () => {
+    const findRefund = vi.fn(async () => null);
+    let failRefund = true;
+    const stripe = fakeStripe({
+      createRefund: async (input) => { if (failRefund) throw new Error('socket hang up'); return { id: `re_${input.actionId.slice(-4)}`, status: 'succeeded' as const }; },
+      findRefund,
+    });
+    const svc = service({ stripe, refundDailyMaxMinor: 2000 });
+    const stuck = await svc.prepare(actor('billing'), refund(1500));
+    expect(await svc.execute(actor('billing'), stuck.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'executing' });
+    await db.transaction((trx) => redactFleetAdminOwner(trx, { clerkUserId: OWNER, now: NOW }));
+
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    expect(await svc.reconcileOne()).toBe(true);
+    const row = await db.executor.selectFrom('fleet_admin_actions').selectAll().where('action_id', '=', stuck.actionId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'failed', result_code: 'outcome_unknown', lease_until: null });
+    expect((await events(stuck.actionId)).at(-1)).toBe('failed');
+    expect(findRefund).not.toHaveBeenCalled();
+    expect(await svc.reconcileOne()).toBe(false);
+
+    // The released cap admits a new refund for another customer.
+    await sql`INSERT INTO billing_customers (clerk_user_id, stripe_customer_id, created_at, updated_at)
+      VALUES ('user_cust2', 'cus_owner2', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    failRefund = false;
+    const next = await service({
+      stripe: fakeStripe({
+        retrieveCharge: async (id) => ({ id, customerId: 'cus_owner2', amountMinor: 3000, amountRefundedMinor: 0, currency: 'usd', status: 'succeeded', disputed: false, createdAt: NOW.toISOString() }),
+      }),
+      refundDailyMaxMinor: 2000,
+    }).prepare(actor('billing'), { ...refund(1500), action: { ...refund(1500).action, clerkUserId: 'user_cust2', chargeId: 'ch_owner2' } });
+    expect(await svc.execute(actor('billing'), next.actionId, { idempotencyKey: '55555555-5555-4555-8555-555555555555' }))
+      .toMatchObject({ status: 'succeeded' });
   });
 });
