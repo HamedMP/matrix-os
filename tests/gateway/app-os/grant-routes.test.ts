@@ -1,9 +1,9 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_ERROR_MESSAGES, AppOsGrantListSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
 import { createGateway, stubManagedEnv } from "./gateway";
-import { createHome, installApp, removeHome } from "./helpers";
+import { createHome, installApp, installationOf, removeHome } from "./helpers";
 
 let home: string;
 beforeEach(async () => { stubManagedEnv(); home = await createHome(); });
@@ -20,7 +20,9 @@ const failure = (code: keyof typeof APP_OS_ERROR_MESSAGES, scope?: string) =>
 const grantsFile = () => readFile(join(home, "system/app-os-grants.json"), "utf8");
 
 describe("/api/app-grants", () => {
-  const grant = (gateway: ReturnType<typeof createGateway>, app: string, scope: string) => reply(gateway.send("POST", "/api/app-grants", { app, scope }));
+  type Gateway = ReturnType<typeof createGateway>;
+  const post = (gateway: Gateway, body: unknown) => reply(gateway.send("POST", "/api/app-grants", body));
+  const grant = (gateway: Gateway, app: string, scope: string, identity?: string) => reply(gateway.grant(app, scope, identity));
   async function list(gateway: ReturnType<typeof createGateway>) {
     const answer = await reply(gateway.send("GET", "/api/app-grants"));
     if (!answer.ok) throw new Error(answer.error.code);
@@ -31,13 +33,13 @@ describe("/api/app-grants", () => {
     await installApp(home, "term", { permissions: ["terminal.list", "terminal.observe"] });
     await installApp(home, "copied", { permissions: ["terminal.control"], manifest: { forked_from: { slug: "x" } } });
     const gateway = createGateway(home);
-    expect(await grant(gateway, "missing", "terminal.control")).toEqual(failure("denied"));
+    expect(await post(gateway, { app: "missing", scope: "terminal.control", installation: "0".repeat(64) })).toEqual(failure("denied"));
     expect(await grant(gateway, "copied", "terminal.control")).toEqual(failure("denied"));
     expect(await grant(gateway, "term", "terminal.control")).toEqual(failure("undeclared", "terminal.control"));
     expect(await grant(gateway, "term", "apps.write")).toEqual(failure("undeclared", "apps.write"));
     expect(await grant(gateway, "term", "terminal.list")).toEqual(failure("invalid_request"));
     expect(await grant(gateway, "term", "root")).toEqual(failure("invalid_request"));
-    expect(await reply(gateway.send("POST", "/api/app-grants", { app: "term", scope: "terminal.observe", name: "x" }))).toEqual(failure("invalid_request"));
+    expect(await post(gateway, { app: "term", scope: "terminal.observe", installation: await installationOf(home, "term"), name: "x" })).toEqual(failure("invalid_request"));
     await expect(grantsFile()).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -46,7 +48,8 @@ describe("/api/app-grants", () => {
     await installApp(home, "lite", { dir: "tools/lite", name: "Terminal Lite", permissions: ["terminal.control"] });
     const gone = await installApp(home, "gone", { permissions: ["terminal.control"] });
     await installApp(home, "none", { permissions: ["terminal.control"] });
-    for (const app of ["lite", "gone"]) expect(await grant(gateway, app, "terminal.control")).toEqual({ ok: true, result: null });
+    expect(await grant(gateway, "lite", "terminal.control", "tools/lite")).toEqual({ ok: true, result: null });
+    expect(await grant(gateway, "gone", "terminal.control")).toEqual({ ok: true, result: null });
     expect((await list(gateway)).map((entry) => entry.app).sort()).toEqual(["gone", "tools/lite"]);
     await rm(gone, { recursive: true });
     expect(await list(gateway)).toEqual([{ app: "tools/lite", name: "Terminal Lite", scopes: ["terminal.control"] }]);
@@ -62,12 +65,12 @@ describe("/api/app-grants", () => {
     const gateway = createGateway(home);
     const dir = await installApp(home, "lite", { dir: "tools/lite", permissions: ["terminal.control"] });
     for (const path of ["lite", "tools%2Flite", "tools/lite"]) {
-      await grant(gateway, "lite", "terminal.control");
+      await grant(gateway, "lite", "terminal.control", "tools/lite");
       expect(await grantsFile()).toContain("terminal.control");
       expect(await reply(gateway.send("DELETE", `/api/app-grants/${path}/terminal.control`))).toEqual({ ok: true, result: null });
       expect(await grantsFile()).not.toContain("terminal.control");
     }
-    await grant(gateway, "lite", "terminal.control");
+    await grant(gateway, "lite", "terminal.control", "tools/lite");
     await rm(dir, { recursive: true });
     expect(await reply(gateway.send("DELETE", "/api/app-grants/tools%2Flite/terminal.control"))).toEqual({ ok: true, result: null });
     expect(await grantsFile()).not.toContain("terminal.control");
@@ -85,10 +88,63 @@ describe("/api/app-grants", () => {
     expect(await grantsFile()).toBe("{ broken");
   });
 
-  it("answers too_large when 256 apps already hold approvals", async () => {
+  it("refuses a wrong or missing installation and stores nothing", async () => {
     await installApp(home, "term", { permissions: ["terminal.control"] });
+    await installApp(home, "twin", { permissions: ["terminal.control"] });
+    const gateway = createGateway(home);
+    const body = { app: "term", scope: "terminal.control" };
+    expect(await post(gateway, body)).toEqual(failure("invalid_request"));
+    for (const installation of ["0".repeat(64), await installationOf(home, "twin")]) {
+      expect(await post(gateway, { ...body, installation })).toEqual(failure("conflict"));
+    }
+    await expect(grantsFile()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses an approval for an app that was replaced while the owner was asked", async () => {
+    const declared = { permissions: ["terminal.control"] };
+    const dir = await installApp(home, "term", declared);
+    const gateway = createGateway(home);
+    const request = () => reply(gateway.call("permissions.request", { scope: "terminal.control" }));
+    const asked = await request();
+    if (asked.ok || !asked.error.installation) throw new Error("expected an approval request");
+    const approval = { app: "term", scope: "terminal.control", installation: asked.error.installation };
+    await rename(dir, join(home, "old"));
+    await installApp(home, "term", declared);
+    expect(await post(gateway, approval)).toEqual(failure("conflict"));
+    await expect(grantsFile()).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await request()).toMatchObject({ ok: false, error: { code: "approval_required" } });
+    await rm(dir, { recursive: true });
+    await rename(join(home, "old"), dir);
+    expect(await request()).toEqual(asked);
+    // The installation the owner was asked about takes the approval.
+    expect(await post(gateway, approval)).toEqual({ ok: true, result: null });
+  });
+
+  it("checks the installation when its write runs, not when the request arrives", async () => {
+    const declared = { permissions: ["terminal.control"] };
+    const dir = await installApp(home, "term", declared);
+    const gateway = createGateway(home);
+    const installation = await installationOf(home, "term");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const earlier = gateway.handle.grants.grant(async () => { await gate; throw new Error("earlier write refused"); }, "agents.run");
+    const refused = expect(earlier).rejects.toThrow("earlier write refused");
+    const approval = post(gateway, { app: "term", scope: "terminal.control", installation });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await rename(dir, join(home, "old"));
+    await installApp(home, "term", declared);
+    release();
+    await refused;
+    expect(await approval).toEqual(failure("conflict"));
+    await expect(grantsFile()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("answers too_large when 256 installed apps already hold approvals", async () => {
+    await installApp(home, "term", { permissions: ["terminal.control"] });
+    const names = Array.from({ length: 256 }, (_, index) => `a${index}`);
+    for (const name of names) await installApp(home, name);
     await writeFile(join(home, "system/app-os-grants.json"), JSON.stringify({
-      version: 1, apps: Array.from({ length: 256 }, (_, index) => ({ app: `a${index}`, binding: "1:1", scopes: ["agents.run"] })),
+      version: 1, apps: names.map((app) => ({ app, binding: "1:1", scopes: ["agents.run"] })),
     }));
     expect(await grant(createGateway(home), "term", "terminal.control")).toEqual(failure("too_large"));
   });
