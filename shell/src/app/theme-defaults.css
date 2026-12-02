@@ -203,3 +203,4 @@
 [data-slot="button"][data-variant="destructive"] { color: var(--destructive-foreground); }
 .text-success { color: var(--success-text); }
 .text-warning { color: var(--warning-text); }
+.text-destructive { color: var(--destructive-text); }

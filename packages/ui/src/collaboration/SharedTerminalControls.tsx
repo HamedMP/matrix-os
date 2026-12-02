@@ -211,10 +211,10 @@ export function SharedTerminalControls({ api, scope, actorId, layers }: {
           disabled={state.pending} onClick={() => void sendAction({ type: "stop" })}>Stop terminal</button> : null}
       </div>
     </header>
-    {state.unavailable ? <p role="alert" className="border-b border-red-400/30 bg-red-950/30 px-4 py-3 text-sm text-red-100">
+    {state.unavailable ? <p role="alert" className="border-b border-[#da9481]/30 bg-[#442118]/30 px-4 py-3 text-sm text-[#f2d6cf]">
       This shared terminal is no longer available. Return to Shared with me to check your access.
     </p> : null}
-    {state.error && !state.unavailable ? <p role="alert" className="border-b border-amber-400/30 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">
+    {state.error && !state.unavailable ? <p role="alert" className="border-b border-[#e0aa52]/30 bg-[#4d3919]/30 px-4 py-3 text-sm text-[#faead1]">
       The terminal action could not be completed. Refresh the terminal state and try again.
     </p> : null}
     <pre aria-label="Shared terminal output" className="min-h-[16rem] flex-1 overflow-auto whitespace-pre-wrap break-all p-4 font-mono text-sm"

@@ -73,7 +73,7 @@ function PlanStepItem({ step, index }: PlanStepItemProps) {
   const content = (
     <div className="flex items-start gap-2 py-1">
       {step.completed ? (
-        <CheckCircle2Icon className="size-4 shrink-0 text-green-600 mt-0.5" />
+        <CheckCircle2Icon className="size-4 shrink-0 text-success mt-0.5" />
       ) : (
         <CircleIcon className="size-4 shrink-0 text-muted-foreground mt-0.5" />
       )}

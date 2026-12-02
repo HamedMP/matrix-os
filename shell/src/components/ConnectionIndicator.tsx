@@ -110,11 +110,11 @@ export function ConnectionIndicator() {
   }, [initialGraceElapsed, state, suppressReconnectStatus]);
 
   const copy = resolveConnectionCopy(state, status);
-  const toneClass = copy.tone === "danger" ? "text-red-500" : "text-amber-500";
-  const dotClass = copy.tone === "danger" ? "bg-red-500 shadow-[0_0_0_4px_rgba(239,68,68,0.14)]" : "bg-amber-400 shadow-[0_0_0_4px_rgba(245,158,11,0.16)]";
+  const toneClass = copy.tone === "danger" ? "text-destructive" : "text-warning";
+  const dotClass = copy.tone === "danger" ? "bg-destructive shadow-[0_0_0_4px_rgba(186,82,54,0.14)]" : "bg-warning shadow-[0_0_0_4px_rgba(224,170,82,0.16)]";
   const panelClass = copy.tone === "danger"
-    ? "border-red-500/25 bg-card/95 shadow-[0_18px_60px_-24px_rgba(239,68,68,0.58),0_24px_60px_-30px_rgba(0,0,0,0.38)]"
-    : "border-amber-500/20 bg-card/95 shadow-[0_18px_60px_-24px_rgba(245,158,11,0.45),0_24px_60px_-30px_rgba(0,0,0,0.34)]";
+    ? "border-destructive/25 bg-card/95 shadow-[0_18px_60px_-24px_rgba(186,82,54,0.58),0_24px_60px_-30px_rgba(0,0,0,0.38)]"
+    : "border-warning/20 bg-card/95 shadow-[0_18px_60px_-24px_rgba(224,170,82,0.45),0_24px_60px_-30px_rgba(0,0,0,0.34)]";
 
   if (
     state === "connected"

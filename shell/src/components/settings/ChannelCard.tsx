@@ -19,9 +19,9 @@ interface ChannelCardProps {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  connected: "bg-green-500/10 text-green-600 border-green-500/20",
+  connected: "bg-success/10 text-success border-success/20",
   configured: "bg-yellow-500/10 text-yellow-600 border-yellow-500/20",
-  error: "bg-red-500/10 text-red-600 border-red-500/20",
+  error: "bg-destructive/10 text-destructive border-destructive/20",
   disabled: "bg-muted text-muted-foreground",
   stopped: "bg-muted text-muted-foreground",
 };
@@ -123,7 +123,7 @@ export function ChannelCard({ id, name, icon, status, config, fields, onSave }: 
               />
             </div>
           ))}
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error && <p className="text-xs text-destructive">{error}</p>}
           <Button
             size="sm"
             className="h-8 text-xs"

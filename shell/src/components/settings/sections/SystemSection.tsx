@@ -420,8 +420,8 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
             <Badge
               variant="outline"
               className={health?.status === "ok"
-                ? "bg-green-500/10 text-green-600"
-                : "bg-red-500/10 text-red-600"}
+                ? "bg-success/10 text-success"
+                : "bg-destructive/10 text-destructive"}
             >
               {health?.status ?? "unknown"}
             </Badge>
@@ -432,8 +432,8 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
               <Badge
                 variant="outline"
                 className={`text-xs ${
-                  status === "connected" ? "text-green-600" :
-                  status === "error" ? "text-red-600" : "text-muted-foreground"
+                  status === "connected" ? "text-success" :
+                  status === "error" ? "text-destructive" : "text-muted-foreground"
                 }`}
               >
                 {status}
@@ -466,7 +466,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
         </CardHeader>
         <CardContent className="space-y-4">
           {systemUpdatesLocked && (
-            <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-300">
+            <div className="rounded-lg border border-warning/25 bg-warning/10 p-3 text-xs leading-5 text-warning">
               System upgrades are locked until billing is active.
             </div>
           )}
@@ -531,7 +531,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
           {(runningVersionMismatch || runningVersionUnavailable) && (
             <div
               role="alert"
-              className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-300"
+              className="rounded-lg border border-warning/25 bg-warning/10 p-3 text-xs leading-5 text-warning"
             >
               {runningVersionMismatch
                 ? "The running services do not match the installed update. Restart Matrix services to finish applying it."
@@ -546,15 +546,15 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
             <p className="text-xs text-muted-foreground whitespace-pre-line">{resolvedUpdate.changelog}</p>
           )}
           {resolvedUpdate.autoApplying && (
-            <p className="text-xs text-red-600 font-medium pt-1">
+            <p className="text-xs text-destructive font-medium pt-1">
               This is a security update scheduled for automatic installation. Use the button below if it hasn&apos;t taken effect.
             </p>
           )}
           {updateFailureNotice && (
             <div className={`rounded-lg border p-3 ${
               updateFailureNotice.tone === "warning"
-                ? "border-amber-500/25 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                : "border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300"
+                ? "border-warning/25 bg-warning/10 text-warning"
+                : "border-destructive/25 bg-destructive/10 text-destructive"
             }`}>
               <div className="flex items-start gap-2">
                 <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -578,7 +578,7 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
             </div>
           )}
           {upgradeError && (
-            <p className="text-xs text-red-500">{upgradeError}</p>
+            <p className="text-xs text-destructive">{upgradeError}</p>
           )}
           {upgradeMessage && !upgrading && (
             <p className="text-xs text-muted-foreground">{upgradeMessage}</p>

@@ -103,7 +103,7 @@ describe("ActivityMonitorApp", () => {
     expect(screen.getAllByText("matrix-gateway").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Top Processes")).toBeTruthy();
     expect(screen.getByText("Next.js app server")).toBeTruthy();
-    expect(screen.getByText("high risk").className).toContain("bg-red-100");
+    expect(screen.getByText("high risk").className).toContain("bg-destructive/10");
 
     fireEvent.click(screen.getByRole("button", { name: "Clean" }));
 
@@ -130,7 +130,7 @@ describe("ActivityMonitorApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clean" }));
 
     const message = await screen.findByText("Cleanup could not be completed.");
-    expect(message.className).toContain("bg-red-50");
+    expect(message.className).toContain("bg-destructive/10");
   });
 
   it("guards concurrent cleanup submissions in the store", async () => {

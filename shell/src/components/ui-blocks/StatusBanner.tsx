@@ -15,7 +15,7 @@ const levelConfig = {
   },
   success: {
     icon: CheckCircleIcon,
-    className: "border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300",
+    className: "border-success/30 bg-success/10 text-success",
   },
   warning: {
     icon: AlertTriangleIcon,
@@ -23,7 +23,7 @@ const levelConfig = {
   },
   error: {
     icon: XCircleIcon,
-    className: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
+    className: "border-destructive/30 bg-destructive/10 text-destructive",
   },
 };
 

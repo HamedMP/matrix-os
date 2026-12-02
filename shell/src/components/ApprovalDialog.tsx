@@ -90,7 +90,7 @@ export function ApprovalDialog() {
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShieldAlertIcon className="size-5 text-amber-500" />
+            <ShieldAlertIcon className="size-5 text-warning" />
             Approval Required
           </DialogTitle>
           <DialogDescription>

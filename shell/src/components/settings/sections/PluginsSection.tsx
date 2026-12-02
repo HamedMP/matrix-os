@@ -17,7 +17,7 @@ import { pluginsQueryOptions } from "@/api/plugins";
 
 const ORIGIN_STYLES: Record<string, string> = {
   bundled: "bg-blue-500/10 text-blue-600",
-  workspace: "bg-green-500/10 text-green-600",
+  workspace: "bg-success/10 text-success",
   config: "bg-yellow-500/10 text-yellow-600",
 };
 
@@ -102,7 +102,7 @@ export function PluginsSection() {
                       </Badge>
                       <Badge
                         variant="outline"
-                        className={`text-xs ${plugin.status === "loaded" ? "text-green-600" : "text-red-600"}`}
+                        className={`text-xs ${plugin.status === "loaded" ? "text-success" : "text-destructive"}`}
                       >
                         {plugin.status}
                       </Badge>

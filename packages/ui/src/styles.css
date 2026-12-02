@@ -27,6 +27,7 @@
   --matrix-success-text: var(--success-text, #1b6541);
   --matrix-warning: var(--warning, #d2932d);
   --matrix-warning-text: var(--warning-text, #775622);
+  --matrix-attention: #e0aa52;
   --matrix-font-sans: var(--font-sans, var(--font-ui, "Geist", system-ui, sans-serif));
   --matrix-font-mono: var(--font-mono, "Geist Mono", monospace);
   --matrix-radius: 0.75rem;

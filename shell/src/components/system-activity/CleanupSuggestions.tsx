@@ -12,11 +12,11 @@ interface CleanupSuggestionsProps {
 export function CleanupSuggestions({ suggestions, cleanupStatus, onRun }: CleanupSuggestionsProps) {
   if (suggestions.length === 0) {
     return (
-      <div className="grid min-h-[120px] place-items-center rounded-md bg-emerald-50 text-center dark:bg-emerald-950/30">
+      <div className="grid min-h-[120px] place-items-center rounded-md bg-success/10 text-center">
         <div>
-          <Sparkles className="mx-auto mb-2 size-5 text-emerald-600 dark:text-emerald-300" />
+          <Sparkles className="mx-auto mb-2 size-5 text-success" />
           <p className="text-sm font-medium">No stale cleanup targets</p>
-          <p className="mt-1 text-xs text-emerald-800/70 dark:text-emerald-100/70">Current snapshot is clean.</p>
+          <p className="mt-1 text-xs text-success">Current snapshot is clean.</p>
         </div>
       </div>
     );
@@ -56,9 +56,9 @@ export function CleanupSuggestions({ suggestions, cleanupStatus, onRun }: Cleanu
 }
 
 function riskBadgeClass(risk: ActivitySnapshot["cleanupSuggestions"][number]["risk"]): string {
-  if (risk === "high") return "bg-red-100 text-red-900 dark:bg-red-400/15 dark:text-red-100";
-  if (risk === "medium") return "bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-100";
-  return "bg-emerald-100 text-emerald-900 dark:bg-emerald-400/15 dark:text-emerald-100";
+  if (risk === "high") return "bg-destructive/10 text-destructive";
+  if (risk === "medium") return "bg-warning/10 text-warning";
+  return "bg-success/10 text-success";
 }
 
 function formatBytes(bytes: number): string {

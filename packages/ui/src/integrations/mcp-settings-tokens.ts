@@ -12,13 +12,13 @@ export const mcpTokens = {
   text: "var(--text-primary, var(--foreground))",
   secondary: "var(--text-secondary, var(--muted-foreground))",
   muted: "var(--text-tertiary, var(--muted-foreground))",
-  accent: "var(--matrix-accent, #D06F25)",
+  accent: "var(--matrix-accent, #242323)",
   /** Primary action fill: shadcn --primary in Web, --accent (#242323) in Electron Desktop. */
   primary: "var(--primary, var(--accent, #242323))",
   primaryFg: "var(--primary-foreground, var(--text-on-accent, #FAFAFA))",
-  success: "var(--success, var(--matrix-success, #3A7D44))",
-  warning: "var(--warning, var(--matrix-warning, #E0A12E))",
-  danger: "var(--danger, var(--destructive, var(--matrix-destructive, #D74A3A)))",
+  success: "var(--success, var(--matrix-success, #288A5B))",
+  warning: "var(--warning, var(--matrix-warning, #D2932D))",
+  danger: "var(--danger, var(--destructive, var(--matrix-destructive, #BA5236)))",
   mono: "var(--matrix-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
 } as const;
 

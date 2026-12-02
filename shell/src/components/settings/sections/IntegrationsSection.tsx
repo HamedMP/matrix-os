@@ -462,7 +462,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             <>
               {loading ? <p className="text-sm text-muted-foreground">Loading...</p> : null}
               {!loading && error ? (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+                <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                   {error}
                 </div>
               ) : null}

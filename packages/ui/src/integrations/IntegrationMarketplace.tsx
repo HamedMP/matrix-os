@@ -141,7 +141,7 @@ function MarketplaceRow({ service, connected, connecting, failed, disabled, addA
             <span className="min-w-0 truncate" title={detail} role={presentation?.detailIsError ? "alert" : undefined}
               style={presentation?.detailIsError ? { color: "var(--surface-danger-emphasis, var(--destructive))" } : muted}>{detail}</span>
             <button type="button" aria-label={accountAction.label} disabled={accountAction.disabled} onClick={accountAction.onClick}
-              className="ml-auto shrink-0 rounded-md border border-border/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-red-500/40 hover:text-red-400 disabled:opacity-50">
+              className="ml-auto shrink-0 rounded-md border border-border/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive disabled:opacity-50">
               {accountAction.text}
             </button>
           </div>

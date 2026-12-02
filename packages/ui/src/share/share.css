@@ -14,10 +14,10 @@
   --share-primary-fg: var(--primary-foreground, var(--text-on-accent, #ffffff));
   --share-panel: color-mix(in srgb, var(--share-muted) 45%, var(--share-bg));
   --share-ring: var(--ring, var(--focus-ring, #a1a1aa));
-  --share-success: #22c55e;
-  --share-success-fg: #15803d;
-  --share-success-bg: color-mix(in srgb, #22c55e 10%, var(--share-bg));
-  --share-danger-fg: var(--destructive, var(--danger, #b91c1c));
+  --share-success: var(--matrix-success);
+  --share-success-fg: var(--matrix-success-text);
+  --share-success-bg: color-mix(in srgb, var(--matrix-success) 10%, var(--share-bg));
+  --share-danger-fg: var(--matrix-destructive-text);
   --share-danger-border: color-mix(in srgb, var(--share-danger-fg) 45%, var(--share-bg));
   --share-danger-bg: color-mix(in srgb, var(--share-danger-fg) 10%, var(--share-bg));
   color: var(--share-fg);

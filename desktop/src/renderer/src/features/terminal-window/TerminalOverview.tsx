@@ -11,7 +11,7 @@ import { COMPACT_ICON_BUTTON, COMPACT_ICON_BUTTON_CLASS } from "./compact-icon-b
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
 const STATUS_LABEL: Record<string, string> = { working: "Working", blocked: "Needs you", error: "Error", done: "Done", idle: "Idle" };
-const STATUS_COLOR: Record<string, string> = { working: "#d97706", blocked: "#d97706", error: "#dc2626", done: "#10b981" };
+const STATUS_COLOR: Record<string, string> = { working: "var(--matrix-attention)", blocked: "var(--matrix-attention)", error: "var(--matrix-destructive)", done: "var(--matrix-success)" };
 
 function StatusPill({ row }: { row: TerminalSidebarRow }) {
   const status = row.status === "done" && row.seen ? "idle" : row.status ?? "idle";

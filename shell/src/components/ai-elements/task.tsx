@@ -35,7 +35,7 @@ const statusConfig: Record<
   },
   completed: {
     icon: CheckCircle2Icon,
-    className: "text-green-600",
+    className: "text-success",
     label: "Completed",
   },
   error: {

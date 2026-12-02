@@ -25,8 +25,8 @@ interface AuditReport {
 
 const SEVERITY_STYLES: Record<string, { badge: string; icon: React.ReactNode }> = {
   critical: {
-    badge: "bg-red-500/10 text-red-600 border-red-500/20",
-    icon: <AlertTriangleIcon className="size-4 text-red-500" />,
+    badge: "bg-destructive/10 text-destructive border-destructive/20",
+    icon: <AlertTriangleIcon className="size-4 text-destructive" />,
   },
   warning: {
     badge: "bg-yellow-500/10 text-yellow-600 border-yellow-500/20",
