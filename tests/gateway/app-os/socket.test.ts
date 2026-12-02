@@ -168,6 +168,61 @@ describe("opening", () => {
     expect(onRevoked).not.toHaveBeenCalled();
   });
 
+  describe("while its attach waits for project admission", () => {
+    async function waitingForAdmission() {
+      const admission = Promise.withResolvers<void>();
+      const reached = vi.fn();
+      const h = await appOsHarness({}, { withWorkspace: async (_owner: string, _workspace: string, _action: string, run: () => Promise<unknown>) => {
+        reached();
+        await admission.promise;
+        return run();
+      } });
+      const onRevoked = vi.fn();
+      h.ownership.attach({ key: OWNERSHIP_KEY, viewerId: "person", exclusive: true, onRevoked });
+      const peer = await h.connect();
+      peer.open("t");
+      await vi.waitFor(() => expect(reached).toHaveBeenCalled());
+      return { h, peer, onRevoked, admit: () => admission.resolve() };
+    }
+
+    it("takes nothing once the grant is gone, even before the change is announced", async () => {
+      const { h, peer, onRevoked, admit } = await waitingForAdmission();
+      h.authorize.mockResolvedValue(needsApproval());
+      admit();
+      await vi.waitFor(() => expect(peer.of("t")).toEqual([{ type: "error", id: "t", error: needsApproval().error }]));
+      await settle();
+      expect(onRevoked).not.toHaveBeenCalled();
+      expect(h.attachments).toEqual([]);
+    });
+
+    it("waits for a check that started after the latest grant change", async () => {
+      const { h, peer, onRevoked, admit } = await waitingForAdmission();
+      const stale = Promise.withResolvers<{ ok: true; app: { identity: string }; scope: "terminal.control" }>();
+      const current = Promise.withResolvers<AppOsFailure>();
+      h.authorize.mockReturnValueOnce(stale.promise).mockReturnValue(current.promise);
+      admit();
+      await settle();
+      h.grantsChanged();
+      stale.resolve({ ok: true, app: { identity: "my-terminal" }, scope: "terminal.control" });
+      await settle();
+      expect(onRevoked).not.toHaveBeenCalled();
+      expect(h.attachments).toEqual([]);
+      current.resolve(needsApproval());
+      await vi.waitFor(() => expect(peer.refusedWith("t")).toEqual(["approval_required"]));
+      expect(h.attachments).toEqual([]);
+    });
+
+    it("attaches when the app keeps its access through a grant change", async () => {
+      const { h, peer, onRevoked, admit } = await waitingForAdmission();
+      h.grantsChanged();
+      admit();
+      await vi.waitFor(() => expect(peer.has("opened", "t")).toBe(true));
+      expect(onRevoked).toHaveBeenCalledOnce();
+      peer.type("t", "ok");
+      await vi.waitFor(() => expect(typed(h)).toEqual(["ok"]));
+    });
+  });
+
   it("checks again when grants change before the first check answers", async () => {
     const h = await appOsHarness();
     const stale = Promise.withResolvers<{ ok: true; app: { identity: string }; scope: "terminal.control" }>();
