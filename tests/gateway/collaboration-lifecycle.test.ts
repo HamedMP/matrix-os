@@ -22,6 +22,7 @@ describe("Chat collaboration lifecycle", () => {
   let repository: CollaborationRepository;
   let delivered: Array<{ event: ChatOutboxEvent }>;
   let shares: ChatSharing;
+  let chatRepository: ChatRepository;
 
   beforeEach(async () => {
     fixture = await createCollaborationTestDatabase();
@@ -29,7 +30,7 @@ describe("Chat collaboration lifecycle", () => {
     await bootstrapChatSharing(fixture.db);
     await bootstrapCollaborationDatabase(fixture.db);
     await seed(fixture);
-    const chatRepository = new ChatRepository(fixture.db);
+    chatRepository = new ChatRepository(fixture.db);
     delivered = [];
     chatRepository.registerOutboxSink((event) => delivered.push(event));
     repository = new CollaborationRepository(fixture.db, { now: () => now, chatRepository });
@@ -159,6 +160,32 @@ describe("Chat collaboration lifecycle", () => {
     expect(await repository.getScopeExport(collaborationIds.scope, collaborationActors.owner, request(4))).toBeNull();
     expect(delivered.map(({ event }) => event.eventType)).toEqual(["chat.deleted"]);
     expect(delivered[0]?.event.payload).not.toHaveProperty("streamContent");
+  });
+
+  // Fault detected: archiving, restoring or deleting a shared project Chat skipped the project
+  // board's hook, so its card stayed active, or kept pointing at a Chat that no longer existed.
+  it("runs the project board hook inside archive, restore and delete", async () => {
+    const calls: string[] = [];
+    chatRepository.setProjectChatHook({
+      async created() { calls.push("created"); },
+      async updated(trx, owner, before, after) {
+        const visible = await trx.selectFrom("chats").select("lifecycle").where("id", "=", after.id).executeTakeFirst();
+        calls.push(`updated:${owner.type}:${before.lifecycle}->${after.lifecycle}:${visible?.lifecycle}`);
+      },
+      async deleted(trx, owner, chatId) {
+        const visible = await trx.selectFrom("chats").select("id").where("id", "=", chatId).executeTakeFirst();
+        calls.push(`deleted:${owner.type}:${visible?.id === chatId}`);
+      },
+    });
+    const base = { scopeId: collaborationIds.scope, actorId: collaborationActors.owner };
+    await repository.applyChatLifecycle({ ...base, type: "archive", clientRequestId: request(50), expectedRevision: 1, payloadHash: "a".repeat(64) });
+    await repository.applyChatLifecycle({ ...base, type: "restore", clientRequestId: request(51), expectedRevision: 2, payloadHash: "b".repeat(64) });
+    await repository.applyChatLifecycle({ ...base, type: "delete", clientRequestId: request(52), expectedRevision: 3, payloadHash: "c".repeat(64) });
+    expect(calls).toEqual([
+      "updated:personal:active->archived:archived",
+      "updated:personal:archived->active:active",
+      "deleted:personal:true",
+    ]);
   });
 
   it("does not deliver a canonical lifecycle event when the surrounding transaction rolls back", async () => {
