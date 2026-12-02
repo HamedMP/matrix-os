@@ -86,6 +86,44 @@ export interface FleetActionHandler<A extends FleetAction = FleetAction> {
   execute(action: A, deps: FleetActionDeps): ExecutionPlan;
   /** For an interrupted external call: the outcome if it can be read back, else null (unknown). */
   recover?(action: A, record: FleetActionRecord, deps: FleetActionDeps): Promise<{ resultCode?: string; externalRef?: string } | null>;
+  /**
+   * Runs inside the claim transaction, before anything external happens:
+   * re-checks limits that other actions could have used up since prepare.
+   * Returns a refusal code, or null to proceed. Take any lock it needs here.
+   */
+  guardClaim?(action: A, trx: PlatformDB, record: FleetActionRecord, deps: FleetActionDeps): Promise<FleetAdminError['code'] | null>;
+}
+
+/** Serializes claims that share a limit, across platform instances, for the claim transaction. */
+export async function lockClaimScope(trx: PlatformDB, scope: string): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`.execute(trx.executor);
+}
+
+/** Months covered by one billing period, or null for an interval a monthly credit cannot be derived from. */
+export function monthsPerPeriod(interval: string | null, count: number | null): number | null {
+  const periods = count ?? 1;
+  if (!Number.isSafeInteger(periods) || periods < 1) return null;
+  if (interval === 'month' || interval === 'monthly') return periods;
+  if (interval === 'year' || interval === 'annual') return 12 * periods;
+  return null;
+}
+
+async function recentCredit(trx: PlatformDB, clerkUserId: string, since: Date, excludeActionId: string | null): Promise<boolean> {
+  let q = trx.executor.selectFrom('fleet_admin_actions').select('action_id')
+    .where('type', '=', 'billing.add_month').where('status', 'in', ['executing', 'succeeded'])
+    .where('target_id', '=', clerkUserId).where('created_at', '>=', since);
+  if (excludeActionId) q = q.where('action_id', '!=', excludeActionId);
+  return Boolean(await q.executeTakeFirst());
+}
+
+/** A live subscription the comp would override, or a free owner: either makes a comp wrong. */
+async function compBlocked(trx: PlatformDB, clerkUserId: string): Promise<boolean> {
+  const entitlement = await trx.executor.selectFrom('billing_entitlements').select('source')
+    .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+  if (!entitlement || entitlement.source === 'free') return true;
+  const live = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+    .where('clerk_user_id', '=', clerkUserId).where('status', 'in', ['active', 'trialing', 'past_due']).executeTakeFirst();
+  return Boolean(live);
 }
 
 const need = <T>(dep: T | undefined): T => {
@@ -245,13 +283,14 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
         if (!subscription || subscription.price_unit_amount_minor === null || !subscription.price_currency) {
           throw new FleetAdminError('conflict');
         }
-        const recent = await deps.db.executor.selectFrom('fleet_admin_actions').select('action_id')
-          .where('type', '=', 'billing.add_month').where('status', 'in', ['executing', 'succeeded'])
-          .where('target_id', '=', a.clerkUserId)
-          .where('created_at', '>=', new Date(now.getTime() - STRIPE_CREDIT_COOLDOWN_DAYS * DAY_MS))
-          .executeTakeFirst();
-        if (recent) throw new FleetAdminError('limit');
-        const amount = subscription.price_unit_amount_minor * (subscription.price_quantity ?? 1);
+        if (await recentCredit(deps.db, a.clerkUserId, new Date(now.getTime() - STRIPE_CREDIT_COOLDOWN_DAYS * DAY_MS), null)) {
+          throw new FleetAdminError('limit');
+        }
+        // One month of the plan, also for annual or multi-month prices.
+        const months = monthsPerPeriod(subscription.billing_interval, subscription.price_interval_count);
+        if (months === null) throw new FleetAdminError('conflict');
+        const amount = Math.round((subscription.price_unit_amount_minor * (subscription.price_quantity ?? 1)) / months);
+        if (amount <= 0) throw new FleetAdminError('conflict');
         return userPlan(a.clerkUserId, `Add a month: credit ${money(amount, subscription.price_currency)}`, [
           `Subscription ${subscription.plan_slug} (${subscription.status})`,
           'Stripe applies the credit to the next invoice; the subscription itself does not change.',
@@ -262,6 +301,14 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       return userPlan(a.clerkUserId, `Add a month: ${COMP_OVERRIDE_DAYS}-day ${entitlement.plan_slug} comp`, [
         `Grants plan ${entitlement.plan_slug} for ${COMP_OVERRIDE_DAYS} days from today or from the current comp's end`,
       ]);
+    },
+    async guardClaim(a, trx, record, deps) {
+      // Two credits prepared together must not both be sent: the cooldown is
+      // re-checked under a per-owner lock as the action is claimed.
+      await lockClaimScope(trx, `fleet-add-month:${a.clerkUserId}`);
+      if (a.mode === 'comp_override') return (await compBlocked(trx, a.clerkUserId)) ? 'conflict' : null;
+      const since = new Date(deps.now().getTime() - STRIPE_CREDIT_COOLDOWN_DAYS * DAY_MS);
+      return (await recentCredit(trx, a.clerkUserId, since, record.actionId)) ? 'limit' : null;
     },
     execute: (a, deps) => {
       if (a.mode === 'stripe_credit') {
@@ -285,7 +332,8 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
           const now = deps.now();
           const entitlement = await trx.executor.selectFrom('billing_entitlements').selectAll()
             .where('clerk_user_id', '=', a.clerkUserId).forUpdate().executeTakeFirst();
-          if (!entitlement || entitlement.source === 'free') throw new FleetAdminError('conflict');
+          // The owner may have subscribed since prepare: a comp would then override the paid plan.
+          if (!entitlement || await compBlocked(trx, a.clerkUserId)) throw new FleetAdminError('conflict');
           const current = await trx.executor.selectFrom('billing_entitlement_overrides').select('expires_at')
             .where('clerk_user_id', '=', a.clerkUserId).where('revoked_at', 'is', null)
             .where('expires_at', '>', now.toISOString()).orderBy('expires_at', 'desc').executeTakeFirst();
@@ -331,7 +379,10 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       kind: 'external',
       run: async () => { await need(deps.clerk).setBanned(a.clerkUserId, true); return { resultCode: 'banned' }; },
     }),
-    async recover(a, _record, deps) {
+    guardClaim: (a, trx, record) => banClaimGuard(a.clerkUserId, trx, record),
+    async recover(a, record, deps) {
+      // A newer ban or unban decision wins; the old one is never replayed over it.
+      if (await newerBanDecision(deps.db, a.clerkUserId, record)) return { resultCode: 'superseded' };
       await need(deps.clerk).setBanned(a.clerkUserId, true);
       return { resultCode: 'banned' };
     },
@@ -345,7 +396,10 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       kind: 'external',
       run: async () => { await need(deps.clerk).setBanned(a.clerkUserId, false); return { resultCode: 'unbanned' }; },
     }),
-    async recover(a, _record, deps) {
+    guardClaim: (a, trx, record) => banClaimGuard(a.clerkUserId, trx, record),
+    async recover(a, record, deps) {
+      // A newer ban or unban decision wins; the old one is never replayed over it.
+      if (await newerBanDecision(deps.db, a.clerkUserId, record)) return { resultCode: 'superseded' };
       await need(deps.clerk).setBanned(a.clerkUserId, false);
       return { resultCode: 'unbanned' };
     },
@@ -445,6 +499,8 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       kind: 'db',
       run: async (trx, record) => {
         const now = deps.now();
+        // Concurrent approvals for one app serialize here, so the one-live-build index never sees two.
+        await lockClaimScope(trx, `fleet-app-build:${a.ownerClerkUserId}:${a.appId}`);
         await trx.executor.updateTable('fleet_admin_app_builds').set({ revoked_at: now, revoked_by: record.actorClerkUserId })
           .where('owner_clerk_user_id', '=', a.ownerClerkUserId).where('app_id', '=', a.appId).where('revoked_at', 'is', null)
           .where('build_id', '!=', a.buildId).execute();
@@ -479,6 +535,27 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
     }),
   },
 };
+
+/**
+ * Ban and unban for one user run one at a time: while an earlier decision is
+ * still executing (its outcome possibly unknown), a new one is refused, so
+ * recovery can never replay an old decision over a newer one.
+ */
+async function banClaimGuard(clerkUserId: string, trx: PlatformDB, record: FleetActionRecord): Promise<FleetAdminError['code'] | null> {
+  await lockClaimScope(trx, `fleet-ban:${clerkUserId}`);
+  const open = await trx.executor.selectFrom('fleet_admin_actions').select('action_id')
+    .where('type', 'in', ['user.ban', 'user.unban']).where('target_id', '=', clerkUserId)
+    .where('status', '=', 'executing').where('action_id', '!=', record.actionId).executeTakeFirst();
+  return open ? 'conflict' : null;
+}
+
+async function newerBanDecision(db: PlatformDB, clerkUserId: string, record: FleetActionRecord): Promise<boolean> {
+  const newer = await db.executor.selectFrom('fleet_admin_actions').select('action_id')
+    .where('type', 'in', ['user.ban', 'user.unban']).where('target_id', '=', clerkUserId)
+    .where('status', 'in', ['executing', 'succeeded']).where('action_id', '!=', record.actionId)
+    .where('created_at', '>', record.createdAt).executeTakeFirst();
+  return Boolean(newer);
+}
 
 const OWNER_CHANGE_LOCK = 623_003;
 async function lockOwners(trx: PlatformDB): Promise<void> {

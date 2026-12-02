@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { sql } from 'kysely';
 import { getUserMachine } from '../database/user-machines.js';
 import type { PlatformDB } from '../db.js';
 import type { CustomerVpsService } from '../customer-vps-types.js';
@@ -41,6 +42,22 @@ export function createFleetLifecycle(deps: {
     return row;
   }
 
+  /**
+   * The sleeper's rule, read now rather than at prepare: only the primary slot
+   * of an owner on the free plan with no active override may sleep.
+   */
+  async function sleepsOnFreePlan(machineId: string): Promise<boolean> {
+    const at = now().toISOString();
+    const rows = await sql<{ free: boolean }>`
+      SELECT (m.runtime_slot = 'primary'
+        AND EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = m.clerk_user_id AND e.source = 'free')
+        AND NOT EXISTS (SELECT 1 FROM billing_entitlement_overrides o WHERE o.clerk_user_id = m.clerk_user_id
+          AND o.revoked_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > ${at}))) AS free
+      FROM user_machines m WHERE m.machine_id = ${machineId} AND m.deleted_at IS NULL
+    `.execute(deps.db.executor);
+    return rows.rows[0]?.free === true;
+  }
+
   return {
     async wake(machineId) {
       const m = await machine(machineId);
@@ -56,6 +73,8 @@ export function createFleetLifecycle(deps: {
     async sleep(machineId) {
       const m = await machine(machineId);
       if (m.substrate !== 'metal' || m.status !== 'running') throw new FleetAdminError('conflict');
+      // Paid runtimes never sleep, and the plan may have changed since prepare.
+      if (!(await sleepsOnFreePlan(machineId))) throw new FleetAdminError('conflict');
       const substrate = await metal();
       const ref = { machineId: m.machineId, handle: m.handle, runtimeSlot: m.runtimeSlot, generation: m.generation };
       const signal = AbortSignal.timeout(FLEET_LIFECYCLE_TIMEOUT_MS);
@@ -64,6 +83,12 @@ export function createFleetLifecycle(deps: {
       const deadline = Date.now() + FLEET_SLEEP_CONFIRM_MS;
       while (Date.now() < deadline) {
         if (await substrate.isSuspended(ref, signal)) {
+          // The owner became paid while hostd was suspending: resume at once,
+          // as the sleeper does, instead of recording a paid runtime asleep.
+          if (!(await sleepsOnFreePlan(machineId))) {
+            await substrate.ensureRunning(ref, AbortSignal.timeout(FLEET_LIFECYCLE_TIMEOUT_MS));
+            throw new FleetAdminError('conflict');
+          }
           // Same compare-and-set as the sleeper: only the generation we suspended, only from running.
           await deps.db.executor.updateTable('user_machines')
             .set({ status: 'suspended', awake_since: null, wake_failures: 0 })

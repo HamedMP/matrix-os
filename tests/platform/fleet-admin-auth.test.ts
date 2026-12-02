@@ -133,8 +133,10 @@ describe('fleet admin authorization', () => {
   });
 
   it('refuses the approval-page context on ordinary routes', async () => {
-    expect(await session(authOptions(), { 'x-matrix-app-context': 'platform_page' }))
-      .toMatchObject({ status: 403, body: { error: 'forbidden' } });
+    // Only the session, build list and build-approval actions accept it (layer 4).
+    const res = await app(authOptions()).request('/api/admin/fleet/hosts', { headers: { 'x-matrix-app-context': 'platform_page' } });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden' });
   });
 
   it('rejects unexpected query parameters', async () => {

@@ -9,6 +9,7 @@ import { createFleetAppContextVerifier, type FleetSharedLaunchResolver } from '.
 import { createFleetAdminAuth, createFleetViewerResolver, type FleetFlagReader } from './auth.js';
 import { createFleetAdminOperatorRoutes } from './operator-routes.js';
 import { createFleetAdminRoutes } from './routes.js';
+import { FleetAdminError } from './errors.js';
 import { getActiveFleetGrant } from './store.js';
 import { startFleetRetentionWorker, sweepFleetRetention, type FleetMetricsWorker } from './metrics-sampler.js';
 import { runAsSingleton } from '../substrates/metal-singleton.js';
@@ -91,11 +92,10 @@ export function registerFleetAdminRoutes(app: FleetAdminHost, options: {
     ...(options.env.CLERK_SECRET_KEY ? { clerk: createFleetClerkActions({ secretKey: options.env.CLERK_SECRET_KEY }) } : {}),
     isStaffCandidate: async (clerkUserId) => {
       if (!internalOrganizationId || !organizations) return false;
-      const [member, membership] = await Promise.all([
-        organizations.projection.isCurrentMember({ organizationId: internalOrganizationId, actorId: clerkUserId }),
-        organizations.repository.getMembership({ organizationId: internalOrganizationId, actorId: clerkUserId }),
-      ]);
-      return member && membership?.state === 'active' && (CLERK_DEFAULT_ROLES as readonly string[]).includes(membership.role);
+      // Read the role only after the refresh settles, as staff authorization does.
+      if (!(await organizations.projection.isCurrentMember({ organizationId: internalOrganizationId, actorId: clerkUserId }))) return false;
+      const membership = await organizations.repository.getMembership({ organizationId: internalOrganizationId, actorId: clerkUserId });
+      return membership?.state === 'active' && (CLERK_DEFAULT_ROLES as readonly string[]).includes(membership.role);
     },
     refundMaxMinor: positiveIntEnv(options.env.FLEET_REFUND_MAX_MINOR, DEFAULT_REFUND_MAX_MINOR),
     refundDailyMaxMinor: positiveIntEnv(options.env.FLEET_REFUND_DAILY_MAX_MINOR, DEFAULT_REFUND_DAILY_MAX_MINOR),
@@ -253,21 +253,21 @@ export function createStripeActions(stripe: Pick<Stripe, 'charges' | 'refunds' |
       }
     },
     async createRefund(input) {
-      const refund = await stripe.refunds.create({
+      const refund = await stripeDefinite(() => stripe.refunds.create({
         charge: input.chargeId,
         amount: input.amountMinor,
         reason: input.reason as Stripe.RefundCreateParams.Reason,
         metadata: { matrix_admin_action_id: input.actionId },
-      }, { idempotencyKey: input.idempotencyKey });
+      }, { idempotencyKey: input.idempotencyKey }));
       return { id: refund.id };
     },
     async createCredit(input) {
-      const txn = await stripe.customers.createBalanceTransaction(input.customerId, {
+      const txn = await stripeDefinite(() => stripe.customers.createBalanceTransaction(input.customerId, {
         amount: -input.amountMinor,
         currency: input.currency,
         description: 'Matrix: one month added by support',
         metadata: { matrix_admin_action_id: input.actionId },
-      }, { idempotencyKey: input.idempotencyKey });
+      }, { idempotencyKey: input.idempotencyKey }));
       return { id: txn.id };
     },
     async findRefund(chargeId, actionId) {
@@ -311,4 +311,22 @@ export function createStripeChargeReader(stripe: Pick<Stripe, 'charges'>): Fleet
       }));
     },
   };
+}
+
+/**
+ * Stripe refused the request outright (for example the charge is already
+ * fully refunded): the action is a final failure, not an unknown outcome.
+ * Network errors, timeouts, 409 idempotency conflicts, 429 and 5xx stay
+ * unknown so the reconciler reads the outcome back.
+ */
+export async function stripeDefinite<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err: unknown) {
+    const status = (err as { statusCode?: unknown })?.statusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500 && status !== 409 && status !== 429) {
+      throw new FleetAdminError('conflict', { cause: err });
+    }
+    throw err;
+  }
 }
