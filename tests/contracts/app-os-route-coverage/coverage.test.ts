@@ -1,8 +1,28 @@
+/**
+ * Known limits. The scanner cannot see:
+ *
+ * Clients
+ * - Paths changed by string methods, or whose parts arrive from another file, an object or component props: list them in `recorded.ts`.
+ * - The HTTP method of a request. Every method the gateway serves on the path needs an entry.
+ * - Code outside the four client trees and the contracts' client modules, such as default apps and the Browser Lab viewer page.
+ * - A single asset or app under `/files`, `/icons`, `/system-icons`, `/modules` or `/apps`: each tree is one route, except Browser Lab's endpoints.
+ * - A socket whose address reaches its constructor through another file or an object, and has no name, scheme or protocol
+ *   change that says WebSocket. Only `/ws` paths and `websockify` are sockets by path alone.
+ * - Plain requests to a path that is also opened as a socket: it keeps `WS` and its other named methods, not GET or ANY.
+ *
+ * Gateway
+ * - Conditions around a registration or mount: code that may not run counts as mounted.
+ * - Methods that take a router are matched to calls by name, when their type names `Hono`.
+ * - Named functions only passed as values, never called by name: their routes count as not mounted.
+ * - Routers behind `instanceof`, optional wiring or dynamic imports: reported as undetermined, and classified as ANY.
+ * - Hono's `basePath()` and `mount()`, optional parameters, wildcards before the last segment, and parameter patterns: `:path{.+}` counts as one segment.
+ * - Registration order, and middleware that answers instead of the handler.
+ */
 import { beforeAll, describe, expect, it } from "vitest";
 import { APP_OS_OPERATIONS } from "@matrix-os/contracts/app-os";
 import { ROUTE_CLASSIFICATION } from "./classification.js";
-import { collectClientRouteFiles, collectClientRoutes, findCoverageProblems } from "./collect.js";
-import { REPOSITORY, fixture } from "./fixture.js";
+import { collectClientRouteFiles, collectClientRoutes, collectClients, findCoverageProblems } from "./collect.js";
+import { REPOSITORY, SERVER, fixture, serverSource } from "./fixture.js";
 import { collectGatewayRegistrations, isRegistered, type Registrations } from "./gateway-routes.js";
 import { clientOperations } from "./operations.js";
 import { applyRecords, findImprecisePathProblems, findRecordProblems } from "./recorded.js";
@@ -232,12 +252,12 @@ describe("gateway boundary", () => {
   it("finds paths the gateway registers, directly, by constant and under a mount", async () => {
     const root = await fixture({
       "packages/contracts/src/paths.ts": `export const FILES_PATH = "/api/app-files";`,
-      "packages/gateway/src/a.ts": `
+      [SERVER]: serverSource(`
         import { FILES_PATH } from "@matrix-os/contracts/paths";
         import { routes } from "./b.js"; import { createMessages } from "./messages.js";
         app.get("/api/chats/:chatId", handler); app.post(FILES_PATH, limit, handler);
         app.route("/api/pairing", routes); app.route("/api/messages", await createMessages({ db })); app.all("/api/proxy/*", handler);
-        app.use("/api/guarded", guard); app.get("/:id", handler); cache.get("/api/cached");`,
+        app.use("/api/guarded", guard); app.get("/:id", handler); cache.get("/api/cached");`),
       "packages/gateway/src/b.ts": `export const routes = new Hono(); routes.post("/pair", handler);`,
       "packages/gateway/src/messages.ts": `export function createMessages() { return new Hono().get("/accounts/setup", handler); }`,
       "packages/gateway/src/a.test.ts": `app.get("/api/only-in-test", handler);`,
@@ -249,9 +269,9 @@ describe("gateway boundary", () => {
   });
 
   it("reads on() with one path or a list, and not event listeners", async () => {
-    const root = await fixture({ "packages/gateway/src/a.ts": `
+    const root = await fixture({ [SERVER]: serverSource(`
       app.on("HEAD", "/api/head", handler); app.on(["GET", "POST"], ["/api/shares", "/api/shares/:id"], limit, handler);
-      socket.on("data", "/api/no", handler);` });
+      socket.on("data", "/api/no", handler);`) });
     const registrations = await collectGatewayRegistrations(root);
     expect(["/api/head", "/api/shares", "/api/shares/:p", "/api/no"].filter((route) => isRegistered(route, registrations)))
       .toEqual(["/api/head", "/api/shares", "/api/shares/:p"]);
@@ -259,10 +279,10 @@ describe("gateway boundary", () => {
 
   it("gives each router only its own mount, through properties, options and register functions", async () => {
     const root = await fixture({
-      "packages/gateway/src/server.ts": `
+      [SERVER]: serverSource(`
         import { createSpeech } from "./speech.js"; import { createShell } from "./shell.js"; import { mountShell } from "./mount.js";
-        const app = new Hono(); const speech = createSpeech({ env });
-        app.route("/api/speech", speech.routes); mountShell({ app, shellRoutes: createShell() });`,
+        const speech = createSpeech({ env });
+        app.route("/api/speech", speech.routes); mountShell({ app, shellRoutes: createShell() });`),
       "packages/gateway/src/speech.ts": `
         export function createSpeech() { const routes = new Hono(); routes.get("/capabilities", handler); return { close, routes }; }`,
       "packages/gateway/src/shell.ts": `
@@ -280,7 +300,7 @@ describe("gateway boundary", () => {
 
   it("reports a mount it cannot resolve instead of guessing its routes", async () => {
     const root = await fixture({
-      "packages/gateway/src/a.ts": `app.route("/api/plugin", load(name).routes);`,
+      [SERVER]: serverSource(`app.route("/api/plugin", load(name).routes);`),
       "packages/gateway/src/b.ts": `const other = new Hono(); other.get("/status", handler);`,
     });
     const registrations = await collectGatewayRegistrations(root);
@@ -332,11 +352,12 @@ describe("App OS route coverage", () => {
   let collected: Map<string, string[]>;
   let registrations: Registrations;
   let operations: Map<string, string[]>;
+  let sockets: Set<string>;
   beforeAll(async () => {
-    scanned = await collectClientRouteFiles(REPOSITORY);
+    ({ files: scanned, sockets } = await collectClients(REPOSITORY));
     collected = applyRecords(scanned);
     registrations = await collectGatewayRegistrations(REPOSITORY);
-    operations = clientOperations(onlyGatewayRoutes(collected), registrations);
+    operations = clientOperations(onlyGatewayRoutes(collected), registrations, sockets);
   }, 120_000);
 
   it("collects the real routes earlier versions missed", () => {
@@ -356,6 +377,9 @@ describe("App OS route coverage", () => {
     const real = ["/api/speech/capabilities", "/api/chats/:p/shares/:p", "/api/terminal/workspaces", "/api/settings/theme"];
     const invented = ["/api/terminal/capabilities", "/api/speech/workspaces", "/api/settings/capabilities"];
     expect([...real, ...invented].filter((route) => isRegistered(route, registrations))).toEqual(real);
+    // No code calls the function that registers these, and the integrations' own /apps/:appId is not at the root.
+    expect(isRegistered("/api/terminal/pty-sessions", registrations)).toBe(false);
+    expect(operations.has("GET /apps/:p")).toBe(false);
     // Office documents pass through an `instanceof` check and the company brain through optional wiring.
     expect([...registrations.unresolvedMounts].sort()).toEqual(["/api/company-brain", "/api/office"]);
   });
@@ -370,18 +394,20 @@ describe("App OS route coverage", () => {
     // Known registrations: a reader that finds nothing must not pass quietly.
     const known = ["/api/chats", "/api/integrations/connect", "/api/system/private-network/machines", "/api/bridge/files", "/health"];
     expect(known.filter((route) => isRegistered(route, registrations))).toEqual(known);
-    expect(findNonGatewayProblems(collected, registrations, NON_GATEWAY_PATHS)).toEqual([]);
+    expect(findNonGatewayProblems(collected, registrations, NON_GATEWAY_PATHS, sockets)).toEqual([]);
   });
 
   it("finds a gateway handler for every other route, and an upgrade for every socket", () => {
     const routes = onlyGatewayRoutes(collected);
-    expect(findUnservedRoutes(routes, registrations)).toEqual([]);
+    expect(findUnservedRoutes(routes, registrations, sockets)).toEqual([]);
+    // Found by how clients open them. A reader that finds nothing must not pass quietly.
+    expect([...sockets]).toEqual(expect.arrayContaining(["/ws", "/ws/coding-agents/thread/:p", "/ws/terminal/herdr", "/ws/terminal/tab", "/ws/vocal"]));
     // The terminal's socket stops being an upgrade while clients still open it.
     const path = "/ws/terminal/tab";
     expect(routes.has(path)).toBe(true);
     const plain: Registrations = { ...registrations, paths: new Map([...registrations.paths, [path, new Set(["GET"])]]) };
-    expect(findUnservedRoutes(routes, plain)).toEqual([expect.stringContaining(`No gateway WebSocket upgrade serves ${path} in `)]);
-    expect(findCoverageProblems(clientOperations(routes, plain), ROUTE_CLASSIFICATION)).toContain(`Stale classification WS ${path}`);
+    expect(findUnservedRoutes(routes, plain, sockets)).toEqual([expect.stringContaining(`No gateway WebSocket upgrade serves ${path} in `)]);
+    expect(findCoverageProblems(clientOperations(routes, plain, sockets), ROUTE_CLASSIFICATION)).toContain(`Stale classification WS ${path}`);
   });
 
   it("separates the methods of one path", () => {

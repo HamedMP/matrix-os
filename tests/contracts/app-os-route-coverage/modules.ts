@@ -55,7 +55,14 @@ export async function loadModules(root: string, sources: readonly ts.SourceFile[
     const inside = specifier.startsWith("#") ? Object.values(PACKAGES).find((directory) => importer.startsWith(`${directory}/`)) : undefined;
     return mappedPath(inside ? `${inside}/${specifier}` : specifier, entries);
   };
+  // Bounded by the imports of one run, like `found` below.
+  const modules = new Map<string, ts.SourceFile | undefined>();
   const moduleOf = (specifier: string, importer: string): ts.SourceFile | undefined => {
+    const key = `${importer}#${specifier}`;
+    if (!modules.has(key)) modules.set(key, findModule(specifier, importer));
+    return modules.get(key);
+  };
+  const findModule = (specifier: string, importer: string): ts.SourceFile | undefined => {
     const path = pathOf(specifier, importer);
     if (path === undefined) return undefined;
     const base = path.replace(/\.jsx?$/, "");
