@@ -3,12 +3,13 @@ import { notForApps, planned, type ClassificationGroup } from "./types.js";
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
   // The App OS API itself
   notForApps("The host's own channel to the App OS API; apps use MatrixOS.os", [
-    "/api/app-os/call",
-    "/ws/app-os",
+    "POST /api/app-os/call",
+    "WS /ws/app-os",
   ]),
   notForApps("Grants and revokes app permissions", [
-    "/api/app-grants",
-    "/api/app-grants/:p/:p",
+    "GET POST /api/app-grants",
+    // The gateway takes the rest of the path as one parameter, so its method is not seen here.
+    "ANY /api/app-grants/:p/:p",
   ]),
   // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
