@@ -1,0 +1,50 @@
+# Matrix software factory template (spec 2730). Copy to ~/agents/factories/<id>.yaml,
+# or describe your factory in Matrix Chat and the factory designer writes it for you.
+# Every saved change becomes a numbered version; runs keep the version they started with.
+schema: matrix.factory/v1
+id: matrix-os                      # ^[a-z0-9][a-z0-9-]{0,31}$, must match the file name
+name: Matrix OS
+workflow: repo_pr
+repo: HamedMP/matrix-os
+baseRef: main
+project: matrix-os                 # the Matrix project whose board feeds this factory
+triggers:
+  - kind: board                    # cards assigned to factory:<id> or one of its employees
+  - kind: linear                   # Linear delegation or @mention (needs the Linear agent)
+  # - kind: slack
+  #   channel: C0123456789         # bot mention in this factory channel
+listen:
+  reconcileSeconds: 30
+# thread:
+#   slackChannel: C0123456789      # where runs from other sources get a thread
+pr:
+  title: "{type}({scope}): {summary}"          # agent fills type/scope/summary; validated as Conventional Commits
+  body: |
+    ## Summary
+    {summary}
+
+    Linear: {linear_url}
+    Run: {run_url}
+  limits: { maxFiles: 50, maxAdditions: 3000 }  # over the limit: the run asks a person before opening the PR
+stages:
+  - id: implement
+    role: engineer
+    next: review
+  - id: review
+    role: reviewer
+    fixRole: engineer              # findings go to an implement stage run on this role
+    gate: findings_only
+    maxRounds: 3
+    next: checks
+  - id: checks
+    command: "pnpm exec vitest run --changed origin/main"   # runs on the Engineer's computer, exactly as written
+    requireCi: true
+    onFailure: { goto: implement, maxTimes: 2 }
+    next: ship
+  - id: ship
+    approval: merge                # waits for a human merge; comments and messages loop back to implement
+budgets:
+  maxRunMinutes: 360
+  maxCostUsd: 60                   # compared against the run's cost in its basis
+concurrency:
+  maxActiveRuns: 3
