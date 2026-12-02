@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { AGENT_BOARD_TOKEN_FILE_ENV } from "@matrix-os/contracts/project-tasks";
+import { AGENT_BOARD_TOKEN_FILE_ENV, TaskSessionRefSchema } from "@matrix-os/contracts/project-tasks";
 import {
   CanonicalChatActionDigestSchema,
   CanonicalChatRunSchema,
@@ -97,6 +97,8 @@ export interface ClaudeNativeRecoveryLaunchInput {
   state: unknown;
   sessionId: string;
   executionRoot?: string;
+  /** The chat's resolved project, as a live run receives it; its board grant is part of the launch settings. */
+  projectSlug?: string;
   expectedSourceFingerprint: string;
   signal: AbortSignal;
 }
@@ -165,7 +167,10 @@ export async function prepareClaudeNativeRecovery(options: {
   const launch = buildClaudeChatLaunch({ input, homePath: options.homePath,
     // A nonempty value selects Claude's print transport. Its positional arguments are removed below.
     prompt: "Native scheduled Chat recovery", permissionMode: claudeChatPermissionMode(input.permissionMode, input.interactionMode),
-    matrixCustomMcp: options.matrixCustomMcp, matrixCustomMcpScope: "chat_call" });
+    matrixCustomMcp: options.matrixCustomMcp, matrixCustomMcpScope: "chat_call",
+    // A live project run allows its board tools in --settings; the recovered launch must list the same tools.
+    matrixProjectBoard: options.matrixCustomMcp && Boolean(recovery.projectSlug)
+      && TaskSessionRefSchema.safeParse(input.chatId).success });
   // Recovery has already established a private personal Chat in default interaction mode.
   // Older brokers offered Browser to every supervised Chat. Scoped brokers expose their current policy.
   const browser = options.sharedBrowser;
