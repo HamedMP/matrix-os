@@ -119,6 +119,8 @@ export function createClaudeChatProviderAdapter(options: {
   resolveCredentialLaunch?: ResolveClaudeCredentialLaunch;
   sharedBrowser?: SharedBrowserBroker;
   sharedBrowserGatewayPort?: number;
+  /** This gateway's listening port. A run's `matrix tasks` calls it; credential envs do not carry GATEWAY_URL. */
+  gatewayPort?: number;
   matrixMcpCapabilityIssuer?: MatrixMcpCapabilityIssuer;
   previewDriveClient?: Pick<PreviewDrivePlatformClient, "grantAction">;
   customMcpApprovalClient?: CustomMcpApprovalClient;
@@ -134,6 +136,8 @@ export function createClaudeChatProviderAdapter(options: {
   }
 
   const boardTokenFiles = createChatBoardTokenFiles({ homePath: options.homePath });
+  const boardGatewayUrl = options.gatewayPort !== undefined && Number.isSafeInteger(options.gatewayPort)
+    && options.gatewayPort > 0 && options.gatewayPort < 65_536 ? `http://127.0.0.1:${options.gatewayPort}` : undefined;
   const activeRuns = new Map<string, {
     ownerId: string;
     ownerType: CanonicalProviderRunInput["owner"]["type"];
@@ -249,6 +253,8 @@ export function createClaudeChatProviderAdapter(options: {
       runEnv.MATRIX_AGENT_INTEGRATIONS_TOKEN = capability.token;
       if (boardTokenFile) {
         runEnv[AGENT_BOARD_TOKEN_FILE_ENV] = boardTokenFile;
+        // `matrix tasks` sends the run token here; without it the CLI assumes port 4000.
+        if (boardGatewayUrl) runEnv.GATEWAY_URL = boardGatewayUrl;
         // Without the file the CLI refuses the board rather than send a revoked token.
         if (boardGrant) await boardTokenFiles.write(input.chatId, capability.token);
       }
@@ -1007,6 +1013,7 @@ export function createClaudeChatProviderAdapter(options: {
       resolveSessionSource: options.resolveSessionSource ?? resolveClaudeSessionSource,
       spawnFn: options.spawnFn, matrixCustomMcp: options.matrixMcpCapabilityIssuer !== undefined,
       sharedBrowser: options.sharedBrowser, boardTokenFilePath: boardTokenFiles.path,
+      ...(boardGatewayUrl ? { boardGatewayUrl } : {}),
     }, input),
     parseState: (value) => ClaudeChatStateSchema.parse(value),
     serializeState: (value) => ClaudeChatStateSchema.parse(value),
