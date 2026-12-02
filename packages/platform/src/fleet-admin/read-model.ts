@@ -190,6 +190,15 @@ export function decodeCursor(value: string): Cursor {
   throw new FleetAdminError('invalid_request');
 }
 
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/** An exact `toISOString()` value that round-trips, so SQL can cast it safely. */
+export function isIsoInstant(value: string): boolean {
+  if (!ISO_INSTANT.test(value)) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+}
+
 type VmRow = Record<string, unknown>;
 
 function vmSelect(nowIso: string) {
@@ -317,6 +326,9 @@ export async function listActions(db: PlatformDB, query: {
 }) {
   const limit = query.limit ?? FLEET_LIST_DEFAULT_LIMIT;
   const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+  // The action cursor's position is a timestamp cast in SQL: anything that is
+  // not an exact ISO instant is a bad request, never a database error.
+  if (cursor && !isIsoInstant(cursor.p)) throw new FleetAdminError('invalid_request');
   let q = db.executor.selectFrom('fleet_admin_actions').selectAll();
   if (query.actor) q = q.where('actor_clerk_user_id', '=', query.actor);
   if (query.machineId) q = q.where('target_id', '=', query.machineId);
