@@ -14,7 +14,7 @@ import { BOARD_COLUMN_DROP_PREFIX, boardCollisionDetection, orderAfterDrop } fro
 import { BoardScrollRow } from "./BoardScrollRow.js";
 import { focusOnMount, focusRing, tone } from "./board-style.js";
 import { TaskCard } from "./TaskCard.js";
-import { TASK_STATUS_LABEL, type BoardMember, type ProjectTask, type TaskStatus } from "./types.js";
+import { TASK_LIMITS, TASK_STATUS_LABEL, type BoardMember, type ProjectTask, type TaskStatus } from "./types.js";
 
 type ColumnIds = Record<TaskStatus, string[]>;
 
@@ -197,7 +197,7 @@ function QuickCreate({ label, onSubmit, onCancel }: { label: string; onSubmit(ti
     }
   };
   return <div className="rounded-[12px] border p-2" style={{ ...tone.border, background: "var(--bg-surface, var(--card))" }}>
-    <textarea aria-label={`New task in ${label}`} placeholder="Task title" rows={2} maxLength={300} value={title} disabled={busy}
+    <textarea aria-label={`New task in ${label}`} placeholder="Task title" rows={2} maxLength={TASK_LIMITS.chatTitle} value={title} disabled={busy}
       ref={focusOnMount}
       onChange={(event) => setTitle(event.currentTarget.value)}
       onKeyDown={(event) => {
