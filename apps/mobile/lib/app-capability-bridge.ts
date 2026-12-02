@@ -126,7 +126,7 @@ export function createMobileAppCapabilityBroker(options: {
       endDocument();
       reported = false;
       const currentDocument = documentId = frame.documentId;
-      appOsPage = createAppOsPage(options.appOs?.() ?? null, (batch) => {
+      appOsPage = createAppOsPage(() => options.appOs?.() ?? null, (batch) => {
         options.reply(`window.__matrixAppStream&&window.__matrixAppStream(${scriptJson({ ...batch, launchId: options.launchId, documentId: currentDocument })});true;`);
       });
       return;
@@ -184,11 +184,12 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
       var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:kind==="os.call"?${maxAppOsMessageBytes({ type: "matrix:app-request", kind: "os.call" })}:${MAX_APP_CAPABILITY_BYTES};
       if(count>=32||utf8Bytes(text)>maximum||(kind==="db"&&utf8Bytes(JSON.stringify(Object.assign({},input,{app:app})))>${MAX_APP_DATABASE_REQUEST_BYTES})){reject(new Error("App request unavailable"));return;}
       var timer=setTimeout(function(){delete pending[id];count--;reject(new Error("App request unavailable"));},kind.indexOf("os.")===0?${APP_OS_PAGE_TIMEOUT_MS}:35000);
-      pending[id]={resolve:resolve,reject:reject,timer:timer};count++;
+      pending[id]={resolve:resolve,reject:reject,timer:timer,os:kind.indexOf("os.")===0};count++;
       window.ReactNativeWebView.postMessage(text);
     });}
     function takePending(id){var item=pending[id];if(!item)return null;clearTimeout(item.timer);delete pending[id];count--;return item;}
     function resolveReply(id,body){var item=takePending(id);if(item)item.resolve(body);}
+    function rejectOsRequests(){Object.keys(pending).forEach(function(id){if(pending[id].os)takePending(id).reject(new Error("App request unavailable"));});}
     window.__matrixAppReply=function(reply){if(!reply||reply.launchId!==launch||reply.documentId!==documentId)return;if(reply.ok)resolveReply(reply.id,reply.body);else{var item=takePending(reply.id);if(item)item.reject(new Error("App request unavailable"));}};
     ${APP_OS_PAGE_SOURCE}
     window.addEventListener("pagehide",function(){Object.keys(pending).forEach(function(id){var item=pending[id];clearTimeout(item.timer);item.reject(new Error("App request unavailable"));});pending={};count=0;subscriptions=[];});
