@@ -81,7 +81,7 @@ export function shellAppOsTransport(app: string, gatewayUrl = getGatewayUrl(), g
 export function createShellAppOsBridge(onReplaced: () => void) {
   return createAppOsFrameBridge({
     onReplaced,
-    readBinding: (app) => readAppOsBinding({ app, post: shellAppOsTransport(app).post }),
+    readBinding: (slug) => readAppOsBinding({ app: slug, post: shellAppOsTransport(slug).post }),
     forgetViewer: (id) => approvals.forgetViewer(id),
     createHost: ({ app, viewerId, documentId, binding }) => createAppOsHost({
       app, viewerId, documentId, binding, approvals, ...shellAppOsTransport(app),

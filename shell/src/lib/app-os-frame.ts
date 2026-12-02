@@ -11,6 +11,8 @@ const OPAQUE_ORIGIN = "null";
 
 /** Loads of one viewer whose documents may still send something: the shown one always, and the latest others. */
 const MAX_LOADS = 4;
+/** Ended documents whose late messages are recognized. */
+const MAX_ENDED = 16;
 
 const DocumentIdSchema = z.string().min(1).max(64);
 /** An app's own operation. The client checks this too, but a page can skip the client. */
@@ -27,7 +29,10 @@ const StreamMessageSchema = z.discriminatedUnion("type", [
 
 /** One HTML the viewer injected, with the installation that was there before it was fetched. */
 interface AppLoad {
-  app: string;
+  /** The runtime slug that picked the HTML. The gateway resolves approvals from the same one. */
+  slug: string;
+  /** Which `beginLoad` this is. Their checks can end in any order. */
+  generation: number;
   binding: AppOsBinding;
   documentId: string | null;
   checking: boolean;
@@ -43,7 +48,7 @@ interface AppDocument { app: string; id: string; host: AppOsHost; pending: numbe
  */
 export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, forgetViewer }: {
   createHost(options: Pick<AppOsHostOptions, "app" | "viewerId" | "documentId" | "binding">): AppOsHost;
-  readBinding(app: string): Promise<AppOsBinding>;
+  readBinding(slug: string): Promise<AppOsBinding>;
   /** The page reloaded itself and another installation is there now, so the viewer has to load the app again. */
   onReplaced(): void;
   forgetViewer(id: string): void;
@@ -51,29 +56,35 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   const viewerId = randomUUID();
   /** By the key injected into the document. A page the frame navigates to cannot know it, nor can the previous app. */
   const loads = new Map<string, AppLoad>();
-  let ahead: { app: string; binding: Promise<AppOsBinding> } | null = null;
+  let ahead: { slug: string; binding: Promise<AppOsBinding> } | null = null;
   let current: AppDocument | null = null;
   /** The key in the document the viewer shows. */
   let shown: string | null = null;
   let closes = 0;
+  let generations = 0;
+  /** Documents that said goodbye or lost their place, oldest first. Nothing they still send starts work. */
+  const ended: string[] = [];
 
   const loadOf = (key: unknown): AppLoad | undefined => typeof key === "string" ? loads.get(key) : undefined;
   /** Starts the read that the next `beginLoad` of the app uses, so it can run beside other work. */
-  async function prepareLoad(app: string): Promise<void> {
-    ahead = { app, binding: readBinding(app) };
+  async function prepareLoad(slug: string): Promise<void> {
+    ahead = { slug, binding: readBinding(slug) };
     await ahead.binding;
   }
   /** Await this before fetching the app's HTML. Resolves with the key to inject into it. */
-  async function beginLoad(app: string): Promise<string> {
-    const prepared = ahead?.app === app ? ahead.binding : null;
+  async function beginLoad(slug: string): Promise<string> {
+    const prepared = ahead?.slug === slug ? ahead.binding : null;
     ahead = null;
     for (const load of loads.values()) load.superseded = true;
     const key = randomUUID();
-    const generation = closes;
-    const binding = await (prepared ?? readBinding(app));
-    if (generation !== closes) return key;
-    loads.set(key, { app, binding, documentId: null, checking: false, superseded: false });
-    for (const old of [...loads.keys()]) if (loads.size > MAX_LOADS && old !== shown) loads.delete(old);
+    const opened = closes;
+    const generation = ++generations;
+    const binding = await (prepared ?? readBinding(slug));
+    if (opened !== closes) return key;
+    loads.set(key, { slug, generation, binding, documentId: null, checking: false, superseded: generation !== generations });
+    for (const [old] of [...loads].sort(([, one], [, other]) => one.generation - other.generation)) {
+      if (loads.size > MAX_LOADS && old !== shown) loads.delete(old);
+    }
     return key;
   }
   /** The viewer now shows the document with this key. It is served until another one takes its place. */
@@ -82,28 +93,34 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   async function checkReload(load: AppLoad): Promise<void> {
     if (load.checking || load.superseded) return;
     load.checking = true;
-    const installation = (await readBinding(load.app))?.installation;
+    const installation = (await readBinding(load.slug))?.installation;
     load.checking = false;
     if (!installation || installation === load.binding?.installation || load.superseded) return;
     load.superseded = true;
     onReplaced();
   }
+  function retire(id: string): void {
+    if (ended.includes(id)) return;
+    ended.push(id);
+    if (ended.length > MAX_ENDED) ended.shift();
+  }
   function dispose(): void {
-    const ended = current;
+    const last = current;
     current = null;
-    if (!ended) return;
-    ended.disposed = true;
-    ended.host.dispose();
+    if (!last) return;
+    retire(last.id);
+    last.disposed = true;
+    last.host.dispose();
   }
   function documentOf(data: Record<string, unknown>, app: string): AppDocument | null {
     const id = DocumentIdSchema.safeParse(data.documentId);
     const load = loadOf(data.documentKey);
-    if (!id.success || data.app !== app || !load) return null;
+    if (!id.success || data.app !== app || !load || ended.includes(id.data)) return null;
     if (current?.id !== id.data || current.app !== app) {
       dispose();
       if (load.documentId !== null) void checkReload(load);
       load.documentId = id.data;
-      current = { app, id: id.data, host: createHost({ app, viewerId, documentId: randomUUID(), binding: load.binding }), pending: 0, disposed: false };
+      current = { app, id: id.data, host: createHost({ app: load.slug, viewerId, documentId: randomUUID(), binding: load.binding }), pending: 0, disposed: false };
     }
     return current;
   }
@@ -111,7 +128,8 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   async function serve(document: AppDocument, payload: unknown, port: MessagePort): Promise<void> {
     const request = RequestSchema.safeParse(payload);
     if (request.success && request.data.kind === "open") return serveStream(document, request.data, port);
-    let reply: unknown = appOsFailure("invalid_request");
+    const invalid = appOsFailure("invalid_request");
+    let reply: unknown = isOpen(payload) ? { type: "error", error: invalid.error } : invalid;
     try {
       if (request.success) {
         reply = request.data.kind === "describe" ? await document.host.describe()
@@ -184,7 +202,12 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
       if (!source || event.source !== source || (event.origin !== OPAQUE_ORIGIN && event.origin !== window.location.origin)) return !ending;
       if (ending) {
         // A late goodbye from the previous document must not end the next one.
-        if (message.app === app && (message.documentId === undefined || message.documentId === current?.id)) dispose();
+        if (message.app !== app) return false;
+        if (message.documentId === undefined || message.documentId === current?.id) dispose();
+        else {
+          const id = DocumentIdSchema.safeParse(message.documentId);
+          if (id.success) retire(id.data);
+        }
         return false;
       }
       const document = documentOf(message, app);
