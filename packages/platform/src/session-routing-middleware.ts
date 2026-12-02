@@ -77,7 +77,7 @@ import {
   getNoContainerPage,
   getVpsBootPage,
 } from './auth-pages.js';
-import { appDomainServiceWorkerResponse, serviceWorkerRetirementResponse } from './app-domain-service-worker.js';
+import { appDomainServiceWorkerResponse, serviceWorkerMaintenanceResponse } from './app-domain-service-worker.js';
 import { isPostHogRelayPath, proxyPostHogRelay } from './posthog-relay.js';
 import {
   CODE_SESSION_EXPIRES_IN_SEC,
@@ -462,8 +462,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       return appDomainServiceWorkerResponse();
     }
     // Before identity routing, so it also reaches signed-out browsers.
-    const retirement = isAppDomain ? serviceWorkerRetirementResponse(c.req.raw, reqPath) : null;
-    if (retirement) return retirement;
+    const maintenance = isAppDomain ? serviceWorkerMaintenanceResponse(c.req.raw, reqPath) : null;
+    if (maintenance) return maintenance;
     if (isAppDomain && isPlatformShellAssetNamespacePath(reqPath)) {
       if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
         applyNoStoreHeaders(c);
@@ -1116,7 +1116,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
         applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
-        isolateAppDocumentBesideLogin(responseHeaders, identity, cookieHeader);
+        const refused = isolateAppDocumentBesideLogin(upstream.status, responseHeaders, identity, cookieHeader);
+        if (refused) return refused;
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(runningMachine.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);
@@ -1354,7 +1355,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
         applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
-        isolateAppDocumentBesideLogin(responseHeaders, identity, cookieHeader);
+        const refused = isolateAppDocumentBesideLogin(upstream.status, responseHeaders, identity, cookieHeader);
+        if (refused) return refused;
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(record.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);

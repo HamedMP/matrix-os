@@ -1,3 +1,4 @@
+import { NEVER_CACHED_HEADERS } from '@matrix-os/contracts';
 import {
   APP_SESSION_COOKIE,
   CLERK_CLIENT_UAT_COOKIE,
@@ -26,14 +27,22 @@ function opensAppBesideLogin(identity: AppDomainIdentity, cookieHeader: string |
  * An app page routed by its launch URL or route cookie alone never gets the real
  * origin in a browser that holds an owner login. The gateway cannot see these
  * cookies. Policies combine, so this only ever adds to the gateway's decision.
+ * Returns a response only when it replaces the upstream's.
  */
 export function isolateAppDocumentBesideLogin(
+  upstreamStatus: number,
   headers: Headers,
   identity: AppDomainIdentity,
   cookieHeader: string | undefined,
-): void {
-  if (!opensAppBesideLogin(identity, cookieHeader)) return;
+): Response | null {
+  if (!opensAppBesideLogin(identity, cookieHeader)) return null;
+  // The validators were withheld, so nobody asked for this 304: as in the gateway,
+  // there is no full response to send.
+  if (upstreamStatus === 304) {
+    return new Response('Bad gateway', { status: 502, headers: { ...NEVER_CACHED_HEADERS, 'X-Content-Type-Options': 'nosniff' } });
+  }
   headers.append('content-security-policy', 'sandbox allow-scripts allow-forms allow-popups allow-downloads');
+  return null;
 }
 
 /** The sandbox must join a full response: on a 304 it would replace the stored policy. */

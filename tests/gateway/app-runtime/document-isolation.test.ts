@@ -17,6 +17,21 @@ import { registerFileRoutes } from "../../../packages/gateway/src/server/file-ro
 import { registerHomeUtilityRoutes } from "../../../packages/gateway/src/server/home-utility-routes.js";
 import { registerIconRoutes } from "../../../packages/gateway/src/icon-routes.js";
 
+/** Records content reads, as opposed to metadata lookups. */
+const { reads, recordReads } = vi.hoisted(() => {
+  const reads: string[] = [];
+  const recordReads = <T extends object>(module: T, names: Array<keyof T>) => ({
+    ...module,
+    ...Object.fromEntries(names.map((name) => [name, (path: unknown, ...rest: unknown[]) => {
+      reads.push(String(path));
+      return (module[name] as (...args: unknown[]) => unknown)(path, ...rest);
+    }])),
+  });
+  return { reads, recordReads };
+});
+vi.mock("node:fs", async (load) => recordReads(await load<typeof import("node:fs")>(), ["createReadStream", "readFileSync"]));
+vi.mock("node:fs/promises", async (load) => recordReads(await load<typeof import("node:fs/promises")>(), ["readFile"]));
+
 const TOKEN = "synthetic-runtime-token-for-isolation";
 const owner = { authorization: `Bearer ${TOKEN}` };
 const JWT_SECRET = "synthetic-jwt-secret-for-isolation-tests";
@@ -318,6 +333,23 @@ describe("owner files", () => {
     expect(icon.status).toBe(304);
     expect(icon.headers.get("cache-control")).toContain("public");
     expect(icon.headers.get("content-security-policy")).toBeNull();
+  });
+
+  it("revalidates its own inert files from their metadata, but never reads past a document type", async () => {
+    const files = { "system/icons/plain.png": "/icons/plain.png", "system/pic.png": "/files/system/pic.png", "system/icons/custom.svg": "/icons/custom.svg",
+      "apps/notes/app.js": "/apps/notes/app.js", "apps/notes/style.css": "/apps/notes/style.css", "apps/notes/font.woff2": "/apps/notes/font.woff2",
+      "apps/notes/icon.svg": "/apps/notes/icon.svg", "apps/notes/index.html": "/apps/notes/index.html", "system/pic.svg": "/files/system/pic.svg" };
+    for (const [file, path] of Object.entries(files)) {
+      await write(file, "content");
+      const etag = (await get(path, owner)).headers.get("etag")!;
+      reads.length = 0;
+      const revalidated = await get(path, { ...owner, "if-none-match": `W/${etag}`, "sec-fetch-dest": "image" });
+      await revalidated.arrayBuffer();
+      const inert = !/svg|html/.test(path);
+      expect(revalidated.status, path).toBe(inert ? 304 : 200);
+      expect(reads, path).toEqual(inert ? [] : [join(home, file)]);
+      expect((await get(path, { ...owner, "if-none-match": etag })).status, path).toBe(200);
+    }
   });
 
   it("serves unknown markup extensions as inert text", async () => {

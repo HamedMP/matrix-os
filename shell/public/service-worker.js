@@ -39,6 +39,24 @@ async function precache(cacheName, url, isStorable) {
   }
 }
 
+// A document that the browser stored before its current security headers would
+// still open from its HTTP cache. Each worker version empties that cache once. A
+// marker records success; a failed attempt is repeated at the next start.
+const HTTP_CACHE_RESET = "/http-cache-reset.txt";
+let httpCacheReset;
+
+async function resetHttpCache() {
+  try {
+    const cache = await caches.open(CACHE_STATIC);
+    if (await cache.match(HTTP_CACHE_RESET)) return;
+    // Browsers ignore Clear-Site-Data on a request that omits credentials.
+    const res = await fetch(HTTP_CACHE_RESET, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) });
+    if (res.status === 204) await cache.put(HTTP_CACHE_RESET, new Response(""));
+  } catch (err) {
+    console.warn("[sw] HTTP cache reset failed:", err?.message ?? err);
+  }
+}
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -47,7 +65,7 @@ self.addEventListener("activate", (event) => {
           k !== CACHE_STATIC && k !== CACHE_HTML ? [caches.delete(k)] : [],
         ),
       ),
-    ).then(() => self.clients.claim()),
+    ).then(() => (httpCacheReset = resetHttpCache())).then(() => self.clients.claim()),
   );
 });
 
@@ -96,34 +114,6 @@ function isDocumentRequest(req) {
     ["document", "iframe", "frame", "embed", "object", "fencedframe"].includes(req.destination);
 }
 
-// Paths whose content an app or an owner file controls, also for an explicit
-// computer. Encoded or doubled slashes can spell the same paths, so they count.
-const OWNER_CONTENT =
-  /^(?:\/vm\/[^/]+(?:\/~runtime\/[^/]+)?)?\/(?:apps|files|icons|system-icons|modules|api\/(?:files|file-previews))(?:\/|$)/;
-
-function isOwnerContent(url) {
-  return OWNER_CONTENT.test(url.pathname) || /%|\/\//.test(url.pathname);
-}
-
-// The browser's HTTP cache can hold a document from before its current security
-// headers, so "reload" skips that entry and replaces it. The Fetch spec lets a
-// worker re-issue a navigation as a same-origin request that keeps its redirect
-// mode, credentials, Range header and signal. Its Sec-Fetch headers then describe
-// this worker, which the gateway's document rule counts as a page's request.
-// There is no timeout, because it would cut off streamed pages, and no fallback:
-// the browser shows its own error page. Browsers do not hand embed and object
-// loads to workers, and a page may have no worker; both keep the HTTP cache.
-// An app page is re-issued only for a visit that Matrix itself started. Its
-// session cookie is SameSite=Strict, and a re-issued request counts as same-origin.
-function mayReload(req, url) {
-  if (!/\/apps(?:\/|$)|%|\/\//.test(url.pathname)) return true;
-  return req.referrer.startsWith(self.location.origin + "/");
-}
-
-function reloadDocument(req) {
-  return fetch(req, { cache: "reload", referrer: req.referrer, referrerPolicy: req.referrerPolicy });
-}
-
 // The platform marks every icon private. One whose URL names its exact version is
 // the same for every session, so images may keep it.
 function isVersionedImage(req, res) {
@@ -138,14 +128,11 @@ function isStorableAsset(req, res) {
 }
 
 self.addEventListener("fetch", (event) => {
+  event.waitUntil(httpCacheReset ??= resetHttpCache());
   const req = event.request;
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && isDocumentRequest(req) && isOwnerContent(url)) {
-    if (mayReload(req, url)) event.respondWith(reloadDocument(req));
-    return;
-  }
   if (isBypassed(url)) return;
 
   if ((req.mode === "navigate" || req.headers.get("accept")?.includes("text/html")) && isShellNavigation(url)) {

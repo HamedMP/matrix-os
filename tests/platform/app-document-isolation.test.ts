@@ -75,22 +75,41 @@ it('gives an app page the real origin only for a native app session without an o
     expect((await open(script, { cookie: appSession, ...validators })).status).toBe(304);
     expect((await open(script, { cookie: `${appSession}; __session=expired`, ...validators })).status).toBe(200);
 
+    // An upstream can send one unasked; a policy added to it would replace the stored document's own.
+    const unasked = new Response(null, { status: 304, headers: { etag: '"stored"' } });
+    vi.mocked(fetch).mockResolvedValueOnce(unasked);
+    const refused = await open('/apps/notes/', { cookie: `${appSession}; __session=expired` });
+    expect(refused.status).toBe(502);
+    expect(refused.headers.get('content-security-policy')).toBeNull();
+    expect(refused.headers.get('cache-control')).toContain('no-store');
+
     // Retirement reaches browsers that the platform can no longer route, with the gateway's exact answer.
     const retirement = await gateway.request('https://gateway.invalid/apps/notes/sw.js', { headers: { 'service-worker': 'script' } });
     const retirementScript = await retirement.text();
     expect(retirementScript).toContain('registration.unregister()');
     vi.mocked(fetch).mockClear();
     for (const prefix of ['', '/vm/alice', '/vm/nobody', '/vm/alice/~runtime/review']) {
-      for (const path of ['/apps/notes/sw.js', '/apps/notes/assets/sw.js?v=1', '/%61pps/notes/sw.js', '/modules/fixture/sw.js']) {
+      for (const path of ['/apps/notes/sw.js', '/apps/notes/assets/sw.js?v=1', '/%61pps/notes/sw.js', '/modules/fixture/sw.js', '/files/apps/notes/sw.js']) {
         for (const cookie of ['', '__session=expired']) {
           const response = await open(prefix + path, { cookie, 'service-worker': 'script' });
           expect(response.status, prefix + path).toBe(200);
           expect(await response.text()).toBe(retirementScript);
-          for (const name of ['content-type', 'cache-control', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'service-worker-allowed', 'x-content-type-options']) {
+          for (const name of ['content-type', 'cache-control', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'x-content-type-options']) {
             expect(response.headers.get(name), name).toBe(retirement.headers.get(name));
           }
+          // Owner files never had a wider scope.
+          expect(response.headers.get('service-worker-allowed'), path).toBe(path.startsWith('/files/') ? null : '/');
         }
       }
+    }
+    // The worker's HTTP cache reset needs no identity and clears nothing else.
+    for (const cookie of ['', '__session=expired', '__session=valid']) {
+      const reset = await open('/http-cache-reset.txt', { cookie });
+      expect(reset.status).toBe(204);
+      expect(reset.headers.get('clear-site-data')).toBe('"cache"');
+      expect(reset.headers.get('cache-control')).toBe('private, no-store');
+      expect(reset.headers.get('cdn-cache-control')).toBe('no-store');
+      expect(reset.headers.get('set-cookie')).toBeNull();
     }
     expect(fetch).not.toHaveBeenCalled();
     const shellWorker = await (await open('/service-worker.js', { 'service-worker': 'script' })).text();

@@ -1,7 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import {
-  SERVICE_WORKER_RETIREMENT_HEADERS, SERVICE_WORKER_RETIREMENT_PATH, SERVICE_WORKER_RETIREMENT_SCRIPT,
-} from "@matrix-os/contracts";
+import { NEVER_CACHED_HEADERS, SERVICE_WORKER_RETIREMENT_SCRIPT, serviceWorkerRetirementHeaders } from "@matrix-os/contracts";
 import { readAppSession } from "../app-runtime/app-session-middleware.js";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal } from "../request-principal.js";
 
@@ -52,13 +50,15 @@ export function isNativeClientRequest(c: Context): boolean {
 /** Destinations that a browser can show as a document. Browsers omit the header on plain HTTP. */
 const DOCUMENT_DESTINATIONS = new Set(["document", "iframe", "frame", "embed", "object", "fencedframe"]);
 
-interface CacheValidators { etags: string | undefined; modifiedSince: string | undefined }
+interface CacheValidators { etags: string | undefined; modifiedSince: string | undefined; confirmed?: boolean }
+const WITHHELD_VALIDATORS = "withheldCacheValidators";
 
 /**
- * Rule for revalidation: the handler never sees the browser's validators, so it
- * always produces the full response with its type and policy. Only an inert one
- * that still matches becomes a 304, and only for a request that is not shown as
- * a document. That 304 has no policy, which leaves the stored one intact.
+ * Rule for revalidation: no handler sees the browser's validators, so it produces
+ * the full response with its type and policy. Only an inert one that still matches
+ * becomes a 304, and only for a request that is not shown as a document. That 304
+ * has no policy, which leaves the stored one intact. A handler that serves files
+ * under a type that the gateway chose can ask isNotModified() before reading them.
  */
 function withholdCacheValidators(c: Context): CacheValidators | null {
   const validators = { etags: c.req.header("if-none-match"), modifiedSince: c.req.header("if-modified-since") };
@@ -80,6 +80,14 @@ function stillMatches({ etags, modifiedSince }: CacheValidators, headers: Header
   return Date.parse(headers.get("last-modified") ?? "") <= Date.parse(modifiedSince ?? "");
 }
 
+/** Whether a gateway file handler may answer 304 from the file's metadata alone. Never for an app server's answer. */
+export function isNotModified(c: Context, contentType: string, etag: string): boolean {
+  const validators: CacheValidators | undefined = c.get(WITHHELD_VALIDATORS);
+  if (!validators) return c.req.header("if-none-match") === etag;
+  validators.confirmed = isInertContentType(contentType) && stillMatches(validators, new Headers({ etag }));
+  return validators.confirmed;
+}
+
 async function replaceResponse(c: Context, response: Response): Promise<void> {
   const { body } = c.res;
   // Hono would otherwise merge the replaced response's headers.
@@ -98,24 +106,17 @@ async function answerNotModified(c: Context): Promise<void> {
   await replaceResponse(c, new Response(null, { status: 304, headers }));
 }
 
-/** A CDN reads its own headers before Cache-Control, and an app can set those too. */
-const NEVER_CACHED = {
-  "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store",
-};
-
 function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePolicy: boolean): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.header("service-worker")) {
-      return c.body(SERVICE_WORKER_RETIREMENT_SCRIPT, 200, {
-        ...SERVICE_WORKER_RETIREMENT_HEADERS,
-        ...(SERVICE_WORKER_RETIREMENT_PATH.test(c.req.path) ? { "Service-Worker-Allowed": "/" } : {}),
-      });
+      return c.body(SERVICE_WORKER_RETIREMENT_SCRIPT, 200, serviceWorkerRetirementHeaders(c.req.path));
     }
     // Decided before the handler runs, so the app cannot influence it.
     const nativeSession = isNativeSession(c);
     const validators = nativeSession ? null : withholdCacheValidators(c);
+    if (validators) c.set(WITHHELD_VALIDATORS, validators);
     await next();
-    if (!nativeSession && c.res.status === 304) {
+    if (!nativeSession && c.res.status === 304 && !validators?.confirmed) {
       // An app server answered 304 unasked: there is no full response to send.
       await replaceResponse(c, new Response("Bad gateway", { status: 502 }));
     }
@@ -127,7 +128,7 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
       return;
     }
     // The same URL is served with and without the sandbox; never reuse either.
-    if (!keepCachePolicy) for (const [name, value] of Object.entries(NEVER_CACHED)) c.header(name, value);
+    if (!keepCachePolicy) for (const [name, value] of Object.entries(NEVER_CACHED_HEADERS)) c.header(name, value);
     // Appended, because policies combine: an app's own policy cannot relax it.
     if (!nativeSession) c.header("Content-Security-Policy", OWNER_DOCUMENT_SANDBOX, { append: true });
   };

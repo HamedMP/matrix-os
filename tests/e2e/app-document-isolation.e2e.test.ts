@@ -11,6 +11,7 @@ import { createAdaptorServer } from "../../packages/gateway/node_modules/@hono/n
 import { registerGatewayAccessMiddleware } from "../../packages/gateway/src/server/access-middleware.js";
 import { registerAppRuntimeRoutes } from "../../packages/gateway/src/server/app-runtime-routes.js";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { HTTP_CACHE_RESET_PATH, httpCacheResetResponse } from "../../packages/contracts/src/service-worker-retirement.js";
 import { appDomainServiceWorkerResponse } from "../../packages/platform/src/app-domain-service-worker.js";
 import { APP_IFRAME_SANDBOX, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers.js";
 
@@ -72,23 +73,15 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   // An ingress that signs the owner in, as a self-hosted install does.
   let servesEarlierWorker = true;
   let matrixWorker = EARLIER_MATRIX_WORKER;
-  let servesEarlierSvg = true;
-  let finishStream = () => {};
-  const documentRequests: Array<{ url?: string; cacheControl?: string; referer?: string }> = [];
+  let servesEarlierDocuments = true;
+  const pageTypes = { svg: "image/svg+xml", html: "text/html" };
   const ingress = createServer((req, res) => {
-    if (req.url?.startsWith("/files/probe/")) {
-      documentRequests.push({ url: req.url, cacheControl: req.headers["cache-control"], referer: req.headers.referer });
-      if (req.url.endsWith("/offline")) { req.socket.destroy(); return; }
-      if (req.url.endsWith("/redirect")) { res.writeHead(302, { location: "/files/probe/target", "set-cookie": "probe=kept; Path=/" }).end(); return; }
-      res.writeHead(200, { "content-type": "text/html" });
-      if (req.url.endsWith("/stream")) { res.write(`<p id="first">first</p>${" ".repeat(4096)}`); finishStream = () => res.end(`<p id="last">last</p>`); return; }
-      res.end("<p id=target>target</p>");
+    const stored = /\.(svg|html)\?stored/.exec(req.url ?? "")?.[1] as keyof typeof pageTypes | undefined;
+    if (stored && servesEarlierDocuments) {
+      res.writeHead(200, { "content-type": pageTypes[stored], "cache-control": "public, max-age=31536000, immutable" }).end(stored === "svg" ? SVG : "<p>page</p>");
       return;
     }
-    if (req.url?.endsWith("/icon.svg?stored") && servesEarlierSvg) {
-      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400, immutable" }).end(SVG);
-      return;
-    }
+    if (req.url === HTTP_CACHE_RESET_PATH) { const reset = httpCacheResetResponse(); res.writeHead(reset.status, Object.fromEntries(reset.headers)).end(); return; }
     if (req.url === "/service-worker.js") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(matrixWorker); return; }
     if (req.headers["service-worker"] && servesEarlierWorker) {
       res.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/" }).end("/* earlier worker */");
@@ -103,6 +96,10 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   await new Promise<void>((resolve, reject) => { ingress.once("error", reject).listen(0, "127.0.0.1", resolve); });
   cleanups.push(() => ingress.close());
   const origin = `http://localhost:${(ingress.address() as AddressInfo).port}`;
+  const elsewhere = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }).end("<body></body>"); });
+  await new Promise<void>((resolve, reject) => { elsewhere.once("error", reject).listen(0, "127.0.0.1", resolve); });
+  cleanups.push(() => elsewhere.close());
+  const elsewherePort = (elsewhere.address() as AddressInfo).port;
 
   const { chromium } = require("@playwright/test") as typeof import("@playwright/test");
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, headless: true });
@@ -154,13 +151,7 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     ["matrix-os-static-v4", await readFile("shell/public/service-worker.js", "utf8")],
   ] as const) {
     matrixWorker = EARLIER_MATRIX_WORKER;
-    // From a Matrix page: the workers leave an app page that another site or a typed address opens to the browser.
-    const openFromShell = async (path: string) => {
-      await page.goto(`${origin}/`);
-      await Promise.all([page.waitForURL(`${origin}${path}`), page.evaluate((url) => { location.href = url; }, path)]);
-      return page.getAttribute("svg", "data-origin");
-    };
-    const openSvg = () => openFromShell("/apps/fixture/icon.svg");
+    const openSvg = async () => { await page.goto(`${origin}/apps/fixture/icon.svg`); return page.getAttribute("svg", "data-origin"); };
     const store = (name: string) => page.evaluate(async ({ name, svg }) => {
       await (await caches.open(name)).put("/apps/fixture/icon.svg", new Response(svg, { headers: { "content-type": "image/svg+xml" } }));
     }, { name, svg: SVG });
@@ -173,12 +164,31 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
     });
     expect(await openSvg(), "the fixture reproduces a stored page").toBe(origin);
 
-    // The browser's HTTP cache holds one too, under the one-day immutable policy of owner images.
-    const openCachedSvg = () => openFromShell("/apps/fixture/icon.svg?stored");
-    servesEarlierSvg = true;
-    expect(await openCachedSvg()).toBe(origin);
-    servesEarlierSvg = false;
-    expect(await openCachedSvg(), "the fixture reproduces an HTTP cache entry").toBe(origin);
+    // The browser's HTTP cache holds documents too, under a long immutable policy and for each way to open one.
+    const openStored = async () => {
+      const origins: Record<string, string> = {};
+      for (const path of ["/files/apps/fixture/icon.svg", "/files/apps/fixture/inline.html", "/apps/fixture/icon.svg"]) {
+        for (const [index, opener] of [null, `http://localhost:${elsewherePort}`, `http://127.0.0.1:${elsewherePort}`, origin].entries()) {
+          const url = `${origin}${path}?stored=${current}-${index}`;
+          await page.goto(opener ? `${opener}/` : "about:blank");
+          if (opener) await Promise.all([page.waitForURL(url), page.evaluate((url) => { location.href = url; }, url)]);
+          else await page.goto(url);
+          origins[`${path} from ${opener}`] = await page.evaluate(() => self.origin);
+        }
+        await page.goto(`${origin}/`);
+        await page.evaluate((src) => new Promise((resolve) => {
+          const frame = Object.assign(document.createElement("iframe"), { src, onload: resolve });
+          document.body.append(frame);
+        }), `${path}?stored=${current}`);
+        origins[`${path} in a frame`] = await page.frames()[1]!.evaluate(() => self.origin);
+      }
+      return origins;
+    };
+    const everyOrigin = (expected: string, origins: Record<string, string>) => expect(origins).toEqual(Object.fromEntries(Object.keys(origins).map((name) => [name, expected])));
+    servesEarlierDocuments = true;
+    await openStored();
+    servesEarlierDocuments = false;
+    everyOrigin(origin, await openStored());
 
     matrixWorker = script;
     await page.goto(`${origin}/`);
@@ -189,27 +199,10 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
       registration.waiting?.postMessage("skipWaiting");
       registration.installing?.addEventListener("statechange", () => registration.waiting?.postMessage("skipWaiting"));
     });
-    await expect.poll(() => page.evaluate(() => caches.keys()), { timeout: 10_000 }).not.toContain("matrix-os-static-v3");
+    await expect.poll(() => page.evaluate(async (path) => Boolean(await caches.match(path)), HTTP_CACHE_RESET_PATH), { timeout: 10_000 }).toBe(true);
+    expect(await page.evaluate(() => caches.keys())).not.toContain("matrix-os-static-v3");
     expect(await openSvg()).toBe("null");
-    expect(await openCachedSvg()).toBe("null");
-
-    // Frames, redirects, streams and failures still work through the worker.
-    await page.goto(`${origin}/`);
-    await page.evaluate(() => { const frame = document.createElement("iframe"); frame.src = "/apps/fixture/icon.svg?stored"; document.body.append(frame); });
-    await expect.poll(() => page.frames()[1]?.getAttribute("svg", "data-origin", { timeout: 1_000 }), { timeout: 10_000 }).toBe("null");
-    documentRequests.length = 0;
-    await page.evaluate(() => { location.href = "/files/probe/redirect"; });
-    await page.waitForSelector("#target");
-    expect(page.url()).toBe(`${origin}/files/probe/target`);
-    expect((await context.cookies()).some((cookie) => cookie.name === "probe")).toBe(true);
-    expect(documentRequests).toEqual(["redirect", "target"].map((name) => expect.objectContaining({ url: `/files/probe/${name}`, cacheControl: "no-cache", referer: `${origin}/` })));
-    await page.goto(`${origin}/files/probe/stream`, { waitUntil: "commit" });
-    await page.waitForSelector("#first");
-    expect(await page.locator("#last").count()).toBe(0);
-    finishStream();
-    await page.waitForSelector("#last");
-    await expect(page.goto(`${origin}/files/probe/offline`)).rejects.toThrow("net::ERR");
-    await page.waitForURL("chrome-error://chromewebdata/");
+    everyOrigin("null", await openStored());
 
     await page.goto(`${origin}/`);
     await store(current);
