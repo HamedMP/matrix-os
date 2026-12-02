@@ -68,9 +68,10 @@ export function createLinearThreadAdapter(deps: {
     const saved = thread.linear_organization_id ? thread : await deps.store.bindThreadLinearIfUnbound(thread.id, {
       organizationId: pending.link.organizationId, issueId: pending.link.issueIdentifier, sessionId: pending.link.sessionId,
     });
-    if (deps.receive) await drainQueued(deps.pending, pending.taskId, thread.id, deps.receive);
-    // Dropped only once the thread holds it and every queued message was handed over: a failure leaves it for the next delivery.
-    deps.pending.delete(pending.taskId);
+    const drained = deps.receive ? await drainQueued(deps.pending, pending.taskId, thread.id, deps.receive) : true;
+    // Dropped only once the thread holds it and every queued message was handed over: a failure or a
+    // busy thread leaves it for the next delivery.
+    if (drained) deps.pending.delete(pending.taskId);
     return saved;
   }
 

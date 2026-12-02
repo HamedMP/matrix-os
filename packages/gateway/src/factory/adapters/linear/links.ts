@@ -23,15 +23,23 @@ const MAX_QUEUED = 20;
 
 /**
  * Hands the messages queued for `taskId` to the run's thread, including any queued while earlier ones were
- * being handed over (the queue only appends). The thread stores each once per source id. The caller deletes
- * the pending entry right after this resolves, with no await in between, so nothing queued is lost.
+ * being handed over (the queue only appends). The thread stores each once per source id. When a busy thread
+ * refuses one (`rate_limited`), this stops and resolves false without touching the queue, so the next
+ * attempt drains again from the start (already stored messages dedupe by source id). On true the caller
+ * deletes the pending entry right after this resolves, with no await in between, so nothing queued is lost.
  */
-export async function drainQueued(pending: PendingLinearLinks, taskId: string, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<void> {
+export async function drainQueued(pending: PendingLinearLinks, taskId: string, threadId: string, receive: (input: ReceiveMessageInput) => Promise<unknown>): Promise<boolean> {
   for (let handed = 0; ; handed += 1) {
     const message = pending.peek(taskId)?.queued?.[handed];
-    if (!message) return;
-    await receive({ ...message, threadId });
+    if (!message) return true;
+    if (isRateLimited(await receive({ ...message, threadId }))) return false;
   }
+}
+
+function isRateLimited(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const { ok, code } = result as { ok?: unknown; code?: unknown };
+  return ok === false && code === "rate_limited";
 }
 const TTL_MS = 24 * 60 * 60 * 1000;
 

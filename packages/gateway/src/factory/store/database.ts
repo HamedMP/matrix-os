@@ -258,6 +258,16 @@ async function migrateFactoryV2(trx: Transaction<FactoryDatabase>): Promise<void
   ]) await sql.raw(statement).execute(trx);
 }
 
+/** The Slack mention that created a card still waiting for a run; its run thread adopts it later, also after a restart. */
+async function migrateFactoryV3(trx: Transaction<FactoryDatabase>): Promise<void> {
+  await sql.raw(`CREATE TABLE factory_slack_card_origins (
+    task_id TEXT PRIMARY KEY CHECK (task_id ~ '^task_[A-Za-z0-9_-]{1,128}$'),
+    slack_channel TEXT NOT NULL CHECK (slack_channel ~ '^[CG][A-Z0-9]{8,14}$'),
+    slack_thread_ts TEXT NOT NULL CHECK (slack_thread_ts ~ '^[0-9]{9,11}\\.[0-9]{6}$'),
+    created_at TIMESTAMPTZ NOT NULL
+  )`).execute(trx);
+}
+
 export interface FactoryMigration {
   readonly version: number;
   readonly name: string;
@@ -268,6 +278,7 @@ export interface FactoryMigration {
 export const FACTORY_MIGRATIONS: readonly FactoryMigration[] = [
   { version: 1, name: "factory_core", up: migrateFactoryV1 },
   { version: 2, name: "factory_dispatch_retries", up: migrateFactoryV2 },
+  { version: 3, name: "factory_slack_card_origins", up: migrateFactoryV3 },
 ];
 
 export class FactorySchemaError extends Error {

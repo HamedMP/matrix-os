@@ -87,7 +87,8 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
     return c.json({ channel: request.channel, factoryId: request.factoryId, enabled: request.enabled });
   });
 
-  /** The caller's enabled factory channel and its active installation (the caller still an organization member), or an error response. */
+  /** The caller's enabled factory channel and its active installation (the caller still an organization member, the channel still
+   *  internal and reachable by the bot), or an error response. Runs before a post is claimed, so a refusal leaves no claim. */
   async function ownerChannel(c: Context, channelId: string, ownerId: string): Promise<{ channel: FactorySlackChannel; installation: SlackInstallation } | Response> {
     const channel = await deps.repository.findOwnerChannel(deps.config.appId, ownerId, channelId);
     if (!channel) return fail(c, "forbidden", 403);
@@ -95,6 +96,16 @@ export function createFactorySlackRoutes(deps: PlatformFactorySlackDeps & { repo
     if (!installation || installation.state !== "active" || installation.organizationId !== channel.organizationId) return fail(c, "forbidden", 403);
     // The binding stays in place after the owner leaves the organization; their computer loses the channel then.
     if (!await deps.isCurrentMember({ actorId: ownerId, organizationId: channel.organizationId })) return fail(c, "forbidden", 403);
+    // A channel that became Slack Connect shared (or lost the bot) after it was enabled gets no run output.
+    let info: { isExternalShared: boolean; canAccess: boolean };
+    try {
+      info = await deps.api.conversationInfo({ token: botToken(installation), channelId });
+    } catch (error: unknown) {
+      if (!(error instanceof SlackApiRateLimitError)) throw error;
+      c.header("Retry-After", String(error.retryAfterSeconds));
+      return fail(c, "rate_limited", 429);
+    }
+    if (!info.canAccess || info.isExternalShared) return fail(c, "forbidden", 403);
     return { channel, installation };
   }
 
