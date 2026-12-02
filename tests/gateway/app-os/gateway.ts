@@ -5,6 +5,7 @@ import { authMiddleware } from "../../../packages/gateway/src/auth";
 import { buildPlatformVerificationToken } from "../../../packages/platform/src/platform-token";
 import { buildPlatformUserProof } from "../../../packages/platform/src/session-routing-websocket";
 import { issueSyncJwt } from "../../../packages/platform/src/sync-jwt";
+import { installationOf } from "./helpers";
 import { registerAppOs, type AppOsDeps } from "../../../packages/gateway/src/server/app-os-routes";
 
 const HANDLE = "owner";
@@ -54,6 +55,9 @@ export function createGateway(home: string, deps: Partial<AppOsDeps> = {}, auth:
     }, env);
   return {
     app, handle, send,
+    /** Approves as a host does. `identity` differs from `app` when that is an alias. */
+    grant: async (appName: string, scope: string, identity = appName) =>
+      send("POST", "/api/app-grants", { app: appName, scope, installation: await installationOf(home, identity) }),
     call: (operation: string, input: unknown = {}, appName = "term", headers?: Record<string, string>) =>
       send("POST", "/api/app-os/call", { app: appName, operation, input }, headers),
   };
