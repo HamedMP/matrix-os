@@ -15,7 +15,7 @@ export const NEVER_CACHED_HEADERS = {
 };
 
 /** Paths of app, module and owner file workers, which the platform answers itself. */
-export const SERVICE_WORKER_RETIREMENT_PATH = /^\/(?:apps|modules|files)\//;
+export const SERVICE_WORKER_RETIREMENT_PATH = /^\/(?:apps|modules|files|api\/files|api\/file-previews)\//;
 
 /**
  * An older app or module worker can have a wider scope, so this fixed script may

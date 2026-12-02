@@ -89,7 +89,8 @@ it('gives an app page the real origin only for a native app session without an o
     expect(retirementScript).toContain('registration.unregister()');
     vi.mocked(fetch).mockClear();
     for (const prefix of ['', '/vm/alice', '/vm/nobody', '/vm/alice/~runtime/review']) {
-      for (const path of ['/apps/notes/sw.js', '/apps/notes/assets/sw.js?v=1', '/%61pps/notes/sw.js', '/modules/fixture/sw.js', '/files/apps/notes/sw.js']) {
+      for (const path of ['/apps/notes/sw.js', '/apps/notes/assets/sw.js?v=1', '/%61pps/notes/sw.js', '/modules/fixture/sw.js', '/files/apps/notes/sw.js',
+        '/api/files/blob?path=apps/notes/sw.js', '/api/files/media?path=apps/notes/sw.js', '/api/file-previews/notes/sw.js']) {
         for (const cookie of ['', '__session=expired']) {
           const response = await open(prefix + path, { cookie, 'service-worker': 'script' });
           expect(response.status, prefix + path).toBe(200);
@@ -98,7 +99,7 @@ it('gives an app page the real origin only for a native app session without an o
             expect(response.headers.get(name), name).toBe(retirement.headers.get(name));
           }
           // Owner files never had a wider scope.
-          expect(response.headers.get('service-worker-allowed'), path).toBe(path.startsWith('/files/') ? null : '/');
+          expect(response.headers.get('service-worker-allowed'), path).toBe(/^\/(?:api\/)?file/.test(path) ? null : '/');
         }
       }
     }
@@ -138,6 +139,8 @@ it('gives an app page the real origin only for a native app session without an o
       expect(page.headers.get('cloudflare-cdn-cache-control')).toBe('no-store');
       const asset = await open(`${prefix}/apps/notes/assets/app.js`, { cookie });
       expect(asset.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+      // A stored asset must not answer a worker script request for the same URL.
+      expect(asset.headers.get('vary')).toContain('Service-Worker');
     }
   } finally {
     await manager.shutdownAll(); await destroyTestPlatformDb(db); await rm(home, { recursive: true, force: true });

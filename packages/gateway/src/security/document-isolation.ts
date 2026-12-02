@@ -122,6 +122,8 @@ function documentIsolation(isNativeSession: (c: Context) => boolean, keepCachePo
     }
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Service-Worker-Allowed", undefined);
+    // A stored response must not answer a worker script request for the same URL.
+    c.header("Vary", "Service-Worker", { append: true });
     if (c.res.status === 304) return;
     if (isInertContentType(c.res.headers.get("content-type"))) {
       if (validators && c.res.status === 200 && stillMatches(validators, c.res.headers)) await answerNotModified(c);

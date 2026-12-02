@@ -279,6 +279,15 @@ describe("app service workers", () => {
     }
   });
 
+  it.each(["/apps/notes/assets/app.js", "/files/apps/notes/app.js"])("keeps a stored %s apart from worker script requests", async (path) => {
+    const full = await get(path, owner);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("vary")).toContain("Service-Worker");
+    const revalidated = await get(path, { ...owner, "sec-fetch-dest": "script", "if-none-match": full.headers.get("etag") ?? "*" });
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get("vary")).toContain("Service-Worker");
+  });
+
   it("never widens the scope for app scripts or owner files", async () => {
     expect((await get("/apps/server/sw.js", { cookie: cookie("server") })).headers.get("service-worker-allowed")).toBeNull();
     const response = await get("/files/apps/notes/app.js", { ...owner, "service-worker": "script" });
