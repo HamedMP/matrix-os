@@ -24,7 +24,7 @@ class FakeSocket extends EventTarget {
 }
 function fixture(fetchPreferences: typeof fetch = async () => Response.json({ preferences: DEFAULT_NOTIFICATION_PREFERENCES })) {
   vi.useFakeTimers();
-  const state = { connection: SESSION, idle: 0, visible: true, focused: false, locked: false };
+  const state = { connection: SESSION as typeof SESSION | null, idle: 0, visible: true, focused: false, locked: false };
   const sockets: FakeSocket[] = [];
   const handlers: { show?: () => void; close?: () => void; failure?: () => void; click?: () => void } = {};
   const notice = {
@@ -115,23 +115,39 @@ describe("Electron notification client", () => {
     client.dispose();
   });
 
-  it("relinquishes the badge and legacy routing after socket loss until the replacement confirms the router", async () => {
+  it("preserves the Dock badge on socket loss and returns to a ready router when available", async () => {
     const { client, socket, sockets, setBadge } = fixture();
     try {
       socket.receive({ type: "badge", count: 7 });
-      expect(client.ownsRouting()).toBe(true);
       socket.close();
-      expect(client.ownsRouting()).toBe(false);
-      expect(setBadge.mock.calls).toEqual([[7], [0]]);
+      expect(setBadge.mock.calls).toEqual([[7]]);
       await vi.advanceTimersByTimeAsync(2_000);
       const replacement = sockets[1]!;
       replacement.ready();
-      expect(client.ownsRouting()).toBe(false);
       socket.receive({ type: "badge", count: 3 });
-      expect(setBadge.mock.calls).toEqual([[7], [0]]);
+      expect(setBadge.mock.calls).toEqual([[7]]);
       replacement.receive({ type: "badge", count: 2 });
-      expect(client.ownsRouting()).toBe(true);
-      expect(setBadge.mock.calls).toEqual([[7], [0], [2]]);
+      expect(setBadge.mock.calls).toEqual([[7], [2]]);
+    } finally { client.dispose(); }
+  });
+
+  it("restores the latest renderer badge when reconnecting to an older gateway and clears it on logout", async () => {
+    const { client, socket, sockets, state, setBadge } = fixture();
+    const scope = { runtimeSlot: SESSION.runtimeSlot, authGeneration: SESSION.authGeneration };
+    try {
+      client.setRendererBadge(4, scope);
+      socket.receive({ type: "badge", count: 7 });
+      client.setRendererBadge(5, scope);
+      expect(setBadge.mock.calls).toEqual([[4], [7]]);
+      socket.close();
+      await vi.advanceTimersByTimeAsync(2_000);
+      sockets[1]!.ready();
+      expect(setBadge.mock.calls).toEqual([[4], [7], [5]]);
+
+      state.connection = null;
+      client.refreshConnection();
+      client.setRendererBadge(9, scope);
+      expect(setBadge.mock.calls).toEqual([[4], [7], [5], [0]]);
     } finally { client.dispose(); }
   });
 
@@ -140,7 +156,6 @@ describe("Electron notification client", () => {
     socket.receive(NOTIFICATION);
     const clickFromPreviousGeneration = handlers.click;
     socket.receive({ type: "badge", count: 7 });
-    expect(client.ownsRouting()).toBe(true);
     state.connection = { ...SESSION, runtimeSlot: "primary", authGeneration: 4 };
     client.refreshConnection();
     expect(socket.readyState).toBe(3);

@@ -10,6 +10,7 @@ function registerMacQuitWiring(dependencies: {
   windows?: [TestWindow, TestWindow];
   localTerminalHost?: { dispose(): void };
   disposeDesktopPairing?: () => void;
+  disposeNotifications?: () => void;
   handleAnalyticsBeforeQuit: ReturnType<typeof createAnalyticsBeforeQuit>;
   chatElectronPreview: { cancel(): Promise<void> };
   macTerminalChecks: { cancelAll(): Promise<void> };
@@ -47,6 +48,7 @@ function registerMacQuitWiring(dependencies: {
     const { app, handleAnalyticsBeforeQuit, chatElectronPreview, macTerminalChecks, macActivity, handleUpdateBeforeQuit } = dependencies;
     const organizationDriveTransfers = null, nativeAppChatNavigation = null, cancelDesktopPairing = null;
     const disposeDesktopPairing = dependencies.disposeDesktopPairing;
+    let disposeNotifications = dependencies.disposeNotifications;
     const navigationCacheDrained = true, planDrained = true, planDiagnosticsDrained = true, importsDrained = true, downloadsDrained = true;
     const installedAppsDrained = true, installedApps = null, drainingInstalledApps = false, disposeMainWindowActions = null;
     let updateCheckTimer, closeCodingAgentThreadEvents, terminalWindows, shortcutWiring, computerCredentials, localTerminalStreams = null;
@@ -86,6 +88,7 @@ describe("bounded Desktop analytics quit", () => {
       const close = vi.fn(async () => {});
       const terminalHost = { dispose: vi.fn() };
       const disposeDesktopPairing = vi.fn();
+      const disposeNotifications = vi.fn();
       const app = new EventEmitter();
       const unloadEvent = { preventDefault: vi.fn(), defaultPrevented: false };
       let shouldVeto = true;
@@ -100,7 +103,7 @@ describe("bounded Desktop analytics quit", () => {
       });
       const senderChecks = registerMacQuitWiring({
         app: Object.assign(app, { quit }),
-        windows, localTerminalHost: terminalHost, disposeDesktopPairing,
+        windows, localTerminalHost: terminalHost, disposeDesktopPairing, disposeNotifications,
         handleAnalyticsBeforeQuit: createAnalyticsBeforeQuit({ requestFlush: () => flush.promise, quit, timeoutMs: 750 }),
         chatElectronPreview: { cancel }, macTerminalChecks: { cancelAll }, macActivity: { close, flush: vi.fn(async () => {}) },
         handleUpdateBeforeQuit(event) {
@@ -139,6 +142,7 @@ describe("bounded Desktop analytics quit", () => {
       expect(close).not.toHaveBeenCalled();
       expect(terminalHost.dispose).not.toHaveBeenCalled();
       expect(disposeDesktopPairing).not.toHaveBeenCalled();
+      expect(disposeNotifications).not.toHaveBeenCalled();
 
       shouldVeto = false;
       quit();
@@ -156,6 +160,7 @@ describe("bounded Desktop analytics quit", () => {
       expect(close).toHaveBeenCalledOnce();
       expect(terminalHost.dispose).toHaveBeenCalledOnce();
       expect(disposeDesktopPairing).toHaveBeenCalledOnce();
+      expect(disposeNotifications).toHaveBeenCalledOnce();
       veto.webContents.emit("will-prevent-unload", unloadEvent);
       expect(admission()).toEqual([false, false]);
     } finally {
