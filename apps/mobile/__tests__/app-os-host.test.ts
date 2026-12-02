@@ -661,6 +661,69 @@ describe("streams", () => {
     expect(socket.sent.at(-1)).toEqual({ type: "close", id });
   });
 
+  const snapshotOf = (id: string, ansi: string) => {
+    const data = JSON.stringify({ type: "snapshot", seq: 9, ansi });
+    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
+    const total = Math.ceil(data.length / size);
+    return Array.from({ length: total }, (_, index) => ({ type: "chunk", id, seq: 0, index, total, data: data.slice(index * size, (index + 1) * size) }));
+  };
+
+  it.each([["denied", false], ["conflict", false], ["unavailable", false], ["ended", true], ["closed", true]])("on %s, still delivers what waits for a busy page: %s", async (reason, drained) => {
+    const app = launch();
+    const { socket, id } = await app.open();
+    await settle();
+    app.stall();
+    // The first event is already with the page; the rest waits here.
+    for (const data of ["first", "second"]) socket.receive({ type: "event", id, event: { type: "output", seq: 1, data } });
+    for (const chunk of snapshotOf(id, "x".repeat(200_000))) socket.receive(chunk);
+    socket.receive({ type: "closed", id, reason });
+    app.resume();
+    await settle();
+    const received = app.events() as Array<string | { data?: string; type: string }>;
+    expect(received.map((event) => typeof event === "string" ? event : event.data ?? event.type)).toEqual(["first", ...(drained ? ["second", "snapshot"] : []), `closed:${reason}`]);
+    // A replaced app gets no other stream.
+    if (reason === "conflict") return;
+    const other = await app.open();
+    other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "next" } });
+    await settle();
+    expect(app.events().at(-1)).toMatchObject({ data: "next" });
+  });
+
+  it("keeps serving other streams, and sends no more of a snapshot, once its subscription was closed", async () => {
+    const app = launch();
+    const snapshot = await app.open();
+    const other = await app.open();
+    await settle();
+    const text = "x".repeat(600_000);
+    app.stall();
+    for (const chunk of snapshotOf(snapshot.id, text)) snapshot.socket.receive(chunk);
+    // One part is with the page when the app closes.
+    snapshot.stream.close();
+    app.resume();
+    other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
+    for (let round = 0; round < 10; round++) await settle();
+    expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
+    expect(app.scripts.join("").length).toBeLessThan(text.length / 2);
+  });
+
+  it("confirms the last part of a snapshot whose subscription was closed, without reading it", async () => {
+    const app = launch();
+    const snapshot = await app.open();
+    const other = await app.open();
+    await settle();
+    app.stall();
+    for (const chunk of snapshotOf(snapshot.id, "x".repeat(100_000))) snapshot.socket.receive(chunk);
+    app.resume();
+    app.stall();
+    await settle();
+    expect(app.scripts.at(-1)).toContain('"last":true');
+    snapshot.stream.close();
+    app.resume();
+    other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
+    await settle();
+    expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
+  });
+
   it("refuses a ninth stream", async () => {
     const app = launch();
     for (let index = 0; index < 8; index++) await app.open();
