@@ -422,4 +422,136 @@ describe("stage engine recovery (round 3)", () => {
     expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
     expect((await fx.store.getQuestion(question.id))!.status).toBe("open");
   });
+  // Fault: a PR-limits approval answered between the runner's `ask` and its `finished` was refused (409) and failed the finished stage.
+  it("keeps a PR-limits approval answered before the stage finished and applies it once the stage finishes", async () => {
+    const run = await startRun();
+    const implement = await activeStage(run.id);
+    await fx.emit(implement.id, { kind: "accepted" });
+    await fx.emit(implement.id, { kind: "started", terminalRef: null });
+    await fx.emit(implement.id, { kind: "ask", questionKind: "approve", prompt: "Over the PR limits. Approve?", options: ["Approve", "Make it smaller"] });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    fx.relay.reply = (_slot, message) => (message.type === "stage.message" ? { status: 409 } : { status: 202 });
+    await fx.commands.answerQuestion(question!.id, "approve", MEMBER);
+    expect((await fx.store.getStageRun(implement.id))!.status).toBe("waiting_human");
+    await fx.reconciler.tick();
+    expect((await fx.store.getStageRun(implement.id))!.status).toBe("waiting_human");
+
+    fx.relay.reply = () => ({ status: 202 });
+    await fx.emit(implement.id, { kind: "finished", result: { ...IMPLEMENT_DONE, prBlocked: "pr_limits_exceeded", branch: "factory/task-one" } });
+    const again = await activeStage(run.id);
+    expect(again).toMatchObject({ stage_kind: "implement", attempt: 1 });
+    expect(again.id).not.toBe(implement.id);
+    expect(fx.lastDispatch().prior).toMatchObject({ prLimitsApproved: true });
+  });
+
+  // Fault: a runner that really lost the stage still fails it once the answer's grace has passed, so the run is not stuck.
+  it("fails a stage whose runner keeps refusing its answer after the grace", async () => {
+    const run = await startRun();
+    const stage = await activeStage(run.id);
+    await fx.emit(stage.id, { kind: "accepted" });
+    await fx.emit(stage.id, { kind: "started", terminalRef: null });
+    await fx.emit(stage.id, { kind: "ask", questionKind: "answer", prompt: "Which page?", options: [] });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    fx.relay.reply = (_slot, message) => (message.type === "stage.message" ? { status: 409 } : { status: 202 });
+    await fx.commands.answerQuestion(question!.id, "The login page", MEMBER);
+    expect((await fx.store.getStageRun(stage.id))!.status).toBe("waiting_human");
+    advance(10 * MINUTE);
+    await fx.reconciler.tick();
+    expect((await fx.store.getStageRun(stage.id))!).toMatchObject({ status: "failed", failure_code: "dispatch_unreachable" });
+  });
+
+  // Fault: once the run's event log reached its cap, checks failures stopped being recorded and onFailure looped past maxTimes.
+  it("stops automatic checks fixes at maxTimes after the event log is full", async () => {
+    const run = await startRun();
+    await fx.emit((await activeStage(run.id)).id, {
+      kind: "pr_opened", prNumber: 42, prUrl: "https://github.com/HamedMP/matrix-os/pull/42", branch: "factory/task-one", headSha: "a".repeat(40),
+    });
+    await finish((await activeStage(run.id)).id, IMPLEMENT_DONE);
+    await finish((await activeStage(run.id)).id, REVIEW_CLEAN);
+    for (let i = 0; i < FACTORY_LIMITS.eventsPerRun; i += 1) await fx.store.appendRunEvent(run.id, { type: "stage.progress", data: {} });
+    await finish((await activeStage(run.id)).id, { passed: false, exitCode: 1, outputTail: "FAIL" });
+    expect((await activeStage(run.id)).stage_kind).toBe("implement");
+    await finish((await activeStage(run.id)).id, IMPLEMENT_DONE);
+    await finish((await activeStage(run.id)).id, REVIEW_CLEAN);
+    await finish((await activeStage(run.id)).id, { passed: false, exitCode: 1, outputTail: "FAIL" });
+    expect(await fx.store.activeStageRunForRun(run.id)).toBeUndefined();
+    expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "waiting_human", failure_code: "checks_failed" });
+  });
+});
+
+describe("checks failure limits", () => {
+  beforeEach(async () => {
+    fx = await createEngineFixture({ yaml: (template) => template.replace("maxTimes: 2", "maxTimes: 1") });
+    await fx.hire("emp_engineer01", "slot-eng", ["engineer"]);
+    await fx.hire("emp_reviewer01", "slot-rev", ["reviewer"]);
+  });
+
+  async function toCi(runId: string) {
+    await fx.complete((await activeStage(runId)).id, IMPLEMENT_DONE);
+    await fx.complete((await activeStage(runId)).id, REVIEW_CLEAN);
+    await fx.complete((await activeStage(runId)).id, CHECKS_PASSED);
+    expect((await fx.store.getRun(runId))!.status).toBe("waiting_ci");
+  }
+
+  // Fault: CI failures were counted only in the capped event log, so after the cap CI failures looped back to implement forever.
+  it("counts CI failures on the checks run so maxTimes holds after the event log is full", async () => {
+    const run = await startRun();
+    await fx.emit((await activeStage(run.id)).id, {
+      kind: "pr_opened", prNumber: 42, prUrl: "https://github.com/HamedMP/matrix-os/pull/42", branch: "factory/task-one", headSha: "a".repeat(40),
+    });
+    await toCi(run.id);
+    for (let i = 0; i < FACTORY_LIMITS.eventsPerRun; i += 1) await fx.store.appendRunEvent(run.id, { type: "stage.progress", data: {} });
+    await fx.engine.ciFinished((await fx.store.getRun(run.id))!, false, "CI red");
+    expect((await activeStage(run.id)).stage_kind).toBe("implement");
+    await toCi(run.id);
+    await fx.engine.ciFinished((await fx.store.getRun(run.id))!, false, "CI red again");
+    expect(await fx.store.activeStageRunForRun(run.id)).toBeUndefined();
+    expect((await fx.store.getRun(run.id))!).toMatchObject({ status: "waiting_human", failure_code: "checks_failed" });
+  });
+});
+
+describe("dispatch inputs after the event log is full", () => {
+  beforeEach(async () => {
+    fx = await createEngineFixture();
+    await fx.hire("emp_engineer01", "slot-eng", ["engineer"]);
+    await fx.hire("emp_reviewer01", "slot-rev", ["reviewer"]);
+  });
+  const fill = async (runId: string) => {
+    for (let i = 0; i < FACTORY_LIMITS.eventsPerRun; i += 1) await fx.store.appendRunEvent(runId, { type: "stage.progress", data: {} });
+  };
+
+  // Fault: the checks failure was read back from the capped log, so the fix went out without the failing log.
+  it("sends the failing checks output to the fix", async () => {
+    const run = await startRun();
+    await fx.emit((await activeStage(run.id)).id, {
+      kind: "pr_opened", prNumber: 42, prUrl: "https://github.com/HamedMP/matrix-os/pull/42", branch: "factory/task-one", headSha: "a".repeat(40),
+    });
+    await fx.complete((await activeStage(run.id)).id, IMPLEMENT_DONE);
+    await fx.complete((await activeStage(run.id)).id, REVIEW_CLEAN);
+    await fill(run.id);
+    await fx.complete((await activeStage(run.id)).id, { passed: false, exitCode: 1, outputTail: "FAIL login.test.ts" });
+    expect(fx.lastDispatch()).toMatchObject({ stageKind: "implement", prior: { kind: "checks_failed", source: "command", result: { outputTail: "FAIL login.test.ts" } } });
+  });
+
+  // Fault: the PR-limits approval was read back from the capped log, so the re-run asked for approval again instead of opening the PR.
+  it("sends a PR-limits approval to the re-run implement", async () => {
+    const run = await startRun();
+    await fill(run.id);
+    await fx.complete((await activeStage(run.id)).id, { ...IMPLEMENT_DONE, prBlocked: "pr_limits_exceeded", branch: "factory/task-one" });
+    const [question] = await fx.store.listQuestions(run.id, { openOnly: true });
+    await fx.commands.answerQuestion(question!.id, "approve", MEMBER);
+    expect(fx.lastDispatch()).toMatchObject({ stageKind: "implement", prior: { kind: "pr_limits_approved", prLimitsApproved: true } });
+  });
+
+  // Fault: past the cap the run.resumed event was dropped, so a resume interrupted before its stage existed was never replayed.
+  it("replays an interrupted resume after the event log is full", async () => {
+    const run = await startRun();
+    await fx.emit((await activeStage(run.id)).id, { kind: "accepted" });
+    await fill(run.id);
+    await fx.commands.applyCommand(run.id, "pause", MEMBER);
+    vi.spyOn(fx.engine, "rerunLatest").mockRejectedValueOnce(new Error("process stopped before the stage"));
+    await expect(fx.commands.applyCommand(run.id, "resume", MEMBER)).rejects.toThrow("process stopped");
+    expect(await repairIdleRun(fx.ctx, fx.engine, (await fx.store.getRun(run.id))!)).toBe("started");
+    expect(fx.lastDispatch()).toMatchObject({ runId: run.id, stageId: "implement" });
+  });
 });

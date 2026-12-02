@@ -15,6 +15,7 @@ import type { FactoryGithubApi, FactoryGithubTokens } from "./github-api.js";
 import { factoryHarnessesFor } from "./harness-support.js";
 import { createFactoryInbox, type InboxMessage } from "./inbox.js";
 import { createFactoryLocalRoutes } from "./local-routes.js";
+import { createMessageLedger } from "./message-ledger.js";
 import { createStageExecutor, readStageState } from "./stage-executor.js";
 import { stageDirFor } from "./stage-inputs.js";
 import { createActiveStages } from "./stage-runtime.js";
@@ -65,7 +66,8 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((message: string, error?: unknown) => console.warn(`[factory-runner] ${message}`, error instanceof Error ? error.name : ""));
   const inbox = createFactoryInbox({ store: options.store, relay: options.relay, now, log, ...(options.flushMs ? { flushMs: options.flushMs } : {}) });
-  const active = createActiveStages();
+  const ledger = createMessageLedger(options.homePath);
+  const active = createActiveStages(ledger);
   const running = new Map<string, { message: InboxMessage; cwd: string | null; done: Promise<void> }>();
   const executor = createStageExecutor({
     homePath: options.homePath, inbox, terminal: options.terminal, active, git: options.git, github: options.github,
@@ -79,8 +81,10 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
   sweepTimer.unref?.();
 
   function track(message: InboxMessage, work: () => Promise<void>, cwd: string | null = null): void {
-    const done = work().catch((error: unknown) => { log("stage run ended with an error", error); }).finally(() => {
+    const done = work().catch((error: unknown) => { log("stage run ended with an error", error); }).finally(async () => {
       running.delete(message.stageRunId);
+      // Its untyped messages were reported as it ended; a crash before this line only reports them once more.
+      await ledger.clear(message.stageRunId).catch((error: unknown) => { log("message ledger clear failed", error); });
     });
     running.set(message.stageRunId, { message, cwd, done });
   }
@@ -117,6 +121,16 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
   }
 
   async function deliverMessages(message: FactoryRelayMessageOf<"stage.message">) {
+    // On disk before any 202: after a hard crash the next start reports these `messages_untyped` instead of losing them.
+    const ids = active.get(message.stageRunId)?.queue.fresh(message.messages) ?? message.messages.map((entry) => entry.messageId);
+    const recorded = await ledger.add(message.stageRunId, ids).catch((error: unknown) => { log("message ledger write failed", error); return null; });
+    if (!recorded) return { status: 503, body: factoryErrorBody("internal_error") };
+    const result = admitMessages(message);
+    if (result.status !== 202) await ledger.remove(message.stageRunId, recorded).catch((error: unknown) => { log("message ledger write failed", error); });
+    return result;
+  }
+
+  function admitMessages(message: FactoryRelayMessageOf<"stage.message">) {
     const stage = active.get(message.stageRunId), added = stage?.queue.enqueue(message.messages);
     if (typeof added === "number") {
       stage!.monitor.setWaiting(false); // a person's message answers or follows up an open question: resume the watch
@@ -188,6 +202,16 @@ export function createFactoryRunner(options: FactoryRunnerOptions): FactoryRunne
     async reconcileOnStart() {
       let reattached = 0;
       let failed = 0;
+      // Messages accepted (202) but never typed before a hard crash go back to pending before anything restarts.
+      for (const stageRunId of await ledger.stageRunIds().catch((error: unknown) => { log("message ledger read failed", error); return []; })) {
+        try {
+          const ids = await ledger.read(stageRunId);
+          if (await inbox.get(stageRunId)) for (let at = 0; at < ids.length; at += 100) await inbox.emit(stageRunId, { kind: "messages_untyped", messageIds: ids.slice(at, at + 100) });
+          await ledger.remove(stageRunId, ids);
+        } catch (error: unknown) {
+          log("untyped message replay failed", error);
+        }
+      }
       for (const { entry } of await inbox.unfinished()) {
         const message = entry.message;
         const cwd = cwdFor(message) ?? `${options.homePath}/factory/respond/${message.stageRunId}`;

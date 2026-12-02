@@ -20,6 +20,8 @@ const MAX_PENDING = 100;
 export interface StageMessageQueue {
   /** Queue messages in order, all or none; ids already seen are skipped. Returns how many were new, or why none were taken. */
   enqueue(messages: readonly RelayThreadMessage[]): number | "full" | "closed";
+  /** The ids `enqueue` would take now: not typed or queued before. */
+  fresh(messages: readonly RelayThreadMessage[]): string[];
   /** Type what is pending now (called on arrival and whenever the agent goes idle). */
   drain(): Promise<void>;
   pending(): number;
@@ -32,6 +34,8 @@ export function createStageMessageQueue(options: {
   ref: TerminalRef;
   /** Told once per batch that could not be typed after its retry. */
   onQueued?: (count: number) => void;
+  /** Awaited before a batch's first part is typed (the crash ledger forgets it); a failure retries the batch later. */
+  onTyping?: (messages: readonly RelayThreadMessage[]) => Promise<void>;
   /** Told once per batch that was typed (the agent's interventions count). */
   onTyped?: (messages: readonly RelayThreadMessage[]) => void;
   setTimer?: (callback: () => void, ms: number) => { cancel(): void };
@@ -72,7 +76,15 @@ export function createStageMessageQueue(options: {
       // A refused part is retried from that part, so earlier parts are never typed twice. A part whose outcome is
       // unknown may have arrived: it is never repeated, but the parts after it were never tried, so they are still typed.
       let refused = false;
-      for (; typedParts < parts.length; typedParts += 1) {
+      if (typedParts === 0 && options.onTyping) {
+        try {
+          await options.onTyping(batch);
+        } catch (error: unknown) {
+          log(`message ledger update failed: ${error instanceof Error ? error.name : "unknown"}`);
+          refused = true;
+        }
+      }
+      for (; !refused && typedParts < parts.length; typedParts += 1) {
         try {
           await options.terminal.send(options.ref, parts[typedParts]!);
         } catch (error: unknown) {
@@ -103,15 +115,17 @@ export function createStageMessageQueue(options: {
     return draining;
   }
 
+  const unseen = (messages: readonly RelayThreadMessage[]) => messages.filter((message, index) => !seen.has(message.messageId) && messages.findIndex((other) => other.messageId === message.messageId) === index);
   return {
     enqueue(messages) {
       if (closed) return "closed";
-      const fresh = messages.filter((message, index) => !seen.has(message.messageId) && messages.findIndex((other) => other.messageId === message.messageId) === index);
+      const fresh = unseen(messages);
       // A full queue refuses the whole delivery (the sender keeps it pending and retries) instead of dropping an accepted message.
       if (queue.length + fresh.length > MAX_PENDING) return "full";
       for (const message of fresh) { remember(message.messageId); queue.push(message); }
       return fresh.length;
     },
+    fresh: (messages) => unseen(messages).map((message) => message.messageId),
     drain,
     pending: () => queue.length,
     close() {

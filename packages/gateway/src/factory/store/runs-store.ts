@@ -15,6 +15,11 @@ import type { FactoryDatabase, FactoryExecutor } from "./schema.js";
 export type RunRow = Selectable<FactoryDatabase["factory_runs"]>;
 export type RunEventRow = Selectable<FactoryDatabase["factory_run_events"]>;
 
+/** High-volume display events: only these stop at the log's cap. Control events (run, stage lifecycle, question, ship) are always kept. */
+const DISPLAY_EVENTS = ["stage.progress", "stage.usage", "stage.reply", "respond.progress", "respond.usage", "respond.reply"];
+/** Hard ceiling for the whole log, display and control events together (matches the factory_runs.event_seq check). */
+export const RUN_EVENT_CEILING = 5 * FACTORY_LIMITS.eventsPerRun;
+
 /** Card statuses a run may claim from (spec "Always listening"). */
 export const CLAIMABLE_CARD_STATUSES = ["backlog", "todo"] as const;
 
@@ -233,18 +238,19 @@ export class FactoryRunsStore extends FactoryEmployeesStore {
     await addUsageTo(this.db, "factory_runs", runId, usage);
   }
 
-  /** Append an event; returns its seq, or null once the run's log is full (1000, the last being one `truncated` marker). */
+  /** Append an event; returns its seq, or null when it is dropped: a display event past seq 1000 (the 1000th is one `truncated` marker), or any event past RUN_EVENT_CEILING. */
   async appendRunEvent(runId: string, event: RunEventInput): Promise<number | null> {
     return this.tx((trx) => this.appendEventIn(trx, runId, event));
   }
 
   protected async appendEventIn(trx: Transaction<FactoryDatabase>, runId: string, event: RunEventInput): Promise<number | null> {
+    const display = DISPLAY_EVENTS.includes(event.type);
     const next = await trx.updateTable("factory_runs").set((eb) => ({ event_seq: eb("event_seq", "+", 1) }))
-      .where("id", "=", runId).where("event_seq", "<", FACTORY_LIMITS.eventsPerRun)
+      .where("id", "=", runId).where("event_seq", "<", display ? FACTORY_LIMITS.eventsPerRun : RUN_EVENT_CEILING)
       .returning("event_seq").executeTakeFirst();
     if (!next) return null;
     const seq = Number(next.event_seq);
-    const truncated = seq === FACTORY_LIMITS.eventsPerRun;
+    const truncated = display && seq === FACTORY_LIMITS.eventsPerRun;
     await trx.insertInto("factory_run_events").values({
       run_id: runId, seq, stage_run_id: truncated ? null : event.stageRunId ?? null,
       type: truncated ? "truncated" : event.type, at: this.now(),
@@ -256,5 +262,11 @@ export class FactoryRunsStore extends FactoryEmployeesStore {
   async listRunEvents(runId: string, options: { afterSeq?: number; limit?: number } = {}): Promise<RunEventRow[]> {
     return this.db.selectFrom("factory_run_events").selectAll().where("run_id", "=", runId)
       .where("seq", ">", options.afterSeq ?? 0).orderBy("seq").limit(Math.min(options.limit ?? 1000, 1000)).execute();
+  }
+
+  /** Every control event of a run, oldest first: what engine decisions read, since the display log stops at its cap. */
+  async listControlEvents(runId: string): Promise<RunEventRow[]> {
+    return this.db.selectFrom("factory_run_events").selectAll().where("run_id", "=", runId)
+      .where("type", "not in", [...DISPLAY_EVENTS, "truncated"]).orderBy("seq").limit(RUN_EVENT_CEILING).execute();
   }
 }

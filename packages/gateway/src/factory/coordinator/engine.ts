@@ -327,7 +327,7 @@ export class FactoryEngine {
     const key = typeof data.stageRunId === "string" ? data.stageRunId : null;
     const previous = (await this.ctx.store.listStageRuns(run.id)).filter((row) => row.id !== key && row.stage_id === stage.id
       && row.stage_kind === "checks" && row.status === "finished" && checksRunFailed(row.result)).length;
-    const logged = key !== null && (await this.ctx.store.listRunEvents(run.id)).some((event) => event.type === "checks.failed"
+    const logged = key !== null && (await this.ctx.store.listControlEvents(run.id)).some((event) => event.type === "checks.failed"
       && (event.data as { stageRunId?: unknown } | null)?.stageRunId === key);
     if (!logged) await this.ctx.store.appendRunEvent(run.id, { type: "checks.failed", data: { ...data, stageId: stage.id } });
     const target = stage.onFailure;
@@ -383,7 +383,7 @@ export class FactoryEngine {
 
   /** True once the card was moved to In review after the run's latest ship gate entry. */
   async shipGateCardMoved(runId: string): Promise<boolean> {
-    const events = await this.ctx.store.listRunEvents(runId);
+    const events = await this.ctx.store.listControlEvents(runId);
     const gate = events.findLast((event) => event.type === "ship.ready")?.seq ?? 0;
     return events.some((event) => event.type === "ship.card_moved" && event.seq > gate);
   }
