@@ -24,6 +24,10 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
   });
 
   const handlers: Record<AppOsCallName, Handler> = {
+    // Authorization already needed the scope in its input.
+    async "permissions.request"() {
+      return { ok: true, result: { granted: true } };
+    },
     async "kernel.submit"(_principal, { app }) {
       const release = submits.admitApp(app.identity);
       if (!release) return appOsFailure("busy");

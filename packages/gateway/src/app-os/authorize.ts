@@ -3,7 +3,7 @@ import {
   type AppOsDescription, type AppOsFailure, type AppOsOperationName, type AppOsOperationState, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
 import { GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
-import { resolveEligibleApp, type AppOsApp } from "./trust.js";
+import { appInstallation, resolveEligibleApp, type AppOsApp } from "./trust.js";
 
 export interface AppOsAuthorizeDeps {
   homePath: string;
@@ -39,7 +39,9 @@ export async function authorizeAppOs(
     const resolved = await resolveEligibleApp(deps.homePath, app);
     if (!resolved) return appOsFailure("denied");
     if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
-    if (!await approved(deps, resolved, scope)) return appOsFailure("approval_required", scope);
+    if (!await approved(deps, resolved, scope)) {
+      return appOsFailure("approval_required", scope, appInstallation(resolved));
+    }
     return { ok: true, app: resolved, scope, input: parsed.data };
   } catch (error: unknown) {
     if (!(error instanceof GrantsUnavailableError)) {
@@ -72,6 +74,11 @@ export async function describeAppOs(
   const state = (name: AppOsOperationName): AppOsOperationState => {
     if (!resolved) return "denied";
     const { scope } = APP_OS_OPERATIONS[name];
+    // Its input names the scope, so it is usable once there is a risky one to ask for.
+    if (scope === null) {
+      if (!resolved.declared.some(declared => APP_OS_SCOPES[declared].tier === "risky")) return "undeclared";
+      return served(name) ? "available" : "unavailable";
+    }
     if (APP_OS_IMPLIED_SCOPES[name] !== scope && !declares(resolved, scope)) return "undeclared";
     if (!served(name)) return "unavailable";
     if (APP_OS_SCOPES[scope].tier === "ordinary") return "available";

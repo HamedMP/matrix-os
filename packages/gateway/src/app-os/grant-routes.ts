@@ -4,12 +4,13 @@ import {
   APP_OS_SCOPES, AppOsGrantRequestSchema, AppOsScopeSchema, appOsFailure, appOsScopeSatisfied,
   type AppOsCallReply, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
+import { timingSafeStringEquals } from "../security/timing-safe.js";
 import type { AppFileAdmission } from "../app-files/admission.js";
 import { APP_OS_IMPLIED_SCOPES } from "./authorize.js";
-import { GrantsFullError, GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
+import { GrantRefusedError, GrantsFullError, GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
 import type { AppOsOwnerResolver } from "./owner.js";
 import { appOsBodyLimit, readAppOsBody, requireAppOsOwner } from "./routes.js";
-import { describeInstalledApp, resolveEligibleApp } from "./trust.js";
+import { appInstallation, describeInstalledApp } from "./trust.js";
 
 const MAX_GRANT_BODY_BYTES = 4 * 1024;
 
@@ -33,6 +34,7 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
       const reply = await work();
       return reply instanceof Response ? reply : context.json(reply);
     } catch (error: unknown) {
+      if (error instanceof GrantRefusedError) return context.json(error.failure);
       if (error instanceof GrantsFullError) return context.json(appOsFailure("too_large"));
       if (!(error instanceof GrantsUnavailableError)) {
         console.warn("[app-os] grant request failed", error instanceof Error ? error.name : "UnknownError");
@@ -56,13 +58,20 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
   routes.post("/", appOsBodyLimit(MAX_GRANT_BODY_BYTES), context => answer(context, async () => {
     const body = await readAppOsBody<AppOsGrantRequest>(context, AppOsGrantRequestSchema);
     if ("response" in body) return body.response;
-    const { app, scope } = body.data;
+    const { app, scope, installation } = body.data;
     if (APP_OS_SCOPES[scope].tier !== "risky") return appOsFailure("invalid_request");
-    const resolved = await resolveEligibleApp(homePath, app);
-    if (!resolved) return appOsFailure("denied");
-    const implied: AppOsScope[] = Object.values(APP_OS_IMPLIED_SCOPES);
-    if (!implied.includes(scope) && !appOsScopeSatisfied(resolved.declared, scope)) return appOsFailure("undeclared", scope);
-    await grants.grant(resolved, scope);
+    // Runs inside the store's write, so the app checked here is the app stored.
+    await grants.grant(async () => {
+      const installed = await describeInstalledApp(homePath, app);
+      if (!installed) throw new GrantRefusedError(appOsFailure("denied"));
+      if (!timingSafeStringEquals(installation, appInstallation(installed.app))) throw new GrantRefusedError(appOsFailure("conflict"));
+      if (!installed.eligible) throw new GrantRefusedError(appOsFailure("denied"));
+      const implied: AppOsScope[] = Object.values(APP_OS_IMPLIED_SCOPES);
+      if (!implied.includes(scope) && !appOsScopeSatisfied(installed.app.declared, scope)) {
+        throw new GrantRefusedError(appOsFailure("undeclared", scope));
+      }
+      return installed.app;
+    }, scope);
     return { ok: true, result: null };
   }));
 
