@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import { parseNotificationAlert, parseNotificationDismiss } from "../../apps/mobile/lib/notifications/wire.js";
 import { createPushAdapter } from "../../packages/gateway/src/channels/push.js";
 import { createGatewayChatEventStream } from "../../packages/gateway/src/chat/gateway-event-stream.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -219,8 +220,10 @@ describe("owner notification reconciliation HTTP API", () => {
   });
 
   it("dismisses a late accepted push after the owned row resolves, including after a router restart", async () => {
+    const runtimeSlot = "staging";
+    app = mount(handle, db, runtimeSlot);
     const tokens = createPushTokenStore(db);
-    const push = createPushAdapter({ tokens, ownerId: owner.ownerId, handle, now: () => now,
+    const push = createPushAdapter({ tokens, ownerId: owner.ownerId, handle, runtimeSlot, now: () => now,
       attentionReceipts: createPushDeliveryReceipts(db) });
     const transport = createExpoNotificationTransport({ db, ownerId: owner.ownerId, push });
     const preferences = async () => DEFAULT_NOTIFICATION_PREFERENCES;
@@ -247,7 +250,7 @@ describe("owner notification reconciliation HTTP API", () => {
       await vi.waitFor(() => expect(batches).toHaveLength(1));
       const { id } = await db.selectFrom("notification_events").select("id").executeTakeFirstOrThrow();
       expect(batches[0]).toMatchObject([{ to: "owner_accepted_device", badge: 1,
-        data: { v: 1, notificationId: id, handle, target: { type: "chat", chatId } } }]);
+        data: { v: 1, notificationId: id, handle, runtimeSlot, target: { type: "chat", chatId } } }]);
       expect((await request(`/${id}/opened`, "synthetic-owner", { method: "POST" })).status).toBe(204);
       await another.tick();
       expect(batches).toHaveLength(1);
@@ -267,9 +270,18 @@ describe("owner notification reconciliation HTTP API", () => {
         .toEqual([["alert"], ["dismiss"]]);
       expect(batches[1]).toEqual([{
         to: "owner_accepted_device", contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
-        data: { v: 1, type: "dismiss", handle, notificationIds: [id], badge: 0 },
+        data: { v: 1, type: "dismiss", handle, runtimeSlot, notificationIds: [id], badge: 0 },
       }]);
-      expect(await (await request("?state=open")).json()).toEqual({ handle, badge: 0, notifications: [], nextCursor: null });
+      const delivered = parseNotificationAlert(batches[0]?.[0]?.data);
+      const dismiss = parseNotificationDismiss({
+        notification: null,
+        data: { dataString: JSON.stringify(batches[1]?.[0]?.data) },
+      });
+      // Expo SDK 58's iOS bridge passes the APNs body as data.dataString.
+      expect(delivered).toMatchObject({ handle, runtimeSlot, notificationId: id });
+      expect(dismiss).toMatchObject({ handle, runtimeSlot });
+      expect(dismiss?.notificationIds).toEqual([delivered?.notificationId]);
+      expect(await (await request("?state=open")).json()).toEqual({ handle, runtimeSlot, badge: 0, notifications: [], nextCursor: null });
     } finally {
       releaseVisible();
       stream.shutdown();

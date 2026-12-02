@@ -3,10 +3,14 @@ import { Linking } from "react-native";
 import { Button, Spacer, Text } from "@/components/ui";
 import { SettingsSwitchRow } from "./SettingsSurface";
 import type { NotificationComputer } from "@/lib/use-notification-computer";
-import { disablePushNotifications, enablePushNotifications, isPushNotificationsEnabled, PushIdentityUnavailableError } from "@/lib/push";
-import { queuePushChange, subscribePushTurnedOff } from "@/lib/push-registration-sync";
+import {
+  disablePushNotifications, enablePushNotifications, isPushNotificationsEnabled, PushIdentityUnavailableError, type PushRegistrationSession,
+} from "@/lib/push";
+import { queuePushChange, subscribePushTurnedOff, waitForPushChanges } from "@/lib/push-registration-sync";
+import { matchesNotificationDeliveryScope, notificationDeliveryGuard } from "@/lib/notifications/native-state";
 
 type Scope = { active: boolean; computer: NotificationComputer };
+type StatusRecovery = { ownerId: string; session: PushRegistrationSession; revision: number };
 type PushState = { scope: Scope; enabled: boolean | null; target: boolean | null; error: boolean; identityUnavailable?: boolean; consentUnknown?: boolean };
 
 export function DevicePushSettings({ computer }: { computer: NotificationComputer }) {
@@ -15,30 +19,40 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
   useLayoutEffect(() => { currentScope.current = scope; }, [scope]);
   const [state, setState] = useState<PushState>({ scope, enabled: null, target: null, error: false });
   const pending = useRef<typeof scope | null>(null);
+  const statusRevision = useRef(0);
   const current: PushState = state.scope === scope ? state : { scope, enabled: null, target: null, error: false };
   const active = () => scope.active && currentScope.current === scope;
   function change(update: Parameters<typeof setState>[0]) {
     if (scope.active && currentScope.current === scope) setState(update);
   }
-  function readStatus() {
-    return queuePushChange(async () => {
-      if (!active() || !computer.client) return null;
-      const session = await computer.session();
-      if (!active()) return null;
-      if (!session) throw new Error("Computer unavailable");
-      return isPushNotificationsEnabled(session);
-    });
+  async function readStatus(expected?: PushRegistrationSession) {
+    await waitForPushChanges();
+    if (!active() || !computer.client) return null;
+    const session = await computer.session();
+    if (!active()) return null;
+    if (!session || (expected && (session.ownerId !== expected.ownerId || session.gatewayUrl !== expected.gatewayUrl))) {
+      throw new Error("Computer unavailable");
+    }
+    return isPushNotificationsEnabled(session);
   }
-  async function reload() {
-    if (!active() || pending.current === scope) return;
+  async function reload(recovery?: StatusRecovery) {
+    const revision = recovery?.revision ?? statusRevision.current;
+    const canApplyStatus = () => active() && statusRevision.current === revision;
+    const matchesScope = () => !recovery || matchesNotificationDeliveryScope(recovery.ownerId, recovery.session.gatewayUrl);
+    if (!canApplyStatus() || pending.current === scope) return;
     pending.current = scope;
-    change({ scope, enabled: null, target: null, error: false });
     try {
-      const enabled = await readStatus();
-      if (active()) change({ scope, enabled, target: null, error: false, consentUnknown: enabled === null && computer.client !== null });
+      if (!await matchesScope() || !canApplyStatus()) return;
+      change({ scope, enabled: null, target: null, error: false });
+      const enabled = await readStatus(recovery?.session);
+      const stillSelected = await matchesScope();
+      if (!canApplyStatus()) return;
+      if (!stillSelected) throw new Error("Computer unavailable");
+      change({ scope, enabled, target: null, error: false, consentUnknown: enabled === null && computer.client !== null });
     } catch (error: unknown) {
+      if (!canApplyStatus()) return;
       console.warn("[mobile] Push status unavailable", error instanceof Error ? error.name : "unknown");
-      if (active()) change({ scope, enabled: null, target: null, error: true, identityUnavailable: error instanceof PushIdentityUnavailableError });
+      change({ scope, enabled: null, target: null, error: true, identityUnavailable: error instanceof PushIdentityUnavailableError });
     } finally {
       if (pending.current === scope) pending.current = null;
     }
@@ -47,27 +61,37 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
     scope.active = true;
     void reload();
     const unsubscribe = subscribePushTurnedOff((key) => {
-      if (active() && key === computer.key) change((value) => ({ ...value, enabled: false, consentUnknown: false }));
+      if (!active() || key !== computer.key) return;
+      // The confirmed opt-out supersedes any status read already in flight.
+      statusRevision.current += 1;
+      change((value) => ({ ...value, enabled: false, consentUnknown: false }));
     });
     return () => { scope.active = false; unsubscribe(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
   async function toggle(enabled: boolean) {
     if (!active() || !computer.client || (current.enabled === null && !(current.consentUnknown || enabled && current.identityUnavailable)) || pending.current === scope) return;
+    const isDeliveryCurrent = notificationDeliveryGuard();
+    const canChange = () => active() && isDeliveryCurrent();
+    if (!canChange()) return;
     pending.current = scope;
     change({ ...current, scope, target: enabled, error: false });
+    let recovery: StatusRecovery | undefined;
     try {
+      const session = await computer.session();
+      if (!canChange()) return;
+      if (!session) throw new Error("Computer unavailable");
       await queuePushChange(async () => {
-        if (!active()) return;
-        const session = await computer.session();
-        if (!active()) return;
-        if (!session) throw new Error("Computer unavailable");
+        if (!canChange()) return;
+        if (computer.nativeOwnerId) recovery = { ownerId: computer.nativeOwnerId, session, revision: statusRevision.current };
         if (enabled) await enablePushNotifications(session);
         else await disablePushNotifications(session);
       });
-      if (active()) change({ scope, enabled, target: null, error: false });
+      if (canChange()) change({ scope, enabled, target: null, error: false });
     } catch (error: unknown) {
+      if (!canChange()) return;
       console.warn("[mobile] Push setting failed", error instanceof Error ? error.name : "unknown");
+      const revision = statusRevision.current;
       let enabled: boolean | null = null;
       let identityUnavailable = false;
       let consentUnknown = false;
@@ -78,9 +102,18 @@ export function DevicePushSettings({ computer }: { computer: NotificationCompute
         console.warn("[mobile] Push reconciliation unavailable", statusError instanceof Error ? statusError.name : "unknown");
         identityUnavailable = statusError instanceof PushIdentityUnavailableError;
       }
-      if (active()) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
+      if (canChange()) {
+        if (statusRevision.current === revision) change({ scope, enabled, target: null, error: true, identityUnavailable, consentUnknown });
+        else change((value) => ({ ...value, target: null }));
+      }
     } finally {
-      if (pending.current === scope) pending.current = null;
+      if (pending.current === scope) {
+        pending.current = null;
+        if (!canChange() && active()) {
+          change((value) => ({ ...value, target: null }));
+          if (recovery) await reload(recovery);
+        }
+      }
     }
   }
   return <DevicePushControls connected={computer.client !== null} current={current}
