@@ -4,6 +4,9 @@ Matrix apps use one host contract on Web Canvas, Web Desktop, Electron Desktop,
 Web Mobile and Native Mobile. Hosts inject `window.MatrixOS` before app code and
 supply authenticated requests without passing credentials into the app.
 
+Terminals, approvals and the rest of `MatrixOS.os` are in the
+[App OS API guide](app-os-api.md).
+
 ## Runtime contract
 
 - `capabilities()` returns `{ version: 1, integrations, ai }`; these flags reflect
