@@ -54,7 +54,7 @@ function bridgeFixture(filesRequest = { files: vi.fn(async () => STAT as unknown
     authGeneration: () => generation, generate: vi.fn(), aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
     gatewayOrigin: () => "https://gateway.test", filesRequest,
   });
-  bridge.register(7, "docs");
+  bridge.register(7, "docs", "docs", { binding: { version: 1, operations: [], installation: "a".repeat(64) }, onReplaced: vi.fn() });
   const frame = {};
   const event = { senderFrame: frame, sender: { id: 7, mainFrame: frame, getURL: () => "https://gateway.test/apps/docs/", isDestroyed: () => false } };
   const handlers = new Map<string, Handler>();
@@ -63,11 +63,12 @@ function bridgeFixture(filesRequest = { files: vi.fn(async () => STAT as unknown
 }
 
 describe("main process identity binding", () => {
-  it("stamps the registered app identity and drops any app the view names", async () => {
+  it("stamps the registered app identity and installation, and refuses any the view names", async () => {
     const f = bridgeFixture();
     await expect(f.files(f.event, { kind: "files.stat", path: "Documents/plan.docx" })).resolves.toEqual(STAT);
-    expect(f.filesRequest.files).toHaveBeenCalledWith("docs", { kind: "files.stat", path: "Documents/plan.docx" }, expect.any(AbortSignal));
+    expect(f.filesRequest.files).toHaveBeenCalledWith("docs", { kind: "files.stat", path: "Documents/plan.docx" }, expect.any(AbortSignal), "a".repeat(64));
     await expect(f.files(f.event, { kind: "files.stat", path: "Documents/plan.docx", app: "mail" })).resolves.toEqual(appFileErrorBody("invalid_request"));
+    await expect(f.files(f.event, { kind: "files.stat", path: "Documents/plan.docx", installation: "b".repeat(64) })).resolves.toEqual(appFileErrorBody("invalid_request"));
     expect(f.filesRequest.files).toHaveBeenCalledTimes(1);
   });
 
