@@ -115,6 +115,7 @@ describe("a message that names only the app's origin", () => {
     app.start(page);
     await app.ready(origin, "one");
     await app.use(origin, "one");
+    app.start(page);
     await app.ready(page, "two");
     await app.use(origin, "two");
     expect(app.sent()).toBe(0);

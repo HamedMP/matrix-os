@@ -1,6 +1,6 @@
 import {
   APP_OS_CALLS_IN_FLIGHT_PER_APP, APP_OS_ENVELOPE_BYTES, APP_OS_HOST_TIMEOUT_MS, APP_OS_PROMPT_TIMEOUT_MS, AppOsError,
-  MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
   isAppOsAppOperationName,
 } from "@matrix-os/contracts/app-os";
 import { z } from "zod/v4";
@@ -11,6 +11,16 @@ const MAX_BATCH_CHARS = 64 * 1024;
 const MAX_BATCH_ITEMS = 256;
 /** Events too large for one script that may wait on one stream. */
 const MAX_WAITING_SNAPSHOTS = 2;
+/** Memory of everything that waits for one page: four replies of the largest size, at two bytes a character. */
+const MAX_QUEUED_BYTES = 4 * 2 * MAX_APP_OS_CALL_REPLY_BYTES;
+/** Replies and streams that may wait at once. The injected client has at most 32 requests and 8 streams. */
+const MAX_LANES = 64;
+/**
+ * A page that confirms nothing for this many checks in a row has stalled. The
+ * phone can suspend the app between two checks, so one late check is not enough.
+ */
+const CONFIRM_CHECK_MS = 10_000;
+const CONFIRM_CHECKS = 3;
 /** The page gives up only after every native deadline has passed. */
 export const APP_OS_PAGE_TIMEOUT_MS = APP_OS_PROMPT_TIMEOUT_MS + 4 * APP_OS_HOST_TIMEOUT_MS;
 
@@ -41,11 +51,45 @@ interface Lane { target: { reply: number } | { stream: number }; items: Item[]; 
  * page confirms the last one, so a busy page slows delivery instead of
  * collecting scripts. Each stream and reply has its own lane and lanes take
  * turns, so a long snapshot does not hold up the others.
+ *
+ * When the page stops confirming, or too much waits for it, everything that
+ * waits is dropped for one last `ended` script. Nothing else is queued until
+ * the page confirms that one.
  */
-function createPageQueue(inject: (batch: object) => void, onOverflow: (stream: number) => void) {
+function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
+  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void;
+}) {
   const lanes = new Map<string, Lane>();
+  let queuedBytes = 0;
+  let stalled = false;
+  let check: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let unconfirmed = 0;
+
+  function stall(): void {
+    console.warn("[app-os] the page stopped taking messages");
+    clearTimeout(check);
+    lanes.clear();
+    queuedBytes = 0;
+    stalled = true;
+    onStalled();
+    unconfirmed = ++seq;
+    inject({ seq, ended: true });
+  }
+
+  function expectConfirmation(checks: number): void {
+    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1); }, CONFIRM_CHECK_MS);
+  }
+
+  /** Queues one item, or stalls when the page has too much waiting. */
+  function push(target: Lane["target"], item: Item): void {
+    if (stalled) return;
+    const lane = laneFor(target);
+    if ("text" in item) queuedBytes += 2 * item.text.length;
+    if (lanes.size > MAX_LANES || queuedBytes > MAX_QUEUED_BYTES) { stall(); return; }
+    lane.items.push(item);
+    flush();
+  }
 
   function flush(): void {
     const next = lanes.entries().next();
@@ -64,11 +108,13 @@ function createPageQueue(inject: (batch: object) => void, onOverflow: (stream: n
       item.offset = stop;
       if (!last) break;
       lane.items.shift();
+      queuedBytes -= 2 * item.text.length;
       if (item.text.length > MAX_BATCH_CHARS) lane.snapshots--; else lane.smallChars -= item.text.length;
     }
     lanes.delete(key);
     if (lane.items.length > 0) lanes.set(key, lane);
     unconfirmed = ++seq;
+    expectConfirmation(CONFIRM_CHECKS);
     inject({ seq, ...lane.target, items });
   }
 
@@ -80,30 +126,55 @@ function createPageQueue(inject: (batch: object) => void, onOverflow: (stream: n
   }
 
   return {
-    reply(id: number, body: unknown) { laneFor({ reply: id }).items.push({ text: JSON.stringify(body), offset: 0 }); flush(); },
+    reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
     event(stream: number, event: unknown) {
+      if (stalled) return;
       const text = JSON.stringify(event);
       const lane = laneFor({ stream });
       if (text.length > MAX_BATCH_CHARS) lane.snapshots++; else lane.smallChars += text.length;
       if (lane.snapshots > MAX_WAITING_SNAPSHOTS || lane.smallChars > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+        for (const item of lane.items) if ("text" in item) queuedBytes -= 2 * item.text.length;
         lane.items = [];
         onOverflow(stream);
         return;
       }
-      lane.items.push({ text, offset: 0 });
+      push({ stream }, { text, offset: 0 });
+    },
+    close(stream: number, reason: string) { push({ stream }, { close: reason }); },
+    confirm(confirmed: unknown) {
+      if (!unconfirmed || confirmed !== unconfirmed) return;
+      clearTimeout(check);
+      unconfirmed = 0;
+      if (stalled) { stalled = false; onResumed(); }
       flush();
     },
-    close(stream: number, reason: string) { laneFor({ stream }).items.push({ close: reason }); flush(); },
-    confirm(confirmed: unknown) { if (unconfirmed && confirmed === unconfirmed) { unconfirmed = 0; flush(); } },
+    dispose() { clearTimeout(check); lanes.clear(); },
   };
 }
 
-/** Native side of `MatrixOS.os` for one document. `host` is null when the app has no App OS connection. */
-export function createAppOsPage(host: MobileAppOsHost | null, inject: (batch: object) => void) {
+/**
+ * Native side of `MatrixOS.os` for one document. `createHost` gives null when
+ * the app has no App OS connection. A page that stalls loses its host, and gets
+ * a new one once it runs again.
+ */
+export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject: (batch: object) => void) {
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
+  let host = createHost();
   let active = true;
+  let stalled = false;
+  let stalls = 0;
   let running = 0;
-  const queue = createPageQueue((batch) => { if (active) inject(batch); }, (stream) => finish(stream, "overflow"));
+  function endHost(): void {
+    streams.clear();
+    host?.dispose();
+    host = null;
+  }
+  const queue = createPageQueue({
+    inject: (batch) => { if (active) inject(batch); },
+    onOverflow: (stream) => finish(stream, "overflow"),
+    onStalled: () => { stalled = true; stalls++; endHost(); },
+    onResumed: () => { stalled = false; host = createHost(); },
+  });
 
   function finish(stream: number, reason: string): void {
     const handle = streams.get(stream);
@@ -137,6 +208,9 @@ export function createAppOsPage(host: MobileAppOsHost | null, inject: (batch: ob
 
   return {
     async request(id: number, frame: unknown): Promise<void> {
+      // The `ended` script rejects this one in the page.
+      if (!active || stalled) return;
+      const before = stalls;
       let body: unknown;
       if (running >= APP_OS_CALLS_IN_FLIGHT_PER_APP) body = appOsFailure("busy");
       else {
@@ -148,7 +222,7 @@ export function createAppOsPage(host: MobileAppOsHost | null, inject: (batch: ob
           body = { ok: false, error: { code, message, ...(scope ? { scope } : {}) } };
         } finally { running--; }
       }
-      if (active) queue.reply(id, body);
+      if (active && stalls === before) queue.reply(id, body);
     },
     /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }`. */
     receive(message: Record<string, unknown>): void {
@@ -163,13 +237,13 @@ export function createAppOsPage(host: MobileAppOsHost | null, inject: (batch: ob
         finish(stream, "unavailable");
       }
     },
-    dispose(): void { active = false; streams.clear(); host?.dispose(); },
+    dispose(): void { active = false; queue.dispose(); endHost(); },
   };
 }
 
 /**
  * Page half, placed inside the bridge function. It uses that function's
- * `call`, `resolveReply`, `launch` and `documentId`, and defines `appOs`.
+ * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs`.
  */
 export const APP_OS_PAGE_SOURCE = `
     ${MATRIX_APP_OS_SOURCE}
@@ -178,6 +252,12 @@ export const APP_OS_PAGE_SOURCE = `
     function endOsStream(id,reason){var handlers=osStreams[id];delete osStreams[id];if(handlers)handlers.onClose(reason);}
     window.__matrixAppStream=function(batch){
       if(!batch||batch.launchId!==launch||batch.documentId!==documentId)return;
+      if(batch.ended){
+        postStream({confirm:batch.seq});osParts={};
+        rejectOsRequests();
+        Object.keys(osStreams).forEach(function(id){endOsStream(id,"unavailable");});
+        return;
+      }
       var key=batch.reply?"r"+batch.reply:"s"+batch.stream;
       batch.items.forEach(function(item){
         if(item.close!==undefined){delete osParts[key];endOsStream(batch.stream,item.close);return;}
