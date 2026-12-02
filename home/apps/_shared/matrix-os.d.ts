@@ -272,6 +272,55 @@ export interface MatrixOSCollaboration {
   onChange(callback: () => void): () => void;
 }
 
+// ---------------------------------------------------------------- App OS
+
+/** Every `os` and `terminal` method rejects with `name: "AppOsError"`, one of these codes and fixed text. */
+export type MatrixOSErrorCode =
+  | "invalid_request"
+  | "undeclared"
+  | "approval_required"
+  | "denied"
+  | "not_found"
+  | "conflict"
+  | "busy"
+  | "too_large"
+  | "unavailable";
+
+export interface MatrixOSStreamHandlers {
+  onEvent?(event: unknown): void;
+  /** Called once. Subscribe again to go on; nothing reconnects by itself. */
+  onClose?(reason: string): void;
+}
+
+export interface MatrixOSStream {
+  send(frame: unknown): void;
+  close(): void;
+}
+
+/**
+ * Matrix capabilities under the scopes in `permissions` of matrix.json. A risky
+ * one asks the owner once per app. Shapes: packages/contracts/src/app-os.
+ */
+export interface MatrixOSSystem {
+  describe(): Promise<{
+    version: number;
+    operations: { name: string; state: "available" | "needs_approval" | "undeclared" | "denied" | "unavailable" }[];
+  }>;
+  call(operation: string, input?: unknown): Promise<unknown>;
+  subscribe(operation: string, input: unknown, handlers: MatrixOSStreamHandlers): Promise<MatrixOSStream>;
+}
+
+export interface MatrixOSTerminal {
+  tabs: { list(input?: Record<string, never>): Promise<unknown> };
+  events(input: Record<string, never>, handlers: MatrixOSStreamHandlers): Promise<MatrixOSStream>;
+  tab: {
+    attach(
+      input: { ref: { workspaceId: string; tabId: string }; mode: "observe" | "control"; cols: number; rows: number; fromSeq?: number },
+      handlers: MatrixOSStreamHandlers,
+    ): Promise<MatrixOSStream>;
+  };
+}
+
 // ---------------------------------------------------------------- bridge
 
 export interface MatrixOSBridge {
@@ -282,7 +331,12 @@ export interface MatrixOSBridge {
   /** Active design id, also set as `data-matrix-design` on the root element. */
   design: string;
 
-  /** Sends `context` to the agent as a task from this app. Returns nothing. */
+  /** Absent on older hosts and in shared apps. Check for it before use. */
+  os?: MatrixOSSystem;
+  /** Typed helpers over `os`. */
+  terminal?: MatrixOSTerminal;
+
+  /** Sends `context` to the agent as a task from this app, once the owner allowed that. Returns nothing. */
   generate(context: string): void;
   /** Asks the agent to go to `route`, with optional context. */
   navigate(route: string, context?: string): void;

@@ -134,9 +134,11 @@ describe("approval queue", () => {
     await flush();
     prompts[0]!.answer(true);
     await refused;
-    void queue.request("d", "term", "Term", "agents.run").catch(() => undefined);
+    const again = queue.request("d", "term", "Term", "agents.run");
     await flush();
     expect(prompts).toHaveLength(2);
+    queue.disposeDocument("d");
+    expect(await again).toBe("denied");
   });
 
   it("never prompts for an ordinary scope", async () => {
