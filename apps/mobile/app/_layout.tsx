@@ -414,7 +414,7 @@ function GatewayShell() {
                 />
               </Stack>
               <ToastHost />
-              <NotificationRouter connected={gateway !== null} setGateway={setGateway} />
+              <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
               <PushRegistrationSync />
               <NativeNotificationSync />
               <OtaUpdatePrompt />

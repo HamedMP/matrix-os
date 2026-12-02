@@ -123,9 +123,11 @@ it("shows an actionable banner, clears on resolve and closes on background befor
 });
 
 it.each([
-  ["lets routing fall back for an unlisted tab", false],
-  ["opens the exact listed tab", true],
-])("%s", async (_scenario, listed) => {
+  ["lets routing fall back for an unlisted tab", false, null, false],
+  ["opens the exact listed tab", true, null, false],
+  ["keeps the already visible terminal quiet", true, GATEWAY, true],
+  ["keeps the banner for a tab open on another computer", true, `${GATEWAY}?runtime=preview-1`, false],
+])("%s", async (_scenario, listed, visibleGateway, inline) => {
   mockComputer = computer(GATEWAY);
   setState("active");
   const fetch = installGatewayFetchMock({
@@ -141,7 +143,14 @@ it.each([
   const open = jest.fn(() => true);
   render(
     <SafeAreaProvider initialMetrics={initialMetrics}>
-      <NativeNotificationPresence open={open} />
+      <NativeNotificationPresence {...{
+        open,
+        visibleTerminal: visibleGateway ? {
+          ownerId: mockComputer.nativeOwnerId,
+          gatewayUrl: visibleGateway,
+          session: `${TERMINAL_REF.workspaceId}:${TERMINAL_REF.tabId}`,
+        } : null,
+      }} />
     </SafeAreaProvider>,
   );
   await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
@@ -156,6 +165,11 @@ it.each([
   if (!listed) {
     expect(screen.queryByText("Your agent finished a reply")).toBeNull();
     expect(last(socket)).toEqual({ type: "ack", id: NOTIFICATION_ID, outcome: "unavailable" });
+    return;
+  }
+  if (inline) {
+    expect(screen.queryByText("Your agent finished a reply")).toBeNull();
+    expect(last(socket)).toEqual({ type: "ack", id: NOTIFICATION_ID, outcome: "inline" });
     return;
   }
   expect(last(socket)).toMatchObject({ type: "presence" });

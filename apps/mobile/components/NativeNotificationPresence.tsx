@@ -26,22 +26,32 @@ type OpenBanner = (
 ) => boolean | Promise<boolean>;
 
 type VisibleBanner = { notification: NotificationView; destination: NativeNotificationDestination };
+type VisibleTerminal = { ownerId: string; gatewayUrl: string; session: string };
 
-export function NativeNotificationPresence({ open }: { open: OpenBanner }) {
+export function NativeNotificationPresence({ open, visibleTerminal }: {
+  open: OpenBanner;
+  visibleTerminal?: VisibleTerminal | null;
+}) {
   const { client, url, nativeOwnerId, key } = useNotificationComputer();
   if (Platform.OS === "web" || !client || !url || !nativeOwnerId) return null;
-  return <ForegroundNotificationPresence key={key} client={client} gatewayUrl={url} ownerId={nativeOwnerId} open={open} />;
+  const terminal = visibleTerminal?.ownerId === nativeOwnerId && visibleTerminal.gatewayUrl === url
+    ? visibleTerminal.session : null;
+  return <ForegroundNotificationPresence
+    key={key} client={client} gatewayUrl={url} ownerId={nativeOwnerId} open={open} visibleTerminal={terminal}
+  />;
 }
 
-function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
+function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open, visibleTerminal }: {
   client: GatewayClient;
   gatewayUrl: string;
   ownerId: string;
   open: OpenBanner;
+  visibleTerminal: string | null;
 }) {
   const view = useVisibleNotificationChat();
   const socketRef = useRef<NotificationPresenceSocket | null>(null);
   const viewRef = useRef<typeof view>(null);
+  const terminalRef = useRef<string | null>(null);
   const bannerRef = useRef<VisibleBanner | null>(null);
   const opening = useRef(0);
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -50,8 +60,10 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
   useLayoutEffect(() => {
     const currentView = view?.ownerId === ownerId && view.gatewayUrl === gatewayUrl ? view : null;
     viewRef.current = currentView;
+    terminalRef.current = visibleTerminal;
     socketRef.current?.setViewing(currentView);
-  }, [gatewayUrl, ownerId, view]);
+    socketRef.current?.setViewingTerminal(visibleTerminal);
+  }, [gatewayUrl, ownerId, view, visibleTerminal]);
 
   useLayoutEffect(() => {
     let disposed = false;
@@ -116,6 +128,7 @@ function ForegroundNotificationPresence({ client, gatewayUrl, ownerId, open }: {
         });
         socketRef.current = socket;
         socket.setViewing(viewRef.current);
+        socket.setViewingTerminal(terminalRef.current);
         socket.setActive(true);
       }).catch((error: unknown) => {
         if (canUseNative()) warnNotification(error);

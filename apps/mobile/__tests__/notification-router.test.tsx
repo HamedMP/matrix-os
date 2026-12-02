@@ -5,8 +5,12 @@ import * as Notifications from "expo-notifications";
 
 import { NotificationRouter } from "../components/NotificationRouter";
 
+const mockNativeTerminalView = jest.fn();
 jest.mock("@/components/NativeNotificationPresence", () => ({
-  NativeNotificationPresence: () => null,
+  NativeNotificationPresence: ({ visibleTerminal }: { visibleTerminal: unknown }) => {
+    mockNativeTerminalView(visibleTerminal);
+    return null;
+  },
 }));
 
 const mockNavigation = { name: "root navigation" };
@@ -47,6 +51,7 @@ const ALICE = {
 const BOB = { ...ALICE, handle: "bob", runtimeSlot: "preview-1", label: "Preview Computer", kind: "preview", gatewayPath: "/vm/bob?runtime=preview-1" };
 const mockGateway = {
   computer: ALICE as typeof ALICE | null,
+  gatewayUrl: "https://app.matrix-os.com/vm/alice",
   isComputerPending: false,
   userId: "user_1",
   session: jest.fn(async () => ({ token: "clerk-token", gatewayUrl: "https://app.matrix-os.com/vm/alice" })),
@@ -578,6 +583,22 @@ describe("a notification that arrives while the app is open", () => {
     renderRouter();
 
     await expect(present({ chatId: CHAT_ID })).resolves.toMatchObject({ shouldShowBanner: true });
+  });
+
+  it("scopes the visible terminal to the selected computer and clears it on blur", () => {
+    mockSegments = ["terminal-session", "[session]"];
+    mockSearchParams = { session: TERMINAL };
+    const screen = () => (
+      <NotificationRouter connected selectedGatewayUrl="https://app.matrix-os.com" setGateway={setGateway} />
+    );
+    const view = render(screen());
+    expect(mockNativeTerminalView).toHaveBeenLastCalledWith({
+      ownerId: "user_1", gatewayUrl: "https://app.matrix-os.com/vm/alice", session: TERMINAL,
+    });
+
+    mockSegments = ["(drawer)", "(tabs)", "settings"];
+    view.rerender(screen());
+    expect(mockNativeTerminalView).toHaveBeenLastCalledWith(null);
   });
 
   it("stays quiet for a thread whose terminal is on screen", async () => {

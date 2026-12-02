@@ -149,6 +149,30 @@ describe("foreground notification socket", () => {
     },
   );
 
+  it("checks terminal focus again after a pending target lookup", async () => {
+    const { client, sockets, findTerminal, display } = setup();
+    const session = "tws_00000000000000000000000000000001:tt_00000000000000000000000000000001";
+    let complete!: (session: string) => void;
+    findTerminal.mockReturnValue(new Promise<string>((resolve) => { complete = resolve; }));
+    client.setViewingTerminal(session);
+    client.setActive(true);
+    await Promise.resolve();
+    const [socket] = sockets;
+    socket.open();
+    socket.receive({ type: "ready" });
+    const thread = { ...notification, target: { type: "thread", threadId: "thread_b5fixture" } } satisfies NotificationView;
+    socket.receive({ type: "show", notification: thread });
+
+    client.setViewingTerminal(null);
+    complete(session);
+    await Promise.resolve();
+    expect(display).toHaveBeenCalledWith(thread, { type: "terminal", session });
+    expect(socket.sent.at(-1)).toMatchObject({ type: "presence" });
+    client.acknowledgeDisplayed(notification.id);
+    expect(socket.sent.at(-1)).toEqual({ type: "ack", id: notification.id, outcome: "displayed" });
+    client.dispose();
+  });
+
   it("reconnects after gateway shutdown while active and stops when the install is replaced", async () => {
     const { client, sockets, connect } = setup();
     client.setActive(true);
@@ -157,7 +181,7 @@ describe("foreground notification socket", () => {
     sockets[0].receive({ type: "ready" });
     sockets[0].receive({ type: "closing" });
     sockets[0].remoteClose(1001);
-    jest.advanceTimersByTime(30_000);
+    jest.advanceTimersByTime(1_000);
     await Promise.resolve();
 
     expect(connect).toHaveBeenCalledTimes(2);
@@ -172,6 +196,32 @@ describe("foreground notification socket", () => {
     client.setActive(true);
     await Promise.resolve();
     expect(connect).toHaveBeenCalledTimes(3);
+    client.dispose();
+  });
+
+  it("reconnects when authorization stalls and closes a late socket without replacing it", async () => {
+    const { client, sockets, connect } = setup();
+    const lateSocket = new Socket();
+    let complete!: (socket: WebSocket) => void;
+    connect.mockReturnValueOnce(new Promise<WebSocket>((resolve) => { complete = resolve; }));
+    client.setActive(true);
+    const first = connect.mock.calls[0][0];
+
+    jest.advanceTimersByTime(8_000);
+    expect(first.aborted).toBe(true);
+    jest.advanceTimersByTime(1_000);
+    await Promise.resolve();
+    expect(connect).toHaveBeenCalledTimes(2);
+    const [current] = sockets;
+    current.open();
+    current.receive({ type: "ready" });
+
+    complete(lateSocket as unknown as WebSocket);
+    await Promise.resolve();
+    expect(lateSocket.closed).toBe(true);
+    expect(lateSocket.sent).toEqual([]);
+    expect(current.closed).toBe(false);
+    expect(current.sent.at(-1)).toMatchObject({ type: "presence", attended: true });
     client.dispose();
   });
 

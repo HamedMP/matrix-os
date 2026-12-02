@@ -13,7 +13,17 @@ export async function openNotificationWebSocket(
   assertSecureTokenTransport(gatewayUrl);
   const url = new URL(gatewayUrl);
   if (url.username || url.password || url.hash) return null;
-  const authorization = await client.getAuthorizationHeader();
+  // The token provider has no cancellation API. End this attempt as soon as
+  // its caller aborts, and keep a late credential from constructing a socket.
+  let stopWaiting!: () => void;
+  const aborted = new Promise<null>((resolve) => { stopWaiting = () => resolve(null); });
+  signal.addEventListener("abort", stopWaiting, { once: true });
+  let authorization: string | null | undefined;
+  try {
+    authorization = await Promise.race([client.getAuthorizationHeader(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", stopWaiting);
+  }
   if (signal.aborted || !authorization) return null;
   const route = parseHostedGatewayUrl(gatewayUrl);
   url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";

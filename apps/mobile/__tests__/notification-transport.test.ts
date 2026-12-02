@@ -23,6 +23,23 @@ describe("notification WebSocket authorization", () => {
     expect(getAuthorizationHeader).not.toHaveBeenCalled();
   });
 
+  it("ends an aborted attempt before its authorization provider replies", async () => {
+    const controller = new AbortController();
+    let complete!: (token: string) => void;
+    const client = {
+      getAuthorizationHeader: () => new Promise<string>((resolve) => { complete = resolve; }),
+    };
+    const opening = openNotificationWebSocket(client, "https://app.matrix-os.com/vm/exact", controller.signal);
+    controller.abort();
+    try {
+      await expect(Promise.race([opening, new Promise((resolve) => setTimeout(() => resolve("pending"), 0))]))
+        .resolves.toBeNull();
+    } finally {
+      complete("Bearer late-owner-token");
+    }
+    await expect(opening).resolves.toBeNull();
+  });
+
   it("does not construct a socket after its authorization is canceled", async () => {
     const controller = new AbortController();
     const client = new GatewayClient("https://app.matrix-os.com/vm/exact", async () => {
