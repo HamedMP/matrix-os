@@ -143,6 +143,17 @@ describe("matrix-connect", () => {
     expect(site).not.toContain("auth_basic");
   });
 
+  it("forwards the Browser viewer WebSocket through the tunnel site", () => {
+    const site = nginxSite(machineEnv());
+    const viewer = site.indexOf("location = /apps/browser-lab/viewer/websockify {");
+    expect(viewer).toBeGreaterThan(-1);
+    expect(viewer).toBeLessThan(site.indexOf("location /apps/ {"));
+    const block = site.slice(viewer, site.indexOf("}", viewer));
+    expect(block).toContain("proxy_set_header Upgrade $http_upgrade;");
+    expect(block).toContain('proxy_set_header Connection "upgrade";');
+    expect(block).toContain("proxy_pass http://127.0.0.1:4000;");
+  });
+
   it("enrolls through pending and slow_down to ready without printing secrets", async () => {
     let polls = 0;
     const { server, url, calls } = await startServer((req, body, res) => {
