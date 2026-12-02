@@ -19,7 +19,9 @@ async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<u
   const onRevoked = vi.fn();
   ownership.attach({ key, viewerId: "person-typing", exclusive: true, onRevoked });
   const listed = Promise.withResolvers<unknown>();
-  const attach = vi.fn(() => ({ send: vi.fn(), close: vi.fn() }));
+  const stream = { send: vi.fn(), close: vi.fn() };
+  const attach = vi.fn((_input: { onFrame(frame: unknown): void; onClose(): void; onError(error: Error): void }) => stream);
+  const detach = vi.spyOn(ownership, "detach");
   const sink = { send: vi.fn(), close: vi.fn() };
   const session = createTerminalTabSession({
     homePath,
@@ -39,7 +41,14 @@ async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<u
     cols: 80, rows: 24, fromSeq: 0, binaryInput: false, nativeScroll: false,
   }, sink);
   return {
-    session, attach, sink, onRevoked,
+    session, attach, sink, onRevoked, stream, detach,
+    /** Ownership starts with the person, so this is everything the app did to it. */
+    joined: vi.spyOn(ownership, "attach"),
+    runtime: async () => {
+      await vi.waitFor(() => expect(attach).toHaveBeenCalled());
+      const { onFrame, onClose, onError } = attach.mock.calls[0]![0];
+      return { onClose, onError, emit: (type: string, extra: object = {}) => onFrame({ type, terminalRef: REF, revision: 1, ...extra }) };
+    },
     list: () => listed.resolve([{ id: REF.workspaceId, tabs: [{ id: REF.tabId, accessScope: "owner" }] }]),
     writer: () => ownership.role(key, "person-typing"),
   };
@@ -50,7 +59,8 @@ describe("an app's exclusive lease", () => {
     const f = await fixture((run) => run());
     f.session.close();
     f.list();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The attach gives up here, after its authorization settled.
+    await vi.waitFor(() => expect(f.detach).toHaveBeenCalled());
     expect(f.onRevoked).not.toHaveBeenCalled();
     expect(f.writer()).toBe("writer");
     expect(f.attach).not.toHaveBeenCalled();
@@ -64,7 +74,7 @@ describe("an app's exclusive lease", () => {
     await vi.waitFor(() => expect(admission).toHaveBeenCalled());
     f.session.close();
     admitted.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await admission.mock.results[0]!.value;
     expect(f.onRevoked).not.toHaveBeenCalled();
     expect(f.writer()).toBe("writer");
     expect(f.attach).not.toHaveBeenCalled();
@@ -78,11 +88,68 @@ describe("an app's exclusive lease", () => {
     expect(f.writer()).toBe("writer");
   });
 
-  it("is claimed once the attach is admitted", async () => {
+  it("is claimed once the runtime confirmed the attach, and input waits for it", async () => {
     const f = await fixture((run) => run());
     f.list();
-    await vi.waitFor(() => expect(f.attach).toHaveBeenCalled());
+    const { emit } = await f.runtime();
+    f.session.receive({ type: "input", terminalRef: REF, data: "early" });
+    for (const type of ["attached", "replay-start", "snapshot"]) emit(type);
+    // The role it gets once the attach is confirmed.
+    expect(f.sink.send.mock.calls[0]![0]).toMatchObject({ type: "attached", ownership: "writer" });
+    await Promise.resolve();
+    expect([f.joined.mock.calls.length, f.stream.send.mock.calls.length, f.writer()]).toEqual([0, 0, "writer"]);
+    emit("replay-end", { nextSeq: 0 });
+    await vi.waitFor(() => expect(f.stream.send).toHaveBeenCalledWith({ type: "input", terminalRef: REF, data: "early" }));
     expect(f.onRevoked).toHaveBeenCalledOnce();
     expect(f.writer()).toBe("observer");
+  });
+
+  it.each([
+    ["fails", (runtime: { onError(error: Error): void }) => runtime.onError(new Error("attach failed"))],
+    ["ends", (runtime: { onClose(): void }) => runtime.onClose()],
+  ])("is never claimed when the attach %s after its first frames", async (_name, fail) => {
+    const f = await fixture((run) => run());
+    f.sink.close.mockImplementation(() => { f.session.close(); });
+    f.list();
+    const runtime = await f.runtime();
+    runtime.emit("attached");
+    runtime.emit("snapshot");
+    fail(runtime);
+    expect(f.sink.close).toHaveBeenCalled();
+    expect(f.stream.close).toHaveBeenCalled();
+    runtime.emit("replay-end", { nextSeq: 0 });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.writer()).toBe("writer");
+  });
+
+  it("is never claimed when the app closes while its confirmed attach is admitted again", async () => {
+    const admitted = Promise.withResolvers<void>();
+    const admission = vi.fn(async (run: () => Promise<unknown>) => run());
+    const f = await fixture(admission);
+    f.list();
+    const { emit } = await f.runtime();
+    admission.mockImplementation(async (run) => { await admitted.promise; return run(); });
+    emit("replay-end", { nextSeq: 0 });
+    await vi.waitFor(() => expect(admission).toHaveBeenCalledTimes(2));
+    f.session.close();
+    admitted.resolve();
+    await admission.mock.results[1]!.value;
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.writer()).toBe("writer");
+  });
+
+  it("is never claimed when the terminal's project refuses the app before the attach is confirmed", async () => {
+    const admission = vi.fn(async (run: () => Promise<unknown>) => run());
+    const f = await fixture(admission);
+    f.sink.close.mockImplementation(() => { f.session.close(); });
+    f.list();
+    const { emit } = await f.runtime();
+    admission.mockRejectedValue(new Error("refused"));
+    emit("attached");
+    emit("replay-end", { nextSeq: 0 });
+    await vi.waitFor(() => expect(f.stream.close).toHaveBeenCalled());
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.writer()).toBe("writer");
   });
 });

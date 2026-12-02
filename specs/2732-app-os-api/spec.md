@@ -349,7 +349,9 @@ required scope).
   approved app often could not type in a tab that is open elsewhere. The app gets
   `lease-revoked` when another client takes over, and takes the lease back by
   attaching again, which apps should do only when the user focuses them. Resize
-  is `soft` only.
+  is `soft` only. The lease is claimed once the runtime confirmed the attach
+  (`replay-end`), so a failed attach takes nothing. App input waits until then,
+  and `attached` already names the role.
 - Chat-bound tabs stay refused. Herdr tabs are out of project 1: they are left
   out of lists and events, and attach returns `not_found` **(call)**.
 - Snapshots can carry 5 MiB of ANSI text, and more once JSON-encoded. The gateway
