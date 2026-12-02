@@ -124,3 +124,48 @@ describe("Claude chat run board token file", () => {
     } finally { await rm(home, { recursive: true, force: true }); }
   });
 });
+
+// Fault detected: a supervised Claude chat was handed the board tools and a board grant,
+// but its permission settings never allowed them and the stdio permission handler has
+// no approval path for them, so every board tool call was denied.
+describe("Claude chat run board tool permissions", () => {
+  const READ = ["mcp__matrix-integrations__project_task_list", "mcp__matrix-integrations__project_task_get"];
+  const WRITE = ["create", "update", "move", "comment", "start"].map((name) => `mcp__matrix-integrations__project_task_${name}`);
+
+  async function allowList(input: { projectSlug?: string; sharedScopeId?: string; interactionMode?: string }): Promise<string[]> {
+    const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: "owner_fixture" });
+    const claude = fakeClaude();
+    let settings: { permissions?: { allow?: string[] } } = {};
+    const spawnFn = vi.fn((command: string, args: string[], options: unknown) => {
+      settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
+      return claude(command, args, options as never);
+    });
+    const adapter = createClaudeChatProviderAdapter({
+      homePath: "/safe/home", spawnFn: spawnFn as never, resolveCredentialEnv: async () => ({}), matrixMcpCapabilityIssuer: registry,
+    });
+    try {
+      for await (const _ of adapter.start({
+        owner: { type: "personal", ownerId: "owner_fixture" }, chatId: "chat_fixture", turnId: "cturn_fixture", runId: "run_fixture",
+        prompt: "Work on the task", parts: [{ type: "text", text: "Work on the task" }],
+        selection: { instanceId: "claude_code_default", model: "claude-haiku-4-5" },
+        interactionMode: input.interactionMode ?? "default", permissionMode: "supervised", signal: new AbortController().signal,
+        ...(input.projectSlug ? { projectSlug: input.projectSlug } : {}),
+        ...(input.sharedScopeId ? { sharedScopeId: input.sharedScopeId } : {}),
+      })) { /* Drain the native transport. */ }
+    } finally { registry.close(); }
+    return settings.permissions?.allow ?? [];
+  }
+
+  it("allows a supervised project chat its own board tools", async () => {
+    expect(await allowList({ projectSlug: "alpha" })).toEqual(expect.arrayContaining([...READ, ...WRITE]));
+  });
+
+  it("allows only board reads to a review run and no board tools without a board grant", async () => {
+    const review = await allowList({ projectSlug: "alpha", interactionMode: "review" });
+    expect(review).toEqual(expect.arrayContaining(READ));
+    expect(review.some((tool) => WRITE.includes(tool))).toBe(false);
+    for (const input of [{}, { projectSlug: "alpha", sharedScopeId: "scope_1" }]) {
+      expect((await allowList(input)).some((tool) => tool.includes("__project_task_"))).toBe(false);
+    }
+  });
+});
