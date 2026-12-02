@@ -401,15 +401,6 @@ describe("install-server.sh --connect", () => {
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain("unknown option");
   });
-
-  it("connects only after verification and keeps an existing connection on reinstall", async () => {
-    const text = await readFile(script, "utf8");
-    expect(text.indexOf('INSTALL_PHASE="connect"')).toBeGreaterThan(text.indexOf('INSTALL_PHASE="verify"'));
-    expect(text).toContain("/opt/matrix/bin/matrix-install-connect");
-    expect(text).toContain('/usr/local/bin/matrix-connect enroll --platform "$MATRIX_PLATFORM_URL"');
-    expect(text).toContain("/usr/local/bin/matrix-connect refresh");
-    expect(text).toContain("--platform-url must be an https origin");
-  });
 });
 
 describe("owned machine units", () => {

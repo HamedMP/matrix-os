@@ -2298,23 +2298,11 @@ EOF
 }
 
 connect_machine() {
-  if [ -f /etc/matrix/owned-machine.env ]; then
-    # Reinstall of a connected computer: keep its platform credentials.
-    section "Keeping your Matrix account connection"
-    run_required "installing the Matrix connector" /opt/matrix/bin/matrix-install-connect
-    run_required "refreshing the Matrix connection" /usr/local/bin/matrix-connect refresh
-    return 0
-  fi
-  [ "$MATRIX_CONNECT" = "1" ] || return 0
+  # A reinstall of a connected computer keeps its account connection.
+  [ "$MATRIX_CONNECT" = "1" ] || [ -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ] || return 0
   section "Connecting to your Matrix account"
-  run_required "installing the Matrix connector" /opt/matrix/bin/matrix-install-connect
-  local status=0
-  /usr/local/bin/matrix-connect enroll --platform "$MATRIX_PLATFORM_URL" || status=$?
-  case "$status" in
-    0) ok "Connected to your Matrix account" ;;
-    2) warn "connection was not approved in time; run: sudo matrix-connect enroll" ;;
-    *) warn "could not reach Matrix; run later: sudo matrix-connect enroll" ;;
-  esac
+  MATRIX_INSTALL_LOG="$MATRIX_INSTALL_LOG" "${MATRIX_CONNECT_SETUP:-/opt/matrix/bin/matrix-connect-setup}" \
+    --platform "$MATRIX_PLATFORM_URL" || fail "connecting to your Matrix account failed"
 }
 
 main() {
