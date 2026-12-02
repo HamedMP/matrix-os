@@ -34,8 +34,10 @@ describe("ControlTower", () => {
     expect(within(column(/^Implement/)).getByRole("button", { name: /MOS-41/ })).toBeTruthy();
     expect(within(column(/^Ship gate/)).getByRole("button", { name: /MOS-37/ })).toBeTruthy();
     expect(within(column(/^Done/)).getByRole("button", { name: /MOS-30/ })).toBeTruthy();
-    expect(screen.getByText(/Merged clean 100%/)).toBeTruthy();
-    expect(screen.getByText(/\$4\.10\/merged PR \(metered\)/)).toBeTruthy();
+    const metrics = screen.getByLabelText("Metrics");
+    expect(within(metrics).getByText("100%")).toBeTruthy();
+    expect(within(metrics).getByText("$4.10")).toBeTruthy();
+    expect(within(metrics).getByText("metered")).toBeTruthy();
     expect(screen.getByRole("button", { name: "New task" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hire" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Factories" })).toBeTruthy();
@@ -48,8 +50,10 @@ describe("ControlTower", () => {
     expect(screen.queryByRole("tab", { name: "Factories" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Roles" })).toBeNull();
     openTab("Employees");
+    fireEvent.click(await screen.findByRole("button", { name: /^Ada/ }));
     await screen.findByRole("heading", { name: "Ada" });
     expect(screen.queryByRole("button", { name: /Retire/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Hire another/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: /version/i })).toBeNull();
   });
 
@@ -60,6 +64,7 @@ describe("ControlTower", () => {
     render(<ControlTower client={client} />);
     await screen.findByRole("region", { name: /^Implement/ });
     openTab("Employees");
+    fireEvent.click(await screen.findByRole("button", { name: /^Ada/ }));
     await screen.findByRole("heading", { name: "Ada" });
     expect(screen.queryByRole("textbox", { name: /Message Ada/ })).toBeNull();
     expect(listMessages.mock.calls.some(([target]) => target.employeeId !== undefined)).toBe(false);
@@ -75,7 +80,7 @@ describe("ControlTower", () => {
     expect(within(dialog).queryByLabelText(/Linear issue/)).toBeNull();
     const title = within(dialog).getByLabelText("Title");
     expect(title.className).toContain("matrix-input");
-    const create = within(dialog).getByRole("button", { name: "Create" }) as HTMLButtonElement;
+    const create = within(dialog).getByRole("button", { name: "Create task" }) as HTMLButtonElement;
     expect(create.disabled).toBe(true);
     fireEvent.change(title, { target: { value: "Add dark mode" } });
     fireEvent.click(create);
@@ -83,12 +88,22 @@ describe("ControlTower", () => {
     expect(createTask.mock.calls[0]![0]).not.toHaveProperty("linearIdentifier");
   });
 
-  it("opens Chat from the no-factory empty state", async () => {
+  it("opens Chat from the first-run hero", async () => {
     const onOpenChat = vi.fn();
     render(<ControlTower client={createFixtureControlTowerClient({ empty: true })} onOpenChat={onOpenChat} />);
-    expect(await screen.findByText("Describe your factory in Chat")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+    expect(await screen.findByRole("heading", { name: "Build your AI engineering team" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hire your first employee" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Describe a factory in Chat" }));
     expect(onOpenChat).toHaveBeenCalledWith(expect.stringContaining("factory"));
+  });
+
+  // Fault detected: the checklist showed steps as done before /status said so, or lost track of the next step.
+  it("derives the setup checklist's done and next steps from status and what is loaded", async () => {
+    render(<ControlTower client={createFixtureControlTowerClient({ firstRun: true })} />);
+    const checklist = await screen.findByRole("region", { name: "Set up your factory" });
+    expect(within(checklist).getByText("1 of 4 done")).toBeTruthy();
+    const next = within(checklist).getByRole("listitem", { current: "step" });
+    expect(within(next).getByText("Describe your factory")).toBeTruthy();
   });
 
   it("shows setup steps when the factory is unavailable, with fixed copy", async () => {
@@ -104,7 +119,7 @@ describe("ControlTower", () => {
     fireEvent.click(await screen.findByRole("button", { name: /MOS-41/ }));
     const page = await screen.findByRole("region", { name: /Run MOS-41/ });
     expect(await within(page).findByText("use the existing settings toggle component")).toBeTruthy();
-    expect(within(page).getByText(/\$2\.40 api-equivalent/)).toBeTruthy();
+    expect(within(page).getAllByText(/\$2\.40 api-equivalent/).length).toBeGreaterThan(0);
     expect(within(page).getByText(/card chat · Slack · Linear/)).toBeTruthy();
     expect(within(page).getByText(/matrix-os v1/)).toBeTruthy();
     fireEvent.click(within(page).getByRole("button", { name: "Open computer" }));
@@ -134,31 +149,77 @@ describe("ControlTower", () => {
     await waitFor(() => expect(runCommand).toHaveBeenCalledWith("run_fixture2", "pause"));
   });
 
-  it("hires an employee through the Hire dialog", async () => {
+  it("hires an employee through the hire flow and follows their onboarding live", async () => {
+    const client = createFixtureControlTowerClient();
+    const onOpenComputer = vi.fn();
+    const hire = vi.spyOn(client, "hireEmployee");
+    render(<ControlTower client={client} onOpenComputer={onOpenComputer} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hire" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hire an employee" });
+    const next = () => fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(within(dialog).getByRole("heading", { name: "What will they do?" })).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Engineer/ }));
+    expect(await within(dialog).findByText("Claude Code")).toBeTruthy();
+    next();
+    expect(within(dialog).getByLabelText("Name").className).toContain("matrix-input");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Ada" } });
+    expect(within(dialog).getByText(/already called Ada/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Kai" } });
+    next();
+    expect((within(dialog).getByRole("radio", { name: /Matrix AI credits/ }) as HTMLInputElement).disabled).toBe(true); // the platform refuses matrix_ai hires (ENG-622)
+    expect((within(dialog).getByRole("radio", { name: /Your Claude or Codex login/ }) as HTMLInputElement).checked).toBe(true);
+    next();
+    expect(within(dialog).getByRole("radio", { name: /Factory computer/ })).toBeTruthy();
+    next();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hire Kai" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
+    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "own_login" }));
+
+    const card = await screen.findByRole("region", { name: "Onboarding Kai" });
+    expect(within(card).getByText("Setting up Kai's computer")).toBeTruthy();
+    const kai = (await client.listEmployees()).find((employee) => employee.name === "Kai")!;
+    act(() => client.setEmployeeStatus(kai.id, "needs_login"));
+    fireEvent.click(await within(card).findByRole("button", { name: "Open Kai's terminal to sign in" }));
+    expect(onOpenComputer).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai" }));
+    act(() => client.setEmployeeStatus(kai.id, "ready"));
+    expect(await within(card).findByText("Kai is ready for work")).toBeTruthy();
+    openTab("Employees");
+    expect(await screen.findByRole("button", { name: /^Kai/ })).toBeTruthy();
+  });
+
+  it("closes the hire flow with Escape without hiring", async () => {
     const client = createFixtureControlTowerClient();
     const hire = vi.spyOn(client, "hireEmployee");
     render(<ControlTower client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Hire" }));
     const dialog = await screen.findByRole("dialog", { name: "Hire an employee" });
-    const name = within(dialog).getByLabelText("Name");
-    expect(name.className).toContain("matrix-input");
-    fireEvent.change(name, { target: { value: "Kai" } });
-    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Access source" }), { key: "Enter" });
-    expect(within(dialog).getByRole("option", { name: /Matrix AI credits/ }).getAttribute("aria-disabled")).toBe("true"); // the platform refuses matrix_ai hires (ENG-622)
-    fireEvent.keyDown(within(dialog).getByRole("option", { name: /Own Claude/ }), { key: "Enter" }); // a modal <dialog> makes menus outside it inert
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Engineer/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hire" }));
+    fireEvent(dialog.closest("dialog")!, new Event("cancel", { cancelable: true }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Hire an employee" })).toBeNull());
-    expect(hire).toHaveBeenCalledWith(expect.objectContaining({ name: "Kai", accessSource: "own_login" }));
+    expect(hire).not.toHaveBeenCalled();
+  });
+
+  it("shows the roster with live status and opens an employee's profile", async () => {
+    const onOpenComputer = vi.fn();
+    render(<ControlTower client={createFixtureControlTowerClient()} onOpenComputer={onOpenComputer} />);
+    await screen.findByRole("tab", { name: /Employees/ });
     openTab("Employees");
-    expect(await screen.findByRole("button", { name: /^Kai/ })).toBeTruthy();
+    const roster = await screen.findByRole("list", { name: "Employees" });
+    expect(within(roster).getByRole("img", { name: "Lin, Needs login" })).toBeTruthy();
+    expect(await within(roster).findByText("Use the settings toggle")).toBeTruthy();
+    fireEvent.click(within(roster).getByRole("button", { name: /^Ada/ }));
+    const profile = await screen.findByRole("region", { name: "Employee Ada" });
+    fireEvent.click(within(profile).getByRole("button", { name: "Open computer" }));
+    expect(onOpenComputer).toHaveBeenCalledWith(expect.objectContaining({ name: "Ada" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Employee Ada" })).toBeNull());
   });
 
   it("shows the Hire empty state when there are no employees", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ noEmployees: true })} />);
-    await screen.findByRole("tab", { name: "Employees" });
+    await screen.findByRole("tab", { name: /Employees/ });
     openTab("Employees");
-    expect(await screen.findByText("Hire your first employee")).toBeTruthy();
+    expect(await screen.findByText("Hire your first employee", { selector: "p" })).toBeTruthy();
   });
 
   it("lists role versions, diffs and restores them, and edits in Chat", async () => {
@@ -200,12 +261,13 @@ describe("ControlTower", () => {
   });
 
   // Fault detected: a local test computer had no way to give its employees GitHub access, or members saw the token form.
-  it("asks the owner for a development GitHub token in local test mode and hides it once saved", async () => {
+  it("asks the owner for a development GitHub token in local test mode and never shows it again", async () => {
     const token = `github_pat_${"A".repeat(22)}_${"b".repeat(59)}`;
     const client = createFixtureControlTowerClient({ localMode: true, devGithubToken: false });
     const save = vi.spyOn(client, "saveDevGithubToken");
     render(<ControlTower client={client} />);
-    const notice = await screen.findByRole("region", { name: "GitHub token for local employees" });
+    fireEvent.click(await screen.findByRole("button", { name: "Paste a test token" }));
+    const notice = await screen.findByRole("form", { name: "GitHub token for local employees" });
     const input = within(notice).getByLabelText("Fine-grained token") as HTMLInputElement;
     expect(input.type).toBe("password");
     fireEvent.change(input, { target: { value: "ghp_short" } });
@@ -214,8 +276,13 @@ describe("ControlTower", () => {
     expect(save).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: token } });
     fireEvent.click(within(notice).getByRole("button", { name: "Save token" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "GitHub token for local employees" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("form", { name: "GitHub token for local employees" })).toBeNull());
     expect(save).toHaveBeenCalledWith(token);
+    expect(await screen.findByText("GitHub connected")).toBeTruthy();
+    expect(screen.queryByDisplayValue(token)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change GitHub token" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change GitHub token" });
+    expect((within(dialog).getByLabelText("Fine-grained token") as HTMLInputElement).value).toBe("");
   });
 
   // Fault detected: with two factories, New task always targeted the first and the board mixed both factories' runs.
@@ -237,7 +304,7 @@ describe("ControlTower", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New task" }));
     const dialog = await screen.findByRole("dialog", { name: "New factory task" });
     fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Fix the docs nav" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ factoryId: "docs-site" })));
   });
 
@@ -315,10 +382,10 @@ describe("ControlTower", () => {
   it("shows no token notice to members or outside local test mode", async () => {
     render(<ControlTower client={createFixtureControlTowerClient({ role: "member", localMode: true, devGithubToken: false })} />);
     await screen.findByRole("region", { name: /^Implement/ });
-    expect(screen.queryByRole("region", { name: "GitHub token for local employees" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "GitHub token for local employees" })).toBeNull();
     cleanup();
     render(<ControlTower client={createFixtureControlTowerClient({ devGithubToken: false })} />);
     await screen.findByRole("region", { name: /^Implement/ });
-    expect(screen.queryByRole("region", { name: "GitHub token for local employees" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "GitHub token for local employees" })).toBeNull();
   });
 });

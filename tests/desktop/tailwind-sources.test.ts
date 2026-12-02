@@ -16,11 +16,12 @@ function files(dir: string): string[] {
 }
 
 describe("desktop Tailwind sources", () => {
-  // The Terminal window's shared folders (spec 2706); other features' folders are theirs to add.
-  it("scans every shared terminal UI folder with components that the desktop renderer imports", () => {
+  // The Terminal window's shared folders (spec 2706) and Control Tower (spec 2730); other features' folders are theirs to add.
+  // Fault detected: Electron Desktop's Control Tower had no board or file-view layout because Tailwind never scanned packages/ui/src/control-tower.
+  it("scans every shared terminal and Control Tower UI folder with components that the desktop renderer imports", () => {
     const imported = new Set<string>();
     for (const file of files(RENDERER)) {
-      for (const match of readFileSync(file, "utf8").matchAll(/from "@matrix-os\/ui\/(terminal-[a-z0-9-]+)"/g)) imported.add(match[1]!);
+      for (const match of readFileSync(file, "utf8").matchAll(/from "@matrix-os\/ui\/(terminal-[a-z0-9-]+|control-tower)"/g)) imported.add(match[1]!);
     }
     const sources = [...CSS.matchAll(/@source "([^"]+)"/g)].map((match) => relative(ROOT, join(RENDERER, "design", match[1]!)));
     const missing = [...imported].filter((subpath) => {

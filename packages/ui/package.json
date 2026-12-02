@@ -52,6 +52,8 @@
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",
     "./control-tower": "./src/control-tower/index.ts",
+    "./control-tower.css": "./src/control-tower/control-tower.css",
+    "./control-tower-views.css": "./src/control-tower/control-tower-views.css",
     "./date-picker": "./src/date-picker/index.ts"
   },
   "dependencies": {
