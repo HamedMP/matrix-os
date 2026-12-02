@@ -43,6 +43,12 @@ const MACHINE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export interface OwnedMachineRoutesDeps {
   /** Rollout switch for new enrollments (spec 2707); absent means open. */
   enrollmentOpen?: OwnedEnrollmentSwitch;
+  /**
+   * Processes one due tunnel work item. Set only when this process runs no
+   * background worker (Cloud Run web replicas), so an approved computer's polls
+   * still get its tunnel built. Claims are leased, so a worker elsewhere is safe.
+   */
+  runTunnelWork?: () => Promise<unknown>;
   db: PlatformDB;
   config: OwnedMachinesConfig | null;
   cloudflare: OwnedCloudflareClient | null;
@@ -193,7 +199,10 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
         await requestOwnedTunnelReissue(deps.db, result.machineId, at);
         return c.json({ status: 'pending' } satisfies OwnedEnrollPollResponse);
       }
-      if (result.tunnelState !== 'ready') return c.json({ status: 'pending' } satisfies OwnedEnrollPollResponse);
+      if (result.tunnelState !== 'ready') {
+        await deps.runTunnelWork?.();
+        return c.json({ status: 'pending' } satisfies OwnedEnrollPollResponse);
+      }
       const link = await getOwnedMachineLink(deps.db, result.machineId);
       if (!link?.tunnelId || link.revokedAt) return c.json({ status: 'denied' } satisfies OwnedEnrollPollResponse);
       // Fetch the provider token before the single-delivery CAS, so a provider

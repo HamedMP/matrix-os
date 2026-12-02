@@ -47,6 +47,8 @@ export interface OwnedTunnelWorkerDeps {
   hostPrefix?: string;
   ingressService: string;
   now?: () => Date;
+  /** Most items one pass handles (default 10). */
+  maxItems?: number;
   log?: (message: string, err?: unknown) => void;
 }
 
@@ -87,7 +89,8 @@ async function deleteTunnel(deps: OwnedTunnelWorkerDeps, item: OwnedTunnelWorkIt
  */
 export async function runOwnedTunnelWorkPass(deps: OwnedTunnelWorkerDeps): Promise<number> {
   let handled = 0;
-  for (; handled < BATCH; handled += 1) {
+  const maxItems = Math.min(deps.maxItems ?? BATCH, BATCH);
+  for (; handled < maxItems; handled += 1) {
     const now = deps.now?.() ?? new Date();
     const [item] = await claimOwnedTunnelWork(deps.db, { now, limit: 1, leaseMs: LEASE_MS });
     if (!item) break;
