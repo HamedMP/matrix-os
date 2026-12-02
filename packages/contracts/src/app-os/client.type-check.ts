@@ -1,6 +1,7 @@
 import type { AppOsCallName, AppOsSubscribeName } from "#app-os/operations";
 import type { TerminalRef } from "#contracts-root";
 import type { MatrixAppOs } from "#app-os/client";
+import { appOsFailure } from "#app-os/protocol";
 
 /**
  * Compile-time checks, run by `bun run typecheck`. Never called or exported
@@ -21,6 +22,9 @@ export async function appOsClientTypeCheck(matrix: MatrixAppOs, call: AppOsCallN
   await matrix.os.call("permissions.request");
   // @ts-expect-error -- nobody is asked about an ordinary scope
   await matrix.os.call("permissions.request", { scope: "chats.read" });
+  appOsFailure("approval_required", "terminal.control", "");
+  // @ts-expect-error -- nobody approves an ordinary scope
+  appOsFailure("approval_required", "terminal.list", "");
   const unknownResult: unknown = await matrix.os.dynamic.call("notes.list");
   // @ts-expect-error -- a dynamic result must be checked before use
   unknownResult.length;
