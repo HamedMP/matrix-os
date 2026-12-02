@@ -57,7 +57,7 @@ it.skipIf(process.env.MATRIX_APP_AI_ELECTRON !== "1")("runs legacy kernel tasks 
       events: [{ type: "missed", seq: 1 }], reasons: ["closed"], frozen: false,
     });
     const evidence = () => page.evaluate(async () => (await (await fetch("/evidence")).json() as { appOs: unknown[] }).appOs);
-    expect(await evidence()).toContainEqual([`/ws/app-os?app=owner%2Fbrain&installation=${"a".repeat(64)}`, "Bearer synthetic"]);
+    expect(await evidence()).toContainEqual([`/ws/app-os?app=brain&installation=${"a".repeat(64)}`, "Bearer synthetic"]);
     expect(await evidence()).not.toContain("socket closed");
     expect(JSON.stringify(await evidence())).not.toContain("replaced by");
     await page.reload();
