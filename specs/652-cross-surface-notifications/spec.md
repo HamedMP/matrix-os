@@ -322,6 +322,21 @@ A11 implementation notes (ENG-453):
 
 **B3 · Web reports activity and shows banners** (`shell/`): the `useNotificationClient` hook at the shell root, `notificationclick` in `shell/public/service-worker.js` (bump `VERSION`), the Electron embed marker, in-app cards when OS permission is missing, and the title badge. Evidence: Web Desktop, Web Canvas, Web Mobile.
 
+
+#### B3 implementation notes (ENG-453)
+
+- Web Desktop, Web Canvas and Web Mobile share one owner/runtime socket above the
+  presentation switch. The hosted Electron Home tab skips it. Chat presence uses
+  the same foreground Chat eligibility as read acknowledgements.
+- The VPS and application-domain service workers both validate notification IDs,
+  targets and computer/slot routing before opening the same-origin shell. The
+  application-domain worker ships with Platform. Until the active worker reports
+  click support, a focused tab can show an in-app card and a hidden tab reports
+  unavailable. Browser permission is requested from the card's action only.
+- Legacy coding-agent thread notifications can open a bound Terminal on Web
+  Desktop or Web Canvas. When no Web target exists, delivery continues through
+  the router's other eligible surfaces and phone policy.
+
 **B4 · Notifications section on computers**: the same section in shell Settings and Electron Settings, through main-process IPC. Electron's `AgentWorkspacePanels` toggles move here, and the legacy preference route is removed. Evidence: Web Desktop, Web Canvas, Electron Desktop.
 
 **B5 · The open phone app counts as active** (`apps/mobile`): connect the socket on `AppState` `active`, report `attended:true` and the chat on screen, show an in-app banner for `show`, and close the socket on `background`. Evidence: Native Mobile.
