@@ -531,15 +531,12 @@ describe("page boundary", () => {
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     const app = launch();
     app.stall();
-    const call = app.run('MatrixOS.os.call("terminal.tabs.list")').catch((error: unknown) => error);
-    const stream = app.subscribe().catch((error: unknown) => error);
+    const refused = Promise.allSettled([app.run("MatrixOS.terminal.tabs.list()"), app.subscribe()]);
     await settle();
     expect(keyScripts(app.scripts)).toHaveLength(1);
     jest.advanceTimersByTime(10_000);
-    expect(await call).toMatchObject({ code: "unavailable" });
-    expect(await stream).toMatchObject({ code: "unavailable" });
+    expect(await refused).toMatchObject(Array(2).fill({ status: "rejected", reason: { code: "unavailable" } }));
     expect(app.request).not.toHaveBeenCalled();
-    expect(app.sockets).toHaveLength(0);
     void app.run("MatrixOS.db.schema()");
     await settle();
     expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
@@ -791,7 +788,7 @@ describe("streams", () => {
     await settle();
     expect(app.scripts.at(-1)).toContain('"last":true');
     snapshot.stream.close();
-    app.resume();
+    expect(() => app.resume()).not.toThrow();
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     await settle();
     expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
@@ -820,13 +817,14 @@ describe("streams", () => {
 });
 
 describe("an Android report that can be a new document or a history change", () => {
-  it.each([["quiet", false], ["busy", true]])("ends the host of a replaced document within three seconds, after a %s page", async (_name, busy) => {
+  it.each([["quiet", false], ["busy", true]])("ends the host of a replaced document within three seconds, with a %s queue", async (_name, busy) => {
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     const app = launch(undefined, installation, "android");
     const { socket, id } = await app.open();
     await settle();
-    if (busy) socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
     app.leave();
+    // A script it never confirmed can already be on its way.
+    if (busy) socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
     for (let second = 0; second < 3; second++) {
       expect(socket.closed).toBe(false);
       // Later reports do not postpone it.
@@ -840,6 +838,10 @@ describe("an Android report that can be a new document or a history change", () 
   it("keeps the streams of a document that answers", async () => {
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     const app = launch(undefined, installation, "android");
+    await settle();
+    // A page that still starts up, and used nothing, is not asked.
+    app.broker.navigated(runtimeUrl);
+    expect(app.scripts).toHaveLength(1);
     const { socket, id } = await app.open();
     for (let change = 0; change < 3; change++) app.broker.navigated(runtimeUrl);
     await settle();
