@@ -8,8 +8,7 @@ export async function openAppOsSocket(gatewayUrl: string, getToken: () => Promis
   const client = new GatewayClient(gatewayUrl, getToken);
   // A refused upgrade has no readable status, so wake a sleeping computer first.
   await client.waitForRuntimeAwake(signal);
-  const token = await client.getWsToken();
-  const authorization = await client.getAuthorizationHeader();
+  const [token, authorization] = await Promise.all([client.getWsToken(), client.getAuthorizationHeader()]);
   if (!token || !authorization || signal.aborted) throw new Error("App connection unavailable");
   // `wsUrl` carries the origin that accepts upgrades and the computer's routing query.
   const url = new URL(client.wsUrl);
