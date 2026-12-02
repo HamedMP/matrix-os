@@ -24,9 +24,11 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
     let active = true;
     let loading = false;
     let stale = false;
+    /** Final for this document, so nothing may replace it on screen. */
+    let replaced = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let events: Stream | null = null;
-    const update = (change: Partial<Terminals>) => { if (active) setTerminals((current) => ({ ...current, ...change })); };
+    const update = (change: Partial<Terminals>) => { if (active && !replaced) setTerminals((current) => ({ ...current, ...change })); };
 
     async function load(): Promise<void> {
       if (loading) { stale = true; return; }
@@ -43,17 +45,22 @@ export function useTerminals(os: MatrixOs, terminal: MatrixTerminal): Terminals 
       refresh();
     }
     function refresh(): void {
-      if (!active) return;
+      if (!active || replaced) return;
       timer ??= setTimeout(() => { timer = undefined; void load(); }, REFRESH_DELAY_MS);
     }
     async function follow(): Promise<void> {
       try {
         const opened = await terminal.events({}, {
           onEvent: refresh,
-          onClose() {
+          onClose(reason) {
             events = null;
+            if (reason === "conflict") {
+              update({ error: "conflict" });
+              replaced = true;
+              return;
+            }
             update({ live: false });
-            // The list says why, for example that the app was updated.
+            // The list says whether this is more than a lost connection.
             refresh();
           },
         });

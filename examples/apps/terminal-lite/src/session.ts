@@ -1,6 +1,6 @@
 import { errorCode } from "./copy";
 import type { CloseReason, ErrorCode, GridSize, MatrixTerminal, SendFrame, Stream, TerminalFrame, TerminalRef } from "./matrix-os";
-import { MAX_PASTE_FRAMES, splitInput } from "./split-input";
+import { splitInput } from "./split-input";
 
 export type SessionState =
   | { status: "connecting" }
@@ -29,6 +29,8 @@ export function createSession({ terminal, ref, screen, size, onState }: {
   let stream: Stream<SendFrame> | null = null;
   /** The output sequence to continue from. Kept across attachments. */
   let nextSeq = 0;
+  /** The last size this attachment asked for. */
+  let asked = "";
   let exitCode: number | null | undefined;
   let state: SessionState = { status: "connecting" };
 
@@ -42,6 +44,9 @@ export function createSession({ terminal, ref, screen, size, onState }: {
       case "attached":
         screen.resize(frame.canonicalSize);
         change({ status: "open", role: frame.ownership === "observer" ? "observer" : "writer" });
+        // The pane may have changed since the attach was sent, for example during the approval prompt.
+        asked = "";
+        askForSize();
         break;
       case "snapshot":
         // A snapshot is the whole screen, also when resuming. The reset goes through the same queue as output.
@@ -64,10 +69,8 @@ export function createSession({ terminal, ref, screen, size, onState }: {
         break;
       case "error":
         if (state.status !== "open") break;
-        // `conflict` here means that another window has the input.
-        change(frame.code === "conflict"
-          ? { status: "open", role: "observer" }
-          : { status: "open", role: state.role, notice: frame.code });
+        // `busy` can mean that another window has the input, but only `lease-revoked` says so.
+        change({ ...state, notice: frame.code });
         break;
       // `replay-end` carries the cursor the gateway settled on; the other replay frames need no action.
       case "replay-end":
@@ -93,6 +96,15 @@ export function createSession({ terminal, ref, screen, size, onState }: {
 
   const writing = () => state.status === "open" && state.role === "writer";
 
+  function askForSize(): void {
+    if (!writing()) return;
+    const next = size();
+    const key = `${next.cols}x${next.rows}`;
+    if (key === asked) return;
+    asked = key;
+    send({ type: "resize", size: next });
+  }
+
   return {
     /** Attaches, or attaches again to resume or take over. `control` takes the input from any other window. */
     async connect(): Promise<void> {
@@ -114,7 +126,7 @@ export function createSession({ terminal, ref, screen, size, onState }: {
             },
           },
         );
-        // The owner may have left while Matrix asked for approval.
+        // The app may have unmounted while Matrix asked for approval.
         if (mine !== attempt) opened.close();
         else if (!ended) stream = opened;
       } catch (error: unknown) {
@@ -126,20 +138,20 @@ export function createSession({ terminal, ref, screen, size, onState }: {
     input(text: string): void {
       if (!writing()) return;
       const parts = splitInput(text);
-      if (parts.length > MAX_PASTE_FRAMES) {
+      if (!parts) {
         change({ status: "open", role: "writer", notice: "paste_too_large" });
         return;
       }
-      if (state.status === "open" && state.notice) change({ status: "open", role: "writer" });
+      // A refusal stays until the owner attaches again: more typing would only hide the way out.
+      if (state.status === "open" && state.notice && state.notice !== "busy") change({ status: "open", role: "writer" });
       for (const data of parts) send({ type: "input", data });
     },
     /** Mouse reports that are not valid text. */
     binary(data: string): void {
       if (writing()) send({ type: "binary", dataBase64: btoa(data) });
     },
-    resize(next: GridSize): void {
-      if (writing()) send({ type: "resize", size: next });
-    },
+    /** The pane changed. Only the writer asks for its size. */
+    resize: askForSize,
     /** Detaches. The terminal itself keeps running. */
     dispose(): void {
       attempt++;

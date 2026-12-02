@@ -6,8 +6,13 @@ export const MAX_PASTE_FRAMES = 8;
 const ENVELOPE_BYTES = JSON.stringify({ type: "input", data: "" }).length;
 const encoder = new TextEncoder();
 
-/** Splits typed or pasted text into frames that fit, never inside a character. */
-export function splitInput(text: string, maxBytes = MAX_SEND_BYTES): string[] {
+/**
+ * Splits typed or pasted text into frames that fit, never inside a character.
+ * Null when it needs more than MAX_PASTE_FRAMES, without reading the rest.
+ */
+export function splitInput(text: string, maxBytes = MAX_SEND_BYTES): string[] | null {
+  // Every character costs at least one byte.
+  if (text.length > MAX_PASTE_FRAMES * (maxBytes - ENVELOPE_BYTES)) return null;
   const parts: string[] = [];
   let part = "";
   let bytes = ENVELOPE_BYTES;
@@ -16,6 +21,7 @@ export function splitInput(text: string, maxBytes = MAX_SEND_BYTES): string[] {
     const size = encoder.encode(JSON.stringify(character)).length - 2;
     if (part && bytes + size > maxBytes) {
       parts.push(part);
+      if (parts.length === MAX_PASTE_FRAMES) return null;
       part = "";
       bytes = ENVELOPE_BYTES;
     }
