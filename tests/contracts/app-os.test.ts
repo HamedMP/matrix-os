@@ -1,0 +1,418 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  HERDR_TERMINAL_WORKSPACE_ID,
+} from "../../packages/contracts/src/herdr-terminals.js";
+import { TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
+import {
+  APP_OS_ERROR_MESSAGES,
+  APP_OS_OPERATIONS,
+  APP_OS_SCOPES,
+  APP_OS_SNAPSHOT_MAX_CHUNKS,
+  AppOsCallRequestSchema,
+  AppOsCallReplySchema,
+  AppOsClientFrameSchema,
+  AppOsDescriptionSchema,
+  AppOsGrantListSchema,
+  AppOsGrantRequestSchema,
+  AppOsScopeSchema,
+  AppOsServerFrameSchema,
+  MATRIX_APP_OS_SOURCE,
+  MAX_APP_OS_CALL_REQUEST_BYTES,
+  MAX_APP_OS_CLIENT_FRAME_BYTES,
+  MAX_APP_OS_SNAPSHOT_CHUNK_BYTES,
+  appOsFailure,
+  appOsScopeSatisfied,
+  appOsUtf8Bytes,
+  createAppOsChunkAssembler,
+  createMatrixAppOs,
+  requiredAppOsScope,
+  type AppOsChunk,
+  type AppOsOperationName,
+  type AppOsTransport,
+  type MatrixAppOs,
+} from "@matrix-os/contracts/app-os";
+
+const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
+const herdrRef = { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: ref.tabId };
+const attach = { ref, mode: "observe", cols: 80, rows: 24 } as const;
+
+describe("App OS scopes", () => {
+  it("lets terminal control cover observing, and nothing else cover control", () => {
+    expect(appOsScopeSatisfied(["terminal.control"], "terminal.observe")).toBe(true);
+    expect(appOsScopeSatisfied(["terminal.observe"], "terminal.control")).toBe(false);
+    expect(appOsScopeSatisfied(["terminal.control"], "terminal.list")).toBe(false);
+    expect(appOsScopeSatisfied(["terminal.list"], "terminal.list")).toBe(true);
+    expect(appOsScopeSatisfied([], "terminal.list")).toBe(false);
+    const others = AppOsScopeSchema.options.filter((scope) => scope !== "terminal.control");
+    expect(appOsScopeSatisfied(others, "terminal.control")).toBe(false);
+  });
+
+  it("keeps each scope in the approved tier and warns for every risky one", () => {
+    const tiers = Object.fromEntries(Object.entries(APP_OS_SCOPES).map(([scope, { tier }]) => [scope, tier]));
+    expect(tiers).toEqual({
+      "terminal.list": "ordinary", "terminal.observe": "risky", "terminal.control": "risky",
+      "chats.read": "ordinary", "chats.organize": "ordinary", "chats.send": "risky",
+      "chats.approve": "risky", "chats.delete": "risky",
+      "desktop.windows": "ordinary", "desktop.replace": "risky",
+      "settings.write": "risky", "agents.run": "risky", "apps.write": "risky",
+    });
+    for (const { tier, title, warning } of Object.values(APP_OS_SCOPES)) {
+      expect(title.trim()).not.toBe("");
+      if (tier === "risky") expect(warning.trim()).not.toBe("");
+    }
+    expect(APP_OS_SCOPES["terminal.control"].warning)
+      .toBe("This app will be able to run any command on your Matrix computer, with your full access.");
+  });
+
+  it("refuses unknown scope names", () => {
+    expect(AppOsScopeSchema.safeParse("terminal.admin").success).toBe(false);
+    expect(AppOsScopeSchema.safeParse("toString").success).toBe(false);
+  });
+});
+
+describe("App OS operations", () => {
+  it("picks the scope of an attach from its mode and fails closed", () => {
+    expect(requiredAppOsScope("terminal.tab.attach", attach)).toBe("terminal.observe");
+    expect(requiredAppOsScope("terminal.tab.attach", { ...attach, mode: "control" })).toBe("terminal.control");
+    for (const input of [undefined, null, {}, { mode: "Observe" }, { mode: ["observe"] }]) {
+      expect(requiredAppOsScope("terminal.tab.attach", input)).toBe("terminal.control");
+    }
+    expect(requiredAppOsScope("terminal.tabs.list", {})).toBe("terminal.list");
+    expect(requiredAppOsScope("terminal.events", {})).toBe("terminal.list");
+    expect(requiredAppOsScope("kernel.submit", { context: "go" })).toBe("agents.run");
+  });
+
+  it("accepts exact inputs and rejects unknown keys", () => {
+    const inputs: Record<AppOsOperationName, object> = {
+      "kernel.submit": { context: "Summarize today" },
+      "terminal.tabs.list": {},
+      "terminal.events": {},
+      "terminal.tab.attach": attach,
+    };
+    for (const [name, input] of Object.entries(inputs)) {
+      const schema = APP_OS_OPERATIONS[name as AppOsOperationName].input;
+      expect(schema.safeParse(input).success, name).toBe(true);
+      expect(schema.safeParse({ ...input, app: "other" }).success, name).toBe(false);
+    }
+  });
+
+  it("applies the existing task text limits to kernel.submit", () => {
+    const { input } = APP_OS_OPERATIONS["kernel.submit"];
+    expect(input.safeParse({ context: "x".repeat(32_000) }).success).toBe(true);
+    for (const context of ["", "   ", "x".repeat(32_001), 7]) expect(input.safeParse({ context }).success).toBe(false);
+  });
+
+  it("rejects Herdr tabs and out-of-range sizes on attach", () => {
+    const { input } = APP_OS_OPERATIONS["terminal.tab.attach"];
+    expect(input.safeParse({ ...attach, ref: herdrRef }).success).toBe(false);
+    expect(input.safeParse({ ...attach, mode: "write" }).success).toBe(false);
+    expect(input.safeParse({ ...attach, cols: 19 }).success).toBe(false);
+    expect(input.safeParse({ ...attach, rows: 201 }).success).toBe(false);
+    expect(input.safeParse({ ...attach, fromSeq: 0 }).success).toBe(true);
+    expect(input.safeParse({ ...attach, fromSeq: -1 }).success).toBe(false);
+  });
+
+  it("projects the tab list to names and status", () => {
+    const tab = { ref, name: "build", status: "running", cwd: "projects/x", nativeHost: { path: "/run" } };
+    const reply = { workspaces: [{ id: ref.workspaceId, scope: "main", status: "running", revision: 4, tabs: [tab] }], cursor: 1 };
+    expect(APP_OS_OPERATIONS["terminal.tabs.list"].output.parse(reply)).toEqual({
+      workspaces: [{ id: ref.workspaceId, scope: "main", status: "running", tabs: [{ ref, name: "build", status: "running" }] }],
+    });
+  });
+
+  it("projects terminal events to metadata", () => {
+    const tab = { ref, name: "build", cwd: "projects/x", state: "live", agentStatus: "working", statusMessage: "reading notes" };
+    const { event } = APP_OS_OPERATIONS["terminal.events"];
+    expect(event.parse({ type: "snapshot", seq: 1, tabs: [tab] }))
+      .toEqual({ type: "snapshot", seq: 1, tabs: [{ ref, name: "build", state: "live", agentStatus: "working" }] });
+    expect(event.parse({ type: "event", seq: 2, event: { kind: "status", ref, status: "blocked", message: "needs a key" } }))
+      .toEqual({ type: "event", seq: 2, event: { kind: "status", ref, status: "blocked" } });
+    expect(event.safeParse({ type: "event", seq: 3, event: { kind: "removed", ref: herdrRef } }).success).toBe(false);
+    expect(event.safeParse({ type: "attention", seq: 4, tabs: {} }).success).toBe(false);
+  });
+
+  it("turns every app frame into a valid native terminal frame", () => {
+    const { send } = APP_OS_OPERATIONS["terminal.tab.attach"];
+    const frames = [
+      { type: "input", data: "ls\r" },
+      { type: "binary", dataBase64: "AAEC" },
+      { type: "resize", size: { cols: 100, rows: 30 } },
+    ];
+    for (const frame of frames) {
+      const native = { ...send.parse(frame), terminalRef: ref };
+      expect(TerminalTabClientFrameSchema.parse(native)).toEqual(native);
+    }
+    expect(send.parse(frames[2])).toMatchObject({ mode: "soft" });
+    for (const frame of [
+      { type: "resize", size: { cols: 100, rows: 30 }, mode: "hard" },
+      { type: "input", data: "ls", terminalRef: ref },
+      { type: "input", data: "" },
+      { type: "binary", dataBase64: "not base64" },
+      { type: "detach" }, { type: "ping" }, { type: "scroll-to", line: 1 },
+    ]) expect(send.safeParse(frame).success, JSON.stringify(frame)).toBe(false);
+  });
+
+  it("projects native terminal output without internal fields", () => {
+    const { event } = APP_OS_OPERATIONS["terminal.tab.attach"];
+    const size = { cols: 80, rows: 24 };
+    const base = { terminalRef: ref, revision: 9 };
+    const cases: [object, object][] = [
+      [{ type: "attached", canonicalSize: size, nextSeq: 4, capabilities: ["binary-input-v1"], ownership: "writer", leaseEpoch: 2 },
+        { type: "attached", canonicalSize: size, nextSeq: 4, ownership: "writer" }],
+      [{ type: "snapshot", canonicalSize: size, seq: 3, ansi: "\u001b[1mé", viewport: { top: 0, rows: 24 }, presentationRevision: 1 },
+        { type: "snapshot", canonicalSize: size, seq: 3, ansi: "\u001b[1mé", viewport: { top: 0, rows: 24 }, presentationRevision: 1 }],
+      [{ type: "output", seq: 4, data: "ok" }, { type: "output", seq: 4, data: "ok" }],
+      [{ type: "replay-start", fromSeq: 1 }, { type: "replay-start", fromSeq: 1 }],
+      [{ type: "replay-evicted", fromSeq: 1, nextSeq: 5 }, { type: "replay-evicted", fromSeq: 1, nextSeq: 5 }],
+      [{ type: "replay-gap", fromSeq: 1, nextSeq: 5 }, { type: "replay-gap", fromSeq: 1, nextSeq: 5 }],
+      [{ type: "replay-end", nextSeq: 5, toSeq: 4 }, { type: "replay-end", nextSeq: 5, toSeq: 4 }],
+      [{ type: "canonical-size", canonicalSize: size }, { type: "canonical-size", canonicalSize: size }],
+      [{ type: "exit", exitCode: 0 }, { type: "exit", exitCode: 0 }],
+    ];
+    for (const [native, projected] of cases) {
+      expect(event.parse(TerminalTabServerFrameSchema.parse({ ...base, ...native }))).toEqual(projected);
+    }
+    expect(event.parse(TerminalTabServerFrameSchema.parse({ type: "lease-revoked", terminalRef: ref, epoch: 2 })))
+      .toEqual({ type: "lease-revoked" });
+    expect(event.safeParse({ type: "error", code: "attach_failed", message: "Shell attach failed" }).success).toBe(false);
+    expect(event.safeParse({ type: "error", code: "unavailable", message: "x" }).success).toBe(true);
+  });
+});
+
+describe("App OS protocol", () => {
+  it("bounds calls, replies and grants", () => {
+    expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation: "terminal.tabs.list", input: {} }).success).toBe(true);
+    for (const request of [
+      { app: "../x", operation: "terminal.tabs.list", input: {} },
+      { app: "my-app", operation: "Terminal/../x", input: {} },
+      { app: "my-app", operation: "terminal.tabs.list", input: {}, scope: "terminal.control" },
+    ]) expect(AppOsCallRequestSchema.safeParse(request).success).toBe(false);
+    expect(AppOsCallReplySchema.parse(appOsFailure("approval_required", "terminal.control"))).toEqual({
+      ok: false, error: { code: "approval_required", message: APP_OS_ERROR_MESSAGES.approval_required, scope: "terminal.control" },
+    });
+    expect(AppOsGrantRequestSchema.safeParse({ app: "my-app", scope: "everything" }).success).toBe(false);
+    const entry = { app: "my-app", name: "My App", scopes: ["terminal.control"] };
+    expect(AppOsGrantListSchema.safeParse({ apps: Array(256).fill(entry) }).success).toBe(true);
+    expect(AppOsGrantListSchema.safeParse({ apps: Array(257).fill(entry) }).success).toBe(false);
+  });
+
+  it("accepts only known stream frames", () => {
+    for (const frame of [
+      { type: "open", id: "s1", operation: "terminal.events", input: {} },
+      { type: "data", id: "s1", frame: { type: "input", data: "x" } },
+      { type: "close", id: "s1" }, { type: "ping" },
+    ]) {
+      expect(AppOsClientFrameSchema.safeParse(frame).success).toBe(true);
+      expect(AppOsClientFrameSchema.safeParse({ ...frame, app: "other" }).success).toBe(false);
+    }
+    for (const frame of [
+      { type: "ready" }, { type: "opened", id: "s1" }, { type: "event", id: "s1", event: { type: "x" } },
+      { type: "chunk", id: "s1", seq: 0, index: 0, total: 2, data: "{" },
+      { type: "closed", id: "s1", reason: "overflow" },
+      { type: "error", id: "s1", error: appOsFailure("busy").error }, { type: "pong" },
+    ]) expect(AppOsServerFrameSchema.safeParse(frame).success, frame.type).toBe(true);
+    expect(AppOsServerFrameSchema.safeParse({ type: "closed", id: "s1", reason: "ECONNREFUSED 10.0.0.1" }).success).toBe(false);
+    expect(AppOsClientFrameSchema.safeParse({ type: "close", id: "x".repeat(65) }).success).toBe(false);
+  });
+
+  it("counts UTF-8 bytes like the platform encoder", () => {
+    for (const text of ["", "abc", "é", "漢字", "😀", "a\ud83d", "\ude00b"]) {
+      expect(appOsUtf8Bytes(text)).toBe(new TextEncoder().encode(text).byteLength);
+    }
+  });
+});
+
+describe("App OS snapshot chunks", () => {
+  const event = { type: "snapshot", ansi: "\u001b[31m漢字😀é" };
+  const text = JSON.stringify(event);
+  const chunks = (seq = 1, pieces = [text.slice(0, 20), text.slice(20, 30), text.slice(30)]): AppOsChunk[] =>
+    pieces.map((data, index) => ({ type: "chunk", id: "s1", seq, index, total: pieces.length, data }));
+
+  it("rebuilds the exact event, even when a split falls inside a character", () => {
+    const emoji = text.indexOf("\ud83d");
+    const assembler = createAppOsChunkAssembler();
+    const split = chunks(1, [text.slice(0, emoji + 1), text.slice(emoji + 1)]);
+    expect(assembler.push(split[0]!)).toEqual({ done: false });
+    expect(assembler.push(split[1]!)).toEqual({ done: true, event });
+    for (const chunk of chunks(2).slice(0, 2)) assembler.push(chunk);
+    expect(assembler.push(chunks(2)[2]!)).toEqual({ done: true, event });
+  });
+
+  it("rejects gaps, duplicates, interleaving and changed totals", () => {
+    const [first, second, third] = chunks() as [AppOsChunk, AppOsChunk, AppOsChunk];
+    const bad: AppOsChunk[][] = [
+      [second], [first, third], [first, first], [first, second, second],
+      [first, { ...second, seq: 2 }], [first, { ...second, total: 4 }], [first, chunks(2)[0]!],
+    ];
+    for (const sequence of bad) {
+      const assembler = createAppOsChunkAssembler();
+      for (const chunk of sequence.slice(0, -1)) assembler.push(chunk);
+      expect(() => assembler.push(sequence.at(-1)!)).toThrow("Invalid snapshot chunk");
+      expect(assembler.push(first)).toEqual({ done: false });
+    }
+  });
+
+  it("rejects totals and chunks over the limits", () => {
+    const [first] = chunks() as [AppOsChunk];
+    const over = [
+      { ...first, total: APP_OS_SNAPSHOT_MAX_CHUNKS + 1 },
+      { ...first, total: 0 },
+      { ...first, data: "é".repeat(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 2 + 1) },
+    ];
+    for (const chunk of over) {
+      expect(() => createAppOsChunkAssembler().push(chunk)).toThrow("Invalid snapshot chunk");
+      expect(AppOsServerFrameSchema.safeParse(chunk).success).toBe(false);
+    }
+    expect(createAppOsChunkAssembler().push({ ...first, total: APP_OS_SNAPSHOT_MAX_CHUNKS })).toEqual({ done: false });
+  });
+
+  it("rejects text that is not JSON", () => {
+    expect(() => createAppOsChunkAssembler().push({ ...chunks()[0]!, total: 1, data: "{" })).toThrow("Invalid snapshot chunk");
+  });
+});
+
+/** Runs the page script where only the language itself exists: no DOM, TextEncoder or module loader. */
+async function pageScriptFactory(): Promise<typeof createMatrixAppOs> {
+  const { createContext, runInContext } = await import("node:vm");
+  const context = createContext({ console });
+  const evaluate = runInContext(
+    `"use strict"; ${MATRIX_APP_OS_SOURCE}; createMatrixAppOs`, context) as typeof createMatrixAppOs;
+  return evaluate;
+}
+
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+describe.each([
+  ["createMatrixAppOs", async () => createMatrixAppOs],
+  ["MATRIX_APP_OS_SOURCE", pageScriptFactory],
+] as const)("app-facing client: %s", (_name, load) => {
+  type Handlers = Parameters<AppOsTransport["open"]>[2];
+  async function setup(overrides: Partial<AppOsTransport> = {}) {
+    const state = { handlers: undefined as Handlers | undefined, send: vi.fn(), close: vi.fn() };
+    const transport = {
+      describe: vi.fn(async (): Promise<unknown> => ({ version: 1, operations: [] })),
+      call: vi.fn(async () => ({ ok: true as const, result: { workspaces: [] } as unknown })),
+      open: vi.fn(async (_operation: string, _input: unknown, handlers: Handlers) => {
+        state.handlers = handlers;
+        return { send: state.send, close: state.close };
+      }),
+      ...overrides,
+    } as AppOsTransport;
+    const matrix: MatrixAppOs = (await load())(transport);
+    return { matrix, transport, state };
+  }
+  const failure = async (run: () => unknown) => {
+    try { await run(); }
+    catch (error) {
+      const { name, code, message, scope } = error as Record<string, unknown>;
+      return { name, code, message, ...(scope === undefined ? {} : { scope }) };
+    }
+    throw new Error("Expected a failure");
+  };
+  const fails = (code: keyof typeof APP_OS_ERROR_MESSAGES) => ({ name: "AppOsError", code, message: APP_OS_ERROR_MESSAGES[code] });
+
+  it("reports every known operation, defaulting to unavailable", async () => {
+    const all = Object.keys(APP_OS_OPERATIONS).sort();
+    const states = async (describeReply: () => Promise<unknown>) => {
+      const { matrix } = await setup({ describe: describeReply as AppOsTransport["describe"] });
+      const description = AppOsDescriptionSchema.parse(plain(await matrix.os.describe()));
+      expect(description.operations.map(({ name }) => name).sort()).toEqual(all);
+      return Object.fromEntries(description.operations.map(({ name, state }) => [name, state]));
+    };
+    const unavailable = Object.fromEntries(all.map((name) => [name, "unavailable"]));
+    expect(await states(async () => ({ version: 1, operations: [
+      { name: "terminal.tabs.list", state: "available" }, { name: "terminal.tab.attach", state: "needs_approval" },
+      { name: "terminal.events", state: "root" }, { name: "made.up", state: "available" }, null,
+    ] }))).toEqual({ ...unavailable, "terminal.tabs.list": "available", "terminal.tab.attach": "needs_approval" });
+    expect(await states(async () => { throw new Error("404 at http://10.0.0.1"); })).toEqual(unavailable);
+    expect(await states(async () => null)).toEqual(unavailable);
+  });
+
+  it("calls by name and through the generated helper", async () => {
+    const { matrix, transport } = await setup();
+    expect(plain(await matrix.os.call("terminal.tabs.list", {}))).toEqual({ workspaces: [] });
+    expect(plain(await matrix.terminal.tabs.list())).toEqual({ workspaces: [] });
+    expect(plain(vi.mocked(transport.call).mock.calls)).toEqual([["terminal.tabs.list", {}], ["terminal.tabs.list", {}]]);
+  });
+
+  it("rejects with a code and a generic message only", async () => {
+    const replies: [() => Promise<unknown>, object][] = [
+      [async () => ({ ok: false, error: { code: "undeclared", message: "/home/x leaked" } }), fails("undeclared")],
+      [async () => appOsFailure("approval_required", "terminal.control"), { ...fails("approval_required"), scope: "terminal.control" }],
+      [async () => ({ ok: false, error: { code: "toString", message: "x" } }), fails("unavailable")],
+      [async () => ({ ok: false }), fails("unavailable")],
+      [async () => ({ ok: 1, result: 1 }), fails("unavailable")],
+      [async () => undefined, fails("unavailable")],
+      [async () => { throw new Error("connect ECONNREFUSED 127.0.0.1"); }, fails("unavailable")],
+      // A host boundary that keeps only the message still yields the code.
+      [async () => { throw new Error(APP_OS_ERROR_MESSAGES.denied); }, fails("denied")],
+    ];
+    for (const [call, expected] of replies) {
+      const { matrix } = await setup({ call: call as AppOsTransport["call"] });
+      expect(await failure(() => matrix.terminal.tabs.list())).toEqual(expected);
+    }
+  });
+
+  it("refuses oversized and non-JSON input before it reaches the host", async () => {
+    const { matrix, transport, state } = await setup();
+    const call = matrix.os.call as (name: string, input: unknown) => Promise<unknown>;
+    const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic;
+    expect(await failure(() => call("kernel.submit", { context: "é".repeat(MAX_APP_OS_CALL_REQUEST_BYTES / 2) }))).toEqual(fails("too_large"));
+    expect(await failure(() => call("kernel.submit", cyclic))).toEqual(fails("invalid_request"));
+    expect(await failure(() => call("", {}))).toEqual(fails("invalid_request"));
+    expect(transport.call).not.toHaveBeenCalled();
+    const tab = await matrix.terminal.tab.attach(attach, {});
+    expect(await failure(() => tab.send({ type: "input", data: "é".repeat(MAX_APP_OS_CLIENT_FRAME_BYTES / 2) }))).toEqual(fails("too_large"));
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
+  it("streams events, sends frames and closes once", async () => {
+    const { matrix, transport, state } = await setup();
+    const onEvent = vi.fn(); const onClose = vi.fn();
+    const tab = await matrix.os.subscribe("terminal.tab.attach", attach, { onEvent, onClose });
+    expect(plain(vi.mocked(transport.open).mock.calls[0]!.slice(0, 2))).toEqual(["terminal.tab.attach", attach]);
+    state.handlers!.onEvent({ type: "output", seq: 1, data: "ok" });
+    expect(onEvent.mock.calls).toEqual([[{ type: "output", seq: 1, data: "ok" }]]);
+    tab.send({ type: "input", data: "ls\r" });
+    expect(plain(state.send.mock.calls)).toEqual([[{ type: "input", data: "ls\r" }]]);
+    state.send.mockImplementationOnce(() => { throw new Error("socket at 10.0.0.1 is gone"); });
+    expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
+    tab.close(); tab.close();
+    state.handlers!.onClose("closed");
+    state.handlers!.onEvent({ type: "output", seq: 2, data: "late" });
+    expect(state.close).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls).toEqual([["closed"]]);
+    expect(await failure(() => tab.send({ type: "input", data: "x" }))).toEqual(fails("unavailable"));
+    expect(state.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a host close once and keeps running when an app handler throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { matrix, state } = await setup();
+    const onEvent = vi.fn(() => { throw new Error("app bug"); }); const onClose = vi.fn();
+    await matrix.terminal.events({}, { onEvent, onClose });
+    expect(() => state.handlers!.onEvent({ type: "missed", seq: 1 })).not.toThrow();
+    state.handlers!.onEvent({ type: "missed", seq: 2 });
+    state.handlers!.onClose("overflow"); state.handlers!.onClose("unavailable");
+    expect(onEvent).toHaveBeenCalledTimes(2);
+    expect(onClose.mock.calls).toEqual([["overflow"]]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("turns a refused stream into a coded error", async () => {
+    const { matrix } = await setup({ open: async () => { throw Object.assign(new Error("x"), { code: "denied", scope: "terminal.control" }); } });
+    expect(await failure(() => matrix.terminal.tab.attach(attach, {}))).toEqual({ ...fails("denied"), scope: "terminal.control" });
+  });
+});
+
+describe("MATRIX_APP_OS_SOURCE", () => {
+  it("can be placed in an inline script and needs no encoder", () => {
+    expect(MATRIX_APP_OS_SOURCE).not.toMatch(/<\/script|<!--|TextEncoder|TextDecoder|localStorage|fetch\(/i);
+  });
+
+  it("gives every error code its own message, so the code survives a message-only boundary", () => {
+    expect(new Set(Object.values(APP_OS_ERROR_MESSAGES)).size).toBe(Object.keys(APP_OS_ERROR_MESSAGES).length);
+  });
+});

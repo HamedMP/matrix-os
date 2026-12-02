@@ -1,0 +1,144 @@
+import { APP_OS_HELPER_NAMESPACES } from "#app-os/client";
+import { APP_OS_OPERATIONS } from "#app-os/operations";
+import {
+  APP_OS_ENVELOPE_BYTES,
+  APP_OS_ERROR_MESSAGES,
+  APP_OS_OPERATION_STATES,
+  APP_OS_VERSION,
+  MAX_APP_OS_CALL_REQUEST_BYTES,
+  MAX_APP_OS_CLIENT_FRAME_BYTES,
+} from "#app-os/protocol";
+import { APP_OS_SCOPE_NAMES } from "#app-os/scopes";
+
+const kinds = Object.fromEntries(Object.entries(APP_OS_OPERATIONS).map(([name, { kind }]) => [name, kind]));
+
+/**
+ * `createMatrixAppOs` as a page script for a sandboxed iframe, an Electron app
+ * view or a React Native WebView. It is a function declaration in plain ES5
+ * plus Promise: no module loader, encoder, storage or network.
+ */
+export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
+  var kinds = ${JSON.stringify(kinds)};
+  var messages = ${JSON.stringify(APP_OS_ERROR_MESSAGES)};
+  var states = ${JSON.stringify(APP_OS_OPERATION_STATES)};
+  var scopes = ${JSON.stringify(APP_OS_SCOPE_NAMES)};
+  var namespaces = ${JSON.stringify(APP_OS_HELPER_NAMESPACES)};
+
+  function isRecord(value) { return typeof value === "object" && value !== null; }
+  function hasOwn(object, key) { return typeof key === "string" && Object.prototype.hasOwnProperty.call(object, key); }
+  function warn(what, error) { console.warn("[app-os] " + what, error && typeof error.name === "string" ? error.name : "UnknownError"); }
+
+  function appOsError(code, scope) {
+    var error = new Error(messages[code]);
+    error.name = "AppOsError";
+    error.code = code;
+    if (scope !== undefined) error.scope = scope;
+    return error;
+  }
+
+  function errorFrom(value) {
+    if (!isRecord(value)) return appOsError("unavailable");
+    var code = hasOwn(messages, value.code) ? value.code : undefined;
+    if (code === undefined) {
+      for (var known in messages) if (hasOwn(messages, known) && messages[known] === value.message) code = known;
+    }
+    return appOsError(code === undefined ? "unavailable" : code, scopes.indexOf(value.scope) >= 0 ? value.scope : undefined);
+  }
+
+  function utf8Bytes(text) {
+    var bytes = 0;
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code < 0xdc00 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { bytes += 4; i++; }
+      else bytes += 3;
+    }
+    return bytes;
+  }
+
+  function jsonCopy(value, maxBytes) {
+    var text;
+    try { text = JSON.stringify(value); } catch (error) { warn("payload rejected", error); }
+    if (text === undefined) throw appOsError("invalid_request");
+    if (utf8Bytes(text) > maxBytes - ${APP_OS_ENVELOPE_BYTES}) throw appOsError("too_large");
+    return JSON.parse(text);
+  }
+
+  function describe() {
+    return Promise.resolve().then(function() { return transport.describe(); }).then(null, function(error) {
+      warn("describe failed", error);
+      return null;
+    }).then(function(reply) {
+      var entries = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+      return {
+        version: ${APP_OS_VERSION},
+        operations: Object.keys(kinds).map(function(name) {
+          var entry = entries.filter(function(candidate) { return isRecord(candidate) && candidate.name === name; })[0];
+          return { name: name, state: entry && states.indexOf(entry.state) >= 0 ? entry.state : "unavailable" };
+        })
+      };
+    });
+  }
+
+  function call(name, input) {
+    return Promise.resolve().then(function() {
+      if (typeof name !== "string" || name === "") throw appOsError("invalid_request");
+      var payload = jsonCopy(input === undefined ? {} : input, ${MAX_APP_OS_CALL_REQUEST_BYTES});
+      return Promise.resolve().then(function() { return transport.call(name, payload); })
+        .then(null, function(error) { throw errorFrom(error); });
+    }).then(function(reply) {
+      if (isRecord(reply) && reply.ok === true) return reply.result;
+      throw errorFrom(isRecord(reply) ? reply.error : null);
+    });
+  }
+
+  function subscribe(name, input, handlers) {
+    var closed = false;
+    function notify(method, value) {
+      try { if (handlers && typeof handlers[method] === "function") handlers[method](value); }
+      catch (error) { warn("app handler failed", error); }
+    }
+    function finish(reason) {
+      if (closed) return false;
+      closed = true;
+      notify("onClose", reason);
+      return true;
+    }
+    return Promise.resolve().then(function() {
+      if (typeof name !== "string" || name === "") throw appOsError("invalid_request");
+      var payload = jsonCopy(input === undefined || input === null ? {} : input, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
+      return Promise.resolve().then(function() {
+        return transport.open(name, payload, {
+          onEvent: function(event) { if (!closed) notify("onEvent", event); },
+          onClose: function(reason) { finish(reason); }
+        });
+      }).then(null, function(error) { throw errorFrom(error); });
+    }).then(function(stream) {
+      return Object.freeze({
+        send: function(frame) {
+          if (closed) throw appOsError("unavailable");
+          var payload = jsonCopy(frame, ${MAX_APP_OS_CLIENT_FRAME_BYTES});
+          try { stream.send(payload); } catch (error) { throw errorFrom(error); }
+        },
+        close: function() { if (finish("closed")) stream.close(); }
+      });
+    });
+  }
+
+  function helper(name) {
+    return kinds[name] === "call"
+      ? function(input) { return call(name, input); }
+      : function(input, handlers) { return subscribe(name, input, handlers); };
+  }
+
+  var api = { os: Object.freeze({ describe: describe, call: call, subscribe: subscribe }) };
+  Object.keys(kinds).forEach(function(name) {
+    var path = name.split(".");
+    if (namespaces.indexOf(path[0]) < 0) return;
+    var target = api;
+    for (var i = 0; i < path.length - 1; i++) target = target[path[i]] = target[path[i]] || {};
+    target[path[path.length - 1]] = helper(name);
+  });
+  return api;
+}`;

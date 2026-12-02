@@ -1,0 +1,181 @@
+import {
+  APP_OS_OPERATIONS,
+  type AppOsCallName,
+  type AppOsEvent,
+  type AppOsInput,
+  type AppOsOperationName,
+  type AppOsOutput,
+  type AppOsSend,
+  type AppOsSubscribeName,
+} from "#app-os/operations";
+import {
+  APP_OS_ENVELOPE_BYTES,
+  APP_OS_ERROR_CODES,
+  APP_OS_ERROR_MESSAGES,
+  APP_OS_OPERATION_STATES,
+  APP_OS_VERSION,
+  MAX_APP_OS_CALL_REQUEST_BYTES,
+  MAX_APP_OS_CLIENT_FRAME_BYTES,
+  appOsUtf8Bytes,
+  type AppOsCallReply,
+  type AppOsDescription,
+  type AppOsErrorCode,
+  type AppOsOperationState,
+} from "#app-os/protocol";
+import { AppOsScopeSchema, type AppOsScope } from "#app-os/scopes";
+
+/**
+ * What a host gives the client. `describe` resolves with an `AppOsDescription`
+ * and `call` with a reply. A refused `open` rejects with an error that has a
+ * `code`, or whose message is the fixed message of that code.
+ */
+export interface AppOsTransport {
+  describe(): Promise<AppOsDescription>;
+  call(operation: string, input: unknown): Promise<AppOsCallReply>;
+  open(operation: string, input: unknown, handlers: { onEvent(e: unknown): void; onClose(reason: string): void }): Promise<{ send(frame: unknown): void; close(): void }>;
+}
+
+/** The error every `MatrixOS.os` method fails with. It carries a fixed message only. */
+export class AppOsError extends Error {
+  readonly code: AppOsErrorCode;
+  readonly scope?: AppOsScope;
+  constructor(code: AppOsErrorCode, scope?: AppOsScope) {
+    super(APP_OS_ERROR_MESSAGES[code]);
+    this.name = "AppOsError";
+    this.code = code;
+    if (scope !== undefined) this.scope = scope;
+  }
+}
+
+export interface AppOsStreamHandlers<N extends AppOsSubscribeName> {
+  onEvent?(event: AppOsEvent<N>): void;
+  /** Called once, also after the app's own `close()`. */
+  onClose?(reason: string): void;
+}
+export interface AppOsStream<N extends AppOsSubscribeName> {
+  send(frame: AppOsSend<N>): void;
+  close(): void;
+}
+
+type Helper<N extends AppOsOperationName> = N extends AppOsSubscribeName
+  ? (input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>) => Promise<AppOsStream<N>>
+  : N extends AppOsCallName ? (input?: AppOsInput<N>) => Promise<AppOsOutput<N>> : never;
+/** `"tabs.list"` becomes `{ tabs: { list } }`. */
+type Nest<Path extends string, Value> = Path extends `${infer Head}.${infer Rest}`
+  ? { [K in Head]: Nest<Rest, Value> } : { [K in Path]: Value };
+type Merge<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
+type Helpers<Namespace extends string> = Merge<{
+  [N in AppOsOperationName]: N extends `${Namespace}.${infer Rest}` ? Nest<Rest, Helper<N>> : never
+}[AppOsOperationName]>;
+
+/** Hosts put these on `window.MatrixOS`. `kernel.submit` has no helper: `generate()` uses it. */
+export interface MatrixAppOs {
+  os: {
+    describe(): Promise<AppOsDescription>;
+    call<N extends AppOsCallName>(name: N, input?: AppOsInput<N>): Promise<AppOsOutput<N>>;
+    subscribe<N extends AppOsSubscribeName>(name: N, input: AppOsInput<N>, handlers: AppOsStreamHandlers<N>): Promise<AppOsStream<N>>;
+  };
+  terminal: Helpers<"terminal">;
+}
+export const APP_OS_HELPER_NAMESPACES = ["terminal"] as const;
+
+type UntypedHandlers = { onEvent?(event: unknown): void; onClose?(reason: string): void };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function errorFrom(value: unknown): AppOsError {
+  if (!isRecord(value)) return new AppOsError("unavailable");
+  const code = APP_OS_ERROR_CODES.find((known) => known === value.code)
+    ?? APP_OS_ERROR_CODES.find((known) => APP_OS_ERROR_MESSAGES[known] === value.message)
+    ?? "unavailable";
+  const scope = AppOsScopeSchema.safeParse(value.scope);
+  return new AppOsError(code, scope.success ? scope.data : undefined);
+}
+
+/** A JSON copy of the payload, so a host boundary never receives a value it cannot carry. */
+function jsonCopy(value: unknown, maxBytes: number): unknown {
+  let text: string | undefined;
+  try { text = JSON.stringify(value); }
+  catch (error: unknown) { console.warn("[app-os] payload rejected", error instanceof Error ? error.name : "UnknownError"); }
+  if (text === undefined) throw new AppOsError("invalid_request");
+  if (appOsUtf8Bytes(text) > maxBytes - APP_OS_ENVELOPE_BYTES) throw new AppOsError("too_large");
+  return JSON.parse(text) as unknown;
+}
+
+/**
+ * The app-facing API over a host transport. It checks only size and shape; the
+ * gateway decides everything else. `MATRIX_APP_OS_SOURCE` is the same client
+ * for page scripts, and both run one test table: change them together.
+ */
+export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
+  async function describe(): Promise<AppOsDescription> {
+    let reply: unknown;
+    try { reply = await transport.describe(); }
+    catch (error: unknown) { console.warn("[app-os] describe failed", error instanceof Error ? error.name : "UnknownError"); }
+    const entries: unknown[] = isRecord(reply) && Array.isArray(reply.operations) ? reply.operations : [];
+    return {
+      version: APP_OS_VERSION,
+      operations: Object.keys(APP_OS_OPERATIONS).map((name) => {
+        const entry = entries.find((candidate) => isRecord(candidate) && candidate.name === name);
+        const state: AppOsOperationState = APP_OS_OPERATION_STATES.find((known) => isRecord(entry) && entry.state === known) ?? "unavailable";
+        return { name, state };
+      }),
+    };
+  }
+
+  async function call(name: string, input: unknown = {}): Promise<unknown> {
+    if (typeof name !== "string" || name === "") throw new AppOsError("invalid_request");
+    const payload = jsonCopy(input, MAX_APP_OS_CALL_REQUEST_BYTES);
+    let reply: unknown;
+    try { reply = await transport.call(name, payload); }
+    catch (error: unknown) { throw errorFrom(error); }
+    if (isRecord(reply) && reply.ok === true) return reply.result;
+    throw errorFrom(isRecord(reply) ? reply.error : null);
+  }
+
+  async function subscribe(name: string, input: unknown, handlers?: UntypedHandlers): Promise<{ send(frame: unknown): void; close(): void }> {
+    if (typeof name !== "string" || name === "") throw new AppOsError("invalid_request");
+    const payload = jsonCopy(input ?? {}, MAX_APP_OS_CLIENT_FRAME_BYTES);
+    let closed = false;
+    function notify(method: "onEvent" | "onClose", value: unknown): void {
+      try { (handlers?.[method] as ((value: unknown) => void) | undefined)?.call(handlers, value); }
+      catch (error: unknown) { console.warn("[app-os] app handler failed", error instanceof Error ? error.name : "UnknownError"); }
+    }
+    function finish(reason: string): boolean {
+      if (closed) return false;
+      closed = true;
+      notify("onClose", reason);
+      return true;
+    }
+    let stream: { send(frame: unknown): void; close(): void };
+    try {
+      stream = await transport.open(name, payload, {
+        onEvent: (event) => { if (!closed) notify("onEvent", event); },
+        onClose: (reason) => { finish(reason); },
+      });
+    } catch (error: unknown) { throw errorFrom(error); }
+    return Object.freeze({
+      send(frame: unknown) {
+        if (closed) throw new AppOsError("unavailable");
+        const payload = jsonCopy(frame, MAX_APP_OS_CLIENT_FRAME_BYTES);
+        try { stream.send(payload); }
+        catch (error: unknown) { throw errorFrom(error); }
+      },
+      close() { if (finish("closed")) stream.close(); },
+    });
+  }
+
+  const helpers: Record<string, unknown> = {};
+  for (const [name, { kind }] of Object.entries(APP_OS_OPERATIONS)) {
+    const path = name.split(".");
+    if (!(APP_OS_HELPER_NAMESPACES as readonly string[]).includes(path[0]!)) continue;
+    let target = helpers;
+    for (const part of path.slice(0, -1)) target = (target[part] ??= {}) as Record<string, unknown>;
+    target[path.at(-1)!] = kind === "call"
+      ? (input?: unknown) => call(name, input)
+      : (input: unknown, handlers: UntypedHandlers) => subscribe(name, input, handlers);
+  }
+  return { ...helpers, os: Object.freeze({ describe, call, subscribe }) } as unknown as MatrixAppOs;
+}
