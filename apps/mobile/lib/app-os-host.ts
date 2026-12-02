@@ -1,8 +1,8 @@
 import {
   APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_DESCRIBE_OPERATION, APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS,
   APP_OS_STREAMS_PER_DOCUMENT, AppOsCallReplySchema, AppOsCallRequestSchema, AppOsDescriptionSchema, AppOsError,
-  AppOsGrantRequestSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_CALL_REQUEST_BYTES,
-  MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, createAppOsChunkAssembler,
+  AppOsClientFrameSchema, AppOsGrantRequestSchema, AppOsServerFrameSchema, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
+  MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, createAppOsChunkAssembler,
   type AppOsCallReply, type AppOsClientFrame, type AppOsFailure, type AppOsServerFrame, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import { combineAbortSignals } from "@matrix-os/contracts/runtime-lifecycle";
@@ -48,6 +48,10 @@ interface Link {
 
 function warn(what: string, error: unknown): void {
   console.warn(`[app-os] ${what}`, error instanceof Error ? error.name : "UnknownError");
+}
+
+function exceeds(payload: unknown, maxBytes: number): boolean {
+  return appOsUtf8Bytes(JSON.stringify(payload) ?? "") > maxBytes;
 }
 
 /** What the page may see of a failure. The installation stays native. */
@@ -207,7 +211,8 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (streams.size >= APP_OS_STREAMS_PER_DOCUMENT) return appOsFailure("busy");
     const id = `s${++streamSeq}`;
     const frame: AppOsClientFrame = { type: "open", id, operation, input };
-    if (appOsUtf8Bytes(JSON.stringify(frame)) > MAX_APP_OS_CLIENT_FRAME_BYTES) return appOsFailure("too_large");
+    if (!AppOsClientFrameSchema.safeParse(frame).success) return appOsFailure("invalid_request");
+    if (exceeds(input, MAX_APP_OS_SEND_BYTES)) return appOsFailure("too_large");
     const reply = await new Promise<{ ok: true } | AppOsFailure>((resolve) => {
       const target = ensureLink(installation);
       const timer = setTimeout(() => {
@@ -240,8 +245,8 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
       if (!installation) return appOsFailure("unavailable");
       const request = AppOsCallRequestSchema.safeParse({ app, operation, input: input ?? {}, installation });
       if (!request.success) return appOsFailure("invalid_request");
+      if (exceeds(request.data.input, MAX_APP_OS_CALL_INPUT_BYTES)) return appOsFailure("too_large");
       const body = JSON.stringify(request.data);
-      if (appOsUtf8Bytes(body) > MAX_APP_OS_CALL_REQUEST_BYTES) return appOsFailure("too_large");
       return withApproval(() => post(connected(), APP_OS_CALL_PATH, body, MAX_APP_OS_CALL_REPLY_BYTES));
     },
     async open(operation, input, handlers) {
@@ -251,9 +256,8 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
       return {
         send(frame) {
           if (!streams.has(id)) throw new AppOsError("unavailable");
-          const data: AppOsClientFrame = { type: "data", id, frame };
-          if (appOsUtf8Bytes(JSON.stringify(data)) > MAX_APP_OS_CLIENT_FRAME_BYTES) throw new AppOsError("too_large");
-          transmit(data);
+          if (exceeds(frame, MAX_APP_OS_SEND_BYTES)) throw new AppOsError("too_large");
+          transmit({ type: "data", id, frame });
         },
         close() { if (streams.delete(id)) transmit({ type: "close", id }); },
       };

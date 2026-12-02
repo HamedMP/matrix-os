@@ -1,7 +1,9 @@
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
-  APP_GRANTS_PATH, APP_OS_CALL_PATH, AppOsCallRequestSchema, AppOsClientFrameSchema, AppOsGrantRequestSchema, APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_SOCKET_IDLE_MS, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES, appOsFailure,
+  APP_GRANTS_PATH, APP_OS_CALL_PATH, AppOsCallRequestSchema, AppOsClientFrameSchema, AppOsGrantRequestSchema, APP_OS_ERROR_MESSAGES,
+  APP_OS_HOST_TIMEOUT_MS, APP_OS_SOCKET_IDLE_MS, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_SNAPSHOT_CHUNK_BYTES,
+  appOsFailure,
 } from "@matrix-os/contracts/app-os";
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../lib/app-capability-bridge";
 import { createAppOsApprovals } from "../lib/app-os-approvals";
@@ -390,6 +392,45 @@ describe("page boundary", () => {
     const app = launch();
     expect(app.run("[typeof MatrixOS.os.call, typeof MatrixOS.terminal.tab.attach, typeof MatrixOS.generate, typeof MatrixOS.navigate].join()"))
       .toBe("function,function,undefined,undefined");
+  });
+});
+
+describe("payload limits", () => {
+  /** JSON text of exactly this many bytes. */
+  const payload = (bytes: number) => ({ text: "x".repeat(bytes - '{"text":""}'.length) });
+
+  it("carries a call input, a subscription input and a sent frame of exactly the published size", async () => {
+    const app = launch();
+    await expect(app.run(`MatrixOS.os.call("terminal.tabs.list",${JSON.stringify(payload(MAX_APP_OS_CALL_INPUT_BYTES))})`)).resolves.toEqual(list);
+    const pending = app.run(`MatrixOS.os.subscribe("terminal.events",${JSON.stringify(payload(MAX_APP_OS_SEND_BYTES))},{})`);
+    await settle();
+    const socket = app.sockets[0];
+    expect(socket.opens()[0].input).toEqual(payload(MAX_APP_OS_SEND_BYTES));
+    socket.receive({ type: "opened", id: socket.opens()[0].id });
+    (await pending).send(payload(MAX_APP_OS_SEND_BYTES));
+    await settle();
+    expect(socket.sent.at(-1)).toMatchObject({ type: "data", frame: payload(MAX_APP_OS_SEND_BYTES) });
+  });
+
+  it("refuses one byte more and a malformed name, from a page that skips the client's own checks", async () => {
+    const app = launch();
+    const { socket } = await app.open();
+    const { documentId } = JSON.parse(app.posted[0]);
+    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, ...message }), runtimeUrl);
+    await send({ type: "matrix:app-request", id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: payload(MAX_APP_OS_CALL_INPUT_BYTES + 1) } });
+    await send({ type: "matrix:app-request", id: 51, kind: "os.open", input: { stream: 9, operation: "terminal.events", input: payload(MAX_APP_OS_SEND_BYTES + 1) } });
+    await settle();
+    expect(app.calls(APP_OS_CALL_PATH)).toEqual([]);
+    expect(socket.opens()).toHaveLength(1);
+    expect(app.scripts.filter((script) => script.includes("too_large"))).toHaveLength(2);
+    await send({ type: "matrix:app-request", id: 52, kind: "os.open", input: { stream: 9, operation: "x".repeat(500), input: {} } });
+    await settle();
+    expect(socket.opens()).toHaveLength(1);
+    expect(app.scripts.at(-1)).toContain("invalid_request");
+    await send({ type: "matrix:app-stream", stream: 1, frame: payload(MAX_APP_OS_SEND_BYTES + 1) });
+    await settle();
+    expect(socket.sent.at(-1)).toMatchObject({ type: "close" });
+    expect(app.events()).toEqual(["closed:unavailable"]);
   });
 });
 

@@ -1,6 +1,6 @@
 import {
   APP_OS_CALLS_IN_FLIGHT_PER_APP, APP_OS_ENVELOPE_BYTES, APP_OS_HOST_TIMEOUT_MS, APP_OS_PROMPT_TIMEOUT_MS, AppOsError,
-  MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_REQUEST_BYTES, MAX_APP_OS_CLIENT_FRAME_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
 } from "@matrix-os/contracts/app-os";
 import { z } from "zod/v4";
 import type { MobileAppOsHost } from "./app-os-host";
@@ -27,9 +27,9 @@ export function isAppOsKind(kind: unknown): kind is string {
 
 /** Bytes one page message may have, or null when this is not an App OS message. */
 export function maxAppOsMessageBytes(frame: { type?: unknown; kind?: unknown }): number | null {
-  if (frame.type === "matrix:app-stream") return MAX_APP_OS_CLIENT_FRAME_BYTES + APP_OS_ENVELOPE_BYTES;
+  if (frame.type === "matrix:app-stream") return MAX_APP_OS_SEND_BYTES + APP_OS_ENVELOPE_BYTES;
   if (frame.type !== "matrix:app-request" || !isAppOsKind(frame.kind)) return null;
-  return (frame.kind === "os.call" ? MAX_APP_OS_CALL_REQUEST_BYTES : MAX_APP_OS_CLIENT_FRAME_BYTES) + APP_OS_ENVELOPE_BYTES;
+  return (frame.kind === "os.call" ? MAX_APP_OS_CALL_INPUT_BYTES : MAX_APP_OS_SEND_BYTES) + APP_OS_ENVELOPE_BYTES;
 }
 
 type Item = { text: string; offset: number } | { close: string };
