@@ -18,6 +18,8 @@ export interface LinearActivityRequest {
   issueIdentifier?: string;
   kind: LinearActivityKind;
   body: string;
+  /** The run in Control Tower for the session's external link. */
+  externalUrl?: string;
 }
 
 export type LinearActivityResult =

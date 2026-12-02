@@ -32,6 +32,14 @@ export interface FactoryChannelAdaptersInput {
    * authors arrive as the Matrix actor the platform resolved (or null) and go through this check.
    */
   isMember(userId: string | null, projectSlug: string): Promise<boolean>;
+  /** Employee persona: Slack display name and avatar, Linear signature, and the run link on Linear sessions. */
+  identity?: {
+    persona(employeeId: string): Promise<{ username: string; iconUrl?: string } | null>;
+    signature(employeeId: string): Promise<string | null>;
+    runUrl?(runId: string): string | null;
+  };
+  /** The owner's manual link for a Linear user the platform matched to no one. */
+  userForLinearUser?(organizationId: string, linearUserId: string): Promise<string | null>;
   log(message: string): void;
 }
 
@@ -67,6 +75,20 @@ async function factoriesWith(registry: FactoryRegistry, kind: "linear" | "slack"
   return out.sort((a, b) => a.factoryId.localeCompare(b.factoryId));
 }
 
+/** Slack membership. A reply answers its thread's run, whose factory version may not be the channel's current binding. */
+export function slackMembership(input: Pick<FactoryChannelAdaptersInput, "store" | "registry" | "isMember">) {
+  return async ({ actorId, factoryId, threadId }: { actorId: string | null; factoryId: string; threadId?: string }): Promise<boolean> => {
+    const thread = threadId ? await input.store.getThread(threadId) : undefined;
+    if (thread?.run_id) {
+      const run = await input.store.getRun(thread.run_id);
+      const owner = run ? await input.registry.getFactory(run.factory_id, run.factory_version) : null;
+      return owner ? input.isMember(actorId, owner.definition.project) : false;
+    }
+    const served = await input.registry.getFactory(factoryId);
+    return served ? input.isMember(actorId, served.definition.project) : false;
+  };
+}
+
 export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput): FactoryChannelAdapters {
   const handlers: FactoryDeliverHandlers = {};
   const closers: Array<() => void> = [];
@@ -77,7 +99,11 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
     board: createTaskServiceLinearBoard(taskPort),
     coordinator: { claimCard: (taskId) => input.coordinator.claimCard(taskId, "linear") },
     threads: input.threads,
-    members: { isMember: (userId, projectSlug) => input.isMember(userId, projectSlug) },
+    members: {
+      isMember: (userId, projectSlug) => input.isMember(userId, projectSlug),
+      ...(input.userForLinearUser ? { userForLinearUser: input.userForLinearUser } : {}),
+    },
+    ...(input.identity ? { identity: { signature: input.identity.signature, ...(input.identity.runUrl ? { runUrl: input.identity.runUrl } : {}) } } : {}),
     factories: { linearFactories: async () => (await factoriesWith(input.registry, "linear")).map(({ factoryId, projectSlug }) => ({ factoryId, projectSlug })) },
     platform: input.platform,
     log: input.log,
@@ -89,6 +115,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
   const slackClient = createPlatformFactorySlackClient({ ...input.platform, log: input.log });
   const slackAdapter = createSlackThreadAdapter({
     store: input.store, client: slackClient,
+    ...(input.identity ? { persona: input.identity.persona } : {}),
     async resolveChannel(thread) {
       const run = thread.run_id ? await input.store.getRun(thread.run_id) : undefined;
       if (!run) return null;
@@ -100,10 +127,7 @@ export function createFactoryChannelAdapters(input: FactoryChannelAdaptersInput)
   closers.push(() => slackAdapter.close());
   const slackIntake = createSlackIntakeHandler({
     store: input.store, threads: input.threads, client: slackClient, adapter: slackAdapter, log: input.log,
-    async isMember({ actorId, factoryId }) {
-      const served = await input.registry.getFactory(factoryId);
-      return served ? input.isMember(actorId, served.definition.project) : false;
-    },
+    isMember: slackMembership(input),
     async createCard(card) {
       const served = await input.registry.getFactory(card.factoryId);
       if (!served) throw new Error("FactoryNotFound");

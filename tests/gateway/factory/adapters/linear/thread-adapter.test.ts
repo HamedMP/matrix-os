@@ -17,7 +17,11 @@ function thread(overrides: Partial<ThreadRow> = {}): ThreadRow {
   } as ThreadRow;
 }
 
-function setup(row: ThreadRow, result: LinearActivityResult | ((request: LinearActivityRequest) => LinearActivityResult) = { ok: true, sessionId: "sess-1", activityId: "a1" }) {
+function setup(
+  row: ThreadRow,
+  result: LinearActivityResult | ((request: LinearActivityRequest) => LinearActivityResult) = { ok: true, sessionId: "sess-1", activityId: "a1" },
+  identity?: Parameters<typeof createLinearThreadAdapter>[0]["identity"],
+) {
   const posts: LinearActivityRequest[] = [];
   const updates: unknown[] = [];
   let current = row;
@@ -33,6 +37,7 @@ function setup(row: ThreadRow, result: LinearActivityResult | ((request: LinearA
     } as never,
     activities: { post: async (request) => { posts.push(request); return typeof result === "function" ? result(request) : result; } },
     pending: new PendingLinearLinks(),
+    ...(identity ? { identity } : {}),
   });
   return { adapter, posts, updates, row };
 }
@@ -43,6 +48,42 @@ const msg = (overrides: Partial<MessageRow>): MessageRow => ({
   agent_delivery: null, deliveries: {}, created_at: new Date(), ...overrides,
 } as MessageRow);
 const ctx = { replyTo: null };
+
+describe("Linear employee signature", () => {
+  // Fault detected: employee replies in Linear did not say which employee wrote them, or factory notes were signed.
+  it("signs employee replies with the employee's signature and links the session to the run", async () => {
+    const identity = {
+      signature: async (employeeId: string) => (employeeId === "emp_adaaaaaa" ? "Ada · Engineer" : null),
+      runUrl: (runId: string) => `https://app.example.com/control-tower/runs/${runId}`,
+    };
+    const { adapter, posts, row } = setup(thread(), undefined, identity);
+    await adapter.deliver(msg({}), row, ctx);
+    await adapter.deliver(msg({ id: "msg_dddddddddddd", author: "factory:matrix-os", author_name: null, body: "Review round 1: 3 findings." }), row, ctx);
+    expect(posts[0]).toMatchObject({
+      kind: "response", body: "Switching to SettingsToggle.\n\n— Ada · Engineer", externalUrl: "https://app.example.com/control-tower/runs/run_aaaaaaaa",
+    });
+    expect(posts[1]!.body).toBe("Review round 1: 3 findings.");
+  });
+
+  it("falls back to the author's name when the signature lookup fails and skips a non-https run link", async () => {
+    const identity = { signature: async () => { throw new Error("StoreDown"); }, runUrl: () => "http://insecure.example/run" };
+    const { adapter, posts, row } = setup(thread(), undefined, identity);
+    expect(await adapter.deliver(msg({}), row, ctx)).toEqual({ state: "delivered", externalId: "a1" });
+    expect(posts[0]!.body).toBe("Ada: Switching to SettingsToggle.");
+    expect(posts[0]).not.toHaveProperty("externalUrl");
+  });
+
+  // Fault detected: the signature was added before the 8 KiB cut, so a long reply lost its author entirely.
+  it("keeps the full signature and author name on a reply cut to Linear's 8 KiB limit", async () => {
+    const signed = setup(thread(), undefined, { signature: async () => "Ada · Engineer" });
+    await signed.adapter.deliver(msg({ body: "é".repeat(8000) }), signed.row, ctx);
+    expect(Buffer.byteLength(signed.posts[0]!.body, "utf8")).toBeLessThanOrEqual(8 * 1024);
+    expect(signed.posts[0]!.body.endsWith("...\n\n— Ada · Engineer")).toBe(true);
+    const named = setup(thread());
+    await named.adapter.deliver(msg({ body: "é".repeat(8000) }), named.row, ctx);
+    expect(named.posts[0]!.body.startsWith("Ada: é")).toBe(true);
+  });
+});
 
 describe("Linear thread adapter", () => {
   it("mirrors agent replies as responses, questions as elicitations and factory progress as thoughts", async () => {

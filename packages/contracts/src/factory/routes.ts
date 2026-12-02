@@ -8,6 +8,7 @@ import { z } from "zod/v4";
 import { MatrixComputerRuntimeSlotSchema } from "../primitives.js";
 import { FactoryErrorCodeSchema } from "./codes.js";
 import { FACTORY_FILE_LIMITS } from "./files.js";
+import { EmployeeTitleSchema } from "./identity.js";
 import {
   EmployeeIdSchema, FactoryClientKeySchema, FactorySlugSchema, LinearIdentifierSchema, MessageIdSchema, QuestionIdSchema,
   RoleIdSchema, RunIdSchema, StageRunIdSchema, ThreadIdSchema,
@@ -21,6 +22,17 @@ import {
 export const FACTORY_API_BASE = "/api/factory";
 export const FACTORY_DELIVER_PATH = "/api/internal/factory/deliver";
 export const FACTORY_EVENTS_PATH = "/api/factory/events";
+export const FACTORY_LINKED_ACCOUNTS_PATH = "/api/factory/linked-accounts";
+
+/** The employee's avatar image (owner and members), cache-busted by its etag. */
+export function factoryEmployeeAvatarPath(employeeId: string, etag?: string | null): string {
+  const path = `${FACTORY_API_BASE}/employees/${encodeURIComponent(employeeId)}/avatar`;
+  return etag ? `${path}?v=${encodeURIComponent(etag)}` : path;
+}
+
+export function factoryLinkedAccountPath(userId: string, provider: "github" | "linear"): string {
+  return `${FACTORY_LINKED_ACCOUNTS_PATH}/${encodeURIComponent(userId)}/${provider}`;
+}
 
 const CursorSchema = z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/);
 const LimitSchema = z.coerce.number().int().min(1).max(200).default(50);
@@ -98,6 +110,8 @@ export const ListEmployeesResponseSchema = z.strictObject({ employees: z.array(F
 export const HireEmployeeBodySchema = z.strictObject({
   clientRequestId: FactoryClientKeySchema,
   name: z.string().trim().min(1).max(60),
+  /** Optional job title shown on the employee's profile and in its Linear signature. */
+  title: EmployeeTitleSchema.optional(),
   /** The provisioned factory computer's slot; omitted for a local employee. */
   runtimeSlot: MatrixComputerRuntimeSlotSchema.optional(),
   local: z.boolean().default(false),

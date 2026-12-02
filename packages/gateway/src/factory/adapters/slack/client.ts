@@ -25,6 +25,9 @@ export interface FactorySlackPostInput {
   channel: string;
   threadTs?: string;
   text: string;
+  /** Post as an AI Employee: its display name and public avatar URL (omitted for factory messages). */
+  username?: string;
+  iconUrl?: string;
 }
 
 export interface FactorySlackClient {

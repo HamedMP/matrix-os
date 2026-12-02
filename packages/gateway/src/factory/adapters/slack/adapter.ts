@@ -29,6 +29,8 @@ export interface SlackThreadAdapterOptions {
   client: FactorySlackClient;
   /** The factory channel for a run thread with no Slack thread yet (factory file `thread.slackChannel`); null skips Slack. */
   resolveChannel(thread: ThreadRow): Promise<string | null>;
+  /** The Slack persona an employee posts as (display name, public avatar); null keeps the bot identity. */
+  persona?(employeeId: string): Promise<{ username: string; iconUrl?: string } | null>;
 }
 
 export interface SlackThreadAdapter extends ThreadChannelAdapter {
@@ -131,14 +133,30 @@ export function createSlackThreadAdapter(options: SlackThreadAdapterOptions): Sl
     return `root.${threadId}`;
   }
 
+  /** Employee replies post under the employee's name and avatar; factory and people's messages keep the bot. */
+  async function personaFor(message: MessageRow): Promise<{ username: string; iconUrl?: string } | null> {
+    const employeeId = /^employee:(emp_[A-Za-z0-9_-]{6,64})$/.exec(message.author)?.[1];
+    if (!employeeId || !options.persona) return null;
+    try {
+      return await options.persona(employeeId);
+    } catch (error: unknown) {
+      // A persona lookup failure never blocks delivery: the post keeps the bot identity and the name prefix.
+      console.warn("[factory-slack] employee persona lookup failed", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  }
+
   async function attempt(message: MessageRow, threadId: string): Promise<DeliveryOutcome> {
     // Re-read: an earlier call for this thread may have just posted its root.
     const thread = await options.store.getThread(threadId);
     if (!thread) return { state: "skipped" };
     const location = await ensureRoot(thread, message.id);
     if ("state" in location) return location;
+    const persona = await personaFor(message);
     return outcomeOf(await options.client.post({
-      clientMessageId: `msg.${message.id}`, channel: location.channel, threadTs: location.ts, text: formatSlackMessage(message),
+      clientMessageId: `msg.${message.id}`, channel: location.channel, threadTs: location.ts,
+      text: formatSlackMessage(message, { persona: Boolean(persona) }),
+      ...(persona ? { username: persona.username, ...(persona.iconUrl ? { iconUrl: persona.iconUrl } : {}) } : {}),
     }));
   }
 

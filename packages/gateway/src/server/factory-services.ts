@@ -185,6 +185,7 @@ export function createFactoryWiring() {
         },
       } : null,
       ...(input.testing?.shippedRolesDir ? { shippedRolesDir: input.testing.shippedRolesDir } : {}),
+      ...(input.testing?.platformFetch ? { platformFetch: input.testing.platformFetch } : {}),
     });
     running.coordinator = services;
     running.localEmployees = pool;

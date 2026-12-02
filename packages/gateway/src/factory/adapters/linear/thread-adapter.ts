@@ -31,12 +31,34 @@ export function linearActivityKindFor(message: Pick<MessageRow, "author" | "body
   return "thought";
 }
 
-function bodyFor(message: Pick<MessageRow, "author_name" | "body">, kind: LinearActivityKind): string {
-  const named = kind === "response" && message.author_name ? `${message.author_name}: ${message.body}` : message.body;
-  if (Buffer.byteLength(named, "utf8") <= BODY_LIMIT) return named;
-  let end = Math.min(named.length, BODY_LIMIT - 3);
-  while (end > 0 && Buffer.byteLength(named.slice(0, end), "utf8") > BODY_LIMIT - 3) end -= 1;
-  return `${named.slice(0, end)}...`;
+/**
+ * Employee replies end with the employee's signature ("— Ada · Engineer"); without one they lead with the
+ * author's name as before. Factory messages are unsigned.
+ */
+function bodyFor(message: Pick<MessageRow, "author_name" | "body">, kind: LinearActivityKind, signature: string | null = null): string {
+  // The signature and name prefix are kept whole; only the message body is cut to fit the 8 KiB limit.
+  const prefix = !signature && kind === "response" && message.author_name ? `${message.author_name}: ` : "";
+  const suffix = signature ? `\n\n— ${signature}` : "";
+  const full = `${prefix}${message.body}${suffix}`;
+  if (Buffer.byteLength(full, "utf8") <= BODY_LIMIT) return full;
+  const budget = BODY_LIMIT - 3 - Buffer.byteLength(prefix + suffix, "utf8");
+  if (budget <= 0) return cut(full, BODY_LIMIT - 3) + "...";
+  return `${prefix}${cut(message.body, budget)}...${suffix}`;
+}
+
+/** The longest prefix of `text` within `maxBytes` of UTF-8, never splitting a surrogate pair. */
+function cut(text: string, maxBytes: number): string {
+  let end = Math.min(text.length, maxBytes);
+  while (end > 0 && Buffer.byteLength(text.slice(0, end), "utf8") > maxBytes) end -= 1;
+  if (end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
+export interface LinearIdentityPort {
+  /** "Ada · Engineer" for an employee; null keeps the plain body. */
+  signature(employeeId: string): Promise<string | null>;
+  /** The run in Control Tower, set as the session's external link (best effort); null skips it. */
+  runUrl?(runId: string): string | null;
 }
 
 export function createLinearThreadAdapter(deps: {
@@ -45,9 +67,28 @@ export function createLinearThreadAdapter(deps: {
   pending: PendingLinearLinks;
   /** `FactoryThreads.receiveMessage`: replays Linear messages that arrived before the run's thread existed. */
   receive?: (input: ReceiveMessageInput) => Promise<unknown>;
+  identity?: LinearIdentityPort;
 }): ThreadChannelAdapter {
   /** One delivery per thread at a time, so two messages never both open a Linear session. */
   const serializer = new KeyedSerializer();
+
+  async function signatureFor(message: MessageRow): Promise<string | null> {
+    const employeeId = /^employee:(emp_[A-Za-z0-9_-]{6,64})$/.exec(message.author)?.[1];
+    if (!employeeId || !deps.identity) return null;
+    try {
+      return await deps.identity.signature(employeeId);
+    } catch (error: unknown) {
+      // A failed lookup never blocks delivery; the reply goes out with the author's name instead.
+      console.warn("[factory-linear] employee signature lookup failed", error instanceof Error ? error.name : "unknown");
+      return null;
+    }
+  }
+
+  function externalUrlFor(thread: ThreadRow): string | null {
+    if (!thread.run_id || !deps.identity?.runUrl) return null;
+    const url = deps.identity.runUrl(thread.run_id);
+    return url && /^https:\/\//.test(url) && url.length <= 500 ? url : null;
+  }
 
   /** The pending link kept at intake for this thread's card, if any. */
   async function pendingFor(thread: ThreadRow): Promise<{ taskId: string; link: PendingLinearLink } | null> {
@@ -80,12 +121,14 @@ export function createLinearThreadAdapter(deps: {
     const organizationId = thread.linear_organization_id;
     if (!organizationId || (!thread.linear_session_id && !thread.linear_issue_id)) return "skipped";
     const kind = linearActivityKindFor(message);
+    const externalUrl = externalUrlFor(thread);
     const result = await deps.activities.post({
       clientMessageId: `${message.id}:linear`,
       organizationId,
       ...(thread.linear_session_id ? { sessionId: thread.linear_session_id } : { issueIdentifier: thread.linear_issue_id! }),
       kind,
-      body: bodyFor(message, kind),
+      body: bodyFor(message, kind, await signatureFor(message)),
+      ...(externalUrl ? { externalUrl } : {}),
     });
     if (!result.ok) return result.transient ? { state: "pending", code: "linear_unavailable", retryAfterMs: RETRY_AFTER_MS } : { state: "failed", code: "linear_unavailable" };
     // Only a post that opened a session saves it, and only while the thread still has none: a retry replays its

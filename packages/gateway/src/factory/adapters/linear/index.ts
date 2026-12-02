@@ -8,7 +8,7 @@ import { createLinearActivityClient, type LinearActivityClient } from "./activit
 import { createLinearIntake, type LinearIntakeDeps, type LinearIntakeStore } from "./intake.js";
 import { PendingLinearLinks } from "./links.js";
 import type { ThreadChannelAdapter } from "../../threads/types.js";
-import { createLinearThreadAdapter, type LinearAdapterStore } from "./thread-adapter.js";
+import { createLinearThreadAdapter, type LinearAdapterStore, type LinearIdentityPort } from "./thread-adapter.js";
 
 export {
   createLinearActivityClient, type LinearActivityClient, type LinearActivityKind, type LinearActivityRequest, type LinearActivityResult,
@@ -18,7 +18,7 @@ export {
 } from "./board-port.js";
 export { LINEAR_INTAKE_COPY, createLinearIntake, type LinearInboundMessage, type LinearIntakeDeps } from "./intake.js";
 export { PendingLinearLinks } from "./links.js";
-export { createLinearThreadAdapter, linearActivityKindFor, type LinearAdapterStore } from "./thread-adapter.js";
+export { createLinearThreadAdapter, linearActivityKindFor, type LinearAdapterStore, type LinearIdentityPort } from "./thread-adapter.js";
 
 export interface LinearFactoryAdapter {
   handlers: Pick<FactoryDeliverHandlers, "linear.event">;
@@ -30,6 +30,8 @@ export function createLinearFactoryAdapter(deps: Omit<LinearIntakeDeps, "pending
   store: LinearIntakeStore & LinearAdapterStore;
   activities?: LinearActivityClient;
   platform?: { platformUrl: string; runtimeToken: string; machineId: string; slot: string; fetchImpl?: typeof fetch };
+  /** Employee signatures and the run link on Linear sessions. */
+  identity?: LinearIdentityPort;
 }): LinearFactoryAdapter {
   const activities = deps.activities ?? (deps.platform ? createLinearActivityClient(deps.platform) : null);
   if (!activities) throw new Error("Linear factory adapter needs an activity client or platform settings");
@@ -37,7 +39,9 @@ export function createLinearFactoryAdapter(deps: Omit<LinearIntakeDeps, "pending
   const intake = createLinearIntake({ ...deps, activities, pending });
   return {
     handlers: { "linear.event": intake.handle },
-    threadAdapter: createLinearThreadAdapter({ store: deps.store, activities, pending, receive: (input) => deps.threads.receiveMessage(input) }),
+    threadAdapter: createLinearThreadAdapter({
+      store: deps.store, activities, pending, receive: (input) => deps.threads.receiveMessage(input), ...(deps.identity ? { identity: deps.identity } : {}),
+    }),
     close: () => pending.clear(),
   };
 }

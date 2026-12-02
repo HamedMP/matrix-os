@@ -27,6 +27,10 @@ import type { ChatRepository } from "../chat/repository.js";
 import { ProjectTaskCommentRepository } from "../project-tasks/comments.js";
 import type { ProjectTaskRepository } from "../project-tasks/repository.js";
 import type { ProjectTaskService } from "../project-tasks/service.js";
+import { createFactoryAvatarFiles } from "../factory/identity/avatar-files.js";
+import { createLinkedAccountsService } from "../factory/identity/linked-accounts.js";
+import { createFactoryIdentityPlatform } from "../factory/identity/platform-client.js";
+import { createEmployeeIdentityService } from "../factory/identity/service.js";
 import { createFactoryChannelAdapters } from "./factory-channel-adapters.js";
 import type { FactoryPlatformEnv } from "./factory-env.js";
 import { createFactoryKernelBindings, type FactoryKernelBindings } from "./factory-kernel-bindings.js";
@@ -59,6 +63,8 @@ export interface FactoryCoordinatorServicesInput {
   /** Spec 2689 project access; null or omitted (no collaboration on this computer) leaves the owner the only member. */
   collaboration?: FactoryCollaborationAccess | null;
   shippedRolesDir?: string;
+  /** Test seam: the platform fetch for identity and linked-account calls. */
+  platformFetch?: typeof fetch;
   runUrl?(runId: string): string | null;
   now?(): Date;
   log(message: string, error?: unknown): void;
@@ -91,7 +97,23 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
   });
   const members = createFactoryMembers({
     ownerId, collaboration: input.collaboration ?? null, projects: input.projects, runs: store,
+    // Logins people linked in Control Tower count only once verified for write access on the factory repos.
+    async userForGithubLogin(login) {
+      const row = await store.findPersonByGithubLogin(login);
+      return row?.github_writer ? row.user_id : null;
+    },
+    userForLinearUser: async (linearUserId) => (await store.findPersonByLinearUser(null, linearUserId))?.user_id ?? null,
     log: input.log,
+  });
+  const identityPlatform = input.platform
+    ? createFactoryIdentityPlatform({ ...input.platform, log: (message) => input.log(message), ...(input.platformFetch ? { fetchImpl: input.platformFetch } : {}) })
+    : null;
+  // Bound after the coordinator exists: avatar changes publish `employee.updated` on its event hub.
+  let publishEmployee: (row: { id: string; revision: number | string }) => void = () => undefined;
+  const avatars = createFactoryAvatarFiles({ homePath: input.homePath, log: (message) => input.log(message) });
+  const identity = createEmployeeIdentityService({
+    store, avatars, platform: identityPlatform,
+    onChange: (row) => publishEmployee(row), log: (message) => input.log(message),
   });
   /** Channel checks (Slack) fail closed: an unavailable policy logs and treats the author as a non-member. */
   const isMemberOfSlug = async (userId: string | null, projectSlug: string) => {
@@ -112,7 +134,19 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
     integrations: { github: Boolean(input.github), linear: Boolean(input.platform && input.taskService), slack: Boolean(input.platform && input.taskService) },
     ...(input.runUrl ? { runUrl: input.runUrl } : {}),
     ...(input.now ? { now: input.now } : {}),
+    identity,
+    linkedAccounts: createLinkedAccountsService({
+      ownerId, store, registry, platform: identityPlatform,
+      async resolveProject(slug) {
+        return (await board.resolveProject(slug))?.projectId ?? null;
+      },
+      projectIds: async (userId) => (userId === ownerId ? "all" : members.memberProjects(userId)),
+      log: (message) => input.log(message),
+    }),
     log: input.log,
+  });
+  publishEmployee = (row) => coordinator.events.publish({
+    event: { type: "employee.updated", employeeId: row.id, revision: Number(row.revision), at: (input.now?.() ?? new Date()).toISOString() }, projectId: null,
   });
   const conversation = createFactoryConversation({
     store, db, relay: input.relay, registry,
@@ -145,6 +179,12 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
     ? createFactoryChannelAdapters({
         ownerId, platform: input.platform, store, registry, threads: conversation.threads, coordinator, tasks: input.taskService,
         isMember: isMemberOfSlug,
+        identity: {
+          persona: (employeeId) => identity.persona(employeeId),
+          signature: (employeeId) => identity.signature(employeeId),
+          ...(input.runUrl ? { runUrl: input.runUrl } : {}),
+        },
+        userForLinearUser: async (organizationId, linearUserId) => (await store.findPersonByLinearUser(organizationId, linearUserId))?.user_id ?? null,
         log: (message) => input.log(message),
       })
     : null;
@@ -184,8 +224,10 @@ export function createFactoryCoordinatorServices(input: FactoryCoordinatorServic
       if (input.chatRepository) observer = input.boardSignals.fromChatOutbox((sink) => input.chatRepository!.addOutboxObserver(sink as never));
       await coordinator.start();
       conversation.start();
+      avatars.start();
     },
     async stop() {
+      avatars.stop();
       observer?.dispose();
       observer = null;
       await coordinator.stop();
