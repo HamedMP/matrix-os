@@ -353,6 +353,39 @@ describe("project task start work, sessions and pull requests", () => {
     expect((await activity(a)).map((entry) => entry.kind)).toContain("session_detached");
   });
 
+  // Fault detected: the first 400 tabs were all linked, so a free tab later in the list was never offered.
+  it("offers a free tab that comes after hundreds of linked ones", async () => {
+    for (let index = 0; index < 450; index += 1) {
+      fake.state.tabs.set(`tt_l${index}`, { workspaceId: WS, tabId: `tt_l${index}`, name: `Linked ${index}`, cwd: "/home/owner", env: {} });
+    }
+    fake.state.tabs.set("tt_late", { workspaceId: WS, tabId: "tt_late", name: "Late", cwd: "/home/owner", env: {} });
+    const free = `term.${WS}.tt_late`;
+    sessions.boundRefs = async (_scope, refs) => new Set(refs.filter((ref) => ref !== free));
+    const attachable = AttachableSessionsResponseSchema.parse(await (await call("GET", "/board/attachable-sessions")).json());
+    expect(attachable.sessions.map((session) => session.ref)).toEqual([free]);
+  });
+
+  // Fault detected: an imported task's saved worktree kept a null branch, so its PR could never open.
+  it("records the branch of an imported task's saved worktree so its PR can open", async () => {
+    const task = await create("Imported", { status: "in_progress" });
+    fake.state.worktrees.set("wt_legacy", { id: "wt_legacy", path: "/home/owner/worktrees/board-demo/wt_legacy", branch: "feature/legacy" });
+    await db.updateTable("project_tasks").set({ worktree_id: "wt_legacy", branch: null }).where("id", "=", task.id).execute();
+    const body = StartTaskResponseSchema.parse((await start(task, { kind: "terminal", clientRequestId: "req_legacy" })).body);
+    expect(body.task).toMatchObject({ worktreeId: "wt_legacy", branch: "feature/legacy" });
+    expect((await call("POST", `/tasks/${task.id}/pull-request`, {})).status).toBe(200);
+    expect(fake.state.opened).toEqual([{ branch: "feature/legacy", title: "BD-1: Imported" }]);
+  });
+
+  // Fault detected: after its worktree was removed, the task showed the project folder's edits as its own.
+  it("does not show the project folder's changes as a task's once its worktree is gone", async () => {
+    const task = await create("Gone worktree", { status: "in_progress" });
+    await start(task, { kind: "terminal", clientRequestId: "req_gone" });
+    expect(TaskGitResponseSchema.parse(await (await call("GET", `/tasks/${task.id}/git`)).json()).git).toMatchObject({ dirty: true, changedFiles: 3 });
+    fake.state.worktrees.clear();
+    const git = TaskGitResponseSchema.parse(await (await call("GET", `/tasks/${task.id}/git`)).json()).git;
+    expect(git).toMatchObject({ branch: "task/bd-1-gone-worktree", dirty: false, ahead: 0, behind: 0, changedFiles: 0 });
+  });
+
   it("refuses to close a task while its agent works unless forced, and keeps the sessions", async () => {
     const task = await create("Closing", { status: "in_progress" });
     const started = StartTaskResponseSchema.parse((await start(task, { kind: "terminal", clientRequestId: "req_close" })).body);

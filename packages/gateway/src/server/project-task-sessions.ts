@@ -9,7 +9,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "kysely";
 import { z } from "zod/v4";
-import { canonicalChatTurnModes, type CanonicalOwnerScope, type TerminalWorkspace } from "@matrix-os/contracts";
+import { canonicalChatTurnModes, SafeDisplayStringSchema, type CanonicalOwnerScope, type TerminalWorkspace } from "@matrix-os/contracts";
 import { ProjectIdSchema, TaskIdSchema, type TaskAgentStatus, type TaskPullRequest } from "@matrix-os/contracts/project-tasks";
 import { clearChatExecutionDefault, writeChatExecutionDefault } from "../chat/execution-defaults.js";
 import type { ChatRepository } from "../chat/repository.js";
@@ -112,6 +112,12 @@ export function chatRunAgentStatus(status: string): TaskAgentStatus {
   if (status === "waiting_for_input" || status === "waiting_for_approval") return "blocked";
   if (status === "failed") return "error";
   return status === "completed" ? "done" : "idle";
+}
+
+/** The runtime refuses some valid task titles as tab names; fall back to the task key, then a constant. */
+export function terminalTabName(name: string): string {
+  const candidates = [name.slice(0, 120), name.split(/\s+/)[0] ?? ""];
+  return candidates.find((candidate) => SafeDisplayStringSchema.safeParse(candidate).success) ?? "Task terminal";
 }
 
 function terminalRef(workspaceId: string, tabId: string): string {
@@ -299,18 +305,18 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         ? ["env", ...assignments, "sh", "-lc", 'exec "$0"', harness]
         : ["env", ...assignments, "sh", "-lc", 'exec "${SHELL:-/bin/sh}" -l'];
       const tab = await options.terminalRuntime.createTab(input.workspaceId, {
-        tabId: input.tabId, name: input.name.slice(0, 120), cwd, accessScope: "owner", command,
+        tabId: input.tabId, name: terminalTabName(input.name), cwd, accessScope: "owner", command,
       });
       return { tabId: tab.id };
     },
     async listForProject(projectId) {
+      // No cap: the runtime bounds tabs per workspace, and a cut list would hide attachable tabs.
       const workspaces = await options.terminalRuntime.listWorkspaces();
       return workspaces
         .filter((workspace) => workspace.scope === "project" && workspace.projectId === projectId)
         .flatMap((workspace) => workspace.tabs
           .filter((tab) => tab.accessScope !== "chat" && ["starting", "running", "idle"].includes(tab.status))
-          .map((tab) => ({ workspaceId: workspace.id, tabId: tab.id, name: tab.name })))
-        .slice(0, 500);
+          .map((tab) => ({ workspaceId: workspace.id, tabId: tab.id, name: tab.name })));
     },
     async existingRefs(projectId, refs) {
       const workspaces = await options.terminalRuntime.listWorkspaces();

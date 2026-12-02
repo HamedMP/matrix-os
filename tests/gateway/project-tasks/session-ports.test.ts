@@ -137,6 +137,16 @@ describe("board session ports over the terminal runtime", () => {
     expect(createTab.mock.calls[1]?.[1]).toMatchObject({ command: ["env", "MATRIX_TASK_ID=task_1", "MATRIX_PROJECT_ID=proj_demo", "sh", "-lc", 'exec "${SHELL:-/bin/sh}" -l'] });
   });
 
+  // Fault detected: a valid task title the terminal refuses as a tab name failed every terminal start.
+  it("names the tab by the task key when the title is not a safe terminal name", async () => {
+    const createTab = vi.fn(async (_workspace: string, input: { tabId?: string }) => ({ id: input.tabId! }));
+    const { terminals } = ports(vi.fn(), { createTab });
+    const env = { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" };
+    await terminals.createTab({ workspaceId: WS, tabId: TAB, name: "BD-1 Fix stack trace", cwd: `${HOME}/p`, env });
+    await terminals.createTab({ workspaceId: WS, tabId: TAB, name: "/tmp/ cleanup", cwd: `${HOME}/p`, env });
+    expect(createTab.mock.calls.map((call) => (call[1] as { name: string }).name)).toEqual(["BD-1", "Task terminal"]);
+  });
+
   it("refuses a cwd outside the home, an unknown harness and ids that are not server ids", async () => {
     const { terminals } = ports(vi.fn());
     const env = { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" };
@@ -170,6 +180,8 @@ describe("board session ports over the terminal runtime", () => {
     const gone = `term.${WS}.tt_gone`;
     expect(await terminals.existingRefs("proj_demo", [late, gone])).toEqual([late]);
     expect(await terminals.existingRefs("proj_demo")).toContain(late);
+    // Listing is not cut either, so a free tab late in the list can still be attached.
+    expect((await terminals.listForProject("proj_demo")).at(-1)?.tabId).toBe("tt_4999");
   });
 
   it("reports chats as unavailable without the owner database", async () => {
