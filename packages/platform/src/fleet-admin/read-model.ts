@@ -7,6 +7,8 @@ import type {
 } from '@matrix-os/contracts/fleet-admin';
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
+import { readDailyFundedSpend } from '../free-tier/funded-policy.js';
+import { utcMonthStart } from '../ai-funded-metering-helpers.js';
 
 /**
  * Spec 2731 §4 and §5.1 (ENG-623): the database side of the read API. Every
@@ -289,20 +291,21 @@ export function mapVmDetail(r: VmRow) {
   };
 }
 
+/**
+ * Funded AI usage for one runtime. Monthly counters reset only when another
+ * operation advances the month, so a stored period older than the current
+ * UTC month reads as zero, as checkout funding does. Today's free spend uses
+ * the same status-aware rule as the free daily ceiling, scoped to the owner.
+ */
 export async function readUsage(db: PlatformDB, machineId: string, ownerId: string, now: Date) {
-  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const rows = await sql<{ month_spent: string | null; month_reserved: string | null; today_free: string | null }>`
-    SELECT
-      (SELECT month_spent_microusd FROM ai_funded_runtime_balances WHERE machine_id = ${machineId})::text AS month_spent,
-      (SELECT month_reserved_microusd FROM ai_funded_runtime_balances WHERE machine_id = ${machineId})::text AS month_reserved,
-      (SELECT coalesce(sum(coalesce(actual_microusd, reserved_microusd)), 0) FROM ai_funded_usage_reservations
-        WHERE owner_id = ${ownerId} AND free_funded = true AND created_at >= ${dayStart.toISOString()})::text AS today_free
-  `.execute(db.executor);
-  const r = rows.rows[0];
+  const balance = await db.executor.selectFrom('ai_funded_runtime_balances')
+    .select(['month_period_start', 'month_spent_microusd', 'month_reserved_microusd'])
+    .where('machine_id', '=', machineId).executeTakeFirst();
+  const current = balance !== undefined && balance.month_period_start >= utcMonthStart(now);
   return {
-    monthSpentMicrousd: Number(r?.month_spent ?? 0),
-    monthReservedMicrousd: Number(r?.month_reserved ?? 0),
-    todayFreeSpentMicrousd: Number(r?.today_free ?? 0),
+    monthSpentMicrousd: current ? Number(balance.month_spent_microusd) : 0,
+    monthReservedMicrousd: current ? Number(balance.month_reserved_microusd) : 0,
+    todayFreeSpentMicrousd: await readDailyFundedSpend(db.executor, now, ownerId),
   };
 }
 

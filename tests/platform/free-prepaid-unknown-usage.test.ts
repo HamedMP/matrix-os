@@ -109,6 +109,9 @@ describe('free prepaid requests with unknown usage', () => {
     expect(await owner.repo.getFundingSummary(owner.identity)).toMatchObject({ reservedMicrousd: 0, settledThisMonthMicrousd: 0,
       remainingBalanceMicrousd: before.remainingBalanceMicrousd, remainingBudgetMicrousd: before.remainingBudgetMicrousd });
     expect(await readDailyFundedSpend(db.executor, time.now)).toBe(hold);
+    // Spec 2731: the fleet admin usage panel scopes the same rule to one owner.
+    expect(await readDailyFundedSpend(db.executor, time.now, owner.identity.ownerId)).toBe(hold);
+    expect(await readDailyFundedSpend(db.executor, time.now, 'user_someone_else')).toBe(0);
     expect(await owner.repo.cleanupExpiredReservations({ limit: 100 })).toBe(0);
     await expect(owner.next()).resolves.toMatchObject({ authorized: true });
     await expect(assertFundedConservativeFence(db.executor)).resolves.toBeUndefined();
