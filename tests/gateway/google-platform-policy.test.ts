@@ -74,6 +74,22 @@ describe('central Google processing policy', () => {
     expect(matchesGoogleObservedRoute({ ...exact.binding, model: 'model-a' }, claude('2.1.334', { harnessId: 'codex-cli' }))).toBe(false);
     expect(matchesGoogleObservedRoute({ ...exact.binding, model: 'model-a' }, claude('2.1.317', { harnessId: 'codex-cli' }))).toBe(true);
   });
+  it('picks the latest reviewed Claude Code revision that covers the build, and keeps same-revision ambiguity denied', async () => {
+    const claude = (version: string) => identity({ harnessId: 'claude-code-cli', harnessVersion: `claude-code-${version}` });
+    const review = async (revision: string) => {
+      const value = profileInput({ endpoint: identity().endpoint, credentialKind: 'byo', credentialGeneration: generation, harnessId: 'claude-code-cli', harnessRevision: revision });
+      value.binding.recipientChain[0]!.endpoint = identity().endpoint;
+      const profile = await db.repository.reviewProfile(value, 0); await db.repository.recordConsent(consentInput(profile.id), 0); return profile;
+    };
+    await review('claude-code-2.1.317'); const later = await review('claude-code-2.1.330');
+    const { post } = setup();
+    const newest = await post('authorize', { ...input(), identity: claude('2.1.334') }); expect(newest.status).toBe(200);
+    expect(await newest.json()).toMatchObject({ stamp: { profileId: later.id }, resolvedRoute: { harnessRevision: 'claude-code-2.1.330' } });
+    const between = await post('authorize', { ...input(), identity: claude('2.1.320') }); expect(between.status).toBe(200);
+    expect((await between.json()).resolvedRoute.harnessRevision).toBe('claude-code-2.1.317');
+    await review('claude-code-2.1.330');
+    expect((await post('authorize', { ...input(), identity: claude('2.1.334') })).status).toBe(503);
+  });
   it('bounds bodies and rejects unknown identity configuration', async () => {
     const { post } = setup();
     expect((await post('authorize', { ...input(), identity: { ...identity(), approved: true } })).status).toBe(400);

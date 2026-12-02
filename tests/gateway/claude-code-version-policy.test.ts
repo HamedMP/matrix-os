@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  claudeCodeHarnessRevision, claudeHarnessRevisionCovers, isNativeClaudeCodeVersion, isRoutineClaudeCodeVersion,
+  claudeCodeHarnessRevision, claudeHarnessRevisionCovers, claudeHarnessRevisionPatch, isNativeClaudeCodeVersion, isRoutineClaudeCodeVersion,
   parseClaudeCodeVersionOutput,
 } from "../../packages/gateway/src/chat/claude-code-version.js";
 
@@ -48,5 +48,7 @@ describe("Claude Code version policy", () => {
     expect(claudeHarnessRevisionCovers("claude-code-2.1.317", "codex-2.1.334")).toBe(false);
     expect(claudeHarnessRevisionCovers("pi-2.1.317", "claude-code-2.1.334")).toBe(false);
     expect(claudeHarnessRevisionCovers("claude-code-2.1.317", "claude-code-2.1.334x")).toBe(false);
+    expect(claudeHarnessRevisionPatch("claude-code-2.1.330")).toBe(330);
+    for (const revision of ["claude-code-2.1.316", "claude-code-2.2.0", "reviewed-build-1", "codex-2.1.330"]) expect(claudeHarnessRevisionPatch(revision)).toBeNull();
   });
 });

@@ -55,6 +55,11 @@ function revisionVersion(revision: string): string | null {
   return isNativeClaudeCodeVersion(version) ? version : null;
 }
 
+/** The patch of a qualified Claude Code harness revision, for choosing the closest reviewed profile. */
+export function claudeHarnessRevisionPatch(revision: string): number | null {
+  return parse(revisionVersion(revision))?.patch ?? null;
+}
+
 /** A reviewed revision covers the observed one when both are qualified builds of the same
  * family and the observed build is the reviewed one or later. Never covers an older build. */
 export function claudeHarnessRevisionCovers(reviewed: string, observed: string): boolean {

@@ -7,7 +7,7 @@ import { GoogleDataAuthorityError, GoogleDataConsentInputSchema, GoogleDataKinds
   GoogleDataStampSchema, GoogleDataModelSchema, ResolvedGoogleRouteSchema, type ResolvedGoogleRoute } from '../profiles.js';
 import type { GoogleDataRepository } from '../repository.js';
 import type { GoogleInferenceIdentity } from './inference-policy.js';
-import { CLAUDE_CODE_HARNESS_ID, claudeHarnessRevisionCovers } from '../../chat/claude-code-version.js';
+import { CLAUDE_CODE_HARNESS_ID, claudeHarnessRevisionCovers, claudeHarnessRevisionPatch } from '../../chat/claude-code-version.js';
 
 /** Transport adapter identity, separate from a provider/account evidence mapping. */
 export const GOOGLE_POLICY_HARNESS_ID = {
@@ -129,8 +129,13 @@ export async function resolveGooglePolicyProfile(repository: GoogleDataRepositor
       && Date.parse(input.evidence.expiresAt) <= Date.parse(identity.managed.evidenceExpiresAt)));
   // No reviewed profile is a policy answer; ambiguity stays a generic failure.
   if (matches.length === 0) throw new GoogleDataAuthorityError('unapproved');
-  if (matches.length !== 1) throw new GoogleDataAuthorityError();
-  const selected = matches[0]!;
+  // Several reviewed Claude Code revisions can cover one build: the latest reviewed one is closest.
+  // Exact-revision routes all rank equally, so this never narrows them.
+  const rank = (revision: string) => claudeHarnessRevisionPatch(revision) ?? -1;
+  const closest = Math.max(...matches.map(match => rank(match.input.binding.harnessRevision)));
+  const candidates = matches.filter(match => rank(match.input.binding.harnessRevision) === closest);
+  if (candidates.length !== 1) throw new GoogleDataAuthorityError();
+  const selected = candidates[0]!;
   const route = ResolvedGoogleRouteSchema.safeParse({ ...selected.input.binding, model: identity.modelId });
   if (!route.success) throw new GoogleDataAuthorityError();
   return { profileId: selected.id, route: route.data, ...(recheck ? { revalidateManaged: recheck } : {}) };
