@@ -81,6 +81,10 @@ export const APP_OS_RISKY_SCOPE_NAMES = [
   "terminal.observe", "terminal.control", "agents.run", "apps.write",
   "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write",
 ] as const satisfies readonly AppOsScope[];
+export type AppOsRiskyScope = (typeof APP_OS_RISKY_SCOPE_NAMES)[number];
+export function isAppOsRiskyScope(scope: AppOsScope): scope is AppOsRiskyScope {
+  return (APP_OS_RISKY_SCOPE_NAMES as readonly AppOsScope[]).includes(scope);
+}
 
 /** True when one of the held scopes is `required` or includes it. */
 export function appOsScopeSatisfied(held: readonly AppOsScope[], required: AppOsScope): boolean {

@@ -30,6 +30,7 @@ import {
   appOsUtf8Bytes,
   createAppOsChunkAssembler,
   createMatrixAppOs,
+  isAppOsRiskyScope,
   requiredAppOsScope,
   type AppOsChunk,
   type AppOsOperationName,
@@ -71,6 +72,10 @@ describe("App OS scopes", () => {
 
   it("names exactly the risky scopes", () => {
     expect([...APP_OS_RISKY_SCOPE_NAMES].sort()).toEqual(AppOsScopeSchema.options.filter((scope) => APP_OS_SCOPES[scope].tier === "risky").sort());
+  });
+
+  it("tells risky scopes apart", () => {
+    expect(AppOsScopeSchema.options.filter(isAppOsRiskyScope)).toEqual(AppOsScopeSchema.options.filter((scope) => APP_OS_SCOPES[scope].tier === "risky"));
   });
 
   it("refuses unknown scope names", () => {
