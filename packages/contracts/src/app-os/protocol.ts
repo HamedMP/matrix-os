@@ -25,6 +25,9 @@ export const APP_OS_STREAMS = 32;
 export const MAX_APP_OS_CLIENT_FRAME_BYTES = 64 * 1024;
 /** Room for `type`, `id`, `app` and the operation name around an app's own payload. */
 export const APP_OS_ENVELOPE_BYTES = 1024;
+/** The published limits of an app's own JSON: a call's input, and a subscription's input or one sent frame. */
+export const MAX_APP_OS_CALL_INPUT_BYTES = MAX_APP_OS_CALL_REQUEST_BYTES - APP_OS_ENVELOPE_BYTES;
+export const MAX_APP_OS_SEND_BYTES = MAX_APP_OS_CLIENT_FRAME_BYTES - APP_OS_ENVELOPE_BYTES;
 export const MAX_APP_OS_STREAM_BUFFER_BYTES = 1024 * 1024;
 export const APP_OS_SOCKET_IDLE_MS = 90_000;
 export const APP_OS_REAUTHORIZE_MS = 5_000;
