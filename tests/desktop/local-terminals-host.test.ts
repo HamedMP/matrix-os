@@ -319,12 +319,18 @@ describe("local terminal host against a scripted core", () => {
     return core.socket;
   }
 
-  it("hands an older core's terminals to the bundled core with a planned restart", async () => {
+  it("bundles the herdr-core version the app requires", () => {
+    const manifest = JSON.parse(readFileSync(join(__dirname, "../../desktop/herdr-core.json"), "utf8")) as { version: string };
+    expect(LOCAL_TERMINAL_VERSION).toBe("0.1.23");
+    expect(manifest.version).toBe(LOCAL_TERMINAL_VERSION);
+  });
+
+  it.each(["0.1.19", "0.1.22"])("hands an older %s core's terminals to the bundled core with a planned restart", async (version) => {
     const calls: string[] = [];
     let dials = 0;
     const live = start(listing([{ address: "t1", state: "live", title: "zsh" }]));
     const updated = start(listing([]), {
-      openSocket: () => (dials++ < 2 ? runningCore("0.1.19", calls) : live.opts.openSocket("")),
+      openSocket: () => (dials++ < 2 ? runningCore(version, calls) : live.opts.openSocket("")),
     });
     expect((await updated.host.list()).map((terminal) => terminal.id)).toEqual(["t1"]);
     expect(calls).toEqual(["server.restart"]);
