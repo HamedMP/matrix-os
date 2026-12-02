@@ -110,6 +110,36 @@ describe("Matrix-owned Figma", () => {
     expect(hasCompletedIntegrationConnection(after, "figma", afterRefresh)).toBe(false);
   });
 
+  it("keeps the existing Figma grant usable while reconnect consent is pending or abandoned", async () => {
+    const { oauth, routes, connect } = fixture();
+    const startConsent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const grant = (accessToken: string) => json({ user_id_string: figmaUserId, access_token: accessToken,
+      refresh_token: "refresh-token", expires_in: 3600, token_type: "bearer" });
+    const initial = await startConsent();
+    fetcher.mockResolvedValueOnce(grant("original-token"));
+    const { serverId } = await oauth.complete(initial, "original-code");
+    const pending = await startConsent();
+
+    fetcher.mockResolvedValueOnce(json({ name: "File while reconnecting" }));
+    const read = () => routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+    expect(await (await read()).json()).toMatchObject({ data: { name: "File while reconnecting" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+
+    fetcher.mockResolvedValueOnce(json({ access_token: "refreshed-token", expires_in: 3600, token_type: "bearer" }));
+    expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
+    fetcher.mockResolvedValueOnce(grant("reauthorized-token"));
+    expect(await oauth.complete(pending, "reconnect-code")).toEqual({ serverId });
+
+    const abandoned = await startConsent();
+    now = new Date(now.getTime() + 11 * 60 * 1000);
+    await expect(oauth.complete(abandoned, "abandoned-code")).rejects.toMatchObject({ code: "invalid" });
+    fetcher.mockResolvedValueOnce(json({ name: "File after abandoned reconnect" }));
+    expect(await (await read()).json()).toMatchObject({ data: { name: "File after abandoned reconnect" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer reauthorized-token");
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
   it.each([false, true])("preserves the account binding across a switched-provider reconnect (prior rejection: %s)", async (rejected) => {
     const { oauth, broker, connect, routes } = fixture();
     const authorize = async (providerId: string, accessToken: string) => {
