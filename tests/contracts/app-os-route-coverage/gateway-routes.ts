@@ -45,7 +45,9 @@ function registration(call: ts.CallExpression, modules: Modules): Registered | n
     if (args.length < 3 || !methods.every((text) => HTTP_METHOD.test(text))) return null;
     path = args[1]!;
   } else if (!computed && !METHODS.has(name)) return null;
-  const paths = texts(path, modules).filter((text) => /^[/*]/.test(text)).map((text) => text.replace(/^\*/, "/*").replaceAll(HOLE, ":p"));
+  const paths = texts(path, modules).filter((text) => /^[/*]/.test(text)).map((text) => text.replace(/^\*/, "/*").replaceAll(HOLE, ":p")
+    // A closing `:rest{.+}` takes one segment or more. `*` alone would also take none.
+    .replace(/:\w+\{\.\+\}$/, ":p/*"));
   if (args.slice(1).some((arg) => upgrades(arg, modules))) return { paths, methods: [...methods, UPGRADE], receiver: callee.expression };
   const handler = args.at(-1)!;
   const silent = name === "on" ? passesOn(handler, modules) : name === "all" && refuses(handler, modules);
